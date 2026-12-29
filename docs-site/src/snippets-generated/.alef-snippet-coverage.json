@@ -72,18 +72,14 @@
     "c/format_specific/format_ass.md",
     "c/format_specific/format_docx_equations.md",
     "c/format_specific/format_docx_standalone.md",
-    "c/format_specific/format_flac.md",
     "c/format_specific/format_fods.md",
     "c/format_specific/format_fodt.md",
     "c/format_specific/format_hwpx_standalone.md",
     "c/format_specific/format_ics.md",
     "c/format_specific/format_mbox.md",
     "c/format_specific/format_mhtml.md",
-    "c/format_specific/format_mkv.md",
-    "c/format_specific/format_mov.md",
     "c/format_specific/format_odg.md",
     "c/format_specific/format_ott.md",
-    "c/format_specific/format_oxps.md",
     "c/format_specific/format_pdf_text.md",
     "c/format_specific/format_pptx.md",
     "c/format_specific/format_srt.md",
@@ -91,9 +87,7 @@
     "c/format_specific/format_tar_xz.md",
     "c/format_specific/format_tar_zst.md",
     "c/format_specific/format_vcf.md",
-    "c/format_specific/format_vsdx.md",
     "c/format_specific/format_xlsx.md",
-    "c/format_specific/format_xps.md",
     "c/language-detection/language_detection_config.md",
     "c/language-detection/language_detection_multilingual.md",
     "c/ocr/ocr_elements_opt_in.md",
@@ -218,18 +212,14 @@
     "csharp/format_specific/format_ass.md",
     "csharp/format_specific/format_docx_equations.md",
     "csharp/format_specific/format_docx_standalone.md",
-    "csharp/format_specific/format_flac.md",
     "csharp/format_specific/format_fods.md",
     "csharp/format_specific/format_fodt.md",
     "csharp/format_specific/format_hwpx_standalone.md",
     "csharp/format_specific/format_ics.md",
     "csharp/format_specific/format_mbox.md",
     "csharp/format_specific/format_mhtml.md",
-    "csharp/format_specific/format_mkv.md",
-    "csharp/format_specific/format_mov.md",
     "csharp/format_specific/format_odg.md",
     "csharp/format_specific/format_ott.md",
-    "csharp/format_specific/format_oxps.md",
     "csharp/format_specific/format_pdf_text.md",
     "csharp/format_specific/format_pptx.md",
     "csharp/format_specific/format_srt.md",
@@ -237,9 +227,7 @@
     "csharp/format_specific/format_tar_xz.md",
     "csharp/format_specific/format_tar_zst.md",
     "csharp/format_specific/format_vcf.md",
-    "csharp/format_specific/format_vsdx.md",
     "csharp/format_specific/format_xlsx.md",
-    "csharp/format_specific/format_xps.md",
     "csharp/language-detection/language_detection_config.md",
     "csharp/language-detection/language_detection_multilingual.md",
     "csharp/ocr/ocr_elements_opt_in.md",
@@ -361,18 +349,14 @@
     "dart/format_specific/format_ass.md",
     "dart/format_specific/format_docx_equations.md",
     "dart/format_specific/format_docx_standalone.md",
-    "dart/format_specific/format_flac.md",
     "dart/format_specific/format_fods.md",
     "dart/format_specific/format_fodt.md",
     "dart/format_specific/format_hwpx_standalone.md",
     "dart/format_specific/format_ics.md",
     "dart/format_specific/format_mbox.md",
     "dart/format_specific/format_mhtml.md",
-    "dart/format_specific/format_mkv.md",
-    "dart/format_specific/format_mov.md",
     "dart/format_specific/format_odg.md",
     "dart/format_specific/format_ott.md",
-    "dart/format_specific/format_oxps.md",
     "dart/format_specific/format_pdf_text.md",
     "dart/format_specific/format_pptx.md",
     "dart/format_specific/format_srt.md",
@@ -380,9 +364,7 @@
     "dart/format_specific/format_tar_xz.md",
     "dart/format_specific/format_tar_zst.md",
     "dart/format_specific/format_vcf.md",
-    "dart/format_specific/format_vsdx.md",
     "dart/format_specific/format_xlsx.md",
-    "dart/format_specific/format_xps.md",
     "dart/language-detection/language_detection_config.md",
     "dart/language-detection/language_detection_multilingual.md",
     "dart/ocr/ocr_elements_opt_in.md",
@@ -507,18 +489,14 @@
     "elixir/format_specific/format_ass.md",
     "elixir/format_specific/format_docx_equations.md",
     "elixir/format_specific/format_docx_standalone.md",
-    "elixir/format_specific/format_flac.md",
     "elixir/format_specific/format_fods.md",
     "elixir/format_specific/format_fodt.md",
     "elixir/format_specific/format_hwpx_standalone.md",
     "elixir/format_specific/format_ics.md",
     "elixir/format_specific/format_mbox.md",
     "elixir/format_specific/format_mhtml.md",
-    "elixir/format_specific/format_mkv.md",
-    "elixir/format_specific/format_mov.md",
     "elixir/format_specific/format_odg.md",
     "elixir/format_specific/format_ott.md",
-    "elixir/format_specific/format_oxps.md",
     "elixir/format_specific/format_pdf_text.md",
     "elixir/format_specific/format_pptx.md",
     "elixir/format_specific/format_srt.md",
@@ -526,9 +504,7 @@
     "elixir/format_specific/format_tar_xz.md",
     "elixir/format_specific/format_tar_zst.md",
     "elixir/format_specific/format_vcf.md",
-    "elixir/format_specific/format_vsdx.md",
     "elixir/format_specific/format_xlsx.md",
-    "elixir/format_specific/format_xps.md",
     "elixir/language-detection/language_detection_config.md",
     "elixir/language-detection/language_detection_multilingual.md",
     "elixir/ocr/ocr_elements_opt_in.md",
@@ -653,18 +629,14 @@
     "go/format_specific/format_ass.md",
     "go/format_specific/format_docx_equations.md",
     "go/format_specific/format_docx_standalone.md",
-    "go/format_specific/format_flac.md",
     "go/format_specific/format_fods.md",
     "go/format_specific/format_fodt.md",
     "go/format_specific/format_hwpx_standalone.md",
     "go/format_specific/format_ics.md",
     "go/format_specific/format_mbox.md",
     "go/format_specific/format_mhtml.md",
-    "go/format_specific/format_mkv.md",
-    "go/format_specific/format_mov.md",
     "go/format_specific/format_odg.md",
     "go/format_specific/format_ott.md",
-    "go/format_specific/format_oxps.md",
     "go/format_specific/format_pdf_text.md",
     "go/format_specific/format_pptx.md",
     "go/format_specific/format_srt.md",
@@ -672,9 +644,7 @@
     "go/format_specific/format_tar_xz.md",
     "go/format_specific/format_tar_zst.md",
     "go/format_specific/format_vcf.md",
-    "go/format_specific/format_vsdx.md",
     "go/format_specific/format_xlsx.md",
-    "go/format_specific/format_xps.md",
     "go/language-detection/language_detection_config.md",
     "go/language-detection/language_detection_multilingual.md",
     "go/ocr/ocr_elements_opt_in.md",
@@ -799,18 +769,14 @@
     "java/format_specific/format_ass.md",
     "java/format_specific/format_docx_equations.md",
     "java/format_specific/format_docx_standalone.md",
-    "java/format_specific/format_flac.md",
     "java/format_specific/format_fods.md",
     "java/format_specific/format_fodt.md",
     "java/format_specific/format_hwpx_standalone.md",
     "java/format_specific/format_ics.md",
     "java/format_specific/format_mbox.md",
     "java/format_specific/format_mhtml.md",
-    "java/format_specific/format_mkv.md",
-    "java/format_specific/format_mov.md",
     "java/format_specific/format_odg.md",
     "java/format_specific/format_ott.md",
-    "java/format_specific/format_oxps.md",
     "java/format_specific/format_pdf_text.md",
     "java/format_specific/format_pptx.md",
     "java/format_specific/format_srt.md",
@@ -818,9 +784,7 @@
     "java/format_specific/format_tar_xz.md",
     "java/format_specific/format_tar_zst.md",
     "java/format_specific/format_vcf.md",
-    "java/format_specific/format_vsdx.md",
     "java/format_specific/format_xlsx.md",
-    "java/format_specific/format_xps.md",
     "java/language-detection/language_detection_config.md",
     "java/language-detection/language_detection_multilingual.md",
     "java/ocr/ocr_elements_opt_in.md",
@@ -943,18 +907,14 @@
     "kotlin-android/format_specific/format_ass.md",
     "kotlin-android/format_specific/format_docx_equations.md",
     "kotlin-android/format_specific/format_docx_standalone.md",
-    "kotlin-android/format_specific/format_flac.md",
     "kotlin-android/format_specific/format_fods.md",
     "kotlin-android/format_specific/format_fodt.md",
     "kotlin-android/format_specific/format_hwpx_standalone.md",
     "kotlin-android/format_specific/format_ics.md",
     "kotlin-android/format_specific/format_mbox.md",
     "kotlin-android/format_specific/format_mhtml.md",
-    "kotlin-android/format_specific/format_mkv.md",
-    "kotlin-android/format_specific/format_mov.md",
     "kotlin-android/format_specific/format_odg.md",
     "kotlin-android/format_specific/format_ott.md",
-    "kotlin-android/format_specific/format_oxps.md",
     "kotlin-android/format_specific/format_pdf_text.md",
     "kotlin-android/format_specific/format_pptx.md",
     "kotlin-android/format_specific/format_srt.md",
@@ -962,9 +922,7 @@
     "kotlin-android/format_specific/format_tar_xz.md",
     "kotlin-android/format_specific/format_tar_zst.md",
     "kotlin-android/format_specific/format_vcf.md",
-    "kotlin-android/format_specific/format_vsdx.md",
     "kotlin-android/format_specific/format_xlsx.md",
-    "kotlin-android/format_specific/format_xps.md",
     "kotlin-android/language-detection/language_detection_config.md",
     "kotlin-android/language-detection/language_detection_multilingual.md",
     "kotlin-android/ocr/ocr_elements_opt_in.md",
@@ -1089,18 +1047,14 @@
     "php/format_specific/format_ass.md",
     "php/format_specific/format_docx_equations.md",
     "php/format_specific/format_docx_standalone.md",
-    "php/format_specific/format_flac.md",
     "php/format_specific/format_fods.md",
     "php/format_specific/format_fodt.md",
     "php/format_specific/format_hwpx_standalone.md",
     "php/format_specific/format_ics.md",
     "php/format_specific/format_mbox.md",
     "php/format_specific/format_mhtml.md",
-    "php/format_specific/format_mkv.md",
-    "php/format_specific/format_mov.md",
     "php/format_specific/format_odg.md",
     "php/format_specific/format_ott.md",
-    "php/format_specific/format_oxps.md",
     "php/format_specific/format_pdf_text.md",
     "php/format_specific/format_pptx.md",
     "php/format_specific/format_srt.md",
@@ -1108,9 +1062,7 @@
     "php/format_specific/format_tar_xz.md",
     "php/format_specific/format_tar_zst.md",
     "php/format_specific/format_vcf.md",
-    "php/format_specific/format_vsdx.md",
     "php/format_specific/format_xlsx.md",
-    "php/format_specific/format_xps.md",
     "php/language-detection/language_detection_config.md",
     "php/language-detection/language_detection_multilingual.md",
     "php/ocr/ocr_elements_opt_in.md",
@@ -1235,18 +1187,14 @@
     "python/format_specific/format_ass.md",
     "python/format_specific/format_docx_equations.md",
     "python/format_specific/format_docx_standalone.md",
-    "python/format_specific/format_flac.md",
     "python/format_specific/format_fods.md",
     "python/format_specific/format_fodt.md",
     "python/format_specific/format_hwpx_standalone.md",
     "python/format_specific/format_ics.md",
     "python/format_specific/format_mbox.md",
     "python/format_specific/format_mhtml.md",
-    "python/format_specific/format_mkv.md",
-    "python/format_specific/format_mov.md",
     "python/format_specific/format_odg.md",
     "python/format_specific/format_ott.md",
-    "python/format_specific/format_oxps.md",
     "python/format_specific/format_pdf_text.md",
     "python/format_specific/format_pptx.md",
     "python/format_specific/format_srt.md",
@@ -1254,9 +1202,7 @@
     "python/format_specific/format_tar_xz.md",
     "python/format_specific/format_tar_zst.md",
     "python/format_specific/format_vcf.md",
-    "python/format_specific/format_vsdx.md",
     "python/format_specific/format_xlsx.md",
-    "python/format_specific/format_xps.md",
     "python/language-detection/language_detection_config.md",
     "python/language-detection/language_detection_multilingual.md",
     "python/ocr/ocr_elements_opt_in.md",
@@ -1381,18 +1327,14 @@
     "ruby/format_specific/format_ass.md",
     "ruby/format_specific/format_docx_equations.md",
     "ruby/format_specific/format_docx_standalone.md",
-    "ruby/format_specific/format_flac.md",
     "ruby/format_specific/format_fods.md",
     "ruby/format_specific/format_fodt.md",
     "ruby/format_specific/format_hwpx_standalone.md",
     "ruby/format_specific/format_ics.md",
     "ruby/format_specific/format_mbox.md",
     "ruby/format_specific/format_mhtml.md",
-    "ruby/format_specific/format_mkv.md",
-    "ruby/format_specific/format_mov.md",
     "ruby/format_specific/format_odg.md",
     "ruby/format_specific/format_ott.md",
-    "ruby/format_specific/format_oxps.md",
     "ruby/format_specific/format_pdf_text.md",
     "ruby/format_specific/format_pptx.md",
     "ruby/format_specific/format_srt.md",
@@ -1400,9 +1342,7 @@
     "ruby/format_specific/format_tar_xz.md",
     "ruby/format_specific/format_tar_zst.md",
     "ruby/format_specific/format_vcf.md",
-    "ruby/format_specific/format_vsdx.md",
     "ruby/format_specific/format_xlsx.md",
-    "ruby/format_specific/format_xps.md",
     "ruby/language-detection/language_detection_config.md",
     "ruby/language-detection/language_detection_multilingual.md",
     "ruby/ocr/ocr_elements_opt_in.md",
@@ -1681,18 +1621,14 @@
     "swift/format_specific/format_ass.md",
     "swift/format_specific/format_docx_equations.md",
     "swift/format_specific/format_docx_standalone.md",
-    "swift/format_specific/format_flac.md",
     "swift/format_specific/format_fods.md",
     "swift/format_specific/format_fodt.md",
     "swift/format_specific/format_hwpx_standalone.md",
     "swift/format_specific/format_ics.md",
     "swift/format_specific/format_mbox.md",
     "swift/format_specific/format_mhtml.md",
-    "swift/format_specific/format_mkv.md",
-    "swift/format_specific/format_mov.md",
     "swift/format_specific/format_odg.md",
     "swift/format_specific/format_ott.md",
-    "swift/format_specific/format_oxps.md",
     "swift/format_specific/format_pdf_text.md",
     "swift/format_specific/format_pptx.md",
     "swift/format_specific/format_srt.md",
@@ -1700,9 +1636,7 @@
     "swift/format_specific/format_tar_xz.md",
     "swift/format_specific/format_tar_zst.md",
     "swift/format_specific/format_vcf.md",
-    "swift/format_specific/format_vsdx.md",
     "swift/format_specific/format_xlsx.md",
-    "swift/format_specific/format_xps.md",
     "swift/language-detection/language_detection_config.md",
     "swift/language-detection/language_detection_multilingual.md",
     "swift/ocr/ocr_elements_opt_in.md",
@@ -1827,18 +1761,14 @@
     "typescript/format_specific/format_ass.md",
     "typescript/format_specific/format_docx_equations.md",
     "typescript/format_specific/format_docx_standalone.md",
-    "typescript/format_specific/format_flac.md",
     "typescript/format_specific/format_fods.md",
     "typescript/format_specific/format_fodt.md",
     "typescript/format_specific/format_hwpx_standalone.md",
     "typescript/format_specific/format_ics.md",
     "typescript/format_specific/format_mbox.md",
     "typescript/format_specific/format_mhtml.md",
-    "typescript/format_specific/format_mkv.md",
-    "typescript/format_specific/format_mov.md",
     "typescript/format_specific/format_odg.md",
     "typescript/format_specific/format_ott.md",
-    "typescript/format_specific/format_oxps.md",
     "typescript/format_specific/format_pdf_text.md",
     "typescript/format_specific/format_pptx.md",
     "typescript/format_specific/format_srt.md",
@@ -1846,9 +1776,7 @@
     "typescript/format_specific/format_tar_xz.md",
     "typescript/format_specific/format_tar_zst.md",
     "typescript/format_specific/format_vcf.md",
-    "typescript/format_specific/format_vsdx.md",
     "typescript/format_specific/format_xlsx.md",
-    "typescript/format_specific/format_xps.md",
     "typescript/language-detection/language_detection_config.md",
     "typescript/language-detection/language_detection_multilingual.md",
     "typescript/ocr/ocr_elements_opt_in.md",
@@ -1963,18 +1891,14 @@
     "wasm/format_specific/format_ass.md",
     "wasm/format_specific/format_docx_equations.md",
     "wasm/format_specific/format_docx_standalone.md",
-    "wasm/format_specific/format_flac.md",
     "wasm/format_specific/format_fods.md",
     "wasm/format_specific/format_fodt.md",
     "wasm/format_specific/format_hwpx_standalone.md",
     "wasm/format_specific/format_ics.md",
     "wasm/format_specific/format_mbox.md",
     "wasm/format_specific/format_mhtml.md",
-    "wasm/format_specific/format_mkv.md",
-    "wasm/format_specific/format_mov.md",
     "wasm/format_specific/format_odg.md",
     "wasm/format_specific/format_ott.md",
-    "wasm/format_specific/format_oxps.md",
     "wasm/format_specific/format_pdf_text.md",
     "wasm/format_specific/format_pptx.md",
     "wasm/format_specific/format_srt.md",
@@ -1982,9 +1906,7 @@
     "wasm/format_specific/format_tar_xz.md",
     "wasm/format_specific/format_tar_zst.md",
     "wasm/format_specific/format_vcf.md",
-    "wasm/format_specific/format_vsdx.md",
     "wasm/format_specific/format_xlsx.md",
-    "wasm/format_specific/format_xps.md",
     "wasm/language-detection/language_detection_config.md",
     "wasm/language-detection/language_detection_multilingual.md",
     "wasm/ocr/ocr_elements_opt_in.md",
@@ -2109,18 +2031,14 @@
     "zig/format_specific/format_ass.md",
     "zig/format_specific/format_docx_equations.md",
     "zig/format_specific/format_docx_standalone.md",
-    "zig/format_specific/format_flac.md",
     "zig/format_specific/format_fods.md",
     "zig/format_specific/format_fodt.md",
     "zig/format_specific/format_hwpx_standalone.md",
     "zig/format_specific/format_ics.md",
     "zig/format_specific/format_mbox.md",
     "zig/format_specific/format_mhtml.md",
-    "zig/format_specific/format_mkv.md",
-    "zig/format_specific/format_mov.md",
     "zig/format_specific/format_odg.md",
     "zig/format_specific/format_ott.md",
-    "zig/format_specific/format_oxps.md",
     "zig/format_specific/format_pdf_text.md",
     "zig/format_specific/format_pptx.md",
     "zig/format_specific/format_srt.md",
@@ -2128,9 +2046,7 @@
     "zig/format_specific/format_tar_xz.md",
     "zig/format_specific/format_tar_zst.md",
     "zig/format_specific/format_vcf.md",
-    "zig/format_specific/format_vsdx.md",
     "zig/format_specific/format_xlsx.md",
-    "zig/format_specific/format_xps.md",
     "zig/language-detection/language_detection_config.md",
     "zig/language-detection/language_detection_multilingual.md",
     "zig/ocr/ocr_elements_opt_in.md",
@@ -3038,18 +2954,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "c"
-      },
-      "path": "c/format_specific/format_flac.md",
-      "language": "c",
-      "target": "c",
-      "session": "c",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "c"
       },
@@ -3122,30 +3026,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "c"
-      },
-      "path": "c/format_specific/format_mkv.md",
-      "language": "c",
-      "target": "c",
-      "session": "c",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "c"
-      },
-      "path": "c/format_specific/format_mov.md",
-      "language": "c",
-      "target": "c",
-      "session": "c",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "c"
       },
@@ -3162,18 +3042,6 @@
         "language": "c"
       },
       "path": "c/format_specific/format_ott.md",
-      "language": "c",
-      "target": "c",
-      "session": "c",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "c"
-      },
-      "path": "c/format_specific/format_oxps.md",
       "language": "c",
       "target": "c",
       "session": "c",
@@ -3266,18 +3134,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "c"
-      },
-      "path": "c/format_specific/format_vsdx.md",
-      "language": "c",
-      "target": "c",
-      "session": "c",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "c"
       },
@@ -3287,18 +3143,6 @@
       "session": "c",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "c"
-      },
-      "path": "c/format_specific/format_xps.md",
-      "language": "c",
-      "target": "c",
-      "session": "c",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -4790,18 +4634,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "csharp"
-      },
-      "path": "csharp/format_specific/format_flac.md",
-      "language": "csharp",
-      "target": "csharp",
-      "session": "csharp",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "csharp"
       },
@@ -4874,30 +4706,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "csharp"
-      },
-      "path": "csharp/format_specific/format_mkv.md",
-      "language": "csharp",
-      "target": "csharp",
-      "session": "csharp",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "csharp"
-      },
-      "path": "csharp/format_specific/format_mov.md",
-      "language": "csharp",
-      "target": "csharp",
-      "session": "csharp",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "csharp"
       },
@@ -4914,18 +4722,6 @@
         "language": "csharp"
       },
       "path": "csharp/format_specific/format_ott.md",
-      "language": "csharp",
-      "target": "csharp",
-      "session": "csharp",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "csharp"
-      },
-      "path": "csharp/format_specific/format_oxps.md",
       "language": "csharp",
       "target": "csharp",
       "session": "csharp",
@@ -5018,18 +4814,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "csharp"
-      },
-      "path": "csharp/format_specific/format_vsdx.md",
-      "language": "csharp",
-      "target": "csharp",
-      "session": "csharp",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "csharp"
       },
@@ -5039,18 +4823,6 @@
       "session": "csharp",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "csharp"
-      },
-      "path": "csharp/format_specific/format_xps.md",
-      "language": "csharp",
-      "target": "csharp",
-      "session": "csharp",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -6506,18 +6278,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "dart"
-      },
-      "path": "dart/format_specific/format_flac.md",
-      "language": "dart",
-      "target": "dart",
-      "session": "dart",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "dart"
       },
@@ -6590,30 +6350,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "dart"
-      },
-      "path": "dart/format_specific/format_mkv.md",
-      "language": "dart",
-      "target": "dart",
-      "session": "dart",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "dart"
-      },
-      "path": "dart/format_specific/format_mov.md",
-      "language": "dart",
-      "target": "dart",
-      "session": "dart",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "dart"
       },
@@ -6630,18 +6366,6 @@
         "language": "dart"
       },
       "path": "dart/format_specific/format_ott.md",
-      "language": "dart",
-      "target": "dart",
-      "session": "dart",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "dart"
-      },
-      "path": "dart/format_specific/format_oxps.md",
       "language": "dart",
       "target": "dart",
       "session": "dart",
@@ -6734,18 +6458,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "dart"
-      },
-      "path": "dart/format_specific/format_vsdx.md",
-      "language": "dart",
-      "target": "dart",
-      "session": "dart",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "dart"
       },
@@ -6755,18 +6467,6 @@
       "session": "dart",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "dart"
-      },
-      "path": "dart/format_specific/format_xps.md",
-      "language": "dart",
-      "target": "dart",
-      "session": "dart",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -8258,18 +7958,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "elixir"
-      },
-      "path": "elixir/format_specific/format_flac.md",
-      "language": "elixir",
-      "target": "elixir",
-      "session": "elixir",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "elixir"
       },
@@ -8342,30 +8030,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "elixir"
-      },
-      "path": "elixir/format_specific/format_mkv.md",
-      "language": "elixir",
-      "target": "elixir",
-      "session": "elixir",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "elixir"
-      },
-      "path": "elixir/format_specific/format_mov.md",
-      "language": "elixir",
-      "target": "elixir",
-      "session": "elixir",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "elixir"
       },
@@ -8382,18 +8046,6 @@
         "language": "elixir"
       },
       "path": "elixir/format_specific/format_ott.md",
-      "language": "elixir",
-      "target": "elixir",
-      "session": "elixir",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "elixir"
-      },
-      "path": "elixir/format_specific/format_oxps.md",
       "language": "elixir",
       "target": "elixir",
       "session": "elixir",
@@ -8486,18 +8138,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "elixir"
-      },
-      "path": "elixir/format_specific/format_vsdx.md",
-      "language": "elixir",
-      "target": "elixir",
-      "session": "elixir",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "elixir"
       },
@@ -8507,18 +8147,6 @@
       "session": "elixir",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "elixir"
-      },
-      "path": "elixir/format_specific/format_xps.md",
-      "language": "elixir",
-      "target": "elixir",
-      "session": "elixir",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -10010,18 +9638,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "go"
-      },
-      "path": "go/format_specific/format_flac.md",
-      "language": "go",
-      "target": "go",
-      "session": "go",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "go"
       },
@@ -10094,30 +9710,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "go"
-      },
-      "path": "go/format_specific/format_mkv.md",
-      "language": "go",
-      "target": "go",
-      "session": "go",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "go"
-      },
-      "path": "go/format_specific/format_mov.md",
-      "language": "go",
-      "target": "go",
-      "session": "go",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "go"
       },
@@ -10134,18 +9726,6 @@
         "language": "go"
       },
       "path": "go/format_specific/format_ott.md",
-      "language": "go",
-      "target": "go",
-      "session": "go",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "go"
-      },
-      "path": "go/format_specific/format_oxps.md",
       "language": "go",
       "target": "go",
       "session": "go",
@@ -10238,18 +9818,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "go"
-      },
-      "path": "go/format_specific/format_vsdx.md",
-      "language": "go",
-      "target": "go",
-      "session": "go",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "go"
       },
@@ -10259,18 +9827,6 @@
       "session": "go",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "go"
-      },
-      "path": "go/format_specific/format_xps.md",
-      "language": "go",
-      "target": "go",
-      "session": "go",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -11762,18 +11318,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "java"
-      },
-      "path": "java/format_specific/format_flac.md",
-      "language": "java",
-      "target": "java",
-      "session": "java",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "java"
       },
@@ -11846,30 +11390,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "java"
-      },
-      "path": "java/format_specific/format_mkv.md",
-      "language": "java",
-      "target": "java",
-      "session": "java",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "java"
-      },
-      "path": "java/format_specific/format_mov.md",
-      "language": "java",
-      "target": "java",
-      "session": "java",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "java"
       },
@@ -11886,18 +11406,6 @@
         "language": "java"
       },
       "path": "java/format_specific/format_ott.md",
-      "language": "java",
-      "target": "java",
-      "session": "java",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "java"
-      },
-      "path": "java/format_specific/format_oxps.md",
       "language": "java",
       "target": "java",
       "session": "java",
@@ -11990,18 +11498,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "java"
-      },
-      "path": "java/format_specific/format_vsdx.md",
-      "language": "java",
-      "target": "java",
-      "session": "java",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "java"
       },
@@ -12011,18 +11507,6 @@
       "session": "java",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "java"
-      },
-      "path": "java/format_specific/format_xps.md",
-      "language": "java",
-      "target": "java",
-      "session": "java",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -13490,18 +12974,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/format_specific/format_flac.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "kotlin_android"
       },
@@ -13574,30 +13046,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/format_specific/format_mkv.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/format_specific/format_mov.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "kotlin_android"
       },
@@ -13614,18 +13062,6 @@
         "language": "kotlin_android"
       },
       "path": "kotlin-android/format_specific/format_ott.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/format_specific/format_oxps.md",
       "language": "kotlin",
       "target": "kotlin_android",
       "session": "kotlin_android",
@@ -13718,18 +13154,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/format_specific/format_vsdx.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "kotlin_android"
       },
@@ -13739,18 +13163,6 @@
       "session": "kotlin_android",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "kotlin_android"
-      },
-      "path": "kotlin-android/format_specific/format_xps.md",
-      "language": "kotlin",
-      "target": "kotlin_android",
-      "session": "kotlin_android",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -15242,18 +14654,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "php"
-      },
-      "path": "php/format_specific/format_flac.md",
-      "language": "php",
-      "target": "php",
-      "session": "php",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "php"
       },
@@ -15326,30 +14726,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "php"
-      },
-      "path": "php/format_specific/format_mkv.md",
-      "language": "php",
-      "target": "php",
-      "session": "php",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "php"
-      },
-      "path": "php/format_specific/format_mov.md",
-      "language": "php",
-      "target": "php",
-      "session": "php",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "php"
       },
@@ -15366,18 +14742,6 @@
         "language": "php"
       },
       "path": "php/format_specific/format_ott.md",
-      "language": "php",
-      "target": "php",
-      "session": "php",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "php"
-      },
-      "path": "php/format_specific/format_oxps.md",
       "language": "php",
       "target": "php",
       "session": "php",
@@ -15470,18 +14834,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "php"
-      },
-      "path": "php/format_specific/format_vsdx.md",
-      "language": "php",
-      "target": "php",
-      "session": "php",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "php"
       },
@@ -15491,18 +14843,6 @@
       "session": "php",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "php"
-      },
-      "path": "php/format_specific/format_xps.md",
-      "language": "php",
-      "target": "php",
-      "session": "php",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -16994,18 +16334,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "python"
-      },
-      "path": "python/format_specific/format_flac.md",
-      "language": "python",
-      "target": "python",
-      "session": "python",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "python"
       },
@@ -17078,30 +16406,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "python"
-      },
-      "path": "python/format_specific/format_mkv.md",
-      "language": "python",
-      "target": "python",
-      "session": "python",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "python"
-      },
-      "path": "python/format_specific/format_mov.md",
-      "language": "python",
-      "target": "python",
-      "session": "python",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "python"
       },
@@ -17118,18 +16422,6 @@
         "language": "python"
       },
       "path": "python/format_specific/format_ott.md",
-      "language": "python",
-      "target": "python",
-      "session": "python",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "python"
-      },
-      "path": "python/format_specific/format_oxps.md",
       "language": "python",
       "target": "python",
       "session": "python",
@@ -17222,18 +16514,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "python"
-      },
-      "path": "python/format_specific/format_vsdx.md",
-      "language": "python",
-      "target": "python",
-      "session": "python",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "python"
       },
@@ -17243,18 +16523,6 @@
       "session": "python",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "python"
-      },
-      "path": "python/format_specific/format_xps.md",
-      "language": "python",
-      "target": "python",
-      "session": "python",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -18746,18 +18014,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "ruby"
-      },
-      "path": "ruby/format_specific/format_flac.md",
-      "language": "ruby",
-      "target": "ruby",
-      "session": "ruby",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "ruby"
       },
@@ -18830,30 +18086,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "ruby"
-      },
-      "path": "ruby/format_specific/format_mkv.md",
-      "language": "ruby",
-      "target": "ruby",
-      "session": "ruby",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "ruby"
-      },
-      "path": "ruby/format_specific/format_mov.md",
-      "language": "ruby",
-      "target": "ruby",
-      "session": "ruby",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "ruby"
       },
@@ -18870,18 +18102,6 @@
         "language": "ruby"
       },
       "path": "ruby/format_specific/format_ott.md",
-      "language": "ruby",
-      "target": "ruby",
-      "session": "ruby",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "ruby"
-      },
-      "path": "ruby/format_specific/format_oxps.md",
       "language": "ruby",
       "target": "ruby",
       "session": "ruby",
@@ -18974,18 +18194,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "ruby"
-      },
-      "path": "ruby/format_specific/format_vsdx.md",
-      "language": "ruby",
-      "target": "ruby",
-      "session": "ruby",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "ruby"
       },
@@ -18995,18 +18203,6 @@
       "session": "ruby",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "ruby"
-      },
-      "path": "ruby/format_specific/format_xps.md",
-      "language": "ruby",
-      "target": "ruby",
-      "session": "ruby",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -22688,18 +21884,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "swift"
-      },
-      "path": "swift/format_specific/format_flac.md",
-      "language": "swift",
-      "target": "swift",
-      "session": "swift",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "swift"
       },
@@ -22772,30 +21956,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "swift"
-      },
-      "path": "swift/format_specific/format_mkv.md",
-      "language": "swift",
-      "target": "swift",
-      "session": "swift",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "swift"
-      },
-      "path": "swift/format_specific/format_mov.md",
-      "language": "swift",
-      "target": "swift",
-      "session": "swift",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "swift"
       },
@@ -22812,18 +21972,6 @@
         "language": "swift"
       },
       "path": "swift/format_specific/format_ott.md",
-      "language": "swift",
-      "target": "swift",
-      "session": "swift",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "swift"
-      },
-      "path": "swift/format_specific/format_oxps.md",
       "language": "swift",
       "target": "swift",
       "session": "swift",
@@ -22916,18 +22064,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "swift"
-      },
-      "path": "swift/format_specific/format_vsdx.md",
-      "language": "swift",
-      "target": "swift",
-      "session": "swift",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "swift"
       },
@@ -22937,18 +22073,6 @@
       "session": "swift",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "swift"
-      },
-      "path": "swift/format_specific/format_xps.md",
-      "language": "swift",
-      "target": "swift",
-      "session": "swift",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -24440,18 +23564,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "node"
-      },
-      "path": "typescript/format_specific/format_flac.md",
-      "language": "typescript",
-      "target": "node",
-      "session": "node",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "node"
       },
@@ -24524,30 +23636,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "node"
-      },
-      "path": "typescript/format_specific/format_mkv.md",
-      "language": "typescript",
-      "target": "node",
-      "session": "node",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "node"
-      },
-      "path": "typescript/format_specific/format_mov.md",
-      "language": "typescript",
-      "target": "node",
-      "session": "node",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "node"
       },
@@ -24564,18 +23652,6 @@
         "language": "node"
       },
       "path": "typescript/format_specific/format_ott.md",
-      "language": "typescript",
-      "target": "node",
-      "session": "node",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "node"
-      },
-      "path": "typescript/format_specific/format_oxps.md",
       "language": "typescript",
       "target": "node",
       "session": "node",
@@ -24668,18 +23744,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "node"
-      },
-      "path": "typescript/format_specific/format_vsdx.md",
-      "language": "typescript",
-      "target": "node",
-      "session": "node",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "node"
       },
@@ -24689,18 +23753,6 @@
       "session": "node",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "node"
-      },
-      "path": "typescript/format_specific/format_xps.md",
-      "language": "typescript",
-      "target": "node",
-      "session": "node",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -26072,18 +25124,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "wasm"
-      },
-      "path": "wasm/format_specific/format_flac.md",
-      "language": "typescript",
-      "target": "wasm",
-      "session": "wasm",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "wasm"
       },
@@ -26156,30 +25196,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "wasm"
-      },
-      "path": "wasm/format_specific/format_mkv.md",
-      "language": "typescript",
-      "target": "wasm",
-      "session": "wasm",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "wasm"
-      },
-      "path": "wasm/format_specific/format_mov.md",
-      "language": "typescript",
-      "target": "wasm",
-      "session": "wasm",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "wasm"
       },
@@ -26196,18 +25212,6 @@
         "language": "wasm"
       },
       "path": "wasm/format_specific/format_ott.md",
-      "language": "typescript",
-      "target": "wasm",
-      "session": "wasm",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "wasm"
-      },
-      "path": "wasm/format_specific/format_oxps.md",
       "language": "typescript",
       "target": "wasm",
       "session": "wasm",
@@ -26300,18 +25304,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "wasm"
-      },
-      "path": "wasm/format_specific/format_vsdx.md",
-      "language": "typescript",
-      "target": "wasm",
-      "session": "wasm",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "wasm"
       },
@@ -26321,18 +25313,6 @@
       "session": "wasm",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "wasm"
-      },
-      "path": "wasm/format_specific/format_xps.md",
-      "language": "typescript",
-      "target": "wasm",
-      "session": "wasm",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -27824,18 +26804,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_flac",
-        "language": "zig"
-      },
-      "path": "zig/format_specific/format_flac.md",
-      "language": "zig",
-      "target": "zig",
-      "session": "zig",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_fods",
         "language": "zig"
       },
@@ -27908,30 +26876,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_mkv",
-        "language": "zig"
-      },
-      "path": "zig/format_specific/format_mkv.md",
-      "language": "zig",
-      "target": "zig",
-      "session": "zig",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_mov",
-        "language": "zig"
-      },
-      "path": "zig/format_specific/format_mov.md",
-      "language": "zig",
-      "target": "zig",
-      "session": "zig",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_odg",
         "language": "zig"
       },
@@ -27948,18 +26892,6 @@
         "language": "zig"
       },
       "path": "zig/format_specific/format_ott.md",
-      "language": "zig",
-      "target": "zig",
-      "session": "zig",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
-        "fixture_id": "format_oxps",
-        "language": "zig"
-      },
-      "path": "zig/format_specific/format_oxps.md",
       "language": "zig",
       "target": "zig",
       "session": "zig",
@@ -28052,18 +26984,6 @@
     },
     {
       "key": {
-        "fixture_id": "format_vsdx",
-        "language": "zig"
-      },
-      "path": "zig/format_specific/format_vsdx.md",
-      "language": "zig",
-      "target": "zig",
-      "session": "zig",
-      "requires": [],
-      "side_effect": "safe"
-    },
-    {
-      "key": {
         "fixture_id": "format_xlsx",
         "language": "zig"
       },
@@ -28073,18 +26993,6 @@
       "session": "zig",
       "requires": [],
       "side_effect": "server"
-    },
-    {
-      "key": {
-        "fixture_id": "format_xps",
-        "language": "zig"
-      },
-      "path": "zig/format_specific/format_xps.md",
-      "language": "zig",
-      "target": "zig",
-      "session": "zig",
-      "requires": [],
-      "side_effect": "safe"
     },
     {
       "key": {
@@ -32790,63 +31698,7 @@
     },
     {
       "fixture_id": "format_flac",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_flac",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "zig"
     },
     {
       "fixture_id": "format_fods",
@@ -33210,123 +32062,11 @@
     },
     {
       "fixture_id": "format_mkv",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "rust"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "zig"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_mov",
       "language": "rust"
     },
     {
       "fixture_id": "format_mov",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "zig"
+      "language": "rust"
     },
     {
       "fixture_id": "format_odg",
@@ -33450,63 +32190,7 @@
     },
     {
       "fixture_id": "format_oxps",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_oxps",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "zig"
     },
     {
       "fixture_id": "format_pdf_text",
@@ -33930,63 +32614,7 @@
     },
     {
       "fixture_id": "format_vsdx",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_vsdx",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "zig"
     },
     {
       "fixture_id": "format_xlsx",
@@ -34050,63 +32678,7 @@
     },
     {
       "fixture_id": "format_xps",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_xps",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "zig"
     },
     {
       "fixture_id": "language_detection_config",
@@ -41520,63 +40092,7 @@
     },
     {
       "fixture_id": "format_flac",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_flac",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_flac",
-      "language": "zig"
     },
     {
       "fixture_id": "format_fods",
@@ -41940,123 +40456,11 @@
     },
     {
       "fixture_id": "format_mkv",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "rust"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_mkv",
-      "language": "zig"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_mov",
       "language": "rust"
     },
     {
       "fixture_id": "format_mov",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_mov",
-      "language": "zig"
+      "language": "rust"
     },
     {
       "fixture_id": "format_odg",
@@ -42180,63 +40584,7 @@
     },
     {
       "fixture_id": "format_oxps",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_oxps",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_oxps",
-      "language": "zig"
     },
     {
       "fixture_id": "format_pdf_text",
@@ -42660,63 +41008,7 @@
     },
     {
       "fixture_id": "format_vsdx",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_vsdx",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_vsdx",
-      "language": "zig"
     },
     {
       "fixture_id": "format_xlsx",
@@ -42780,63 +41072,7 @@
     },
     {
       "fixture_id": "format_xps",
-      "language": "c"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "csharp"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "dart"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "elixir"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "go"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "java"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "kotlin_android"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "node"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "php"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "python"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "ruby"
-    },
-    {
-      "fixture_id": "format_xps",
       "language": "rust"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "swift"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "wasm"
-    },
-    {
-      "fixture_id": "format_xps",
-      "language": "zig"
     },
     {
       "fixture_id": "language_detection_config",
