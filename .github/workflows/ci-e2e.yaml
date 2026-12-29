@@ -210,44 +210,106 @@ jobs:
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
         run: |
           umask 077
-          log=$(mktemp "$RUNNER_TEMP/swift-mock-build.XXXXXX")
-          trap 'rm -f -- "$log"' EXIT
+          diagnostics=$(mktemp -d "$RUNNER_TEMP/swift-mock-build.XXXXXX")
+          log="$diagnostics/stderr"
+          messages="$diagnostics/cargo.jsonl"
+          trap 'rm -f -- "$log" "$messages"; rmdir -- "$diagnostics"' EXIT
           start=$SECONDS
           status=0
-          RUST_LOG=info bash scripts/e2e/build-mock-server.sh e2e >"$log" 2>&1 || status=$?
+          RUST_LOG=info cargo build --release --manifest-path "$GITHUB_WORKSPACE/e2e/rust/Cargo.toml" --bin mock-server --message-format=json >"$messages" 2>"$log" || status=$?
           echo "Swift mock build exit status: $status; elapsed seconds: $((SECONDS - start))"
-          python3 - "$log" <<'PYTHON'
+          python3 - "$log" "$messages" <<'PYTHON' || echo "Swift mock build classification unavailable"
           import collections
+          import json
+          import os
           import re
           import sys
 
           ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-          categories = {
-              "cargo-dependency": r"(?i)failed to (?:get|select a version|download|fetch|load source)|checksum .* changed",
-              "cargo-build-script": r"(?i)failed to run custom build command|build script .* exited",
-              "cargo-compiler": r"(?i)could not compile|^\s*error\[E\d{4}\]",
-              "native-link": r"(?i)linking with .* failed|^\s*ld: |linker command failed",
-              "native-dependency": r"(?i)pkg.config.*(?:failed|not found)|could not find .* library|library .* not found",
-              "disk-space": r"(?i)no space left on device|disk quota exceeded",
-              "signal": r"(?i)signal: [0-9]+|SIGKILL|segmentation fault",
-              "cargo-error-other": r"^\s*error:",
+          patterns = {
+              "manifest": r"(?i)failed to (?:parse|load|read) (?:manifest|lock file)|could not find `Cargo.toml`|believes it's in a workspace",
+              "lock": r"(?i)lock ?file.*(?:updated|locked)|needs to be updated",
+              "resolution": r"(?i)failed to (?:select a version|resolve)|no matching package named|failed to get .* as a dependency",
+              "download": r"(?i)failed to (?:download|fetch)|download of .* failed|could not resolve host|connection (?:timed out|reset)",
+              "build-script": r"(?i)failed to run custom build command|build script .* exited",
+              "linker": r"(?i)linking with .* failed|linker command failed|undefined symbols?|symbol\(s\) not found|library not found for|framework not found",
+              "pkg-config": r"(?i)could not (?:run|find) pkg-config|pkg-config exited|system library .* was not found",
+              "filesystem": r"(?i)failed to (?:write|create|remove|rename|copy|build archive)|permission denied|read-only file system|no such file or directory",
+              "resource": r"(?i)no space left on device|disk quota exceeded|cannot allocate memory|signal: [0-9]+|out of memory|sigkill",
+              "compiler-panic": r"(?i)internal compiler error|thread .* panicked at",
+              "compiler-summary": r"(?i)could not compile",
+              "toolchain": r"(?i)toolchain .* is not installed|cargo: (?:command )?not found|failed to execute process",
           }
-          patterns = {label: re.compile(pattern) for label, pattern in categories.items()}
+          patterns = {name: re.compile(pattern) for name, pattern in patterns.items()}
+          error_header = re.compile(r"^\s*error(?:\[E[0-9]{4}\])?:")
           counts = collections.Counter()
-          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
-              for line in log:
-                  line = ansi.sub("", line)
+
+          def classify(text, source):
+              for line in ansi.sub("", text).splitlines():
+                  matched = False
                   for label, pattern in patterns.items():
                       if pattern.search(line):
-                          counts[label] += 1
-          for label, count in sorted(counts.items()):
-              print(f"Swift mock build diagnostic {label}: {count}")
+                          counts[f"{source}-{label}"] += 1
+                          matched = True
+                  if error_header.match(line):
+                      counts[f"{source}-error-header"] += 1
+                      if not matched:
+                          counts[f"{source}-unclassified-error-header"] += 1
+
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  classify(line, "stderr")
+
+          with open(sys.argv[2], encoding="utf-8", errors="replace") as messages:
+              for line in messages:
+                  try:
+                      record = json.loads(line)
+                  except ValueError:
+                      counts["non-json-stdout"] += 1
+                      classify(line, "stdout")
+                      continue
+                  if not isinstance(record, dict):
+                      continue
+                  reason = record.get("reason")
+                  if reason == "compiler-message":
+                      message = record.get("message")
+                      if not isinstance(message, dict) or message.get("level") != "error":
+                          continue
+                      code = message.get("code")
+                      code_id = code.get("code") if isinstance(code, dict) else None
+                      coded = isinstance(code_id, str) and re.fullmatch(r"E[0-9]{4}", code_id)
+                      counts["compiler-error-coded" if coded else "compiler-error-uncoded"] += 1
+                      rendered = message.get("rendered") or message.get("message")
+                      if isinstance(rendered, str):
+                          classify(rendered, "compiler")
+                  elif reason == "compiler-artifact":
+                      counts["compiler-artifact"] += 1
+                      target = record.get("target")
+                      executable = record.get("executable")
+                      if isinstance(target, dict) and target.get("name") == "mock-server" and isinstance(executable, str):
+                          counts["mock-artifact-observed"] += 1
+                          if os.path.isfile(executable) and os.access(executable, os.X_OK):
+                              counts["mock-artifact-executable"] += 1
+                          counts["mock-artifact-fresh" if record.get("fresh") is True else "mock-artifact-built"] += 1
+                  elif reason == "build-script-executed":
+                      counts["build-script-executed"] += 1
+                  elif reason == "build-finished":
+                      counts["build-finished-success" if record.get("success") is True else "build-finished-failed"] += 1
+
+          sources = ("stderr", "stdout", "compiler")
+          labels = {
+              f"{source}-{label}"
+              for source in sources
+              for label in (*patterns, "error-header", "unclassified-error-header")
+          } | {
+              "non-json-stdout", "compiler-error-coded", "compiler-error-uncoded",
+              "compiler-artifact", "mock-artifact-observed", "mock-artifact-executable",
+              "mock-artifact-fresh", "mock-artifact-built", "build-script-executed",
+              "build-finished-success", "build-finished-failed",
+          }
+          for label in sorted(labels):
+              print(f"Swift mock preflight {label}: {counts[label]}")
           PYTHON
-          if [[ -x e2e/rust/target/release/mock-server ]]; then
-            echo "Swift mock server executable ready: 1"
-          else
-            echo "Swift mock server executable ready: 0"
-          fi
           exit "$status"
 
       - name: Run the configured Swift E2E command directly
