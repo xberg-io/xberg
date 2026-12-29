@@ -1330,7 +1330,7 @@ async fn extraction_config_security_limits_reach_scanned_page_ocr_config() {
             backend: BACKEND_NAME.to_string(),
             ..Default::default()
         }),
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: configured_limit,
             ..Default::default()
         }),
@@ -1458,7 +1458,7 @@ async fn a_batch_wider_than_the_content_limit_still_ocrs_every_pre_rendered_page
             max_threads: Some(PAGE_COUNT),
             ..Default::default()
         },
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: 100 * 1024 * 1024,
             ..Default::default()
         }),

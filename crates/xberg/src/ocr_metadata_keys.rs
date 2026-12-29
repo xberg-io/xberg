@@ -30,12 +30,34 @@ pub(crate) const OCR_ORIENTATION_FAILED_METADATA_KEY: &str = "auto_rotate_failed
 /// The warning of a read that [`OCR_ORIENTATION_FAILED_METADATA_KEY`] marks.
 pub(crate) const OCR_ORIENTATION_FAILED_WARNING: &str = "auto_rotate was requested, but the page-orientation model \
      PP-LCNet_x1_0_doc_ori was not available or failed, so the image was OCR'd without rotation";
-/// Whether the gates that only take a clean read may take this one. A failed orientation check does not
-/// count against it: the words are those of a read with no rotation requested. ~keep
+/// Orientation detection or rotation was skipped because its live buffers would exceed the memory limit.
+pub(crate) const OCR_ROTATION_BUDGET_WARNING: &str = "auto_rotate was requested, but the orientation check or correction would exceed the image memory limit, so the image was OCR'd without rotation";
+/// A shared raster was reduced while correcting its orientation to stay within the memory limit.
+pub(crate) const OCR_ROTATION_DOWNSAMPLED_WARNING: &str =
+    "PaddleOCR reduced the rotated image to fit the image memory limit";
+/// Orientation scratch was admitted by the request limits but could not be allocated.
+pub(crate) const OCR_ROTATION_ALLOCATION_WARNING: &str =
+    "PaddleOCR could not allocate orientation scratch space, so the image was OCR'd without rotation";
+/// Deskew was skipped because its live buffers would exceed the request memory limit.
+pub(crate) const OCR_DESKEW_BUDGET_WARNING: &str =
+    "PaddleOCR deskew would exceed the image memory limit, so the image was OCR'd without deskew";
+/// Deskew scratch was admitted by the request limits but could not be allocated.
+pub(crate) const OCR_DESKEW_ALLOCATION_WARNING: &str =
+    "PaddleOCR could not allocate deskew scratch space, so the image was OCR'd without deskew";
+/// Whether the gates that only take a clean read may take this one. The OCR still ran on usable
+/// pixels when orientation correction or deskew was skipped. ~keep
 pub(crate) fn is_clean_read(warnings: &[crate::types::ProcessingWarning]) -> bool {
-    warnings
-        .iter()
-        .all(|warning| warning.message == OCR_ORIENTATION_FAILED_WARNING)
+    warnings.iter().all(|warning| {
+        matches!(
+            warning.message.as_ref(),
+            OCR_ORIENTATION_FAILED_WARNING
+                | OCR_ROTATION_BUDGET_WARNING
+                | OCR_ROTATION_DOWNSAMPLED_WARNING
+                | OCR_ROTATION_ALLOCATION_WARNING
+                | OCR_DESKEW_BUDGET_WARNING
+                | OCR_DESKEW_ALLOCATION_WARNING
+        )
+    })
 }
 /// Backend rotation has already been inverted on all returned geometry; orientation metadata retains its provenance.
 pub(crate) const OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY: &str = "ocr_backend_rotation_undone";

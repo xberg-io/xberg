@@ -25,7 +25,7 @@
 //! # }
 //! ```
 use crate::error::{Result, XbergError};
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::text::utf8_validation;
 use crate::text::windows_codepage::encoding_for_windows_codepage;
 use crate::types::{EmailAttachment, EmailExtractionResult, ProcessingWarning};

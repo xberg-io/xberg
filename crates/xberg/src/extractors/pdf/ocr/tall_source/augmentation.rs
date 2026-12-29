@@ -55,9 +55,8 @@ fn processed_frame(result: &ExtractedDocument) -> Option<(u32, u32)> {
     OcrReadReceipt::from_metadata(&result.metadata).processed_size
 }
 
-fn accepted_raw_read(result: &ExtractedDocument) -> bool {
-    crate::ocr_receipt::psm_text(&result.metadata) == Some("11")
-        && crate::ocr_metadata_keys::is_clean_read(&result.processing_warnings)
+fn clean_raw_read(result: &ExtractedDocument) -> bool {
+    crate::ocr_metadata_keys::is_clean_read(&result.processing_warnings)
         && result.formulas.is_empty()
         && result.document.is_none()
         && result
@@ -65,6 +64,21 @@ fn accepted_raw_read(result: &ExtractedDocument) -> bool {
             .additional
             .get("word_iterator_skipped_count")
             .is_none_or(|count| count.as_u64() == Some(0))
+}
+
+fn accepted_raw_read(result: &ExtractedDocument) -> bool {
+    crate::ocr_receipt::psm_text(&result.metadata) == Some("11") && clean_raw_read(result)
+}
+
+fn accepted_tile_read(read: &crate::plugins::OcrPageRead, builtin_tesseract: bool) -> bool {
+    // The native read carries the engine's mode. Other backends retain the exact
+    // published-string check used by the legacy document route.
+    let sparse = if builtin_tesseract {
+        read.psm == Some(11)
+    } else {
+        crate::ocr_receipt::psm_text(&read.document.metadata) == Some("11")
+    };
+    sparse && clean_raw_read(&read.document)
 }
 
 impl PrimaryProof {
@@ -403,9 +417,10 @@ async fn read_tiles(
             Ok(read) => read,
             Err(error) => return Some(Err(error)),
         };
+        let accepted = accepted_tile_read(&read, reader.builtin_tesseract);
         let result = read.document;
         let frame = (source.width, rows.end - rows.start);
-        if !accepted_raw_read(&result) || read.processed_size != Some(frame) || !result.tables.is_empty() {
+        if !accepted || read.processed_size != Some(frame) || !result.tables.is_empty() {
             return None;
         }
         let elements = Some(result.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
@@ -647,6 +662,32 @@ mod tests {
         });
         let words = capture_words(&elements, (80, 80), &mut Vec::new()).expect("words fit the replay frame");
         assert_eq!([words[0].confidence, words[1].confidence], [0.0, 87.5]);
+    }
+
+    #[test]
+    fn tile_reads_use_native_mode_without_changing_legacy_backend_checks() {
+        let mut read = crate::plugins::OcrPageRead {
+            document: ExtractedDocument::default(),
+            processed_size: Some((100, 100)),
+            psm: Some(11),
+        };
+        read.document.metadata.additional.insert("psm".into(), "3".into());
+        assert!(accepted_tile_read(&read, true));
+        assert!(!accepted_tile_read(&read, false));
+
+        read.psm = Some(3);
+        read.document.metadata.additional.insert("psm".into(), "11".into());
+        assert!(!accepted_tile_read(&read, true));
+        assert!(accepted_tile_read(&read, false));
+
+        read.document.metadata.additional.insert("psm".into(), "011".into());
+        assert!(!accepted_tile_read(&read, false));
+        read.psm = Some(11);
+        read.document
+            .metadata
+            .additional
+            .insert("word_iterator_skipped_count".into(), 1.into());
+        assert!(!accepted_tile_read(&read, true));
     }
 
     #[test]

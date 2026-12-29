@@ -99,7 +99,7 @@ mod epub_security_tests {
 
     #[test]
     fn test_epub_chapter_count_limit() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert!(limits.max_files_in_archive > 0);
         assert!(limits.max_nesting_depth > 0);
     }
@@ -118,7 +118,7 @@ mod odt_security_tests {
 
     #[test]
     fn test_odt_zip_bomb_protection() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert!(
             limits.max_compression_ratio > 0,
             "compression ratio limit must be positive"
@@ -128,7 +128,7 @@ mod odt_security_tests {
 
     #[test]
     fn test_odt_too_many_files_protection() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert!(limits.max_files_in_archive > 0, "file count limit must be positive");
     }
 
@@ -149,7 +149,7 @@ mod odt_security_tests {
 
     #[test]
     fn test_odt_table_cell_limit() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert!(limits.max_nesting_depth > 0);
     }
 }
@@ -165,13 +165,13 @@ mod jupyter_security_tests {
 
     #[test]
     fn test_jupyter_output_limit() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert!(limits.max_nesting_depth > 0);
     }
 
     #[test]
     fn test_jupyter_mime_data_size_limit() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert!(limits.max_entity_length > 0);
     }
 
@@ -193,7 +193,7 @@ mod jupyter_security_tests {
 
     #[test]
     fn test_jupyter_traceback_line_limit() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert!(limits.max_nesting_depth > 0);
     }
 }
@@ -288,7 +288,7 @@ mod rtf_security_tests {
 
 #[cfg(test)]
 mod general_security_tests {
-    use crate::extractors::security::*;
+    use crate::security::*;
 
     #[test]
     fn test_security_limits_defaults() {

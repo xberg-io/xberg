@@ -14,7 +14,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -1642,7 +1642,7 @@ mod tests {
     /// Text or a table over a limit must fail the extraction, not disappear from it.
     #[tokio::test]
     async fn should_reject_every_fictionbook_block_exceeding_security_limits() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_entity_length: 8,
             max_table_cells: 2,
             ..Default::default()
@@ -1697,7 +1697,7 @@ mod tests {
     #[test]
     fn should_count_self_closed_cells_against_the_cell_limit() {
         let extract = |max_table_cells| {
-            let limits = crate::extractors::security::SecurityLimits {
+            let limits = crate::security::SecurityLimits {
                 max_table_cells,
                 ..Default::default()
             };
@@ -1716,7 +1716,7 @@ mod tests {
         let fb2 =
             "<FictionBook><body><section><table><tr><td>B</td><td/><td/></tr></table></section></body></FictionBook>";
         let config = |max_table_cells| ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_table_cells,
                 ..Default::default()
             }),
@@ -1740,9 +1740,9 @@ mod tests {
     async fn should_reject_a_fictionbook_paragraph_exceeding_security_limits() {
         let fb2 = "<FictionBook><body><section><p>this paragraph text is longer than the entity limit</p></section></body></FictionBook>";
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_entity_length: 8,
-                ..crate::extractors::security::SecurityLimits::default()
+                ..crate::security::SecurityLimits::default()
             }),
             ..Default::default()
         };

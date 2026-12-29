@@ -7,6 +7,7 @@ requires = ["maturin>=1.15.0,<2"]
 [project]
 name = "xberg-dev"
 version = "2.0.0rc1"
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = ["xberg"]
 classifiers = ["Private :: Do Not Upload"]

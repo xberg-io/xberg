@@ -600,9 +600,9 @@ pub enum XbergError {
     },
 }
 
-impl From<crate::extractors::security::SecurityError> for XbergError {
-    fn from(err: crate::extractors::security::SecurityError) -> Self {
-        if matches!(err, crate::extractors::security::SecurityError::Cancelled) {
+impl From<crate::security::SecurityError> for XbergError {
+    fn from(err: crate::security::SecurityError) -> Self {
+        if matches!(err, crate::security::SecurityError::Cancelled) {
             return XbergError::Cancelled;
         }
         let message = err.to_string();

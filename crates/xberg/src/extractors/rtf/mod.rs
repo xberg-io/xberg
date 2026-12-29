@@ -30,7 +30,7 @@ pub(crate) use parser::extract_text_from_rtf;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::internal::InternalDocument;

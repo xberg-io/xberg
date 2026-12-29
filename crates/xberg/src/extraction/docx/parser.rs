@@ -13,7 +13,7 @@ use crate::error::XbergError;
 use crate::extraction::math_symbols::needs_space_after_latex;
 use crate::extraction::ooxml::rels::{Relationships, parse_relationships};
 use crate::extraction::package::Package;
-use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use ahash::AHashMap;
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Read, Seek};
@@ -3447,7 +3447,7 @@ impl PartRelationships {
             if target.starts_with("http://") || target.starts_with("https://") {
                 continue;
             }
-            let Ok(path) = crate::extractors::security::resolve_container_entry(directory, &target) else {
+            let Ok(path) = crate::security::resolve_container_entry(directory, &target) else {
                 continue;
             };
             images.push(PartImage {
@@ -4978,7 +4978,7 @@ impl<R: Read + Seek> DocxParser<R> {
             .entries
             .iter()
             .find(|rel| rel.rel_type.ends_with("/settings") && !rel.target.is_empty())?;
-        crate::extractors::security::resolve_container_entry("word", &settings.target).ok()
+        crate::security::resolve_container_entry("word", &settings.target).ok()
     }
 
     /// Read only the `w:evenAndOddHeaders` flag from `word/settings.xml`.
@@ -5025,7 +5025,7 @@ impl<R: Read + Seek> DocxParser<R> {
                 if rel.id.is_empty() || rel.target.is_empty() {
                     return None;
                 }
-                let path = crate::extractors::security::resolve_container_entry("word", &rel.target).ok()?;
+                let path = crate::security::resolve_container_entry("word", &rel.target).ok()?;
                 Some((is_header, path, rel.id.clone()))
             })
             .collect()
@@ -5259,7 +5259,7 @@ pub(crate) fn parse_document_with_options(
 #[cfg(test)]
 pub(crate) fn extract_text_from_bytes(bytes: &[u8]) -> crate::error::Result<String> {
     let mut budget = SecurityBudget::with_defaults();
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let doc = parse_document(bytes, &mut budget, &limits)?;
     Ok(doc.extract_text())
 }
@@ -5267,7 +5267,7 @@ pub(crate) fn extract_text_from_bytes(bytes: &[u8]) -> crate::error::Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extractors::security::SecurityBudget;
+    use crate::security::SecurityBudget;
 
     /// The default security limits `parse_document`/`Package::open` enforce
     /// when a test has no `ExtractionConfig` of its own to derive them from.
@@ -6318,7 +6318,7 @@ mod tests {
         };
         let mut document = Document::new();
         {
-            let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
+            let mut budget = crate::security::SecurityBudget::with_defaults();
             parser_struct
                 .parse_document_xml(xml, &mut document, &mut budget)
                 .unwrap();
@@ -6356,7 +6356,7 @@ mod tests {
         };
         let mut document = Document::new();
         {
-            let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
+            let mut budget = crate::security::SecurityBudget::with_defaults();
             parser_struct
                 .parse_document_xml(xml, &mut document, &mut budget)
                 .unwrap();
@@ -6397,7 +6397,7 @@ mod tests {
         };
         let mut document = Document::new();
         {
-            let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
+            let mut budget = crate::security::SecurityBudget::with_defaults();
             parser_struct
                 .parse_document_xml(xml, &mut document, &mut budget)
                 .unwrap();
@@ -6421,7 +6421,7 @@ mod tests {
             options: ParseOptions::default(),
         };
         let mut notes = Vec::new();
-        let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
+        let mut budget = crate::security::SecurityBudget::with_defaults();
         let mut warnings = Vec::new();
         parser_struct
             .parse_notes(xml, &mut notes, NoteType::Footnote, &mut budget, &mut warnings)
@@ -7622,7 +7622,7 @@ mod tests {
         };
         let mut document = Document::new();
         {
-            let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
+            let mut budget = crate::security::SecurityBudget::with_defaults();
             parser_struct
                 .parse_document_xml(xml, &mut document, &mut budget)
                 .unwrap();
@@ -7724,7 +7724,7 @@ mod tests {
     #[test]
     fn test_grid_padding_counts_against_the_cell_budget() {
         let budget_for = |max_table_cells| {
-            SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            SecurityBudget::from_limits(&crate::security::SecurityLimits {
                 max_table_cells,
                 ..Default::default()
             })
@@ -7752,7 +7752,7 @@ mod tests {
     #[test]
     fn should_charge_one_cell_per_grid_column_a_cell_spans() {
         let budget_for = |max_table_cells| {
-            SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            SecurityBudget::from_limits(&crate::security::SecurityLimits {
                 max_table_cells,
                 ..Default::default()
             })
@@ -7771,7 +7771,7 @@ mod tests {
     #[test]
     fn test_merged_table_row_padding_counts_against_the_cell_budget() {
         let budget_for = |max_table_cells| {
-            SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            SecurityBudget::from_limits(&crate::security::SecurityLimits {
                 max_table_cells,
                 ..Default::default()
             })
@@ -7798,7 +7798,7 @@ mod tests {
     /// ragged and the parser charges no padding for it.
     #[test]
     fn test_lone_vertical_merge_start_charges_no_row_padding() {
-        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+        let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits {
             max_table_cells: 4,
             ..Default::default()
         });
@@ -7813,7 +7813,7 @@ mod tests {
     /// and the padding is not charged.
     #[test]
     fn test_nested_table_row_padding_is_not_charged() {
-        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+        let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits {
             max_table_cells: 5,
             ..Default::default()
         });
@@ -7837,7 +7837,7 @@ mod tests {
         };
         let mut notes = Vec::new();
         // Two physical cells; the second row would add one padded position.
-        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+        let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits {
             max_table_cells: 2,
             ..Default::default()
         });
@@ -7850,7 +7850,7 @@ mod tests {
 
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_tblpr() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 64,
             max_xml_depth: 64,
             ..Default::default()
@@ -7873,7 +7873,7 @@ mod tests {
     /// GH#1395: same as `w:tblPr` — `parse_table_grid` consumes its own `</w:tblGrid>`.
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_tblgrid() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 64,
             max_xml_depth: 64,
             ..Default::default()
@@ -7896,7 +7896,7 @@ mod tests {
     /// GH#1395: `parse_row_properties` consumes its own `</w:trPr>`.
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_trpr() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 64,
             max_xml_depth: 64,
             ..Default::default()
@@ -7921,7 +7921,7 @@ mod tests {
     /// GH#1395: `parse_cell_properties` consumes its own `</w:tcPr>`.
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_tcpr() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 64,
             max_xml_depth: 64,
             ..Default::default()
@@ -7948,7 +7948,7 @@ mod tests {
     /// GH#1395: `parse_drawing` consumes its own `</w:drawing>`.
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_drawing() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 64,
             max_xml_depth: 64,
             ..Default::default()
@@ -7975,7 +7975,7 @@ mod tests {
     /// GH#1395: `parse_section_properties_streaming` consumes its own `</w:sectPr>`.
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_sectpr() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 64,
             max_xml_depth: 64,
             ..Default::default()
@@ -8004,7 +8004,7 @@ mod tests {
     /// silently mask genuinely deep documents by under-counting).
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_omath_para() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 64,
             max_xml_depth: 64,
             ..Default::default()
@@ -8109,7 +8109,7 @@ mod tests {
     /// variant surfaces (not just "parsing failed somehow").
     #[test]
     fn should_trip_nesting_too_deep_when_drawing_subtree_nests_beyond_the_depth_cap() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 10,
             max_xml_depth: 10,
             ..Default::default()
@@ -8151,7 +8151,7 @@ mod tests {
     /// error variant.
     #[test]
     fn should_trip_nesting_too_deep_when_tcpr_subtree_nests_beyond_the_depth_cap() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 10,
             max_xml_depth: 10,
             ..Default::default()
@@ -8191,7 +8191,7 @@ mod tests {
     /// leaves the depth counter at exactly zero after parsing a single `w:pict`.
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_pict() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 64,
             max_xml_depth: 64,
             ..Default::default()
@@ -8267,7 +8267,7 @@ mod tests {
     /// exceeds the configured cap, with the exact error variant surfaced.
     #[test]
     fn should_trip_too_many_iterations_when_pict_subtree_is_padded_beyond_the_iteration_cap() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_iterations: 50,
             ..Default::default()
         };
@@ -8386,7 +8386,7 @@ mod tests {
         };
         let mut document = Document::new();
         {
-            let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
+            let mut budget = crate::security::SecurityBudget::with_defaults();
             parser_struct
                 .parse_document_xml(xml, &mut document, &mut budget)
                 .unwrap();
@@ -8531,7 +8531,7 @@ mod tests {
                  {content}
                </w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#
             ));
-            let limits = crate::extractors::security::SecurityLimits {
+            let limits = crate::security::SecurityLimits {
                 max_nesting_depth: 64,
                 max_xml_depth: 64,
                 ..Default::default()
@@ -9182,7 +9182,7 @@ mod tests {
                  </wps:wsp>
                </w:drawing></w:r></w:p>"#,
         );
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 8,
             ..Default::default()
         };
@@ -9333,7 +9333,7 @@ mod tests {
 
     #[test]
     fn a_table_keeps_its_current_properties_and_grid_over_tracked_older_ones() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 64,
             max_xml_depth: 64,
             ..Default::default()

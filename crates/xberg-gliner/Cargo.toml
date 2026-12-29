@@ -9,6 +9,7 @@ license = "Apache-2.0"
 readme = "README.md"
 repository.workspace = true
 homepage.workspace = true
+documentation = "https://docs.rs/xberg-gliner"
 keywords = ["nlp", "ner", "gliner", "onnx", "candle"]
 categories = ["text-processing"]
 include = ["/build.rs", "/source_hash.rs", "/src/**", "/Cargo.toml", "/Cargo.lock", "/LICENSE*", "/NOTICE*", "/README*", "!/src/candle/tests.rs", "!/src/tests.rs"]

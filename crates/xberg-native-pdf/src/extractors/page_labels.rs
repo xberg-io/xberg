@@ -171,14 +171,8 @@ impl PageLabelExtractor {
                 .iter()
                 .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]));
             let mut decoded = String::new();
-            let mut count = 0;
-            for unit in char::decode_utf16(units) {
-                if count == limit {
-                    break;
-                }
+            for unit in char::decode_utf16(units).take(limit) {
                 decoded.push(unit.ok()?);
-
-                count += 1;
             }
             Some(decoded)
         } else {

@@ -546,15 +546,6 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
     }
 }
 
-impl From<InternalDocument> for crate::types::extraction::ExtractedDocument {
-    /// Run the canonical derivation pipeline with `OutputFormat::Plain` and no document
-    /// structure derivation. Used at FFI/trait-bridge boundaries where the rich
-    /// `InternalDocument` must be converted to the public `ExtractedDocument` shape.
-    fn from(doc: InternalDocument) -> Self {
-        crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain)
-    }
-}
-
 const SOURCE_PAGE_COUNT_KEY: &str = "xberg:internal:pdf-source-page-count";
 
 impl InternalDocument {

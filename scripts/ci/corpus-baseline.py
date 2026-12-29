@@ -3055,7 +3055,8 @@ KIND_PHRASE = {
     "removed": ("was removed", "were removed"),
     "repeated": ("prints text twice", "print text twice"),
 }
-EPIC_TITLE = "bug(ci): word regressions on main"
+EPIC_TITLE = "fix(ci): word regressions on main"
+LEGACY_EPIC_TITLE = "bug(ci): word regressions on main"
 # The labels of each issue kind, sent in the create call: the type and a severity (P1 wrong or degraded output,
 # P2 tests and metadata). ~keep
 FINDING_LABELS = ["bug", "testing", "P1"]
@@ -3099,7 +3100,7 @@ MONTHS = [
 ]
 # One summary issue for each day that files a regression. The reporter finds it by the day in its marker, never by
 # its title, so a person may retitle it. ~keep
-NIGHT_TITLE = "bug(ci): nightly corpus regressions of {day}"
+NIGHT_TITLE = "fix(ci): nightly corpus regressions of {day}"
 # The marker names the day, the commit of the run that made the summary, and the id of that run. A summary of an older
 # form has no run id. ~keep
 NIGHT_MARK = re.compile(r"<!-- corpus-regression-night: (\d{4}-\d\d-\d\d) (\w+)(?: (\d+))? -->")
@@ -3140,11 +3141,11 @@ def group_phrase(kinds: set[str], n: int) -> str:
 
 
 def group_title(mime: str, docs: dict[str, str]) -> str:
-    """`bug(pdf): 31 PDF documents lose words`: the format and the loss, never a commit. `docs` maps path to kind."""
+    """`fix(pdf): 31 PDF documents lose words`: the format and the loss, never a commit. `docs` maps path to kind."""
     n = len(docs)
     scope = title_scope(mime, list(docs))
     noun = "document" if n == 1 else "documents"
-    return f"bug({scope}): {n} {scope.upper()} {noun} {group_phrase(set(docs.values()), n)}"
+    return f"fix({scope}): {n} {scope.upper()} {noun} {group_phrase(set(docs.values()), n)}"
 
 
 def row_digest(r: Record) -> str:
@@ -3865,7 +3866,7 @@ class Reporter:
         text = "The word check run failed as a whole:\n\n" + "\n".join(f"- {f}" for f in failures)
         if not run_issues:
             mark = f"\n<!-- corpus-regression-run: {self.a.commit} {digest} -->\n"
-            title = f"bug(ci): the corpus word check failed on {short_day(self.day)}"
+            title = f"fix(ci): the corpus word check failed on {short_day(self.day)}"
             run = f"The run ({self.a.run_url}) read main at commit {commit_link(self.a.repo, self.a.commit)}."
             self.file(title, f"{text}\n\n{run}\n\nRun: {self.a.run_url}{mark}")
         elif f" {digest} -->" not in run_issues[0]["body"]:
@@ -4113,7 +4114,9 @@ class Reporter:
         day = commits[-1]["commit"]["committer"]["date"][:10] if commits and len(commits) == total else None
         return total, day
 
-    def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str], applied: str | None) -> None:
+    def refresh_epic(
+        self, fresh: dict[str, list[Record]], left: list[str], applied: str | None, latest_epic: Record | None
+    ) -> None:
         """Write the epic. `applied` is the last commit that a whole run applied; a push leaves it as it was."""
         if self.epic is None and not self.opened and not left:
             return
@@ -4121,14 +4124,17 @@ class Reporter:
         lines = [f"- #{i['number']} {i['title']}" for i in groups]
         cap = f"limit of {self.a.limit} new issues for a run"
         overflow: dict[str, str] = {}
-        if self.partial and self.epic:
+        if self.partial:
             # Partial results cannot establish that an existing overflow entry is complete or resolved. ~keep
-            for line in self.epic["body"].splitlines():
-                match = re.fullmatch(
-                    r"- not filed yet [(]limit of [0-9]+ new issues for a run[)]: (.+), [0-9]+ documents", line
-                )
-                if match:
-                    overflow[match[1]] = line
+            for epic in (latest_epic, self.epic):
+                if epic is None:
+                    continue
+                for line in epic["body"].splitlines():
+                    match = re.fullmatch(
+                        r"- not filed yet [(]limit of [0-9]+ new issues for a run[)]: (.+), [0-9]+ documents", line
+                    )
+                    if match:
+                        overflow.setdefault(match[1], line)
         for mime in left:
             overflow.setdefault(mime, f"- not filed yet ({cap}): {mime}, {len(fresh[mime])} documents")
         lines.extend(overflow.values())
@@ -4260,12 +4266,26 @@ class Reporter:
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
         run_issues = [i for i in listing if "<!-- corpus-regression-run: " in i["body"]]
         labelled = self.open_issues("epic")
-        epics = [i for i in labelled if i["title"] == EPIC_TITLE]
-        self.epic = epics[0] if epics else None
-        marker = re.search(r"<!-- corpus-regression-epic: last (\w+) -->", self.epic["body"]) if self.epic else None
-        if marker and not self.descends_from(marker[1]):
-            print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")
-            return
+        # Prefer the original umbrella even if a newer duplicate was updated more recently.
+        epics = [i for i in labelled if i["title"] in (EPIC_TITLE, LEGACY_EPIC_TITLE)]
+        self.epic = min(epics, key=lambda issue: issue["number"], default=None)
+        applied, latest_epic = None, None
+        commits = {}
+        for epic in sorted(epics, key=lambda issue: issue["number"]):
+            if marker := re.search(r"<!-- corpus-regression-epic: last (\w+) -->", epic["body"]):
+                commits.setdefault(marker[1], epic)
+        for commit, epic in commits.items():
+            if not self.descends_from(commit):
+                print(f"SKIP {self.a.commit[:7]} is older than {commit[:7]}, which the issues already follow")
+                return
+            if applied is None:
+                applied, latest_epic = commit, epic
+                continue
+            status = self.call("GET", f"compare/{applied}...{commit}")["status"]
+            if status == "ahead":
+                applied, latest_epic = commit, epic
+            elif status not in ("behind", "identical"):
+                raise GhError(f"cannot order corpus regression markers {applied[:7]} and {commit[:7]}")
         # one summary for each day: every run of the day, push or nightly, re-run or not, uses the same one ~keep
         # A closed summary still names its day and its run, so a later report of that day finds it and makes no second. ~keep
         self.nights = [i for i in self.open_issues("epic", "all") if night_day(i)]
@@ -4276,7 +4296,6 @@ class Reporter:
             self.report_failure(failures, run_issues)
             self.refresh_nights(created_only=True)
             return
-        applied = marker[1] if marker else None
         # Whole runs reach this point in commit order, by the marker; a push does not. So a push files only the groups
         # that no open issue holds, and no run changes an issue that a newer commit filed. ~keep
         for issue in [] if self.partial else run_issues:
@@ -4303,7 +4322,7 @@ class Reporter:
                 print(f"SKIP {r['path']}: #{number} held the same loss and closed after {self.a.commit[:7]} was made")
             else:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
-        self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
+        self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit, latest_epic)
         self.refresh_nights()
 
 

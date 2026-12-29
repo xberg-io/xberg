@@ -150,7 +150,7 @@ pub(super) struct ExtractionConfigWire {
     #[serde(default)]
     pub(super) result_format: crate::types::ResultFormat,
     #[serde(default)]
-    pub(super) security_limits: Option<crate::extractors::security::SecurityLimits>,
+    pub(super) security_limits: Option<crate::security::SecurityLimits>,
     #[serde(default = "ExtractionConfig::default_max_embedded_file_bytes")]
     pub(super) max_embedded_file_bytes: Option<u64>,
     #[serde(default)]

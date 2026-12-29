@@ -1046,7 +1046,7 @@ mod tests {
         label: &str,
         observed: usize,
     ) {
-        use crate::extractors::security::SecurityError;
+        use crate::security::SecurityError;
         let error = result.expect_err(label);
         let counts = match &error {
             XbergError::Security {

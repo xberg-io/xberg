@@ -226,7 +226,7 @@ fn should_prepare_numeric_source_on_a_blocking_worker() {
 #[test]
 fn should_bound_crop_attempts_across_one_run() {
     let (root, mut config) = invalid_auxiliary_models();
-    config.security_limits = Some(crate::extractors::security::SecurityLimits {
+    config.security_limits = Some(crate::security::SecurityLimits {
         max_iterations: 2,
         ..Default::default()
     });
@@ -352,7 +352,7 @@ fn should_allow_async_heartbeat_while_native_source_preparation_waits() {
 #[test]
 fn should_bound_page_admission_across_one_document_and_keep_reads() {
     let (_root, mut config) = invalid_auxiliary_models();
-    config.security_limits = Some(crate::extractors::security::SecurityLimits {
+    config.security_limits = Some(crate::security::SecurityLimits {
         max_iterations: 1,
         ..Default::default()
     });
@@ -436,7 +436,7 @@ fn should_observe_cancellation_after_admission_before_engine_initialization() {
 #[test]
 fn should_bound_accounted_source_work_bytes_across_one_run() {
     let (root, mut config) = invalid_auxiliary_models();
-    config.security_limits = Some(crate::extractors::security::SecurityLimits {
+    config.security_limits = Some(crate::security::SecurityLimits {
         max_content_size: 64 * 1024 * 1024,
         ..Default::default()
     });
@@ -967,7 +967,7 @@ fn should_retain_source_reservation_after_content_decode_or_budget_decline() {
     for profile in ["inline_actual_text", "form", "budget"] {
         let (_root, mut config) = invalid_auxiliary_models();
         if profile == "budget" {
-            config.security_limits = Some(crate::extractors::security::SecurityLimits {
+            config.security_limits = Some(crate::security::SecurityLimits {
                 max_content_size: 1024 * 1024,
                 ..Default::default()
             });
@@ -1205,7 +1205,7 @@ fn should_exclude_unsupported_sources_from_eligible_page_limit() {
 #[test]
 fn should_keep_unmeasured_shares_within_the_frozen_document_limit() {
     let mut config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: 101,
             ..Default::default()
         }),
@@ -1236,7 +1236,7 @@ fn should_enforce_source_reservation_as_an_allocation_ceiling() {
     let measured = raster.capacity() + proof.shape.retained_bytes() + decoded.to_rgb8().as_raw().len();
     let total = measured + measured / 2;
     let reserve_config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: total,
             ..Default::default()
         }),

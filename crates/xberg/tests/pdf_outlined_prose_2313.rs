@@ -223,6 +223,44 @@ async fn an_ocr_read_that_loses_the_native_heading_keeps_the_read_and_gains_the_
 }
 
 #[tokio::test]
+async fn auto_ocr_keeps_an_opted_in_short_white_heading_below_the_margin() {
+    let heading = "Ledger heading";
+    let mut pdf = lopdf::Document::load_mem(OUTLINED).expect("load outlined prose fixture");
+    let page = pdf.get_pages()[&1];
+    let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).expect("one content stream");
+    let content = String::from_utf8(pdf.get_page_content(page)).expect("ASCII PDF drawing commands");
+    let original = format!("72 740 Tm ({HEADER})");
+    assert!(content.contains(&original));
+    let edited = content
+        .replacen("f\nBT", "f\n1 g BT", 1)
+        .replace("72 740 Tm", "72 690 Tm")
+        .replace(HEADER, heading)
+        .replace("(Page 7) Tj", "0 g (Page 7) Tj");
+    pdf.get_object_mut(stream)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap()
+        .set_plain_content(edited.into_bytes());
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes)
+        .expect("serialize white heading below the margin");
+
+    let default = read(&bytes, false, None).await;
+    assert!(!default.content.contains(heading));
+
+    let settings = PdfConfig {
+        keep_white_text: true,
+        ..Default::default()
+    };
+    let opted_in = read_with(&bytes, false, None, Some(settings)).await;
+    assert_eq!(opted_in.content.matches(heading).count(), 1);
+    for line in PROSE.into_iter().chain(["Page 7"]) {
+        assert_eq!(opted_in.content.matches(line).count(), 1);
+    }
+    assert!(opted_in.metadata.ocr_used);
+}
+
+#[tokio::test]
 async fn a_hidden_heading_beside_white_margin_text_the_read_drops_gains_the_heading() {
     // The heading is drawn in render mode 3. A white copy of it sits in the same margin over no painted
     // content, so the read drops it. ~keep

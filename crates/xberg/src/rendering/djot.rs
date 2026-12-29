@@ -1479,7 +1479,7 @@ fn djot_verbatim(literal: &str) -> String {
 pub(crate) fn has_djot_plain_body(doc: &InternalDocument) -> bool {
     use crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE;
     doc.annotations.as_ref().is_none_or(Vec::is_empty)
-        && doc.elements.len() <= crate::extractors::security::SecurityLimits::default().max_iterations
+        && doc.elements.len() <= crate::security::SecurityLimits::default().max_iterations
         && doc.elements.iter().all(|element| {
             !is_body_element(element)
                 || (matches!(

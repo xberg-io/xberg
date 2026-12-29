@@ -860,7 +860,7 @@ impl ShapeProof {
         let rendered = rendering::render_png_page_with_budget(&self.document, index, dpi, remaining)?;
         let expected = crate::extraction::image_decode::decode_standard_luma8_with_security_limits(
             &rendered.data,
-            &crate::extractors::security::SecurityLimits::default(),
+            &crate::security::SecurityLimits::default(),
         )
         .map_err(|error| Failure::Io(std::io::Error::other(format!("decoding bounded glyph raster: {error}"))))?;
         let phase = crop_phase(media, candidate.frame, dpi, (x, y));

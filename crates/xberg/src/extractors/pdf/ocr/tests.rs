@@ -1033,11 +1033,11 @@ Name: ___
             result,
             calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         });
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 8,
             ..Default::default()
         };
-        let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+        let mut budget = crate::security::SecurityBudget::from_limits(&limits);
 
         let error = recover_image_xobjects(
             &backend,

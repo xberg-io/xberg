@@ -8,7 +8,7 @@ use crate::extraction::archive::{
     extract_gzip_with_bytes, extract_tar_members, extract_tar_metadata, extract_zip_members, extract_zip_metadata,
     open_7z,
 };
-use crate::extractors::security::{ArchiveBudget, SecurityLimits, ZipBombValidator};
+use crate::security::{ArchiveBudget, SecurityLimits, ZipBombValidator};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE};
 use crate::types::metadata_keys;

@@ -10,7 +10,7 @@ description = """\
   JSON sidecars for xberg integration tests.\
   """
 readme = "README.md"
-license = { text = "MIT OR Apache-2.0" }
+license = { text = "MIT" }
 authors = [
   { name = "Na'aman Hirschfeld", email = "naaman@xberg.io" },
   { name = "Tobias Perlstein", email = "tobias@xberg.io" },
@@ -19,7 +19,6 @@ requires-python = ">=3.11"
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: Apache Software License",
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3 :: Only",

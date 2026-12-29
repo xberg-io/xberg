@@ -28,7 +28,8 @@ classifiers = [
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
 ]
-urls.Homepage = "https://github.com/xberg-io/xberg"
+urls.Documentation = "https://docs.xberg.io"
+urls.Homepage = "https://xberg.io"
 urls.Issues = "https://github.com/xberg-io/xberg/issues"
 urls.Repository = "https://github.com/xberg-io/xberg.git"
 scripts.xberg = "xberg_cli.cli:main"

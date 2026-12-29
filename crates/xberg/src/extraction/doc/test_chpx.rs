@@ -1,5 +1,5 @@
 use super::chpx::{Script, ScriptIndex};
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 
 const PAIRS: usize = 16;
 

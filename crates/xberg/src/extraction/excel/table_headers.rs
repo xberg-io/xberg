@@ -4,7 +4,7 @@
 //! `headerRowCount="0"`, shows those names as the first row of its `ref`.
 
 use crate::extraction::package::Package;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use roxmltree::{Document, ParsingOptions};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Read, Seek};

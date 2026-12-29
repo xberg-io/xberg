@@ -12,6 +12,12 @@
   "name": "xberg-io/xberg",
   "description": "High-performance document intelligence library",
   "license": "MIT",
+  "homepage": "https://xberg.io",
+  "support": {
+    "issues": "https://github.com/xberg-io/xberg/issues",
+    "source": "https://github.com/xberg-io/xberg",
+    "docs": "https://docs.xberg.io"
+  },
   "type": "php-ext",
   "require": {
     "php": ">=8.3"

@@ -44,6 +44,7 @@ use crate::types::ExtractedDocument;
 use xberg_candle_ocr::DevicePreference;
 use xberg_candle_ocr::models::PaddleOcrVlEngine;
 use xberg_candle_ocr::models::PaddleOcrVlTask;
+use xberg_candle_ocr::models::paddleocr_vl::PaddleOcrVlStopReason;
 
 /// Engine pool key: `(resolved_model_path, device_preference)`.
 type PoolKey = (String, DevicePreference);
@@ -254,7 +255,7 @@ impl PaddleOcrVlBackend {
                 source: Some(Box::new(error)),
             },
         };
-        let (output, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
+        let (output, stop_reason, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
             let decode = PreparedCandleImageDecode::new(&image_bytes, &limits, true).map_err(decode_error)?;
             let model_path = match options.model_path {
                 Some(p) => p,
@@ -273,11 +274,11 @@ impl PaddleOcrVlBackend {
 
             let mut engine_guard = engine.lock();
             let img = decode.decode().map_err(decode_error)?.into_rgb8();
-            let output = engine_guard
-                .process_rgb_image_with_task(img, options.task, &super::ocr_stop_requested)
+            let (output, stop_reason) = engine_guard
+                .process_rgb_image_with_task_and_stop_reason(img, options.task, &super::ocr_stop_requested)
                 .map_err(|e| super::engine_error("PaddleOCR-VL inference failed", e))?;
 
-            Ok::<_, crate::XbergError>((output, image_bytes))
+            Ok::<_, crate::XbergError>((output, stop_reason, image_bytes))
         }))
         .await
         .map_err(crate::core::runtime::join_error)??;
@@ -293,13 +294,24 @@ impl PaddleOcrVlBackend {
                 plain_text_task,
             },
         )?;
-        super::push_truncation_warning(
-            &mut document.processing_warnings,
-            "candle-paddleocr-vl",
-            output.truncated,
-        );
+        document
+            .processing_warnings
+            .extend(paddleocr_vl_stop_warning(stop_reason));
         Ok(document)
     }
+}
+
+fn paddleocr_vl_stop_warning(reason: PaddleOcrVlStopReason) -> Option<crate::types::ProcessingWarning> {
+    let message = match reason {
+        PaddleOcrVlStopReason::EndOfAnswer => return None,
+        PaddleOcrVlStopReason::TokenLimit => {
+            "the model reached its new-token limit before the end of its answer; text may be missing"
+        }
+        PaddleOcrVlStopReason::Repetition => {
+            "the repetition guard stopped the model before the end of its answer; text may be missing"
+        }
+    };
+    Some(crate::core::diagnostics::warning("candle-paddleocr-vl", message))
 }
 
 /// Inherits the `RequiresUpright` default for `page_orientation_handling` — unmeasured, not validated (#657).
@@ -434,6 +446,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_paddleocr_vl_stop_has_only_its_own_warning() {
+        assert!(paddleocr_vl_stop_warning(PaddleOcrVlStopReason::EndOfAnswer).is_none());
+        for (reason, expected) in [
+            (
+                PaddleOcrVlStopReason::TokenLimit,
+                "the model reached its new-token limit before the end of its answer; text may be missing",
+            ),
+            (
+                PaddleOcrVlStopReason::Repetition,
+                "the repetition guard stopped the model before the end of its answer; text may be missing",
+            ),
+        ] {
+            let warning = paddleocr_vl_stop_warning(reason).expect("one incomplete-answer warning");
+            assert_eq!(warning.source, "candle-paddleocr-vl");
+            assert_eq!(warning.message, expected);
+        }
+    }
+
+    #[test]
     fn engine_pool_key_does_not_depend_on_the_task() {
         let key = pool_key("/models/paddleocr-vl", DevicePreference::Cpu);
         assert_eq!(key, ("/models/paddleocr-vl".to_string(), DevicePreference::Cpu));
@@ -464,7 +495,7 @@ mod tests {
         let model_path = temp.path().join("missing-model").to_string_lossy().into_owned();
         let config = OcrConfig {
             backend_options: Some(serde_json::json!({ "model_path": model_path, "device": "cpu" })),
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: limit,
                 ..Default::default()
             }),
@@ -483,7 +514,7 @@ mod tests {
         );
 
         let admitted_config = OcrConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 1 << 20,
                 ..Default::default()
             }),
@@ -513,7 +544,7 @@ mod tests {
                 "model_path": temp.path().join("missing-model"),
                 "device": "cpu",
             })),
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 15 * 1024,
                 ..Default::default()
             }),
@@ -608,7 +639,7 @@ mod tests {
             .set_len((limit + 1) as u64)
             .unwrap();
         let config = OcrConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: limit,
                 ..Default::default()
             }),
@@ -638,7 +669,7 @@ mod tests {
                 "model_path": temp.path().join("missing-model"),
                 "device": "cpu",
             })),
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: jpeg.len() + 3,
                 ..Default::default()
             }),

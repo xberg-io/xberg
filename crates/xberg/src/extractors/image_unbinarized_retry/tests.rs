@@ -1,8 +1,8 @@
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::extractors::security::SecurityLimits;
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::security::SecurityLimits;
 use crate::types::OcrConfidence;
 use crate::types::ProcessingWarning;
 use crate::types::extraction::BoundingBox;
@@ -11,6 +11,10 @@ use std::sync::{Arc, Mutex};
 
 type LineSpec<'a> = (&'a str, [u32; 4], &'a [(&'a str, [u32; 4])]);
 type OwnedLineSpec = (String, [u32; 4], Vec<(String, [u32; 4])>);
+
+fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_first: bool) -> bool {
+    super::merge(primary, candidate, None, keep_first)
+}
 
 fn element(text: &str, bounds: [u32; 4], level: OcrElementLevel) -> OcrElement {
     let [left, top, right, bottom] = bounds;
@@ -219,9 +223,9 @@ fn a_new_line_keeps_unique_words_that_overlap_an_existing_word_box() {
     assert_eq!(words, ["merged", "unique", "wide"]);
 }
 
-#[test]
-fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
-    let mut primary = with_raster_frame(
+#[tokio::test]
+async fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
+    let primary = with_raster_frame(
         document(&[(
             "alpha alpha",
             [100, 100, 400, 140],
@@ -243,9 +247,27 @@ fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
         200,
         100,
     );
-    assert!(merge(&mut primary, &candidate, false));
-    assert_eq!(primary.content, "alpha alpha bravo");
-    let bravo = primary
+    let mut legacy = primary.clone();
+    assert!(merge(&mut legacy, &candidate, false));
+    let candidate = with_raster_frame(candidate, 1000, 500);
+    let read = OcrPageRead {
+        document: candidate,
+        processed_size: Some((200, 100)),
+        psm: None,
+    };
+    let typed = reread_if_eligible(None, Some(OcrConfig::default()), primary, |_| async { Ok(read) })
+        .await
+        .expect("typed OCR reread succeeds");
+    assert_eq!(typed.content, "alpha alpha bravo");
+    let geometry = |document: &ExtractedDocument| {
+        document
+            .ocr_elements
+            .iter()
+            .map(|element| element.geometry.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(geometry(&typed), geometry(&legacy));
+    let bravo = typed
         .ocr_elements
         .iter()
         .find(|element| element.level == OcrElementLevel::Word && element.text == "bravo")

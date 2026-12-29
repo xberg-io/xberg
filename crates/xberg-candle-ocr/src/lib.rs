@@ -94,25 +94,12 @@ pub struct CandleOcrOutput {
 }
 
 /// Whether decoding stopped before the model emitted one of its `end_ids`.
-#[cfg(any(
-    feature = "trocr",
-    feature = "paddleocr-vl",
-    feature = "glm-ocr",
-    feature = "deepseek-ocr"
-))]
+#[cfg(any(feature = "trocr", feature = "glm-ocr", feature = "deepseek-ocr"))]
 pub(crate) fn stopped_early(generated: &[u32], end_ids: &[u32]) -> bool {
     generated.last().is_none_or(|id| !end_ids.contains(id))
 }
 
-#[cfg(all(
-    test,
-    any(
-        feature = "trocr",
-        feature = "paddleocr-vl",
-        feature = "glm-ocr",
-        feature = "deepseek-ocr"
-    )
-))]
+#[cfg(all(test, any(feature = "trocr", feature = "glm-ocr", feature = "deepseek-ocr")))]
 mod tests {
     use super::stopped_early;
 

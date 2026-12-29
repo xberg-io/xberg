@@ -24,7 +24,7 @@ mod text_layer_policy_tests;
 
 use super::NativeDocument;
 use crate::cancellation::CancellationToken;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::pdf::error::{PdfError, Result};
 use bytes::Bytes;
 use image::{DynamicImage, ImageFormat};
@@ -433,7 +433,7 @@ impl PageFallbackImage {
 pub(crate) fn page_ocr_fallback_image_bytes_with_limits(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Vec<PageFallbackImage> {
     use xberg_native_pdf::PdfFilter;
 

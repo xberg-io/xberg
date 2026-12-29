@@ -131,7 +131,7 @@ fn synthetic_table_doc(rows: &[&[&str]]) -> Vec<u8> {
 
 async fn extract_with_cell_limit(bytes: &[u8], max_table_cells: usize) -> Result<InternalDocument> {
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells,
             ..Default::default()
         }),
@@ -150,8 +150,8 @@ fn assert_cell_limit(error: crate::XbergError, cells: usize, max: usize) {
         panic!("expected a security error, got {error}");
     };
     assert!(
-        matches!(source.downcast_ref::<crate::extractors::security::SecurityError>(),
-        Some(crate::extractors::security::SecurityError::TooManyCells { cells: observed, max: configured })
+        matches!(source.downcast_ref::<crate::security::SecurityError>(),
+        Some(crate::security::SecurityError::TooManyCells { cells: observed, max: configured })
             if *observed == cells && *configured == max),
         "{source}"
     );
@@ -557,7 +557,7 @@ fn should_read_depth_zero_as_one_and_flatten_a_depth_past_the_maximum_gh3438() {
 
 #[test]
 fn should_count_nested_cells_against_the_table_cell_budget_gh3438() {
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 2,
         ..Default::default()
     };

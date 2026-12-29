@@ -101,7 +101,7 @@ fn should_leave_plain_prose_unstructured_for_markdown_output() {
 fn should_fail_when_the_parsed_tables_exceed_the_cell_limit() {
     let config = OcrConfig {
         output_format: Some(OutputFormat::Markdown),
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells: 1,
             ..Default::default()
         }),

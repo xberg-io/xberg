@@ -104,7 +104,7 @@ pub(super) fn html_budget_error() -> crate::XbergError {
 }
 
 impl HtmlBudget {
-    pub(super) fn new(limits: &crate::extractors::security::SecurityLimits) -> Self {
+    pub(super) fn new(limits: &crate::security::SecurityLimits) -> Self {
         Self {
             work: Cell::new(limits.max_iterations),
             bytes: Cell::new(limits.max_content_size),

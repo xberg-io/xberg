@@ -1,6 +1,6 @@
 //! Certify an intact OCR figure caption that a grid heuristic split into cells.
 
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 #[cfg(test)]
 use crate::types::formats::OcrTable;
 use crate::types::formats::OcrTableBoundingBox;

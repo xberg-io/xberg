@@ -48,7 +48,7 @@ fn assert_declared_density(bytes: &[u8], expected_x: (u32, u32), expected_y: (u3
 fn should_resolve_primary_tiff_density_for_nonstandard_dimensions() {
     let bytes = tagged_tiff(WIDTH, HEIGHT, (300, 1), (300, 1), 2);
     assert_declared_density(&bytes, (300, 1), (300, 1), 2);
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let decoded = decode_image_to_rgb8_with_security_limits(&bytes, &limits).expect("valid synthetic TIFF");
     assert_eq!(decoded.dimensions(), (WIDTH, HEIGHT));
     assert_eq!(resolve_known_source_dpi(None, &bytes, WIDTH, HEIGHT), Some(DPI));
@@ -121,7 +121,7 @@ fn should_leave_truncated_tiff_density_unknown() {
 #[test]
 fn should_preserve_tagged_tiff_pixels_when_target_matches_source_density() {
     let bytes = tagged_tiff(WIDTH, HEIGHT, (300, 1), (300, 1), 2);
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let decoded = decode_image_to_rgb8_with_security_limits(&bytes, &limits).expect("valid synthetic TIFF");
     let original = decoded.into_raw();
     let config = crate::types::ImageDpiConfig {
@@ -149,7 +149,7 @@ fn should_preserve_tagged_tiff_pixels_when_target_matches_source_density() {
 #[test]
 fn should_scale_tagged_tiff_by_its_physical_density_at_a_lower_target() {
     let bytes = tagged_tiff(130, 300, (300, 1), (300, 1), 2);
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let decoded = decode_image_to_rgb8_with_security_limits(&bytes, &limits).expect("valid synthetic TIFF");
     let config = crate::types::ImageDpiConfig {
         target_dpi: 150,

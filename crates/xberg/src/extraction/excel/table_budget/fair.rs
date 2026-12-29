@@ -10,7 +10,7 @@ use super::preflight_budget;
 use std::io::{Read, Seek};
 
 use crate::Result;
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 
 use super::{
     FormulaText, RowProgress, SkippedSheets, UnavailableFormulas, XlsxPreflight, is_cell_limit, validate_xlsx_sheet,

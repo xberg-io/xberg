@@ -31,7 +31,7 @@ pub(super) fn get_full_image_path(slide_path: &str, image_target: &str) -> Strin
     // and no ZIP archive can contain an entry with an empty name, so returning an empty
     // string is a safe sentinel: the lookup is guaranteed to miss rather than resolve to
     // something unintended. ~keep
-    crate::extractors::security::resolve_container_entry(base, image_target).unwrap_or_default()
+    crate::security::resolve_container_entry(base, image_target).unwrap_or_default()
 }
 
 #[cfg(test)]

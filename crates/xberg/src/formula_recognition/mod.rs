@@ -228,28 +228,33 @@ fn copy_bounded(reader: impl std::io::Read, writer: &mut impl std::io::Write, li
     Ok(())
 }
 
-/// Write `reader` to `staging`, leaving no file behind on failure.
-fn stage_bounded(reader: impl std::io::Read, staging: &std::path::Path, limit: u64) -> Result<(), String> {
-    let result = std::fs::File::create(staging)
-        .and_then(|mut file| copy_bounded(reader, &mut file, limit))
-        .map_err(|e| format!("write {} failed: {e}", staging.display()));
-    if result.is_err() {
-        let _ = std::fs::remove_file(staging);
-    }
-    result
+/// Each attempt owns its staging directory until publication or worker completion.
+fn stage_bounded(
+    reader: impl std::io::Read,
+    directory: &std::path::Path,
+    limit: u64,
+) -> Result<tempfile::TempDir, String> {
+    let staging = tempfile::Builder::new()
+        .prefix(".formula-")
+        .tempdir_in(directory)
+        .map_err(|e| format!("create staging directory in {} failed: {e}", directory.display()))?;
+    let path = staging.path().join("model");
+    let mut file = std::fs::File::create(&path).map_err(|e| format!("create {} failed: {e}", path.display()))?;
+    copy_bounded(reader, &mut file, limit).map_err(|e| format!("write {} failed: {e}", path.display()))?;
+    Ok(staging)
 }
 
-/// Download a file to a process-unique staging path. Publication (verify +
+/// Download a file to an attempt-owned staging path. Publication (verify +
 /// atomic rename under the in-process and cross-process locks, with the
 /// Windows replace fallback) is the layout model manager's `atomic_publish`.
-fn download_to_staging(url: &str, staging: &std::path::Path) -> Result<(), String> {
+fn download_to_staging(url: &str, directory: &std::path::Path) -> Result<tempfile::TempDir, String> {
     let response = ureq::get(url)
         .call()
         .map_err(|e| format!("download {url} failed: {e}"))?;
     if response.status() != 200 {
         return Err(format!("download {url} failed: HTTP {}", response.status()));
     }
-    stage_bounded(response.into_body().into_reader(), staging, MAX_MODEL_BYTES)
+    stage_bounded(response.into_body().into_reader(), directory, MAX_MODEL_BYTES)
         .map_err(|e| format!("download {url} failed: {e}"))
 }
 
@@ -282,13 +287,13 @@ pub fn ensure_models_in(dir: Option<&std::path::Path>) -> crate::Result<FormulaM
             )));
         }
         let url = format!("{RELEASE_BASE_URL}/{name}");
-        let staging = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-        let dl_staging = staging.clone();
-        crate::models::download::with_download_deadline(name, move || download_to_staging(&url, &dl_staging))
+        let staging_dir = dir.clone();
+        let staging = crate::models::download::with_download_deadline(name, move || {
+            download_to_staging(&url, &staging_dir)
+        })
+        .map_err(load_error)?;
+        crate::layout::model_manager::atomic_publish(&staging.path().join("model"), &target, &dir, sha256, name)
             .map_err(load_error)?;
-        let published = crate::layout::model_manager::atomic_publish(&staging, &target, &dir, sha256, name);
-        let _ = std::fs::remove_file(&staging);
-        published.map_err(load_error)?;
     }
 
     Ok(FormulaModelPaths {
@@ -1075,25 +1080,31 @@ mod tests {
     #[test]
     fn a_download_at_the_size_limit_is_staged_whole() {
         let directory = tempfile::tempdir().unwrap();
-        let staging = directory.path().join("model.tmp");
+        let staging = stage_bounded(&b"12345678"[..], directory.path(), 8).unwrap();
 
-        stage_bounded(&b"12345678"[..], &staging, 8).unwrap();
-
-        assert_eq!(std::fs::read(&staging).unwrap(), b"12345678");
+        assert_eq!(std::fs::read(staging.path().join("model")).unwrap(), b"12345678");
     }
 
     #[test]
     fn a_download_over_the_size_limit_leaves_no_staging_file() {
         let directory = tempfile::tempdir().unwrap();
-        let staging = directory.path().join("model.tmp");
 
-        let error = stage_bounded(&b"12345678"[..], &staging, 7).unwrap_err();
+        let error = stage_bounded(&b"12345678"[..], directory.path(), 7).unwrap_err();
 
-        assert_eq!(
-            error,
-            format!("write {} failed: body exceeds the 7 byte limit", staging.display())
-        );
-        assert!(!staging.exists());
+        assert!(error.ends_with("failed: body exceeds the 7 byte limit"));
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn overlapping_download_attempts_own_distinct_staging_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = stage_bounded(&b"first"[..], directory.path(), 8).unwrap();
+        let second = stage_bounded(&b"second"[..], directory.path(), 8).unwrap();
+        assert_ne!(first.path(), second.path());
+        drop(first);
+        assert_eq!(std::fs::read(second.path().join("model")).unwrap(), b"second");
+        drop(second);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 
     #[test]

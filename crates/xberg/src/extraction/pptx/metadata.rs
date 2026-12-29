@@ -294,7 +294,7 @@ fn resolve_notes_path<R: Read + Seek>(container: &mut PptxContainer<R>, slide_pa
         return Ok(None);
     };
     let base = slide_path.rsplit_once('/').map_or("", |(directory, _)| directory);
-    crate::extractors::security::resolve_container_entry(base, &target)
+    crate::security::resolve_container_entry(base, &target)
         .map(Some)
         .map_err(|error| {
             crate::error::XbergError::parsing(format!("Invalid speaker notes relationship target: {error}"))
@@ -403,8 +403,8 @@ mod tests {
 
     /// Default security limits for tests with no `ExtractionConfig` of their own to
     /// derive one from.
-    fn default_security_limits() -> crate::extractors::security::SecurityLimits {
-        crate::extractors::security::SecurityLimits::default()
+    fn default_security_limits() -> crate::security::SecurityLimits {
+        crate::security::SecurityLimits::default()
     }
 
     fn sld_id_lst_xml(slide_ids: &[(u32, &str)]) -> String {
