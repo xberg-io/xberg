@@ -59,6 +59,12 @@ enum RegionKind {
     Mixed,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageFooter {
+    Centered(usize),
+    LeftAlignedPair,
+}
+
 /// Contiguous run of bold-or-larger-font spans spanning ≥ 2 visual lines
 /// that the XY-cut splitter must treat as an atomic block. Built by
 /// `find_heading_runs` BEFORE recursive partitioning,
@@ -577,6 +583,105 @@ fn edge_recurs(lefts: &[f32], left: f32, font: f32) -> bool {
     let low = lefts.partition_point(|&x| x < left - font);
     let high = lefts.partition_point(|&x| x <= left + font);
     high - low >= MIN_COLUMN_ROWS
+}
+
+/// A narrow seam needs repeated long-line starts at the measured right edge.
+/// A single styled continuation near that edge is insufficient evidence.
+fn supported_narrow_edge(spans: &[TextSpan], indices: &[usize], right_start: f32) -> bool {
+    let rows: AHashSet<_> = indices
+        .iter()
+        .filter_map(|&i| {
+            let span = &spans[i];
+            (span.wmode == 0
+                && span.font_size > 0.0
+                && (span.bbox.left() - right_start).abs() <= (span.font_size * 0.1).min(1.0)
+                && span.bbox.width >= MIN_STRADDLING_INK_PTS
+                && span
+                    .text
+                    .split_whitespace()
+                    .filter(|w| w.chars().any(char::is_alphabetic))
+                    .take(3)
+                    .count()
+                    == 3)
+                .then_some(span.bbox.top().round() as i32)
+        })
+        .collect();
+    rows.len() >= MIN_COLUMN_ROWS
+}
+
+/// A positive gap at the independently supported right edge is a column seam,
+/// even when the ordinary intra-line gap threshold would join the spans.
+fn supported_narrow_seam(start: f32, end: f32, right_start: f32, font: f32) -> bool {
+    start > end && (start - right_start).abs() <= (font * 0.1).min(1.0)
+}
+
+/// Whether a visual line spans the corridor as one connected heading, rather
+/// than two independently supported column lines sharing a baseline.
+fn line_crosses_corridor(
+    spans: &[TextSpan],
+    line: &[usize],
+    left_end: f32,
+    right_start: f32,
+    supported_edge: bool,
+) -> bool {
+    if line.iter().any(|&i| spans[i].wmode != 0) {
+        return false;
+    }
+    let mut order = line.to_vec();
+    order.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
+    let Some(&first) = order.first() else { return false };
+    let mut left = spans[first].bbox.left();
+    let mut right = spans[first].bbox.right();
+    for &i in order.iter().skip(1) {
+        let span = &spans[i];
+        if span.bbox.left() - right >= COLUMN_SEAM_MIN_GAP_EM * span.font_size
+            || (supported_edge && supported_narrow_seam(span.bbox.left(), right, right_start, span.font_size))
+        {
+            if left < left_end && right > right_start {
+                return true;
+            }
+            left = span.bbox.left();
+            right = span.bbox.right();
+        } else {
+            right = right.max(span.bbox.right());
+        }
+    }
+    left < left_end && right > right_start
+}
+
+/// Extend a long left-column line through adjacent styled spans without
+/// crossing the independently measured start of the right column.
+fn connected_left_end(spans: &[TextSpan], indices: &[usize], left: &[usize], right_start: f32) -> f32 {
+    let mut end = left
+        .iter()
+        .map(|&i| spans[i].bbox.right())
+        .fold(f32::NEG_INFINITY, f32::max);
+    if indices.len() > 512 {
+        return end;
+    }
+    let seeds = span_mask(left);
+    for mut line in group_indices_into_lines(spans, indices) {
+        line.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
+        for (at, &seed) in line.iter().enumerate() {
+            if !seeds.contains(&seed) {
+                continue;
+            }
+            let mut right = spans[seed].bbox.right();
+            for &i in &line[at + 1..] {
+                let span = &spans[i];
+                if span.wmode != 0
+                    || span.bbox.left() >= right_start
+                    || span.bbox.right() > right_start
+                    || span.bbox.left() - right > COLUMN_SEAM_MIN_GAP_EM * span.font_size
+                {
+                    break;
+                }
+                right = right.max(span.bbox.right());
+            }
+            end = end.max(right);
+        }
+    }
+    end
 }
 
 /// `line` as two pieces, one on each side of `split_x`, when a gap between its spans at least
@@ -1422,6 +1527,119 @@ impl XYCutStrategy {
             .collect()
     }
 
+    /// Find an isolated footer immediately above a page number. Centered lines must cross the
+    /// caller's measured corridor. A left-aligned pair needs stronger isolation from the body.
+    fn styled_footer_before_page_number(
+        spans: &[TextSpan],
+        indices: &[usize],
+        number: usize,
+        layout: PageFooter,
+    ) -> Option<(Vec<usize>, Vec<usize>, f32, f32)> {
+        let line_count = match layout {
+            PageFooter::Centered(count) => count,
+            PageFooter::LeftAlignedPair => 2,
+        };
+        let left_aligned = layout == PageFooter::LeftAlignedPair;
+        let n = &spans[number];
+        let others: Vec<_> = indices.iter().copied().filter(|&i| i != number).collect();
+        let mut lines = group_indices_into_lines(spans, &others);
+        let first = lines.len().checked_sub(line_count)?;
+        let (body_lines, footer_lines) = lines.split_at_mut(first);
+        if body_lines.is_empty() {
+            return None;
+        }
+        let mut footer = Vec::new();
+        let mut common_left = f32::NEG_INFINITY;
+        let mut common_right = f32::INFINITY;
+        let mut previous: Option<(Rect, f32)> = None;
+        let mut upper_bottom = None;
+        let mut max_note_size: f32 = 0.0;
+        for line in footer_lines {
+            // Keep the existing single-line path scoped to styled runs. A two-line
+            // footer can have an ordinary unsplit span on either line.
+            if line_count == 1 && line.len() <= 1 {
+                return None;
+            }
+            line.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
+            let mut bounds = spans[*line.first()?].bbox;
+            let mut size: f32 = 0.0;
+            for &i in line.iter() {
+                let span = &spans[i];
+                if span.wmode != 0 || span.bbox.left() - bounds.right() > span.font_size * 0.5 {
+                    return None;
+                }
+                bounds = bounds.union(&span.bbox);
+                size = size.max(span.font_size);
+            }
+            let center_distance = (n.bbox.center().x - bounds.center().x).abs();
+            if left_aligned {
+                if bounds.width < size * 4.0 {
+                    return None;
+                }
+            } else if !(0.0..=(bounds.width * 0.1).max(size * 2.0)).contains(&center_distance) {
+                return None;
+            }
+            if let Some((upper, upper_size)) = previous {
+                let separation = upper.top() - bounds.bottom();
+                let max_size = size.max(upper_size);
+                if !(0.0..=max_size).contains(&separation)
+                    || (upper_size - size).abs() > max_size * 0.1
+                    || (left_aligned && (upper.left() - bounds.left()).abs() > 1.0)
+                {
+                    return None;
+                }
+            } else {
+                upper_bottom = Some(bounds.bottom());
+                let (footer_edge, body_edge): (f32, fn(&Rect) -> f32) = if line_count == 2 {
+                    (bounds.bottom(), Rect::top)
+                } else {
+                    (bounds.top(), Rect::bottom)
+                };
+                if !body_lines
+                    .iter()
+                    .flatten()
+                    .all(|&i| footer_edge + size * 0.5 <= body_edge(&spans[i].bbox))
+                {
+                    return None;
+                }
+            }
+            common_left = common_left.max(bounds.left());
+            common_right = common_right.min(bounds.right());
+            footer.extend(line.iter().copied());
+            max_note_size = max_note_size.max(size);
+            previous = Some((bounds, size));
+        }
+        let (lowest, size) = previous?;
+        let (number_edge, footer_edge) = if line_count == 2 {
+            (n.bbox.bottom(), lowest.top())
+        } else {
+            (n.bbox.top(), lowest.bottom())
+        };
+        let in_footer = span_mask(&footer);
+        let body: Vec<_> = others.into_iter().filter(|i| !in_footer.contains(i)).collect();
+        if left_aligned {
+            let body_bounds = body.iter().map(|&i| spans[i].bbox).reduce(|a, b| a.union(&b))?;
+            let mut body_sizes: Vec<_> = body
+                .iter()
+                .map(|&i| &spans[i])
+                .filter(|span| span.bbox.width >= 8.0 * span.font_size)
+                .map(|span| span.font_size)
+                .collect();
+            body_sizes.sort_by(f32::total_cmp);
+            let body_size = *body_sizes.get(body_sizes.len() / 2)?;
+            // A left-aligned note can end before the gutter. Only treat it as a footer
+            // when smaller type and a large blank band distinguish it from a body tail.
+            if !(max_note_size <= body_size * 0.85
+                && body_bounds.top() - upper_bottom? >= body_size * 8.0
+                && (common_left - body_bounds.left()).abs() <= 2.0
+                && (n.bbox.center().x - body_bounds.center().x).abs() <= body_size * 2.0)
+            {
+                return None;
+            }
+        }
+        (number_edge + size * 0.5 <= footer_edge).then_some((body, footer, common_left, common_right))
+    }
+
     /// The lowest line of the region and the indices above it, when that line closes the column
     /// set split at `gutter_x` (`closes_column_set`, the rule the dense two-column repair applies
     /// too): the line is read after every column above it.
@@ -1543,6 +1761,46 @@ impl XYCutStrategy {
         // Classify once and pass to both prose detectors below; each gated on
         // `classify_region_kind == Prose` and re-ran the same line clustering. ~keep
         let region_kind = self.classify_region_kind(all_spans, indices);
+        // A page number can prevent the recovered-column gate from firing.
+        // Remove a connected, isolated styled footer only after the remaining
+        // text independently establishes the physical two-column corridor.
+        if region_kind == RegionKind::Prose
+            && indices.len() <= 512
+            && let Some(number) = indices
+                .iter()
+                .copied()
+                .min_by(|&a, &b| all_spans[a].bbox.bottom().total_cmp(&all_spans[b].bbox.bottom()))
+        {
+            let n = &all_spans[number];
+            let text = n.text.trim();
+            if n.wmode == 0
+                && !text.is_empty()
+                && text.len() <= 4
+                && text.bytes().all(|b| b.is_ascii_digit())
+                && n.bbox.width <= n.font_size * 4.0
+            {
+                for layout in [
+                    PageFooter::Centered(2),
+                    PageFooter::LeftAlignedPair,
+                    PageFooter::Centered(1),
+                ] {
+                    if let Some((body, footer, left, right)) =
+                        Self::styled_footer_before_page_number(all_spans, indices, number, layout)
+                    {
+                        let body_kind = self.classify_region_kind(all_spans, &body);
+                        if let Some((_, Some((left_end, right_start)))) =
+                            self.detect_columns_with_terminal_label(all_spans, &body, body_kind)
+                            && (layout == PageFooter::LeftAlignedPair || (left < left_end && right > right_start))
+                        {
+                            let mut result = self.partition_indexed_in(all_spans, &body, depth + 1, in_header);
+                            result.push(footer);
+                            result.push(vec![number]);
+                            return result;
+                        }
+                    }
+                }
+            }
+        }
         let original_prose = self.detect_two_column_prose(all_spans, indices, region_kind);
         let recovered = original_prose
             .is_none()
@@ -1569,6 +1827,72 @@ impl XYCutStrategy {
         // the recovered cut. Never peel a shared paragraph gap: both sides
         // contain ordinary column lines there.
         if let Some((_, Some((left_end, right_start)))) = recovered {
+            // An isolated full-width heading between two independently
+            // supported column sets must stay between those sets. Do not
+            // apply this to ordinary cuts or shared paragraph gaps.
+            if indices.len() <= 512 {
+                let lines = group_indices_into_lines(all_spans, indices);
+                let supported_edge = supported_narrow_edge(all_spans, indices, right_start);
+                let crosses =
+                    |line: &[usize]| line_crosses_corridor(all_spans, line, left_end, right_start, supported_edge);
+                let mut start = 0;
+                while start < lines.len() {
+                    if !crosses(&lines[start]) {
+                        start += 1;
+                        continue;
+                    }
+                    let mut end = start + 1;
+                    while end < lines.len() && crosses(&lines[end]) {
+                        end += 1;
+                    }
+                    let band: Vec<_> = lines[start..end].iter().flatten().copied().collect();
+                    let above: Vec<_> = lines[..start].iter().flatten().copied().collect();
+                    let below: Vec<_> = lines[end..].iter().flatten().copied().collect();
+                    let top = band
+                        .iter()
+                        .map(|&i| all_spans[i].bbox.top())
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let bottom = band
+                        .iter()
+                        .map(|&i| all_spans[i].bbox.bottom())
+                        .fold(f32::INFINITY, f32::min);
+                    let gap = band.iter().map(|&i| all_spans[i].font_size).fold(0.0, f32::max) * 0.25;
+                    let supported = |side: &[usize]| {
+                        let mut left = 0;
+                        let mut right = 0;
+                        for &i in side {
+                            let s = &all_spans[i];
+                            if s.text
+                                .split_whitespace()
+                                .filter(|w| w.chars().any(char::is_alphabetic))
+                                .take(3)
+                                .count()
+                                < 3
+                            {
+                                continue;
+                            }
+                            if s.bbox.right() <= left_end {
+                                left += 1;
+                            }
+                            if s.bbox.left() >= right_start {
+                                right += 1;
+                            }
+                        }
+                        left >= 4 && right >= 4
+                    };
+                    if supported(&above)
+                        && supported(&below)
+                        && above.iter().all(|&i| all_spans[i].bbox.bottom() >= top + gap)
+                        && below.iter().all(|&i| all_spans[i].bbox.top() + gap <= bottom)
+                    {
+                        let mut result = self.partition_indexed_in(all_spans, &above, depth + 1, in_header);
+                        result.push(self.sort_indices(all_spans, &band));
+                        result.extend(self.partition_indexed_in(all_spans, &below, depth + 1, in_header));
+                        return result;
+                    }
+                    start = end;
+                }
+            }
             // A centered page number can sit below a full-width footer. The
             // absolute bottom span alone then hides the footer from the usual
             // outer-band peel. Require both spans to be isolated and the
@@ -1586,6 +1910,21 @@ impl XYCutStrategy {
                     && n.wmode == 0
                     && n.bbox.width <= n.font_size * 4.0;
                 if is_page_number {
+                    for line_count in [2, 1] {
+                        if let Some((body, footer, left, right)) = Self::styled_footer_before_page_number(
+                            all_spans,
+                            indices,
+                            number,
+                            PageFooter::Centered(line_count),
+                        ) && left < left_end
+                            && right > right_start
+                        {
+                            let mut result = self.partition_indexed_in(all_spans, &body, depth + 1, in_header);
+                            result.push(footer);
+                            result.push(vec![number]);
+                            return result;
+                        }
+                    }
                     let footer = indices
                         .iter()
                         .copied()
@@ -1700,6 +2039,51 @@ impl XYCutStrategy {
                 return self.partition_prose_columns(all_spans, indices, left, right, depth, in_header);
             }
         }
+        // A few short labels can create extra start clusters even when two
+        // prose columns have strong independent support. Do not peel a
+        // paragraph gap: only a physical corridor and separated outer bands
+        // justify this fallback. ~keep
+        if original_prose.is_none()
+            && let Some((gutter_x, right_start, header, body, footer)) =
+                self.detect_supported_columns_with_outer_bands(all_spans, indices, region_kind)
+        {
+            // Keep a styled continuation with the preceding column when the
+            // gap on its own baseline is too small to be a column seam.
+            // This applies only to the independently supported fallback.
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            let supported_edge = supported_narrow_edge(all_spans, &body, right_start);
+            for mut line in group_indices_into_lines(all_spans, &body) {
+                line.sort_by(|&a, &b| all_spans[a].bbox.left().total_cmp(&all_spans[b].bbox.left()));
+                let mut run_right = f32::NEG_INFINITY;
+                let mut on_left = true;
+                for i in line {
+                    let span = &all_spans[i];
+                    if span.bbox.left() - run_right >= COLUMN_SEAM_MIN_GAP_EM * span.font_size
+                        || (supported_edge
+                            && supported_narrow_seam(span.bbox.left(), run_right, right_start, span.font_size))
+                    {
+                        on_left = span.bbox.left() < gutter_x;
+                    }
+                    if on_left {
+                        left.push(i);
+                    } else {
+                        right.push(i);
+                    }
+                    run_right = run_right.max(span.bbox.right());
+                }
+            }
+            let mut result = Vec::new();
+            if !header.is_empty() {
+                result.push(self.sort_indices(all_spans, &header));
+            }
+            result.extend(self.partition_prose_columns(all_spans, &body, left, right, depth, in_header));
+            if !footer.is_empty() {
+                result.push(self.sort_indices(all_spans, &footer));
+            }
+            return result;
+        }
+
         let prose_gutter = original_prose;
         let mut narrow_gutter: Option<Option<f32>> = None;
         let column_gutter = prose_gutter.or_else(|| {
@@ -1778,27 +2162,6 @@ impl XYCutStrategy {
                 );
                 return self.partition_prose_columns(all_spans, indices, left, right, depth, in_header);
             }
-        }
-
-        // A few short labels can create extra start clusters even when two
-        // prose columns have strong independent support. Do not peel a
-        // paragraph gap: only a physical corridor and separated outer bands
-        // justify this fallback. ~keep
-        if original_prose.is_none()
-            && let Some((gutter_x, header, body, footer)) =
-                self.detect_supported_columns_with_outer_bands(all_spans, indices, region_kind)
-        {
-            let (left, right): (Vec<usize>, Vec<usize>) =
-                body.iter().copied().partition(|&i| all_spans[i].bbox.left() < gutter_x);
-            let mut result = Vec::new();
-            if !header.is_empty() {
-                result.push(self.sort_indices(all_spans, &header));
-            }
-            result.extend(self.partition_prose_columns(all_spans, &body, left, right, depth, in_header));
-            if !footer.is_empty() {
-                result.push(self.sort_indices(all_spans, &footer));
-            }
-            return result;
         }
 
         // Detect single-column body text up-front and skip all spatial
@@ -2416,7 +2779,7 @@ impl XYCutStrategy {
         spans: &[TextSpan],
         indices: &[usize],
         kind: RegionKind,
-    ) -> Option<(f32, Vec<usize>, Vec<usize>, Vec<usize>)> {
+    ) -> Option<(f32, f32, Vec<usize>, Vec<usize>, Vec<usize>)> {
         if kind != RegionKind::Prose || !(20..=512).contains(&indices.len()) {
             return None;
         }
@@ -2496,7 +2859,9 @@ impl XYCutStrategy {
             return None;
         }
         left_ends.sort_by(f32::total_cmp);
-        let left_end = left_ends[(left_ends.len() - 1) * 9 / 10];
+        // A supported long line still belongs to the left column when its
+        // styled continuation extends beyond the percentile of other lines.
+        let left_end = *left_ends.last()?;
         if right_start - left_end < 4.0 {
             return None;
         }
@@ -2539,7 +2904,15 @@ impl XYCutStrategy {
         }
         let core_lo = left_lo.max(right_lo);
         let core_hi = left_hi.min(right_hi);
-        let crosses = |i: usize| spans[i].bbox.left() < gutter && spans[i].bbox.right() > gutter;
+        let supported_edge = supported_narrow_edge(spans, indices, right_start);
+        let mut band_spans = AHashSet::new();
+        for line in group_indices_into_lines(spans, indices) {
+            if line_crosses_corridor(spans, &line, left_end, right_start, supported_edge) {
+                band_spans.extend(line);
+            }
+        }
+        let crosses =
+            |i: usize| band_spans.contains(&i) || (spans[i].bbox.left() < gutter && spans[i].bbox.right() > gutter);
         // A column may end earlier than the other. Bound each outer band
         // by the first crossing on that side so the remaining single-column
         // lines are still ordered with their column.
@@ -2579,7 +2952,7 @@ impl XYCutStrategy {
         {
             return None;
         }
-        Some((gutter, header, body, footer))
+        Some((gutter, right_start, header, body, footer))
     }
 
     /// Recover two-column prose masked by a short terminal label after the
@@ -2660,7 +3033,7 @@ impl XYCutStrategy {
                     .into_iter()
                     .filter(|s| (s.bbox.left() - right_start).abs() <= 30.0)
                     .collect();
-                let left: Vec<&TextSpan> = indices
+                let left: Vec<usize> = indices
                     .iter()
                     .copied()
                     .filter(|&i| {
@@ -2668,12 +3041,11 @@ impl XYCutStrategy {
                             && all_spans[i].bbox.left() < right_start
                             && all_spans[i].bbox.right() <= right_start
                     })
-                    .map(|i| &all_spans[i])
                     .collect();
                 // Measure the physical corridor from body lines, excluding the
                 // terminal label and full-width headings. The start-cluster
                 // midpoint can be inside the left column.
-                let left_end = left.iter().map(|s| s.bbox.right()).fold(f32::NEG_INFINITY, f32::max);
+                let left_end = connected_left_end(all_spans, indices, &left, right_start);
                 let right_start = aligned.iter().map(|s| s.bbox.left()).fold(f32::INFINITY, f32::min);
                 (left.len() >= 4
                     && aligned.len() >= 4
