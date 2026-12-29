@@ -3579,6 +3579,39 @@ fn a_symbol_dot_leader_row_the_table_holds_is_printed_once() {
         use_cache: false,
         ..Default::default()
     };
+    let is_symbol_row = |line: &str| {
+        let Some(row) = line.trim().strip_prefix('|').and_then(|row| row.strip_suffix('|')) else {
+            return false;
+        };
+        let mut cells: Vec<_> = row.split('|').map(str::trim).collect();
+        while cells.last() == Some(&"") {
+            cells.pop();
+        }
+        let [label_cells @ .., "$640", "2.7%", "-9"] = cells.as_slice() else {
+            return false;
+        };
+        let (label, leader, leader_slots) = match label_cells {
+            [label, leader @ ..] if label.trim_end_matches('.').trim_end() == "Field lights" => (label, leader, 3),
+            ["Field", label, leader @ ..] if label.trim_end_matches('.').trim_end() == "lights" => (label, leader, 2),
+            _ => return false,
+        };
+        let Some((last, padding)) = leader.split_last() else {
+            return true;
+        };
+        // In the seven-column layout only the last slot before the amounts can hold the dots.
+        leader.len() == leader_slots
+            && padding.iter().all(|cell| cell.is_empty())
+            && (last.is_empty() || (!label.ends_with('.') && last.bytes().all(|byte| byte == b'.')))
+    };
+    assert!(is_symbol_row("| Field lights | $640 | 2.7% | -9 |"));
+    assert!(is_symbol_row("| Field | lights .......... | | | $640 | 2.7% | -9 |"));
+    assert!(is_symbol_row("| Field lights | | | .......... | $640 | 2.7% | -9 | |"));
+    assert!(!is_symbol_row("| Field | | lights | $640 | 2.7% | -9 |"));
+    assert!(!is_symbol_row("| Field | lights | .......... | | $640 | 2.7% | -9 |"));
+    assert!(!is_symbol_row("| Field lights | $640 | | 2.7% | -9 |"));
+    assert!(!is_symbol_row("| Field | lights | -9 | $640 | 2.7% |"));
+    assert!(!is_symbol_row("| Field lights | $640 2.7% -9 |"));
+
     let row_in_document = |policy| {
         let result = process_image_with_cache_and_policy(
             image,
@@ -3591,9 +3624,8 @@ fn a_symbol_dot_leader_row_the_table_holds_is_printed_once() {
         .unwrap();
         assert_eq!(result.tables.len(), 1, "the table holds the rows");
         let markdown = &result.tables[0].markdown;
-        for word in ["Field lights", "$640", "2.7%", "-9"] {
-            assert!(markdown.contains(word), "{word} in {markdown}");
-        }
+        let symbol_rows = markdown.lines().filter(|line| is_symbol_row(line)).count();
+        assert_eq!(symbol_rows, 1, "the table holds the whole symbol row: {markdown}");
         result
             .internal_document
             .as_ref()
