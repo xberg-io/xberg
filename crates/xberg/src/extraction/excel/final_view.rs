@@ -14,6 +14,7 @@ use std::io::{Cursor, Read, Seek};
 
 use crate::error::{Result, XbergError};
 use crate::extraction::ooxml::rels::{Relationship, parse_relationships};
+use crate::extraction::package::Package;
 use crate::extractors::security::{SecurityError, SecurityLimits};
 use crate::types::{ExcelSheet, ProcessingWarning};
 
@@ -260,6 +261,20 @@ pub(super) fn read_zip_member<R: Read + Seek>(
     read_limited_member(&mut member, size, limit)
 }
 
+/// Resolve a spreadsheet part as Calamine does, then read it under the package budget.
+fn read_visibility_member<R: Read + Seek>(package: &mut Package<R>, path: &str) -> Option<Vec<u8>> {
+    let archive = package.archive_mut();
+    let name = if archive.index_for_name(path).is_some() {
+        path.to_owned()
+    } else {
+        archive.file_names().find_map(|name| {
+            let name = name.ok()?;
+            part_names_match(name.as_ref(), path).then(|| name.into_owned())
+        })?
+    };
+    package.read_member(&name).ok().flatten()
+}
+
 fn read_limited_member<R: Read>(member: &mut R, size: u64, limit: usize) -> Option<Vec<u8>> {
     if size > limit as u64 {
         return None;
@@ -292,7 +307,11 @@ pub(super) fn part_names_match(entry: &str, name: &str) -> bool {
 /// `xl/workbook.xml` would lose the visibility hints of such a workbook.
 pub(super) fn workbook_part_path<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, limit: usize) -> Option<String> {
     let relationships = read_zip_member(archive, "_rels/.rels", limit)?;
-    well_formed_relationships(&relationships)?
+    workbook_part_from_relationships(&relationships)
+}
+
+fn workbook_part_from_relationships(relationships: &[u8]) -> Option<String> {
+    well_formed_relationships(relationships)?
         .into_iter()
         .find(|relationship| relationship.rel_type.ends_with("/officeDocument"))
         .filter(|relationship| !relationship.target.is_empty())
@@ -324,21 +343,23 @@ pub(super) fn split_part_path(path: &str) -> (&str, &str) {
 /// keeps hidden rows and columns and reports why through an `excel_final_view`
 /// processing warning.
 pub(crate) fn read_xlsx_visibility<R: Read + Seek>(
-    archive: &mut zip::ZipArchive<R>,
-    limits: &SecurityLimits,
+    package: &mut Package<R>,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> XlsxVisibilityHints {
-    let Some(workbook_part) = workbook_part_path(archive, limits.max_archive_size) else {
+    let Some(workbook_part) = read_visibility_member(package, "_rels/.rels")
+        .as_deref()
+        .and_then(workbook_part_from_relationships)
+    else {
         warn_unreadable_worksheet_visibility(warnings, "the workbook part could not be located".to_owned());
         return XlsxVisibilityHints::default();
     };
     let (workbook_dir, workbook_name) = split_part_path(&workbook_part);
     let relationships_part = format!("{workbook_dir}_rels/{workbook_name}.rels");
-    let Some(workbook) = read_zip_member(archive, &workbook_part, limits.max_archive_size) else {
+    let Some(workbook) = read_visibility_member(package, &workbook_part) else {
         warn_unreadable_worksheet_visibility(warnings, format!("{workbook_part} could not be read"));
         return XlsxVisibilityHints::default();
     };
-    let Some(relationships) = read_zip_member(archive, &relationships_part, limits.max_archive_size) else {
+    let Some(relationships) = read_visibility_member(package, &relationships_part) else {
         warn_unreadable_worksheet_visibility(warnings, format!("{relationships_part} could not be read"));
         return XlsxVisibilityHints::default();
     };
@@ -350,7 +371,7 @@ pub(crate) fn read_xlsx_visibility<R: Read + Seek>(
     let mut sheets = HashMap::with_capacity(paths.len());
     let mut unreadable = 0usize;
     for (name, path) in paths {
-        let Some(xml) = read_zip_member(archive, &path, limits.max_archive_size) else {
+        let Some(xml) = read_visibility_member(package, &path) else {
             unreadable += 1;
             continue;
         };
@@ -1365,9 +1386,10 @@ mod tests {
     #[test]
     fn should_warn_when_xlsx_visibility_cannot_be_read() {
         let bytes = zip_with(&[("xl/workbook.xml", "<workbook/>")]);
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("a readable archive");
+        let archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("a readable archive");
+        let mut package = Package::validated(archive, &SecurityLimits::default());
         let mut warnings = Vec::new();
-        let hints = read_xlsx_visibility(&mut archive, &SecurityLimits::default(), &mut warnings);
+        let hints = read_xlsx_visibility(&mut package, &mut warnings);
         assert!(hints.sheets.is_empty());
         assert_eq!(warnings.len(), 1);
         assert_eq!(warnings[0].source, "excel_final_view");
@@ -1418,15 +1440,58 @@ mod tests {
                 </worksheet>"#,
             ),
         ]);
-        let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("a readable archive");
+        let archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("a readable archive");
+        let mut package = Package::validated(archive, &SecurityLimits::default());
         let mut warnings = Vec::new();
-        let hints = read_xlsx_visibility(&mut archive, &SecurityLimits::default(), &mut warnings);
+        let hints = read_xlsx_visibility(&mut package, &mut warnings);
 
         let sheet = hints
             .get("Sheet1")
             .expect("the workbook part resolves through the package relationship");
         assert!(sheet.row_is_hidden(0));
         assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn visibility_members_follow_the_content_limit_and_calamine_paths() {
+        let sheet = format!(
+            r#"<worksheet><sheetData><row r="1" hidden="1"/></sheetData><!--{}--></worksheet>"#,
+            "x".repeat(512)
+        );
+        let bytes = zip_with(&[
+            (
+                "_rels/.rels",
+                r#"<Relationships><Relationship Id="rId1" Type="urn:/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                r#"<workbook><sheets><sheet name="Sheet1" id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships><Relationship Id="rId1" Type="urn:/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            ("XL\\WORKSHEETS\\SHEET1.XML", &sheet),
+        ]);
+
+        for (limit, readable) in [(256, false), (2048, true)] {
+            let limits = SecurityLimits {
+                max_content_size: limit,
+                ..SecurityLimits::default()
+            };
+            let mut package = Package::open(Cursor::new(bytes.as_slice()), &limits).expect("valid package");
+            let mut warnings = Vec::new();
+            let hints = read_xlsx_visibility(&mut package, &mut warnings);
+            assert_eq!(
+                hints.get("Sheet1").is_some_and(|sheet| sheet.row_is_hidden(0)),
+                readable
+            );
+            assert_eq!(warnings.is_empty(), readable);
+            if !readable {
+                assert_eq!(warnings[0].source, "excel_final_view");
+                assert!(warnings[0].message.contains("worksheet(s) could not be parsed"));
+            }
+        }
     }
 
     #[test]
