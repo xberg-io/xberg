@@ -152,6 +152,60 @@ jobs:
                   print(f"Swift command probe mise-exec: startup-errors={sum(bool(startup_error.search(line)) for line in lines)}")
           PYTHON
 
+      - name: Preflight the exact Swift native before-hook
+        shell: bash
+        timeout-minutes: 120
+        env:
+          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          XBERG_SWIFT_BINDING_COVERAGE: "1"
+          SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes,interactive=no,symbolicate=full,threads=all,registers=all,images=all,demangle=yes"
+        run: |
+          umask 077
+          log=$(mktemp "$RUNNER_TEMP/swift-native-hook.XXXXXX")
+          trap 'rm -f -- "$log"' EXIT
+          start=$SECONDS
+          status=0
+          RUST_LOG=info mise exec -- sh -c 'printf "%s\n" swift-native-shell-entered; exec cargo build --release -p xberg-swift' >"$log" 2>&1 || status=$?
+          echo "Swift native preflight exit status: $status; elapsed seconds: $((SECONDS - start))"
+          python3 - "$log" <<'PYTHON' || echo "Swift native preflight classification unavailable"
+          import collections
+          import re
+          import sys
+
+          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          patterns = {
+              "shell-entered": r"^swift-native-shell-entered\s*$",
+              "cargo-build-error": r"^\s*error(?:\[E\d{4}\])?: (?:could not compile|failed to run custom build command)",
+              "cargo-setup": r"(?i)could not find `Cargo.toml`|failed to (?:parse manifest|load manifest|read lock file|select a version|download|fetch)|no matching package named|toolchain .* is not installed|cargo: (?:command )?not found",
+              "linker": r"(?i)linking with .* failed|linker .* not found|undefined symbols? for architecture|library not found for|symbol\(s\) not found|ld: (?:library|framework) .* not found|linker command failed",
+              "disk-space": r"(?i)no space left on device|disk quota exceeded",
+              "sccache": r"(?i)sccache.*\b(?:error|failed|cannot)\b|\b(?:error|failed)\b.*sccache",
+              "pkg-config": r"(?i)could not (?:run|find) pkg-config|pkg-config exited|system library .* was not found",
+              "process-killed": r"(?i)signal: [0-9]+|sigkill|killed: 9|out of memory",
+              "mise-startup": r"(?i)\bmise\b.*\b(?:error|failed)\b|error loading config|not trusted",
+          }
+          categories = {key: re.compile(pattern) for key, pattern in patterns.items()}
+          rustc_error = re.compile(r"^\s*error\[(E\d{4})\]:")
+          counts = collections.Counter()
+          codes = collections.Counter()
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  line = ansi.sub("", line)
+                  for label, pattern in categories.items():
+                      if pattern.search(line):
+                          counts[label] += 1
+                  match = rustc_error.match(line)
+                  if match:
+                      codes[match[1]] += 1
+          for label, count in sorted(counts.items()):
+              print(f"Swift native preflight {label}: {count}")
+          for code, count in sorted(codes.items()):
+              print(f"Swift native preflight rustc {code}: {count}")
+          PYTHON
+          exit "$status"
+
       - name: Run e2e tests (swift, instrumented)
         id: run-swift-e2e
         shell: bash
