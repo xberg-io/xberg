@@ -45,7 +45,12 @@ ocr_build_source() {
   local name="$1" version="$2" url="$3" digest="$4"
   shift 4
   local archive="$work_dir/$name.tar.gz"
-  curl --retry 8 --retry-max-time 300 --retry-all-errors --max-time 300 -fsSL -o "$archive" "$url"
+  local curl_retry_options=(--retry 8 --retry-max-time 300)
+  # The manylinux_2_28 image ships curl 7.61, which lacks --retry-all-errors.
+  if curl --retry-all-errors --version >/dev/null 2>&1; then
+    curl_retry_options+=(--retry-all-errors)
+  fi
+  curl "${curl_retry_options[@]}" --max-time 300 -fsSL -o "$archive" "$url"
   printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
   tar -xzf "$archive" -C "$work_dir"
   if [ "$name" = tesseract ]; then

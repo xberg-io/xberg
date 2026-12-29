@@ -115,6 +115,7 @@ fn test_epub_extractor_supported_mime_types() {
 #[test]
 fn should_detect_cover_asset_already_rendered_by_spine() {
     let documents = vec![content::EpubSpineDocument {
+        objects_only: false,
         file_path: "OEBPS/text/cover.xhtml".to_string(),
         xhtml: r#"<html><body><img src="../images/cover.jpg" alt="Cover"/></body></html>"#.to_string(),
     }];
@@ -157,7 +158,8 @@ fn test_epub_full_dublin_core_metadata() {
 </package>"#;
 
     let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
-    let (package, _warnings) = metadata::parse_opf(opf, "", &mut budget).expect("Metadata parse failed");
+    let (package, _warnings) = metadata::parse_opf(opf, "", &mut budget, SecurityLimits::default().max_iterations)
+        .expect("Metadata parse failed");
     let epub_meta = &package.metadata;
     assert_eq!(epub_meta.title, Some("Test Book".to_string()));
     assert_eq!(epub_meta.coverage, Some("Worldwide".to_string()));
@@ -873,4 +875,99 @@ async fn should_keep_cell_formatting_when_column_padding_is_undone() {
             annotation: crate::types::builder::bold(0, 1),
         }]
     );
+}
+
+#[tokio::test]
+async fn should_extract_only_manifest_declared_local_objects_once() {
+    let epub = epub_with_members(
+        r#"<item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>
+           <item id="objects" href="objects.xhtml" media-type="application/xhtml+xml"/>
+           <item id="note" href="notes/item.txt" media-type="text/plain"/>
+           <item id="linked" href="linked.txt" media-type="text/plain"/>
+           <item id="encrypted" href="secret.txt" media-type="text/plain"/>"#,
+        r#"<itemref idref="chapter"/><itemref idref="objects"/>"#,
+        &[
+            (
+                "OEBPS/chapter.xhtml",
+                r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>
+                <p>Book chapter</p>
+                <object data="chapter.xhtml"/>
+                <object data="unlisted.txt"><p>Visible fallback</p></object>
+                <object data="secret.txt"/>
+                <object data="https://example.invalid/linked.txt"/>
+                <p><a href="linked.txt">Ordinary link</a></p>
+                </body></html>"#,
+            ),
+            (
+                "OEBPS/objects.xhtml",
+                r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>
+                <object data="notes/item.txt"/><object data="notes/./item.txt"/>
+                </body></html>"#,
+            ),
+            ("OEBPS/notes/item.txt", "Child document text"),
+            ("OEBPS/linked.txt", "Only linked"),
+            ("OEBPS/unlisted.txt", "No manifest entry"),
+            ("OEBPS/secret.txt", "Encrypted member"),
+            (
+                "META-INF/encryption.xml",
+                r#"<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+                 xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData>
+                 <enc:CipherData><enc:CipherReference URI="OEBPS/secret.txt"/></enc:CipherData>
+                 </enc:EncryptedData></encryption>"#,
+            ),
+        ],
+    );
+    let extractor = EpubExtractor::new();
+    let mut config = uncached(OutputFormat::Markdown);
+    let doc = extractor
+        .extract_content(&epub, "application/epub+zip", &config)
+        .await
+        .expect("extract EPUB and its object");
+    let [child] = doc.children.as_deref().expect("children") else {
+        panic!("expected exactly one object child");
+    };
+    assert_eq!(child.path, "OEBPS/notes/item.txt");
+    assert_eq!(child.mime_type, "text/plain");
+    assert_eq!(child.result.content.trim(), "Child document text");
+    assert!(doc.elements.iter().any(|element| element.text == "Visible fallback"));
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("object-children.epub");
+    std::fs::write(&path, &epub).unwrap();
+    let result = crate::core::extractor::extract_file(&path, None, &config)
+        .await
+        .expect("extract EPUB through the public path API");
+    let [child] = result.children.as_slice() else {
+        panic!("expected one child in the public result");
+    };
+    assert_eq!(child.path, "OEBPS/notes/item.txt");
+    assert!(result.content.contains("Visible fallback"));
+
+    config.max_embedded_file_bytes = Some(8);
+    let limited = extractor
+        .extract_content(&epub, "application/epub+zip", &config)
+        .await
+        .expect("extract EPUB with limited child size");
+    assert!(limited.children.is_none());
+    assert!(
+        limited
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("Could not read embedded"))
+    );
+    assert!(
+        limited
+            .elements
+            .iter()
+            .any(|element| element.text == "Visible fallback")
+    );
+
+    config.max_embedded_file_bytes = None;
+    config.max_archive_depth = 0;
+    let doc = extractor
+        .extract_content(&epub, "application/epub+zip", &config)
+        .await
+        .expect("extract EPUB at depth zero");
+    assert!(doc.children.is_none());
+    assert!(doc.elements.iter().any(|element| element.text == "Visible fallback"));
 }

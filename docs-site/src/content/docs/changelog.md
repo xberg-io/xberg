@@ -86,6 +86,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Configuration
 
+- **ocr:** A Tesseract pipeline stage rejects a non-null `source_region_max_calls`. Set the document-wide limit in `ocr.backend_options`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#tesseract-region-replay-limit))
+
 - **config:** `ExtractionConfig::output_format` defaults to `Markdown` instead of `Plain`; `OutputFormat::default()` and the deserialization default follow, so a config or request that omits `output_format` returns Markdown content. Set `Plain` explicitly to keep raw text; a plugin `ExtractedDocument` with no `metadata.output_format` is still returned verbatim (#4264). ([guide](https://docs.xberg.io/migration/from-xberg-v1/#output-format))
 - **config:** enum values are matched exactly for output format, Jupyter cell rendering, formula model and PDF backend, and the spellings `latexocr`, `latex-ocr`, `code` and `output` are removed (use `latex_ocr`, `source`, `outputs`). `text` and `md` remain aliases of `plain` and `markdown`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#stricter-values))
 - **output:** an unknown or differently cased output format name is read as a custom renderer name and is a validation error when extraction starts, instead of plain text with a warning. Register custom renderers before extracting. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#output-and-rendering))
@@ -502,6 +504,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Changed
 
+- **deps:** update liter-llm to 3.3.0. Providers have new or retired routes, and Docker Model Runner, Lemonade, and llama.cpp have new default ports. Set an explicit LLM base URL when preserving an existing destination.
+
 #### PDF
 
 - **pdf:** PDF parsing, decoding, rendering and table extraction apply resource bounds throughout and honour cancellation and the time limit.
@@ -593,6 +597,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 #### Document formats
 
 - **images:** full JPEG decodes in PDF image extraction, DeviceN and CMYK paths, and tall-scan grayscale OCR use `zune-jpeg` where its output matches; lossless JPEG, reduced-IDCT 1/2-1/8 scaling and the peak-memory models stay on `jpeg-decoder`. Pixel values can differ by the decoders' rounding (at most 2 levels), while CMYK/YCCK ink, ICC conversion and scan budgets are preserved (#4760).
+- **excel:** XLSX final-view visibility reads follow `security_limits.max_content_size` per member and the package archive limit. Unreadable visibility parts still produce a warning and leave their rows and columns visible.
+- **excel:** XLSX table header parts follow `security_limits.max_content_size` instead of an additional 4 MiB ceiling. Package archive limits still apply.
 - **excel:** `ExcelExtractor`'s `InternalDocument` `prebuilt_pages` entries carry an empty `content` unless the output format needs the extractor's page text: it is empty for Markdown, Djot, Html and DocTags output when the pages are not requested (`pages.extract_pages`, chunking or redaction), because the pipeline re-renders those pages from the document elements. Rust callers that read `prebuilt_pages[..].content` of an Excel `InternalDocument` directly must read `InternalDocument.tables` (the extractor moves the cells there when the pages are not requested) or request the pages. A sheet without table cells keeps its heading text, so every page of a multi-sheet workbook has the same text in `pages` as before. (#3868)
 - **wordperfect, pdfium:** the WordPerfect result blob is decoded in place and freed afterwards, and the Pdfium backend decodes page and region text straight from the UTF-16 code units Pdfium wrote, each without an extra copy of the buffer (on wasm32 the Pdfium text still takes one copy); output is unchanged (#3885).
 - **xlsx:** spreadsheet and DOCX extraction no longer build a second copy of each table for pages the result does not carry. A built-in post-processor sees empty `pages[].tables` for spreadsheets and DOCX documents unless `pages.extract_pages` (or chunking, element output or redaction) is on, and translation no longer spends model calls on them; a custom post-processor registered through `register_post_processor` keeps the page tables populated, at the cost of that second copy. Register custom post-processors before extraction starts: one registered while an extraction is already running may miss the page tables of that run. Redaction audit counts are unchanged (#3868).
@@ -747,6 +753,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **sqlite:** `STORED` generated columns are extracted like ordinary columns instead of being left out silently, and a warning reports the `VIRTUAL` generated columns that are left out because they are not evaluated.
 - **ci:** the word check copies held scan readings into a staging folder before they take their final name and merges every live reading set of both shards oldest first, so a cancelled copy or a scan that moved to another shard keeps its stored reading (#5237).
 - **ci:** the nightly word check counts second copies on a page that Tesseract could not read, so a scan that prints its text twice fails while the page is unread and reports `REPEATED` once it reads, while new words of a read page stay in the reference (#5236).
 - **pdf:** two text spans of one face that overlap under a kerning pair stay one word, so a word such as `farther` written across two subset-font resources is no longer split (#5097).

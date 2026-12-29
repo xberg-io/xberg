@@ -777,7 +777,7 @@ impl<'doc> TextExtractor<'doc> {
 
         let invisible = super::paints_invisible_text(state);
         let rendering = text_matrix.multiply(&ctm);
-        self.push_span(span, state.render_mode, invisible, &rendering);
+        self.push_span(span, state.render_mode, invisible, &rendering, None);
 
         // Do NOT advance the text matrix here. The caller drives the
         // matrix forward by the *actual* TJ offset via
@@ -1197,7 +1197,15 @@ impl<'doc> TextExtractor<'doc> {
             );
 
             self.trim_offset_after_last_glyph(&mut span, offset_in_box, offset_in_widths);
-            self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering);
+            let source = buffer.form_glyph_source.filter(|source| {
+                redrawn == 0
+                    && !span.ligature_glyph
+                    && span.inferred_space_offsets.is_empty()
+                    && span.text.is_ascii()
+                    && span.text.len() == source.len
+                    && span.char_widths.len() == source.len
+            });
+            self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering, source);
         }
         Ok(())
     }
