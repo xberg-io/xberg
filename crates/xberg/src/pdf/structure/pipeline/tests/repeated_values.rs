@@ -302,6 +302,20 @@ fn numbers_of_touching_columns_stay_two() {
     assert_eq!(kept(segments, &coverage), ["Qty", "59", "804"]);
 }
 
+/// A leading decimal separator does not establish that touching runs form a single value.
+#[test]
+fn decimal_leading_numbers_of_touching_columns_stay_two() {
+    for (fraction, joined) in [(".804", "59.804"), (",804", "59,804")] {
+        let coverage = coverage(vec![vec![joined]]);
+        let mut segments = vec![
+            column_seg("59", 170.0, 10.0, 400.0),
+            column_seg(fraction, 180.0, 20.0, 400.0),
+        ];
+        segments.extend(line(&[joined], 385.0));
+        assert_eq!(kept(segments, &coverage), ["59", fraction]);
+    }
+}
+
 /// Figures printed without a space between them are in cells of their own.
 #[test]
 fn figures_set_without_spaces_are_the_cells_with_their_signs() {

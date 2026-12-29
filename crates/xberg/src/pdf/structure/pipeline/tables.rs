@@ -1771,9 +1771,15 @@ fn printed_runs(segments: &[SegmentData], split: &[bool], tables: &[TableCoverag
     };
     let digits_meet = |left: &SegmentData, right: &SegmentData| {
         let em = left.font_size.max(right.font_size).max(1.0);
+        let mut right_chars = right.text.chars();
+        let right_starts_number = match right_chars.next() {
+            Some('.' | ',') => right_chars.next().is_some_and(char::is_numeric),
+            Some(first) => first.is_numeric(),
+            None => false,
+        };
         left.font_size.min(right.font_size) >= em * SCRIPT_SIZE
             && left.text.ends_with(char::is_numeric)
-            && right.text.starts_with(char::is_numeric)
+            && right_starts_number
     };
     let mut runs: Vec<PrintedRun> = Vec::new();
     let mut start = 0;

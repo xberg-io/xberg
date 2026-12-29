@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.ci.docker.test_docker import (
     CLI_IMAGE_LIMIT_BYTES,
     HEALTHCHECK_COMMAND,
+    TestRunner as DockerTestRunner,
     cli_image_size_is_allowed,
     extraction_failure,
     format_image_size,
     maps_load_jemalloc,
     plugin_health_failure,
+    test_nonserver_healthcheck as run_nonserver_healthcheck,
 )
 
 
@@ -88,6 +92,61 @@ class ExternalBrowserTests(unittest.TestCase):
 
 
 class HealthcheckTests(unittest.TestCase):
+    def test_nonserver_probe_reports_command_timeouts_and_keeps_cleanup_id(self) -> None:
+        started = subprocess.CompletedProcess([], 0, stdout="container-id\n", stderr="")
+        config = subprocess.CompletedProcess(
+            [],
+            0,
+            stdout=json.dumps(
+                {"Test": ["CMD", *HEALTHCHECK_COMMAND], "StartPeriod": 60, "Retries": 3, "Interval": 30, "Timeout": 5}
+            ),
+            stderr="",
+        )
+        timeout = subprocess.TimeoutExpired("docker", 30)
+        cases = (
+            ([timeout], []),
+            ([started, timeout], ["container-id"]),
+            ([started, config, timeout], ["container-id"]),
+        )
+        for responses, expected_ids in cases:
+            runner = DockerTestRunner(image="image", variant="core")
+            with (
+                patch("subprocess.run", side_effect=[*responses, *[subprocess.CompletedProcess([], 0)] * 2]),
+                patch("builtins.print"),
+            ):
+                run_nonserver_healthcheck(runner)
+            self.assertEqual(runner.failed, 1)
+            self.assertEqual(runner.containers, expected_ids)
+
+    def test_nonserver_cleanup_retries_after_timeout_and_continues_on_final_timeout(self) -> None:
+        started = subprocess.CompletedProcess([], 0, stdout="container-id\n", stderr="")
+        config = subprocess.CompletedProcess(
+            [],
+            0,
+            stdout=json.dumps(
+                {"Test": ["CMD", *HEALTHCHECK_COMMAND], "StartPeriod": 60, "Retries": 3, "Interval": 30, "Timeout": 5}
+            ),
+            stderr="",
+        )
+        state = subprocess.CompletedProcess([], 0, stdout='{"Running": true, "Health": {"Status": "unhealthy"}}')
+        timeout = subprocess.TimeoutExpired("docker", 30)
+        runner = DockerTestRunner(image="image", variant="core")
+        with (
+            patch(
+                "subprocess.run",
+                side_effect=[started, config, state, timeout, timeout, subprocess.CompletedProcess([], 0)],
+            ) as run,
+            patch("builtins.print"),
+        ):
+            run_nonserver_healthcheck(runner)
+            runner.containers.append("other-id")
+            runner.cleanup()
+        self.assertEqual(runner.passed, 1)
+        self.assertEqual(runner.failed, 1)
+        self.assertEqual(
+            [call.args[0][-1] for call in run.call_args_list[-3:]], ["container-id", "container-id", "other-id"]
+        )
+
     def test_server_images_probe_the_health_route(self) -> None:
         for name in ("Dockerfile.core", "Dockerfile.full"):
             dockerfile = Path("docker", name).read_text(encoding="utf-8")

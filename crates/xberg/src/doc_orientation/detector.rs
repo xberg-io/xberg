@@ -79,7 +79,7 @@ pub struct DocOrientationDetector {
     acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 tokio::task_local! {
     /// The acceleration of the OCR read in progress: the Tesseract processor, which turns pages,
     /// receives no `OcrConfig`.
@@ -87,28 +87,28 @@ tokio::task_local! {
 }
 
 /// The acceleration set for the OCR read in progress, or `None` outside one.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn scoped_orientation_acceleration() -> Option<crate::core::config::acceleration::AccelerationConfig> {
     ORIENTATION_ACCELERATION.try_with(Clone::clone).ok().flatten()
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 type DetectorKey = (crate::core::config::acceleration::ExecutionProviderType, u32);
 
 /// Detectors kept resident. The key holds a `device_id` from the extraction config, so an unbounded
 /// cache would grow with every value a caller sends.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 const RESIDENT_DETECTORS: usize = 2;
 
 /// Least recently used first.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 static TESSERACT_DETECTORS: parking_lot::Mutex<Vec<(DetectorKey, std::sync::Arc<DocOrientationDetector>)>> =
     parking_lot::Mutex::new(Vec::new());
 
 /// Process-global document-orientation classifier (ONNX PP-LCNet) for `accel`, shared by every
 /// tesseract-backend auto-rotate call with that acceleration. Session initialization is lazy and
 /// internally synchronized; `detect` is thread-safe.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn tesseract_detector(
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
 ) -> std::sync::Arc<DocOrientationDetector> {
@@ -132,7 +132,7 @@ pub(crate) fn tesseract_detector(
 
 /// The detector of `key`, built with `build` when it is not resident, dropping the least recently
 /// used one at the bound.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn resident_detector(
     detectors: &mut Vec<(DetectorKey, std::sync::Arc<DocOrientationDetector>)>,
     key: DetectorKey,
@@ -207,7 +207,7 @@ fn install_stub_tesseract_detector(
 }
 
 /// Drop the shared tesseract detectors, so the next use builds its session anew.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn clear_tesseract_detectors() {
     TESSERACT_DETECTORS.lock().clear();
 }
@@ -811,7 +811,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     #[serial_test::serial]
     fn shared_detectors_are_kept_per_acceleration() {
@@ -840,7 +840,7 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &tesseract_detector(Some(&cpu))));
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn resident_detectors_are_bounded_and_drop_the_least_recently_used() {
         use crate::core::config::acceleration::ExecutionProviderType;

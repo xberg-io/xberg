@@ -8,6 +8,7 @@ use super::{
     FldrsltCloseState, FormattingTracker, ParagraphMeta, RtfFormattingData, close_fldinst_group, close_fldrslt_group,
     consume_adjacent_hex_escape, parse_font_charset_table, parse_rtf_color_table, resolve_decode_codepage,
 };
+use crate::extractors::rtf::embedded::Observer;
 use crate::extractors::rtf::encoding::{decode_ansi_bytes, parse_hex_byte, parse_rtf_control_word};
 use crate::extractors::rtf::formatting::{map_offset, normalize_whitespace_with_mapping};
 use crate::extractors::rtf::images::RtfImage;
@@ -161,6 +162,7 @@ struct TextParser {
     destinations: TextDestinations,
     furniture: Furniture,
     fmt_tracker: FormattingTracker,
+    objects: Option<Observer>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -238,6 +240,7 @@ impl TextParser {
             destinations: TextDestinations::default(),
             furniture: Furniture::default(),
             fmt_tracker: FormattingTracker::new(),
+            objects: None,
         }
     }
 
@@ -282,6 +285,10 @@ impl TextParser {
     }
 
     fn close_group(&mut self) {
+        let live = self.object_is_live();
+        if let Some(objects) = &mut self.objects {
+            objects.close(self.scope.group_depth, live);
+        }
         self.scope.group_depth -= 1;
         self.scope.expect_destination = false;
         self.scope.ignorable_pending = false;
@@ -401,6 +408,13 @@ impl TextParser {
 
     fn text_suppressed(&self) -> bool {
         self.scope.skip_depth > 0 || self.scope.hidden_stack.last().copied().unwrap_or(false) || self.is_deleted()
+    }
+
+    fn object_is_live(&self) -> bool {
+        !self.text_suppressed()
+            && self.scope.furniture_depth == 0
+            && !self.destinations.footnote.active
+            && !self.destinations.annotation.active
     }
 
     fn handle_whitespace(&mut self) {
@@ -709,6 +723,21 @@ impl TextParser {
 
     fn handle_control_word(&mut self, chars: &mut Peekable<Chars<'_>>) {
         let (control_word, param) = parse_rtf_control_word(chars);
+        let live = self.object_is_live();
+        if let Some(objects) = &mut self.objects {
+            let at_destination = self.scope.expect_destination;
+            let ignorable = self.scope.ignorable_pending;
+            if at_destination && live {
+                objects.destination(&control_word, self.scope.group_depth, ignorable);
+            }
+            objects.control(
+                &control_word,
+                self.scope.group_depth,
+                live,
+                at_destination && ignorable,
+                chars,
+            );
+        }
         self.capture_control_word(&control_word, param, chars);
         if self.scope.expect_destination || self.scope.ignorable_pending {
             self.scope.expect_destination = false;
@@ -994,17 +1023,30 @@ pub(crate) fn extract_text_from_rtf(
 /// Like [`extract_text_from_rtf`], but footnote references (`\chftn` in the body) and
 /// definitions come back in [`RtfFormattingData`] instead of as `[^N]` text, so the document
 /// builder can emit them as footnote elements. ~keep
+#[cfg(test)]
 pub(crate) fn extract_document_parts_from_rtf(
     content: &str,
     plain: bool,
     include_hidden_text: bool,
     include_comments: bool,
-) -> (String, Vec<Table>, Vec<RtfImage>, Vec<ParagraphMeta>, RtfFormattingData) {
+) -> crate::extractors::rtf::RtfDocumentParts {
+    extract_document_parts_with_objects(content, plain, include_hidden_text, include_comments, None).0
+}
+
+pub(in crate::extractors::rtf) fn extract_document_parts_with_objects(
+    content: &str,
+    plain: bool,
+    include_hidden_text: bool,
+    include_comments: bool,
+    objects: Option<Observer>,
+) -> (crate::extractors::rtf::RtfDocumentParts, Option<Observer>) {
     let mut parser = TextParser::new(content, plain, true);
     parser.output.drop_hidden_text = !include_hidden_text;
     parser.output.drop_comments = !include_comments;
+    parser.objects = objects;
     parser.parse(content);
-    parser.finish(content)
+    let objects = parser.objects.take();
+    (parser.finish(content), objects)
 }
 
 #[cfg(test)]

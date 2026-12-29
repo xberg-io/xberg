@@ -129,7 +129,7 @@ async fn resolve_path_mime(path: &Path, mime_type: Option<&str>, config: &Extrac
     let limits = config.security_limits.clone().unwrap_or_default();
     let ocr_check = super::validate_forced_ocr(config);
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         let owned_path = path.to_path_buf();
         let owned_mime_type = mime_type.map(str::to_owned);

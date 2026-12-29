@@ -38,7 +38,7 @@ pub(crate) enum RecognitionRecovery {
     MixedPage {
         allow_prose: bool,
     },
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     ProseOnly,
 }
 
@@ -54,7 +54,7 @@ impl RecognitionRecovery {
 
     fn prose_only(self) -> bool {
         match self {
-            #[cfg(all(auto_rotate, feature = "pdf"))]
+            #[cfg(auto_rotate)]
             Self::ProseOnly => true,
             _ => false,
         }
@@ -108,7 +108,6 @@ impl OrientationRetry {
     /// Marks the configs of the first read of a page that [`Self::after_ocr`] then checks. The read
     /// keeps the copy that the check needs, which `after_ocr` drops, and the word evidence the
     /// implicit retry judges it by.
-    #[cfg(feature = "pdf")]
     pub(super) fn capture_primary(&self, config: &OcrConfig, reads: [&mut OcrConfig; 2]) {
         #[cfg(auto_rotate)]
         {
@@ -238,7 +237,7 @@ impl OrientationRetry {
         }
     }
 
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     pub(super) async fn after_mixed_prose(
         &self,
         backend: &Arc<dyn OcrBackend>,
@@ -489,7 +488,7 @@ impl OrientationRetry {
             return Ok(original);
         }
         if !self.classifier_ready().await {
-            #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             crate::core::extractor::cacheability::invalidate_current();
             return Ok(original);
         }
@@ -884,7 +883,7 @@ mod tests {
     mod half_turn;
 
     #[test]
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     fn only_an_otherwise_wordless_primary_read_is_asked_for_orientation_evidence() {
         use crate::ocr::tesseract_backend::orientation_evidence::Capture;
 
@@ -1009,7 +1008,7 @@ mod tests {
         assert!(matches!(result, Err(crate::XbergError::Cancelled)));
     }
 
-    #[cfg(all(auto_rotate, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
     mod first_use {
         use std::io::{Read, Write};
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -2238,7 +2237,7 @@ mod tests {
         assert_eq!(result.content, "zzq xkv");
     }
 
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     #[test]
     fn the_first_read_of_a_page_to_check_keeps_its_copy_with_and_without_an_ocr_block() {
         let explicit = ExtractionConfig {
@@ -2384,7 +2383,6 @@ mod tests {
             1,
             "the classifier read ran for the table primary"
         );
-        #[cfg(feature = "pdf")]
         assert!(matches!(
             scripted.configs.lock()[0].read_runtime.orientation_capture,
             Some(crate::ocr::tesseract_backend::orientation_evidence::Capture::TwoTableCandidate)
@@ -2498,7 +2496,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     async fn a_long_poor_read_of_a_prose_only_caller_is_not_read_again() {
         let mut primary = inverted_primary();
         primary.content = "zzq ".repeat(1025);

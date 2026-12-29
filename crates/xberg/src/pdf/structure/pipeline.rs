@@ -1373,6 +1373,25 @@ fn segments_to_paragraphs(
     segments_to_paragraphs_with_folio(segments, heading_map, paragraph_gap_ys, witnesses, None, &mut None)
 }
 
+/// The paragraphs that the page reader builds from `segments` alone, each as plain text: its lines,
+/// its spaces and its text repair, without headings and without the page's other text.
+pub(crate) fn added_text_paragraphs(segments: Vec<SegmentData>, hyphens: &mut HyphenWitnesses) -> Vec<String> {
+    for segment in &segments {
+        record_hyphen_witnesses(&segment.text, hyphens);
+    }
+    let witnesses = TextRepairWitnesses {
+        hyphens: std::mem::take(hyphens),
+        ..TextRepairWitnesses::default()
+    };
+    let paragraphs = segments_to_paragraphs_with_folio(segments, &[], &[], &witnesses, None, &mut None)
+        .iter()
+        .map(|paragraph| super::assembly::plain_paragraph_text(paragraph, &witnesses.hyphens))
+        .filter(|text| !text.trim().is_empty())
+        .collect();
+    *hyphens = witnesses.hyphens;
+    paragraphs
+}
+
 fn segments_to_paragraphs_with_folio(
     segments: Vec<SegmentData>,
     heading_map: &[(f32, Option<u8>)],
@@ -1601,7 +1620,7 @@ pub(super) enum DetachedMarkerFrame {
     /// whole native structure-tree path. `-D warnings` on the narrow `pdf` leg
     /// turns that into a hard error, so silence it exactly there rather than
     /// splitting the enum. ~keep
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
     OcrOnPage(u32),
 }
 
@@ -6078,7 +6097,7 @@ fn table_page_workers(page_count: usize, session_thread_budget: usize, pool_capa
 }
 
 /// Sessions a table-model page pool may retain for `table_model`.
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 fn table_model_pool_capacity(table_model: crate::core::config::layout::TableModel) -> usize {
     use crate::core::config::layout::TableModel;
 
@@ -8340,7 +8359,7 @@ fn document_content_width(all_pages: &[Vec<PdfParagraph>]) -> f32 {
 /// No table data is available here, so same-page table-backed duplicates are
 /// preserved. Consecutive rendering artifacts still require coincident valid
 /// geometry; unpositioned OCR text is never collapsed by that pass. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn strip_repeating_text_from_pages(
     pages: &mut [Vec<PdfParagraph>],
     page_heights: &[f32],

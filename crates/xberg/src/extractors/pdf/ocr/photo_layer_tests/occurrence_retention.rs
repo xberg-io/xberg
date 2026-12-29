@@ -1,6 +1,6 @@
 use super::*;
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_replaced_page() {
     use super::super::pipeline::extract_mixed_ocr_native;
@@ -84,7 +84,7 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_replaced_page(
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_whole_document_run() {
     use super::super::pipeline::{PageOcrHints, extract_with_ocr_with_page_hints};
@@ -153,7 +153,7 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_whole_document
 /// A whole-document run on images renders no PDF page, so no side has line boxes: the layer lines
 /// the OCR text lacks go first and every OCR line stays, misreads included (rule 3 of the merge:
 /// a duplicate line is the accepted cost, a lost distinct line is not). ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_keep_every_ocr_line_of_an_image_run_that_renders_no_pdf() {
     use super::super::pipeline::{PageOcrHints, extract_with_ocr_with_page_hints};
