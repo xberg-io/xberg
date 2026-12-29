@@ -1464,6 +1464,7 @@
     "rust/extract/extract_bytes_input.md",
     "rust/extract/extract_bytes_input_empty_mime.md",
     "rust/extract/extract_bytes_input_invalid_mime.md",
+    "rust/format_specific/format_arrow.md",
     "rust/format_specific/format_ass.md",
     "rust/format_specific/format_avro.md",
     "rust/format_specific/format_chm.md",
@@ -19855,6 +19856,21 @@
     },
     {
       "key": {
+        "fixture_id": "format_arrow",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_arrow.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_ass",
         "language": "rust"
       },
@@ -31549,6 +31565,10 @@
       "language": "zig"
     },
     {
+      "fixture_id": "format_arrow",
+      "language": "rust"
+    },
+    {
       "fixture_id": "format_ass",
       "language": "c"
     },
@@ -39949,6 +39969,10 @@
     {
       "fixture_id": "extract_bytes_input_invalid_mime",
       "language": "zig"
+    },
+    {
+      "fixture_id": "format_arrow",
+      "language": "rust"
     },
     {
       "fixture_id": "format_ass",

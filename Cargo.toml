@@ -61,6 +61,10 @@ dbg_macro = "deny"
 [workspace.dependencies]
 ahash = { version = "0.8.17", features = ["serde"] }
 anyhow = "1.0"
+arrow-array = { version = "=60.3.0", default-features = false }
+arrow-buffer = { version = "=60.3.0", default-features = false }
+arrow-ipc = { version = "=60.3.0", default-features = false }
+arrow-schema = { version = "=60.3.0", default-features = false }
 async-trait = "0.1.95"
 base64 = "0.23.1"
 blake3 = "1"
@@ -78,6 +82,7 @@ crawlberg = { version = "2.1.1", default-features = false }
 criterion = { version = "0.8", features = ["html_reports"] }
 dbase = "0.8"
 flate2 = "1.1"
+flatbuffers = { version = "=26.12.11", default-features = false }
 fs2 = "0.4.3"
 futures = "0.3"
 geo = { version = "0.34", default-features = false }

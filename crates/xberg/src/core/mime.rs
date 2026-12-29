@@ -797,6 +797,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["application/x-avro", "application/vnd.apache.avro"],
     },
     FormatEntry {
+        extensions: &["arrow"],
+        mime_type: "application/vnd.apache.arrow.file",
+        aliases: &[],
+    },
+    FormatEntry {
         extensions: &["chm"],
         mime_type: "application/vnd.ms-htmlhelp",
         aliases: &["application/x-chm"],
@@ -2234,6 +2239,9 @@ fn detect_mime_type_from_bytes_with_inspection(
     package_inspection: PackageInspection,
     limits: &SecurityLimits,
 ) -> Result<String> {
+    if content.len() >= 18 && content.starts_with(b"ARROW1") && content.ends_with(b"ARROW1") {
+        return Ok("application/vnd.apache.arrow.file".to_string());
+    }
     if content.starts_with(b"ITSF") {
         return Ok("application/vnd.ms-htmlhelp".to_string());
     }

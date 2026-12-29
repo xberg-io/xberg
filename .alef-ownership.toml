@@ -699,6 +699,7 @@ owned_paths = [
   "docs-site/src/snippets-generated/rust/error/error_page_classification_max_pages_zero.md",
   "docs-site/src/snippets-generated/rust/error/error_translation_max_segment_chars_zero.md",
   "docs-site/src/snippets-generated/rust/error/error_unknown_output_format.md",
+  "docs-site/src/snippets-generated/rust/format_specific/format_arrow.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_ass.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_avro.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_chm.md",
