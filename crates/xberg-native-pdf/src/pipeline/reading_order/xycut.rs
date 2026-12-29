@@ -1556,7 +1556,10 @@ impl XYCutStrategy {
                     .iter()
                     .copied()
                     .partition(|&i| all_spans[i].bbox.left() < gutter_x);
-                if left.is_empty() || right.is_empty() || Self::right_side_sits_above_left_side(all_spans, &left, &right) {
+                if left.is_empty()
+                    || right.is_empty()
+                    || Self::right_side_sits_above_left_side(all_spans, &left, &right)
+                {
                     return false;
                 }
                 let lines = group_indices_into_lines(all_spans, indices);
@@ -1571,12 +1574,14 @@ impl XYCutStrategy {
             // separated outer line first, then re-evaluate the remaining
             // region. A line must cross the measured physical corridor and
             // have clear vertical space from every other span.
-            let top = indices.iter().copied().max_by(|&a, &b| {
-                all_spans[a].bbox.top().total_cmp(&all_spans[b].bbox.top())
-            });
-            let bottom = indices.iter().copied().min_by(|&a, &b| {
-                all_spans[a].bbox.bottom().total_cmp(&all_spans[b].bbox.bottom())
-            });
+            let top = indices
+                .iter()
+                .copied()
+                .max_by(|&a, &b| all_spans[a].bbox.top().total_cmp(&all_spans[b].bbox.top()));
+            let bottom = indices
+                .iter()
+                .copied()
+                .min_by(|&a, &b| all_spans[a].bbox.bottom().total_cmp(&all_spans[b].bbox.bottom()));
             for (candidate, is_header) in [(top, true), (bottom, false)] {
                 let Some(i) = candidate else { continue };
                 let span = &all_spans[i];
@@ -1586,9 +1591,13 @@ impl XYCutStrategy {
                 let gap = span.font_size * 0.5;
                 let others = indices.iter().copied().filter(|&j| j != i);
                 let separated = if is_header {
-                    others.clone().all(|j| all_spans[j].bbox.bottom() + gap <= span.bbox.top())
+                    others
+                        .clone()
+                        .all(|j| all_spans[j].bbox.bottom() + gap <= span.bbox.top())
                 } else {
-                    others.clone().all(|j| span.bbox.bottom() + gap <= all_spans[j].bbox.top())
+                    others
+                        .clone()
+                        .all(|j| span.bbox.bottom() + gap <= all_spans[j].bbox.top())
                 };
                 if indices.len() > 1 && separated {
                     let body: Vec<_> = others.collect();
@@ -1623,6 +1632,17 @@ impl XYCutStrategy {
         // that loses the physical evidence and can send continuations right.
         if let Some((_, Some((left_end, right_start)))) = recovered {
             let gutter_x = left_end + (right_start - left_end) * 0.5;
+            if let Some((above, tail)) = Self::split_column_set_tail(all_spans, indices, gutter_x) {
+                let (left, right): (Vec<usize>, Vec<usize>) = above
+                    .iter()
+                    .copied()
+                    .partition(|&i| all_spans[i].bbox.left() < gutter_x);
+                if !left.is_empty() && !right.is_empty() {
+                    let mut result = self.partition_prose_columns(all_spans, &above, left, right, depth, in_header);
+                    result.push(self.sort_indices(all_spans, &tail));
+                    return result;
+                }
+            }
             let (left, right): (Vec<usize>, Vec<usize>) = indices
                 .iter()
                 .copied()
@@ -1634,7 +1654,9 @@ impl XYCutStrategy {
         let prose_gutter = original_prose;
         let mut narrow_gutter: Option<Option<f32>> = None;
         let column_gutter = prose_gutter.or_else(|| {
-            let gutter = self.detect_narrow_gutter_prose(all_spans, indices, region_kind)
+            // Abutting columns can recover a start-cluster cut with no physical corridor.
+            let gutter = self
+                .detect_narrow_gutter_prose(all_spans, indices, region_kind)
                 .or(recovered.map(|(cut, _)| cut));
             *narrow_gutter.insert(gutter)
         });
@@ -2342,10 +2364,9 @@ impl XYCutStrategy {
         Some(gutter_x)
     }
 
-    /// Recover a two-column body masked by a short terminal label. This is
-    /// called only after both existing detectors decline, and its result is
-    /// used as a direct column cut, like the narrow-gutter fallback. Peeling
-    /// a horizontal band here could bisect both columns at a paragraph gap.
+    /// Recover two-column prose masked by a short terminal label after the
+    /// line-start detector declines. Preserve the measured gutter when one
+    /// exists so a shared paragraph gap cannot bisect the columns.
     fn detect_columns_with_terminal_label(
         &self,
         all_spans: &[TextSpan],
@@ -2355,8 +2376,14 @@ impl XYCutStrategy {
         if region_kind != RegionKind::Prose || indices.len() < 9 {
             return None;
         }
-        let x_min = indices.iter().map(|&i| all_spans[i].bbox.left()).fold(f32::INFINITY, f32::min);
-        let x_max = indices.iter().map(|&i| all_spans[i].bbox.right()).fold(f32::NEG_INFINITY, f32::max);
+        let x_min = indices
+            .iter()
+            .map(|&i| all_spans[i].bbox.left())
+            .fold(f32::INFINITY, f32::min);
+        let x_max = indices
+            .iter()
+            .map(|&i| all_spans[i].bbox.right())
+            .fold(f32::NEG_INFINITY, f32::max);
         let region_width = x_max - x_min;
         if region_width < 200.0 {
             return None;
@@ -2384,14 +2411,21 @@ impl XYCutStrategy {
             if let [candidate] = candidates.as_slice() {
                 let label = &all_spans[*candidate];
                 let key = label.bbox.top().round() as i32;
-                let alone = indices.iter().filter(|&&i| all_spans[i].bbox.top().round() as i32 == key).count() == 1;
+                let alone = indices
+                    .iter()
+                    .filter(|&&i| all_spans[i].bbox.top().round() as i32 == key)
+                    .count()
+                    == 1;
                 let long_line = |i: usize| {
                     let span = &all_spans[i];
                     span.bbox.width >= region_width * 0.25
-                        && span.text.split_whitespace()
+                        && span
+                            .text
+                            .split_whitespace()
                             .filter(|word| word.chars().any(char::is_alphabetic))
                             .take(3)
-                            .count() == 3
+                            .count()
+                            == 3
                 };
                 let right: Vec<&TextSpan> = indices
                     .iter()

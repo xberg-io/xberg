@@ -5143,10 +5143,20 @@ fn narrow_gutter_with_terminal_label_keeps_columns_across_paragraph_gap() {
         for row in 0..20 {
             let y = 700.0 - 12.0 * row as f32 - if row >= 10 { paragraph_gap } else { 0.0 };
             spans.push(make_span_text(
-                72.0, y, 225.0, 10.0, &format!("left prose line {row:02} contains several words"), 10.0,
+                72.0,
+                y,
+                225.0,
+                10.0,
+                &format!("left prose line {row:02} contains several words"),
+                10.0,
             ));
             spans.push(make_span_text(
-                315.0, y, 225.0, 10.0, &format!("right prose line {row:02} contains several words"), 10.0,
+                315.0,
+                y,
+                225.0,
+                10.0,
+                &format!("right prose line {row:02} contains several words"),
+                10.0,
             ));
         }
         spans.push(make_span_text(400.0, 420.0, 20.0, 10.0, "finis", 10.0));
@@ -5154,14 +5164,21 @@ fn narrow_gutter_with_terminal_label_keeps_columns_across_paragraph_gap() {
         let kind = strategy.classify_region_kind(&spans, &indices);
         assert!(strategy.detect_two_column_prose(&spans, &indices, kind).is_none());
         assert!(strategy.detect_narrow_gutter_prose(&spans, &indices, kind).is_some());
-        let order: Vec<_> = strategy.partition_indexed(&spans, &indices).into_iter().flatten().collect();
+        let order: Vec<_> = strategy
+            .partition_indexed(&spans, &indices)
+            .into_iter()
+            .flatten()
+            .collect();
         let left: Vec<_> = order.iter().copied().filter(|&i| spans[i].bbox.x == 72.0).collect();
         let right: Vec<_> = order.iter().copied().filter(|&i| spans[i].bbox.x == 315.0).collect();
         assert_eq!(left.len(), 20);
         assert_eq!(right.len(), 20);
         let last_left = order.iter().rposition(|&i| spans[i].bbox.x == 72.0).unwrap();
         let first_right = order.iter().position(|&i| spans[i].bbox.x == 315.0).unwrap();
-        assert!(last_left < first_right, "columns interleaved at gap {paragraph_gap}: {order:?}");
+        assert!(
+            last_left < first_right,
+            "columns interleaved at gap {paragraph_gap}: {order:?}"
+        );
     }
 }
 
@@ -5173,32 +5190,70 @@ fn terminal_label_does_not_peel_a_left_column_tail_as_full_width() {
         for row in 0..20 {
             let y = 700.0 - 12.0 * row as f32 - if row >= 10 { 30.0 } else { 0.0 };
             spans.push(make_span_text(
-                72.0, y, 225.0, 10.0, &format!("left prose line {row:02} contains several words"), 10.0,
+                72.0,
+                y,
+                225.0,
+                10.0,
+                &format!("left prose line {row:02} contains several words"),
+                10.0,
             ));
             spans.push(make_span_text(
-                315.0, y, 225.0, 10.0, &format!("right prose line {row:02} contains several words"), 10.0,
+                315.0,
+                y,
+                225.0,
+                10.0,
+                &format!("right prose line {row:02} contains several words"),
+                10.0,
             ));
         }
         let label = spans.len();
         spans.push(make_span_text(400.0, 420.0, 20.0, 10.0, "finis", 10.0));
         for row in 0..4 {
             spans.push(make_span_text(
-                72.0, 380.0 - 12.0 * row as f32, 225.0, 10.0,
-                &format!("left tail line {row:02} contains several words"), 10.0,
+                72.0,
+                380.0 - 12.0 * row as f32,
+                225.0,
+                10.0,
+                &format!("left tail line {row:02} contains several words"),
+                10.0,
             ));
         }
         let bands = with_full_width_bands.then(|| {
             let header = spans.len();
-            spans.push(make_span_text(72.0, 740.0, 468.0, 10.0, "A full width heading for both columns", 10.0));
+            spans.push(make_span_text(
+                72.0,
+                740.0,
+                468.0,
+                10.0,
+                "A full width heading for both columns",
+                10.0,
+            ));
             let footer = spans.len();
-            spans.push(make_span_text(72.0, 310.0, 468.0, 10.0, "A full width footer for both columns", 10.0));
+            spans.push(make_span_text(
+                72.0,
+                310.0,
+                468.0,
+                10.0,
+                "A full width footer for both columns",
+                10.0,
+            ));
             (header, footer)
         });
         let indices: Vec<_> = (0..spans.len()).collect();
-        let order: Vec<_> = strategy.partition_indexed(&spans, &indices).into_iter().flatten().collect();
-        let last_left = order.iter().rposition(|&i| spans[i].bbox.x == 72.0 && Some(i) != bands.map(|b| b.0) && Some(i) != bands.map(|b| b.1)).unwrap();
+        let order: Vec<_> = strategy
+            .partition_indexed(&spans, &indices)
+            .into_iter()
+            .flatten()
+            .collect();
+        let last_left = order
+            .iter()
+            .rposition(|&i| spans[i].bbox.x == 72.0 && Some(i) != bands.map(|b| b.0) && Some(i) != bands.map(|b| b.1))
+            .unwrap();
         let first_right = order.iter().position(|&i| spans[i].bbox.x == 315.0).unwrap();
-        assert!(last_left < first_right, "left tail separated from its column: {order:?}");
+        assert!(
+            last_left < first_right,
+            "left tail separated from its column: {order:?}"
+        );
         let last_right = order.iter().rposition(|&i| spans[i].bbox.x == 315.0).unwrap();
         assert!(order.iter().position(|&i| i == label).unwrap() > last_right);
         if let Some((header, footer)) = bands {
@@ -5221,25 +5276,107 @@ fn terminal_label_preserves_styled_left_column_continuation() {
             spans.push(make_span_text(220.0, y, 77.0, 10.0, "styled continuation", 10.0));
         } else {
             spans.push(make_span_text(
-                72.0, y, 225.0, 10.0, &format!("left prose line {row:02} contains several words"), 10.0,
+                72.0,
+                y,
+                225.0,
+                10.0,
+                &format!("left prose line {row:02} contains several words"),
+                10.0,
             ));
         }
         spans.push(make_span_text(
-            315.0, y - 6.0, 225.0, 10.0, &format!("right prose line {row:02} contains several words"), 10.0,
+            315.0,
+            y - 6.0,
+            225.0,
+            10.0,
+            &format!("right prose line {row:02} contains several words"),
+            10.0,
         ));
     }
     let label = spans.len();
     spans.push(make_span_text(400.0, 420.0, 20.0, 10.0, "finis", 10.0));
     let indices: Vec<_> = (0..spans.len()).collect();
-    let order: Vec<_> = strategy.partition_indexed(&spans, &indices).into_iter().flatten().collect();
+    let order: Vec<_> = strategy
+        .partition_indexed(&spans, &indices)
+        .into_iter()
+        .flatten()
+        .collect();
     let first_right = order.iter().position(|&i| spans[i].bbox.x == 315.0).unwrap();
     let last_right = order.iter().rposition(|&i| spans[i].bbox.x == 315.0).unwrap();
     let continuation = continuation.unwrap();
     let prefix_position = order.iter().position(|&i| i == continuation - 1).unwrap();
     let continuation_position = order.iter().position(|&i| i == continuation).unwrap();
-    assert_eq!(continuation_position, prefix_position + 1, "continuation must follow its left-line prefix: {order:?}");
+    assert_eq!(
+        continuation_position,
+        prefix_position + 1,
+        "continuation must follow its left-line prefix: {order:?}"
+    );
     assert!(continuation_position < first_right, "{order:?}");
-    assert!(order.iter().position(|&i| i == label).unwrap() > last_right, "{order:?}");
+    assert!(
+        order.iter().position(|&i| i == label).unwrap() > last_right,
+        "{order:?}"
+    );
+}
+
+#[test]
+fn terminal_label_reads_centered_page_number_after_both_columns() {
+    let strategy = XYCutStrategy::new();
+    let mut spans = Vec::new();
+    for row in 0..20 {
+        let y = 700.0 - 12.0 * row as f32;
+        if row == 5 {
+            spans.push(make_span_text(72.0, y, 148.0, 10.0, "left prose line five", 10.0));
+            spans.push(make_span_text(220.0, y, 77.0, 10.0, "styled continuation", 10.0));
+        } else {
+            spans.push(make_span_text(
+                72.0,
+                y,
+                225.0,
+                10.0,
+                &format!("left prose line {row:02} contains several words"),
+                10.0,
+            ));
+        }
+        spans.push(make_span_text(
+            315.0,
+            y - 6.0,
+            225.0,
+            10.0,
+            &format!("right prose line {row:02} contains several words"),
+            10.0,
+        ));
+    }
+    let label = spans.len();
+    spans.push(make_span_text(400.0, 420.0, 20.0, 10.0, "finis", 10.0));
+    let page_number = spans.len();
+    spans.push(make_span_text(297.7, 360.0, 12.0, 10.0, "127", 10.0));
+    let indices: Vec<_> = (0..spans.len()).collect();
+    let kind = strategy.classify_region_kind(&spans, &indices);
+    assert!(strategy.detect_two_column_prose(&spans, &indices, kind).is_none());
+    let (_, Some((left_end, right_start))) = strategy
+        .detect_columns_with_terminal_label(&spans, &indices, kind)
+        .expect("terminal label must trigger recovery")
+    else {
+        panic!("recovery must identify a physical gutter");
+    };
+    let gutter = left_end + (right_start - left_end) * 0.5;
+    assert!(XYCutStrategy::split_column_set_tail(&spans, &indices, gutter).is_some());
+    let order: Vec<_> = strategy
+        .partition_indexed(&spans, &indices)
+        .into_iter()
+        .flatten()
+        .collect();
+    let continuation = 11;
+    let prefix_position = order.iter().position(|&i| i == continuation - 1).unwrap();
+    assert_eq!(
+        order.iter().position(|&i| i == continuation).unwrap(),
+        prefix_position + 1
+    );
+    let first_right = order.iter().position(|&i| spans[i].bbox.x == 315.0).unwrap();
+    let last_right = order.iter().rposition(|&i| spans[i].bbox.x == 315.0).unwrap();
+    assert!(prefix_position + 1 < first_right);
+    assert!(order.iter().position(|&i| i == label).unwrap() > last_right);
+    assert_eq!(order.last(), Some(&page_number));
 }
 
 #[test]
@@ -5254,8 +5391,16 @@ fn terminal_label_does_not_turn_numeric_rows_into_prose_columns() {
     }
     spans.push(make_span_text(400.0, 450.0, 20.0, 10.0, "finis", 10.0));
     let indices: Vec<_> = (0..spans.len()).collect();
-    assert!(strategy.detect_columns_with_terminal_label(&spans, &indices, RegionKind::Prose).is_none());
-    let order: Vec<_> = strategy.partition_indexed(&spans, &indices).into_iter().flatten().collect();
+    assert!(
+        strategy
+            .detect_columns_with_terminal_label(&spans, &indices, RegionKind::Prose)
+            .is_none()
+    );
+    let order: Vec<_> = strategy
+        .partition_indexed(&spans, &indices)
+        .into_iter()
+        .flatten()
+        .collect();
     let left: Vec<_> = order.iter().copied().filter(|&i| i < 40).collect();
     assert_eq!(left, (0..40).collect::<Vec<_>>(), "numeric rows must remain paired");
 }
