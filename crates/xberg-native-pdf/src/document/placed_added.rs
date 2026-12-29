@@ -18,8 +18,11 @@ use super::{PdfDocument, ReadingOrder};
 /// Two glyphs are at one place if their left edges differ by at most this part of the text height, or
 /// by half the width of the narrower glyph.
 const SAME_PLACE_SHARE: f32 = 0.25;
-/// Two glyphs are on one baseline if their bottom edges differ by at most this, in points.
+/// Baseline tolerance in points for small or non-upright glyphs.
 const SAME_BASELINE: f32 = 1.0;
+const LARGE_UPRIGHT_BASELINE_SHARE: f32 = 0.1;
+// The widened search covers at most twelve rounded row bins.
+const MAX_UPRIGHT_BASELINE: f32 = 5.0;
 impl PdfDocument {
     /// The spans of placed text that page `page_index` shows, cut to the words that the text of the
     /// page does not hold, in the order of the read from top to bottom.
@@ -84,41 +87,77 @@ impl PdfDocument {
 }
 
 /// The places of the glyphs of a read, by character and by baseline.
-struct Glyphs(HashMap<(char, i32), Vec<(f32, f32, f32)>>);
+struct Glyphs(HashMap<(char, i32), Vec<GlyphPlace>>);
+
+struct GlyphPlace {
+    x: f32,
+    y: f32,
+    width: f32,
+    large_upright_height: f32,
+}
+
+fn large_upright_span(span: &TextSpan) -> bool {
+    span.font_size > 10.0
+        && span.bbox.height.is_finite()
+        && span.rotation_degrees == 0.0
+        && span.wmode == 0
+        && !span.mirrored
+        && !crate::text::bidi::looks_rtl(&span.text)
+}
+
+fn baseline_reach(height: f32) -> f32 {
+    (height * LARGE_UPRIGHT_BASELINE_SHARE).clamp(SAME_BASELINE, MAX_UPRIGHT_BASELINE)
+}
 
 impl Glyphs {
     fn of(spans: &[TextSpan]) -> Self {
-        let mut places: HashMap<(char, i32), Vec<(f32, f32, f32)>> = HashMap::new();
-        for glyph in spans.iter().flat_map(TextSpan::to_chars) {
-            places
-                .entry((glyph.char, glyph.bbox.y.round() as i32))
-                .or_default()
-                .push((glyph.bbox.x, glyph.bbox.y, glyph.bbox.width));
+        let mut places = Self(HashMap::new());
+        for span in spans {
+            let large_upright = large_upright_span(span);
+            for glyph in span.to_chars() {
+                places.push(&glyph, large_upright);
+            }
         }
-        Glyphs(places)
+        places
     }
 
-    /// Add the glyphs of the char read, which holds the real place of each glyph of a kerned string.
+    fn push(&mut self, glyph: &TextChar, large_upright: bool) {
+        let bbox = &glyph.bbox;
+        self.0
+            .entry((glyph.char, bbox.y.round() as i32))
+            .or_default()
+            .push(GlyphPlace {
+                x: bbox.x,
+                y: bbox.y,
+                width: bbox.width,
+                large_upright_height: if large_upright { bbox.height } else { 0.0 },
+            });
+    }
+
+    /// The char read supplies exact kerned positions, but has no writing-mode marker.
+    /// Keep its original baseline tolerance.
     fn with_chars(mut self, chars: &[TextChar]) -> Self {
         for glyph in chars {
-            self.0
-                .entry((glyph.char, glyph.bbox.y.round() as i32))
-                .or_default()
-                .push((glyph.bbox.x, glyph.bbox.y, glyph.bbox.width));
+            self.push(glyph, false);
         }
         self
     }
 
-    fn holds(&self, character: char, bbox: &Rect) -> bool {
-        let row = bbox.y.round() as i32;
+    fn holds(&self, character: char, bbox: &Rect, large_upright: bool) -> bool {
+        let height = if large_upright { bbox.height } else { 0.0 };
+        let reach = baseline_reach(height);
+        // Round the endpoints: half-integer ties on either side of zero
+        // can be an extra bin apart, even within the exact distance limit.
+        let mut rows = ((bbox.y - reach).round() as i32)..=((bbox.y + reach).round() as i32);
         let least = (bbox.height * SAME_PLACE_SHARE).max(1.0);
-        (row - 1..=row + 1).any(|near| {
+        rows.any(|near| {
             self.0.get(&(character, near)).is_some_and(|places| {
-                places.iter().any(|&(x, y, width)| {
+                places.iter().any(|place| {
                     // Two drawings of one glyph that overlap by half the width of the narrower one are
                     // one glyph to a reader.
-                    let reach = least.max(bbox.width.min(width) * 0.5);
-                    (x - bbox.x).abs() <= reach && (y - bbox.y).abs() <= SAME_BASELINE
+                    let reach = least.max(bbox.width.min(place.width) * 0.5);
+                    let baseline = baseline_reach(height.min(place.large_upright_height));
+                    (place.x - bbox.x).abs() <= reach && (place.y - bbox.y).abs() <= baseline
                 })
             })
         })
@@ -140,6 +179,7 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
     // Text of size 0 paints nothing. ~keep
     for span in spans.iter().filter(|span| span.bbox.height > 0.0) {
         let glyphs = span.to_chars();
+        let large_upright = large_upright_span(span);
         // The glyph ranges of the words, and whether each is kept. ~keep
         let mut words: Vec<(usize, usize, bool)> = Vec::new();
         let mut start = None;
@@ -149,7 +189,10 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
                 (None, true) => start = Some(index),
                 (Some(from), false) => {
                     let run = &glyphs[from..index];
-                    let new = run.iter().filter(|glyph| !held.holds(glyph.char, &glyph.bbox)).count();
+                    let new = run
+                        .iter()
+                        .filter(|glyph| !held.holds(glyph.char, &glyph.bbox, large_upright))
+                        .count();
                     let bbox = run
                         .iter()
                         .map(|glyph| glyph.bbox)
@@ -195,4 +238,24 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
         }
     }
     kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn baseline_lookup_covers_rounding_across_zero() {
+        for (height, offset, large) in [(10.0, 0.5, false), (30.0, 1.5, true), (50.0, 2.5, true)] {
+            let below = TextSpan {
+                text: "H".into(),
+                bbox: Rect::new(0.0, -offset, 12.0, height),
+                font_size: height,
+                ..Default::default()
+            };
+            let above = Rect::new(0.0, offset, 12.0, height);
+            let held = Glyphs::of(&[below]);
+            assert!(held.holds('H', &above, large));
+        }
+    }
 }
