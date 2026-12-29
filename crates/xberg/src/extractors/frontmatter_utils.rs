@@ -149,8 +149,8 @@ fn find_frontmatter_delimiter_end(rest: &str) -> Option<usize> {
 
         let remaining = &rest[after_newline..];
         if remaining.starts_with("---") || remaining.starts_with("...") {
-            let delimiter_end = after_newline + 3;
-            if delimiter_end >= rest.len() || rest.as_bytes()[delimiter_end] == b'\n' {
+            let after_delimiter = &remaining[3..];
+            if after_delimiter.is_empty() || after_delimiter.starts_with('\n') || after_delimiter.starts_with("\r\n") {
                 return Some(absolute_pos);
             }
         }
@@ -164,23 +164,12 @@ fn find_frontmatter_delimiter_end(rest: &str) -> Option<usize> {
 /// Compute the remaining content of `rest` after the closing delimiter line that ends at
 /// byte offset `end`.
 fn frontmatter_remaining_content(rest: &str, end: usize) -> &str {
-    let after_delimiter = end + 1;
-    let remaining_start = if after_delimiter + 3 < rest.len() {
-        let after_delim = after_delimiter + 3;
-        if after_delim < rest.len() && rest.as_bytes()[after_delim] == b'\n' {
-            after_delim + 1
-        } else {
-            after_delim
-        }
-    } else {
-        rest.len()
-    };
-
-    if remaining_start < rest.len() {
-        &rest[remaining_start..]
-    } else {
-        ""
-    }
+    // The line break before the delimiter, then the three characters of the delimiter. ~keep
+    let after_delimiter = &rest[end + 1 + 3..];
+    after_delimiter
+        .strip_prefix("\r\n")
+        .or_else(|| after_delimiter.strip_prefix('\n'))
+        .unwrap_or(after_delimiter)
 }
 
 /// Extract TOML frontmatter (`+++...+++`), as used by Hugo and Zola.
@@ -214,13 +203,9 @@ fn extract_toml_frontmatter(content: &str) -> (Option<YamlValue>, String) {
 
     let toml_str: String = body.lines().take(close_pos).collect::<Vec<_>>().join("\n");
 
-    // Recompute the byte offset of the remaining content after the closing delimiter line,
-    // since `lines()` does not preserve line-ending byte widths.
-    let mut offset = 0usize;
-    for line in body.lines().take(close_pos + 1) {
-        offset += line.len() + 1;
-    }
-    let remaining = if offset < body.len() { &body[offset..] } else { "" };
+    // `lines()` drops the line endings, which are one or two bytes wide. ~keep
+    let remaining_start: usize = body.split_inclusive('\n').take(close_pos + 1).map(str::len).sum();
+    let remaining = &body[remaining_start..];
 
     match toml::from_str::<toml::Value>(&toml_str) {
         Ok(value) => (Some(toml_value_to_yaml(&value)), remaining.to_string()),
@@ -751,6 +736,30 @@ tags: "tag1, tag2"
             "frontmatter delimiters found but the YAML between them failed to parse: did not find expected ',' \
              or ']' at line 3 column 1, while parsing a flow sequence at line 2 column 8"
         );
+    }
+
+    #[test]
+    fn should_read_front_matter_with_windows_line_endings() {
+        let yaml = "---\ntitle: Release notes\nauthor: Jane Doré\ndate: 2026-01-05\n---\n\n# Changes\n";
+        let dots = yaml.replace("\n---\n", "\n...\n");
+        let toml = "+++\ntitle = \"Release notes\"\ndate = 2026-01-05\ndraft = false\nweight = 3\nslug = \"notes\"\n\
+            series = \"news\"\nlang = \"en\"\nauthor = \"Jane Doré\"\n+++\n\n# Changes\n";
+        for source in [yaml, &dots, toml] {
+            for content in [source.to_string(), source.replace('\n', "\r\n")] {
+                let (yaml, remaining, warning) = extract_frontmatter_with_warning(&content);
+
+                assert!(warning.is_none(), "{content:?}: {warning:?}");
+                let metadata = extract_metadata_from_yaml(&yaml.expect("the front matter is read"));
+                assert_eq!(metadata.title.as_deref(), Some("Release notes"), "{content:?}");
+                assert_eq!(metadata.created_by.as_deref(), Some("Jane Doré"), "{content:?}");
+                assert_eq!(
+                    metadata.created_at.as_deref(),
+                    Some("2026-01-05T00:00:00Z"),
+                    "{content:?}"
+                );
+                assert_eq!(remaining.replace("\r\n", "\n"), "\n# Changes\n", "{content:?}");
+            }
+        }
     }
 
     #[test]
