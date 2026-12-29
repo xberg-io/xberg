@@ -3,7 +3,7 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::SecurityError;
+use crate::extractors::security::{SecurityBudget, SecurityError};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{EmailExtractionResult, ProcessingWarning};
@@ -131,7 +131,9 @@ fn build_document(
     messages: &[EmailExtractionResult],
     warnings: Vec<ProcessingWarning>,
     mime_type: &str,
-) -> InternalDocument {
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let mut budget = SecurityBudget::from_config(config);
     let mut doc = InternalDocument::new("mbox");
     doc.mime_type = mime_type.to_string();
     for message in messages {
@@ -140,6 +142,8 @@ fn build_document(
         )
         .into_owned();
         for paragraph in text.split("\n\n").map(str::trim).filter(|text| !text.is_empty()) {
+            // Headers and body share the mailbox's output budget across messages.
+            budget.account_text(paragraph.len())?;
             doc.push_element(InternalElement::text(ElementKind::Paragraph, paragraph, 0));
         }
     }
@@ -148,13 +152,13 @@ fn build_document(
         serde_json::json!(messages.len()),
     );
     doc.processing_warnings.extend(warnings);
-    doc
+    Ok(doc)
 }
 
 impl SyncExtractor for MboxExtractor {
     fn extract_sync(&self, content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let mailbox = parse_messages(content, config, false)?;
-        Ok(build_document(&mailbox.messages, mailbox.warnings, mime_type))
+        build_document(&mailbox.messages, mailbox.warnings, mime_type, config)
     }
 }
 
@@ -175,7 +179,7 @@ async fn extract_with_owner(
         || parse_messages(content, config, include_nested),
     )
     .await?;
-    let mut doc = build_document(&mailbox.messages, mailbox.warnings, mime_type);
+    let mut doc = build_document(&mailbox.messages, mailbox.warnings, mime_type, config)?;
     if include_nested {
         // Both sorts of child share the mailbox's remaining depth and byte budget.
         let child_config = config.child_for_container();
@@ -427,5 +431,30 @@ The telescope is ready.\r\n\
             .is_err()
         );
         assert!(parse_messages(b"From ordinary prose\n", &ExtractionConfig::default(), false).is_err());
+    }
+
+    #[test]
+    fn mbox_limits_combined_header_and_body_text() {
+        let mailbox = format!(
+            "From alice@example.org Sat Jan  1 00:00:00 2022\nSubject: First\n\n{}\n\n\
+             From bob@example.org Sun Jan  2 00:00:00 2022\nSubject: Second\n\n{}\n",
+            "a".repeat(40),
+            "b".repeat(40)
+        );
+        let config = |max_content_size| ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_content_size,
+                max_archive_size: 4096,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let extract = |limit| MboxExtractor.extract_sync(mailbox.as_bytes(), "application/mbox", &config(limit));
+        let doc = extract(4096).expect("within the content limit");
+        let text_bytes: usize = doc.elements.iter().map(|element| element.text.len()).sum();
+        assert!(text_bytes > 80, "headers must count as well as both bodies");
+        assert!(extract(64).is_err());
+        assert!(extract(text_bytes - 1).is_err());
+        assert!(extract(text_bytes).is_ok());
     }
 }

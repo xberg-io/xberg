@@ -163,6 +163,7 @@ Xberg supports 138 formats across 169 unique file extensions and accepts 69 comp
 | MP4 audio track  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                  | Audio-track transcription |
 | MPEG audio track | `.mpeg`, `.mpg`, `.mpe`                                           | Audio-track transcription |
 | WebM audio track | `.webm`                                                           | Audio-track transcription |
+| Matroska audio track | `.mkv` | Audio-track transcription |
 
 ## Email & Archives
 
