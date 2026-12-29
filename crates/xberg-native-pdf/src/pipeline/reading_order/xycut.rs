@@ -1422,6 +1422,50 @@ impl XYCutStrategy {
             .collect()
     }
 
+    /// Find a connected, isolated styled footer immediately above a page number.
+    /// The caller must independently verify that it spans the column corridor.
+    fn styled_footer_before_page_number(
+        spans: &[TextSpan],
+        indices: &[usize],
+        number: usize,
+    ) -> Option<(Vec<usize>, Vec<usize>, f32, f32)> {
+        let n = &spans[number];
+        let others: Vec<_> = indices.iter().copied().filter(|&i| i != number).collect();
+        let lines = group_indices_into_lines(spans, &others);
+        let line = lines.last()?;
+        if line.len() <= 1 {
+            return None;
+        }
+        let mut footer = line.clone();
+        footer.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
+        let left = spans[footer[0]].bbox.left();
+        let mut right = left;
+        for &i in &footer {
+            let span = &spans[i];
+            if span.wmode != 0 || span.bbox.left() - right > span.font_size * 0.5 {
+                return None;
+            }
+            right = right.max(span.bbox.right());
+        }
+        let top = footer
+            .iter()
+            .map(|&i| spans[i].bbox.top())
+            .fold(f32::NEG_INFINITY, f32::max);
+        let bottom = footer
+            .iter()
+            .map(|&i| spans[i].bbox.bottom())
+            .fold(f32::INFINITY, f32::min);
+        let size = footer.iter().map(|&i| spans[i].font_size).fold(0.0, f32::max);
+        let center_distance = ((n.bbox.left() + n.bbox.right()) - (left + right)).abs() * 0.5;
+        let in_footer = span_mask(&footer);
+        let body: Vec<_> = others.iter().copied().filter(|i| !in_footer.contains(i)).collect();
+        (body.len() > 0
+            && center_distance <= ((right - left) * 0.1).max(size * 2.0)
+            && n.bbox.top() + size * 0.5 <= bottom
+            && body.iter().all(|&i| top + size * 0.5 <= spans[i].bbox.bottom()))
+        .then_some((body, footer, left, right))
+    }
+
     /// The lowest line of the region and the indices above it, when that line closes the column
     /// set split at `gutter_x` (`closes_column_set`, the rule the dense two-column repair applies
     /// too): the line is read after every column above it.
@@ -1543,6 +1587,41 @@ impl XYCutStrategy {
         // Classify once and pass to both prose detectors below; each gated on
         // `classify_region_kind == Prose` and re-ran the same line clustering. ~keep
         let region_kind = self.classify_region_kind(all_spans, indices);
+        // A page number can prevent the recovered-column gate from firing.
+        // Remove a connected, isolated styled footer only after the remaining
+        // text independently establishes the physical two-column corridor.
+        if region_kind == RegionKind::Prose
+            && indices.len() <= 512
+            && let Some(number) = indices
+                .iter()
+                .copied()
+                .min_by(|&a, &b| all_spans[a].bbox.bottom().total_cmp(&all_spans[b].bbox.bottom()))
+        {
+            let n = &all_spans[number];
+            let text = n.text.trim();
+            if n.wmode == 0
+                && !text.is_empty()
+                && text.len() <= 4
+                && text.bytes().all(|b| b.is_ascii_digit())
+                && n.bbox.width <= n.font_size * 4.0
+            {
+                if let Some((body, footer, left, right)) =
+                    Self::styled_footer_before_page_number(all_spans, indices, number)
+                {
+                    let body_kind = self.classify_region_kind(all_spans, &body);
+                    if let Some((_, Some((left_end, right_start)))) =
+                        self.detect_columns_with_terminal_label(all_spans, &body, body_kind)
+                        && left < left_end
+                        && right > right_start
+                    {
+                        let mut result = self.partition_indexed_in(all_spans, &body, depth + 1, in_header);
+                        result.push(footer);
+                        result.push(vec![number]);
+                        return result;
+                    }
+                }
+            }
+        }
         let original_prose = self.detect_two_column_prose(all_spans, indices, region_kind);
         let recovered = original_prose
             .is_none()
@@ -1569,6 +1648,75 @@ impl XYCutStrategy {
         // the recovered cut. Never peel a shared paragraph gap: both sides
         // contain ordinary column lines there.
         if let Some((_, Some((left_end, right_start)))) = recovered {
+            // An isolated full-width heading between two independently
+            // supported column sets must stay between those sets. Do not
+            // apply this to ordinary cuts or shared paragraph gaps.
+            if indices.len() <= 512 {
+                let lines = group_indices_into_lines(all_spans, indices);
+                let crosses = |line: &[usize]| {
+                    line.iter().any(|&i| {
+                        let s = &all_spans[i];
+                        s.wmode == 0 && s.bbox.left() < left_end && s.bbox.right() > right_start
+                    })
+                };
+                let mut start = 0;
+                while start < lines.len() {
+                    if !crosses(&lines[start]) {
+                        start += 1;
+                        continue;
+                    }
+                    let mut end = start + 1;
+                    while end < lines.len() && crosses(&lines[end]) {
+                        end += 1;
+                    }
+                    let band: Vec<_> = lines[start..end].iter().flatten().copied().collect();
+                    let above: Vec<_> = lines[..start].iter().flatten().copied().collect();
+                    let below: Vec<_> = lines[end..].iter().flatten().copied().collect();
+                    let top = band
+                        .iter()
+                        .map(|&i| all_spans[i].bbox.top())
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let bottom = band
+                        .iter()
+                        .map(|&i| all_spans[i].bbox.bottom())
+                        .fold(f32::INFINITY, f32::min);
+                    let gap = band.iter().map(|&i| all_spans[i].font_size).fold(0.0, f32::max) * 0.25;
+                    let supported = |side: &[usize]| {
+                        let mut left = 0;
+                        let mut right = 0;
+                        for &i in side {
+                            let s = &all_spans[i];
+                            if s.text
+                                .split_whitespace()
+                                .filter(|w| w.chars().any(char::is_alphabetic))
+                                .take(3)
+                                .count()
+                                < 3
+                            {
+                                continue;
+                            }
+                            if s.bbox.right() <= left_end {
+                                left += 1;
+                            }
+                            if s.bbox.left() >= right_start {
+                                right += 1;
+                            }
+                        }
+                        left >= 4 && right >= 4
+                    };
+                    if supported(&above)
+                        && supported(&below)
+                        && above.iter().all(|&i| all_spans[i].bbox.bottom() >= top + gap)
+                        && below.iter().all(|&i| all_spans[i].bbox.top() + gap <= bottom)
+                    {
+                        let mut result = self.partition_indexed_in(all_spans, &above, depth + 1, in_header);
+                        result.push(self.sort_indices(all_spans, &band));
+                        result.extend(self.partition_indexed_in(all_spans, &below, depth + 1, in_header));
+                        return result;
+                    }
+                    start = end;
+                }
+            }
             // A centered page number can sit below a full-width footer. The
             // absolute bottom span alone then hides the footer from the usual
             // outer-band peel. Require both spans to be isolated and the
@@ -1586,6 +1734,16 @@ impl XYCutStrategy {
                     && n.wmode == 0
                     && n.bbox.width <= n.font_size * 4.0;
                 if is_page_number {
+                    if let Some((body, footer, left, right)) =
+                        Self::styled_footer_before_page_number(all_spans, indices, number)
+                        && left < left_end
+                        && right > right_start
+                    {
+                        let mut result = self.partition_indexed_in(all_spans, &body, depth + 1, in_header);
+                        result.push(footer);
+                        result.push(vec![number]);
+                        return result;
+                    }
                     let footer = indices
                         .iter()
                         .copied()
@@ -1700,6 +1858,47 @@ impl XYCutStrategy {
                 return self.partition_prose_columns(all_spans, indices, left, right, depth, in_header);
             }
         }
+        // A few short labels can create extra start clusters even when two
+        // prose columns have strong independent support. Do not peel a
+        // paragraph gap: only a physical corridor and separated outer bands
+        // justify this fallback. ~keep
+        if original_prose.is_none()
+            && let Some((gutter_x, header, body, footer)) =
+                self.detect_supported_columns_with_outer_bands(all_spans, indices, region_kind)
+        {
+            // Keep a styled continuation with the preceding column when the
+            // gap on its own baseline is too small to be a column seam.
+            // This applies only to the independently supported fallback.
+            let mut left = Vec::new();
+            let mut right = Vec::new();
+            for mut line in group_indices_into_lines(all_spans, &body) {
+                line.sort_by(|&a, &b| all_spans[a].bbox.left().total_cmp(&all_spans[b].bbox.left()));
+                let mut run_right = f32::NEG_INFINITY;
+                let mut on_left = true;
+                for i in line {
+                    let span = &all_spans[i];
+                    if span.bbox.left() - run_right >= COLUMN_SEAM_MIN_GAP_EM * span.font_size {
+                        on_left = span.bbox.left() < gutter_x;
+                    }
+                    if on_left {
+                        left.push(i);
+                    } else {
+                        right.push(i);
+                    }
+                    run_right = run_right.max(span.bbox.right());
+                }
+            }
+            let mut result = Vec::new();
+            if !header.is_empty() {
+                result.push(self.sort_indices(all_spans, &header));
+            }
+            result.extend(self.partition_prose_columns(all_spans, &body, left, right, depth, in_header));
+            if !footer.is_empty() {
+                result.push(self.sort_indices(all_spans, &footer));
+            }
+            return result;
+        }
+
         let prose_gutter = original_prose;
         let mut narrow_gutter: Option<Option<f32>> = None;
         let column_gutter = prose_gutter.or_else(|| {
@@ -1778,27 +1977,6 @@ impl XYCutStrategy {
                 );
                 return self.partition_prose_columns(all_spans, indices, left, right, depth, in_header);
             }
-        }
-
-        // A few short labels can create extra start clusters even when two
-        // prose columns have strong independent support. Do not peel a
-        // paragraph gap: only a physical corridor and separated outer bands
-        // justify this fallback. ~keep
-        if original_prose.is_none()
-            && let Some((gutter_x, header, body, footer)) =
-                self.detect_supported_columns_with_outer_bands(all_spans, indices, region_kind)
-        {
-            let (left, right): (Vec<usize>, Vec<usize>) =
-                body.iter().copied().partition(|&i| all_spans[i].bbox.left() < gutter_x);
-            let mut result = Vec::new();
-            if !header.is_empty() {
-                result.push(self.sort_indices(all_spans, &header));
-            }
-            result.extend(self.partition_prose_columns(all_spans, &body, left, right, depth, in_header));
-            if !footer.is_empty() {
-                result.push(self.sort_indices(all_spans, &footer));
-            }
-            return result;
         }
 
         // Detect single-column body text up-front and skip all spatial
@@ -2496,7 +2674,9 @@ impl XYCutStrategy {
             return None;
         }
         left_ends.sort_by(f32::total_cmp);
-        let left_end = left_ends[(left_ends.len() - 1) * 9 / 10];
+        // A supported long line still belongs to the left column when its
+        // styled continuation extends beyond the percentile of other lines.
+        let left_end = *left_ends.last()?;
         if right_start - left_end < 4.0 {
             return None;
         }
