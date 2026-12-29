@@ -95,7 +95,7 @@ fn recover(pdf: &PdfDocument, read: &mut ExtractedDocument) -> bool {
 }
 
 fn recover_with_layer(pdf: &PdfDocument, read: &mut ExtractedDocument, page_layer: Option<&str>) -> bool {
-    recover_page(
+    plan_page(
         pdf,
         0,
         read,
@@ -106,6 +106,7 @@ fn recover_with_layer(pdf: &PdfDocument, read: &mut ExtractedDocument, page_laye
             cancelled: &|| false,
         },
     )
+    .is_some_and(|plan| plan.apply(read, &|| false))
 }
 
 fn tokens(read: &ExtractedDocument) -> Vec<&str> {
@@ -162,6 +163,38 @@ fn a_low_confidence_confusable_misreading_takes_the_layer_spelling() {
         "{}",
         read.content
     );
+}
+
+#[test]
+fn planning_a_recovery_leaves_the_read_unchanged_until_applied() {
+    let pdf = PdfDocument::from_bytes(WRONG_LAYER_PDF.to_vec()).unwrap();
+    let mut read = read_of(&pdf, &[("B0X92Q", "BOX92Q")], 0.3);
+    let before = read.content.clone();
+    let before_elements: Vec<_> = read.ocr_elements.iter().map(|element| element.text.clone()).collect();
+    let layer = layer_text(&pdf);
+    let thresholds = OcrQualityThresholds::default();
+    let plan = plan_page(
+        &pdf,
+        0,
+        &read,
+        Some(&layer),
+        InkProofLimits {
+            thresholds: &thresholds,
+            max_working_bytes: WORKING_BYTES,
+            cancelled: &|| false,
+        },
+    )
+    .expect("the low-confidence misreading should produce a plan");
+    assert_eq!(read.content, before);
+    assert_eq!(
+        read.ocr_elements
+            .iter()
+            .map(|element| element.text.clone())
+            .collect::<Vec<_>>(),
+        before_elements
+    );
+    assert!(plan.apply(&mut read, &|| false));
+    assert!(tokens(&read).contains(&"B0X92Q") && !tokens(&read).contains(&"BOX92Q"));
 }
 
 #[test]

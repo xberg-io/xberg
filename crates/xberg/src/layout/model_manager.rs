@@ -224,7 +224,7 @@ const MODELS: &[ModelDefinition] = &[
     ModelDefinition {
         model_type: "rtdetr",
         hf_repo_id: "xberg-io/layout-models",
-        hf_revision: "c6bf493e2f7b0b9a29a5870da9880c14e20ff0a3",
+        hf_revision: "127e2b5effb43c3fdcae9e5764019b92f67c9c92",
         remote_filename: "rtdetr/model.onnx",
         local_filename: "model.onnx",
         sha256_checksum: "3bf2fb0ee6df87435b7ae47f0f3930ec3dc97ec56fd824acc6d57bc7a6b89ef2",
@@ -233,7 +233,7 @@ const MODELS: &[ModelDefinition] = &[
     ModelDefinition {
         model_type: "tatr",
         hf_repo_id: "xberg-io/layout-models",
-        hf_revision: "c6bf493e2f7b0b9a29a5870da9880c14e20ff0a3",
+        hf_revision: "127e2b5effb43c3fdcae9e5764019b92f67c9c92",
         remote_filename: "tatr/model.onnx",
         local_filename: "tatr.onnx",
         sha256_checksum: "c11f4033da75e9c4d41c403ef356e89caa0a37a7d111b55461e7d5ba856bb6b6",
@@ -278,7 +278,7 @@ const MODELS: &[ModelDefinition] = &[
     ModelDefinition {
         model_type: "pp_doclayout_v3",
         hf_repo_id: "xberg-io/layout-models",
-        hf_revision: "a0c2d342e16a2d892782f9ea2fb54619b76a9186",
+        hf_revision: "127e2b5effb43c3fdcae9e5764019b92f67c9c92",
         remote_filename: "pp_doclayout_v3/model.onnx",
         local_filename: "pp_doclayout_v3.onnx",
         sha256_checksum: "45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba",

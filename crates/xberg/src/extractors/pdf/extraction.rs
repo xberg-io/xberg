@@ -34,6 +34,9 @@ pub(crate) struct OutlinedPages {
     pub(crate) margin_only: Vec<u32>,
     /// The margin-only pages that went to OCR: the OCR read of each keeps its native band lines.
     pub(crate) band_kept: Vec<u32>,
+    /// The original lines still visible on a page whose other margin text is covered.
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    pub(crate) visible_margin_layers: ahash::AHashMap<u32, String>,
     /// The margin-only pages whose whole text layer paints nothing over a picture of prose: the hidden-layer
     /// probe judges each of them before the band rule.
     #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
@@ -815,7 +818,7 @@ fn cut_short_by_time_limit(config: &ExtractionConfig) -> bool {
 }
 
 #[cfg(feature = "pdf")]
-fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergError {
+pub(super) fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergError {
     match error {
         crate::pdf::error::PdfError::Cancelled => crate::XbergError::Cancelled,
         // A malformed document is reported as itself, with the typed error as the source. ~keep
@@ -1634,7 +1637,12 @@ pub(crate) fn extract_all_from_native_document(
         }
         OutlinedPages::default()
     } else {
-        super::outline_ocr::candidates(&doc.doc, config, &native_text, boundaries.as_deref().unwrap_or(&[]))
+        let mut pages =
+            super::outline_ocr::candidates(&doc.doc, config, &native_text, boundaries.as_deref().unwrap_or(&[]));
+        if !tables.is_empty() {
+            super::outline_ocr::mark_covered_table_pages(&mut pages, &doc.doc, config, &tables);
+        }
+        pages
     };
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     let outlined_ocr_pages = OutlinedPages::default();
