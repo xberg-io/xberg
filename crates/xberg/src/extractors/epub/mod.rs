@@ -12,6 +12,8 @@
 //! - `html-to-markdown-rs` (MIT) - for checking XHTML and reporting what a conversion would lose
 
 mod content;
+#[cfg(feature = "office")]
+mod embedded;
 pub(crate) use content::expand_named_entities;
 mod metadata;
 mod parsing;
@@ -830,7 +832,11 @@ impl Plugin for EpubExtractor {
 }
 
 #[cfg(feature = "office")]
-fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+fn extract_epub_sync(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<(InternalDocument, Vec<embedded::Object>)> {
     tracing::debug!(format = "epub", size_bytes = content.len(), "extraction starting");
     let mut budget = SecurityBudget::from_config(config);
     let cursor = Cursor::new(content);
@@ -892,6 +898,18 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
         .map(|(k, v)| (Cow::Owned(k), v))
         .collect();
 
+    let objects = match embedded::find(&spine_documents, &package, &encrypted_members, config) {
+        Ok(objects) => objects,
+        Err(crate::XbergError::Cancelled) => return Err(crate::XbergError::Cancelled),
+        Err(error) => {
+            processing_warnings.push(ProcessingWarning {
+                source: Cow::Borrowed(EPUB_WARNING_SOURCE),
+                message: Cow::Owned(format!("Could not inspect embedded objects: {error}")),
+            });
+            Vec::new()
+        }
+    };
+    spine_documents.retain(|doc| !doc.objects_only);
     let cover_image_path = package.metadata.cover_image_href.as_deref();
     let mut doc = EpubExtractor::build_internal_document(
         &mut zip_package,
@@ -924,7 +942,8 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
         format = "epub",
         "extraction complete"
     );
-    Ok(doc)
+    let objects = embedded::read(&mut zip_package, objects, &mut doc.processing_warnings, config)?;
+    Ok((doc, objects))
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -946,7 +965,9 @@ impl InternalDocumentExtractor for EpubExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_epub_sync).await
+        let (doc, objects) =
+            crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_epub_sync).await?;
+        embedded::extract(doc, objects, config).await
     }
 
     async fn extract_shared(
@@ -955,7 +976,9 @@ impl InternalDocumentExtractor for EpubExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_epub_sync).await
+        let (doc, objects) =
+            crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_epub_sync).await?;
+        embedded::extract(doc, objects, config).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -965,7 +988,8 @@ impl InternalDocumentExtractor for EpubExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_path_blocking(path, mime_type, config, extract_epub_sync).await
+        let (doc, objects) = crate::core::io::extract_path_blocking(path, mime_type, config, extract_epub_sync).await?;
+        embedded::extract(doc, objects, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
