@@ -1072,45 +1072,13 @@ impl FontInfo {
             let _ = truetype_cmap_lock.set(Some(desc_cmap));
         }
 
-        // A CID-keyed CFF names glyphs through its charset, not by CID value
-        // (§9.7.4.2); only Type0 fonts carry CIDs. ~keep
-        let cff_cid_to_gid = if subtype == "Type0" {
-            embedded_font_data.as_ref().and_then(|data| {
-                super::cff_encoding::parse_cff_cid_to_gid(data).inspect(|map| {
-                    tracing::debug!(
-                        "Font '{}': CID-keyed CFF, {} CID->GID entries from the charset",
-                        base_font,
-                        map.len()
-                    );
-                })
-            })
-        } else {
-            None
-        };
-
-        // Parse CFF GID mapping ONLY for simple (non-Type0) fonts with embedded CFF data.
-        // Type0/CID fonts use Identity-H encoding and CIDToGIDMap, not CFF Standard Encoding.
-        //
-        // §9.6.6: the byte → GID resolution must use the PDF font dictionary's
-        // /Encoding as the byte → glyph-name source and the CFF Charset as the
-        // glyph-name → GID resolver. Subsetter-emitted custom CFF Encoding
-        // tables are frequently sparse (some prepress subsetters emit only
-        // `space` and `A`) and would silently drop most content bytes to
-        // `.notdef` without this routing. ~keep
-        let cff_gid_map = if subtype != "Type0" {
-            embedded_font_data.as_ref().and_then(|data| {
-                super::cff_encoding::parse_cff_gid_mapping_with_pdf_encoding(data, &encoding, &diff_glyph_names)
-                    .inspect(|map| {
-                        tracing::debug!(
-                            "Font '{}': parsed CFF GID mapping via PDF /Encoding ({} entries)",
-                            base_font,
-                            map.len()
-                        );
-                    })
-            })
-        } else {
-            None
-        };
+        let (cff_gid_map, cff_cid_to_gid) = Self::resolve_cff_glyph_maps(
+            &subtype,
+            &base_font,
+            embedded_font_data.as_deref().map(Vec::as_slice),
+            &encoding,
+            &diff_glyph_names,
+        );
 
         let (ascent, descent) = normalized_font_metrics(&base_font, raw_ascent, raw_descent);
         let wmode = encoding_wmode_with_diagnostic(&base_font, encoding_wmode, to_unicode.as_ref());
@@ -1166,6 +1134,58 @@ impl FontInfo {
             cid_default_vertical_metrics,
             cjk_substitution,
         })
+    }
+
+    /// Resolve the CFF maps after any descendant font program has been adopted.
+    fn resolve_cff_glyph_maps(
+        subtype: &str,
+        base_font: &str,
+        font_data: Option<&[u8]>,
+        encoding: &Encoding,
+        diff_glyph_names: &HashMap<u8, String>,
+    ) -> (Option<HashMap<u8, u16>>, Option<HashMap<u16, u16>>) {
+        // A CID-keyed CFF names glyphs through its charset, not by CID value
+        // (§9.7.4.2); only Type0 fonts carry CIDs. ~keep
+        let cff_cid_to_gid = if subtype == "Type0" {
+            font_data.and_then(|data| {
+                super::cff_encoding::parse_cff_cid_to_gid(data).inspect(|map| {
+                    tracing::debug!(
+                        "Font '{}': CID-keyed CFF, {} CID->GID entries from the charset",
+                        base_font,
+                        map.len()
+                    );
+                })
+            })
+        } else {
+            None
+        };
+
+        // Parse CFF GID mapping ONLY for simple (non-Type0) fonts with embedded CFF data.
+        // Type0/CID fonts use Identity-H encoding and CIDToGIDMap, not CFF Standard Encoding.
+        //
+        // §9.6.6: the byte → GID resolution must use the PDF font dictionary's
+        // /Encoding as the byte → glyph-name source and the CFF Charset as the
+        // glyph-name → GID resolver. Subsetter-emitted custom CFF Encoding
+        // tables are frequently sparse (some prepress subsetters emit only
+        // `space` and `A`) and would silently drop most content bytes to
+        // `.notdef` without this routing. ~keep
+        let cff_gid_map = if subtype != "Type0" {
+            font_data.and_then(|data| {
+                super::cff_encoding::parse_cff_gid_mapping_with_pdf_encoding(data, encoding, diff_glyph_names).inspect(
+                    |map| {
+                        tracing::debug!(
+                            "Font '{}': parsed CFF GID mapping via PDF /Encoding ({} entries)",
+                            base_font,
+                            map.len()
+                        );
+                    },
+                )
+            })
+        } else {
+            None
+        };
+
+        (cff_gid_map, cff_cid_to_gid)
     }
 
     /// Records that a Type 3 font may decode by glyph name only.
