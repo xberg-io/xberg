@@ -246,8 +246,10 @@ pub(crate) fn descendant_text(node: roxmltree::Node) -> Option<String> {
     let mut text = String::new();
     let mut pending = vec![node];
     while let Some(descendant) = pending.pop() {
-        // A comment's body is not document text.
-        if descendant.tag_name().name() == "annotation" {
+        // Comments and cached pagination fields are not document text, even
+        // when the nesting limit forces the iterative fallback.
+        let name = descendant.tag_name().name();
+        if name == "annotation" || is_odf_dropped_field(name) {
             continue;
         }
         pending.extend(descendant.children().rev());
@@ -264,6 +266,28 @@ pub(crate) fn descendant_text(node: roxmltree::Node) -> Option<String> {
         }
     }
     (!text.is_empty()).then_some(text)
+}
+
+#[cfg(test)]
+mod descendant_text_tests {
+    use super::{MAX_NODE_TEXT_NESTING, extract_node_text};
+
+    #[test]
+    fn deeply_nested_text_omits_cached_pagination_fields() {
+        let content = "before<page-number>3</page-number><page-count>9</page-count>\
+                       <annotation>comment</annotation>after";
+        let shallow = format!("<p>{content}</p>");
+        let deep = format!(
+            "<p>{}{}{}</p>",
+            "<span>".repeat(MAX_NODE_TEXT_NESTING),
+            content,
+            "</span>".repeat(MAX_NODE_TEXT_NESTING)
+        );
+        for xml in [&shallow, &deep] {
+            let doc = roxmltree::Document::parse(xml).expect("valid synthetic XML");
+            assert_eq!(extract_node_text(doc.root_element()).as_deref(), Some("beforeafter"));
+        }
+    }
 }
 
 fn node_text_at(node: roxmltree::Node, depth: usize) -> Option<String> {
