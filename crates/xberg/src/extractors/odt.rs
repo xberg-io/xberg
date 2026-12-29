@@ -28,6 +28,8 @@ use roxmltree::Document;
 use std::borrow::Cow;
 use std::io::Cursor;
 
+mod embedded_ole;
+
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const ODT_WARNING_SOURCE: &str = "odt";
 
@@ -647,11 +649,22 @@ fn push_drawing_text(
 ///
 /// `budget` enforces hostile-input limits (iteration count, cumulative content
 /// size). Any limit violation is converted into `XbergError::Security` via `?`.
+#[cfg(test)]
 fn build_internal_document<R: std::io::Read + std::io::Seek>(
     package: &mut Package<R>,
     budget: &mut SecurityBudget,
     load_image_data: bool,
     include_comments: bool,
+) -> crate::error::Result<InternalDocument> {
+    build_internal_document_with_objects(package, budget, load_image_data, include_comments, None)
+}
+
+fn build_internal_document_with_objects<R: std::io::Read + std::io::Seek>(
+    package: &mut Package<R>,
+    budget: &mut SecurityBudget,
+    load_image_data: bool,
+    include_comments: bool,
+    objects: Option<(&mut Vec<String>, &ExtractionConfig)>,
 ) -> crate::error::Result<InternalDocument> {
     ensure_content_is_not_encrypted(package, "odt", "OpenDocument Text")?;
     let image_data = pre_extract_images(package, load_image_data)?;
@@ -671,6 +684,9 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
         .map_err(|e| crate::error::XbergError::parsing(format!("Failed to parse content.xml: {}", e)))?;
 
     let root = doc.root_element();
+    if let Some((names, config)) = objects {
+        *names = embedded_ole::referenced_objects(root, config);
+    }
     let style_map = build_style_map(root);
     let mut list_style_map = build_list_style_map(root);
     // Named list styles (e.g. "L1") are commonly declared in styles.xml's
@@ -1606,7 +1622,16 @@ pub(crate) fn extract_table_rows(
     crate::extraction::odf::extract_table_grid(table_node, 0, budget)
 }
 
+#[cfg(test)]
 fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    extract_odt_with_objects_sync(content, mime_type, config).map(|(doc, _)| doc)
+}
+
+fn extract_odt_with_objects_sync(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<(InternalDocument, Vec<(String, Vec<u8>)>)> {
     tracing::debug!(format = "odt", size_bytes = content.len(), "extraction starting");
     let limits = config.security_limits.clone().unwrap_or_default();
 
@@ -1622,7 +1647,16 @@ fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
         .content_filter
         .as_ref()
         .is_none_or(|filter| filter.include_comments);
-    let mut doc = build_internal_document(&mut package, &mut budget, config.needs_image_data(), include_comments)?;
+    let mut object_names = Vec::new();
+    let collect_objects = (mime_type == "application/vnd.oasis.opendocument.text" && config.max_archive_depth > 0)
+        .then_some((&mut object_names, config));
+    let mut doc = build_internal_document_with_objects(
+        &mut package,
+        &mut budget,
+        config.needs_image_data(),
+        include_comments,
+        collect_objects,
+    )?;
     for image in &mut doc.images {
         let (kind, confidence) = crate::extraction::image_kind::classify_extracted(
             &image.data,
@@ -1812,6 +1846,22 @@ fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
         format = "odt",
         "extraction complete"
     );
+    let (objects, warnings) =
+        crate::extraction::ooxml_embedded::read_referenced_ole_objects(&mut package, object_names, "odt", config);
+    doc.processing_warnings.extend(warnings);
+    Ok((doc, objects))
+}
+
+async fn finish_odt_children(
+    (mut doc, objects): (InternalDocument, Vec<(String, Vec<u8>)>),
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let (children, warnings) =
+        crate::extraction::ooxml_embedded::extract_read_ole_objects(objects, "odt", config).await;
+    if !children.is_empty() {
+        doc.children = Some(children);
+    }
+    doc.processing_warnings.extend(warnings);
     Ok(doc)
 }
 
@@ -1834,7 +1884,19 @@ impl InternalDocumentExtractor for OdtExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_odt_sync).await
+        let parsed = crate::core::runtime::offload_cpu(
+            content.len(),
+            || {
+                crate::core::io::note_payload_copy(content.len());
+                let content = content.to_vec();
+                let mime_type = mime_type.to_owned();
+                let config = config.clone();
+                move || extract_odt_with_objects_sync(&content, &mime_type, &config)
+            },
+            || extract_odt_with_objects_sync(content, mime_type, config),
+        )
+        .await?;
+        finish_odt_children(parsed, config).await
     }
 
     async fn extract_shared(
@@ -1843,7 +1905,18 @@ impl InternalDocumentExtractor for OdtExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_odt_sync).await
+        let parsed = crate::core::runtime::offload_cpu(
+            content.len(),
+            || {
+                let content = content.clone();
+                let mime_type = mime_type.to_owned();
+                let config = config.clone();
+                move || extract_odt_with_objects_sync(&content, &mime_type, &config)
+            },
+            || extract_odt_with_objects_sync(&content, mime_type, config),
+        )
+        .await?;
+        finish_odt_children(parsed, config).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1853,7 +1926,18 @@ impl InternalDocumentExtractor for OdtExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_path_blocking(path, mime_type, config, extract_odt_sync).await
+        let path = path.to_path_buf();
+        let mime_type = mime_type.to_owned();
+        let config_owned = config.clone();
+        let span = tracing::Span::current();
+        let parsed = tokio::task::spawn_blocking(move || {
+            let _guard = span.entered();
+            let content = crate::core::io::open_file_bytes(&path)?;
+            extract_odt_with_objects_sync(&content, &mime_type, &config_owned)
+        })
+        .await
+        .map_err(crate::core::runtime::join_error)??;
+        finish_odt_children(parsed, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

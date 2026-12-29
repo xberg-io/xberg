@@ -171,6 +171,77 @@ pub(crate) async fn extract_ooxml_embedded_objects_excluding<R: Read + Seek + Se
     (children, warnings)
 }
 
+/// Read referenced OLE members while the caller owns the validated package.
+/// The package's total read budget and the per-object limit both apply.
+#[cfg(feature = "office")]
+pub(crate) fn read_referenced_ole_objects<R: Read + Seek>(
+    package: &mut Package<R>,
+    names: Vec<String>,
+    source_label: &str,
+    config: &ExtractionConfig,
+) -> (Vec<(String, Vec<u8>)>, Vec<ProcessingWarning>) {
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let cap = embedded_file_cap(config, &limits);
+    let mut objects = Vec::new();
+    let mut warnings = Vec::new();
+    for name in names.into_iter().take(limits.max_files_in_archive) {
+        if is_cancelled(config) {
+            warnings.push(embedded_objects_warning(
+                source_label,
+                "Extraction cancelled; remaining embedded objects were not processed".into(),
+            ));
+            break;
+        }
+        let Some(data) = read_embedded_entry_bytes(package, &name, &name, source_label, cap, &mut warnings) else {
+            continue;
+        };
+        if !data.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+            warnings.push(embedded_objects_warning(
+                source_label,
+                format!("Skipped non-OLE object '{name}'"),
+            ));
+        } else {
+            objects.push((name, data));
+        }
+    }
+    (objects, warnings)
+}
+
+/// Recursively extract OLE objects already read under the package's limits.
+#[cfg(feature = "office")]
+pub(crate) async fn extract_read_ole_objects(
+    objects: Vec<(String, Vec<u8>)>,
+    source_label: &str,
+    config: &ExtractionConfig,
+) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {
+    let mut children = Vec::new();
+    let mut warnings = Vec::new();
+    if config.max_archive_depth == 0 || objects.is_empty() {
+        return (children, warnings);
+    }
+    let child_config = config.child_for_container();
+    for (name, data) in objects {
+        if is_cancelled(config) {
+            warnings.push(embedded_objects_warning(
+                source_label,
+                "Extraction cancelled; remaining embedded objects were not processed".into(),
+            ));
+            break;
+        }
+        if let Some(child) = extract_ole_entry(&data, name, &child_config, source_label, &mut warnings).await {
+            if let Err(error) = charge_child_output(&child_config, child.result.content.len()) {
+                warnings.push(embedded_objects_warning(
+                    source_label,
+                    format!("Skipped '{}' and the remaining embedded objects: extracted output across the container exceeds the max_content_size budget ({error})", child.path),
+                ));
+                break;
+            }
+            children.push(child);
+        }
+    }
+    (children, warnings)
+}
+
 /// Read, classify, and recursively extract a single embedded-object archive entry.
 ///
 /// Returns the resulting `ArchiveEntry` (`None` when the entry was skipped or failed) plus
@@ -189,7 +260,8 @@ async fn process_embedded_entry<R: Read + Seek + Send>(
         .unwrap_or(entry_name)
         .to_string();
 
-    let Some(data) = read_embedded_entry_bytes(package, entry_name, &filename, source_label, &mut warnings) else {
+    let cap = package.member_cap();
+    let Some(data) = read_embedded_entry_bytes(package, entry_name, &filename, source_label, cap, &mut warnings) else {
         return (None, warnings);
     };
 
@@ -210,20 +282,21 @@ fn read_embedded_entry_bytes<R: Read + Seek>(
     entry_name: &str,
     filename: &str,
     source_label: &str,
+    cap: u64,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Option<Vec<u8>> {
     // An entry that cannot be opened at all is left out without a warning.
     if package.archive_mut().by_name(entry_name).is_err() {
         return None;
     }
-    let message = match package.read_member(entry_name) {
+    let message = match package.read_member_within(entry_name, cap) {
         Ok(data) => return data.filter(|data| !data.is_empty()),
         // The read stops one byte past the cap, so that is the size it saw.
         Err(XbergError::Security { .. }) => format!(
             "Skipped embedded file '{}': size {} bytes exceeds cap {} bytes",
             filename,
-            package.member_cap().saturating_add(1),
-            package.member_cap()
+            package.member_cap().min(cap).saturating_add(1),
+            package.member_cap().min(cap)
         ),
         Err(_) => format!("Failed to read embedded file '{}'", filename),
     };

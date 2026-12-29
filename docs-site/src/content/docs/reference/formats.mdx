@@ -53,6 +53,9 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 
 HWP can return recognized compound-file `Package` streams from `BinData` as child documents. HWPX can return the same kind of child when an explicit OLE reference names a local BinData member in the manifest. The archive depth and per-object limits apply to these children.
 
+ODT extraction returns referenced OLE objects as child documents when Xberg recognizes the embedded format.
+Archive depth, file count, and embedded size limits apply.
+
 ### Text & Markup
 
 | Format           | Extensions         | MIME Type                            | Extraction Method                                                                | OCR Support | Special Features                                                                 |
