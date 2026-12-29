@@ -54,14 +54,7 @@ pub mod error;
 #[cfg(feature = "ocr")]
 /// hOCR HTML output parser that extracts word bounding boxes and confidence scores.
 pub(crate) mod hocr_parser;
-#[cfg(all(
-    feature = "layout-detection",
-    any(
-        feature = "ocr",
-        feature = "ocr-wasm",
-        all(feature = "pdf", feature = "ocr-pipeline")
-    )
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm", pdf_ocr)))]
 /// Assembles layout-detection bounding boxes with OCR word spans for region-level extraction.
 pub(crate) mod layout_assembly;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]

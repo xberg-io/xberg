@@ -240,13 +240,19 @@ impl FormBBoxClip {
 
     /// Cut `span` down to its glyphs inside the box. Returns no spans when none
     /// remain; returns the original span untouched when every glyph stays.
-    pub(super) fn clip_span(&self, span: TextSpan) -> Vec<TextSpan> {
+    #[cfg(test)]
+    fn clip_span(&self, span: TextSpan) -> Vec<TextSpan> {
+        self.clip_span_with_ranges(span).into_iter().map(|(span, _)| span).collect()
+    }
+
+    fn clip_span_with_ranges(&self, span: TextSpan) -> Vec<(TextSpan, std::ops::Range<usize>)> {
         if span.text.is_empty() {
-            return vec![span];
+            return vec![(span, 0..0)];
         }
         if let Some(hull) = Self::hull(&span).filter(|_| Self::hull_is_trustworthy(&span)) {
             if self.rect_inside(&hull) {
-                return vec![span];
+                let count = span.text.chars().count();
+                return vec![(span, 0..count)];
             }
             if self.rect_disjoint(&hull) {
                 return Vec::new();
@@ -255,7 +261,7 @@ impl FormBBoxClip {
         let chars: Vec<(usize, char)> = span.text.char_indices().collect();
         let count = chars.len();
         if count == 0 {
-            return vec![span];
+            return vec![(span, 0..count)];
         }
         let layout = GlyphLayout::for_span(&span, count);
         let source_glyphs = span
@@ -264,7 +270,7 @@ impl FormBBoxClip {
             .map(<[f32]>::to_vec);
         let inside = layout.inside(&span, self);
         if inside.iter().all(|&kept| kept) {
-            return vec![span];
+            return vec![(span, 0..count)];
         }
         if !inside.iter().any(|&kept| kept) {
             return Vec::new();
@@ -289,7 +295,7 @@ impl FormBBoxClip {
                 if piece_index > 0 {
                     piece.split_boundary_before = true;
                 }
-                piece
+                (piece, first..last + 1)
             })
             .collect()
     }
@@ -739,17 +745,22 @@ impl<'doc> TextExtractor<'doc> {
             let stretched = self.stretched_spans.remove(&old_sequence);
             let pen_continuation = self.pen_continuations.remove(&old_key);
             let ocr_layer = self.ocr_layer_spans.remove(&old_key);
+            let nonpainting_form = self.nonpainting_form_spans.remove(&old_sequence);
             let was_invisible = self.invisible_spans.iter().any(|(seq, _)| *seq == old_sequence);
             if was_invisible {
                 self.invisible_spans.retain(|(seq, _)| *seq != old_sequence);
             }
-            let pieces = clip.clip_span(span);
-            for (piece_index, mut piece) in pieces.into_iter().enumerate() {
+            let paint = self.placed_paint.span_paint(old_sequence);
+            let pieces = clip.clip_span_with_ranges(span);
+            for (piece_index, (mut piece, range)) in pieces.into_iter().enumerate() {
                 if piece_index == 0 {
                     piece.sequence = old_sequence;
                 } else {
                     piece.sequence = self.span_sequence_counter;
                     self.span_sequence_counter += 1;
+                }
+                if let Some(paint) = paint {
+                    self.placed_paint.inherit_span_paint(piece.sequence, paint, range);
                 }
                 if word_spaced {
                     self.word_spaced_spans.insert(piece.sequence);
@@ -759,6 +770,9 @@ impl<'doc> TextExtractor<'doc> {
                 }
                 if ocr_layer {
                     self.ocr_layer_spans.insert(SpanKey::of(&piece));
+                }
+                if nonpainting_form {
+                    self.nonpainting_form_spans.insert(piece.sequence);
                 }
                 if was_invisible {
                     self.invisible_spans.push((piece.sequence, piece.bbox));
@@ -823,6 +837,29 @@ mod tests {
             style: None,
             inferred_space_offsets: Vec::new(),
         }
+    }
+
+    #[test]
+    fn nonpainting_form_mark_follows_disjoint_fragments() {
+        // The signed advances in the repeated Form fixture put the first and last glyphs inside
+        // the BBox, with the two middle glyphs outside.
+        let input = span("ABCD", Rect::new(20.0, 10.0, 36.0, 10.0), vec![6.0, 24.0, -24.0, 6.0]);
+        let clip = FormBBoxClip::new([0.0, 0.0, 30.0, 40.0], &Matrix::identity()).unwrap();
+        let mut extractor = TextExtractor::new();
+        extractor.nonpainting_form_spans.insert(input.sequence);
+        extractor.span_sequence_counter = input.sequence + 1;
+        extractor.spans.push(input);
+
+        extractor.clip_form_spans_to_bbox(0, &clip);
+
+        let spans: Vec<_> = extractor.spans.iter().map(|span| (span.text.as_str(), span.sequence)).collect();
+        assert_eq!(spans, [("A", 0), ("D", 1)]);
+        assert_eq!(extractor.nonpainting_form_spans, ahash::AHashSet::from_iter([0, 1]));
+
+        let outside = FormBBoxClip::new([100.0, 0.0, 130.0, 40.0], &Matrix::identity()).unwrap();
+        extractor.clip_form_spans_to_bbox(0, &outside);
+        assert!(extractor.spans.is_empty());
+        assert!(extractor.nonpainting_form_spans.is_empty());
     }
 
     #[test]

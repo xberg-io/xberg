@@ -2672,6 +2672,7 @@ async fn retry_cache_hit_blocks_outer_publication_under_an_unchanged_key() {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         };
         cache
             .set_cached_result(
@@ -3215,6 +3216,7 @@ fn process_image_with_cache_does_not_read_or_write_the_cache_when_use_cache_is_f
         internal_document: None,
         raw_ocr_source_frame: None,
         retained_hocr_read: None,
+        read_receipt: None,
     };
     cache
         .set_cached_result(&image_hash, "tesseract", &config_str, None, &marker)

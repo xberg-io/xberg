@@ -179,6 +179,171 @@ fn placed_text_under_a_picture_that_is_drawn_twice_is_not_added() {
     }
 }
 
+const FORM_FILL: &str = "1 g 0 80 500 40 re f\n";
+
+#[test]
+fn repeated_form_fill_uses_the_current_paint_order_and_opacity() {
+    let resources = "/ExtGState << /Half << /ca 0.5 >> >>";
+    for (after_label, expected) in [("", 1), ("/Fm Do\n", 0), ("q /Half gs /Fm Do Q\n", 1)] {
+        let stream = format!("/Fm Do\n{}{after_label}", placed(&target_at(100)));
+        let pdf = build_pages_pdf(
+            &[("[0 0 600 800]", &stream)],
+            &[("Fm", "[0 0 600 800]", FORM_FILL)],
+            "",
+            resources,
+        );
+        assert_count(&text_of(pdf), HIDDEN, expected);
+    }
+}
+
+#[test]
+fn repeated_form_with_text_keeps_its_label_once() {
+    let form = format!("{FORM_FILL}0 g\n{}", target_at(100));
+    let stream = placed("/Fm Do\n/Fm Do\n");
+    let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+    assert_count(&text_of(pdf), HIDDEN, 1);
+}
+
+#[test]
+fn repeated_text_form_respects_paint_on_both_sides_of_the_show() {
+    let intervening = "Intervening separate label";
+    let label = target_at(100);
+    let other = text_lines_stream(&[intervening.to_string()], 20, 100);
+    for (form, expected_label) in [
+        (format!("{FORM_FILL}0 g\n{label}"), 1),
+        (format!("{label}{FORM_FILL}"), 0),
+    ] {
+        let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{other}/Fm Do\n")));
+        let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+        let text = text_of(pdf);
+        assert_count(&text, HIDDEN, expected_label);
+        assert_count(&text, intervening, 0);
+    }
+}
+
+#[test]
+fn a_repeated_form_replays_disjoint_fragments_at_the_show_order() {
+    let form = "1 g 0 0 30 40 re f 0 g BT /F1 10 Tf 1 0 0 1 20 10 Tm (ABCD) Tj ET";
+    for (last_draw, expected_intervening) in [("", 1), ("/Fm Do\n", 0)] {
+        let stream = format!(
+            "{}{}",
+            body(),
+            placed(&format!("/Fm Do\nBT /F1 10 Tf 1 0 0 1 5 10 Tm (X) Tj ET\n{last_draw}"))
+        );
+        let pdf = pdf_from_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [5 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding \
+             /FirstChar 65 /LastChar 68 /Widths [600 2400 -2400 600] >>"
+                .to_string(),
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 30 40] \
+                 /Resources << /Font << /F1 3 0 R >> >> /Length {} >>\nstream\n{form}\nendstream",
+                form.len()
+            ),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 6 0 R \
+             /Resources << /Font << /F1 7 0 R >> /XObject << /Fm 4 0 R >> >> >>"
+                .to_string(),
+            format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        ]);
+        let text = text_of(pdf);
+        assert_count(&text, "X", expected_intervening);
+        let mut letters: Vec<_> = text.chars().filter(|&c| matches!(c, 'A' | 'B' | 'C' | 'D')).collect();
+        letters.sort_unstable();
+        assert_eq!(letters, ['A', 'D'], "{text:?}");
+    }
+}
+
+#[test]
+fn a_clipped_or_transparent_form_redraw_does_not_cover_intervening_text() {
+    let intervening = "Label painted between Form draws";
+    let between = text_lines_stream(&[intervening.to_string()], 20, 100);
+    let form = format!("{FORM_FILL}0 g\n{}", target_at(100));
+    let resources = "/ExtGState << /Off << /ca 0 /CA 0 >> >>";
+    for hidden_draw in [
+        "q 0 400 600 400 re W n /Fm Do Q\n",
+        "q /Off gs /Fm Do Q\n",
+    ] {
+        let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{between}{hidden_draw}")));
+        let pdf = build_pages_pdf(
+            &[("[0 0 600 800]", &stream)],
+            &[("Fm", "[0 0 600 800]", &form)],
+            "",
+            resources,
+        );
+        let text = text_of(pdf);
+        assert_count(&text, HIDDEN, 1);
+        assert_count(&text, intervening, 1);
+    }
+}
+
+#[test]
+fn a_text_form_at_a_different_placement_remains_independent() {
+    let form = format!("{FORM_FILL}0 g\n{}", target_at(100));
+    let mut second_y = None;
+    for (cover_first, expected) in [("", 2), ("1 g 0 80 500 40 re f\n", 1)] {
+        let stream = format!(
+            "{}{}",
+            body(),
+            placed(&format!("/Fm Do\n{cover_first}q 1 0 0 1 0 300 cm /Fm Do Q\n"))
+        );
+        let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+        let spans = open(pdf)
+            .extract_spans_with_reading_order(0, ReadingOrder::TopToBottom)
+            .unwrap();
+        let mut positions: Vec<_> = spans.iter().filter(|span| span.text.contains(HIDDEN)).map(|span| span.bbox.y).collect();
+        positions.sort_by(f32::total_cmp);
+        assert_eq!(positions.len(), expected, "{spans:?}");
+        if expected == 2 {
+            assert!((positions[1] - positions[0]).abs() > 250.0, "{positions:?}");
+            second_y = Some(positions[1]);
+        } else {
+            assert_eq!(Some(positions[0]), second_y);
+        }
+    }
+}
+
+#[test]
+fn repeated_text_form_keeps_each_show_on_its_own_side_of_a_fill() {
+    let later = "Label painted after fill";
+    let intervening = "Label painted between Form draws";
+    let after_fill = text_lines_stream(&[later.to_string()], 20, 100);
+    let between_draws = text_lines_stream(&[intervening.to_string()], 20, 100);
+    let form = format!("{}{FORM_FILL}0 g\n{after_fill}", target_at(100));
+    let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{between_draws}/Fm Do\n")));
+    let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+    for (limit, expected_intervening) in [(4096, 1), (8192, 0)] {
+        let limits = ResourceLimits::default().with_max_form_content_bytes(limit);
+        let doc = PdfDocument::from_bytes_with_limits(pdf.clone(), limits).unwrap();
+        doc.placed_text_by_visibility.store(true, Ordering::Relaxed);
+        let text = doc.extract_text(0).unwrap();
+        assert_count(&text, HIDDEN, 0);
+        assert_count(&text, later, 1);
+        assert_count(&text, intervening, expected_intervening);
+        assert_eq!(
+            doc.structured_warnings().iter().any(|warning| warning.message.contains("Form XObject content limit")),
+            limit == 4096,
+        );
+    }
+}
+
+#[test]
+fn repeated_form_fill_is_charged_as_another_walk() {
+    let stream = format!("/Fm Do\n{}/Fm Do\n", placed(&target_at(100)));
+    let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", FORM_FILL)]);
+    for (limit, expected) in [(4096, 1), (8192, 0)] {
+        let limits = ResourceLimits::default().with_max_form_content_bytes(limit);
+        let doc = PdfDocument::from_bytes_with_limits(pdf.clone(), limits).unwrap();
+        doc.placed_text_by_visibility.store(true, Ordering::Relaxed);
+        assert_count(&doc.extract_text(0).unwrap(), HIDDEN, expected);
+        assert_eq!(
+            doc.structured_warnings().iter().any(|warning| warning.message.contains("Form XObject content limit")),
+            limit == 4096,
+        );
+    }
+}
+
 /// A paint whose box does not hold a glyph centre leaves the glyph, and so does a paint before it.
 #[test]
 fn placed_text_that_no_later_paint_reaches_is_added() {
@@ -718,6 +883,45 @@ fn bar(x: i32, y: i32, width: i32, height: i32) -> String {
 fn a_bar_that_the_clip_cuts_away_hides_nothing() {
     let cut = format!("{}q 0 200 600 600 re W n\n{}Q\n", target_at(100), bar(0, 80, 600, 40));
     assert_count(&page(&placed(&cut), ""), HIDDEN, 1);
+}
+
+#[test]
+fn a_later_cover_keeps_the_clip_shape_at_its_draw() {
+    for (hole, count) in [("0 270 500 80 re", 1), ("400 270 100 80 re", 0)] {
+        let content = format!(
+            "{}q 0 0 600 800 re {hole} W* n 1 g 0 270 600 80 re f Q\n",
+            target_at(300)
+        );
+        assert_eq!(page(&placed(&content), "").matches(HIDDEN).count(), count, "{hole}");
+    }
+
+    // Both clips apply at the cover, and Q must not change its recorded shape.
+    let content = format!(
+        "{}q 0 0 600 800 re 0 270 500 80 re W* n q 0 270 600 80 re W n \
+         1 g 0 270 600 80 re f Q Q\n",
+        target_at(300)
+    );
+    assert_count(&page(&placed(&content), ""), HIDDEN, 1);
+}
+
+#[test]
+fn paints_in_hidden_marked_content_do_not_cover_placed_text() {
+    let resources = "/Properties << /Layer 5 0 R >>";
+    let content = format!(
+        "{} /OC /Layer BDC 1 g 0 270 600 80 re f /Fm Do EMC\n",
+        target_at(300)
+    );
+    let stream = placed(&content);
+    for (state, count) in [("/OFF", 1), ("/ON", 0)] {
+        let catalog = format!("/OCProperties << /OCGs [5 0 R] /D << {state} [5 0 R] >> >>");
+        let lines = added(build_pages_pdf(
+            &[("[0 0 600 800]", &stream)],
+            &[("Fm", "[0 0 600 800]", "1 g 0 270 600 80 re f\n")],
+            &catalog,
+            resources,
+        ));
+        assert_count(&lines, HIDDEN, count);
+    }
 }
 
 /// A second clip inside a first one leaves the part that both hold. ~keep
@@ -1290,7 +1494,7 @@ fn the_second_reader_takes_the_size_limits() {
     };
     let doc = PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf");
     doc.shown_placed_spans(0).unwrap();
-    let reader = doc.shown_reader.get().and_then(Option::as_ref).expect("second reader");
+    let reader = doc.shown_reader_state.lock_or_recover().reader.clone().expect("second reader");
     assert_eq!(reader.limits().max_operators, 123_456);
 }
 
@@ -1304,7 +1508,7 @@ fn the_second_reader_takes_the_interrupt() {
     let doc = PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf");
     doc.shown_placed_spans(0).unwrap();
     flag.store(true, Ordering::Relaxed);
-    let reader = doc.shown_reader.get().and_then(Option::as_ref).expect("second reader");
+    let reader = doc.shown_reader_state.lock_or_recover().reader.clone().expect("second reader");
     assert!(reader.limits().check_interrupt().is_err());
 }
 
@@ -1403,6 +1607,25 @@ fn placed_text_drawn_with_alpha_0_is_not_added() {
     }
 }
 
+#[test]
+fn buffered_placed_text_uses_the_alpha_at_its_draw() {
+    let resources = "/ExtGState << /Off << /ca 0 >> /On << /ca 1 >> >>";
+    for (before, after, count) in [("/Off", "/On", 0), ("/On", "/Off", 1)] {
+        let content = format!(
+            "{before} gs BT /F2 12 Tf 20 300 Td ({HIDDEN}) Tj {after} gs ET\n"
+        );
+        assert_eq!(page(&placed(&content), resources).matches(HIDDEN).count(), count, "{before} then {after}");
+    }
+}
+
+#[test]
+fn buffered_placed_text_keeps_its_clip_when_q_restores() {
+    let content = format!("q 0 200 600 400 re W n BT /F2 12 Tf 20 100 Td ({HIDDEN}) Tj Q ET\n");
+    assert_count(&page(&placed(&content), ""), HIDDEN, 0);
+    let content = format!("q 0 200 600 400 re W n BT /F2 12 Tf 20 300 Td ({HIDDEN}) Tj Q ET\n");
+    assert_count(&page(&placed(&content), ""), HIDDEN, 1);
+}
+
 /// A hidden drawing of a label does not stand for the visible drawing at its place.
 #[test]
 fn a_visible_copy_of_hidden_placed_text_is_added() {
@@ -1439,4 +1662,179 @@ fn a_form_box_cuts_spaced_placed_text_by_glyph() {
     // the run, and then nothing is left to trim.
     assert_eq!(cut("[(01) -150] TJ", 112), "01");
     assert_eq!(cut("[(01) -150] TJ", 107), "0");
+}
+
+/// Erasure applies to both reads, whether set before or after the second reader exists.
+#[test]
+fn placed_reader_obeys_current_erasure_regions() {
+    let stream = format!("{}{}", body(), placed(&target_at(300)));
+    let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
+    let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
+    let region = crate::geometry::Rect::new(0.0, 285.0, 600.0, 35.0);
+    doc.erase_region(0, region).unwrap();
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
+    doc.clear_erase_regions(0).unwrap();
+    assert!(doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN)));
+    doc.erase_region(0, region).unwrap();
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
+    doc.clear_erase_regions(0).unwrap();
+    assert!(doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN)));
+}
+
+/// Changing the white-text policy also changes an already initialized second reader.
+#[test]
+fn placed_reader_obeys_current_white_text_policy() {
+    let white = format!("1 g\n{}0 g\n", target_at(300));
+    let stream = format!("{}{}", body(), placed(&white));
+    let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
+    let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
+    let contains_target = || doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN));
+    assert!(!contains_target());
+    doc.set_keep_white_text(true);
+    assert!(contains_target());
+    doc.set_keep_white_text(false);
+    assert!(!contains_target());
+}
+
+/// A read before authentication must not cache an unusable second reader.
+#[test]
+fn placed_reader_is_created_only_after_authentication() {
+    let content = placed("BT /F1 12 Tf 10 30 Td (placed behind a password) Tj ET\n");
+    let doc = PdfDocument::from_bytes(super::open::rc4_encrypted_page(content.as_bytes())).expect("parse pdf");
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
+    assert!(doc.shown_reader_state.lock_or_recover().reader.is_none());
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+    let spans = doc.shown_placed_spans(0).unwrap();
+    assert_eq!(spans.first().map(|span| span.text.as_str()), Some("placed behind a password"));
+}
+
+/// An interrupt callback may change the snapshot while a read is in progress.
+#[test]
+fn placed_reader_discards_a_snapshot_invalidated_by_an_interrupt_callback() {
+    use std::sync::{Arc, OnceLock, Weak};
+    use std::sync::atomic::AtomicBool;
+
+    let document = Arc::new(OnceLock::<Weak<PdfDocument>>::new());
+    let fired = Arc::new(AtomicBool::new(false));
+    let callback_document = Arc::clone(&document);
+    let callback_fired = Arc::clone(&fired);
+    let limits = ResourceLimits::default().with_interrupt(move || {
+        if let Some(doc) = callback_document.get().and_then(Weak::upgrade)
+            && !callback_fired.swap(true, Ordering::SeqCst)
+        {
+            doc.invalidate_shown_reader();
+        }
+        false
+    });
+    let stream = format!("{}{}", body(), placed(&target_at(300)));
+    let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
+    let doc = Arc::new(PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf"));
+    assert!(document.set(Arc::downgrade(&doc)).is_ok());
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
+    assert!(fired.load(Ordering::SeqCst));
+    assert!(doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN)));
+}
+
+fn inherited_placed_form_pdf(relay_resources: &str) -> Vec<u8> {
+    let form = |resources: &str, content: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] {resources} /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+    };
+    let page = format!("/Outer Do\n{}", body());
+    let tagged = placed(&target_at(300));
+    pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 9 0 R \
+         /Resources << /Font << /F1 3 0 R >> /XObject << /Outer 5 0 R /Relay 6 0 R /Warm 7 0 R /Leaf 8 0 R >> >> >>"
+            .to_string(),
+        form(
+            "/Resources << /Font << /F1 3 0 R >> /XObject << /Relay 6 0 R /Leaf 7 0 R >> >>",
+            "/Relay Do\n",
+        ),
+        form(relay_resources, "q Q /Leaf Do\n"),
+        form("", &tagged),
+        form("", "q Q\n"),
+        format!("<< /Length {} >>\nstream\n{page}\nendstream", page.len()),
+    ])
+}
+
+fn discovers_placed_form(doc: &PdfDocument, content: &[u8]) -> crate::Result<bool> {
+    let resources = doc.get_page_resources_shared(0)?;
+    crate::extractors::TextExtractor::forms_hold_the_tag(doc, content, &resources)
+}
+
+#[test]
+fn placed_form_discovery_uses_the_effective_inherited_resources() {
+    let inherited = inherited_placed_form_pdf("");
+    let overridden = inherited_placed_form_pdf("/Resources << >>");
+    let doc = PdfDocument::from_bytes(inherited.clone()).unwrap();
+    // The same relay first resolves /Leaf to the page's ordinary Form.
+    // Its cached scan must resolve /Leaf anew when called through /Outer.
+    assert!(!discovers_placed_form(&doc, b"/Relay Do").unwrap());
+    assert!(discovers_placed_form(&doc, b"/Outer Do").unwrap());
+    assert_count(&text_of(inherited), HIDDEN, 1);
+
+    let doc = PdfDocument::from_bytes(overridden.clone()).unwrap();
+    assert!(!discovers_placed_form(&doc, b"/Outer Do").unwrap());
+    assert_count(&text_of(overridden), HIDDEN, 0);
+}
+
+#[test]
+fn placed_form_discovery_checks_limits_even_with_a_cached_tag() {
+    use crate::limits::MIN_FORM_CONTENT_CHARGE;
+
+    let bytes = inherited_placed_form_pdf("");
+    for limits in [
+        ResourceLimits::default().with_max_form_depth(2),
+        ResourceLimits::default().with_max_operators(2),
+        ResourceLimits::default().with_max_form_content_bytes(2 * MIN_FORM_CONTENT_CHARGE),
+    ] {
+        let doc = PdfDocument::from_bytes_with_limits(bytes.clone(), limits).unwrap();
+        assert!(discovers_placed_form(&doc, b"/Warm Do").unwrap());
+        assert!(!discovers_placed_form(&doc, b"/Outer Do").unwrap());
+    }
+
+    let doc = PdfDocument::from_bytes_with_limits(
+        bytes,
+        ResourceLimits::default().with_max_form_content_bytes(MIN_FORM_CONTENT_CHARGE - 1),
+    )
+    .unwrap();
+    assert!(!discovers_placed_form(&doc, b"/Warm Do").unwrap());
+    assert!(doc.xobject_stream_cache.lock_or_recover().is_empty());
+}
+
+#[test]
+fn placed_form_discovery_skips_an_oversized_cached_sibling() {
+    use crate::limits::MIN_FORM_CONTENT_CHARGE;
+
+    let doc = PdfDocument::from_bytes_with_limits(
+        inherited_placed_form_pdf(""),
+        ResourceLimits::default().with_max_form_content_bytes(MIN_FORM_CONTENT_CHARGE),
+    )
+    .unwrap();
+    doc.share_decoded_form_stream(ObjectRef::new(8, 0), vec![b' '; MIN_FORM_CONTENT_CHARGE + 1]);
+    assert!(discovers_placed_form(&doc, b"/Leaf Do /Warm Do").unwrap());
+}
+
+#[test]
+fn placed_form_discovery_cancels_before_reusing_a_tag() {
+    use std::sync::atomic::AtomicBool;
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&cancelled);
+    let doc = PdfDocument::from_bytes_with_limits(
+        inherited_placed_form_pdf(""),
+        ResourceLimits::default().with_interrupt(move || signal.load(Ordering::Relaxed)),
+    )
+    .unwrap();
+    assert!(discovers_placed_form(&doc, b"/Warm Do").unwrap());
+    cancelled.store(true, Ordering::Relaxed);
+    assert!(matches!(
+        discovers_placed_form(&doc, b"/Warm Do"),
+        Err(crate::Error::Cancelled)
+    ));
 }

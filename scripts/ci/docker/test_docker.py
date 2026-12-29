@@ -169,7 +169,11 @@ class TestRunner:
 
     def cleanup(self) -> None:
         for c in self.containers:
-            self.docker_rm(c)
+            try:
+                self.docker_rm(c)
+            except subprocess.TimeoutExpired:
+                self.start("Container cleanup")
+                self.fail_test("Container cleanup", f"Timed out removing {c}")
 
     def run_cli(self, *extra_args: str, volumes: bool = False) -> subprocess.CompletedProcess[str]:
         """Run a CLI command against the image."""
@@ -339,6 +343,34 @@ def _wait_for_health_status(name: str, expected: str, retries: int = 45, interva
             break
         time.sleep(interval)
     return status
+
+
+def _wait_for_unhealthy(name: str, timeout: float) -> str:
+    """Wait for a running non-server container to fail its image health check."""
+    deadline = time.monotonic() + timeout
+    while True:
+        r = subprocess.run(
+            ["docker", "inspect", "--format", "{{json .State}}", name],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if r.returncode != 0:
+            return "inspect failed"
+        try:
+            state = json.loads(r.stdout)
+            if not state["Running"]:
+                return "container stopped"
+            status = state["Health"]["Status"]
+        except (ValueError, KeyError, TypeError):
+            return "missing health state"
+        if status in ("unhealthy", "healthy"):
+            return status
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return f"timed out in state {status}"
+        time.sleep(min(2, remaining))
 
 
 def _wait_for_api(port: int, retries: int = 10) -> bool:
@@ -694,38 +726,46 @@ def test_api_health(t: TestRunner) -> None:
     t.docker_rm(name)
 
 
-def test_idle_container_is_unhealthy(t: TestRunner) -> None:
-    """The image's own health command must reject a running container without the server."""
-    t.start("Container health check rejects an idle container")
-    name = t.docker_run_detached(
-        "--health-interval=1s",
-        "--health-timeout=3s",
-        "--health-retries=2",
-        # A nonzero value overrides the image's 60s start period during Docker's config merge.
-        "--health-start-period=1s",
-        "--entrypoint",
-        "/bin/sleep",
-        t.image,
-        "infinity",
-    )
+def test_nonserver_healthcheck(t: TestRunner) -> None:
+    t.start("Container health check reports a non-server command unhealthy")
+    container_id = None
     try:
-        status = _wait_for_health_status(name, "unhealthy", retries=30, interval=1)
-        running = subprocess.run(
-            ["docker", "inspect", "--format", "{{.State.Running}}", name],
+        # Docker chooses the ID, so concurrent runs cannot remove one another's containers.
+        r = t.docker_run("--detach", "--entrypoint", "/bin/sleep", t.image, "infinity")
+        if r.returncode != 0 or not r.stdout.strip():
+            t.fail_test("Non-server health check", f"Container failed to start: {r.stderr.strip()[-500:]}")
+            return
+        container_id = r.stdout.strip()
+        t.containers.append(container_id)
+        check = subprocess.run(
+            ["docker", "inspect", "--format", "{{json .Config.Healthcheck}}", container_id],
             check=False,
             capture_output=True,
             text=True,
             timeout=30,
         )
-        if status == "unhealthy" and running.returncode == 0 and running.stdout.strip() == "true":
+        try:
+            config = json.loads(check.stdout) if check.returncode == 0 else None
+            if not config or config.get("Test") != ["CMD", *HEALTHCHECK_COMMAND]:
+                raise ValueError("unexpected health check")
+            # Allow the start period and three interval/timeout cycles, plus scheduling slack.
+            timeout = (config["StartPeriod"] + config["Retries"] * (config["Interval"] + config["Timeout"])) / 1e9 + 45
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            t.fail_test("Non-server health check", f"Invalid image health check: {error}")
+            return
+        status = _wait_for_unhealthy(container_id, timeout)
+        if status == "unhealthy":
             t.pass_test()
         else:
-            t.fail_test(
-                "Idle container health check",
-                f"Health status {status!r}, running status {running.stdout.strip()!r}",
-            )
+            t.fail_test("Non-server health check", f"Health status is {status!r}")
+    except subprocess.TimeoutExpired:
+        t.fail_test("Non-server health check", "Docker command timed out")
     finally:
-        t.docker_rm(name)
+        if container_id is not None:
+            try:
+                t.docker_rm(container_id)
+            except subprocess.TimeoutExpired:
+                t.warn("Container removal timed out; retrying during final cleanup")
 
 
 def maps_load_jemalloc(maps: str) -> bool:
@@ -1316,7 +1356,7 @@ def run_core_full_tests(t: TestRunner) -> None:
         test_paddle_ocr_offline(t)
 
     test_api_health(t)
-    test_idle_container_is_unhealthy(t)
+    test_nonserver_healthcheck(t)
     test_jemalloc_preloaded(t)
     test_api_requires_token_off_loopback(t)
     test_api_extract(t)

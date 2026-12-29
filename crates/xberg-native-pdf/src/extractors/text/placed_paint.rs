@@ -7,8 +7,9 @@
 //! only where such a region exists. ~keep
 
 use super::*;
-use crate::cache::MutexExt;
 use crate::geometry::Point;
+
+mod discovery;
 
 /// The chords that stand for one curve of a clip path.
 const CHORDS: u8 = 8;
@@ -42,6 +43,15 @@ impl ClipShape {
             }
         }
         if self.even_odd { winding % 2 != 0 } else { winding != 0 }
+    }
+
+    /// Whether all clips in force at a draw hold this point.
+    fn chain_holds(shapes: &[Self], last: Option<usize>, point: Point) -> bool {
+        let Some(last) = last else {
+            return true;
+        };
+        shapes[last].points <= MAX_CLIP_POINTS
+            && std::iter::successors(Some(last), |&index| shapes[index].outer).all(|index| shapes[index].holds(point))
     }
 }
 
@@ -137,13 +147,22 @@ const CELL_SIZES: [f32; 3] = [8.0, 64.0, 512.0];
 /// A cell: the size of each axis, as a place in [`CELL_SIZES`], and the column and row of the cell.
 type Cell = (u8, u8, i32, i32);
 
+/// A paint and the clip in force when it was drawn.
+#[derive(Clone, Copy, Debug)]
+struct Cover {
+    order: usize,
+    bounds: ClipBox,
+    outline: Option<u32>,
+    clip: Option<usize>,
+}
+
 /// The boxes of the paints that cover, by the cells of the page that they reach. Each axis of a cover takes the
 /// smallest cell size that holds its extent, so a cover stands in two cells of an axis at most, and a glyph
 /// reads one cell for each pair of sizes in use. Each cover has the number of glyph runs before it, and a
 /// cell holds its covers in paint order. ~keep
 #[derive(Debug, Default)]
 struct Covers {
-    cells: HashMap<Cell, Vec<(usize, ClipBox, Option<u32>)>>,
+    cells: HashMap<Cell, Vec<Cover>>,
     /// The outlines of the covers that have one.
     outlines: Vec<Outline>,
     /// The pairs of sizes that hold a cover.
@@ -171,7 +190,7 @@ impl Covers {
 
     /// Add a cover that paints its box, or only the part of it that `outline` holds. The caller adds the
     /// covers in paint order.
-    fn push(&mut self, order: usize, cover: ClipBox, outline: Option<Outline>) {
+    fn push(&mut self, order: usize, cover: ClipBox, outline: Option<Outline>, clip: Option<usize>) {
         // A box without an area paints nothing. ~keep
         if !cover.has_area() {
             return;
@@ -188,23 +207,25 @@ impl Covers {
                 self.cells
                     .entry((wide, high, column, row))
                     .or_default()
-                    .push((order, cover, outline));
+                    .push(Cover { order, bounds: cover, outline, clip });
             }
         }
     }
 
     /// Whether a cover painted after the run `order` holds the centre of `glyph`. Covers that together
     /// hide a glyph hold its centre with one of them.
-    fn hide(&self, glyph: ClipBox, order: usize) -> bool {
+    fn hide(&self, glyph: ClipBox, order: usize, shapes: &[ClipShape]) -> bool {
         let x = (glyph.min_x + glyph.max_x) / 2.0;
         let y = (glyph.min_y + glyph.max_y) / 2.0;
         self.sizes.iter().any(|&(wide, high)| {
             let cell = (wide, high, Self::index(wide, x), Self::index(high, y));
             self.cells.get(&cell).is_some_and(|covers| {
-                let later = covers.partition_point(|&(cover_order, _, _)| cover_order <= order);
-                covers[later..].iter().any(|&(_, cover, outline)| {
-                    cover.holds_exactly(x, y)
-                        && outline.is_none_or(|index| self.outlines[index as usize].holds(Point { x, y }))
+                let later = covers.partition_point(|cover| cover.order <= order);
+                covers[later..].iter().any(|cover| {
+                    let point = Point { x, y };
+                    cover.bounds.holds_exactly(x, y)
+                        && ClipShape::chain_holds(shapes, cover.clip, point)
+                        && cover.outline.is_none_or(|index| self.outlines[index as usize].holds(point))
                 })
             })
         })
@@ -242,6 +263,77 @@ pub(super) struct PaintState {
     pub(super) off: bool,
 }
 
+/// The scope of a form, including the working state above the graphics-stack limit.
+pub(super) enum PaintFrame {
+    Untracked(PaintState),
+    Tracked {
+        depth: usize,
+        floor: usize,
+        overflow_state: Option<PaintState>,
+    },
+}
+
+/// Byte indexes in one ASCII Tj string in the decoded Form operator stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FormGlyphSource {
+    pub(super) form: ObjectRef,
+    pub(super) operator: usize,
+    pub(super) start: usize,
+    pub(super) len: usize,
+}
+
+impl FormGlyphSource {
+    fn slice(self, range: std::ops::Range<usize>) -> Option<Self> {
+        (range.end <= self.len).then_some(Self {
+            form: self.form,
+            operator: self.operator,
+            start: self.start + range.start,
+            len: range.len(),
+        })
+    }
+}
+
+struct VisibleFragment {
+    span: TextSpan,
+    source: Option<FormGlyphSource>,
+}
+
+impl VisibleFragment {
+    fn into_span(self) -> TextSpan {
+        debug_assert!(self.source.is_none_or(|source| source.len == self.span.text.len()));
+        self.span
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SpanPaint {
+    rendering: Matrix,
+    shape: Option<usize>,
+    pub(super) draw_order: usize,
+    pub(super) source: Option<FormGlyphSource>,
+}
+
+#[derive(Debug)]
+struct PendingCover {
+    order: usize,
+    bounds: ClipBox,
+    outline: Option<Outline>,
+    clip: Option<usize>,
+}
+
+/// A repeated paint-only Form's pending covers and the caller path it temporarily replaces.
+#[derive(Debug)]
+struct CoverReplay {
+    covers: Vec<PendingCover>,
+    shape_start: usize,
+    path: Option<ClipBox>,
+    segments: Vec<(ClipBox, Option<(Point, Point)>)>,
+    pen: Option<(Point, Point)>,
+    pending_clip: Option<bool>,
+    outline: Vec<Vec<Point>>,
+    outline_points: usize,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct PlacedPaint {
     /// The content in hand holds a placed region: paths and clips are read.
@@ -260,12 +352,16 @@ pub(super) struct PlacedPaint {
     outline_points: usize,
     pub(super) state: PaintState,
     saved: Vec<PaintState>,
+    /// Like the graphics state stack, scopes beyond the limit share one working state.
+    overflow: usize,
+    overflow_base: Option<PaintState>,
     /// The depth that a `Q` of the form in hand does not go below.
     floor: usize,
     covers: Covers,
+    cover_replay: Option<CoverReplay>,
     /// The `Tm × CTM` of each placed span that can show, by sequence number, and the last clip path
     /// in force for it.
-    spans: HashMap<usize, (Matrix, Option<usize>)>,
+    spans: HashMap<usize, SpanPaint>,
     /// In a judged read, the sequence numbers of the placed spans that the rule rejects.
     pub(super) placed: Option<HashSet<usize>>,
 }
@@ -293,33 +389,100 @@ impl PlacedPaint {
 
     /// `q`.
     pub(super) fn save(&mut self) {
+        if !self.track {
+            return;
+        }
+        if self.saved.len() >= crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH - 1 {
+            self.overflow_base.get_or_insert(self.state);
+            self.overflow = self.overflow.saturating_add(1);
+            return;
+        }
         self.saved.push(self.state);
     }
 
     /// `Q`.
     pub(super) fn restore(&mut self) {
-        if self.saved.len() > self.floor
-            && let Some(state) = self.saved.pop()
-        {
+        if !self.track || self.saved.len() + self.overflow <= self.floor {
+            return;
+        }
+        if self.overflow > 0 {
+            self.overflow -= 1;
+            if self.overflow == 0
+                && let Some(state) = self.overflow_base.take()
+            {
+                self.state = state;
+            }
+        } else if let Some(state) = self.saved.pop() {
             self.state = state;
         }
     }
 
     /// Enter a form: its `q` and `Q` must not change the state of its caller.
-    pub(super) fn enter_isolated(&mut self) -> (usize, usize) {
-        let frame = (self.saved.len(), self.floor);
+    pub(super) fn enter_isolated(&mut self) -> PaintFrame {
+        if !self.track {
+            // A nested form can start tracking. Its caller's bounds and layer still apply,
+            // and must be restored on return without growing the graphics-state stack. ~keep
+            return PaintFrame::Untracked(self.state);
+        }
+        let frame = PaintFrame::Tracked {
+            depth: self.saved.len() + self.overflow,
+            floor: self.floor,
+            overflow_state: (self.overflow > 0).then_some(self.state),
+        };
         self.save();
-        self.floor = self.saved.len();
+        self.floor = self.saved.len() + self.overflow;
         frame
     }
 
     /// Return to the state at [`Self::enter_isolated`], whatever `q` and `Q` ran since.
-    pub(super) fn leave_isolated(&mut self, (depth, floor): (usize, usize)) {
+    pub(super) fn leave_isolated(&mut self, frame: PaintFrame) {
+        let (depth, floor, overflow_state) = match frame {
+            PaintFrame::Untracked(state) => {
+                self.state = state;
+                return;
+            }
+            PaintFrame::Tracked { depth, floor, overflow_state } => (depth, floor, overflow_state),
+        };
         self.floor = 0;
-        while self.saved.len() > depth {
+        while self.saved.len() + self.overflow > depth {
             self.restore();
         }
+        if let Some(state) = overflow_state {
+            self.state = state;
+        }
         self.floor = floor;
+    }
+
+    pub(super) fn begin_cover_replay(&mut self) {
+        debug_assert!(self.cover_replay.is_none());
+        self.cover_replay = Some(CoverReplay {
+            covers: Vec::new(),
+            shape_start: self.shapes.len(),
+            path: self.path.take(),
+            segments: std::mem::take(&mut self.segments),
+            pen: self.pen.take(),
+            pending_clip: self.pending_clip.take(),
+            outline: std::mem::take(&mut self.outline),
+            outline_points: std::mem::take(&mut self.outline_points),
+        });
+    }
+
+    pub(super) fn finish_cover_replay(&mut self, completed: bool) {
+        let replay = self.cover_replay.take().expect("cover replay opened");
+        self.path = replay.path;
+        self.segments = replay.segments;
+        self.pen = replay.pen;
+        self.pending_clip = replay.pending_clip;
+        self.outline = replay.outline;
+        self.outline_points = replay.outline_points;
+        if completed {
+            for cover in replay.covers {
+                self.covers.push(cover.order, cover.bounds, cover.outline, cover.clip);
+            }
+        } else {
+            // The enclosing Form frame restores the caller's clip pointer.
+            self.shapes.truncate(replay.shape_start);
+        }
     }
 
     /// Note a paint over `cover`, as far as the clip and the form let it through.
@@ -335,7 +498,14 @@ impl PlacedPaint {
         for clip in self.state.clip.iter().chain(&self.state.frame) {
             cover = cover.within(*clip);
         }
-        self.covers.push(order, cover, outline);
+        let clip = self.state.shape;
+        if let Some(replay) = &mut self.cover_replay {
+            if cover.has_area() {
+                replay.covers.push(PendingCover { order, bounds: cover, outline, clip });
+            }
+        } else {
+            self.covers.push(order, cover, outline, clip);
+        }
     }
 
     /// The path in hand as the outline of a fill, if it is within the bound on points.
@@ -431,18 +601,78 @@ impl PlacedPaint {
 
     /// Whether the clip path `last` and the ones around it all hold `point`.
     fn shapes_hold(&self, last: Option<usize>, point: Point) -> bool {
-        let Some(last) = last else {
-            return true;
-        };
-        self.shapes[last].points <= MAX_CLIP_POINTS
-            && std::iter::successors(Some(last), |&index| self.shapes[index].outer)
-                .all(|index| self.shapes[index].holds(point))
+        ClipShape::chain_holds(&self.shapes, last, point)
     }
 
-    pub(super) fn note_span(&mut self, sequence: usize, rendering: &Matrix) {
+    pub(super) fn note_span(&mut self, sequence: usize, rendering: &Matrix, source: Option<FormGlyphSource>) {
         if !self.state.off {
-            self.spans.insert(sequence, (*rendering, self.state.shape));
+            self.spans.insert(
+                sequence,
+                SpanPaint {
+                    rendering: *rendering,
+                    shape: self.state.shape,
+                    draw_order: sequence,
+                    source,
+                },
+            );
         }
+    }
+
+    /// Reusing a first-draw glyph requires the same unclipped caller state.
+    pub(super) fn plain_replay_entry(&self, additional_saves: usize) -> bool {
+        self.state.clip.is_none()
+            && self.state.frame.is_none()
+            && self.state.shape.is_none()
+            && !self.state.off
+            && self.path.is_none()
+            && self.pending_clip.is_none()
+            && self.cover_replay.is_none()
+            && self.overflow == 0
+            && self.saved.len().checked_add(additional_saves).is_some_and(|depth| {
+                depth < crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH
+            })
+    }
+
+    /// Publish the later draw orders only after the entire replay succeeds.
+    pub(super) fn advance_replayed_spans(&mut self, orders: &[(usize, usize)]) {
+        for &(sequence, order) in orders {
+            if let Some(paint) = self.spans.get_mut(&sequence) {
+                paint.draw_order = order;
+            }
+        }
+    }
+
+    pub(super) fn span_paint(&self, sequence: usize) -> Option<SpanPaint> {
+        self.spans.get(&sequence).copied()
+    }
+
+    /// The output sequence changes but the source operator and draw order stay fixed.
+    pub(super) fn inherit_span_paint(
+        &mut self,
+        sequence: usize,
+        mut paint: SpanPaint,
+        range: std::ops::Range<usize>,
+    ) {
+        paint.source = paint.source.and_then(|source| source.slice(range));
+        self.spans.insert(sequence, paint);
+    }
+
+    fn keep_visible_pieces(&self, span: TextSpan, paint: &SpanPaint) -> Vec<VisibleFragment> {
+        let size = span.bbox.height;
+        let origin = Point {
+            x: span.bbox.x,
+            y: span.bbox.y,
+        };
+        let advance = span.bbox.width;
+        let rendering = &paint.rendering;
+        shown_pieces(span, rendering, advance, paint.source, |from, to| {
+            self.shapes_hold(paint.shape, glyph_box_centre(origin, rendering, from + to, size))
+                && !self.covers.hide(
+                    run_box(origin, rendering, from, to, size),
+                    paint.draw_order,
+                    &self.shapes,
+                )
+        })
     }
 }
 
@@ -507,7 +737,9 @@ impl<'doc> TextExtractor<'doc> {
         let reach = self.state_stack.current().line_width / 2.0 * ctm.a.hypot(ctm.b).max(ctm.c.hypot(ctm.d));
         // Text still in the `TJ` buffer was painted before this operator. ~keep
         let order = self.cover_order();
-        let (fill_hides, stroke_hides) = (self.paint_hides(false), self.paint_hides(true));
+        // A hidden marked-content scope still changes graphics state, but its paints show nothing.
+        let visible = !self.inside_excluded_layer;
+        let (fill_hides, stroke_hides) = (visible && self.paint_hides(false), visible && self.paint_hides(true));
         let paint = &mut self.placed_paint;
         match op {
             Operator::InlineImage { .. } if fill_hides => paint.cover(order, unit_square(&ctm)),
@@ -614,108 +846,17 @@ impl<'doc> TextExtractor<'doc> {
     pub(super) fn cover_with_image(&mut self) {
         let square = unit_square(&self.state_stack.current().ctm);
         let order = self.cover_order();
-        if self.paint_hides(false) {
+        if !self.inside_excluded_layer && self.paint_hides(false) {
             self.placed_paint.cover(order, square);
         }
     }
 
-    /// Whether a form of the page holds the `/PlacedPDF` tag that the page itself lacks: the paint must
-    /// then be read from the start of the page. ~keep
+    /// If only a Form holds the tag, visibility still needs paint from the start of the page.
     pub(super) fn a_form_holds_the_tag(&self, content: &[u8]) -> bool {
         let (Some(doc), Some(resources)) = (self.document, self.resources.as_ref()) else {
             return false;
         };
-        Self::forms_hold_the_tag(doc, content, resources)
-    }
-
-    /// Whether a form that `content` draws, or a form drawn below it, holds the `/PlacedPDF` tag.
-    /// `resources` gives the names. A form that nothing draws is not decoded. ~keep
-    pub(crate) fn forms_hold_the_tag(doc: &crate::document::PdfDocument, content: &[u8], resources: &Object) -> bool {
-        // Shared objects are borrowed: a copy of a resource dictionary costs as much as its entries. ~keep
-        let load = |object: &Object| {
-            object
-                .as_reference()
-                .and_then(|reference| doc.load_object_shared(reference).ok())
-        };
-        let named = |content: &[u8], resources: &Object| -> Vec<ObjectRef> {
-            let loaded = load(resources);
-            let Some(entry) = loaded
-                .as_deref()
-                .unwrap_or(resources)
-                .as_dict()
-                .and_then(|d| d.get("XObject"))
-            else {
-                return Vec::new();
-            };
-            let loaded = load(entry);
-            let forms = loaded.as_deref().unwrap_or(entry).as_dict();
-            forms.map_or_else(Vec::new, |forms| {
-                let drawn = drawn_names(content);
-                forms
-                    .iter()
-                    .filter(|(name, _)| drawn.contains(name.as_str()))
-                    .filter_map(|(_, form)| form.as_reference())
-                    .collect()
-            })
-        };
-        // A form can name itself or a form above it, so each one is visited once. ~keep
-        let mut seen = HashSet::new();
-        let mut pending = named(content, resources);
-        while let Some(reference) = pending.pop() {
-            if !seen.insert(reference) {
-                continue;
-            }
-            let known = doc.placed_tag_forms.lock_or_recover().get(&reference).cloned();
-            let (holds_tag, inner) = match known {
-                Some(known) => known,
-                None => {
-                    let Some(found) = Self::search_for_tag(doc, reference, &named) else {
-                        continue;
-                    };
-                    doc.placed_tag_forms.lock_or_recover().insert(reference, found.clone());
-                    found
-                }
-            };
-            if holds_tag {
-                return true;
-            }
-            pending.extend(inner.iter().copied());
-        }
-        false
-    }
-
-    /// Whether the XObject is a form that holds the `/PlacedPDF` tag, and the XObjects that it names;
-    /// `None` when the object cannot be loaded. The decoded stream goes to the shared form cache, so
-    /// that drawing the form does not decode it again. ~keep
-    fn search_for_tag(
-        doc: &crate::document::PdfDocument,
-        reference: ObjectRef,
-        named: &dyn Fn(&[u8], &Object) -> Vec<ObjectRef>,
-    ) -> Option<crate::document::PlacedTagSearch> {
-        #[cfg(test)]
-        doc.placed_tag_searches
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let form = doc.load_object_shared(reference).ok()?;
-        let nothing = || (false, std::sync::Arc::from([]));
-        let Some(dict) = form.as_dict() else {
-            return Some(nothing());
-        };
-        if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
-            return Some(nothing());
-        }
-        let cached = doc.xobject_stream_cache.lock_or_recover().get(&reference).cloned();
-        let data = cached.or_else(|| {
-            let data = doc.decode_stream_with_encryption(&form, reference).ok()?;
-            Some(doc.share_decoded_form_stream(reference, data))
-        });
-        let holds_tag = data
-            .as_ref()
-            .is_some_and(|data| Self::has_placed_tag(data, doc.limits().max_operators, doc.limits().interrupt()));
-        let inner = data
-            .zip(dict.get("Resources"))
-            .map(|(data, resources)| named(&data, resources))
-            .unwrap_or_default();
-        Some((holds_tag, inner.into()))
+        Self::forms_hold_the_tag(doc, content, resources).unwrap_or(false)
     }
 
     /// Whether text emitted now is judged: placed text. Vertical text is not: a glyph box here runs
@@ -794,29 +935,17 @@ impl<'doc> TextExtractor<'doc> {
                 break;
             }
             // The page's own text stays until the doubles are removed. ~keep
-            let Some((rendering, shape)) = noted.get(&span.sequence) else {
+            let Some(paint) = noted.get(&span.sequence) else {
                 self.spans.push(span);
                 continue;
             };
-            if shape.is_none() && self.placed_paint.covers.is_empty() {
-                self.spans.push(span);
+            if paint.shape.is_none() && self.placed_paint.covers.is_empty() {
+                self.spans.push(VisibleFragment { span, source: paint.source }.into_span());
                 continue;
             }
-            let (sequence, size) = (span.sequence, span.bbox.height);
-            let origin = Point {
-                x: span.bbox.x,
-                y: span.bbox.y,
-            };
-            let advance = span.bbox.width;
-            let pieces = shown_pieces(span, rendering, advance, |from, to| {
-                self.placed_paint
-                    .shapes_hold(*shape, glyph_box_centre(origin, rendering, from + to, size))
-                    && !self
-                        .placed_paint
-                        .covers
-                        .hide(run_box(origin, rendering, from, to, size), sequence)
-            });
-            self.spans.extend(pieces);
+            self.spans.extend(
+                self.placed_paint.keep_visible_pieces(span, paint).into_iter().map(VisibleFragment::into_span),
+            );
         }
     }
 
@@ -838,23 +967,14 @@ impl<'doc> TextExtractor<'doc> {
     }
 }
 
-/// The names that the `Do` operators of a content stream draw.
-fn drawn_names(content: &[u8]) -> HashSet<String> {
-    if !content.windows(2).any(|pair| pair == b"Do") {
-        return HashSet::new();
-    }
-    let operators = crate::content::parser::parse_content_stream_images_only(content).unwrap_or_default();
-    operators
-        .into_iter()
-        .filter_map(|operator| match operator {
-            Operator::Do { name } => Some(name),
-            _ => None,
-        })
-        .collect()
-}
-
 /// The parts of `span` whose glyphs show. `shows` reads where a glyph starts and ends on the advance.
-fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn(f32, f32) -> bool) -> Vec<TextSpan> {
+fn shown_pieces(
+    span: TextSpan,
+    rendering: &Matrix,
+    advance: f32,
+    source: Option<FormGlyphSource>,
+    shows: impl Fn(f32, f32) -> bool,
+) -> Vec<VisibleFragment> {
     let chars: Vec<char> = span.text.chars().collect();
     let widths = if span.char_widths.len() == chars.len() && span.char_widths.iter().sum::<f32>() > 0.0 {
         span.char_widths.clone()
@@ -870,7 +990,7 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
     let shown = |index: usize| shows(advance * edges[index], advance * edges[index + 1]);
     let shown: Vec<bool> = (0..chars.len()).map(shown).collect();
     if !shown.contains(&false) {
-        return vec![span];
+        return vec![VisibleFragment { span, source }];
     }
     // A word is one piece: it shows when most of its glyphs show. The whitespace after it goes with it. ~keep
     let mut shown = shown;
@@ -884,7 +1004,7 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
         shown[range].fill(whole);
     }
     if !shown.contains(&false) {
-        return vec![span];
+        return vec![VisibleFragment { span, source }];
     }
     let scale = rendering.advance_scale().max(f32::EPSILON);
     let mut pieces = Vec::new();
@@ -905,9 +1025,12 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
             piece.char_widths = span.char_widths[range.clone()].to_vec();
         }
         if span.char_x_offsets.len() == chars.len() {
-            piece.char_x_offsets = span.char_x_offsets[range].to_vec();
+            piece.char_x_offsets = span.char_x_offsets[range.clone()].to_vec();
         }
-        pieces.push(piece);
+        pieces.push(VisibleFragment {
+            span: piece,
+            source: source.and_then(|source| source.slice(range)),
+        });
     }
     pieces
 }
@@ -915,6 +1038,264 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_form_glyph_sources(stream: &[u8]) -> TextExtractor<'static> {
+        let mut extractor = TextExtractor::new();
+        extractor.extract_spans = true;
+        extractor.xobject_depth = 1;
+        extractor.inside_placed_pdf = true;
+        extractor.placed_paint.track = true;
+        extractor.add_font("F1".to_owned(), super::super::tests::create_test_font());
+        extractor.walk_form_content_stream(stream, ObjectRef::new(42, 0)).unwrap();
+        extractor
+    }
+
+    #[test]
+    fn direct_form_glyph_identity_survives_suppression_and_both_clips() {
+        use super::super::form_bbox_clip::FormBBoxClip;
+
+        for render_mode in [0, 3] {
+            let stream = format!(
+                "BT /F1 10 Tf {render_mode} Tr (skip) Tj ET \
+                 BT /F1 10 Tf 0 Tr 10 10 Td (ABC DEF GHI) Tj ET"
+            );
+            let mut extractor = read_form_glyph_sources(stream.as_bytes());
+            assert_eq!(extractor.spans.len(), if render_mode == 3 { 1 } else { 2 });
+            let index = extractor.spans.len() - 1;
+            let source = FormGlyphSource { form: ObjectRef::new(42, 0), operator: 9, start: 0, len: 11 };
+            let span = &extractor.spans[index];
+            assert_eq!(span.text, "ABC DEF GHI");
+            assert_eq!(extractor.placed_paint.spans[&span.sequence].source, Some(source));
+            let left = span.bbox.x + span.char_widths[0];
+            let bbox = FormBBoxClip::new([left, 0.0, 600.0, 100.0], &Matrix::identity()).unwrap();
+            extractor.clip_form_spans_to_bbox(index, &bbox);
+
+            let span = extractor.spans.pop().unwrap();
+            assert_eq!(span.text, "BC DEF GHI");
+            let paint = extractor.placed_paint.spans[&span.sequence];
+            assert_eq!(paint.source, Some(FormGlyphSource { start: 1, len: 10, ..source }));
+            let left_of = |index| span.bbox.x + span.char_widths[..index].iter().sum::<f32>();
+            extractor.placed_paint.cover(
+                extractor.span_sequence_counter,
+                ClipBox { min_x: left_of(3), min_y: 0.0, max_x: left_of(6), max_y: 100.0 },
+            );
+            let pieces = extractor.placed_paint.keep_visible_pieces(span, &paint);
+            let tagged: Vec<_> = pieces.iter().map(|piece| (piece.span.text.as_str(), piece.source)).collect();
+            assert_eq!(
+                tagged,
+                [
+                    ("BC ", Some(FormGlyphSource { start: 1, len: 3, ..source })),
+                    ("GHI", Some(FormGlyphSource { start: 8, len: 3, ..source })),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn combined_or_non_ascii_form_shows_have_no_source_identity() {
+        for stream in [
+            b"BT /F1 10 Tf (abc) Tj (def) Tj ET".as_slice(),
+            b"BT /F1 10 Tf (caf\\351) Tj ET".as_slice(),
+        ] {
+            let extractor = read_form_glyph_sources(stream);
+            assert!(!extractor.spans.is_empty());
+            for span in extractor.spans {
+                assert!(extractor.placed_paint.spans[&span.sequence].source.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn replay_cover_transaction_commits_complete_paints_and_clips() {
+        let limits = crate::limits::ResourceLimits::default();
+        let mut extractor = TextExtractor::new();
+        extractor.placed_paint.track = true;
+        extractor.span_sequence_counter = 10;
+        let frame = extractor.placed_paint.enter_isolated();
+        let completed = extractor.replay_form_covers(b"0 0 10 10 re W n 0 0 50 50 re f", &limits).unwrap();
+        extractor.placed_paint.leave_isolated(frame);
+
+        assert!(completed);
+        let paint = &extractor.placed_paint;
+        assert!(paint.covers.hide(test_glyph_box(5.0, 5.0), 0, &paint.shapes));
+        assert!(!paint.covers.hide(test_glyph_box(20.0, 20.0), 0, &paint.shapes));
+        assert_eq!(paint.shapes.len(), 1);
+    }
+
+    #[test]
+    fn replay_cover_transaction_rolls_back_an_incomplete_walk() {
+        let limits = crate::limits::ResourceLimits::default().with_max_operators(5);
+        let mut extractor = TextExtractor::new();
+        extractor.placed_paint.track = true;
+        extractor.span_sequence_counter = 10;
+        let caller_path = ClipBox { min_x: 70.0, min_y: 70.0, max_x: 80.0, max_y: 80.0 };
+        extractor.placed_paint.path = Some(caller_path);
+        extractor.placed_paint.cover(1, caller_path);
+        let frame = extractor.placed_paint.enter_isolated();
+        // The cap is reached after a clip and a fill, before the final q/Q.
+        let result = extractor.replay_form_covers(b"0 0 10 10 re W n 0 0 50 50 re f q Q", &limits);
+        extractor.placed_paint.leave_isolated(frame);
+
+        assert!(result.is_err());
+        let paint = &extractor.placed_paint;
+        assert!(paint.shapes.is_empty());
+        assert!(!paint.covers.hide(test_glyph_box(5.0, 5.0), 0, &paint.shapes));
+        assert!(paint.covers.hide(test_glyph_box(75.0, 75.0), 0, &paint.shapes));
+        let path = paint.path.expect("caller path");
+        assert!(path.holds_exactly(75.0, 75.0));
+        assert!(!path.holds_exactly(5.0, 5.0));
+        assert!(extractor.spans.is_empty());
+        assert_eq!(extractor.placed_hold_groups, 0);
+    }
+
+    fn test_glyph_box(x: f32, y: f32) -> ClipBox {
+        ClipBox { min_x: x - 0.5, min_y: y - 0.5, max_x: x + 0.5, max_y: y + 0.5 }
+    }
+
+    #[test]
+    fn form_bbox_fragments_keep_the_original_clip_and_paint_order() {
+        use super::super::form_bbox_clip::FormBBoxClip;
+
+        let matrix = Matrix::identity();
+        let bbox = FormBBoxClip::new([0.0, 0.0, 50.0, 30.0], &matrix).unwrap();
+        for (draw_clip_width, later_cover, expected) in [(50.0, false, "ac"), (20.0, false, "a"), (50.0, true, "a")] {
+            let mut extractor = TextExtractor::new();
+            extractor.placed_paint.track = true;
+            extractor.span_sequence_counter = 3;
+            // A text run can leave the BBox and return when its pen moves back.
+            extractor.spans.push(TextSpan {
+                text: "abc".into(),
+                bbox: crate::geometry::Rect::new(10.0, 10.0, 96.0, 10.0),
+                char_widths: vec![6.0; 3],
+                char_x_offsets: vec![10.0, 100.0, 30.0],
+                sequence: 2,
+                ..TextSpan::default()
+            });
+
+            let frame = extractor.placed_paint.enter_isolated();
+            extractor
+                .track_clip(&Operator::Rectangle {
+                    x: 0.0,
+                    y: 0.0,
+                    width: draw_clip_width,
+                    height: 30.0,
+                })
+                .unwrap();
+            extractor.track_clip(&Operator::ClipNonZero).unwrap();
+            extractor.track_clip(&Operator::EndPath).unwrap();
+            extractor.placed_paint.note_span(2, &matrix, None);
+            extractor.placed_paint.leave_isolated(frame);
+            if later_cover {
+                // This was painted after the original span but before its new
+                // fragment sequence was assigned at the end of the Form.
+                extractor.placed_paint.cover(
+                    3,
+                    ClipBox {
+                        min_x: 28.0,
+                        min_y: 0.0,
+                        max_x: 44.0,
+                        max_y: 30.0,
+                    },
+                );
+            }
+            extractor.clip_form_spans_to_bbox(0, &bbox);
+            assert_eq!(extractor.spans.len(), 2);
+            assert_eq!(extractor.spans[0].sequence, 2);
+            assert_eq!(extractor.spans[1].sequence, 3);
+
+            let visible = std::mem::take(&mut extractor.spans)
+                .into_iter()
+                .flat_map(|span| {
+                    let paint = extractor.placed_paint.spans.get(&span.sequence).expect("fragment provenance");
+                    extractor.placed_paint.keep_visible_pieces(span, paint)
+                })
+                .map(|fragment| fragment.into_span().text)
+                .collect::<String>();
+            assert_eq!(visible, expected, "clip width {draw_clip_width}, later cover {later_cover}");
+        }
+    }
+
+    #[test]
+    fn replay_entry_requires_room_in_the_independent_paint_stack() {
+        let mut paint = PlacedPaint::new(true);
+        let capacity = crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH;
+        for _ in 0..capacity - 1 - 17 {
+            paint.save();
+        }
+        assert!(paint.plain_replay_entry(17));
+        paint.save();
+        assert!(!paint.plain_replay_entry(17));
+        for _ in 0..18 {
+            paint.save();
+        }
+        assert!(!paint.plain_replay_entry(1));
+        paint.restore();
+        assert!(!paint.plain_replay_entry(1));
+    }
+
+    #[test]
+    fn paint_snapshots_are_disabled_or_bounded_like_the_graphics_stack() {
+        let depth = crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH;
+        let mut paint = PlacedPaint::new(false);
+        for _ in 0..depth * 2 {
+            paint.save();
+        }
+        assert!(paint.saved.is_empty());
+        assert_eq!(paint.overflow, 0);
+        let frame = paint.enter_isolated();
+        paint.leave_isolated(frame);
+        assert!(paint.saved.is_empty());
+
+        paint.track = true;
+        for _ in 0..depth * 2 {
+            paint.save();
+        }
+        assert_eq!(paint.saved.len(), depth - 1);
+        assert_eq!(paint.overflow, depth + 1);
+        paint.state.off = true;
+        let frame = paint.enter_isolated();
+        paint.state.off = false;
+        paint.save();
+        paint.leave_isolated(frame);
+        assert!(paint.state.off);
+        for _ in 0..depth * 2 {
+            paint.restore();
+        }
+        assert!(paint.saved.is_empty());
+        assert_eq!(paint.overflow, 0);
+        assert!(!paint.state.off);
+    }
+
+    #[test]
+    fn a_tracked_nested_form_keeps_untracked_outer_bounds_and_layer() {
+        let glyph = |x, y| ClipBox {
+            min_x: x,
+            min_y: y,
+            max_x: x + 2.0,
+            max_y: y + 2.0,
+        };
+        for hidden in [false, true] {
+            let mut paint = PlacedPaint::new(false);
+            let outer = paint.enter_isolated();
+            paint.enter_form(Some([0.0, 0.0, 50.0, 50.0]), &Matrix::identity());
+            paint.state.off = hidden;
+            paint.save();
+            assert!(paint.saved.is_empty());
+
+            paint.track = true;
+            let inner = paint.enter_isolated();
+            paint.enter_form(Some([0.0, 0.0, 100.0, 100.0]), &Matrix::identity());
+            paint.cover(1, ClipBox { min_x: 0.0, min_y: 0.0, max_x: 100.0, max_y: 100.0 });
+            assert_eq!(paint.covers.hide(glyph(10.0, 10.0), 0, &paint.shapes), !hidden);
+            assert!(!paint.covers.hide(glyph(75.0, 75.0), 0, &paint.shapes));
+            paint.leave_isolated(inner);
+            paint.track = false;
+            paint.leave_isolated(outer);
+            assert!(paint.state.frame.is_none());
+            assert!(!paint.state.off);
+            assert!(paint.saved.is_empty());
+        }
+    }
 
     /// The next number of a fixed sequence, from 0 to 1.
     fn next(state: &mut u64) -> f32 {
@@ -946,8 +1327,8 @@ mod tests {
             max_y,
         };
         let mut covers = Covers::default();
-        covers.push(1, boxed(8.0, 8.0, 15.0, 15.0), None);
-        assert!(covers.hide(boxed(7.8, 7.8, 14.8, 14.8), 0));
+        covers.push(1, boxed(8.0, 8.0, 15.0, 15.0), None, None);
+        assert!(covers.hide(boxed(7.8, 7.8, 14.8, 14.8), 0, &[]));
     }
 
     /// The index answers as a search through every cover does, for boxes of every cell size, for boxes past
@@ -960,7 +1341,7 @@ mod tests {
         let mut all = Vec::new();
         for order in 0..3000 {
             let cover = boxed(&mut state, &extents);
-            covers.push(order / 3, cover, None);
+            covers.push(order / 3, cover, None, None);
             all.push((order / 3, cover));
         }
         let mut hidden = 0;
@@ -983,7 +1364,7 @@ mod tests {
             let expected = all
                 .iter()
                 .any(|&(later, cover)| later > order && cover.has_area() && cover.holds_exactly(x, y));
-            assert_eq!(covers.hide(glyph, order), expected, "{glyph:?} after {order}");
+            assert_eq!(covers.hide(glyph, order, &[]), expected, "{glyph:?} after {order}");
             hidden += usize::from(expected);
         }
         assert!((600..5400).contains(&hidden), "{hidden}");

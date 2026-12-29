@@ -567,11 +567,7 @@ fn detection_scaling_targets_ocr_coordinate_space() {
 /// per-page alignment regresses to an off-by-one (e.g. reading `page_idx + 1` or
 /// `page_idx - 1`), the middle assertion below fails because it would return page 0's or
 /// page 2's very different `page_width`/`page_height`/bbox values instead of page 1's.
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf"
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_it() {
     let page0 = crate::layout::DetectionResult {
@@ -636,11 +632,7 @@ fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_
 /// `language`, which the fix must copy from the real `OcrConfig` rather than defaulting)
 /// and the derived quality thresholds, since a wrong backend name here would silently
 /// route pages to the wrong OCR engine while still calling it "layout enabled".
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf"
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn single_stage_pipeline_for_layout_wraps_the_configured_backend() {
     let ocr_config = crate::core::config::OcrConfig {
@@ -667,11 +659,7 @@ fn single_stage_pipeline_for_layout_wraps_the_configured_backend() {
     );
 }
 
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf"
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn single_stage_pipeline_for_layout_leaves_an_english_alias_unset() {
     let ocr_config = crate::core::config::OcrConfig {
@@ -686,11 +674,7 @@ fn single_stage_pipeline_for_layout_leaves_an_english_alias_unset() {
 
 /// The pipeline runner replaces the OCR config's `vlm_config` with each stage's own, so a
 /// stage built without it fails every page with "VLM OCR requires vlm_config to be set".
-#[cfg(all(
-    feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf"
-))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn single_stage_pipeline_for_layout_keeps_the_vlm_config() {
     let vlm_config = crate::core::config::LlmConfig {
@@ -1204,7 +1188,6 @@ fn selected_automatic_ocr_merge_keeps_page_segmentation_metadata() {
 
 /// #60 — the single-backend mixed route must carry the backend's tables and OCR
 /// elements onto the page document instead of discarding them.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_collect_backend_tables_and_elements_on_mixed_ocr_page() {
     let mut result = crate::types::ExtractedDocument {
@@ -1257,7 +1240,6 @@ fn should_collect_backend_tables_and_elements_on_mixed_ocr_page() {
 
 /// #60 — a backend result with nothing structured keeps the previous behaviour:
 /// no page document, so the raw-text replacement path still applies.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_not_fabricate_page_document_when_backend_returns_only_text() {
     let mut result = crate::types::ExtractedDocument {
@@ -1300,7 +1282,6 @@ fn should_not_fabricate_page_document_when_backend_returns_only_text() {
 /// (`image::imageops::rotate270`, i.e. 90° counter-clockwise) reproduces the
 /// input rectangle {10, 20}-{30, 60} exactly; forward-mapping the old {40, 10,
 /// 80, 30} does not, which is how the dimension-swap bug was confirmed.)
-#[cfg(feature = "pdf")]
 #[test]
 fn should_undo_auto_rotate_bboxes_before_rescaling_to_page_points() {
     use crate::types::extraction::BoundingBox;
@@ -1361,7 +1342,6 @@ fn should_undo_auto_rotate_bboxes_before_rescaling_to_page_points() {
 /// #633 — a backend that never auto-rotated (the overwhelmingly common case,
 /// including every non-PaddleOCR backend and Paddle with `auto_rotate: false`)
 /// must be left completely unaffected: no `auto_rotated` metadata key at all.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_leave_bboxes_unchanged_when_backend_did_not_auto_rotate() {
     use crate::types::extraction::BoundingBox;
@@ -1396,7 +1376,6 @@ fn should_leave_bboxes_unchanged_when_backend_did_not_auto_rotate() {
 
 /// The words of an hOCR read hold fractions of the processed image, so a backend rotation leaves them in the
 /// wrong frame and the document drops them. ~keep
-#[cfg(feature = "pdf")]
 #[test]
 fn a_backend_rotation_drops_the_word_boxes_of_the_read() {
     use crate::types::internal::{InternalDocument, OcrWordBox};
@@ -1430,7 +1409,6 @@ fn a_backend_rotation_drops_the_word_boxes_of_the_read() {
 }
 
 /// A read that no backend rotated keeps the word boxes of its hOCR lines. ~keep
-#[cfg(feature = "pdf")]
 #[test]
 fn a_read_that_was_not_rotated_keeps_the_word_boxes() {
     use crate::types::internal::{InternalDocument, OcrWordBox};
@@ -1449,7 +1427,6 @@ fn a_read_that_was_not_rotated_keeps_the_word_boxes() {
 /// #1423 — element bboxes are rescaled pixel->point (still top-left) so the later
 /// `pdf_block_bbox` flip (which now receives the page height in points) lands on
 /// exact PDF coordinates instead of raw Tesseract raster pixels.
-#[cfg(feature = "pdf")]
 #[test]
 fn rescale_ocr_bboxes_scales_element_bbox_without_flipping() {
     use crate::types::extraction::BoundingBox;
@@ -1485,7 +1462,6 @@ fn rescale_ocr_bboxes_scales_element_bbox_without_flipping() {
 
 /// #4347 — paragraph-derived boxes leave the raster per page; table elements and pages already
 /// in points keep theirs.
-#[cfg(feature = "pdf")]
 #[test]
 fn assembled_ocr_bbox_scaling_skips_tables_and_pages_already_in_points() {
     use crate::types::extraction::BoundingBox;
@@ -1526,7 +1502,6 @@ fn assembled_ocr_bbox_scaling_skips_tables_and_pages_already_in_points() {
 
 /// #4347 — the factor comes from the page's own size: a Letter page at 1700x2200 pixels scales by
 /// 612/1700 and 792/2200, not by A4's.
-#[cfg(feature = "pdf")]
 #[test]
 fn assembled_page_scale_takes_the_page_own_size() {
     let rasters = [Some((1700, 2200)), Some((1000, 500))];
@@ -1545,7 +1520,6 @@ fn assembled_page_scale_takes_the_page_own_size() {
 
 /// #4347 — in a document whose first page is already in points and whose second holds raster
 /// pixels, only the second page's boxes are scaled.
-#[cfg(feature = "pdf")]
 #[test]
 fn assembled_page_scale_leaves_a_page_already_in_points_alone() {
     use crate::types::extraction::BoundingBox;
@@ -1584,7 +1558,6 @@ fn assembled_page_scale_leaves_a_page_already_in_points_alone() {
 
 /// #4347 — a page with no raster, an empty raster or no place in the run keeps its box rather
 /// than dividing by zero.
-#[cfg(feature = "pdf")]
 #[test]
 fn assembled_page_scale_skips_an_empty_or_missing_raster() {
     use crate::types::extraction::BoundingBox;
@@ -1625,7 +1598,6 @@ fn assembled_page_scale_skips_an_empty_or_missing_raster() {
 
 /// #4347 — a page whose point size cannot be resolved (no render state, no pre-rendered geometry,
 /// no detached page) keeps its box rather than scaling by a fabricated page size.
-#[cfg(feature = "pdf")]
 #[test]
 fn assembled_page_scale_skips_a_page_without_a_point_size() {
     let rasters = [Some((1700, 2200))];
@@ -1641,7 +1613,6 @@ fn assembled_page_scale_skips_a_page_without_a_point_size() {
 /// copies `Table::bounding_box` through unchanged). The result must match the
 /// bottom-left/points contract documented on `Table::bounding_box`: a box near the
 /// top of the page ends up with a y1 (top) close to `page_height_pt`, not close to 0.
-#[cfg(feature = "pdf")]
 #[test]
 fn rescale_ocr_bboxes_scales_and_flips_table_bbox() {
     use crate::types::extraction::BoundingBox;
@@ -1673,7 +1644,7 @@ fn rescale_ocr_bboxes_scales_and_flips_table_bbox() {
 ///
 /// Composes the two halves the call site composes. Asserting the render-dims answer as well
 /// pins the magnitude of the defect: it is a 2x error in both axes, not a rounding difference.
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn backend_table_bbox_uses_the_processed_pixel_frame_not_the_render_raster() {
     use crate::types::extraction::BoundingBox;
@@ -1727,7 +1698,6 @@ fn backend_table_bbox_uses_the_processed_pixel_frame_not_the_render_raster() {
 /// #1423 — zero raster dimensions (e.g. a synthetic document with no rendered page
 /// behind it) must leave bboxes untouched rather than dividing by zero or
 /// fabricating a scale factor.
-#[cfg(feature = "pdf")]
 #[test]
 fn rescale_ocr_bboxes_is_a_noop_when_image_dimensions_are_zero() {
     use crate::types::extraction::BoundingBox;
@@ -1770,7 +1740,6 @@ fn rescale_ocr_bboxes_is_a_noop_when_image_dimensions_are_zero() {
 /// The second half is the pre-fix answer, asserted so this cannot pass by accident: with the
 /// render's 850x1100 the same rect would come out at x1 = 1008pt on a 612pt page and
 /// y0 = -504pt. ~keep
-#[cfg(feature = "pdf")]
 #[test]
 fn build_mixed_ocr_page_document_scales_a_table_by_the_processed_frame_not_the_render() {
     use crate::types::extraction::BoundingBox;
@@ -1834,7 +1803,6 @@ fn build_mixed_ocr_page_document_scales_a_table_by_the_processed_frame_not_the_r
     );
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn build_mixed_ocr_page_document_rescales_element_bbox_into_page_points() {
     use crate::types::extraction::BoundingBox;
@@ -1910,7 +1878,6 @@ fn build_mixed_ocr_page_document_rescales_element_bbox_into_page_points() {
 
 /// A read that was turned back with the page raster is no longer in the frame of its word boxes: the boxes
 /// are dropped. A read that was not turned keeps them. ~keep
-#[cfg(feature = "pdf")]
 #[test]
 fn an_upright_raster_correction_drops_the_word_boxes_of_the_read() {
     use crate::types::internal::{InternalDocument, OcrWordBox};
@@ -1934,7 +1901,6 @@ fn an_upright_raster_correction_drops_the_word_boxes_of_the_read() {
 }
 
 /// The same for a read that the backend turned itself and reports so in its metadata. ~keep
-#[cfg(feature = "pdf")]
 #[test]
 fn a_backend_raster_correction_drops_the_word_boxes_of_the_read() {
     use crate::types::internal::{InternalDocument, OcrWordBox};

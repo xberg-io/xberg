@@ -12,13 +12,20 @@ use crate::types::{OcrCellWord, OcrExtractionResult, OcrTableBoundingBox, OcrTab
 /// The boxes of the tables are pixels of the image that was read. They have to be asked before a page
 /// owner moves them to its own frame. ~keep
 pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
-    let side = |key: &str| result.metadata.get(key)?.as_f64().filter(|pixels| *pixels > 0.0);
     let filtered = result
         .metadata
         .contains_key(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
     let document = result.internal_document.as_ref();
     let lines = document.map(|document| &document.ocr_word_lines);
-    let raster = side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY).zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY));
+    let raster = result
+        .read_receipt
+        .and_then(|receipt| receipt.processed_size)
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .map(|(width, height)| (f64::from(width), f64::from(height)))
+        .or_else(|| {
+            let side = |key: &str| result.metadata.get(key)?.as_f64().filter(|pixels| *pixels > 0.0);
+            side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY).zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY))
+        });
     let Some((lines, raster)) = lines.filter(|lines| !filtered && !lines.is_empty()).zip(raster) else {
         return Vec::new();
     };
@@ -335,6 +342,64 @@ mod tests {
         let (words, complete) = cell_words(&cells, &corner, (1000.0, 500.0), &lines);
         assert_eq!(words.iter().map(|word| &*word.text).collect::<Vec<_>>(), ["Ada"]);
         assert!(!complete);
+    }
+
+    #[test]
+    fn native_frame_wins_and_unusable_receipts_keep_the_legacy_float_frame() {
+        let hocr = [
+            r#"<div class="ocr_page" title="bbox 0 0 1000 500; ppageno 0">"#.to_string(),
+            line(&[("Right edge", [240, 40, 260, 60])]),
+            line(&[("Bottom edge", [90, 120, 110, 130])]),
+            "</div>".to_string(),
+        ]
+        .concat();
+        let mut read = OcrExtractionResult {
+            tables: vec![OcrTable {
+                cells: Vec::new(),
+                markdown: String::new(),
+                page_number: 1,
+                bounding_box: Some(OcrTableBoundingBox {
+                    left: 5,
+                    top: 5,
+                    right: 250,
+                    bottom: 125,
+                }),
+            }],
+            internal_document: Some(super::super::hocr_parser::parse_hocr_to_internal_document(&hocr)),
+            ..Default::default()
+        };
+        let width_key = OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY;
+        let height_key = OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY;
+        // Both words are centred exactly on an edge in the integer frame.
+        read.metadata.insert(width_key.into(), 1000.25.into());
+        read.metadata.insert(height_key.into(), 500.25.into());
+        let outside = OcrTableRead {
+            outside: vec!["Right edge".into(), "Bottom edge".into()],
+            ..Default::default()
+        };
+        assert_eq!(of(&read), [Some(outside.clone())]);
+
+        for processed_size in [None, Some((0, 500))] {
+            read.read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+                processed_size,
+                psm: None,
+            });
+            assert_eq!(of(&read), [Some(outside.clone())]);
+        }
+
+        read.read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            processed_size: Some((1000, 500)),
+            psm: None,
+        });
+        let inside = OcrTableRead {
+            inside: vec!["Right edge".into(), "Bottom edge".into()],
+            ..Default::default()
+        };
+        assert_eq!(of(&read), [Some(inside.clone())]);
+        read.metadata.insert(width_key.into(), 1.into());
+        assert_eq!(of(&read), [Some(inside.clone())]);
+        read.metadata.remove(height_key);
+        assert_eq!(of(&read), [Some(inside)]);
     }
 
     #[test]

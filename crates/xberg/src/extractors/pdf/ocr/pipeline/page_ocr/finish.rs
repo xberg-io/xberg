@@ -25,7 +25,7 @@ impl PageOcrContext<'_> {
             mut page_index_offset,
             mut detached_page,
             mut xobject_document,
-            #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+            #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
                 stored_scan: _,
             has_stored_scan: _,
             mut has_layout_detections,
@@ -33,60 +33,34 @@ impl PageOcrContext<'_> {
             ocr_config_owned: _,
             mut ocr_output_thresholds,
             mut backend,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
                 builtin_tesseract: _,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut can_retry_orientation,
             can_prove_no_admitted_images: _,
             mut no_admitted_images,
             backend_confidence_semantics: _,
             backend_name: _,
             mut backend_confidence_scale,
-            #[cfg(feature = "pdf")]
-                orientation_handling: _,
-            #[cfg(feature = "pdf")]
-                page_margins: _,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "pdf",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            orientation_handling: _,
+            page_margins: _,
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 tall_source_unsupported: _,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "pdf",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 try_tall_source: _,
-            #[cfg(all(
-                feature = "ocr",
-                feature = "pdf",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut tall_ordered_primary,
             preprocessing_render_dpi: _,
             mut capture_rasters,
-            #[cfg(feature = "pdf")]
             mut lazy_pdf_render_state,
             lazy_pdf_page_count: _,
             batch_size: _,
             mut total_pages,
             progress_total_pages: _,
-            #[cfg(feature = "pdf")]
             mut external_image_page_geometry,
-            #[cfg(feature = "pdf")]
-                fallback_pdf_state: _,
-            #[cfg(feature = "pdf")]
-                page_reopen: _,
-            #[cfg(all(
-                feature = "pdf",
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            fallback_pdf_state: _,
+            page_reopen: _,
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut leading_khmer_rows,
             mut page_texts,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -98,12 +72,7 @@ impl PageOcrContext<'_> {
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 paint_work: _,
             mut rejected_pages,
-            #[cfg(all(
-                feature = "pdf",
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut owned_scan_rows,
             mut all_page_paragraphs,
             #[cfg(all(
@@ -122,11 +91,9 @@ impl PageOcrContext<'_> {
             mut ordered_layout_pages,
             mut page_ocr_scales,
             mut detached_page_scales,
-            #[cfg(feature = "pdf")]
             mut paragraph_rasters,
             #[cfg(feature = "pdf")]
             sideways_table_page_boxes,
-            #[cfg(feature = "pdf")]
             mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
@@ -136,54 +103,32 @@ impl PageOcrContext<'_> {
             mut caption,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 capture_caption: _,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             mut detached_table_pair,
             #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
             mut collected_table_grids,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
                 orientation_retry: _,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut matched_layer_occurrences,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             mut complete_native_words,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             mut native_ink_owned,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             mut native_placed_words,
-            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             mut hidden_layer_alignment,
-            #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             mut tall_source_used,
-            #[cfg(feature = "pdf")]
             mut retained_hocr_read,
-            #[cfg(all(
-                test,
-                feature = "pdf",
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut region_replay_raster,
-            #[cfg(all(
-                feature = "pdf",
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut number_recovered_pages,
-            #[cfg(all(
-                feature = "pdf",
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 number_recovery: _,
-            #[cfg(all(
-                feature = "pdf",
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut number_primary_text,
             mut page_segmentation_modes,
             mut backend_additional_metadata,
@@ -196,21 +141,16 @@ impl PageOcrContext<'_> {
             mut ocr_confidence_by_page,
             mut captured_rasters,
             mut preprocessing_by_page,
-            #[cfg(feature = "pdf")]
             mut image_fallback_warnings,
-            #[cfg(feature = "pdf")]
-                xobject_recovery_budget: _,
+            xobject_recovery_budget: _,
             mut page_backend_errors,
             mut page_failure_warnings,
             mut pending_page_failure_warnings,
             mut page_failures,
             mut pages_with_empty_xobject_retry,
             mut pages_with_recovered_xobject_payload,
-            #[cfg(feature = "pdf")]
             mut margin_filter_warnings,
-            #[cfg(feature = "pdf")]
             mut render_warnings,
-            #[cfg(feature = "pdf")]
             mut raster_dpis,
             mut backend_page_warnings,
             mut recognition_noise_warnings,
@@ -219,7 +159,6 @@ impl PageOcrContext<'_> {
                 tatr_model: _,
         } = self;
         let base_ocr_config = resolved_ocr_config.as_ref();
-        #[cfg(feature = "pdf")]
         let external_image_page_rotations: Option<&[u32]> = external_image_page_geometry
             .as_ref()
             .map(|geometry| geometry.rotations.as_slice());
@@ -364,22 +303,12 @@ impl PageOcrContext<'_> {
         let marker_format = super::super::super::super::ocr_page_marker_format(config);
         let join_pages = |texts: &[String]| super::document::join_run_pages(texts, marker_format, page_index_offset);
         #[cfg_attr(
-            not(all(
-                feature = "ocr",
-                feature = "pdf",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            )),
+            not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))),
             allow(unused_mut)
         )]
         let mut result = join_pages(&page_texts);
         #[cfg_attr(
-            not(all(
-                feature = "ocr",
-                feature = "pdf",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            )),
+            not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))),
             allow(unused_mut)
         )]
         let mut unpruned_text = (!unpruned_page_texts.is_empty()).then(|| {
@@ -390,12 +319,7 @@ impl PageOcrContext<'_> {
             join_pages(&texts)
         });
 
-        #[cfg(all(
-            feature = "pdf",
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if let Some(primary) = &number_primary_text {
             unpruned_text = Some(join_pages(std::slice::from_ref(primary)));
         }
@@ -426,7 +350,6 @@ impl PageOcrContext<'_> {
             page_index_offset,
         );
 
-        #[cfg(feature = "pdf")]
         {
             let retained_payload_pages: ahash::AHashSet<u32> = collected_tables
                 .iter()
@@ -491,7 +414,6 @@ impl PageOcrContext<'_> {
         let standalone_image = content.is_none() && xobject_document.is_none();
         fill_unstructured_ocr_pages(&mut all_page_paragraphs, &refill_texts, &pages_text_claimed_by_tables);
 
-        #[cfg(feature = "pdf")]
         let sideways_pages: Vec<Option<half_turn::QuarterTurn>> = page_turns
             .iter()
             .zip(&paragraph_rasters)
@@ -502,7 +424,6 @@ impl PageOcrContext<'_> {
             })
             .collect();
         // The structure pass below reads each page where its text is upright. ~keep
-        #[cfg(feature = "pdf")]
         let heuristically_restructured_ocr_pages =
             |pages: &[Vec<crate::pdf::structure::types::PdfParagraph>],
              page_heights: &[f32],
@@ -576,14 +497,14 @@ impl PageOcrContext<'_> {
                     // itself, document-wide, and a heuristic run here first would either be
                     // wasted (too few pages to cluster) or would mark `pages` "already
                     // structured" and block that wider pass from doing anything.
-                    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                     let detached_table_document = (detached_table_pair
                         && pages.as_slice().first().is_some_and(Vec::is_empty)
                         && public_ocr_pages.is_empty()
                         && pages_with_recovered_xobject_payload == [false])
                     .then(|| detached_table_pair::assemble(&collected_tables))
                     .flatten();
-                    #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
+                    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
                     let detached_table_document: Option<crate::types::internal::InternalDocument> = None;
                     let doc = if detached_table_document.is_some() {
                         detached_table_document
@@ -637,7 +558,6 @@ impl PageOcrContext<'_> {
                                     // #760: same rotation lookup as `assemble_ocr_page_paragraphs`'s
                                     // call site above -- an explicit override wins, otherwise this
                                     // page's own known PDF `/Rotate`, defaulting to `0`.
-                                    #[cfg(feature = "pdf")]
                                     let page_rotation_degrees = if page_rotation_override != 0 {
                                         page_rotation_override
                                     } else {
@@ -650,8 +570,6 @@ impl PageOcrContext<'_> {
                                             .copied()
                                             .unwrap_or(0)
                                     };
-                                    #[cfg(not(feature = "pdf"))]
-                                    let page_rotation_degrees: u32 = 0;
                                     crate::pdf::structure::adapters::reattach_detached_ocr_list_markers(
                                         page,
                                         page_rotation_degrees,
@@ -671,15 +589,12 @@ impl PageOcrContext<'_> {
                                             filter.include_footers,
                                         );
                                     };
-                                    #[cfg(feature = "pdf")]
                                     half_turn::with_quarter_turns_upright(
                                         &mut fallback_pages,
                                         &sideways_pages,
                                         &ocr_page_heights,
                                         strip,
                                     );
-                                    #[cfg(not(feature = "pdf"))]
-                                    strip(&mut fallback_pages, &ocr_page_heights);
                                 }
                                 Some(crate::pdf::structure::assemble_internal_document(
                                     fallback_pages,
@@ -698,14 +613,8 @@ impl PageOcrContext<'_> {
                         .enumerate()
                         .map(
                             |(_page_index, ((paragraphs, ocr_scale), detached_ocr_scale))| RunPageParagraphs {
-                                #[cfg(feature = "pdf")]
                                 raster_px: paragraph_rasters[_page_index],
-                                #[cfg(all(
-                                    feature = "pdf",
-                                    feature = "ocr",
-                                    feature = "tokio-runtime",
-                                    not(target_arch = "wasm32")
-                                ))]
+                                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                                 leading_khmer_rows: leading_khmer_rows.remove(&_page_index),
                                 #[cfg(all(
                                     feature = "ocr",
@@ -746,12 +655,7 @@ impl PageOcrContext<'_> {
                 }
             };
 
-        #[cfg(all(
-            feature = "pdf",
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let ocr_doc = {
             let mut ocr_doc = ocr_doc;
             if rejected_pages == [false]
@@ -815,12 +719,7 @@ impl PageOcrContext<'_> {
             None => None,
         };
 
-        #[cfg(all(
-            feature = "ocr",
-            feature = "pdf",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let ocr_doc = {
             let mut ocr_doc = ocr_doc;
             if let (Some(proof), Some(document), [page], Some((pdf, _, _))) = (
@@ -847,7 +746,7 @@ impl PageOcrContext<'_> {
             ocr_doc
         };
 
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         if let Some(native) = page_ocr_hints
             .as_ref()
             .and_then(|hints| hints.single_native_type0_page.as_deref())
@@ -886,7 +785,7 @@ impl PageOcrContext<'_> {
             return Err(type0_ocr_rejection());
         }
 
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         if native_ink_owned
             && detached_page.is_none()
             && images.is_none()
@@ -916,7 +815,7 @@ impl PageOcrContext<'_> {
             return Err(lost_glyph_ocr_rejection(lost));
         }
 
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let discarded_visible_native_page = matches!(recognition_noise_verdicts.as_slice(), [verdict] if verdict.page_index == 0 && verdict.discarded)
             && page_index_offset == 0
             && matches!(page_texts.as_slice(), [text] if text.trim().is_empty())
@@ -933,15 +832,10 @@ impl PageOcrContext<'_> {
             && super::document::native_preservation_is_automatic(config, 1)
             && config.plugins().ocr().read().is_builtin_tesseract(&backend)
             && certify_discarded_native_layer(lazy_pdf_render_state.clone(), page_ocr_hints.as_ref(), config).await?;
-        #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
+        #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let discarded_visible_native_page = false;
 
-        #[cfg(all(
-            feature = "pdf",
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if let Some(document) = ocr_doc.as_ref()
             && super::number_recovery::synchronize_plain_pages(
                 document,
@@ -953,7 +847,6 @@ impl PageOcrContext<'_> {
             result = join_pages(&page_texts);
         }
 
-        #[cfg(feature = "pdf")]
         let ocr_doc = {
             let mut warnings = image_fallback_warnings;
             warnings.extend(recognition_noise_warnings);
@@ -1020,18 +913,7 @@ impl PageOcrContext<'_> {
             }
             ocr_doc
         };
-        // Without `pdf` there is no page renderer, so no page-level OCR runs and the vector is
-        // always empty; bind it so the non-pdf build does not warn about an unused value.
-        #[cfg(not(feature = "pdf"))]
-        let _ = (
-            recognition_noise_warnings,
-            page_failure_warnings,
-            backend_page_warnings,
-            backend_additional_metadata,
-            page_segmentation_modes,
-        );
 
-        #[cfg(feature = "pdf")]
         config.runtime.record_render_warnings(render_warnings);
 
         Ok((
@@ -1054,39 +936,25 @@ impl PageOcrContext<'_> {
                 no_admitted_images,
                 unpruned_text,
                 discarded_visible_native_page,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 complete_native_words,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 native_ink_owned,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 native_placed_words,
                 band_redrawn_rows,
-                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 hidden_layer_alignment,
-                #[cfg(all(
-                    feature = "pdf",
-                    feature = "ocr",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
+                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 matched_layer_occurrences: matched_layer_occurrences
                     .filter(|_| !tall_source_used && pages_with_recovered_xobject_payload == [false]),
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 number_primary_text,
-                #[cfg(feature = "pdf")]
                 retained_hocr_read,
-                #[cfg(all(
-                    test,
-                    feature = "pdf",
-                    feature = "ocr",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
+                #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 region_replay_raster,
-                #[cfg(not(feature = "pdf"))]
-                retained_hocr_read: None,
                 original_tesseract_raster: {
-                    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                     {
                         detached_page.is_some()
                             && images.is_some_and(|images| images.len() == 1)
@@ -1094,7 +962,7 @@ impl PageOcrContext<'_> {
                             && !tall_source_used
                             && pages_with_recovered_xobject_payload == [false]
                     }
-                    #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
+                    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
                     {
                         false
                     }

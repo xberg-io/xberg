@@ -19,6 +19,13 @@ use std::sync::{Mutex, Weak};
 
 pub(crate) use crate::cache::MutexExt;
 
+/// A snapshot of the second reader and the parent state it was built for.
+#[derive(Default)]
+struct ShownReaderState {
+    generation: u64,
+    reader: Option<Arc<PdfDocument>>,
+}
+
 /// Reading order mode for span extraction.
 ///
 /// Controls how text spans are sorted after extraction from a PDF page.
@@ -183,8 +190,13 @@ pub(crate) use crate::cache::BoundedEntryCache;
 
 pub(crate) type ExtractorFonts = HashMap<String, Arc<crate::fonts::FontInfo>>;
 
-/// Whether a form holds the `/PlacedPDF` tag, and the XObjects that it names. ~keep
-pub(crate) type PlacedTagSearch = (bool, Arc<[ObjectRef]>);
+/// The resource-independent result of a placed-tag scan of one Form.
+#[derive(Clone)]
+pub(crate) struct PlacedTagSearch {
+    pub(crate) holds_tag: bool,
+    pub(crate) drawn_names: Arc<[Arc<str>]>,
+    pub(crate) decoded_len: usize,
+}
 
 /// Key prefix for a form-local font, so spans of two forms that reuse one
 /// resource name keep their own font after the form scope closes. ~keep
@@ -198,6 +210,9 @@ pub(crate) struct CachedFormSpans {
     pub(crate) spans: Option<Vec<crate::layout::TextSpan>>,
     /// The spans among `spans` that start at the pen of the previous `TJ` array (GH#2664).
     pen_continuations: Vec<crate::extractors::text::SpanKey>,
+    /// Nonpainting Form spans, relative to the Form's first sequence.
+    nonpainting: Vec<usize>,
+    caller_render_mode: u8,
     /// Sequence and bounds of each white span among `spans` ([`crate::extractors::text`]'s
     /// `paints_invisible_text`), relative to the Form's first sequence, so a hit drops the same
     /// unpainted white text as the walk that stored it.
@@ -222,6 +237,7 @@ impl CachedFormSpans {
         required_depth: u32,
         mut spans: Option<Vec<crate::layout::TextSpan>>,
         sequence: std::ops::Range<usize>,
+        caller_render_mode: u8,
         descendants: FormDescendantPlacements,
         inherited: &ExtractorFonts,
         active: &ExtractorFonts,
@@ -248,6 +264,8 @@ impl CachedFormSpans {
             required_depth,
             spans,
             pen_continuations: Vec::new(),
+            nonpainting: Vec::new(),
+            caller_render_mode,
             invisible: Vec::new(),
             sequence_len: sequence.len(),
             descendants,
@@ -283,6 +301,19 @@ impl CachedFormSpans {
                 .iter()
                 .map(|key| key.shift_sequence(0, sequence_start)),
         );
+    }
+
+    pub(crate) fn matches_render_mode(&self, render_mode: u8) -> bool {
+        self.caller_render_mode == render_mode
+    }
+
+    pub(crate) fn with_nonpainting(mut self, sequences: impl Iterator<Item = usize>, sequence_start: usize) -> Self {
+        self.nonpainting = sequences.filter_map(|sequence| sequence.checked_sub(sequence_start)).collect();
+        self
+    }
+
+    pub(crate) fn replay_nonpainting(&self, destination: &mut ahash::AHashSet<usize>, sequence_start: usize) {
+        destination.extend(self.nonpainting.iter().map(|sequence| sequence + sequence_start));
     }
 
     pub(crate) fn with_invisible(
@@ -1133,9 +1164,8 @@ pub struct PdfDocument {
     pub(crate) placed_text_by_visibility: AtomicBool,
     /// Set by a read that met a `/PlacedPDF` tag.
     pub(crate) saw_placed_text: AtomicBool,
-    /// A second reader of these bytes that judges placed text by what the page shows, made on first
-    /// use (`PdfDocument::shown_placed_spans`).
-    pub(crate) shown_reader: std::sync::OnceLock<Option<Box<PdfDocument>>>,
+    /// The second reader of these bytes, invalidated when its copied state changes.
+    shown_reader_state: Mutex<ShownReaderState>,
     /// Small-text density evidence for a single-page document.
     small_painted_text: std::sync::OnceLock<bool>,
     /// Per-page character cache for the unfiltered (`extract_chars`) result.
@@ -2209,6 +2239,7 @@ mod image_placements;
 mod images;
 mod invisible_text;
 mod key_value_rows;
+mod lost_content;
 mod objects;
 pub(crate) use objects::ResolvedObject;
 mod open;

@@ -9,7 +9,7 @@ use crate::core::config::ocr::options::{TesseractOptions, parse_backend_options}
 use crate::ocr::processor::validation::TessdataEnv;
 use crate::ocr::processor::{ImageOcrPolicy, OcrProcessor};
 use crate::plugins::registry::TESSERACT;
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::plugins::{OcrBackend, OcrBackendType, OcrPageRead, Plugin};
 use crate::types::ExtractedDocument;
 use ahash::AHashMap;
 use async_trait::async_trait;
@@ -685,6 +685,7 @@ impl TesseractBackend {
         };
         self.process_input_with_policy(OcrInput::Raster(raster), config, policy, false)
             .await
+            .map(|read| read.document)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -742,6 +743,7 @@ impl TesseractBackend {
     ) -> Result<ExtractedDocument> {
         self.process_input_with_policy(OcrInput::Encoded(image_bytes), config, policy, defer_element_selection)
             .await
+            .map(|read| read.document)
     }
 
     async fn process_input_with_policy(
@@ -750,7 +752,7 @@ impl TesseractBackend {
         config: &OcrConfig,
         policy: ImageOcrPolicy,
         defer_element_selection: bool,
-    ) -> Result<ExtractedDocument> {
+    ) -> Result<OcrPageRead> {
         #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
         read_counter::record(config);
         Self::typed_options(config)?;
@@ -865,7 +867,7 @@ impl TesseractBackend {
             ..Default::default()
         };
 
-        Ok(ExtractedDocument {
+        let document = ExtractedDocument {
             content: ocr_result.content,
             mime_type: ocr_result.mime_type.into(),
             metadata,
@@ -881,6 +883,15 @@ impl TesseractBackend {
             retained_hocr_read: ocr_result.retained_hocr_read,
             processing_warnings,
             ..Default::default()
+        };
+        let Some(receipt) = ocr_result.read_receipt else {
+            // Results without a native receipt still carry the public metadata.
+            return Ok(document.into());
+        };
+        Ok(OcrPageRead {
+            document,
+            processed_size: receipt.processed_size,
+            psm: receipt.psm,
         })
     }
 }
@@ -897,6 +908,11 @@ impl OcrBackend for TesseractBackend {
         self.process_image_with_dpi_policy(image_bytes, config, false).await
     }
 
+    async fn process_page(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<OcrPageRead> {
+        self.process_input_with_policy(OcrInput::Encoded(image_bytes), config, ImageOcrPolicy::Default, false)
+            .await
+    }
+
     async fn process_rgb_pixels(
         &self,
         raster: Arc<crate::plugins::OcrRaster>,
@@ -904,6 +920,7 @@ impl OcrBackend for TesseractBackend {
     ) -> Result<ExtractedDocument> {
         self.process_input_with_policy(OcrInput::Raster(raster), config, ImageOcrPolicy::Default, false)
             .await
+            .map(|read| read.document)
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
@@ -3430,8 +3447,9 @@ mod probe_tests {
             ..Default::default()
         };
         let backend = TesseractBackend::new();
+        let png = bytes::Bytes::from(normalized.into_inner());
         let from_png = backend
-            .process_image_with_dpi_policy(bytes::Bytes::from(normalized.into_inner()), &config, true)
+            .process_image_with_dpi_policy(png.clone(), &config, true)
             .await
             .expect("PNG read");
         let from_raster = backend
@@ -3440,5 +3458,82 @@ mod probe_tests {
             .expect("raster read");
         assert_eq!(from_raster.content, from_png.content);
         assert!(!from_png.content.trim().is_empty(), "the fixture must be readable");
+
+        let config = OcrConfig {
+            tesseract_config: Some(crate::types::TesseractConfig {
+                psm: Some(11),
+                ..Default::default()
+            }),
+            ..config
+        };
+        let page = backend.process_page(png, &config).await.expect("typed PNG read");
+        let published = crate::ocr_receipt::OcrReadReceipt::from_metadata(&page.document.metadata);
+        assert!(page.processed_size.is_some());
+        assert_eq!(page.processed_size, published.processed_size);
+        assert_eq!(page.psm, Some(11));
+        assert_eq!(page.psm, published.psm);
+    }
+
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[tokio::test]
+    async fn process_page_uses_the_cached_native_receipt_instead_of_public_metadata() {
+        use crate::ocr_receipt::{OcrReadReceipt, set_processed_size, set_psm};
+
+        let cache_dir = tempfile::tempdir().expect("private OCR cache");
+        let tessdata = tempfile::tempdir().expect("private tessdata");
+        let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
+        std::fs::write(tessdata.path().join("eng.traineddata"), english).expect("write the English model");
+        let backend = TesseractBackend::new();
+        let processor = OcrProcessor::new(Some(cache_dir.path().to_path_buf())).expect("isolated processor");
+        assert!(backend.processor.set(Arc::new(processor)).is_ok());
+        let config = OcrConfig {
+            tessdata_path: Some(tessdata.path().to_path_buf()),
+            language: vec!["eng".to_string()],
+            tesseract_config: Some(crate::types::TesseractConfig {
+                psm: Some(11),
+                ..Default::default()
+            }),
+            backend_options: Some(serde_json::json!({ "use_cache": true })),
+            ..Default::default()
+        };
+        let png = bytes::Bytes::from_static(include_bytes!("../../../../fixtures/images/test_hello_world.png"));
+        let first = backend
+            .process_page(png.clone(), &config)
+            .await
+            .expect("fresh OCR read");
+        let size = first.processed_size.expect("fresh processed size");
+        assert!(size.0 > 0 && size.1 > 0);
+        assert_eq!(first.psm, Some(11));
+        assert!(!first.document.content.trim().is_empty());
+
+        let entries = std::fs::read_dir(cache_dir.path())
+            .expect("read OCR cache")
+            .map(|entry| entry.expect("cache entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "msgpack"))
+            .collect::<Vec<_>>();
+        let [entry] = entries.as_slice() else {
+            panic!("expected one OCR cache entry, got {entries:?}");
+        };
+        let mut envelope: serde_json::Value =
+            rmp_serde::from_slice(&std::fs::read(entry).expect("read cached OCR result")).expect("decode OCR cache");
+        let metadata = envelope["result"]["metadata"]
+            .as_object_mut()
+            .expect("OCR metadata map");
+        set_processed_size(metadata, 1, 2);
+        set_psm(metadata, 6);
+        std::fs::write(entry, rmp_serde::to_vec_named(&envelope).expect("encode OCR cache")).expect("replace metadata");
+
+        let cached = backend.process_page(png, &config).await.expect("cached OCR read");
+        assert_eq!(cached.document.content, first.document.content);
+        assert_eq!(
+            OcrReadReceipt::from_metadata(&cached.document.metadata),
+            OcrReadReceipt {
+                processed_size: Some((1, 2)),
+                psm: Some(6),
+            },
+            "the metadata change proves this is a cache hit"
+        );
+        assert_eq!(cached.processed_size, Some(size));
+        assert_eq!(cached.psm, Some(11));
     }
 }

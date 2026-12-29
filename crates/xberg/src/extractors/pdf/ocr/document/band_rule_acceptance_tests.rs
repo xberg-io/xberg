@@ -131,13 +131,9 @@ fn lines_equal(text: &str, row: &str) -> usize {
     text.lines().filter(|line| line.trim() == row).count()
 }
 
-/// The kinds whose OCR rows are plain: a paragraph element is known as plain OCR text only with `pdf`.
+/// The kinds whose OCR rows are plain in PDF extraction.
 fn plain_kinds() -> Vec<Kind> {
-    let mut kinds = vec![Kind::Plain];
-    if cfg!(feature = "pdf") {
-        kinds.push(Kind::Paragraph);
-    }
-    kinds
+    vec![Kind::Plain, Kind::Paragraph]
 }
 
 #[test]
@@ -290,7 +286,6 @@ fn bandacc_a_lacking_read_keeps_every_letter_and_digit_of_the_native_row() {
 /// The structured page drops each OCR row that the band rule paired, one for one, at its own line:
 /// two equal OCR rows that pair with two equal native rows both leave, and a third equal OCR row,
 /// with no native row to pair with, stays.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandacc_each_paired_ocr_row_leaves_the_structured_page_one_for_one() {
     for (copies, left) in [(2, 0), (3, 1)] {
@@ -318,7 +313,6 @@ fn bandacc_each_paired_ocr_row_leaves_the_structured_page_one_for_one() {
 
 /// When the structured page holds a row more often than the OCR text, no structured line can be told
 /// to stand for a given OCR row: every OCR row stays, in the text and in the structured page.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandacc_a_structured_page_with_more_equal_rows_than_the_ocr_text_keeps_every_ocr_row() {
     for (reads, lines) in [(1, 2), (2, 3)] {
@@ -345,7 +339,6 @@ fn bandacc_a_structured_page_with_more_equal_rows_than_the_ocr_text_keeps_every_
 }
 
 /// A structured page whose table, and optionally one element, hold lines of the paired OCR row.
-#[cfg(feature = "pdf")]
 fn structured_with_cell(rows: &[&str]) -> InternalDocument {
     let mut doc = structured(rows, Kind::Paragraph);
     doc.tables.push(crate::types::Table {
@@ -360,7 +353,6 @@ fn structured_with_cell(rows: &[&str]) -> InternalDocument {
 /// The decision reads the OCR row as plain text, and a later pass takes its element line out, so only
 /// a table cell of the structured page holds it. The OCR text holds it once and the table still shows
 /// it, so the OCR row stays in the text.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandacc_an_ocr_row_that_only_a_table_cell_holds_stays() {
     let plain = PlainOcrRows::of_page(Some(&structured(&["Page 7"], Kind::Paragraph)), Some(1));
@@ -378,7 +370,6 @@ fn bandacc_an_ocr_row_that_only_a_table_cell_holds_stays() {
 /// The OCR text holds the row twice, one element line and one table cell hold it: the structured
 /// page holds it as often as the text, so the paired OCR row leaves at its element line and the
 /// table keeps its cell.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandacc_an_element_line_and_a_table_cell_of_the_row_take_its_twin_out_at_the_element() {
     let mut doc = structured_with_cell(&["Page 7"]);
@@ -429,7 +420,6 @@ fn bandacc_a_bold_or_italic_number_pairs_with_its_plain_twin_and_a_code_span_num
 }
 
 /// A misread band row with the key of `row` on `page`, for the count of its lines in the structured page.
-#[cfg(feature = "pdf")]
 fn count_row(page: Option<u32>, row: &str) -> super::MisreadOcrRow {
     super::MisreadOcrRow {
         page,
@@ -441,7 +431,6 @@ fn count_row(page: Option<u32>, row: &str) -> super::MisreadOcrRow {
 }
 
 /// A structured page with paragraph elements and tables, each given with its page.
-#[cfg(feature = "pdf")]
 fn count_doc(elements: &[(u32, &str)], tables: &[(u32, &[&[&str]])]) -> InternalDocument {
     let mut doc = InternalDocument::new("pdf");
     for &(page, text) in elements {
@@ -465,7 +454,6 @@ fn count_doc(elements: &[(u32, &str)], tables: &[(u32, &[&[&str]])]) -> Internal
 
 /// A line counts only when its key equals the row's key: a line that holds the row and more is
 /// another row.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandcount_a_line_counts_only_when_its_key_equals_the_row_key() {
     let doc = count_doc(&[(1, "Page 7"), (1, "Page 7 of 9")], &[]);
@@ -474,7 +462,6 @@ fn bandcount_a_line_counts_only_when_its_key_equals_the_row_key() {
 
 /// The page the caller names wins over the page the row was matched on; with no page named, the
 /// row's page decides.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandcount_the_named_page_wins_over_the_row_page() {
     let doc = count_doc(&[(1, "Page 7"), (2, "Page 7"), (2, "Page 7")], &[]);
@@ -484,7 +471,6 @@ fn bandcount_the_named_page_wins_over_the_row_page() {
 }
 
 /// Only the elements of the page count.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandcount_only_elements_of_the_page_count() {
     let doc = count_doc(&[(1, "Page 7"), (2, "Page 7")], &[]);
@@ -492,7 +478,6 @@ fn bandcount_only_elements_of_the_page_count() {
 }
 
 /// Only the tables of the page count.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandcount_only_tables_of_the_page_count() {
     let doc = count_doc(&[], &[(1, &[&["Page 7"]]), (2, &[&["Page 7"]])]);
@@ -500,7 +485,6 @@ fn bandcount_only_tables_of_the_page_count() {
 }
 
 /// Every row of a table counts, not only the first.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandcount_a_cell_in_a_later_table_row_counts() {
     let doc = count_doc(&[], &[(1, &[&["Total"], &["Page 7"]])]);
@@ -508,7 +492,6 @@ fn bandcount_a_cell_in_a_later_table_row_counts() {
 }
 
 /// A table cell that holds the row counts once.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandcount_a_cell_counts_once() {
     let doc = count_doc(&[(1, "Page 7")], &[(1, &[&["Page 7"]])]);
@@ -566,7 +549,6 @@ fn bandpipe_an_escaped_pipe_inside_an_ocr_table_cell_holds_the_native_pipe() {
 
 /// The OCR text holds a table row of the native row's key before a bold twin of it. The table row
 /// does not take the native row by equal keys: the twin pairs with it and leaves, the table row stays.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandtable_an_equal_table_row_does_not_take_the_native_row_before_its_formatted_twin() {
     let text = page_text(&["Page 7"], &["| Page 7 |", "**Page 7**"], Kind::Paragraph);
@@ -753,7 +735,6 @@ fn bandpipe_a_native_row_without_a_pipe_still_pairs_with_an_ocr_table_row() {
 /// The OCR text holds a table row of the native row's key before the plain paragraph of that key. The
 /// paragraph is the plain row, so it is the twin that leaves, in the text and in the structured page:
 /// the table row stays beside the native row, and the table keeps its cell.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandtable_a_table_row_before_the_paragraph_is_not_the_twin_that_leaves() {
     let mut doc = structured_with_cell(&["Page 7"]);
@@ -776,7 +757,6 @@ fn bandtable_a_table_row_before_the_paragraph_is_not_the_twin_that_leaves() {
 }
 
 /// The same page with the paragraph before the table row: the paragraph is the twin that leaves.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandtable_a_paragraph_before_the_table_row_is_the_twin_that_leaves() {
     let mut doc = structured_with_cell(&["Page 7"]);
@@ -802,7 +782,6 @@ fn bandtable_a_table_row_without_a_structured_page_is_a_plain_row() {
 
 /// A plain OCR paragraph that opens with a literal pipe is no table row: on a structured page it still
 /// pairs with the native row that adds a period, and the native row replaces it.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandtable_a_plain_paragraph_with_a_leading_pipe_is_not_a_table_row() {
     let ocr = "| Quarterly planning committee report";
@@ -817,7 +796,6 @@ fn bandtable_a_plain_paragraph_with_a_leading_pipe_is_not_a_table_row() {
 
 /// A plain OCR paragraph that only ends with a pipe is no table row either: on a structured page it
 /// pairs with the native row that adds a period, and the native row replaces it.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandtable_a_plain_paragraph_with_a_trailing_pipe_is_not_a_table_row() {
     let ocr = "Quarterly planning committee report |";
@@ -843,7 +821,6 @@ fn bandtable_a_row_that_only_ends_with_a_pipe_holds_the_pipe_of_the_native_row()
 
 /// An OCR table row never reads as a misread of a native row: the native row `Item | Qty` has no
 /// literal pipe in `|Item Qty|`, so it prints, and the table row stays.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandtable_a_table_row_is_never_a_misread_of_a_native_row() {
     let text = page_text(&["Item | Qty"], &["|Item Qty|"], Kind::Paragraph);
@@ -853,7 +830,6 @@ fn bandtable_a_table_row_is_never_a_misread_of_a_native_row() {
 
 /// A table row that reads the native row as Markdown text covers it: the native row is not printed
 /// beside the table, and the table row stays.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandtable_a_formatted_table_row_covers_the_native_row_without_leaving() {
     let row = "| **Quarterly planning committee report** |";
@@ -873,7 +849,6 @@ fn bandtable_a_formatted_table_row_covers_the_native_row_without_leaving() {
 
 /// One paired copy of a row per native row: the structured page is keyed once for all of them, not
 /// once for each.
-#[cfg(feature = "pdf")]
 #[test]
 fn bandcount_the_structured_page_is_keyed_once_for_all_paired_rows() {
     let copies = 20;
@@ -913,7 +888,6 @@ fn bandperf_native_rows_without_a_marker_pattern_compare_no_ocr_row() {
 }
 
 /// How many lines with the row's key the structured page holds on `page`.
-#[cfg(feature = "pdf")]
 fn rows_in(doc: &crate::types::internal::InternalDocument, page: Option<u32>, row: &super::MisreadOcrRow) -> usize {
     super::StructuredRowCounts::new(doc).count(page, row)
 }

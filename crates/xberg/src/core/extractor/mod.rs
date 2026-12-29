@@ -11,7 +11,7 @@ pub(crate) mod cache_key;
 pub(crate) mod cacheability;
 mod deadline;
 mod document_slot;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) use document_slot::inherit_slot;
 mod file;
 mod lenient;
@@ -21,7 +21,7 @@ mod supplement;
 pub(crate) use bytes::extract_bytes_supplemented;
 #[cfg_attr(not(feature = "url-ingestion"), allow(unused_imports))]
 pub(crate) use supplement::DocumentSupplement;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) mod time_limit;
 
 #[allow(unused_imports)]

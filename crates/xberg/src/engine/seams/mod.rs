@@ -24,7 +24,7 @@ pub use disk_cache::DiskCache;
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
 #[allow(unused_imports)]
 pub(crate) use progress::emit_ocr_page;
-#[cfg(all(feature = "tokio-runtime", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "tokio-runtime", feature = "ocr-pipeline"))]
 #[allow(unused_imports)]
 pub(crate) use progress::inherit_progress;
 #[cfg(feature = "tokio-runtime")]
