@@ -1466,6 +1466,7 @@
     "rust/extract/extract_bytes_input_invalid_mime.md",
     "rust/format_specific/format_ass.md",
     "rust/format_specific/format_avro.md",
+    "rust/format_specific/format_chm.md",
     "rust/format_specific/format_docx_equations.md",
     "rust/format_specific/format_docx_standalone.md",
     "rust/format_specific/format_flac.md",
@@ -19884,6 +19885,21 @@
     },
     {
       "key": {
+        "fixture_id": "format_chm",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_chm.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_docx_equations",
         "language": "rust"
       },
@@ -31597,6 +31613,10 @@
       "language": "rust"
     },
     {
+      "fixture_id": "format_chm",
+      "language": "rust"
+    },
+    {
       "fixture_id": "format_docx_equations",
       "language": "c"
     },
@@ -39992,6 +40012,10 @@
     },
     {
       "fixture_id": "format_avro",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_chm",
       "language": "rust"
     },
     {
