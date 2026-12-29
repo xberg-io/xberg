@@ -14,7 +14,8 @@ use crate::extractors::security::{SecurityBudget, charge_child_output, is_cancel
 use crate::types::{ArchiveEntry, ProcessingWarning, internal::InternalDocument};
 
 const PARAGRAPH_NS: &str = "http://www.hancom.co.kr/hwpml/2011/paragraph";
-const OPF_NS: &str = "http://www.idpf.org/2007/opf";
+const OPF_NS: &str = "http://www.idpf.org/2007/opf/";
+const LEGACY_OPF_NS: &str = "http://www.idpf.org/2007/opf";
 
 pub(super) struct Object {
     path: String,
@@ -39,7 +40,9 @@ fn visit_elements(
             Event::Start(ref element) | Event::Empty(ref element) => {
                 budget.enter()?;
                 let mut kind = Parent::Other;
-                if matches!(resolved, ResolveResult::Bound(ns) if ns.as_ref() == namespace) {
+                if matches!(resolved, ResolveResult::Bound(ns) if ns.as_ref() == namespace
+                    || (namespace == OPF_NS && ns.as_ref() == LEGACY_OPF_NS))
+                {
                     let parent = parents.last().copied().unwrap_or(Parent::Other);
                     visit(element, parent, budget)?;
                     kind = match element.local_name().as_ref() {
@@ -330,6 +333,22 @@ mod tests {
     use crate::plugins::InternalDocumentExtractor;
     use std::io::Write;
 
+    #[test]
+    fn manifest_resolves_canonical_and_legacy_opf_namespaces() {
+        for namespace in [OPF_NS, LEGACY_OPF_NS] {
+            let xml = format!(
+                r#"<opf:package xmlns:opf="{namespace}"><opf:manifest><opf:item id="child" href="BinData/child.ole"/></opf:manifest><opf:spine><opf:itemref idref="child"/></opf:spine></opf:package>"#
+            );
+            let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+            let manifest = package_paths(&xml, &mut budget).unwrap();
+            assert_eq!(
+                manifest.paths.get("child").and_then(Option::as_deref),
+                Some("BinData/child.ole")
+            );
+            assert_eq!(manifest.spine, ["child"]);
+        }
+    }
+
     #[tokio::test]
     async fn only_manifest_referenced_embedded_package_objects_become_children() {
         let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
@@ -340,7 +359,7 @@ mod tests {
             .unwrap();
         let wrapper = compound.into_inner().into_inner();
 
-        let manifest = r#"<opf:package xmlns:opf="http://www.idpf.org/2007/opf">
+        let manifest = r#"<opf:package xmlns:opf="http://www.idpf.org/2007/opf/">
             <opf:manifest>
                 <opf:item id="section" href="Contents/section0.xml"/>
                 <opf:item id="child" href="BinData/child.ole" isEmbeded="1"/>
