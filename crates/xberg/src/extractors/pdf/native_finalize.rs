@@ -1,7 +1,7 @@
 //! Stages that finish the `InternalDocument` built by `PdfExtractor::extract_core_native_with_layout_pages`.
 
 #[cfg_attr(
-    all(feature = "layout-detection", not(any(feature = "ocr", feature = "ocr-pipeline"))),
+    all(feature = "layout-detection", not(feature = "ocr-pipeline")),
     allow(unused_imports)
 )]
 use super::OcrLayoutGateDecisions;
@@ -17,9 +17,9 @@ use super::unmapped_glyphs;
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 use super::{FormulaContext, recognize_pdf_formula_page_inputs, select_formula_page_inputs};
 use super::{assign_hierarchy_to_pages, reconcile_native_page_tables};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use super::{attach_ocr_text_page_marks, clear_blank_flag_of_unread_pages};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use super::{replace_page_content_with_ocr_text, replace_pages_with_ocr_page_texts};
 use crate::core::config::ExtractionConfig;
 use crate::types::ExtractionMethod;
@@ -137,7 +137,7 @@ pub(super) fn inject_native_image_elements(
     doc.images = imgs;
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn append_ocr_page_rasters(
     doc: &mut InternalDocument,
     ocr_page_rasters: Option<Vec<ExtractedImage>>,
@@ -169,7 +169,7 @@ pub(super) fn append_ocr_page_rasters(
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn inject_ocr_image_placeholders(doc: &mut InternalDocument, config: &ExtractionConfig, used_ocr: bool) {
     if used_ocr && !doc.images.is_empty() {
         let images_enabled = config.images.as_ref().map(|c| c.extract_images).unwrap_or(false)
@@ -218,7 +218,7 @@ pub(super) fn record_layout_gate_audit(
     #[cfg(feature = "layout-detection")] markdown_layout_gate_decisions: Option<
         &[crate::pdf::layout_gate::PageGateDecision],
     >,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_layout_gate_audit: OcrLayoutGateDecisions,
+    #[cfg(feature = "ocr-pipeline")] ocr_layout_gate_audit: OcrLayoutGateDecisions,
 ) {
     #[cfg(feature = "layout-detection")]
     #[allow(unused_mut)]
@@ -226,7 +226,7 @@ pub(super) fn record_layout_gate_audit(
     #[cfg(not(feature = "layout-detection"))]
     #[allow(unused_mut)]
     let (mut gated_pages, mut gate_reasons): OcrLayoutGateDecisions = (None, None);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if gated_pages.is_none() {
         let (ocr_gated_pages, ocr_gate_reasons) = ocr_layout_gate_audit;
         gated_pages = ocr_gated_pages;
@@ -239,13 +239,13 @@ pub(super) fn record_layout_gate_audit(
 pub(super) struct DocumentWarningSources<'a> {
     pub(super) lost_glyphs: usize,
     pub(super) pdf_extraction_warnings: &'a mut Vec<crate::types::ProcessingWarning>,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     pub(super) ocr_fallback_warnings: &'a mut Vec<crate::types::ProcessingWarning>,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     pub(super) ocr_page_failures: &'a mut Vec<crate::types::OcrPageFailure>,
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     pub(super) markdown_layout_warning: Option<crate::types::ProcessingWarning>,
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     pub(super) markdown_layout_glyph_drop_warnings: Vec<crate::types::ProcessingWarning>,
 }
 
@@ -254,28 +254,28 @@ pub(super) fn merge_document_warnings(
     config: &ExtractionConfig,
     sources: DocumentWarningSources<'_>,
 ) {
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     crate::core::diagnostics::dedup_extend_warnings(
         &mut doc.processing_warnings,
         std::mem::take(sources.ocr_fallback_warnings),
     );
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     doc.ocr_page_failures.append(sources.ocr_page_failures);
     if let Some(warning) = unmapped_glyphs::lost_glyph_warning(sources.lost_glyphs, config) {
         crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     crate::core::diagnostics::dedup_extend_warnings(
         &mut doc.processing_warnings,
         std::mem::take(sources.pdf_extraction_warnings),
     );
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     doc.processing_warnings.append(sources.pdf_extraction_warnings);
 
     drain_render_warnings(doc, config);
 
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     push_layout_warnings(
         doc,
         sources.markdown_layout_warning,
@@ -290,9 +290,9 @@ pub(super) struct DocumentMetadataInputs {
     pub(super) used_ocr: bool,
     pub(super) extraction_method: ExtractionMethod,
     pub(super) pdf_page_labels: Option<Vec<String>>,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     pub(super) ocr_backend_additional_metadata: ahash::AHashMap<std::borrow::Cow<'static, str>, serde_json::Value>,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     pub(super) ocr_coordinate_frames: Vec<crate::types::OcrPageCoordinateFrame>,
 }
 
@@ -318,7 +318,7 @@ pub(super) fn apply_document_metadata(
     );
     // #1575: restore the OCR-pipeline keys taken above, now that the fresh `Metadata`
     // literal they would otherwise have been lost to already exists.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     doc.metadata.additional.extend(inputs.ocr_backend_additional_metadata);
 
     // GH#1645: one authoritative processed-raster coordinate frame per OCR page with
@@ -326,7 +326,7 @@ pub(super) fn apply_document_metadata(
     // without relying on the single document-wide `ocr_processed_image_width/height`
     // pair, which cannot describe differently sized, preprocessed, or rotated pages.
     // Carried typed on the result and dual-written to `additional` through 2.0.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     {
         doc.ocr_page_coordinate_frames = inputs.ocr_coordinate_frames;
         if !doc.ocr_page_coordinate_frames.is_empty() {
@@ -350,7 +350,7 @@ pub(super) fn apply_document_metadata(
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) struct OcrPageSources<'a> {
     pub(super) page_texts: Option<&'a [String]>,
     pub(super) document_page_texts: Option<&'a [String]>,
@@ -358,7 +358,7 @@ pub(super) struct OcrPageSources<'a> {
 }
 
 /// Returns the pages whose content came from an accepted OCR read.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn apply_ocr_to_page_contents(
     config: &ExtractionConfig,
     sources: OcrPageSources<'_>,
@@ -411,7 +411,7 @@ pub(super) fn apply_ocr_to_page_contents(
     ocr_text_pages
 }
 
-#[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(feature = "tokio-runtime")]
 pub(super) async fn attach_embedded_files(
     doc: &mut InternalDocument,
     attachments: crate::pdf::embedded_files::AttachmentSources,
@@ -606,7 +606,7 @@ pub(super) fn attach_prebuilt_pages(
     mut final_pages: Option<Vec<PageContent>>,
     pdf_page_coordinate_frames: Vec<PdfPageCoordinateFrame>,
     extraction_method: ExtractionMethod,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_text_pages: &[u32],
+    #[cfg(feature = "ocr-pipeline")] ocr_text_pages: &[u32],
 ) {
     let hierarchy_disabled = config
         .pdf_options
@@ -623,17 +623,17 @@ pub(super) fn attach_prebuilt_pages(
 
     // Native snapshots were captured before canonical filtering, ordering and IDs.
     // Reconcile only tables here, and only of native pages; OCR and custom extractor page ownership is separate.
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     let ocr_text_pages: &[u32] = &[];
     if let Some(ref mut pages) = final_pages {
         reconcile_prebuilt_page_tables(pages, &doc.tables, extraction_method, ocr_text_pages);
     }
     // Last: the stages above recompute the flag from each page's text, and the OCR document
     // carries the unread pages in its own failure list.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     clear_blank_flag_of_unread_pages(&mut final_pages, &mut doc.metadata.pages, &doc.ocr_page_failures);
     doc.prebuilt_pages = final_pages;
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     attach_ocr_text_page_marks(doc, ocr_text_pages.to_vec());
 }
 
@@ -648,7 +648,7 @@ fn drain_render_warnings(doc: &mut InternalDocument, config: &ExtractionConfig) 
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn push_layout_warnings(
     doc: &mut InternalDocument,
     markdown_layout_warning: Option<crate::types::ProcessingWarning>,
@@ -666,7 +666,7 @@ fn push_layout_warnings(
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn page_contents_from_texts(page_texts: &[String]) -> Vec<PageContent> {
     page_texts
         .iter()
@@ -695,7 +695,7 @@ pub(super) fn page_contents_from_texts(page_texts: &[String]) -> Vec<PageContent
         .collect()
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn sync_page_structure_blank_flags(
     page_contents: Option<&[PageContent]>,
     pdf_metadata: &mut crate::pdf::metadata::PdfExtractionMetadata,
@@ -711,7 +711,7 @@ fn sync_page_structure_blank_flags(
     }
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 mod tests {
     use super::*;
     use std::sync::Arc;

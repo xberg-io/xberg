@@ -10257,7 +10257,7 @@ class Formula {
 
 /// Formula recognition model selection.
 enum FormulaModel {
-  /// RapidLaTeXOCR (MIT, pix2tex-derived): resizer + encoder + decoder ONNX,
+  /// RapidLaTeXOCR (pix2tex-derived): resizer + encoder + decoder ONNX,
   /// ~180 MB total, downloaded on demand.
   latexOcr,
 
@@ -15520,12 +15520,16 @@ class OcrPipelineStage {
   /// A built-in backend accepts a closed set of keys: an unknown or wrongly
   /// typed key is a validation error. Every built-in accepts `use_cache` and
   /// `source_dpi`; `tesseract` adds `source_region_reconciliation`,
-  /// `source_region_recovery` and `source_region_max_calls`; `paddle-ocr` adds
+  /// `source_region_recovery`; `paddle-ocr` adds
   /// `deskew`, `paddle_ruled_punctuation`, `paddle_ruled_row_recovery` and
   /// `paddle_ruled_word_recovery`; `sceptre` adds `deskew`, `detection`,
   /// `recognition`, `concurrency` and `model`; the candle backends have their
   /// own typed options. A registered custom backend receives the object
   /// unchanged.
+  ///
+  /// Set the `source_region_max_calls` key in the document-level OCR backend
+  /// options to limit source-region calls across the document. An explicit
+  /// Tesseract stage rejects a non-null value for this key.
   ///
   /// Example (custom backend):
   /// ```json

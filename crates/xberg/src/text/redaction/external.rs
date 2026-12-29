@@ -426,7 +426,7 @@ fn load_findings(
     parse_external_findings_with_limit(&text, max_findings)
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "tokio-runtime"))]
+#[cfg(async_native)]
 async fn load_findings_async(
     path: &std::path::Path,
     limits: &crate::extractors::security::SecurityLimits,

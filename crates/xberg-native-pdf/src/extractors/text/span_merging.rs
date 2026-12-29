@@ -64,6 +64,7 @@ impl<'doc> TextExtractor<'doc> {
                 FoldMarks {
                     continues_pen: self.pen_continuations.contains(&key),
                     ocr_layer: self.ocr_layer_spans.contains(&key),
+                    nonpainting_form: self.nonpainting_form_spans.contains(&span.sequence),
                 }
             })
             .collect();
@@ -196,12 +197,16 @@ impl<'doc> TextExtractor<'doc> {
         let mut tail_is_expanded_ligature = false;
         // Whether the last run folded into `current_span` is OCR-layer text (`ocr_layer_spans`). ~keep
         let mut tail_is_ocr_layer = false;
+        let mut tail_is_nonpainting_form = false;
 
         for (span_idx, span) in spans.into_iter().enumerate() {
             let preceding_is_expanded_ligature =
                 std::mem::replace(&mut tail_is_expanded_ligature, span.is_expanded_ligature());
             let span_is_ocr_layer = marks[span_idx].ocr_layer;
             let preceding_is_ocr_layer = std::mem::replace(&mut tail_is_ocr_layer, span_is_ocr_layer);
+            let span_is_nonpainting_form = marks[span_idx].nonpainting_form;
+            let preceding_is_nonpainting_form =
+                std::mem::replace(&mut tail_is_nonpainting_form, span_is_nonpainting_form);
             if current_span.is_none() {
                 tally = FoldTally::of(&span);
                 current_span = Some(span);
@@ -399,6 +404,8 @@ impl<'doc> TextExtractor<'doc> {
                 && current.text_rise == span.text_rise
                 && !preceding_is_ocr_layer
                 && !span_is_ocr_layer
+                && !preceding_is_nonpainting_form
+                && !span_is_nonpainting_form
                 && !current.is_monospace
                 && !span.is_monospace
                 && current.artifact_type == span.artifact_type

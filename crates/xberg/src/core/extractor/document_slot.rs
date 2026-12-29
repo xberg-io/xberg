@@ -10,7 +10,7 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 mod runtime {
     use std::sync::{Arc, OnceLock};
     use std::time::Duration;
@@ -118,12 +118,12 @@ mod runtime {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) use runtime::inherit_slot;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(super) use runtime::scoped;
 
-#[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+#[cfg(not(async_native))]
 pub(super) async fn scoped<F, T>(_config: &ExtractionConfig, work: F) -> Result<T>
 where
     F: std::future::Future<Output = Result<T>>,

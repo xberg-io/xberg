@@ -147,7 +147,7 @@ pub struct OcrBackendRegistry {
     /// [`reaches_builtin`](Self::reaches_builtin) treat it as this crate's backend.
     #[cfg(test)]
     pub(crate) identified_for_test: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     builtin_tesseract: Option<std::sync::Weak<crate::ocr::tesseract_backend::TesseractBackend>>,
     #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     builtin_paddle: Option<std::sync::Weak<dyn OcrBackend>>,
@@ -411,7 +411,7 @@ impl OcrBackendRegistry {
             generation: 0,
             #[cfg(test)]
             identified_for_test: false,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             builtin_tesseract: None,
             #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
             builtin_paddle: None,
@@ -421,10 +421,7 @@ impl OcrBackendRegistry {
     /// Whether `name` reaches a backend of this crate: [`resolve`](Self::resolve) picks one that
     /// [`register_defaults`](Self::register_defaults) added, or it picks none and `name` is a
     /// built-in name.
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     pub(crate) fn reaches_builtin(&self, name: &str) -> bool {
         self.resolve_key(name).map_or_else(
             || canonical_builtin_name(name).is_some(),
@@ -437,7 +434,7 @@ impl OcrBackendRegistry {
         self.builtin_tesseract_for(backend).is_some()
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) fn builtin_tesseract_for(
         &self,
         backend: &Arc<dyn OcrBackend>,

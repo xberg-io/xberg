@@ -1,35 +1,31 @@
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use crate::extraction::image_decode::probe_standard_image_with_security_limits;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use crate::extractors::security::SecurityLimits;
 
 /// Fraction of the page a painted image must cover for its scale to stand for the page's scan.
-#[cfg(feature = "pdf")]
 const PAGE_COVERING_MIN: f32 = 0.80;
 /// Largest relative difference between the horizontal and vertical resolution of an image
 /// whose placement still counts as proven.
-#[cfg(feature = "pdf")]
 const SOURCE_DPI_ANISOTROPY_MAX: f64 = 0.01;
 
 /// Points per inch: the unit of a placed extent, and the resolution below which the unknown-DPI
 /// estimator never goes (it caps its upscale at `target_dpi / 72`), so a smaller one is not a scan
 /// resolution but a thumbnail stretched over the page.
-#[cfg(feature = "pdf")]
 const POINTS_PER_INCH: f64 = 72.0;
 
 /// A page-covering image whose placement fixes its resolution, with the pixel size the
 /// dictionary declared for it.
-#[cfg(feature = "pdf")]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ProvenPlacement {
     dpi: f64,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     declared_width: u32,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     declared_height: u32,
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 impl ProvenPlacement {
     /// The proven resolution, only when the bytes handed to the backend have the pixel size the
     /// dictionary declared. A dictionary that disagrees with its stream proves nothing about the
@@ -48,7 +44,6 @@ impl ProvenPlacement {
 /// The resolution an image of `width` x `height` pixels painted at `width_pt` x `height_pt`
 /// points has, when both axes agree within [`SOURCE_DPI_ANISOTROPY_MAX`] and it is at least
 /// [`POINTS_PER_INCH`].
-#[cfg(feature = "pdf")]
 fn placement_dpi(width: u32, height: u32, width_pt: f64, height_pt: f64) -> Option<f64> {
     let across = f64::from(width) * POINTS_PER_INCH / width_pt;
     let down = f64::from(height) * POINTS_PER_INCH / height_pt;
@@ -62,7 +57,6 @@ fn placement_dpi(width: u32, height: u32, width_pt: f64, height_pt: f64) -> Opti
 }
 
 /// The media box of a page whose placed extents are in points.
-#[cfg(feature = "pdf")]
 struct PageFrame {
     area: f32,
     left: f32,
@@ -71,7 +65,6 @@ struct PageFrame {
     top: f32,
 }
 
-#[cfg(feature = "pdf")]
 impl PageFrame {
     fn of(doc: &xberg_native_pdf::PdfDocument, page_idx: usize) -> Option<Self> {
         // Placed extents are in default user space units; only a unit of exactly one point makes
@@ -117,9 +110,9 @@ impl PageFrame {
                 handle.paint_order,
                 ProvenPlacement {
                     dpi,
-                    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                    #[cfg(feature = "ocr-pipeline")]
                     declared_width: handle.width,
-                    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                    #[cfg(feature = "ocr-pipeline")]
                     declared_height: handle.height,
                 },
             );
@@ -136,7 +129,6 @@ impl PageFrame {
 /// resolution along both axes (see [`placement_dpi`]), and its painted area covers at least
 /// [`PAGE_COVERING_MIN`] of the media box. Any other image is absent, and the caller then leaves
 /// the resolution unknown. `paint_order` is unique per image on a page.
-#[cfg(feature = "pdf")]
 pub(crate) fn proven_source_dpis(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
@@ -154,7 +146,6 @@ pub(crate) fn proven_source_dpis(
 /// at least one page-covering image whose placement is exactly known and every such proven
 /// image agrees on the resolution; `None` when nothing is proven or the proven placements
 /// disagree.
-#[cfg(feature = "pdf")]
 pub(crate) fn proven_page_source_dpi(doc: &xberg_native_pdf::PdfDocument, page_idx: usize) -> Option<f64> {
     let mut proven = proven_source_dpis(doc, page_idx).into_values();
     let first = proven.next()?;
@@ -243,7 +234,7 @@ pub(crate) fn placed_picture_dpis(
     dpis
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 mod proven_source_dpi_tests {
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     use super::placed_source_dpis;

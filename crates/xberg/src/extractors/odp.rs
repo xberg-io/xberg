@@ -33,11 +33,12 @@
 
 use crate::Result;
 use crate::core::config::{ContentFilterConfig, ExtractionConfig};
+use crate::extraction::odf::{OdtStyleProps, build_list_style_map, build_style_map, descendant_text, extract_node_text};
 use crate::extraction::office_metadata;
 use crate::extraction::package::{Package, optional};
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
 use crate::extractors::odt::{
-    build_internal_elements, build_list_style_map, build_style_map, descendant_text, extract_table_rows, odf_link_uri,
+    build_internal_elements, extract_table_rows, odf_link_uri,
     pre_extract_formulas, pre_extract_images, push_odt_comment,
 };
 use crate::extractors::security::SecurityBudget;
@@ -53,6 +54,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use roxmltree::Document;
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::io::Cursor;
 
 /// Canonical MIME type for OpenDocument Presentation files.
@@ -130,12 +132,24 @@ fn enforce_slide_limit(slide_count: usize, max_pages: Option<usize>) -> Result<(
 
 /// Parse an ODP `content.xml` into an [`InternalDocument`], emitting one slide
 /// marker per `draw:page` followed by that slide's text, tables, and images.
+#[cfg(test)]
 fn build_internal_document<R: std::io::Read + std::io::Seek>(
     package: &mut Package<R>,
     budget: &mut SecurityBudget,
     max_pages: Option<usize>,
     load_image_data: bool,
     include_comments: bool,
+) -> crate::error::Result<InternalDocument> {
+    build_internal_document_with_objects(package, budget, max_pages, load_image_data, include_comments, None)
+}
+
+fn build_internal_document_with_objects<R: std::io::Read + std::io::Seek>(
+    package: &mut Package<R>,
+    budget: &mut SecurityBudget,
+    max_pages: Option<usize>,
+    load_image_data: bool,
+    include_comments: bool,
+    objects: Option<(&mut Vec<(String, Vec<u8>)>, &ExtractionConfig)>,
 ) -> crate::error::Result<InternalDocument> {
     let image_data = pre_extract_images(package, load_image_data)?;
     let formula_data = pre_extract_formulas(package, budget)?;
@@ -158,6 +172,19 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     let root = doc.root_element();
     enforce_slide_limit(count_odp_slides(root), max_pages)?;
 
+    // Read through the same bounded package used for the presentation. Only
+    // verified OLE members suppress the generic unsupported-object warning.
+    let (read_objects, object_warnings) = match objects {
+        Some((objects, config)) => {
+            let names = crate::extractors::odt::embedded_ole::referenced_objects(root, config);
+            let (read, warnings) =
+                crate::extraction::ooxml_embedded::read_referenced_ole_objects(package, names, "odp", config);
+            let names = read.iter().map(|(name, _)| name.clone()).collect::<HashSet<_>>();
+            *objects = read;
+            (names, warnings)
+        }
+        None => (HashSet::new(), Vec::new()),
+    };
     let style_map = build_style_map(root);
     let list_style_map = build_list_style_map(root);
     let mut builder = InternalDocumentBuilder::new("odp");
@@ -189,7 +216,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                 for page_child in page.children() {
                     if page_child.is_element()
                         && !matches!(page_child.tag_name().name(), "notes" | "annotation")
-                        && !repeats_slide_name(page_child, slide_name)
+                        && !repeats_slide_name(page_child, slide_name, budget)?
                     {
                         process_page_object(
                             page_child,
@@ -200,6 +227,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                             &list_style_map,
                             &image_data,
                             &formula_data,
+                            &read_objects,
                             budget,
                             &empty_changes,
                             &mut revisions,
@@ -216,7 +244,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                     budget.step()?;
                     // The ODT walker numbers the comments of each text box from 1 under "cmt". ~keep
                     if let Some((marker, key)) =
-                        push_odt_comment(annotation, &mut builder, &mut comment_counter, "cmt-slide")
+                        push_odt_comment(annotation, &mut builder, &mut comment_counter, "cmt-slide", budget)?
                     {
                         builder.push_footnote_ref(&marker, &key, None);
                     }
@@ -226,10 +254,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                 // loop above, and marked so they stay distinguishable from
                 // what is shown on the slide.
                 if let Some(notes) = page.children().find(|n| n.tag_name().name() == "notes") {
-                    let paragraphs = odp_text_paragraphs(notes);
-                    for (_, paragraph) in &paragraphs {
-                        budget.account_text(paragraph.len())?;
-                    }
+                    let paragraphs = odp_text_paragraphs(notes, budget)?;
                     push_marked_paragraphs(&mut builder, &paragraphs, "speaker-notes", Some(slide_number));
                 }
             }
@@ -248,14 +273,20 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
         ));
     }
 
-    extract_odp_master_page_text(package, &mut builder)?;
+    extract_odp_master_page_text(package, &mut builder, budget)?;
 
-    Ok(builder.build())
+    let mut doc = builder.build();
+    doc.processing_warnings.extend(object_warnings);
+    Ok(doc)
 }
 
 /// Whether `node` is a title frame that holds only the text of the slide's name, which is already the
 /// slide's heading. Converted presentations name each slide after its title. ~keep
-fn repeats_slide_name(node: roxmltree::Node, slide_name: Option<&str>) -> bool {
+fn repeats_slide_name(
+    node: roxmltree::Node,
+    slide_name: Option<&str>,
+    budget: &mut SecurityBudget,
+) -> crate::error::Result<bool> {
     let is_title = node
         .attribute((PRESENTATION_NS, "class"))
         .is_some_and(|class| class == "title");
@@ -267,13 +298,18 @@ fn repeats_slide_name(node: roxmltree::Node, slide_name: Option<&str>) -> bool {
             )
         })
     };
-    is_title
-        && !holds_more_than_text()
-        && slide_name.is_some_and(|name| {
-            let paragraphs = odp_text_paragraphs(node);
-            let title = paragraphs.iter().flat_map(|(_, text)| text.split_whitespace());
-            name.split_whitespace().next().is_some() && title.eq(name.split_whitespace())
-        })
+    if !is_title || holds_more_than_text() {
+        return Ok(false);
+    }
+    let Some(name) = slide_name else {
+        return Ok(false);
+    };
+    // This is a lookahead, not emitted text. Keep its expansion bounded by the
+    // remaining limits without charging the same content again on emission.
+    let mut preview = budget.clone();
+    let paragraphs = odp_text_paragraphs(node, &mut preview)?;
+    let title = paragraphs.iter().flat_map(|(_, text)| text.split_whitespace());
+    Ok(name.split_whitespace().next().is_some() && title.eq(name.split_whitespace()))
 }
 
 /// Deepest frame and group nesting read as drawing objects.
@@ -292,10 +328,11 @@ fn process_page_object(
     depth: usize,
     nesting_truncated: &mut bool,
     builder: &mut InternalDocumentBuilder,
-    style_map: &AHashMap<String, crate::extractors::odt::OdtStyleProps>,
+    style_map: &AHashMap<String, OdtStyleProps>,
     list_style_map: &AHashMap<String, bool>,
     image_data: &AHashMap<String, (Bytes, String)>,
     formula_data: &AHashMap<String, String>,
+    read_objects: &HashSet<String>,
     budget: &mut SecurityBudget,
     empty_changes: &AHashMap<String, crate::extractors::odt::OdtChangeRegion>,
     revisions: &mut Vec<crate::types::revisions::DocumentRevision>,
@@ -303,9 +340,9 @@ fn process_page_object(
 ) -> crate::error::Result<()> {
     // `draw:a` links the shapes and frames it wraps, which have no inline text to annotate. ~keep
     if node.tag_name().name() == "a" {
-        let label: Vec<String> = odp_text_paragraphs(node).into_iter().map(|(_, text)| text).collect();
+        let label: Vec<String> = odp_text_paragraphs(node, budget)?.into_iter().map(|(_, text)| text).collect();
+        budget.account_text(label.len().saturating_sub(1))?;
         let label = (!label.is_empty()).then(|| label.join("\n"));
-        budget.account_text(label.as_ref().map_or(0, String::len))?;
         if let Some(uri) = odf_link_uri(node, label) {
             builder.push_uri(uri);
         }
@@ -313,10 +350,9 @@ fn process_page_object(
 
     match node.tag_name().name() {
         "frame" | "g" | "a" | "control" | "scene" if depth >= MAX_DRAWING_NESTING => {
-            let text = descendant_text(node).unwrap_or_default();
+            let text = descendant_text(node, budget)?.unwrap_or_default();
             let text = text.trim();
             if !text.is_empty() {
-                budget.account_text(text.len())?;
                 builder.push_paragraph(text, Vec::new(), None, None);
             }
             *nesting_truncated = true;
@@ -337,6 +373,7 @@ fn process_page_object(
                     list_style_map,
                     image_data,
                     formula_data,
+                    read_objects,
                     budget,
                     empty_changes,
                     revisions,
@@ -381,7 +418,7 @@ fn process_page_object(
                 budget.account_text(description.len())?;
             }
             push_frame_image(node, image_data, description, builder);
-            if holds_the_object_text(node) {
+            if holds_the_object_text(node, budget)? {
                 build_internal_elements(
                     node,
                     builder,
@@ -408,6 +445,12 @@ fn process_page_object(
             let resolved = href.and_then(|h| formula_data.get(h.trim_start_matches("./")));
             if let Some(formula_text) = resolved {
                 builder.push_formula(formula_text, None, None);
+            } else if node.tag_name().name() == "object-ole"
+                && href
+                    .and_then(crate::extractors::odt::embedded_ole::package_path)
+                    .is_some_and(|path| read_objects.contains(&path))
+            {
+                // The verified member is extracted as a child after parsing.
             } else {
                 let message = match href {
                     Some(h) => format!("Embedded object '{h}' is not a formula and could not be extracted as text"),
@@ -469,17 +512,36 @@ fn first_embedded_image<'a, 'input>(
 /// Whether the paragraphs inside a `draw:image` are to be read. The children of a frame are representations
 /// of one object, so a text box or table beside the image already holds its text, and of several images only
 /// the first with text is read.
-fn holds_the_object_text(image: roxmltree::Node) -> bool {
-    let Some(parent) = image.parent() else { return true };
-    if parent
-        .children()
-        .any(|child| matches!(child.tag_name().name(), "text-box" | "table"))
-    {
-        return false;
+fn holds_the_object_text(
+    image: roxmltree::Node,
+    budget: &mut SecurityBudget,
+) -> crate::error::Result<bool> {
+    let Some(parent) = image.parent() else { return Ok(true) };
+    if parent.children().any(|child| matches!(child.tag_name().name(), "text-box" | "table")) {
+        return Ok(false);
     }
-    parent.children().find(|child| {
-        child.tag_name().name() == "image" && descendant_text(*child).is_some_and(|text| !text.trim().is_empty())
-    }) == Some(image)
+    for child in parent.children().filter(|child| child.tag_name().name() == "image") {
+        // Only non-whitespace text survives the previous trimmed-text check.
+        // Skip the same non-document subtrees without materializing a string.
+        let mut pending = vec![child];
+        let mut has_text = false;
+        while let Some(node) = pending.pop() {
+            budget.step()?;
+            let name = node.tag_name().name();
+            if name == "annotation" || crate::extraction::odf::is_odf_dropped_field(name) {
+                continue;
+            }
+            if node.is_text() && node.text().is_some_and(|text| !text.trim().is_empty()) {
+                has_text = true;
+                break;
+            }
+            pending.extend(node.children().rev());
+        }
+        if has_text {
+            return Ok(child == image);
+        }
+    }
+    Ok(false)
 }
 
 /// Push the header, footer and fixed date texts the slides of a presentation refer to by name.
@@ -507,10 +569,14 @@ fn push_declarations(
 /// The text of each outermost paragraph and heading under `node`, and the alternative text of its objects, in
 /// document order, whatever holds it: a text box, a list, a table or a shape. Each comes with the content layer
 /// of the header or footer placeholder that holds it. A comment's body is not document text.
-fn odp_text_paragraphs(node: roxmltree::Node) -> Vec<(ContentLayer, String)> {
+fn odp_text_paragraphs(
+    node: roxmltree::Node,
+    budget: &mut SecurityBudget,
+) -> crate::error::Result<Vec<(ContentLayer, String)>> {
     let mut paragraphs = Vec::new();
     let mut pending = vec![(node, ContentLayer::Body)];
     while let Some((node, layer)) = pending.pop() {
+        budget.step()?;
         let layer = match node.attribute((PRESENTATION_NS, "class")) {
             Some("header") => ContentLayer::Header,
             Some("footer") => ContentLayer::Footer,
@@ -519,7 +585,7 @@ fn odp_text_paragraphs(node: roxmltree::Node) -> Vec<(ContentLayer, String)> {
         match node.tag_name().name() {
             "annotation" | "title" | "desc" => {}
             "p" | "h" => {
-                if let Some(text) = crate::extractors::odt::extract_node_text(node) {
+                if let Some(text) = extract_node_text(node, budget)? {
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
                         paragraphs.push((layer, trimmed.to_string()));
@@ -527,12 +593,15 @@ fn odp_text_paragraphs(node: roxmltree::Node) -> Vec<(ContentLayer, String)> {
                 }
             }
             _ => {
-                paragraphs.extend(alt_texts(node).into_iter().map(|text| (layer, text.to_string())));
+                for text in alt_texts(node) {
+                    budget.account_text(text.len())?;
+                    paragraphs.push((layer, text.to_string()));
+                }
                 pending.extend(node.children().rev().map(|child| (child, layer)));
             }
         }
     }
-    paragraphs
+    Ok(paragraphs)
 }
 
 /// Push text that is not part of a slide's own text as paragraphs marked with their `role`.
@@ -556,6 +625,7 @@ fn push_marked_paragraphs(
 fn extract_odp_master_page_text<R: std::io::Read + std::io::Seek>(
     package: &mut Package<R>,
     builder: &mut InternalDocumentBuilder,
+    budget: &mut SecurityBudget,
 ) -> crate::error::Result<()> {
     let Some(styles_xml) = optional(package.read_member_to_string("styles.xml"))?.flatten() else {
         return Ok(());
@@ -569,7 +639,7 @@ fn extract_odp_master_page_text<R: std::io::Read + std::io::Seek>(
         .descendants()
         .filter(|n| n.tag_name().name() == "master-page")
     {
-        let paragraphs = odp_text_paragraphs(master_page);
+        let paragraphs = odp_text_paragraphs(master_page, budget)?;
         push_marked_paragraphs(builder, &paragraphs, "master-page", None);
     }
     Ok(())
@@ -607,7 +677,16 @@ fn push_frame_image(
     builder.set_attributes(idx, attrs);
 }
 
+#[cfg(test)]
 fn extract_odp_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    extract_odp_with_objects_sync(content, mime_type, config).map(|(doc, _)| doc)
+}
+
+fn extract_odp_with_objects_sync(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<(InternalDocument, Vec<(String, Vec<u8>)>)> {
     tracing::debug!(format = "odp", size_bytes = content.len(), "extraction starting");
     let limits = config.security_limits.clone().unwrap_or_default();
 
@@ -619,12 +698,14 @@ fn extract_odp_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
         .content_filter
         .as_ref()
         .is_none_or(|filter| filter.include_comments);
-    let mut doc = build_internal_document(
+    let mut objects = Vec::new();
+    let mut doc = build_internal_document_with_objects(
         &mut package,
         &mut budget,
         max_pages,
         config.needs_image_data(),
         include_comments,
+        Some((&mut objects, config)),
     )?;
     for image in &mut doc.images {
         let (kind, confidence) = crate::extraction::image_kind::classify_extracted(
@@ -821,6 +902,19 @@ fn extract_odp_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
         format = "odp",
         "extraction complete"
     );
+    Ok((doc, objects))
+}
+
+async fn finish_odp_children(
+    (mut doc, objects): (InternalDocument, Vec<(String, Vec<u8>)>),
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let (children, warnings) =
+        crate::extraction::ooxml_embedded::extract_read_ole_objects(objects, "odp", config).await;
+    if !children.is_empty() {
+        doc.children = Some(children);
+    }
+    doc.processing_warnings.extend(warnings);
     Ok(doc)
 }
 
@@ -843,7 +937,39 @@ impl InternalDocumentExtractor for OdpExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        extract_odp_sync(content, mime_type, config)
+        let parsed = crate::core::runtime::offload_cpu(
+            content.len(),
+            || {
+                crate::core::io::note_payload_copy(content.len());
+                let content = content.to_vec();
+                let mime_type = mime_type.to_owned();
+                let config = config.clone();
+                move || extract_odp_with_objects_sync(&content, &mime_type, &config)
+            },
+            || extract_odp_with_objects_sync(content, mime_type, config),
+        )
+        .await?;
+        finish_odp_children(parsed, config).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let parsed = crate::core::runtime::offload_cpu(
+            content.len(),
+            || {
+                let content = content.clone();
+                let mime_type = mime_type.to_owned();
+                let config = config.clone();
+                move || extract_odp_with_objects_sync(&content, &mime_type, &config)
+            },
+            || extract_odp_with_objects_sync(&content, mime_type, config),
+        )
+        .await?;
+        finish_odp_children(parsed, config).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -853,7 +979,18 @@ impl InternalDocumentExtractor for OdpExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_path_blocking(path, mime_type, config, extract_odp_sync).await
+        let path = path.to_path_buf();
+        let mime_type = mime_type.to_owned();
+        let config_owned = config.clone();
+        let span = tracing::Span::current();
+        let parsed = tokio::task::spawn_blocking(move || {
+            let _guard = span.entered();
+            let content = crate::core::io::open_file_bytes(&path)?;
+            extract_odp_with_objects_sync(&content, &mime_type, &config_owned)
+        })
+        .await
+        .map_err(crate::core::runtime::join_error)??;
+        finish_odp_children(parsed, config).await
     }
 
     fn is_cpu_bound(&self) -> bool {
@@ -879,6 +1016,10 @@ mod tests {
     /// deterministic, network-free extraction tests. `body_inner` is placed
     /// inside `<office:presentation>`.
     fn odp_bytes(body_inner: &str) -> Vec<u8> {
+        odp_bytes_with_objects(body_inner, &[])
+    }
+
+    fn odp_bytes_with_objects(body_inner: &str, objects: &[(&str, &[u8])]) -> Vec<u8> {
         let content_xml = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content
@@ -904,9 +1045,119 @@ mod tests {
                 zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Deflated);
             zip.start_file("content.xml", deflated).unwrap();
             zip.write_all(content_xml.as_bytes()).unwrap();
+            for (name, data) in objects {
+                zip.start_file(*name, deflated).unwrap();
+                zip.write_all(data).unwrap();
+            }
             zip.finish().unwrap();
         }
         buf
+    }
+
+    #[tokio::test]
+    async fn odp_extracts_referenced_ole_children_with_container_limits() {
+        fn ole_package(payload: &[u8]) -> Vec<u8> {
+            let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+            compound.create_stream("Package").unwrap().write_all(payload).unwrap();
+            compound.into_inner().into_inner()
+        }
+
+        let slide = |text| {
+            odp_bytes(&format!(
+                "<draw:page><draw:frame><draw:text-box><text:p>{text}</text:p></draw:text-box></draw:frame></draw:page>"
+            ))
+        };
+        let first = ole_package(&slide("First child"));
+        let second = ole_package(&slide("Second child"));
+        let body = r#"<draw:page>
+            <draw:frame><draw:text-box><text:p>Parent slide</text:p></draw:text-box></draw:frame>
+            <draw:frame xmlns:xlink="http://www.w3.org/1999/xlink">
+                <draw:object-ole xlink:href="./Object%202"/>
+                <draw:object-ole xlink:href="Object 1"/>
+                <draw:object-ole xlink:href="Object 2"/>
+                <draw:object-ole xlink:href="../outside"/>
+                <draw:object-ole xlink:href="https://example.test/object"/>
+            </draw:frame>
+        </draw:page>"#;
+        let bytes = odp_bytes_with_objects(body, &[("Object 1", &first), ("Object 2", &second)]);
+        let config = ExtractionConfig {
+            max_archive_depth: 1,
+            use_cache: false,
+            ..Default::default()
+        };
+        let document = OdpExtractor.extract_content(&bytes, ODP_MIME, &config).await.unwrap();
+        let children = document.children.as_ref().expect("embedded children");
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].path, "Object 2");
+        assert_eq!(children[1].path, "Object 1");
+        assert_eq!(children[0].mime_type, ODP_MIME);
+        assert!(children[0].result.content.contains("Second child"));
+        assert!(children[1].result.content.contains("First child"));
+        assert!(!document.processing_warnings.iter().any(|warning| {
+            warning.source == "odp" && (warning.message.contains("Object 1") || warning.message.contains("Object 2"))
+        }));
+        assert!(
+            document
+                .processing_warnings
+                .iter()
+                .any(|warning| { warning.source == "odp" && warning.message.contains("../outside") })
+        );
+
+        for limited in [
+            ExtractionConfig {
+                max_archive_depth: 0,
+                ..config.clone()
+            },
+            ExtractionConfig {
+                max_embedded_file_bytes: Some(8),
+                ..config
+            },
+        ] {
+            let document = OdpExtractor.extract_content(&bytes, ODP_MIME, &limited).await.unwrap();
+            assert!(document.children.is_none());
+            assert!(
+                document
+                    .elements
+                    .iter()
+                    .any(|element| element.text.contains("Parent slide"))
+            );
+        }
+    }
+
+    #[test]
+    fn nested_table_repeats_are_bounded_and_trim_blank_padding() {
+        let bytes = odp_bytes(
+            r#"<draw:page draw:name="One">
+              <table:table><table:table-row><table:table-cell table:number-columns-repeated="2">
+                <table:table><table:table-row table:number-rows-repeated="2">
+                  <table:table-cell table:number-columns-repeated="2"><text:p>x</text:p></table:table-cell>
+                  <table:table-cell table:number-columns-repeated="16000"/>
+                </table:table-row></table:table>
+              </table:table-cell></table:table-row></table:table>
+            </draw:page>"#,
+        );
+        let extract = |limits: &crate::extractors::security::SecurityLimits| {
+            let mut package = Package::open(Cursor::new(bytes.as_slice()), &Default::default()).expect("package");
+            build_internal_document(&mut package, &mut SecurityBudget::from_limits(limits), None, false, true)
+        };
+        let doc = extract(&Default::default()).expect("bounded nested table");
+        assert_eq!(doc.tables[0].cells[0][0], "x | x\nx | x");
+        assert_eq!(doc.tables[0].cells[0][1], "x | x\nx | x");
+        for limits in [
+            crate::extractors::security::SecurityLimits { max_table_cells: 4, ..Default::default() },
+            crate::extractors::security::SecurityLimits { max_table_cells: 9, ..Default::default() },
+            crate::extractors::security::SecurityLimits { max_content_size: 2, ..Default::default() },
+        ] {
+            assert!(matches!(extract(&limits), Err(crate::XbergError::Security { .. })));
+        }
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+        let mut package = Package::open(Cursor::new(bytes.as_slice()), &Default::default()).expect("package");
+        let mut budget = SecurityBudget::from_limits(&Default::default()).with_cancel(Some(&token));
+        assert!(matches!(
+            build_internal_document(&mut package, &mut budget, None, false, true),
+            Err(crate::XbergError::Cancelled)
+        ));
     }
 
     #[test]

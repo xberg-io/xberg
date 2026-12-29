@@ -294,7 +294,6 @@ pub(super) fn assemble_rebuilt_page(
 }
 
 /// The correction that brings the text of a page [`read_sideways`] upright from its raster.
-#[cfg(feature = "pdf")]
 pub(super) fn sideways_correction(metadata: &crate::types::Metadata) -> Option<u16> {
     quarter_turn(metadata).map(|degrees| 360 - degrees)
 }

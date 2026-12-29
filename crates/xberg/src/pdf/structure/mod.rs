@@ -24,7 +24,7 @@ pub(crate) mod table_grid;
 mod text_repair;
 pub(crate) mod types;
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) use assembly::assemble_single_page_document;
 #[allow(unused_imports)]
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
@@ -35,5 +35,5 @@ pub(crate) use paragraphs::text_ends_sentence;
 pub(crate) use pipeline::SegmentStructureConfig;
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use pipeline::extract_document_structure_from_segments;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) use text_repair::ligature_letters;
