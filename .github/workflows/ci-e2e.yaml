@@ -2,6 +2,11 @@ name: WASM binding coverage proof
 
 on:
   workflow_dispatch:
+    inputs:
+      product_sha:
+        description: "Exact commit of the refreshed WASM coverage PR"
+        required: true
+        type: string
 
 env:
   CARGO_TERM_COLOR: always
@@ -38,11 +43,31 @@ jobs:
             runs-on: ubuntu-latest
             target: x86_64-unknown-linux-gnu
     steps:
+      - name: Require an exact product SHA
+        shell: bash
+        env:
+          PRODUCT_SHA: ${{ inputs.product_sha }}
+        run: |
+          if [[ ! "$PRODUCT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Supply a full lowercase product commit SHA"
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
-          ref: b81237a27f5a1472db601c488fa8b604e4c45d8c
+          ref: ${{ inputs.product_sha }}
           submodules: recursive
           persist-credentials: false
+
+      - name: Verify the product checkout
+        shell: bash
+        env:
+          PRODUCT_SHA: ${{ inputs.product_sha }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$PRODUCT_SHA" ]]; then
+            echo "::error::The checkout is not the selected product commit"
+            exit 1
+          fi
 
       # fixtures/**/*.json `body_file` entries span nearly every top-level corpus
       # directory across the 14 language e2e suites -- no glob subset is safe here. ~keep
