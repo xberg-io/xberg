@@ -179,7 +179,9 @@ pub(crate) fn odf_repeat(node: roxmltree::Node, name: &str) -> usize {
 
 /// The rows of a table in order, through its header, group and plain row containers, each flagged when
 /// it lies in `table:table-header-rows`.
-pub(crate) fn table_row_nodes<'a, 'input>(table_node: roxmltree::Node<'a, 'input>) -> Vec<(roxmltree::Node<'a, 'input>, bool)> {
+pub(crate) fn table_row_nodes<'a, 'input>(
+    table_node: roxmltree::Node<'a, 'input>,
+) -> Vec<(roxmltree::Node<'a, 'input>, bool)> {
     let mut rows = Vec::new();
     let mut pending: Vec<_> = table_node.children().rev().map(|child| (child, false)).collect();
     while let Some((node, in_header)) = pending.pop() {
@@ -206,7 +208,10 @@ pub(crate) fn extract_row_cells(
         budget.step()?;
         let remaining = budget.remaining_table_cells();
         let text = match cell_node.tag_name().name() {
-            "table-cell" => node_text_at(cell_node, depth, budget)?.unwrap_or_default().trim().to_string(),
+            "table-cell" => node_text_at(cell_node, depth, budget)?
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
             "covered-table-cell" => String::new(),
             _ => continue,
         };
@@ -304,61 +309,6 @@ pub(crate) fn descendant_text(
         }
     }
     Ok((!text.is_empty()).then_some(text))
-}
-
-#[cfg(test)]
-mod descendant_text_tests {
-    use super::{MAX_NODE_TEXT_NESTING, extract_node_text, extract_row_cells};
-    use crate::security::{SecurityBudget, SecurityLimits};
-
-    #[test]
-    fn a_single_unrepeated_cell_is_charged_before_materializing_text() {
-        let doc = roxmltree::Document::parse("<table-row><table-cell>abcdef</table-cell></table-row>").unwrap();
-        let limits = SecurityLimits { max_content_size: 5, ..Default::default() };
-        assert!(extract_row_cells(doc.root_element(), 0, &mut SecurityBudget::from_limits(&limits)).is_err());
-        let limits = SecurityLimits { max_content_size: 6, ..Default::default() };
-        let cells = extract_row_cells(doc.root_element(), 0, &mut SecurityBudget::from_limits(&limits)).unwrap();
-        assert_eq!(cells[0].text, "abcdef");
-    }
-
-    #[test]
-    fn deeply_nested_space_runs_obey_growth_and_cancellation_limits() {
-        let xml = format!(
-            r#"<p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">{}{}{}</p>"#,
-            "<span>".repeat(MAX_NODE_TEXT_NESTING),
-            r#"<text:s text:c="256"/>"#.repeat(8),
-            "</span>".repeat(MAX_NODE_TEXT_NESTING),
-        );
-        let doc = roxmltree::Document::parse(&xml).unwrap();
-        let limits = SecurityLimits { max_content_size: 1000, ..Default::default() };
-        assert!(matches!(
-            extract_node_text(doc.root_element(), &mut SecurityBudget::from_limits(&limits)),
-            Err(crate::XbergError::Security { .. })
-        ));
-        let token = crate::cancellation::CancellationToken::new();
-        token.cancel();
-        assert!(matches!(
-            extract_node_text(doc.root_element(), &mut SecurityBudget::from_limits(&limits).with_cancel(Some(&token))),
-            Err(crate::XbergError::Cancelled)
-        ));
-    }
-
-    #[test]
-    fn deeply_nested_text_omits_cached_pagination_fields() {
-        let content = "before<page-number>3</page-number><page-count>9</page-count>\
-                       <annotation>comment</annotation>after";
-        let shallow = format!("<p>{content}</p>");
-        let deep = format!(
-            "<p>{}{}{}</p>",
-            "<span>".repeat(MAX_NODE_TEXT_NESTING),
-            content,
-            "</span>".repeat(MAX_NODE_TEXT_NESTING)
-        );
-        for xml in [&shallow, &deep] {
-            let doc = roxmltree::Document::parse(xml).expect("valid synthetic XML");
-            assert_eq!(extract_node_text(doc.root_element(), &mut crate::security::SecurityBudget::with_defaults()).unwrap().as_deref(), Some("beforeafter"));
-        }
-    }
 }
 
 fn node_text_at(
@@ -515,7 +465,10 @@ pub(crate) fn extract_table_grid(
         first_row_is_header |= in_header && rows.is_empty();
         let total = |cells: &[OdfCell]| cells.iter().fold(0usize, |sum, cell| sum.saturating_add(cell.repeat));
         let columns = total(&cells);
-        let blank_from = cells.iter().rposition(|cell| !cell.text.is_empty()).map_or(0, |i| i + 1);
+        let blank_from = cells
+            .iter()
+            .rposition(|cell| !cell.text.is_empty())
+            .map_or(0, |i| i + 1);
         let blank_tail = &cells[blank_from..];
         let used = if blank_tail.iter().any(|cell| cell.repeat > 1) {
             columns - total(blank_tail)
@@ -523,7 +476,11 @@ pub(crate) fn extract_table_grid(
             columns
         };
         width = width.max(used);
-        let copies = if blank_from == 0 { 1 } else { odf_repeat(row_node, "number-rows-repeated") };
+        let copies = if blank_from == 0 {
+            1
+        } else {
+            odf_repeat(row_node, "number-rows-repeated")
+        };
         rows.push(Row { cells, columns, copies });
     }
 
@@ -581,4 +538,79 @@ fn extract_table_inline(
     budget.account_text(separators)?;
     let lines: Vec<String> = grid.iter().map(|row| row.join(" | ")).collect();
     Ok(Some(lines.join("\n")))
+}
+
+#[cfg(test)]
+mod descendant_text_tests {
+    use super::{MAX_NODE_TEXT_NESTING, extract_node_text, extract_row_cells};
+    use crate::security::{SecurityBudget, SecurityLimits};
+
+    #[test]
+    fn a_single_unrepeated_cell_is_charged_before_materializing_text() {
+        let doc = roxmltree::Document::parse("<table-row><table-cell>abcdef</table-cell></table-row>").unwrap();
+        let limits = SecurityLimits {
+            max_content_size: 5,
+            ..Default::default()
+        };
+        assert!(extract_row_cells(doc.root_element(), 0, &mut SecurityBudget::from_limits(&limits)).is_err());
+        let limits = SecurityLimits {
+            max_content_size: 6,
+            ..Default::default()
+        };
+        let cells = extract_row_cells(doc.root_element(), 0, &mut SecurityBudget::from_limits(&limits)).unwrap();
+        assert_eq!(cells[0].text, "abcdef");
+    }
+
+    #[test]
+    fn deeply_nested_space_runs_obey_growth_and_cancellation_limits() {
+        let xml = format!(
+            r#"<p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">{}{}{}</p>"#,
+            "<span>".repeat(MAX_NODE_TEXT_NESTING),
+            r#"<text:s text:c="256"/>"#.repeat(8),
+            "</span>".repeat(MAX_NODE_TEXT_NESTING),
+        );
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let limits = SecurityLimits {
+            max_content_size: 1000,
+            ..Default::default()
+        };
+        assert!(matches!(
+            extract_node_text(doc.root_element(), &mut SecurityBudget::from_limits(&limits)),
+            Err(crate::XbergError::Security { .. })
+        ));
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+        assert!(matches!(
+            extract_node_text(
+                doc.root_element(),
+                &mut SecurityBudget::from_limits(&limits).with_cancel(Some(&token))
+            ),
+            Err(crate::XbergError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn deeply_nested_text_omits_cached_pagination_fields() {
+        let content = "before<page-number>3</page-number><page-count>9</page-count>\
+                       <annotation>comment</annotation>after";
+        let shallow = format!("<p>{content}</p>");
+        let deep = format!(
+            "<p>{}{}{}</p>",
+            "<span>".repeat(MAX_NODE_TEXT_NESTING),
+            content,
+            "</span>".repeat(MAX_NODE_TEXT_NESTING)
+        );
+        for xml in [&shallow, &deep] {
+            let doc = roxmltree::Document::parse(xml).expect("valid synthetic XML");
+            assert_eq!(
+                extract_node_text(
+                    doc.root_element(),
+                    &mut crate::security::SecurityBudget::with_defaults()
+                )
+                .unwrap()
+                .as_deref(),
+                Some("beforeafter")
+            );
+        }
+    }
 }

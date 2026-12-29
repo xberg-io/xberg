@@ -304,19 +304,20 @@ mod tests {
     fn strip_certification_uses_the_typed_frame() {
         let mut read = crate::plugins::OcrPageRead::from(report(22, &[("line", 1, 20, 8)]));
         read.document.metadata.additional.clear();
+        let expected_band = 8..14;
         assert!(certified_strip_lines_in_frame(
             &read.document,
             read.processed_size,
             32,
             &(0..22),
-            &[8..14],
+            std::slice::from_ref(&expected_band),
         ));
         assert!(!certified_strip_lines_in_frame(
             &read.document,
             Some((32, 38)),
             32,
             &(0..22),
-            &[8..14],
+            std::slice::from_ref(&expected_band),
         ));
     }
 
