@@ -123,7 +123,7 @@ pub(super) fn with_colour_evaluator<T>(
             components: components.iter().copied().collect(),
         };
         let (r, g, b) = match resolver.resolve(&logical, &ctx, 1.0).ok()? {
-            ResolvedColor::Rgba { a, .. } if a == 0.0 => return None,
+            ResolvedColor::Rgba { a: 0.0, .. } => return None,
             ResolvedColor::Rgba { r, g, b, .. } | ResolvedColor::IccCmyk { r, g, b, .. } => (r, g, b),
             ResolvedColor::Cmyk { c, m, y, k, .. } => cmyk_to_rgb_via_intent(c, m, y, k, &ctx),
             ResolvedColor::PerChannel { .. } => return None,
