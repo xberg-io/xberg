@@ -1569,6 +1569,55 @@ impl XYCutStrategy {
         // the recovered cut. Never peel a shared paragraph gap: both sides
         // contain ordinary column lines there.
         if let Some((_, Some((left_end, right_start)))) = recovered {
+            // A centered page number can sit below a full-width footer. The
+            // absolute bottom span alone then hides the footer from the usual
+            // outer-band peel. Require both spans to be isolated and the
+            // footer to cross the measured corridor before separating them.
+            let page_number = indices
+                .iter()
+                .copied()
+                .min_by(|&a, &b| all_spans[a].bbox.bottom().total_cmp(&all_spans[b].bbox.bottom()));
+            if let Some(number) = page_number {
+                let n = &all_spans[number];
+                let text = n.text.trim();
+                let is_page_number = !text.is_empty()
+                    && text.len() <= 4
+                    && text.bytes().all(|b| b.is_ascii_digit())
+                    && n.wmode == 0
+                    && n.bbox.width <= n.font_size * 4.0;
+                if is_page_number {
+                    let footer = indices
+                        .iter()
+                        .copied()
+                        .filter(|&i| i != number)
+                        .min_by(|&a, &b| all_spans[a].bbox.bottom().total_cmp(&all_spans[b].bbox.bottom()));
+                    if let Some(footer) = footer {
+                        let f = &all_spans[footer];
+                        let center_distance =
+                            ((n.bbox.left() + n.bbox.right()) - (f.bbox.left() + f.bbox.right())).abs() * 0.5;
+                        let body: Vec<_> = indices
+                            .iter()
+                            .copied()
+                            .filter(|&i| i != number && i != footer)
+                            .collect();
+                        if !body.is_empty()
+                            && f.wmode == 0
+                            && f.bbox.left() < left_end
+                            && f.bbox.right() > right_start
+                            && center_distance <= (f.bbox.width * 0.1).max(f.font_size * 2.0)
+                            && n.bbox.bottom() + f.font_size * 0.5 <= f.bbox.top()
+                            && body
+                                .iter()
+                                .all(|&i| f.bbox.bottom() + f.font_size * 0.5 <= all_spans[i].bbox.top())
+                        {
+                            let mut result = self.partition_indexed_in(all_spans, &body, depth + 1, in_header);
+                            result.push(vec![footer]);
+                            result.push(vec![number]);
+                            return result;
+                        }
+                    }
+                }
+            }
             // The largest projection valley can lie inside the body even
             // when both a full-width header and footer are present. Peel a
             // separated outer line first, then re-evaluate the remaining
@@ -2564,6 +2613,14 @@ impl XYCutStrategy {
         // below the right column's long lines within its horizontal extent.
         // The label remains in the original spans for ordering and output.
         let midpoint = (x_min + x_max) * 0.5;
+        // Inline styled continuations may also be short alphabetic spans.
+        // Count their baselines before selecting the unique isolated label.
+        let mut baseline_counts: AHashMap<i32, usize> = AHashMap::new();
+        for &i in indices {
+            *baseline_counts
+                .entry(all_spans[i].bbox.top().round() as i32)
+                .or_default() += 1;
+        }
         let candidate = {
             let candidates: Vec<usize> = indices
                 .iter()
@@ -2572,6 +2629,7 @@ impl XYCutStrategy {
                     let span = &all_spans[i];
                     let text = span.text.trim();
                     span.bbox.left() >= midpoint
+                        && baseline_counts.get(&(span.bbox.top().round() as i32)) == Some(&1)
                         && !text.is_empty()
                         && text.chars().count() <= 8
                         && text.chars().all(char::is_alphabetic)
@@ -2579,12 +2637,6 @@ impl XYCutStrategy {
                 .collect();
             if let [candidate] = candidates.as_slice() {
                 let label = &all_spans[*candidate];
-                let key = label.bbox.top().round() as i32;
-                let alone = indices
-                    .iter()
-                    .filter(|&&i| all_spans[i].bbox.top().round() as i32 == key)
-                    .count()
-                    == 1;
                 let long_line = |i: usize| {
                     let span = &all_spans[i];
                     span.bbox.width >= region_width * 0.25
@@ -2611,7 +2663,11 @@ impl XYCutStrategy {
                 let left: Vec<&TextSpan> = indices
                     .iter()
                     .copied()
-                    .filter(|&i| long_line(i) && all_spans[i].bbox.right() <= midpoint)
+                    .filter(|&i| {
+                        long_line(i)
+                            && all_spans[i].bbox.left() < right_start
+                            && all_spans[i].bbox.right() <= right_start
+                    })
                     .map(|i| &all_spans[i])
                     .collect();
                 // Measure the physical corridor from body lines, excluding the
@@ -2619,8 +2675,7 @@ impl XYCutStrategy {
                 // midpoint can be inside the left column.
                 let left_end = left.iter().map(|s| s.bbox.right()).fold(f32::NEG_INFINITY, f32::max);
                 let right_start = aligned.iter().map(|s| s.bbox.left()).fold(f32::INFINITY, f32::min);
-                (alone
-                    && left.len() >= 4
+                (left.len() >= 4
                     && aligned.len() >= 4
                     && label.bbox.left() > right_start + 30.0
                     && label.bbox.right() <= right_end

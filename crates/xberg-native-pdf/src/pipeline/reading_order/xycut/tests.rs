@@ -5532,3 +5532,124 @@ fn terminal_label_does_not_turn_numeric_rows_into_prose_columns() {
     let left: Vec<_> = order.iter().copied().filter(|&i| i < 40).collect();
     assert_eq!(left, (0..40).collect::<Vec<_>>(), "numeric rows must remain paired");
 }
+
+#[test]
+fn terminal_label_preserves_full_width_footer_before_page_number() {
+    let strategy = XYCutStrategy::new();
+    let mut spans = Vec::new();
+    for row in 0..20 {
+        let y = 700.0 - 12.0 * row as f32;
+        spans.push(make_span_text(
+            72.0,
+            y,
+            225.0,
+            10.0,
+            "Several words in the left column",
+            10.0,
+        ));
+        spans.push(make_span_text(
+            315.0,
+            y - 6.0,
+            225.0,
+            10.0,
+            "Several words in the right column",
+            10.0,
+        ));
+    }
+    let label = spans.len();
+    spans.push(make_span_text(400.0, 420.0, 20.0, 10.0, "finis", 10.0));
+    let footer = spans.len();
+    spans.push(make_span_text(
+        72.0,
+        380.0,
+        468.0,
+        10.0,
+        "A full width footer for both columns",
+        10.0,
+    ));
+    let number = spans.len();
+    spans.push(make_span_text(300.0, 350.0, 12.0, 10.0, "127", 10.0));
+    let indices: Vec<_> = (0..spans.len()).collect();
+    let kind = strategy.classify_region_kind(&spans, &indices);
+    assert!(strategy.detect_two_column_prose(&spans, &indices, kind).is_none());
+    assert!(
+        strategy
+            .detect_columns_with_terminal_label(&spans, &indices, kind)
+            .is_some()
+    );
+    let order: Vec<_> = strategy
+        .partition_indexed(&spans, &indices)
+        .into_iter()
+        .flatten()
+        .collect();
+    let last_left = order
+        .iter()
+        .rposition(|&i| i < label && spans[i].bbox.left() == 72.0)
+        .unwrap();
+    let first_right = order
+        .iter()
+        .position(|&i| i < label && spans[i].bbox.left() == 315.0)
+        .unwrap();
+    let last_right = order
+        .iter()
+        .rposition(|&i| i < label && spans[i].bbox.left() == 315.0)
+        .unwrap();
+    let label_pos = order.iter().position(|&i| i == label).unwrap();
+    assert!(last_left < first_right && last_right < label_pos, "{order:?}");
+    assert_eq!(&order[order.len() - 2..], &[footer, number]);
+}
+
+#[test]
+fn terminal_label_measures_unequal_columns_to_the_physical_boundary() {
+    let strategy = XYCutStrategy::new();
+    let mut spans = Vec::new();
+    let mut continuation = 0;
+    for row in 0..20 {
+        let y = 700.0 - 12.0 * row as f32;
+        if row == 5 {
+            spans.push(make_span_text(
+                72.0,
+                y,
+                250.0,
+                10.0,
+                "left prose prefix with words",
+                10.0,
+            ));
+            continuation = spans.len();
+            spans.push(make_span_text(330.0, y, 10.0, 10.0, "end", 10.0));
+        } else {
+            spans.push(make_span_text(
+                72.0,
+                y,
+                if row < 4 { 225.0 } else { 268.0 },
+                10.0,
+                "Several words in the left column",
+                10.0,
+            ));
+        }
+        spans.push(make_span_text(
+            350.0,
+            y - 6.0,
+            190.0,
+            10.0,
+            "Several words in the right column",
+            10.0,
+        ));
+    }
+    spans.push(make_span_text(420.0, 420.0, 20.0, 10.0, "finis", 10.0));
+    let indices: Vec<_> = (0..spans.len()).collect();
+    let kind = strategy.classify_region_kind(&spans, &indices);
+    let (_, physical) = strategy
+        .detect_columns_with_terminal_label(&spans, &indices, kind)
+        .unwrap();
+    assert_eq!(physical, Some((340.0, 350.0)));
+    let order: Vec<_> = strategy
+        .partition_indexed(&spans, &indices)
+        .into_iter()
+        .flatten()
+        .collect();
+    let pos = order.iter().position(|&i| i == continuation).unwrap();
+    assert_eq!(order[pos - 1], continuation - 1, "{order:?}");
+    let first_right = order.iter().position(|&i| spans[i].bbox.left() == 350.0).unwrap();
+    assert!(pos < first_right, "{order:?}");
+}
