@@ -78,6 +78,7 @@
     "c/format_specific/format_ics.md",
     "c/format_specific/format_mbox.md",
     "c/format_specific/format_mhtml.md",
+    "c/format_specific/format_mobi6.md",
     "c/format_specific/format_odg.md",
     "c/format_specific/format_ott.md",
     "c/format_specific/format_pdf_text.md",
@@ -219,6 +220,7 @@
     "csharp/format_specific/format_ics.md",
     "csharp/format_specific/format_mbox.md",
     "csharp/format_specific/format_mhtml.md",
+    "csharp/format_specific/format_mobi6.md",
     "csharp/format_specific/format_odg.md",
     "csharp/format_specific/format_ott.md",
     "csharp/format_specific/format_pdf_text.md",
@@ -357,6 +359,7 @@
     "dart/format_specific/format_ics.md",
     "dart/format_specific/format_mbox.md",
     "dart/format_specific/format_mhtml.md",
+    "dart/format_specific/format_mobi6.md",
     "dart/format_specific/format_odg.md",
     "dart/format_specific/format_ott.md",
     "dart/format_specific/format_pdf_text.md",
@@ -498,6 +501,7 @@
     "elixir/format_specific/format_ics.md",
     "elixir/format_specific/format_mbox.md",
     "elixir/format_specific/format_mhtml.md",
+    "elixir/format_specific/format_mobi6.md",
     "elixir/format_specific/format_odg.md",
     "elixir/format_specific/format_ott.md",
     "elixir/format_specific/format_pdf_text.md",
@@ -639,6 +643,7 @@
     "go/format_specific/format_ics.md",
     "go/format_specific/format_mbox.md",
     "go/format_specific/format_mhtml.md",
+    "go/format_specific/format_mobi6.md",
     "go/format_specific/format_odg.md",
     "go/format_specific/format_ott.md",
     "go/format_specific/format_pdf_text.md",
@@ -780,6 +785,7 @@
     "java/format_specific/format_ics.md",
     "java/format_specific/format_mbox.md",
     "java/format_specific/format_mhtml.md",
+    "java/format_specific/format_mobi6.md",
     "java/format_specific/format_odg.md",
     "java/format_specific/format_ott.md",
     "java/format_specific/format_pdf_text.md",
@@ -919,6 +925,7 @@
     "kotlin-android/format_specific/format_ics.md",
     "kotlin-android/format_specific/format_mbox.md",
     "kotlin-android/format_specific/format_mhtml.md",
+    "kotlin-android/format_specific/format_mobi6.md",
     "kotlin-android/format_specific/format_odg.md",
     "kotlin-android/format_specific/format_ott.md",
     "kotlin-android/format_specific/format_pdf_text.md",
@@ -1060,6 +1067,7 @@
     "php/format_specific/format_ics.md",
     "php/format_specific/format_mbox.md",
     "php/format_specific/format_mhtml.md",
+    "php/format_specific/format_mobi6.md",
     "php/format_specific/format_odg.md",
     "php/format_specific/format_ott.md",
     "php/format_specific/format_pdf_text.md",
@@ -1201,6 +1209,7 @@
     "python/format_specific/format_ics.md",
     "python/format_specific/format_mbox.md",
     "python/format_specific/format_mhtml.md",
+    "python/format_specific/format_mobi6.md",
     "python/format_specific/format_odg.md",
     "python/format_specific/format_ott.md",
     "python/format_specific/format_pdf_text.md",
@@ -1342,6 +1351,7 @@
     "ruby/format_specific/format_ics.md",
     "ruby/format_specific/format_mbox.md",
     "ruby/format_specific/format_mhtml.md",
+    "ruby/format_specific/format_mobi6.md",
     "ruby/format_specific/format_odg.md",
     "ruby/format_specific/format_ott.md",
     "ruby/format_specific/format_pdf_text.md",
@@ -1488,6 +1498,7 @@
     "rust/format_specific/format_mbox.md",
     "rust/format_specific/format_mhtml.md",
     "rust/format_specific/format_mkv.md",
+    "rust/format_specific/format_mobi6.md",
     "rust/format_specific/format_mov.md",
     "rust/format_specific/format_odg.md",
     "rust/format_specific/format_ott.md",
@@ -1641,6 +1652,7 @@
     "swift/format_specific/format_ics.md",
     "swift/format_specific/format_mbox.md",
     "swift/format_specific/format_mhtml.md",
+    "swift/format_specific/format_mobi6.md",
     "swift/format_specific/format_odg.md",
     "swift/format_specific/format_ott.md",
     "swift/format_specific/format_pdf_text.md",
@@ -1782,6 +1794,7 @@
     "typescript/format_specific/format_ics.md",
     "typescript/format_specific/format_mbox.md",
     "typescript/format_specific/format_mhtml.md",
+    "typescript/format_specific/format_mobi6.md",
     "typescript/format_specific/format_odg.md",
     "typescript/format_specific/format_ott.md",
     "typescript/format_specific/format_pdf_text.md",
@@ -1913,6 +1926,7 @@
     "wasm/format_specific/format_ics.md",
     "wasm/format_specific/format_mbox.md",
     "wasm/format_specific/format_mhtml.md",
+    "wasm/format_specific/format_mobi6.md",
     "wasm/format_specific/format_odg.md",
     "wasm/format_specific/format_ott.md",
     "wasm/format_specific/format_pdf_text.md",
@@ -2054,6 +2068,7 @@
     "zig/format_specific/format_ics.md",
     "zig/format_specific/format_mbox.md",
     "zig/format_specific/format_mhtml.md",
+    "zig/format_specific/format_mobi6.md",
     "zig/format_specific/format_odg.md",
     "zig/format_specific/format_ott.md",
     "zig/format_specific/format_pdf_text.md",
@@ -3036,6 +3051,18 @@
         "language": "c"
       },
       "path": "c/format_specific/format_mhtml.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mobi6",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_mobi6.md",
       "language": "c",
       "target": "c",
       "session": "c",
@@ -4736,6 +4763,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_mobi6",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_mobi6.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_odg",
         "language": "csharp"
       },
@@ -6384,6 +6423,18 @@
         "language": "dart"
       },
       "path": "dart/format_specific/format_mhtml.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mobi6",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_mobi6.md",
       "language": "dart",
       "target": "dart",
       "session": "dart",
@@ -8084,6 +8135,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_mobi6",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_mobi6.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_odg",
         "language": "elixir"
       },
@@ -9768,6 +9831,18 @@
         "language": "go"
       },
       "path": "go/format_specific/format_mhtml.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mobi6",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_mobi6.md",
       "language": "go",
       "target": "go",
       "session": "go",
@@ -11468,6 +11543,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_mobi6",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_mobi6.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_odg",
         "language": "java"
       },
@@ -13128,6 +13215,18 @@
         "language": "kotlin_android"
       },
       "path": "kotlin-android/format_specific/format_mhtml.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mobi6",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_mobi6.md",
       "language": "kotlin",
       "target": "kotlin_android",
       "session": "kotlin_android",
@@ -14828,6 +14927,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_mobi6",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_mobi6.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_odg",
         "language": "php"
       },
@@ -16520,6 +16631,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_mobi6",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_mobi6.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_odg",
         "language": "python"
       },
@@ -18204,6 +18327,18 @@
         "language": "ruby"
       },
       "path": "ruby/format_specific/format_mhtml.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mobi6",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_mobi6.md",
       "language": "ruby",
       "target": "ruby",
       "session": "ruby",
@@ -20201,6 +20336,21 @@
     },
     {
       "key": {
+        "fixture_id": "format_mobi6",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_mobi6.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_mov",
         "language": "rust"
       },
@@ -22154,6 +22304,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_mobi6",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_mobi6.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_odg",
         "language": "swift"
       },
@@ -23846,6 +24008,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_mobi6",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_mobi6.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_odg",
         "language": "node"
       },
@@ -25410,6 +25584,18 @@
         "language": "wasm"
       },
       "path": "wasm/format_specific/format_mhtml.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mobi6",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_mobi6.md",
       "language": "typescript",
       "target": "wasm",
       "session": "wasm",
@@ -27102,6 +27288,18 @@
         "language": "zig"
       },
       "path": "zig/format_specific/format_mhtml.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_mobi6",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_mobi6.md",
       "language": "zig",
       "target": "zig",
       "session": "zig",
@@ -32321,6 +32519,66 @@
     {
       "fixture_id": "format_mkv",
       "language": "rust"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "zig"
     },
     {
       "fixture_id": "format_mov",
@@ -40787,6 +41045,66 @@
     {
       "fixture_id": "format_mkv",
       "language": "rust"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_mobi6",
+      "language": "zig"
     },
     {
       "fixture_id": "format_mov",
