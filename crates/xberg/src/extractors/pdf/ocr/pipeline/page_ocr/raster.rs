@@ -72,6 +72,74 @@ fn substitute_stored_scan(
     }
 }
 
+#[derive(Default)]
+struct NativeBatchRender {
+    pages: Vec<EncodedPage>,
+    raster_dpis: rendering::PageRasterDpis,
+    warnings: Vec<crate::types::ProcessingWarning>,
+}
+
+/// Render native PDF pages while reserving their raster slots for the batch.
+async fn render_native_batch(
+    state: &rendering::FullPdfRenderState,
+    config: &ExtractionConfig,
+    page_range: std::ops::Range<usize>,
+    preprocessing_render_dpi: Option<i32>,
+    #[cfg(test)] backend_name: &str,
+    #[cfg(async_native)] page_permits: &mut crate::extractors::pdf::ocr::page_permits::PageHold,
+) -> crate::Result<NativeBatchRender> {
+    let (doc, _, page_rotations) = state;
+    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
+    let render_doc = std::sync::Arc::clone(doc);
+    let page_rotations = page_rotations.clone();
+    let limits = security_limits.clone();
+    let images_config = config.images.clone();
+    let cancel_token = config.runtime.cancel_token.clone();
+    let wait_token = cancel_token.clone();
+    #[cfg(test)]
+    let delay = TEST_SLOW_RENDER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .filter(|(name, start, _)| *name == backend_name && *start == page_range.start)
+        .map(|(_, _, delay)| delay);
+    #[cfg(async_native)]
+    {
+        *page_permits = crate::extractors::pdf::ocr::page_permits::page_raster_pool(config)
+            .acquire(page_range.end - page_range.start, wait_token.as_ref())
+            .await?;
+    }
+    // A worker still finishing after cancellation must keep its own permit reference.
+    #[cfg(async_native)]
+    let hold = page_permits.clone();
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+    let hold = None::<()>;
+    let ((pages, raster_dpis), warnings, _hold) =
+        crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {
+            #[cfg(test)]
+            if let Some(delay) = delay {
+                std::thread::sleep(delay);
+            }
+            let mut warnings = Vec::new();
+            render_full_pdf_ocr_batch_with_dpi(
+                &render_doc,
+                &page_rotations,
+                page_range,
+                &limits,
+                images_config.as_ref(),
+                preprocessing_render_dpi,
+                &mut warnings,
+            )
+            .map(|rendered| (rendered, warnings, hold))
+        })
+        .await?;
+    Ok(NativeBatchRender {
+        pages,
+        raster_dpis,
+        warnings,
+    })
+}
+
 impl<'a> PageOcrContext<'a> {
     /// Render this batch's pages, or encode the caller's own images, and report their bytes.
     pub(super) async fn render_batch(self, batch_start: usize) -> OcrRunResult<(Self, RenderedBatch<'a>)> {
@@ -235,61 +303,28 @@ impl<'a> PageOcrContext<'a> {
             (Some(Cow::Borrowed(slice)), encoded)
         } else {
             let encoded = {
-                let (doc, _, page_rotations) =
-                    lazy_pdf_render_state
-                        .as_ref()
-                        .ok_or_else(|| crate::XbergError::Parsing {
-                            message: "PDF content is required for OCR rendering but was not provided".to_string(),
-                            source: None,
-                        })?;
-                let default_security_limits = crate::extractors::security::SecurityLimits::default();
-                let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-                let render_doc = std::sync::Arc::clone(doc);
-                let page_rotations = page_rotations.clone();
-                let limits = security_limits.clone();
-                let images_config = config.images.clone();
-                let cancel_token = config.runtime.cancel_token.clone();
-                let wait_token = cancel_token.clone();
-                #[cfg(test)]
-                let delay = TEST_SLOW_RENDER
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .filter(|(name, start, _)| *name == backend_name.as_str() && *start == batch_start)
-                    .map(|(_, _, delay)| delay);
-                let rendered = async {
+                let state = lazy_pdf_render_state
+                    .as_ref()
+                    .ok_or_else(|| crate::XbergError::Parsing {
+                        message: "PDF content is required for OCR rendering but was not provided".to_string(),
+                        source: None,
+                    })?;
+                let rendered = render_native_batch(
+                    state,
+                    config,
+                    batch_start..batch_end,
+                    preprocessing_render_dpi,
+                    #[cfg(test)]
+                    backend_name.as_str(),
                     #[cfg(async_native)]
-                    {
-                        page_permits = crate::extractors::pdf::ocr::page_permits::page_raster_pool(config)
-                            .acquire(batch_end - batch_start, wait_token.as_ref())
-                            .await?;
-                    }
-                    #[cfg(async_native)]
-                    let hold = page_permits.clone();
-                    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-                    let hold = None::<()>;
-                    let (rendered, warnings, _hold) =
-                        crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {
-                            #[cfg(test)]
-                            if let Some(delay) = delay {
-                                std::thread::sleep(delay);
-                            }
-                            let mut warnings = Vec::new();
-                            render_full_pdf_ocr_batch_with_dpi(
-                                &render_doc,
-                                &page_rotations,
-                                batch_start..batch_end,
-                                &limits,
-                                images_config.as_ref(),
-                                preprocessing_render_dpi,
-                                &mut warnings,
-                            )
-                            .map(|rendered| (rendered, warnings, hold))
-                        })
-                        .await?;
-                    Ok::<_, crate::XbergError>((rendered, warnings))
-                }
+                    &mut page_permits,
+                )
                 .await;
-                let ((pages, batch_raster_dpis), warnings) = match rendered {
+                let NativeBatchRender {
+                    pages,
+                    raster_dpis: batch_raster_dpis,
+                    warnings,
+                } = match rendered {
                     Ok(rendered) => rendered,
                     // The time limit interrupted the render of a whole-document run: the batch
                     // loop records its pages as unread. ~keep
