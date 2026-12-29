@@ -83,6 +83,21 @@ def tokens(text: str) -> str:
 def probe(cli: Path, pdf: Path, name: str) -> None:
     args = [str(cli), "extract", str(pdf), "--format", "json", "--content-format", "markdown", "--no-cache"]
     result = subprocess.run(args, capture_output=True, timeout=180, check=True)
+    patterns = {
+        "native": r"raw_strict=[0-9]+ raw_bordered=[0-9]+ admitted_strict=[0-9]+ admitted_bordered=[0-9]+",
+        "clusters": r"merged=[01] count=[0-9]+",
+        "region": r"merged=[01] index=[0-9]+ words=[0-9]+ a=[0-9]+ b=[0-9]+ prose=[0-9]+",
+        "ocr": r"scan=[01] words=[0-9]+ oriented=[01] regions=[0-9]+",
+    }
+    observed = set()
+    for line in result.stderr.decode("utf-8", errors="replace").splitlines():
+        prefix, _, counts = line.partition(" ")
+        stage = prefix.removeprefix("probe5708_")
+        if prefix == f"probe5708_{stage}" and stage in patterns and re.fullmatch(patterns[stage], counts):
+            observed.add(stage)
+            print(f"probe5708_{stage} case={name} {counts}")  # noqa: T201
+    if not {"native", "ocr"} <= observed:
+        raise RuntimeError("required stage receipts are missing")
     data = json.loads(result.stdout)["result"]
     if isinstance(data, list):
         [data] = data

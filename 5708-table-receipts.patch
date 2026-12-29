@@ -1,0 +1,64 @@
+--- a/crates/xberg/src/pdf/native/table.rs
++++ b/crates/xberg/src/pdf/native/table.rs
+@@ -382,6 +382,7 @@
+         let bordered_start = bordered.len();
+         match extracted {
+             Ok((paths, [(strict_tables, strict_ownership), (bordered_tables, bordered_ownership)])) => {
++                let raw_counts = (strict_tables.len(), bordered_tables.len());
+                 let recovered_from_empty =
+                     empty_or_certified_new_ruled_table(&strict_tables, strict_ownership.as_ref())
+                         && empty_or_certified_new_ruled_table(&bordered_tables, bordered_ownership.as_ref());
+@@ -446,6 +447,10 @@
+                     &mut tagged,
+                     &mut strict_warnings,
+                     &mut admission,
++                );
++                eprintln!(
++                    "probe5708_native raw_strict={} raw_bordered={} admitted_strict={} admitted_bordered={}",
++                    raw_counts.0, raw_counts.1, strict.len() - strict_start, bordered.len() - bordered_start
+                 );
+                 let covered = (strict.len() > strict_start || bordered.len() > bordered_start)
+                     && !recovered_only.contains_key(&page_number);
+--- a/crates/xberg/src/table_core.rs
++++ b/crates/xberg/src/table_core.rs
+@@ -2159,7 +2159,27 @@
+         regions.push(current_region);
+     }
+
++    let report = |merged: u8, regions: &[Vec<usize>]| {
++        eprintln!("probe5708_clusters merged={merged} count={}", regions.len());
++        for (index, region) in regions.iter().take(16).enumerate() {
++            let mut memberships = [0; 3];
++            for &word in region {
++                match words[word].text.to_ascii_lowercase().as_str() {
++                    "grain" | "oats" | "rye" | "barley" => memberships[0] += 1,
++                    "cart" | "dray" | "wain" | "sledge" => memberships[1] += 1,
++                    "quarter" | "tally" | "counted" | "tolls" | "signed" => memberships[2] += 1,
++                    _ => {}
++                }
++            }
++            eprintln!(
++                "probe5708_region merged={merged} index={index} words={} a={} b={} prose={}",
++                region.len(), memberships[0], memberships[1], memberships[2]
++            );
++        }
++    };
++    report(0, &regions);
+     merge_aligned_regions(&mut regions, words, avg_height);
++    report(1, &regions);
+     regions
+ }
+
+--- a/crates/xberg/src/ocr/processor/execution.rs
++++ b/crates/xberg/src/ocr/processor/execution.rs
+@@ -1783,6 +1783,10 @@
+         } else {
+             table_regions(&words)
+         };
++        eprintln!(
++            "probe5708_ocr scan={} words={} oriented={} regions={}",
++            u8::from(config.known_full_page_scan), words.words.len(), u8::from(oriented.is_some()), regions.len()
++        );
+         let single_region = regions.len() == 1;
+         detected.tables.extend(oriented.into_iter().flatten());
+         for (region_index, region) in regions.into_iter().enumerate() {
