@@ -129,7 +129,7 @@ fn ensure_defaults_keeps_a_backend_registered_as_paddle_ocr() {
     assert_eq!(mine.shutdown_count(), 0);
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn replacing_tesseract_does_not_grant_builtin_orientation_retry() {
     let mut registry = OcrBackendRegistry::new();

@@ -41,12 +41,6 @@ fn extract() -> ExtractedDocument {
 #[test]
 fn section_signs_of_ocr_table_cells_are_kept() {
     let document = extract();
-    let rows = [
-        ["Item", "Reference", "Note"],
-        ["A", "§ 12", "Filed"],
-        ["B", "§ 13", "Open"],
-        ["C", "§ 14", "Closed"],
-    ];
     let engine = document
         .tables
         .iter()
@@ -57,8 +51,30 @@ fn section_signs_of_ocr_table_cells_are_kept() {
                 .is_some_and(|header| header == &["Item", "Reference", "Note"])
         })
         .expect("the engine table keeps the header and rows");
-    assert_eq!(engine.cells, rows);
-    for row in ["| A | § 12 | Filed |", "| B | § 13 | Open |", "| C | § 14 | Closed |"] {
-        assert!(document.content.contains(row), "missing row {row:?}");
+    let [header, filed, open, closed] = engine.cells.as_slice() else {
+        panic!("expected a header and three rows, got {:?}", engine.cells);
+    };
+    assert_eq!(header, &["Item", "Reference", "Note"]);
+    assert_eq!(filed, &["A", "§ 12", "Filed"]);
+    assert_eq!(open, &["B", "§ 13", "Open"]);
+
+    // The raw Tesseract read is C on macOS and Cc on the Linux repro (#5269).
+    // Both must retain the section sign and row association through rendering.
+    let [closed_item, closed_reference, closed_note] = closed.as_slice() else {
+        panic!("expected three columns in the last row, got {closed:?}");
+    };
+    assert!(
+        matches!(closed_item.as_str(), "C" | "Cc"),
+        "unexpected OCR item: {closed_item:?}"
+    );
+    assert_eq!(closed_reference, "§ 14");
+    assert_eq!(closed_note, "Closed");
+
+    for row in [filed, open, closed] {
+        let rendered = format!("| {} |", row.join(" | "));
+        assert!(
+            document.content.lines().any(|line| line.trim() == rendered),
+            "missing row {rendered:?}"
+        );
     }
 }

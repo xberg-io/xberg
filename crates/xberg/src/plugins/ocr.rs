@@ -164,7 +164,7 @@ impl OcrRaster {
     ///
     /// As [`Self::encoded_png_for_output`], plus `XbergError::Other` if the blocking task fails.
     pub async fn encoded_png_for_output_async(self: &Arc<Self>) -> Result<Arc<Vec<u8>>> {
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png_for_output())
@@ -184,7 +184,7 @@ impl OcrRaster {
         if let Some(png) = self.png.get() {
             return Ok(Arc::clone(png));
         }
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png())
@@ -196,7 +196,7 @@ impl OcrRaster {
 }
 
 /// Rasters from this size up are PNG-encoded off the async executor.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 const BLOCKING_ENCODE_MIN_BYTES: usize = 256 * 1024;
 
 #[cfg(feature = "image-encode")]
@@ -633,8 +633,8 @@ pub trait OcrBackend: Plugin {
     /// Read one page image and return the document with its read receipt typed.
     ///
     /// The default calls [`Self::process_image_owned`] and takes the receipt from the document's
-    /// metadata. A backend publishes its receipt there: extraction reads it from the metadata and
-    /// does not call this method, so overriding it changes only what a direct caller receives.
+    /// metadata. The PDF region probe calls this method for the built-in Tesseract backend. Custom
+    /// backends publish their extraction receipts in the document metadata.
     ///
     /// Excluded from the polyglot binding surface, like [`Self::process_image_owned`].
     #[cfg_attr(alef, alef(skip))]

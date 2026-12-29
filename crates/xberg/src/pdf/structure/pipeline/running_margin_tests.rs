@@ -246,7 +246,7 @@ fn text_above_the_box_lifts_the_top_edge_of_the_frame() {
     assert_eq!((frame.top, frame.bottom), (850.0, 0.0));
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn ocr_header_pages(header_y: f32, page_count: usize) -> Vec<Vec<PdfParagraph>> {
     (0..page_count)
         .map(|_| {
@@ -261,7 +261,7 @@ fn ocr_header_pages(header_y: f32, page_count: usize) -> Vec<Vec<PdfParagraph>> 
 
 /// An OCR page shorter than Letter keeps its own band: a header 40pt below the top of a
 /// 595pt page sits in the top band of that page, and in no band of a 792pt page.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_page_shorter_than_letter_keeps_its_own_running_margin_band() {
     let survivors = |height: f32| -> Vec<usize> {
@@ -329,7 +329,7 @@ fn the_isolated_folio_header_reads_the_page_frame_and_not_its_height() {
 /// as zero-origin page heights, so the box height is the number a cropped page hands it, not the top
 /// of its box: a header whose bottom is at 717 is in the top band of a 792pt page and in no band of
 /// an 892pt page.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn the_ocr_strip_reads_the_height_of_a_box_with_a_positive_bottom() {
     let pdf = page_box_document(5, (0, 892), Some((100, 892)));

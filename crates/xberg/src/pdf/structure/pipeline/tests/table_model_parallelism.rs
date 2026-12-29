@@ -34,7 +34,7 @@ fn table_page_workers_cap_at_pool_thread_budget_and_shared_pool() {
     assert_eq!(table_page_thread_budget(8, 1), 8);
 }
 
-#[cfg(all(feature = "layout-detection", feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
 #[test]
 fn explicit_slanet_variants_use_the_two_session_pool_while_auto_stays_serial() {
     use crate::core::config::layout::TableModel;
@@ -168,7 +168,7 @@ fn parallel_table_model_failure_warns_once_and_preserves_output() {
     assert_eq!(document.elements, expected.elements);
 }
 
-#[cfg(all(feature = "layout-detection", feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
 mod slanet {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};

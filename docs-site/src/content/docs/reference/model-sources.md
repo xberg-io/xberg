@@ -75,6 +75,19 @@ cache or running inference.
 | Tokenizers (token counting / chunk sizing)       | [`Xenova/gpt-4o`](https://huggingface.co/Xenova/gpt-4o), [`thenlper/gte-small`](https://huggingface.co/thenlper/gte-small)                                                                                                                                                                                                                                                                                            |
 | Formula recognition (LaTeX)                      | [`RapidAI/RapidLaTeXOCR`](https://github.com/RapidAI/RapidLaTeXOCR) (GitHub release `v0.0.0`)                                                                                                                                                                                                                                                                                                                         |
 
+RapidLaTeXOCR publishes the formula-recognition files in its v0.0.0 release and
+provides an MIT license in the repository. Its conversion guide links
+ConvertLaTeXOCRToONNX. [Release assets](https://github.com/RapidAI/RapidLaTeXOCR/releases/tag/v0.0.0) ·
+[Repository license](https://github.com/RapidAI/RapidLaTeXOCR/blob/v0.0.0/LICENSE) ·
+[Conversion guide](https://github.com/RapidAI/RapidLaTeXOCR/blob/v0.0.5/README.md)
+
+The converter downloads `weights.pth` and `image_resizer.pth` from LaTeX-OCR
+v0.0.1, whose release notes list CC BY-NC-SA 4.0 for the checkpoints. It uses
+those checkpoints for the ONNX components and copies the tokenizer separately.
+Redistribution terms for the exact converted assets still require confirmation.
+[Checkpoint downloader](https://github.com/SWHL/ConvertLaTeXOCRToONNX/blob/bc9e69b47a7d38f019c8c99b51cb7e0f37115bc8/pix2tex/model/checkpoints/get_latest_checkpoint.py) ·
+[Original weights release](https://github.com/lukas-blecher/LaTeX-OCR/releases/tag/v0.0.1)
+
 You can point the reranker and embedding `Custom` presets at any compatible
 ONNX repository on the Hub; see the [reranking](/guides/reranking/) guide.
 

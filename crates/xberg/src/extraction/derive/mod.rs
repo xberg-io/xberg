@@ -24,7 +24,7 @@ use crate::types::tables::Table;
 use std::sync::Arc;
 
 mod formulas;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 mod ocr_document;
 mod pages;
 pub(crate) mod surfaces;
@@ -32,9 +32,9 @@ use formulas::derive_formulas;
 pub(crate) use formulas::strip_math_delimiters;
 #[cfg(any(feature = "xml", all(feature = "pdf", feature = "formula-recognition")))]
 pub(crate) use formulas::tag_equation;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) use ocr_document::adopt_public_ocr_document;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) use ocr_document::is_invalid_public_ocr_document;
 #[cfg(all(
     test,
@@ -52,7 +52,7 @@ use pages::derive_pages;
 #[cfg(feature = "quality")]
 pub(crate) use pages::drop_unusable_page_boundaries;
 pub(crate) use pages::reconcile_page_boundaries;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) use pages::render_plain_page_elements;
 #[cfg(all(
     feature = "pdf",
@@ -61,7 +61,7 @@ pub(crate) use pages::render_plain_page_elements;
     not(target_arch = "wasm32")
 ))]
 pub(crate) use pages::render_plain_selected_pages;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) use pages::source_short_circuits_ocr_page_text;
 
 /// Add the OCR text of a picture to the prebuilt content of its page, if the document has one.
@@ -91,7 +91,7 @@ pub(crate) fn append_page_picture_text(
 /// crate-built OCR document marked as adopted (the VLM backend's parsed Markdown, whose tables
 /// and lists the public structure cannot express). Such a document is kept as built instead of
 /// being rebuilt from the transcript. ~keep
-#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", pdf_ocr))]
 pub(crate) fn has_ocr_structure(result: &ExtractedDocument) -> bool {
     result.document.is_some()
         || result
@@ -100,7 +100,7 @@ pub(crate) fn has_ocr_structure(result: &ExtractedDocument) -> bool {
             .is_some_and(is_adopted_ocr_document)
 }
 
-#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", pdf_ocr))]
 pub(crate) fn is_adopted_ocr_document(document: &InternalDocument) -> bool {
     document.adopted_ocr_document
 }
@@ -108,7 +108,7 @@ pub(crate) fn is_adopted_ocr_document(document: &InternalDocument) -> bool {
 /// Copy the tables of a marked OCR document into the public `tables` of a result that holds them
 /// only there, so a result stored whole on an embedded image (`ExtractedImage::ocr_result`) still
 /// lists them. A result that already lists tables is left alone. ~keep
-#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", pdf_ocr))]
 pub(crate) fn backfill_public_tables(result: &mut ExtractedDocument) {
     if result.tables.is_empty()
         && let Some(document) = result
@@ -1075,18 +1075,18 @@ fn drop_picture_records(table: &mut Table) {
     table.cell_annotations.retain(|record| !is_picture_record(record));
 }
 
-fn render_json_without_picture_records(doc: &mut InternalDocument) -> String {
+fn render_json_without_picture_records(doc: &mut InternalDocument) -> crate::Result<String> {
     let has_records = doc
         .tables
         .iter()
         .any(|table| table.cell_annotations.iter().any(is_picture_record));
     if !has_records {
-        return crate::rendering::render_json(doc);
+        return crate::plugins::registry::RendererRegistry::render_builtin("json", doc);
     }
     // The page renderings that follow still need the records. ~keep
     let tables = doc.tables.clone();
     doc.tables.iter_mut().for_each(drop_picture_records);
-    let json = crate::rendering::render_json(doc);
+    let json = crate::plugins::registry::RendererRegistry::render_builtin("json", doc);
     doc.tables = tables;
     json
 }
@@ -1120,6 +1120,8 @@ fn compute_formatted_content_observed(
     let (formatted_content, formatted_pages) = match output_format {
         crate::core::config::OutputFormat::Plain => (None, None),
         // A registered renderer that has taken a built-in name serves that format too.
+        // Otherwise use the immutable built-ins so removal or concurrent replacement cannot
+        // change the selected rendering path halfway through the call.
         format if format.uses_replaced_renderer(plugins) => (
             compute_registry_formatted_content(plugins, doc, format, observer, plain),
             None,
@@ -1161,7 +1163,8 @@ fn compute_formatted_content_observed(
             let content = if doc.supplied_content.is_some() && doc.metadata.output_format.as_deref() == Some("json") {
                 doc.supplied_content.take()
             } else {
-                Some(render_json_without_picture_records(doc))
+                let rendered = render_json_without_picture_records(doc);
+                rendered_document_or_warn(doc, "json", rendered)
             };
             (content, None)
         }
@@ -1170,7 +1173,8 @@ fn compute_formatted_content_observed(
             {
                 doc.supplied_content.take()
             } else {
-                Some(crate::rendering::render_doctags(doc))
+                let rendered = crate::plugins::registry::RendererRegistry::render_builtin("doctags", doc);
+                rendered_document_or_warn(doc, "doctags", rendered)
             };
             (content, None)
         }
@@ -1190,6 +1194,32 @@ fn compute_formatted_content_observed(
         }
     }
     (formatted_content, formatted_pages)
+}
+
+/// Report a built-in rendering failure using the same warning as a registered renderer.
+fn rendered_document_or_warn(
+    doc: &mut InternalDocument,
+    name: &str,
+    rendered: crate::Result<String>,
+) -> Option<String> {
+    match rendered {
+        Ok(text) => Some(text),
+        Err(error) => {
+            report_renderer_failure(doc, name, error);
+            None
+        }
+    }
+}
+
+/// Record a renderer failure for callers that cannot see tracing output.
+fn report_renderer_failure(doc: &mut InternalDocument, name: &str, error: crate::XbergError) {
+    tracing::warn!(renderer = %name, error = %error, "Renderer failed, falling back to plain");
+    // API and binding consumers observe processing warnings rather than tracing output. ~keep
+    crate::core::diagnostics::push_warning(
+        &mut doc.processing_warnings,
+        "output-format",
+        format!("requested output format '{name}' was not rendered ({error}); returned plain text instead"),
+    );
 }
 
 /// Render `doc` with the renderer of `plugins` registered under the name of `output_format`.
@@ -1238,19 +1268,7 @@ fn compute_registry_formatted_content(
             Some(rendered)
         }
         Err(e) => {
-            tracing::warn!(renderer = %name, error = %e, "Renderer failed, falling back to plain");
-            // #208: `tracing::warn!` is invisible to API/binding consumers — the
-            // only channel they can observe is `processing_warnings`. Without
-            // this, a failing or unregistered renderer silently produces plain
-            // text with no way for the caller to detect the fallback. ~keep
-            crate::core::diagnostics::push_warning(
-                &mut doc.processing_warnings,
-                "output-format",
-                format!(
-                    "requested output format '{name}' was not rendered ({e}); \
-                     returned plain text instead"
-                ),
-            );
+            report_renderer_failure(doc, name, e);
             None
         }
     }

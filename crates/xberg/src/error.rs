@@ -729,7 +729,7 @@ impl XbergError {
 
 /// Marks a PDF OCR aggregate's private diagnostic cause while preserving the backend error
 /// itself as the next link in the typed source chain. ~keep
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[derive(Debug, Error)]
 #[error("PDF OCR backend failure")]
 struct PdfOcrFailureCause {
@@ -740,7 +740,7 @@ struct PdfOcrFailureCause {
 }
 
 impl XbergError {
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     #[cfg_attr(alef, alef(skip))]
     pub(crate) fn all_page_ocr_failure(message: String, cli_message: String, first_error: Self) -> Self {
         Self::Ocr {
@@ -752,7 +752,7 @@ impl XbergError {
         }
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn ocr_pipeline_failure(message: String, cli_message: &str, first_error: Option<Self>) -> Self {
         Self::Parsing {
             message,
@@ -767,17 +767,17 @@ impl XbergError {
 
     #[cfg_attr(alef, alef(skip))]
     pub(crate) fn is_all_page_ocr_failure(&self) -> bool {
-        #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(pdf_ocr)]
         {
             matches!(self, Self::Ocr { source: Some(source), .. } if source.is::<PdfOcrFailureCause>())
         }
-        #[cfg(not(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))))]
+        #[cfg(not(pdf_ocr))]
         {
             false
         }
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     #[cfg_attr(alef, alef(skip))]
     pub(crate) fn pdf_ocr_trace_category(&self) -> String {
         use std::error::Error as _;
@@ -791,7 +791,7 @@ impl XbergError {
         }
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     #[cfg_attr(alef, alef(skip))]
     fn extraction_diagnostic_category(&self) -> String {
         use std::error::Error as _;
@@ -811,7 +811,7 @@ impl XbergError {
     #[doc(hidden)]
     #[cfg_attr(alef, alef(skip))]
     pub fn into_cli_extraction_diagnostic(self) -> Self {
-        #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(pdf_ocr)]
         {
             let mut error = self;
             if let Self::Ocr { message, source } | Self::Parsing { message, source } = &mut error
@@ -826,7 +826,7 @@ impl XbergError {
             }
             error
         }
-        #[cfg(not(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))))]
+        #[cfg(not(pdf_ocr))]
         self
     }
 }
@@ -1082,7 +1082,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     #[test]
     fn cli_diagnostic_omits_raw_pdf_ocr_sources_from_debug() {
         use std::error::Error as _;
@@ -1480,7 +1480,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     #[test]
     fn should_classify_an_all_page_ocr_failure_as_its_own_kind() {
         let error = XbergError::all_page_ocr_failure("m".into(), "c".into(), XbergError::ocr("t"));
