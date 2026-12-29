@@ -59,6 +59,12 @@ enum RegionKind {
     Mixed,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageFooter {
+    Centered(usize),
+    LeftAlignedPair,
+}
+
 /// Contiguous run of bold-or-larger-font spans spanning ≥ 2 visual lines
 /// that the XY-cut splitter must treat as an atomic block. Built by
 /// `find_heading_runs` BEFORE recursive partitioning,
@@ -1422,48 +1428,117 @@ impl XYCutStrategy {
             .collect()
     }
 
-    /// Find a connected, isolated styled footer immediately above a page number.
-    /// The caller must independently verify that it spans the column corridor.
+    /// Find an isolated footer immediately above a page number. Centered lines must cross the
+    /// caller's measured corridor. A left-aligned pair needs stronger isolation from the body.
     fn styled_footer_before_page_number(
         spans: &[TextSpan],
         indices: &[usize],
         number: usize,
+        layout: PageFooter,
     ) -> Option<(Vec<usize>, Vec<usize>, f32, f32)> {
+        let line_count = match layout {
+            PageFooter::Centered(count) => count,
+            PageFooter::LeftAlignedPair => 2,
+        };
+        let left_aligned = layout == PageFooter::LeftAlignedPair;
         let n = &spans[number];
         let others: Vec<_> = indices.iter().copied().filter(|&i| i != number).collect();
-        let lines = group_indices_into_lines(spans, &others);
-        let line = lines.last()?;
-        if line.len() <= 1 {
+        let mut lines = group_indices_into_lines(spans, &others);
+        let first = lines.len().checked_sub(line_count)?;
+        let (body_lines, footer_lines) = lines.split_at_mut(first);
+        if body_lines.is_empty() {
             return None;
         }
-        let mut footer = line.clone();
-        footer.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
-        let left = spans[footer[0]].bbox.left();
-        let mut right = left;
-        for &i in &footer {
-            let span = &spans[i];
-            if span.wmode != 0 || span.bbox.left() - right > span.font_size * 0.5 {
+        let mut footer = Vec::new();
+        let mut common_left = f32::NEG_INFINITY;
+        let mut common_right = f32::INFINITY;
+        let mut previous: Option<(Rect, f32)> = None;
+        let mut upper_bottom = None;
+        let mut max_note_size: f32 = 0.0;
+        for line in footer_lines {
+            // Keep the existing single-line path scoped to styled runs. A two-line
+            // footer can have an ordinary unsplit span on either line.
+            if line_count == 1 && line.len() <= 1 {
                 return None;
             }
-            right = right.max(span.bbox.right());
+            line.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
+            let mut bounds = spans[*line.first()?].bbox;
+            let mut size: f32 = 0.0;
+            for &i in line.iter() {
+                let span = &spans[i];
+                if span.wmode != 0 || span.bbox.left() - bounds.right() > span.font_size * 0.5 {
+                    return None;
+                }
+                bounds = bounds.union(&span.bbox);
+                size = size.max(span.font_size);
+            }
+            let center_distance = (n.bbox.center().x - bounds.center().x).abs();
+            if left_aligned {
+                if bounds.width < size * 4.0 {
+                    return None;
+                }
+            } else if !(0.0..=(bounds.width * 0.1).max(size * 2.0)).contains(&center_distance) {
+                return None;
+            }
+            if let Some((upper, upper_size)) = previous {
+                let separation = upper.top() - bounds.bottom();
+                let max_size = size.max(upper_size);
+                if !(0.0..=max_size).contains(&separation)
+                    || (upper_size - size).abs() > max_size * 0.1
+                    || (left_aligned && (upper.left() - bounds.left()).abs() > 1.0)
+                {
+                    return None;
+                }
+            } else {
+                upper_bottom = Some(bounds.bottom());
+                let (footer_edge, body_edge): (f32, fn(&Rect) -> f32) = if line_count == 2 {
+                    (bounds.bottom(), Rect::top)
+                } else {
+                    (bounds.top(), Rect::bottom)
+                };
+                if !body_lines
+                    .iter()
+                    .flatten()
+                    .all(|&i| footer_edge + size * 0.5 <= body_edge(&spans[i].bbox))
+                {
+                    return None;
+                }
+            }
+            common_left = common_left.max(bounds.left());
+            common_right = common_right.min(bounds.right());
+            footer.extend(line.iter().copied());
+            max_note_size = max_note_size.max(size);
+            previous = Some((bounds, size));
         }
-        let top = footer
-            .iter()
-            .map(|&i| spans[i].bbox.top())
-            .fold(f32::NEG_INFINITY, f32::max);
-        let bottom = footer
-            .iter()
-            .map(|&i| spans[i].bbox.bottom())
-            .fold(f32::INFINITY, f32::min);
-        let size = footer.iter().map(|&i| spans[i].font_size).fold(0.0, f32::max);
-        let center_distance = ((n.bbox.left() + n.bbox.right()) - (left + right)).abs() * 0.5;
+        let (lowest, size) = previous?;
+        let (number_edge, footer_edge) = if line_count == 2 {
+            (n.bbox.bottom(), lowest.top())
+        } else {
+            (n.bbox.top(), lowest.bottom())
+        };
         let in_footer = span_mask(&footer);
-        let body: Vec<_> = others.iter().copied().filter(|i| !in_footer.contains(i)).collect();
-        (body.len() > 0
-            && center_distance <= ((right - left) * 0.1).max(size * 2.0)
-            && n.bbox.top() + size * 0.5 <= bottom
-            && body.iter().all(|&i| top + size * 0.5 <= spans[i].bbox.bottom()))
-        .then_some((body, footer, left, right))
+        let body: Vec<_> = others.into_iter().filter(|i| !in_footer.contains(i)).collect();
+        if left_aligned {
+            let body_bounds = body.iter().map(|&i| spans[i].bbox).reduce(|a, b| a.union(&b))?;
+            let mut body_sizes: Vec<_> = body
+                .iter()
+                .map(|&i| &spans[i])
+                .filter(|span| span.bbox.width >= 8.0 * span.font_size)
+                .map(|span| span.font_size)
+                .collect();
+            body_sizes.sort_by(f32::total_cmp);
+            let body_size = *body_sizes.get(body_sizes.len() / 2)?;
+            // A left-aligned note can end before the gutter. Only treat it as a footer
+            // when smaller type and a large blank band distinguish it from a body tail.
+            if !(max_note_size <= body_size * 0.85
+                && body_bounds.top() - upper_bottom? >= body_size * 8.0
+                && (common_left - body_bounds.left()).abs() <= 2.0
+                && (n.bbox.center().x - body_bounds.center().x).abs() <= body_size * 2.0)
+            {
+                return None;
+            }
+        }
+        (number_edge + size * 0.5 <= footer_edge).then_some((body, footer, common_left, common_right))
     }
 
     /// The lowest line of the region and the indices above it, when that line closes the column
@@ -1605,19 +1680,24 @@ impl XYCutStrategy {
                 && text.bytes().all(|b| b.is_ascii_digit())
                 && n.bbox.width <= n.font_size * 4.0
             {
-                if let Some((body, footer, left, right)) =
-                    Self::styled_footer_before_page_number(all_spans, indices, number)
-                {
-                    let body_kind = self.classify_region_kind(all_spans, &body);
-                    if let Some((_, Some((left_end, right_start)))) =
-                        self.detect_columns_with_terminal_label(all_spans, &body, body_kind)
-                        && left < left_end
-                        && right > right_start
+                for layout in [
+                    PageFooter::Centered(2),
+                    PageFooter::LeftAlignedPair,
+                    PageFooter::Centered(1),
+                ] {
+                    if let Some((body, footer, left, right)) =
+                        Self::styled_footer_before_page_number(all_spans, indices, number, layout)
                     {
-                        let mut result = self.partition_indexed_in(all_spans, &body, depth + 1, in_header);
-                        result.push(footer);
-                        result.push(vec![number]);
-                        return result;
+                        let body_kind = self.classify_region_kind(all_spans, &body);
+                        if let Some((_, Some((left_end, right_start)))) =
+                            self.detect_columns_with_terminal_label(all_spans, &body, body_kind)
+                            && (layout == PageFooter::LeftAlignedPair || (left < left_end && right > right_start))
+                        {
+                            let mut result = self.partition_indexed_in(all_spans, &body, depth + 1, in_header);
+                            result.push(footer);
+                            result.push(vec![number]);
+                            return result;
+                        }
                     }
                 }
             }
@@ -1734,15 +1814,20 @@ impl XYCutStrategy {
                     && n.wmode == 0
                     && n.bbox.width <= n.font_size * 4.0;
                 if is_page_number {
-                    if let Some((body, footer, left, right)) =
-                        Self::styled_footer_before_page_number(all_spans, indices, number)
-                        && left < left_end
-                        && right > right_start
-                    {
-                        let mut result = self.partition_indexed_in(all_spans, &body, depth + 1, in_header);
-                        result.push(footer);
-                        result.push(vec![number]);
-                        return result;
+                    for line_count in [2, 1] {
+                        if let Some((body, footer, left, right)) = Self::styled_footer_before_page_number(
+                            all_spans,
+                            indices,
+                            number,
+                            PageFooter::Centered(line_count),
+                        ) && left < left_end
+                            && right > right_start
+                        {
+                            let mut result = self.partition_indexed_in(all_spans, &body, depth + 1, in_header);
+                            result.push(footer);
+                            result.push(vec![number]);
+                            return result;
+                        }
                     }
                     let footer = indices
                         .iter()
