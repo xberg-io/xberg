@@ -337,6 +337,10 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
             text
         });
     };
+    if let Some(slash) = fixed_fraction_slash(chars) {
+        let value = value * 100f64.powi(percent_count(chars) as i32);
+        return render_fraction(value, negative, chars, slash);
+    }
     let last = chars
         .iter()
         .rposition(|(symbol, quoted)| !quoted && matches!(symbol, '0' | '#' | '?'))?;
@@ -347,19 +351,6 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         .filter(|(_, quoted)| !quoted)
         .map(|(symbol, _)| *symbol)
         .collect();
-    if let Some((denominator, end)) = fixed_denominator(chars, last + 1) {
-        if chars[first..=last]
-            .iter()
-            .any(|(symbol, quoted)| *quoted && *symbol != ' ')
-        {
-            return None;
-        }
-        let below = render_literal(&chars[last + 1..end]);
-        let value = value * 100f64.powi(percent_count(chars) as i32);
-        let (number, shows_minus) = fixed_fraction(value, &pattern, denominator, &below)?;
-        let minus = if negative && shows_minus { "-" } else { "" };
-        return Some(format!("{minus}{prefix}{number}{}", render_literal(&chars[end..])));
-    }
     if pattern.contains(['E', 'e', '/']) {
         return None;
     }
@@ -411,53 +402,98 @@ fn join_signed(prefix: &str, number: &str, suffix: &str, negative: bool) -> Stri
     format!("{minus}{prefix}{number}{suffix}")
 }
 
-/// The denominator of a fraction format such as `# ?/4`, and where the text after it starts.
-fn fixed_denominator(chars: &[(char, bool)], start: usize) -> Option<(u32, usize)> {
-    let skip_spaces = |from: usize| from + chars[from..].iter().take_while(|(symbol, _)| *symbol == ' ').count();
-    let slash = skip_spaces(start);
-    if chars.get(slash) != Some(&('/', false)) {
-        return None;
-    }
-    let first = skip_spaces(slash + 1);
-    let digits: String = chars[first..]
-        .iter()
-        .take_while(|(symbol, quoted)| !quoted && symbol.is_ascii_digit())
-        .map(|(symbol, _)| *symbol)
-        .collect();
-    let denominator = digits.parse().ok().filter(|denominator| *denominator > 0)?;
-    Some((denominator, first + digits.len()))
+/// Every whole number up to 2^53 has a float of its own.
+const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
+
+/// Where the slash of a fraction format with a fixed denominator stands, such as `# ?/4`.
+fn fixed_fraction_slash(chars: &[(char, bool)]) -> Option<usize> {
+    let slash = chars.iter().position(|entry| *entry == ('/', false))?;
+    let (symbol, quoted) = chars[slash + 1..].iter().find(|(symbol, _)| *symbol != ' ')?;
+    (!quoted && matches!(symbol, '1'..='9')).then_some(slash)
 }
 
-/// A value as a fraction of `denominator`, with the whole number apart if the pattern has a place for it,
-/// and whether Excel shows the minus of a negative one. `below` is the text from the slash on.
-fn fixed_fraction(value: f64, pattern: &str, denominator: u32, below: &str) -> Option<(String, bool)> {
-    let pattern = pattern.trim();
-    if value > 1e9 || !pattern.chars().all(|symbol| matches!(symbol, '0' | '#' | '?' | ' ')) {
+/// Render a fraction format with a fixed denominator, or `None` to keep the stored value.
+fn render_fraction(value: f64, negative: bool, chars: &[(char, bool)], slash: usize) -> Option<String> {
+    let is_place = |entry: &(char, bool)| !entry.1 && matches!(entry.0, '0' | '#' | '?');
+    let below = slash
+        + 1
+        + chars[slash + 1..]
+            .iter()
+            .take_while(|(symbol, _)| *symbol == ' ')
+            .count();
+    let digits = chars[below..]
+        .iter()
+        .take_while(|(symbol, quoted)| !quoted && symbol.is_ascii_digit());
+    let end = below + digits.clone().count();
+    let denominator: u32 = digits.map(|(symbol, _)| symbol).collect::<String>().parse().ok()?;
+    if chars[end..].iter().any(is_place) {
         return None;
     }
-    let padded = |number: u64, places: &str| format!("{number:0>width$}", width = places.matches('0').count());
-    let parts = (value * f64::from(denominator)).round() as u64;
-    let Some((whole_places, places)) = pattern.rsplit_once(' ') else {
-        return Some((format!("{}{below}", padded(parts, pattern)), parts > 0));
+
+    // The places right before the slash are for the numerator, any before those for the whole number.
+    let above_end = chars[..slash].iter().rposition(is_place)? + 1;
+    let above = chars[..above_end]
+        .iter()
+        .rposition(|entry| !is_place(entry))
+        .map_or(0, |last| last + 1);
+    let whole_end = chars[..above].iter().rposition(is_place).map_or(0, |last| last + 1);
+    let start = chars.iter().position(is_place)?;
+    let above_places = render_literal(&chars[above..above_end]);
+    let whole_places = render_literal(&chars[start.min(whole_end)..whole_end]);
+    if !whole_places
+        .chars()
+        .all(|symbol| matches!(symbol, '0' | '#' | '?' | ','))
+    {
+        return None;
+    }
+
+    let total = (value * f64::from(denominator)).round();
+    if total > MAX_EXACT_INTEGER {
+        return None;
+    }
+    let total = total as u64;
+    let (whole, parts) = (total / u64::from(denominator), total % u64::from(denominator));
+    let sign = if negative && total > 0 { "-" } else { "" };
+    let prefix = render_literal(&chars[..start]);
+    let suffix = render_literal(&chars[end..]);
+    let fraction = render_literal(&chars[above_end..end]);
+    if whole_places.is_empty() {
+        let above = fill_places(&total.to_string(), &above_places);
+        return Some(format!("{sign}{prefix}{above}{fraction}{suffix}"));
+    }
+    if parts == 0 && !above_places.contains('0') {
+        let whole = fill_places(&whole.to_string(), &whole_places);
+        return Some(format!("{sign}{prefix}{whole}{suffix}"));
+    }
+    let whole = fill_places(
+        &if whole > 0 { whole.to_string() } else { String::new() },
+        &whole_places,
+    );
+    let gap = render_literal(&chars[whole_end..above]);
+    let gap = match (whole.is_empty(), above_places.starts_with('0')) {
+        (false, _) => gap,
+        (true, false) => " ".repeat(gap.chars().count()),
+        (true, true) => String::new(),
     };
-    let whole = parts / u64::from(denominator);
-    let rest = parts % u64::from(denominator);
-    let whole_text = if whole == 0 && !whole_places.contains('0') {
-        String::new()
-    } else {
-        padded(whole, whole_places)
-    };
-    let text = if rest > 0 || places.contains('0') {
-        let gap = if whole_text.is_empty() && places.starts_with('0') {
-            ""
-        } else {
-            " "
-        };
-        format!("{whole_text}{gap}{}{below}", padded(rest, places))
-    } else {
-        padded(whole, whole_places)
-    };
-    Some((text, true))
+    let above = fill_places(&parts.to_string(), &above_places);
+    Some(format!("{sign}{prefix}{whole}{gap}{above}{fraction}{suffix}"))
+}
+
+/// Digits in their places: a free `0` place shows a zero, a free `?` a space and a free `#` nothing.
+fn fill_places(digits: &str, places: &str) -> String {
+    let grouping = places.contains(',');
+    let places: Vec<char> = places.chars().filter(|symbol| *symbol != ',').collect();
+    let free = places.len().saturating_sub(digits.len());
+    let mut text: String = places[..free]
+        .iter()
+        .filter_map(|place| match place {
+            '0' => Some('0'),
+            '?' => Some(' '),
+            _ => None,
+        })
+        .collect();
+    text.push_str(digits);
+    if grouping { group_thousands(&text) } else { text }
 }
 
 const GENERAL_WORD: &str = "General";
@@ -1092,11 +1128,23 @@ mod tests {
             (0.99, "# ?/4", "1"),
             (2.5, "# ?/4\" in\"", "2 2/4 in"),
             (5.25, "0/4", "21/4"),
-            (-0.01, "0/4", "0/4"),
             (0.25, "00/4", "01/4"),
+            (0.25, "??/4", " 1/4"),
+            (0.25, "?? ?/4", "   1/4"),
             (1.0, "# 0/4", "1 0/4"),
-            // Text between the places is not laid out, so the stored value stays.
-            (1.25, "# \"x\"?/4", "1.25"),
+            (1.25, "# \"x\"?/4", "1 x1/4"),
+            (1.3, "# ?/10", "1 3/10"),
+            (0.25, "# ??/100", " 25/100"),
+            (6.85, "0/10", "69/10"),
+            (999_999_999.0, "# ?/99", "999999999"),
+        ]);
+        // Excel 16 shows a minus for the first two, `-0` and `-0/4`.
+        assert_shown(&[(-0.01, "# ?/4", "0"), (-0.01, "# 0/4", "0/4"), (-0.01, "0/4", "0/4")]);
+        // These keep the stored value: a denominator that Excel picks, and a numerator past exact floats.
+        assert_shown(&[
+            (1.25, "# ?/?", "1.25"),
+            (0.5, "# ??/??", "0.5"),
+            (999_999_999.0, "# ?/9999999", "999999999"),
         ]);
     }
 
