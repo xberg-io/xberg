@@ -4114,7 +4114,9 @@ class Reporter:
         day = commits[-1]["commit"]["committer"]["date"][:10] if commits and len(commits) == total else None
         return total, day
 
-    def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str], applied: str | None) -> None:
+    def refresh_epic(
+        self, fresh: dict[str, list[Record]], left: list[str], applied: str | None, latest_epic: Record | None
+    ) -> None:
         """Write the epic. `applied` is the last commit that a whole run applied; a push leaves it as it was."""
         if self.epic is None and not self.opened and not left:
             return
@@ -4122,14 +4124,17 @@ class Reporter:
         lines = [f"- #{i['number']} {i['title']}" for i in groups]
         cap = f"limit of {self.a.limit} new issues for a run"
         overflow: dict[str, str] = {}
-        if self.partial and self.epic:
+        if self.partial:
             # Partial results cannot establish that an existing overflow entry is complete or resolved. ~keep
-            for line in self.epic["body"].splitlines():
-                match = re.fullmatch(
-                    r"- not filed yet [(]limit of [0-9]+ new issues for a run[)]: (.+), [0-9]+ documents", line
-                )
-                if match:
-                    overflow[match[1]] = line
+            for epic in (latest_epic, self.epic):
+                if epic is None:
+                    continue
+                for line in epic["body"].splitlines():
+                    match = re.fullmatch(
+                        r"- not filed yet [(]limit of [0-9]+ new issues for a run[)]: (.+), [0-9]+ documents", line
+                    )
+                    if match:
+                        overflow.setdefault(match[1], line)
         for mime in left:
             overflow.setdefault(mime, f"- not filed yet ({cap}): {mime}, {len(fresh[mime])} documents")
         lines.extend(overflow.values())
@@ -4264,22 +4269,21 @@ class Reporter:
         # Prefer the original umbrella even if a newer duplicate was updated more recently.
         epics = [i for i in labelled if i["title"] in (EPIC_TITLE, LEGACY_EPIC_TITLE)]
         self.epic = min(epics, key=lambda issue: issue["number"], default=None)
-        applied = None
-        commits = dict.fromkeys(
-            marker[1]
-            for epic in epics
-            if (marker := re.search(r"<!-- corpus-regression-epic: last (\w+) -->", epic["body"]))
-        )
-        for commit in commits:
+        applied, latest_epic = None, None
+        commits = {}
+        for epic in sorted(epics, key=lambda issue: issue["number"]):
+            if marker := re.search(r"<!-- corpus-regression-epic: last (\w+) -->", epic["body"]):
+                commits.setdefault(marker[1], epic)
+        for commit, epic in commits.items():
             if not self.descends_from(commit):
                 print(f"SKIP {self.a.commit[:7]} is older than {commit[:7]}, which the issues already follow")
                 return
             if applied is None:
-                applied = commit
+                applied, latest_epic = commit, epic
                 continue
             status = self.call("GET", f"compare/{applied}...{commit}")["status"]
             if status == "ahead":
-                applied = commit
+                applied, latest_epic = commit, epic
             elif status not in ("behind", "identical"):
                 raise GhError(f"cannot order corpus regression markers {applied[:7]} and {commit[:7]}")
         # one summary for each day: every run of the day, push or nightly, re-run or not, uses the same one ~keep
@@ -4318,7 +4322,7 @@ class Reporter:
                 print(f"SKIP {r['path']}: #{number} held the same loss and closed after {self.a.commit[:7]} was made")
             else:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
-        self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
+        self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit, latest_epic)
         self.refresh_nights()
 
 

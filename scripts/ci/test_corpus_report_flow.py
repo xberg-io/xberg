@@ -1623,9 +1623,14 @@ class OrderTests(Base):
     def test_should_preserve_the_duplicate_epics_marker_when_a_partial_run_writes(self) -> None:
         group = docs(2)
         duplicate = self.stale_canonical_epic(group, without_marker=True)
+        pending = "- not filed yet (limit of 1 new issues for a run): application/pdf, 3 documents"
+        state = self.forge()
+        state["issues"][str(duplicate)]["body"] += f"\n{pending}\n"
+        self.seed(**state)
         at = self.mark()
         self.ok(part([], ok=["another.epub"], scope="only"), commit=H4, event="push")
         assert self.marker() == H3
+        assert pending in self.issue(self.epic())["body"]
         assert not self.patches(duplicate, at)
 
     def test_should_report_a_fix_after_the_latest_marker_across_epics(self) -> None:
