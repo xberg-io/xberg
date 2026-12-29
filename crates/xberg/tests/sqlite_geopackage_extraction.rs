@@ -319,6 +319,61 @@ async fn should_skip_virtual_generated_columns_before_query_evaluation() {
 }
 
 #[tokio::test]
+async fn should_extract_stored_generated_columns() {
+    let bytes = database_bytes(
+        "CREATE TABLE lines (\
+            quantity INTEGER, \
+            price REAL, \
+            total REAL GENERATED ALWAYS AS (quantity * price) STORED, \
+            note TEXT\
+         ); \
+         INSERT INTO lines (quantity, price, note) VALUES (2, 1.25, 'paid'), (3, 2.5, 'open');",
+    );
+
+    let document = extract_bytes_document(&bytes, SQLITE_MIME, &ExtractionConfig::default())
+        .await
+        .expect("a table with a stored generated column should extract");
+
+    assert_eq!(
+        document.tables[0].cells,
+        vec![
+            vec!["quantity", "price", "total", "note"],
+            vec!["2", "1.25", "2.5", "paid"],
+            vec!["3", "2.5", "7.5", "open"],
+        ]
+    );
+    assert!(document.processing_warnings.is_empty());
+}
+
+#[tokio::test]
+async fn should_warn_about_virtual_generated_columns_left_out() {
+    let bytes = database_bytes(
+        "CREATE TABLE lines (\
+            doubled INTEGER AS (quantity * 2), \
+            quantity INTEGER, \
+            tripled INTEGER AS (quantity * 3) STORED, \
+            \"net, gross\" TEXT AS ('n' || quantity)\
+         ); \
+         INSERT INTO lines (quantity) VALUES (2);",
+    );
+
+    let document = extract_bytes_document(&bytes, SQLITE_MIME, &ExtractionConfig::default())
+        .await
+        .expect("a table with virtual generated columns should extract");
+
+    assert_eq!(
+        document.tables[0].cells,
+        vec![vec!["quantity", "tripled"], vec!["2", "6"]]
+    );
+    assert_eq!(document.processing_warnings.len(), 1);
+    assert_eq!(document.processing_warnings[0].source, "sqlite");
+    assert_eq!(
+        document.processing_warnings[0].message,
+        r#"Table "lines": virtual generated columns are not evaluated and were left out: "doubled", "net, gross""#
+    );
+}
+
+#[tokio::test]
 async fn should_not_evaluate_a_generated_column_that_shadows_rowid_ordering() {
     let bytes = database_bytes(
         "CREATE TABLE records (\

@@ -222,6 +222,48 @@ impl Pix {
         self.grayscale_stats(255, sample_stride).map(|(mean, _)| mean)
     }
 
+    /// Reads a bounded 8 bpp raster, checking cancellation between rows.
+    /// Returns `None` on cancellation and an error for an invalid raster or allocation failure.
+    pub fn grayscale_bytes_cancellable(
+        &self,
+        max_bytes: usize,
+        stopped: &impl Fn() -> bool,
+    ) -> Result<Option<Vec<u8>>> {
+        self.require_grayscale()?;
+        let width = usize::try_from(self.width()).map_err(|_| TesseractError::InvalidImageData)?;
+        let height = usize::try_from(self.height()).map_err(|_| TesseractError::InvalidImageData)?;
+        let count = width.checked_mul(height).ok_or(TesseractError::InvalidImageData)?;
+        if count == 0 || count > max_bytes {
+            return Err(TesseractError::InvalidImageData);
+        }
+        if stopped() {
+            return Ok(None);
+        }
+        // SAFETY: this live 8 bpp Pix owns its pixel data; the stride is in
+        // 32-bit words. No mutable reference is created while reading it.
+        let stride = unsafe { pixGetWpl(self.ptr) };
+        let data = unsafe { pixGetData(self.ptr) };
+        if stride <= 0 || (stride as usize) < width.div_ceil(4) || data.is_null() {
+            return Err(TesseractError::OcrError);
+        }
+        let stride = stride as usize;
+        let words = stride.checked_mul(height).ok_or(TesseractError::InvalidImageData)?;
+        // SAFETY: a live Pix provides stride * height words and keeps them
+        // allocated for the duration of this read.
+        let raster = unsafe { std::slice::from_raw_parts(data, words) };
+        let mut out = Vec::new();
+        out.try_reserve_exact(count).map_err(|_| TesseractError::OcrError)?;
+        for row in raster.chunks_exact(stride) {
+            if stopped() {
+                return Ok(None);
+            }
+            for x in 0..width {
+                out.push((row[x / 4] >> (24 - 8 * (x % 4))) as u8);
+            }
+        }
+        Ok(Some(out))
+    }
+
     /// Reads every pixel of an 8 bpp grayscale Pix into a byte-per-pixel buffer,
     /// in left-to-right, top-to-bottom order.
     ///
