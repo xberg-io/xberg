@@ -22,7 +22,7 @@ pub(in crate::extraction::docx) enum Place {
     /// In a tracked deletion. What it refers to goes with it if nothing kept refers to that.
     Deleted,
     /// In content that is left out for another reason, such as the old place of moved text or hidden
-    /// text. The reference counts for nothing.
+    /// text. The reference counts for nothing, unless a tracked deletion surrounds it.
     LeftOut,
 }
 
@@ -36,43 +36,49 @@ impl Place {
     }
 }
 
-/// What a story (the body, a header, a footer or a note) or one of its text boxes refers to, in its
-/// kept content and in its tracked deletions.
+impl References {
+    fn extend(&mut self, other: Self) {
+        self.notes.extend(other.notes);
+        self.comments.extend(other.comments);
+    }
+}
+
+/// What a story (the body, a header, a footer or a note) or one of its text boxes refers to, by the
+/// place of the reference.
 #[derive(Debug, Default)]
 pub(in crate::extraction::docx) struct StoryReferences {
     live: References,
     deleted: References,
+    left_out: References,
 }
 
 impl StoryReferences {
-    fn at(&mut self, place: Place) -> Option<&mut References> {
+    fn at(&mut self, place: Place) -> &mut References {
         match place {
-            Place::Kept => Some(&mut self.live),
-            Place::Deleted => Some(&mut self.deleted),
-            Place::LeftOut => None,
+            Place::Kept => &mut self.live,
+            Place::Deleted => &mut self.deleted,
+            Place::LeftOut => &mut self.left_out,
         }
     }
 
     pub(in crate::extraction::docx) fn add_note(&mut self, note_type: NoteType, id: &str, place: Place) {
-        if let Some(references) = self.at(place) {
-            references.notes.insert((note_type, id.to_string()));
-        }
+        self.at(place).notes.insert((note_type, id.to_string()));
     }
 
     pub(in crate::extraction::docx) fn add_comment(&mut self, id: &str, place: Place) {
-        if let Some(references) = self.at(place) {
-            references.comments.insert(id.to_string());
-        }
+        self.at(place).comments.insert(id.to_string());
     }
 
-    /// Add what a text box at `place` refers to. The deletions in it are deletions wherever it is.
+    /// Add what a text box at `place` refers to. A deletion around the text box also deletes what
+    /// is hidden in it, and the deletions in it are deletions wherever it is.
     pub(super) fn add_text_box(&mut self, text_box: Self, place: Place) {
-        if let Some(references) = self.at(place) {
-            references.notes.extend(text_box.live.notes);
-            references.comments.extend(text_box.live.comments);
-        }
-        self.deleted.notes.extend(text_box.deleted.notes);
-        self.deleted.comments.extend(text_box.deleted.comments);
+        self.at(place).extend(text_box.live);
+        self.deleted.extend(text_box.deleted);
+        self.at(match place {
+            Place::Deleted => Place::Deleted,
+            Place::Kept | Place::LeftOut => Place::LeftOut,
+        })
+        .extend(text_box.left_out);
     }
 }
 
@@ -80,12 +86,12 @@ impl StoryReferences {
 /// it, so [`Self::dropped`] decides only when every story has been read.
 #[derive(Debug, Default)]
 pub(super) struct DocumentReferences {
-    /// How many kept stories refer to each note and comment.
-    live_notes: AHashMap<NoteId, usize>,
-    live_comments: AHashMap<String, usize>,
+    /// What the body, the headers and the footers refer to.
+    live: References,
+    /// What the tracked deletions of all stories, also of the notes, refer to.
     deleted: References,
-    /// What each note refers to, for when it is dropped.
-    of_notes: AHashMap<NoteId, Vec<References>>,
+    /// What the kept content of each note refers to.
+    of_notes: AHashMap<NoteId, References>,
 }
 
 /// The notes and comments that are not kept.
@@ -95,70 +101,58 @@ pub(super) struct DroppedReferences(References);
 impl DocumentReferences {
     /// Add the body, a header or a footer.
     pub(super) fn add(&mut self, story: StoryReferences) {
-        self.count(story);
+        self.live.extend(story.live);
+        self.deleted.extend(story.deleted);
     }
 
     pub(super) fn add_note(&mut self, note_type: NoteType, id: &str, story: StoryReferences) {
-        let references = self.count(story);
         self.of_notes
             .entry((note_type, id.to_string()))
             .or_default()
-            .push(references);
+            .extend(story.live);
+        self.deleted.extend(story.deleted);
     }
 
-    fn count(&mut self, story: StoryReferences) -> References {
-        for note in &story.live.notes {
-            *self.live_notes.entry(note.clone()).or_default() += 1;
-        }
-        for comment in &story.live.comments {
-            *self.live_comments.entry(comment.clone()).or_default() += 1;
-        }
-        self.deleted.notes.extend(story.deleted.notes);
-        self.deleted.comments.extend(story.deleted.comments);
-        story.live
-    }
+    /// The notes and comments that only deleted content refers to, if need be through other notes.
+    /// One that nothing refers to is kept, and so is what it refers to itself.
+    pub(super) fn dropped(self) -> DroppedReferences {
+        let deleted_notes = self.reached_from(self.deleted.notes.iter());
+        let unreferenced = self.of_notes.keys().filter(|note| !deleted_notes.contains(note));
+        let kept_notes = self.reached_from(self.live.notes.iter().chain(unreferenced));
+        let dropped_notes: AHashSet<&NoteId> = deleted_notes.difference(&kept_notes).copied().collect();
 
-    /// The notes and comments that only deleted content refers to. What a dropped note refers to
-    /// is deleted with it.
-    pub(super) fn dropped(mut self) -> DroppedReferences {
-        let mut dropped = References::default();
-        let mut open: Vec<NoteId> = std::mem::take(&mut self.deleted.notes)
+        let comments_of = |notes: &AHashSet<&NoteId>| -> AHashSet<&String> {
+            notes
+                .iter()
+                .filter_map(|note| self.of_notes.get(*note))
+                .flat_map(|references| &references.comments)
+                .collect()
+        };
+        let kept_comments = comments_of(&kept_notes);
+        let dropped_comments = comments_of(&dropped_notes)
             .into_iter()
-            .filter(|note| !self.live_notes.contains_key(note))
-            .collect();
-        while let Some(note) = open.pop() {
-            for references in self.of_notes.remove(&note).into_iter().flatten() {
-                for other in references.notes {
-                    if release(&mut self.live_notes, &other) {
-                        open.push(other);
-                    }
-                }
-                for comment in references.comments {
-                    release(&mut self.live_comments, &comment);
-                    self.deleted.comments.insert(comment);
-                }
-            }
-            dropped.notes.insert(note);
-        }
-        dropped.comments = self.deleted.comments;
-        dropped
-            .comments
-            .retain(|comment| !self.live_comments.contains_key(comment));
-        DroppedReferences(dropped)
-    }
-}
+            .chain(&self.deleted.comments)
+            .filter(|comment| !self.live.comments.contains(*comment) && !kept_comments.contains(comment));
 
-/// Take one kept story away from what refers to `id`, and return whether it was the last one.
-fn release<K: std::hash::Hash + Eq>(live: &mut AHashMap<K, usize>, id: &K) -> bool {
-    let Some(stories) = live.get_mut(id) else {
-        return false;
-    };
-    *stories -= 1;
-    let last = *stories == 0;
-    if last {
-        live.remove(id);
+        DroppedReferences(References {
+            comments: dropped_comments.cloned().collect(),
+            notes: dropped_notes.into_iter().cloned().collect(),
+        })
     }
-    last
+
+    /// The notes in `start` and every note that the kept content of one of them leads to.
+    fn reached_from<'a>(&'a self, start: impl Iterator<Item = &'a NoteId>) -> AHashSet<&'a NoteId> {
+        let mut reached = AHashSet::new();
+        let mut open: Vec<&NoteId> = start.collect();
+        while let Some(note) = open.pop() {
+            if reached.insert(note)
+                && let Some(references) = self.of_notes.get(note)
+            {
+                open.extend(&references.notes);
+            }
+        }
+        reached
+    }
 }
 
 impl DroppedReferences {

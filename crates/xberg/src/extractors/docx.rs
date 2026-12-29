@@ -4407,14 +4407,17 @@ mod tests {
         }
     }
 
-    /// The body deletes its reference to note 7 and comment 7. `other` is what else refers to them.
-    async fn note_and_comment_7_stay_next_to_a_deleted_reference(other: &str, other_notes: &str) -> (bool, bool) {
-        let marks = r#"<w:r><w:footnoteReference w:id="7"/></w:r><w:r><w:commentReference w:id="7"/></w:r>"#;
+    /// A paragraph that deletes its reference to note 7 and comment 7.
+    const DELETED_MARKS: &str = r#"<w:p><w:del w:id="9" w:author="A"><w:r><w:footnoteReference w:id="7"/><w:commentReference w:id="7"/></w:r></w:del></w:p>"#;
+
+    /// Whether note 7 and comment 7 stay next to what refers to them: `body`, the last runs of the
+    /// note itself and `other_notes`.
+    async fn note_and_comment_7_stay(body: &str, in_note: &str, other_notes: &str) -> (bool, bool) {
         let document = format!(
-            r#"<w:document {PART_NS} xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:r><w:t>Body</w:t></w:r><w:del w:id="9" w:author="A">{marks}</w:del></w:p>{other}</w:body></w:document>"#
+            r#"<w:document {PART_NS} xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p>{body}</w:body></w:document>"#
         );
         let footnotes = format!(
-            r#"<w:footnotes {PART_NS}>{other_notes}<w:footnote w:id="7"><w:p><w:r><w:t>The note</w:t></w:r></w:p>{}</w:footnote></w:footnotes>"#,
+            r#"<w:footnotes {PART_NS}>{other_notes}<w:footnote w:id="7"><w:p><w:r><w:t>The note</w:t></w:r>{in_note}</w:p>{}</w:footnote></w:footnotes>"#,
             picture_paragraph("rId1", "chart")
         );
         let comments = format!(
@@ -4451,7 +4454,7 @@ mod tests {
             .images
             .iter()
             .any(|image| image.source_path.as_deref() == Some("media/chart.png"));
-        assert_eq!(has_picture, has_note, "{other}: {plain}");
+        assert_eq!(has_picture, has_note, "{body}: {plain}");
         (has_note, plain.contains("The comment"))
     }
 
@@ -4490,9 +4493,97 @@ mod tests {
                 }
             }
             for (other, is_kept) in cases {
-                let stays = note_and_comment_7_stay_next_to_a_deleted_reference(&other, "").await;
+                let stays = note_and_comment_7_stay(&format!("{DELETED_MARKS}{other}"), "", "").await;
                 assert_eq!(stays, (is_kept, is_kept), "{other}");
             }
+        }
+    }
+
+    /// A hidden reference counts for nothing, but a deletion around it takes the note and the comment
+    /// with it, also when the reference is in a text box.
+    #[tokio::test]
+    async fn a_deletion_takes_what_a_hidden_reference_in_it_refers_to() {
+        let hidden =
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:footnoteReference w:id="7"/><w:commentReference w:id="7"/></w:r>"#;
+        let content = format!("<w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r>{hidden}</w:p></w:txbxContent>");
+        for runs in [
+            hidden.to_string(),
+            format!("<w:r><w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict></w:r>"),
+            format!("<w:r><w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing></w:r>"),
+        ] {
+            let deleted = format!(r#"<w:p><w:del w:id="8" w:author="A">{runs}</w:del></w:p>"#);
+            assert_eq!(
+                note_and_comment_7_stay(&deleted, "", "").await,
+                (false, false),
+                "{runs}"
+            );
+            let not_deleted = format!("<w:p>{runs}</w:p>");
+            assert_eq!(
+                note_and_comment_7_stay(&not_deleted, "", "").await,
+                (true, true),
+                "{runs}"
+            );
+        }
+    }
+
+    /// The deletion of a row or cell is marked in its properties, also in the table of a text box.
+    #[tokio::test]
+    async fn a_deleted_row_or_cell_of_a_text_box_takes_its_references_with_it() {
+        let marks = r#"<w:r><w:footnoteReference w:id="7"/><w:commentReference w:id="7"/></w:r>"#;
+        for (row_mark, cell_mark, is_kept) in [
+            (r#"<w:del w:id="8" w:author="A"/>"#, "", false),
+            (r#"<w:del w:id="8" w:author="A"></w:del>"#, "", false),
+            ("", r#"<w:cellDel w:id="8" w:author="A"/>"#, false),
+            ("<w:cantSplit/>", "<w:noWrap/>", true),
+            // The old properties of a tracked change delete nothing.
+            (
+                r#"<w:trPrChange w:id="8" w:author="A"><w:trPr><w:del w:id="9" w:author="A"/></w:trPr></w:trPrChange>"#,
+                r#"<w:tcPrChange w:id="8" w:author="A"><w:tcPr><w:cellDel w:id="9" w:author="A"/></w:tcPr></w:tcPrChange>"#,
+                true,
+            ),
+        ] {
+            let content = format!(
+                "<w:txbxContent><w:tbl><w:tr><w:trPr>{row_mark}</w:trPr><w:tc><w:tcPr>{cell_mark}</w:tcPr><w:p>{marks}</w:p></w:tc></w:tr></w:tbl><w:p/></w:txbxContent>"
+            );
+            for text_box in [
+                format!("<w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict>"),
+                format!("<w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing>"),
+            ] {
+                let body = format!("<w:p><w:r>{text_box}</w:r></w:p>");
+                let stays = note_and_comment_7_stay(&body, "", "").await;
+                assert_eq!(stays, (is_kept, is_kept), "{row_mark}{cell_mark}: {text_box}");
+            }
+        }
+    }
+
+    /// Notes that refer to themselves or to each other don't keep each other. Only kept content
+    /// outside of them does, or that nothing at all leads to them.
+    #[tokio::test]
+    async fn notes_that_refer_to_each_other_do_not_outlive_a_deletion() {
+        let note = |id: u32| format!(r#"<w:r><w:footnoteReference w:id="{id}"/></w:r>"#);
+        let comment = r#"<w:r><w:commentReference w:id="7"/></w:r>"#;
+        let deleted_row = format!(
+            r#"<w:tbl><w:tr><w:trPr><w:del w:id="8" w:author="A"/></w:trPr><w:tc><w:p>{}</w:p></w:tc></w:tr></w:tbl>"#,
+            note(7)
+        );
+        let kept = format!("<w:p>{}</w:p>", note(8));
+        let itself = (format!("{}{comment}", note(7)), String::new());
+        let each_other = (
+            note(8),
+            format!(
+                r#"<w:footnote w:id="8"><w:p><w:r><w:t>Next note</w:t></w:r>{}{comment}</w:p></w:footnote>"#,
+                note(7)
+            ),
+        );
+        for ((in_note, other_notes), body, is_kept) in [
+            (&itself, deleted_row.clone(), false),
+            (&itself, String::new(), true),
+            (&each_other, deleted_row.clone(), false),
+            (&each_other, format!("{deleted_row}{kept}"), true),
+            (&each_other, String::new(), true),
+        ] {
+            let stays = note_and_comment_7_stay(&body, in_note, other_notes).await;
+            assert_eq!(stays, (is_kept, is_kept), "{body} with {in_note}");
         }
     }
 
@@ -4507,8 +4598,8 @@ mod tests {
             (r#"w:id="5""#, true),
         ] {
             let other_note = format!("<w:footnote {note}>{content}</w:footnote>");
-            let body = r#"<w:p><w:r><w:footnoteReference w:id="5"/></w:r></w:p>"#;
-            let stays = note_and_comment_7_stay_next_to_a_deleted_reference(body, &other_note).await;
+            let body = format!(r#"{DELETED_MARKS}<w:p><w:r><w:footnoteReference w:id="5"/></w:r></w:p>"#);
+            let stays = note_and_comment_7_stay(&body, "", &other_note).await;
             assert_eq!(stays, (is_kept, is_kept), "{note}");
         }
     }
