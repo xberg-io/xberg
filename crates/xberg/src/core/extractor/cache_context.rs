@@ -733,6 +733,7 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     {
         use crate::extractors::{docx::DocxExtractor, ppt::PptExtractor, pptx::PptxExtractor};
         if handles(DocxExtractor.supported_mime_types())
+            || handles(crate::extractors::RtfExtractor::new().supported_mime_types())
             || handles(PptxExtractor.supported_mime_types())
             || handles(PptExtractor.supported_mime_types())
         {
