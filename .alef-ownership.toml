@@ -700,6 +700,7 @@ owned_paths = [
   "docs-site/src/snippets-generated/rust/error/error_translation_max_segment_chars_zero.md",
   "docs-site/src/snippets-generated/rust/error/error_unknown_output_format.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_ass.md",
+  "docs-site/src/snippets-generated/rust/format_specific/format_avro.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_flac.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_fods.md",
   "docs-site/src/snippets-generated/rust/format_specific/format_fodt.md",

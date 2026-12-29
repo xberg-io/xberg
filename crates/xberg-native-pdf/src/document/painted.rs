@@ -116,6 +116,21 @@ impl ContentVisitor for PaintStream<'_> {
 }
 
 impl PdfDocument {
+    /// Whether a read so far met a `/PlacedPDF` tag, so that a page can have added text
+    /// ([`PdfDocument::shown_placed_spans`]).
+    pub fn saw_placed_text(&self) -> bool {
+        self.saw_placed_text.load(Ordering::Relaxed)
+    }
+
+    /// Note a `/PlacedPDF` tag, and say whether this reader judges its text by what the page shows.
+    /// Only the reader of [`PdfDocument::shown_placed_spans`] does.
+    pub(crate) fn judges_placed_visibility(&self, has_tag: bool) -> bool {
+        if has_tag {
+            self.saw_placed_text.store(true, Ordering::Relaxed);
+        }
+        self.placed_text_by_visibility.load(Ordering::Relaxed)
+    }
+
     /// Keep white text even where nothing painted lies under it. By default such text is dropped
     /// as unseen; a page whose painted content the check cannot fully resolve keeps it either way.
     /// Set it before reading pages: changing it empties the per-page span and character caches.

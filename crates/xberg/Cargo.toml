@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 142 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 143 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -192,6 +192,7 @@ office = [
 # can be built standalone; `office` re-includes it for backward compatibility.
 notebook = ["html", "dep:unicode-width"]
 hwp = ["dep:cfb", "dep:flate2"]
+avro = ["dep:flate2"]
 hwpx = ["dep:unhwp", "dep:zip", "dep:quick-xml"]
 iwork = ["dep:zip", "dep:snap"]
 email = [
@@ -796,6 +797,7 @@ prometheus = ["api", "otel", "dep:opentelemetry-prometheus", "dep:prometheus"]
 # pure Rust and already compiled into this wasm-target build via `hwp`/base deps; `rayon` is
 # also `cfg(not(wasm32))`-gated out by unhwp itself. See `wasm-target` for the enabling flag.
 no-ort-target = [
+    "avro",
     "pdf",
     "html",
     "xml",
@@ -926,6 +928,7 @@ android-target = [
 # crates reach it via per-crate `[[crates.<x>.target_dep_overrides]]` blocks
 # in `alef.toml`.
 windows-target = [
+    "avro",
     "pdf",
     "ocr",
     "chunking",
@@ -1081,6 +1084,7 @@ windows-target = [
 # Everything else mirrors `windows-target` 1:1 — see its per-item comments
 # above for the individual pure-Rust-on-Windows rationale. ~keep
 windows-gnu-target = [
+    "avro",
     "pdf",
     "ocr",
     "chunking",
@@ -1163,6 +1167,7 @@ mobile = ["formats", "analysis", "ocr", "tree-sitter", "api-types", "tokio-runti
 formats = ["formats-no-heic", "heic"]
 # `formats` without `heic`, for xberg-cli's `formats-no-heic` opt-out and `binstall` profiles.
 formats-no-heic = [
+    "avro",
     "pdf",
     "excel",
     "office",

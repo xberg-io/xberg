@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 142 file formats across 173 unique file extensions and accepts 69 compatibility MIME aliases.
+Xberg supports 143 file formats across 174 unique file extensions and accepts 71 compatibility MIME aliases.
 
 ## Overview
 
@@ -60,6 +60,14 @@ pages, and rendered geometry are outside the stored-text extraction path.
 XPS and OpenXPS extraction reads stored `Glyphs` Unicode text in package and XML order.
 Visual positioning, layout, fonts, glyph-index decoding, images, and vector rendering are
 outside this extraction path.
+
+### Structured Data
+
+| Format | Extension | MIME Type | Extraction | Scope |
+| ------ | --------- | --------- | ---------- | ----- |
+| Avro Object Container File | `.avro` | `application/avro` | Native Rust | Flat scalar records with null and raw Deflate codecs |
+
+With the `avro` feature, Xberg returns records with at least one field as a table in schema order. Nullable scalar values use empty cells, and bytes are formatted as lowercase hexadecimal. Nested records, maps, arrays, enums, fixed values, logical types, and other codecs are outside this extraction path.
 
 ### Text & Markup
 
