@@ -2753,6 +2753,8 @@ pub struct TextExtractor<'doc> {
     /// matrices (e.g., the same XObject stamped at different positions on a page),
     /// while still preventing infinite recursion (same ref + same CTM).
     processed_xobjects: HashSet<crate::document::XObjectPlacement>,
+    // Only Forms whose tracked operator walk cannot emit text or invoke another Form.
+    paint_only_forms: HashSet<ObjectRef>,
     /// Placements visited below the current top-level invocation, in walk order.
     nested_xobject_placements: Vec<crate::document::XObjectPlacement>,
     /// Cached XObject name → ObjectRef mapping for current resources context.
