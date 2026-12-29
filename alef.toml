@@ -3635,6 +3635,9 @@ result_is_json_struct = true
 [crates.e2e.calls.map_url.overrides.swift]
 unnamed_arg_indices = [0, 1]
 
+[crates.e2e.calls.map_url.overrides.java]
+options_type = "UrlExtractionConfig"
+
 [crates.e2e.calls.map_url.overrides.node]
 options_type = "UrlExtractionConfig"
 
@@ -3660,6 +3663,9 @@ result_is_json_struct = true
 
 [crates.e2e.calls.classify_chunks_owned.overrides.swift]
 unnamed_arg_indices = [0, 1]
+
+[crates.e2e.calls.classify_chunks_owned.overrides.java]
+options_type = "ChunkClassificationConfig"
 
 [crates.e2e.calls.classify_chunks_owned.overrides.node]
 options_type = "ChunkClassificationConfig"
@@ -3688,6 +3694,9 @@ result_is_json_struct = true
 
 [crates.e2e.calls.redact_external.overrides.swift]
 unnamed_arg_indices = [0, 1, 2, 3, 4]
+
+[crates.e2e.calls.redact_external.overrides.java]
+options_type = "RedactionConfig"
 
 [crates.e2e.calls.redact_external.overrides.node]
 options_type = "RedactionConfig"
