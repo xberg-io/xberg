@@ -618,7 +618,7 @@ impl PlacedPaint {
     }
 
     /// Reusing a first-draw glyph requires the same unclipped caller state.
-    pub(super) fn plain_replay_entry(&self) -> bool {
+    pub(super) fn plain_replay_entry(&self, additional_saves: usize) -> bool {
         self.state.clip.is_none()
             && self.state.frame.is_none()
             && self.state.shape.is_none()
@@ -626,6 +626,10 @@ impl PlacedPaint {
             && self.path.is_none()
             && self.pending_clip.is_none()
             && self.cover_replay.is_none()
+            && self.overflow == 0
+            && self.saved.len().checked_add(additional_saves).is_some_and(|depth| {
+                depth < crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH
+            })
     }
 
     /// Publish the later draw orders only after the entire replay succeeds.
@@ -1314,6 +1318,24 @@ mod tests {
                 .collect::<String>();
             assert_eq!(visible, expected, "clip width {draw_clip_width}, later cover {later_cover}");
         }
+    }
+
+    #[test]
+    fn replay_entry_requires_room_in_the_independent_paint_stack() {
+        let mut paint = PlacedPaint::new(true);
+        let capacity = crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH;
+        for _ in 0..capacity - 1 - 17 {
+            paint.save();
+        }
+        assert!(paint.plain_replay_entry(17));
+        paint.save();
+        assert!(!paint.plain_replay_entry(17));
+        for _ in 0..18 {
+            paint.save();
+        }
+        assert!(!paint.plain_replay_entry(1));
+        paint.restore();
+        assert!(!paint.plain_replay_entry(1));
     }
 
     #[test]

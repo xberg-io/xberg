@@ -8,6 +8,7 @@ use crate::content::walk::ContentWalk;
 const MAX_BYTES: usize = 16 * 1024;
 const MAX_OPERATORS: usize = 256;
 const MAX_SHOWS: usize = 32;
+const MAX_SAVES: usize = 16;
 
 /// Only the state that can vary for the admitted, explicitly positioned leaf grammar is retained.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,7 +43,10 @@ impl<'doc> TextExtractor<'doc> {
                 .marked_content_stack
                 .iter()
                 .all(|scope| scope.actual_text.is_none())
-            && self.placed_paint.plain_replay_entry()
+            // The implicit Form frame and every certified q must fit in both
+            // independent stacks. Overflow saves do not isolate nested state.
+            && self.state_stack.has_save_capacity(1 + MAX_SAVES)
+            && self.placed_paint.plain_replay_entry(1 + MAX_SAVES)
             && state.char_space == 0.0
             && state.word_space == 0.0
             && state.horizontal_scaling == 100.0
@@ -103,7 +107,7 @@ impl<'doc> TextExtractor<'doc> {
             let ordinal = operators;
             operators += 1;
             match (phase, op) {
-                (0, Operator::SaveState) if depth < 16 => depth += 1,
+                (0, Operator::SaveState) if depth < MAX_SAVES => depth += 1,
                 (0, Operator::RestoreState) if depth > 0 => depth -= 1,
                 (0, Operator::Cm { .. } | Operator::SetFillGray { .. } | Operator::SetFillRgb { .. }) => {}
                 (0, Operator::Rectangle { .. }) => phase = 5,
