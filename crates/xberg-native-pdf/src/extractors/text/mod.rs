@@ -1839,6 +1839,8 @@ struct TjBuffer {
     is_monospace: bool,
     /// Per-character advance widths in text-space units (before user_h_scale).
     char_widths: Vec<f32>,
+    /// The `TJ` offsets folded into the last of `char_widths`, and the count of widths then.
+    trailing_offset: (usize, f32),
     /// Per-character glyph widths without `Tc`, `Tw` or `TJ` adjustments, in the same units.
     glyph_widths: Vec<f32>,
     /// Pre-computed user-space position (CTM applied to text matrix origin).
@@ -1848,6 +1850,8 @@ struct TjBuffer {
     /// Pre-computed horizontal scale factor (T_m × CTM).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
+    /// `Tm × CTM` at the start of the run, for where its glyphs lie on the page.
+    rendering: Matrix,
     /// Page-space image of the text-space y unit vector under `Tm × CTM`.
     /// A vertical-writing run advances along this axis with `accumulated_width`
     /// (ISO 32000-1 §9.4.4), so its bbox must be built from this image instead
@@ -2143,10 +2147,12 @@ impl TjBuffer {
             is_italic,
             is_monospace,
             char_widths: Vec::new(),
+            trailing_offset: (0, 0.0),
             glyph_widths: Vec::new(),
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
+            rendering: state.text_matrix.multiply(&state.ctm),
             user_v_axis,
             user_across,
             sheared: Matrix::shears_upright_run(&state.text_matrix, &state.ctm),
@@ -2390,6 +2396,12 @@ impl TjBuffer {
             text_len,
             width_before: before,
         });
+    }
+
+    /// The part of the last width that a `TJ` offset after its glyph added, in text space.
+    fn offset_after_last_glyph(&self) -> f32 {
+        let (count, offset) = self.trailing_offset;
+        if count == self.char_widths.len() { offset } else { 0.0 }
     }
 
     /// Adds the width of a show to the run and, when the show moved the pen, ends the record a
@@ -2716,6 +2728,8 @@ pub struct TextExtractor<'doc> {
     pub(crate) invisible_text_page: Option<usize>,
     /// Sequence number and bounds of each emitted white span.
     invisible_spans: Vec<(usize, Rect)>,
+    /// The paths, clips and fills that decide which `/PlacedPDF` text the page shows.
+    placed_paint: PlacedPaint,
     /// Painted regions of `invisible_text_page`, read at the first white glyph of a char run
     /// (`None` until then).
     char_painted_regions: Option<Option<Arc<Vec<Rect>>>>,
@@ -3168,6 +3182,8 @@ mod ocr_layer_rows;
 mod operators;
 pub(crate) use operators::ext_g_state_font;
 mod ordering_snap;
+mod placed_paint;
+use placed_paint::PlacedPaint;
 mod redraw;
 mod run;
 mod script_stack;

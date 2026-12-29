@@ -51,6 +51,7 @@ impl<'doc> TextExtractor<'doc> {
             skip_nonpainting_text: false,
             invisible_text_page: None,
             invisible_spans: Vec::new(),
+            placed_paint: PlacedPaint::default(),
             char_painted_regions: None,
             chars: Vec::new(),
             after_ligature: false,
