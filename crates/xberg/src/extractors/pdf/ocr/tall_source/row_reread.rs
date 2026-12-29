@@ -1,7 +1,9 @@
 use super::{
-    ExtractedDocument, MAX_SOURCE_PIXELS, MIN_LIGHT_SAMPLE, OcrBackend, OcrConfig, Range, Source, certified_strip_lines,
+    ExtractedDocument, MAX_SOURCE_PIXELS, MIN_LIGHT_SAMPLE, OcrBackend, OcrConfig, Range, Source,
+    certified_strip_lines_in_frame,
 };
 use crate::ocr_receipt::OcrReadReceipt;
+use crate::plugins::{OcrPageRead, set::PluginSet};
 use crate::types::{OcrBoundingGeometry, OcrElementLevel};
 use std::sync::Arc;
 
@@ -155,7 +157,7 @@ pub(super) async fn reread(
     strip: &Range<u32>,
     ink: &[Range<u32>],
     result: &ExtractedDocument,
-    (backend, config): (&Arc<dyn OcrBackend>, &OcrConfig),
+    (backend, config, plugins): (&Arc<dyn OcrBackend>, &OcrConfig, &PluginSet),
     cancelled: impl Fn() -> bool,
     read_error: &std::sync::OnceLock<crate::XbergError>,
 ) -> crate::Result<Option<[ExtractedDocument; 3]>> {
@@ -198,6 +200,7 @@ pub(super) async fn reread(
         SINGLE_LINE
     };
     tesseract.psm = Some(verification_psm);
+    let builtin_tesseract = plugins.ocr().read().is_builtin_tesseract(backend);
     let mut parts: Vec<ExtractedDocument> = Vec::with_capacity(EXTRA_CALLS);
     for (index, rows) in [narrow, wide.clone(), strip.start..wide.start, wide.end..strip.end]
         .into_iter()
@@ -213,7 +216,15 @@ pub(super) async fn reread(
         if !read_config.admit_optional_read() {
             return Ok(None);
         }
-        let read = backend.process_image_owned(bytes::Bytes::from(png), read_config).await;
+        let bytes = bytes::Bytes::from(png);
+        let read = if builtin_tesseract {
+            backend.process_page(bytes, read_config).await
+        } else {
+            backend
+                .process_image_owned(bytes, read_config)
+                .await
+                .map(OcrPageRead::from)
+        };
         if cancelled() || matches!(read, Err(crate::XbergError::Cancelled)) {
             return Err(crate::XbergError::Cancelled);
         }
@@ -224,7 +235,9 @@ pub(super) async fn reread(
                 return Ok(None);
             }
         };
-        if !certified_strip_lines(&read, source.width, &rows, ink) {
+        let size = read.processed_size;
+        let read = read.document;
+        if !certified_strip_lines_in_frame(&read, size, source.width, &rows, ink) {
             return Ok(None);
         }
         if index < 2
@@ -296,11 +309,31 @@ fn joined_line(first: &str, second: &str, combined: &str, inserted_letters: usiz
 mod tests {
     use super::*;
 
+    #[test]
+    fn strip_certification_uses_the_typed_frame() {
+        let mut read = crate::plugins::OcrPageRead::from(report(22, &[("line", 1, 20, 8)]));
+        read.document.metadata.additional.clear();
+        assert!(certified_strip_lines_in_frame(
+            &read.document,
+            read.processed_size,
+            32,
+            &(0..22),
+            &[8..14],
+        ));
+        assert!(!certified_strip_lines_in_frame(
+            &read.document,
+            Some((32, 38)),
+            32,
+            &(0..22),
+            &[8..14],
+        ));
+    }
+
     struct LayoutBackend(Arc<std::sync::Mutex<Vec<i32>>>);
 
     impl crate::plugins::Plugin for LayoutBackend {
         fn name(&self) -> &str {
-            "split-row-layout-control"
+            crate::plugins::registry::TESSERACT
         }
         fn version(&self) -> String {
             "1".into()
@@ -316,13 +349,19 @@ mod tests {
     #[async_trait::async_trait]
     impl OcrBackend for LayoutBackend {
         fn backend_type(&self) -> crate::plugins::OcrBackendType {
-            crate::plugins::OcrBackendType::Custom
+            crate::plugins::OcrBackendType::Tesseract
         }
         fn supports_language(&self, _: &str) -> bool {
             true
         }
-        async fn process_image(&self, png: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
-            let height = image::load_from_memory(png).unwrap().height();
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            panic!("custom verification rereads must preserve owned byte dispatch");
+        }
+        async fn process_page(&self, _: bytes::Bytes, _: &OcrConfig) -> crate::Result<OcrPageRead> {
+            panic!("a custom Tesseract replacement must not receive the built-in typed dispatch");
+        }
+        async fn process_image_owned(&self, png: bytes::Bytes, config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            let height = image::load_from_memory(&png).unwrap().height();
             let psm = config.tesseract_config.as_ref().unwrap().psm.unwrap();
             self.0.lock().unwrap().push(psm);
             let line = match height {
@@ -404,6 +443,7 @@ mod tests {
         );
         let modes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let backend: Arc<dyn OcrBackend> = Arc::new(LayoutBackend(Arc::clone(&modes)));
+        let plugins = PluginSet::with_only_ocr_backend(Arc::clone(&backend));
         let config = OcrConfig {
             tesseract_config: Some(crate::types::TesseractConfig {
                 psm: Some(11),
@@ -417,7 +457,7 @@ mod tests {
                 &(0..90),
                 &[4..10, 32..38, 65..71],
                 &result,
-                (&backend, &config),
+                (&backend, &config, &plugins),
                 || false,
                 &Default::default(),
             )

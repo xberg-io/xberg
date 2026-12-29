@@ -4519,7 +4519,7 @@ fn span_is_inside_page_margins(
     baseline_is_inside_page_margins((low + high) / 2.0, page_bottom, page_top, margins)
 }
 
-fn retain_spans_inside_page_margins(
+pub(crate) fn retain_spans_inside_page_margins(
     spans: &mut Vec<xberg_native_pdf::layout::TextSpan>,
     page_bottom: f32,
     page_top: f32,
