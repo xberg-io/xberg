@@ -68,3 +68,22 @@ mod inline_html_writer_tests;
 
 #[cfg(test)]
 mod math_tex_escape_tests;
+
+/// Render a table as a GitHub-flavoured Markdown pipe table.
+///
+/// A pure function of the serialized [`crate::types::Table`] fields (`cells`, `has_header` and
+/// `cell_annotations`), so it returns the same text before and after a JSON round trip. Every row
+/// is padded to the widest row, and `|` and line breaks inside a cell are escaped. An empty grid
+/// renders as the empty string.
+///
+/// A table with `cell_annotations` is written by the document renderer, which also escapes
+/// Markdown punctuation in its cells, whatever `ExtractionConfig::escape_markdown` was.
+/// Annotations of other kinds than the ones [`crate::types::Table::cell_annotations`] lists, and ranges that do
+/// not fit their cell, are not applied.
+pub fn table_to_markdown(table: &crate::types::Table) -> String {
+    if table.cell_annotations.is_empty() {
+        common::render_cells_markdown(&table.cells, table.has_header)
+    } else {
+        table_math::render_annotated_table(table)
+    }
+}
