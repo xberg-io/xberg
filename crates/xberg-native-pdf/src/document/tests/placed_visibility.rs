@@ -351,6 +351,42 @@ fn quarter_turn_shadows_use_signed_along_and_across_distances() {
     }
 }
 
+#[test]
+fn a_quarter_turn_latin_copy_can_match_a_mixed_script_line() {
+    let cmap = concat!(
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n",
+        "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
+        "3 beginbfrange\n<0020> <0020> <0020>\n<0041> <005A> <0041>\n<05D0> <05D2> <05D0>\n",
+        "endbfrange\nendcmap end end"
+    );
+    let latin = "0041004C005000480041";
+    for (x, y, sign, expected) in [(500.0, 301.5, 1, 0), (503.0, 300.0, 1, 1), (500.0, 300.0, -1, 1)] {
+        let original = format!("BT /F2 10 Tf 0 1 -1 0 500 300 Tm <{latin}002005D005D105D2> Tj ET\n");
+        let copy = placed(&format!(
+            "BT /F2 10 Tf 0 {sign} {} 0 {x} {y} Tm <{latin}> Tj ET\n",
+            -sign
+        ));
+        let content = format!("{}{original}{copy}", body());
+        let pdf = pdf_from_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources \
+             << /Font << /F1 5 0 R /F2 6 0 R >> /Properties << /MC0 << >> >> >> >>"
+                .to_owned(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
+            "<< /Type /Font /Subtype /Type0 /BaseFont /Mixed /Encoding /Identity-H \
+             /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Mixed /DW 600 /CIDSystemInfo \
+             << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>"
+                .to_owned(),
+            format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
+        ]);
+        assert_count(&added(pdf), "ALPHA", expected);
+    }
+}
+
 /// A form loses the characters outside its `/BBox`. The characters after it keep their own clip. ~keep
 #[test]
 fn placed_text_after_a_clipped_form_is_printed() {

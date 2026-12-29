@@ -67,7 +67,7 @@ impl PdfDocument {
             HashSet::new(),
         )?;
         let chars = self.extract_chars_impl(page_index, hidden_layers, HashSet::new())?;
-        Ok((Glyphs::of(&spans).with_chars(&chars), spans))
+        Ok((Glyphs::of(&spans).with_chars(&chars, &spans), spans))
     }
 
     /// Whether the content of the page, or a form that it names, holds a `/PlacedPDF` tag.
@@ -107,16 +107,16 @@ enum QuarterTurn {
 
 impl QuarterTurn {
     fn of(span: &TextSpan) -> Option<Self> {
-        let turn = match span.rotation_degrees {
-            90.0 => Self::Positive,
-            -90.0 => Self::Negative,
-            _ => return None,
-        };
-        (span.wmode == 0
-            && !span.mirrored
-            && span.page_rotation_applied == 0
-            && !crate::text::bidi::looks_rtl(&span.text))
-        .then_some(turn)
+        let turn = Self::from_rotation(span.rotation_degrees)?;
+        (span.wmode == 0 && !span.mirrored && span.page_rotation_applied == 0).then_some(turn)
+    }
+
+    fn from_rotation(degrees: f32) -> Option<Self> {
+        match degrees {
+            90.0 => Some(Self::Positive),
+            -90.0 => Some(Self::Negative),
+            _ => None,
+        }
     }
 
     fn sign(self) -> f32 {
@@ -187,7 +187,7 @@ impl Glyphs {
         let mut places = Self::default();
         for span in spans {
             let large_upright = large_upright_span(span);
-            let quarter_turn = QuarterTurn::of(span);
+            let quarter_turn = QuarterTurn::of(span).filter(|_| !crate::text::bidi::looks_rtl(&span.text));
             let baseline = Baseline::of(span);
             for glyph in span.to_chars() {
                 if let Some(baseline) = &baseline {
@@ -195,12 +195,7 @@ impl Glyphs {
                 }
                 places.push(&glyph, large_upright);
                 if let Some(turn) = quarter_turn {
-                    let place = turn.place(span, &glyph);
-                    places
-                        .quarter_turns
-                        .entry((turn, glyph.char, place.across.floor() as i32))
-                        .or_default()
-                        .push(place);
+                    places.push_quarter_turn(turn, glyph.char, turn.place(span, &glyph));
                 }
             }
         }
@@ -220,11 +215,45 @@ impl Glyphs {
             });
     }
 
-    /// The char read supplies exact kerned positions, but has no writing-mode marker.
-    /// Keep its original baseline tolerance.
-    fn with_chars(mut self, chars: &[TextChar]) -> Self {
+    fn push_quarter_turn(&mut self, turn: QuarterTurn, character: char, place: QuarterTurnPlace) {
+        self.quarter_turns
+            .entry((turn, character, place.across.floor() as i32))
+            .or_default()
+            .push(place);
+    }
+
+    /// The char read supplies exact kerned positions but carries no writing-mode marker.
+    fn with_chars(mut self, chars: &[TextChar], spans: &[TextSpan]) -> Self {
+        // Bidi processing can reverse a whole mixed run and clear its advances. Use the raw
+        // glyph origins for its Latin text only where the held spans confirm quarter-turn geometry.
+        let ranges = mixed_quarter_turn_ranges(spans);
         for glyph in chars {
             self.push(glyph, false);
+            if !glyph.char.is_ascii_alphanumeric() || ranges.is_empty() {
+                continue;
+            }
+            let Some(turn) = QuarterTurn::from_rotation(glyph.rotation_degrees) else {
+                continue;
+            };
+            let sign = turn.sign();
+            let along = sign * glyph.origin_y;
+            let across = -sign * glyph.origin_x;
+            let width = glyph.advance_width.abs();
+            if !along.is_finite() || !across.is_finite() || !width.is_finite() || width == 0.0 {
+                continue;
+            }
+            if !glyph
+                .matrix
+                .is_some_and(|[_, b, c, ..]| b * sign > 0.0 && c * sign < 0.0)
+            {
+                continue;
+            }
+            if let Some(intervals) = ranges.get(&(turn, across.floor() as i32)) {
+                let index = intervals.partition_point(|(start, _)| *start <= along);
+                if index > 0 && intervals[index - 1].1 >= along {
+                    self.push_quarter_turn(turn, glyph.char, QuarterTurnPlace { along, across, width });
+                }
+            }
         }
         self
     }
@@ -264,6 +293,35 @@ impl Glyphs {
     }
 }
 
+/// The held mixed-script spans along each quarter-turn baseline. Prefix maxima allow each
+/// raw glyph to find a containing interval without walking the spans on a crowded page.
+fn mixed_quarter_turn_ranges(spans: &[TextSpan]) -> HashMap<(QuarterTurn, i32), Vec<(f32, f32)>> {
+    let mut ranges: HashMap<_, Vec<_>> = HashMap::new();
+    for span in spans {
+        let Some(turn) = QuarterTurn::of(span).filter(|_| crate::text::bidi::looks_rtl(&span.text)) else {
+            continue;
+        };
+        let along = turn.sign() * span.bbox.y;
+        let across = -turn.sign() * span.bbox.x;
+        let end = along + span.bbox.width;
+        if along.is_finite() && across.is_finite() && end.is_finite() && end > along {
+            ranges
+                .entry((turn, across.floor() as i32))
+                .or_default()
+                .push((along, end));
+        }
+    }
+    for intervals in ranges.values_mut() {
+        intervals.sort_unstable_by(|left, right| left.0.total_cmp(&right.0));
+        let mut max_end = f32::NEG_INFINITY;
+        for (_, end) in intervals {
+            max_end = max_end.max(*end);
+            *end = max_end;
+        }
+    }
+    ranges
+}
+
 /// Whether the centre of `bbox` lies on `page`.
 fn centre_is_on(bbox: &Rect, page: &Rect) -> bool {
     let x = bbox.x + bbox.width / 2.0;
@@ -281,7 +339,7 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], pa
     for (span_index, span) in spans.iter().enumerate().filter(|(_, span)| span.bbox.height > 0.0) {
         let glyphs = span.to_chars();
         let large_upright = large_upright_span(span);
-        let quarter_turn = QuarterTurn::of(span);
+        let quarter_turn = QuarterTurn::of(span).filter(|_| !crate::text::bidi::looks_rtl(&span.text));
         let baseline = span.text.is_ascii().then(|| Baseline::of(span)).flatten();
         // The glyph ranges of the words, and whether each is kept. ~keep
         let mut words: Vec<(usize, usize, bool)> = Vec::new();
