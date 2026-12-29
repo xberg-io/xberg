@@ -10,7 +10,7 @@ use quick_xml::name::ResolveResult;
 use crate::core::config::ExtractionConfig;
 use crate::core::diagnostics::push_warning;
 use crate::extraction::package::Package;
-use crate::extractors::security::{SecurityBudget, charge_child_output, is_cancelled, resolve_container_entry};
+use crate::security::{SecurityBudget, charge_child_output, is_cancelled, resolve_container_entry};
 use crate::types::{ArchiveEntry, ProcessingWarning, internal::InternalDocument};
 
 const PARAGRAPH_NS: &str = "http://www.hancom.co.kr/hwpml/2011/paragraph";

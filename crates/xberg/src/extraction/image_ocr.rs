@@ -278,13 +278,13 @@ fn extract_metafile_text(
     config: &crate::core::config::ExtractionConfig,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<()> {
-    let defaults = crate::extractors::security::SecurityLimits::default();
+    let defaults = crate::security::SecurityLimits::default();
     let limits = config
         .security_limits
         .as_ref()
         .or_else(|| config.ocr.as_ref().and_then(|ocr| ocr.security_limits.as_ref()))
         .unwrap_or(&defaults);
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits)
+    let mut budget = crate::security::SecurityBudget::from_limits(limits)
         .with_cancel(config.runtime.cancel_token.as_ref());
     for image in images {
         let Some(kind) = crate::extraction::metafile::kind(&image.data, &image.format) else {
@@ -1108,7 +1108,7 @@ mod tests {
                 backend: SECURITY_LIMITS_CAPTURE_BACKEND_NAME.to_string(),
                 ..Default::default()
             }),
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: configured_limit,
                 ..Default::default()
             }),
@@ -2120,7 +2120,7 @@ mod tests {
     /// run and drop the stamp.
     #[test]
     fn the_stamp_decision_decodes_under_the_limits_of_the_read() {
-        let limits = |max_content_size| crate::extractors::security::SecurityLimits {
+        let limits = |max_content_size| crate::security::SecurityLimits {
             max_content_size,
             ..Default::default()
         };

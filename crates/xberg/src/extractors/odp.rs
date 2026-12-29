@@ -41,7 +41,7 @@ use crate::extractors::odt::{
     build_internal_elements, extract_table_rows, odf_link_uri,
     pre_extract_formulas, pre_extract_images, push_odt_comment,
 };
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::Metadata;
@@ -127,7 +127,7 @@ fn count_odp_slides(root: roxmltree::Node) -> usize {
 /// children -- cheap relative to `process_page_object`'s recursive walk of each
 /// page's frames, shapes, tables, and images, which is what this guards.
 fn enforce_slide_limit(slide_count: usize, max_pages: Option<usize>) -> Result<()> {
-    Ok(crate::extractors::security::enforce_page_count(slide_count, max_pages)?)
+    Ok(crate::security::enforce_page_count(slide_count, max_pages)?)
 }
 
 /// Parse an ODP `content.xml` into an [`InternalDocument`], emitting one slide
@@ -1136,7 +1136,7 @@ mod tests {
               </table:table-cell></table:table-row></table:table>
             </draw:page>"#,
         );
-        let extract = |limits: &crate::extractors::security::SecurityLimits| {
+        let extract = |limits: &crate::security::SecurityLimits| {
             let mut package = Package::open(Cursor::new(bytes.as_slice()), &Default::default()).expect("package");
             build_internal_document(&mut package, &mut SecurityBudget::from_limits(limits), None, false, true)
         };
@@ -1144,9 +1144,9 @@ mod tests {
         assert_eq!(doc.tables[0].cells[0][0], "x | x\nx | x");
         assert_eq!(doc.tables[0].cells[0][1], "x | x\nx | x");
         for limits in [
-            crate::extractors::security::SecurityLimits { max_table_cells: 4, ..Default::default() },
-            crate::extractors::security::SecurityLimits { max_table_cells: 9, ..Default::default() },
-            crate::extractors::security::SecurityLimits { max_content_size: 2, ..Default::default() },
+            crate::security::SecurityLimits { max_table_cells: 4, ..Default::default() },
+            crate::security::SecurityLimits { max_table_cells: 9, ..Default::default() },
+            crate::security::SecurityLimits { max_content_size: 2, ..Default::default() },
         ] {
             assert!(matches!(extract(&limits), Err(crate::XbergError::Security { .. })));
         }
@@ -1163,7 +1163,7 @@ mod tests {
     #[test]
     fn a_content_part_over_the_configured_limit_is_a_security_error() {
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 64,
                 ..Default::default()
             }),
@@ -2082,7 +2082,7 @@ mod tests {
     async fn test_odp_extract_content_rejects_presentation_exceeding_max_pages() {
         let bytes = three_slide_odp();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_pages: Some(2),
                 ..Default::default()
             }),
@@ -2104,7 +2104,7 @@ mod tests {
     async fn test_odp_extract_content_succeeds_when_slide_count_is_at_max_pages() {
         let bytes = three_slide_odp();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_pages: Some(3),
                 ..Default::default()
             }),

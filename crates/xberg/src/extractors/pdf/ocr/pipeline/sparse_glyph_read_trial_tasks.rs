@@ -93,7 +93,7 @@ pub(in super::super) struct RetryRenderRequest {
     pub(in super::super) pdf: Arc<PdfDocument>,
     pub(in super::super) index: usize,
     pub(in super::super) rotations: Vec<u32>,
-    pub(in super::super) limits: crate::extractors::security::SecurityLimits,
+    pub(in super::super) limits: crate::security::SecurityLimits,
     pub(in super::super) images_config: Option<crate::core::config::ImageExtractionConfig>,
     pub(in super::super) preprocessing_dpi: Option<i32>,
     pub(in super::super) admission_hook: Option<crate::core::config::RenderAdmissionHook>,

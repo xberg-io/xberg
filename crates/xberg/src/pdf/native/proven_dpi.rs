@@ -1,7 +1,7 @@
 #[cfg(feature = "ocr-pipeline")]
 use crate::extraction::image_decode::probe_standard_image_with_security_limits;
 #[cfg(feature = "ocr-pipeline")]
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 /// Fraction of the page a painted image must cover for its scale to stand for the page's scan.
 const PAGE_COVERING_MIN: f32 = 0.80;
@@ -377,7 +377,7 @@ mod proven_source_dpi_tests {
             proven[&0].confirmed_by(
                 image.format,
                 &image.bytes,
-                &crate::extractors::security::SecurityLimits::default()
+                &crate::security::SecurityLimits::default()
             ),
             Some(proven[&0].dpi)
         );
@@ -397,7 +397,7 @@ mod proven_source_dpi_tests {
             proven[&0].confirmed_by(
                 image.format,
                 &image.bytes,
-                &crate::extractors::security::SecurityLimits::default()
+                &crate::security::SecurityLimits::default()
             ),
             None
         );
@@ -405,7 +405,7 @@ mod proven_source_dpi_tests {
             proven[&0].confirmed_by(
                 "jpeg2000",
                 &image.bytes,
-                &crate::extractors::security::SecurityLimits::default()
+                &crate::security::SecurityLimits::default()
             ),
             None
         );
@@ -424,7 +424,7 @@ mod proven_source_dpi_tests {
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod placed_picture_dpi_tests {
     use super::placed_picture_dpis;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use crate::types::{BoundingBox, ExtractedImage};
 
     const WIDTH_PX: u32 = 300;

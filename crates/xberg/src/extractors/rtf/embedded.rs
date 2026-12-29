@@ -6,7 +6,7 @@ use std::str::Chars;
 
 use crate::core::config::ExtractionConfig;
 use crate::core::diagnostics::push_warning;
-use crate::extractors::security::{SecurityBudget, charge_child_output, is_cancelled};
+use crate::security::{SecurityBudget, charge_child_output, is_cancelled};
 use crate::types::{ArchiveEntry, ProcessingWarning, internal::InternalDocument};
 
 pub(super) struct Object {
@@ -196,7 +196,7 @@ fn decode_hex_body(
                 let digit = ch.to_digit(16).expect("ASCII hexadecimal digit") as u8;
                 if let Some(high) = first.take() {
                     if bytes.len() == max_bytes {
-                        return Err(crate::extractors::security::SecurityError::ContentTooLarge {
+                        return Err(crate::security::SecurityError::ContentTooLarge {
                             size: bytes.len().saturating_add(1),
                             max: max_bytes,
                         }
@@ -361,7 +361,7 @@ mod tests {
         let rtf = format!(r"{{\rtf1 Before {object}{object}{object} After}}");
         let config = ExtractionConfig {
             max_archive_depth: 1,
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 1,
                 ..Default::default()
             }),

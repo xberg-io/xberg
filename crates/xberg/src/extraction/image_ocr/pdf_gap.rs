@@ -1,6 +1,6 @@
 use crate::cancellation::check_cancelled;
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat, VlmFallbackPolicy};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::OcrBackend;
 use crate::types::{ExtractedImage, ImageDpiConfig, ImagePreprocessingConfig, TesseractConfig};
 use std::cell::RefCell;

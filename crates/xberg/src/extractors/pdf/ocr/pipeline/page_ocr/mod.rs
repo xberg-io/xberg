@@ -199,7 +199,7 @@ pub(super) struct PageOcrContext<'a> {
     captured_rasters: Vec<crate::types::ExtractedImage>,
     preprocessing_by_page: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
     image_fallback_warnings: Vec<crate::types::ProcessingWarning>,
-    xobject_recovery_budget: crate::extractors::security::SecurityBudget,
+    xobject_recovery_budget: crate::security::SecurityBudget,
     page_backend_errors: Vec<crate::XbergError>,
     page_failure_warnings: Vec<crate::types::ProcessingWarning>,
     pending_page_failure_warnings: Vec<(usize, bool, crate::types::ProcessingWarning)>,

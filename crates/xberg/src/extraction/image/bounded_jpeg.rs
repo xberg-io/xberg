@@ -19,7 +19,7 @@ mod tests;
 
 use crate::error::{Result, XbergError};
 use crate::extraction::image_decode::{decoded_byte_count, image_dimension_error};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 use super::{decode_image_to_rgb8_with_security_limits, validate_encoded_image_input};
 

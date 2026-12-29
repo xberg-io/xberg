@@ -11,27 +11,9 @@ use crate::types::internal::{
     LIST_ITEM_SOURCE_LABEL_ATTRIBUTE, RelationshipKind, RelationshipTarget, SOURCE_HEADING_LEVEL_ATTRIBUTE,
     STYLE_NAME_ATTRIBUTE, is_internal_only_attribute,
 };
+pub(crate) use crate::types::table_annotations::{annotated_math, valid_math_annotation};
 
 pub(super) const MAX_INLINE_ANNOTATION_DEPTH: usize = 32;
-
-pub(crate) fn annotated_math<'a>(span: &'a str, kind: &AnnotationKind) -> Option<(&'a str, bool)> {
-    let display = kind.math_display()?;
-    if !display && span.starts_with("$$") {
-        return None;
-    }
-    let delimiter = if display { "$$" } else { "$" };
-    let literal = span.strip_prefix(delimiter)?.strip_suffix(delimiter)?;
-    if literal.is_empty() || literal.starts_with('$') {
-        return None;
-    }
-    if let Some(prefix) = literal.strip_suffix('$') {
-        let backslashes = prefix.bytes().rev().take_while(|byte| *byte == b'\\').count();
-        if backslashes.is_multiple_of(2) {
-            return None;
-        }
-    }
-    Some((literal, display))
-}
 
 /// Byte offset of the first `%` in a TeX line that starts a comment: one preceded by an even
 /// number of backslashes, since `\%` is a literal percent sign. Verbatim text such as
@@ -136,12 +118,6 @@ fn numeric_reference(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Op
     let decoded = char::from_u32(code)?;
     *chars = ahead;
     Some(decoded)
-}
-
-pub(crate) fn valid_math_annotation(text: &str, annotation: &TextAnnotation) -> bool {
-    text.get(annotation.start as usize..annotation.end as usize)
-        .and_then(|span| annotated_math(span, &annotation.kind))
-        .is_some()
 }
 
 pub(crate) fn sorted_inline_annotations<'a>(text: &str, annotations: &'a [TextAnnotation]) -> Vec<&'a TextAnnotation> {

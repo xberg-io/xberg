@@ -76,7 +76,7 @@ fn reachable_embeddings<R: Read + Seek>(
         let base = part.rsplit_once('/').map_or("", |(directory, _)| directory);
         for target in targets {
             // A target that leaves the package names no part. ~keep
-            let Ok(resolved) = crate::extractors::security::resolve_container_entry(base, &target) else {
+            let Ok(resolved) = crate::security::resolve_container_entry(base, &target) else {
                 continue;
             };
             let name = resolved.to_ascii_lowercase();

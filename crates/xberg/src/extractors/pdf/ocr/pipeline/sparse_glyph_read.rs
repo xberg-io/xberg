@@ -429,7 +429,7 @@ pub(super) async fn retry(
     index: usize,
     backend: &Arc<dyn OcrBackend>,
     (original, mut effective): (&OcrConfig, OcrConfig),
-    limits: crate::extractors::security::SecurityLimits,
+    limits: crate::security::SecurityLimits,
     cancel: Option<&crate::cancellation::CancellationToken>,
     page_hold: super::super::page_permits::PageHold,
 ) -> crate::Result<(ExtractedDocument, u32, u32, crate::pdf::render::OcrRasterDpi)> {
@@ -817,7 +817,7 @@ async fn assert_sparse_glyph_attempts(case: usize) {
         use_cache: false,
         // Plain, so that the text compares word for word with the expected words. ~keep
         output_format: crate::core::config::OutputFormat::Plain,
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_archive_size: case,
             ..Default::default()
         }),

@@ -670,7 +670,7 @@ fn rendered_integrity(source: &[u8]) -> crate::pdf::render::OcrRasterDpi {
         &document,
         0,
         None,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         &mut Vec::new(),
     )
     .unwrap()

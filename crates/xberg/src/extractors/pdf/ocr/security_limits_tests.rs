@@ -1,7 +1,7 @@
 use super::pipeline::{estimate_png_encode_page_peak_bytes, extract_with_ocr, run_ocr_pipeline};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig};
 use crate::extraction::image_decode::ImageDecodeBudget;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;

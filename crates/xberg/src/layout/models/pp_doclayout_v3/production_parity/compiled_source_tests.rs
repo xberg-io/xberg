@@ -60,7 +60,7 @@ fn should_reject_changed_preprocessing_before_capture() {
 
 #[test]
 fn should_reject_changed_image_decoder_or_budget_before_capture() {
-    for path in ["src/extraction/image_decode.rs", "src/extractors/security.rs"] {
+    for path in ["src/extraction/image_decode.rs", "src/security/mod.rs"] {
         assert_changed_source_rejected(path);
     }
 }

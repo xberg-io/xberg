@@ -3,7 +3,7 @@ use crate::core::config::{
     OcrConfig,
     layout::{LayoutDetectionConfig, TableModel},
 };
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::sync::{

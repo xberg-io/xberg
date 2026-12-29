@@ -6,7 +6,7 @@ use crate::extractors::iwork::{
     IwaExpansionBudget, IworkArchive, dedup_text, extract_metadata_from_zip, extract_text_from_proto, open_iwork_zip,
     push_member_parse_warning, read_iwa_file, validate_iwork_zip,
 };
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
@@ -84,7 +84,7 @@ struct KeynoteData {
 /// filtering `iwa_paths`, a ZIP entry-name listing already produced by
 /// `collect_iwa_paths` before any member is read or decompressed.
 fn enforce_slide_limit(slide_count: usize, max_pages: Option<usize>) -> Result<()> {
-    Ok(crate::extractors::security::enforce_page_count(slide_count, max_pages)?)
+    Ok(crate::security::enforce_page_count(slide_count, max_pages)?)
 }
 
 /// Order two member paths so that digit runs compare as numbers (`Slide-2` before

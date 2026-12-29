@@ -3,7 +3,7 @@
 
 use super::MATH_TAG_RE;
 use crate::core::config::{ExtractionConfig, OutputFormat};
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::rendering::common::join_tex_lines;
 
 /// One attribute of a start tag. Matches run from the tag's start, so a quoted value is taken with

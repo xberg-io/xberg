@@ -5,7 +5,7 @@ mod observer;
 
 use super::{PageOcrHints, run_ocr_pipeline_for_page};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use fixture::{assert_words, sha};
 use model::{MODEL_SHA, verified_model_directory};
 

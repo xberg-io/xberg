@@ -1,5 +1,5 @@
 use super::*;
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 
 #[test]
 fn test_cp1252_to_char_ascii() {

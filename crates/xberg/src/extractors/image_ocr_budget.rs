@@ -71,7 +71,7 @@ mod tests {
     fn a_custom_backend_named_tesseract_keeps_its_own_budgets() {
         let backend: Arc<dyn OcrBackend> = Arc::new(Replacement);
         let config = |limit| OcrConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: limit,
                 ..Default::default()
             }),

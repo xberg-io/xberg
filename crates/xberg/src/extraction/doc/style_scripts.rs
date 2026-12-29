@@ -2,7 +2,7 @@
 
 use super::{DOC_WARNING_SOURCE, Script, ScriptProperty, Toggle, piece_script_property, piece_vanish_property, step};
 use crate::error::Result;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::types::ProcessingWarning;
 
 const STYLE_SHEET_PAIR: usize = 1;

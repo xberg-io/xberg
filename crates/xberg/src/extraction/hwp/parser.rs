@@ -757,7 +757,7 @@ mod tests {
         let bytes = std::fs::read(&path).expect("read file");
         let _doc = crate::extraction::hwp::extract_hwp_document(
             &bytes,
-            &crate::extractors::security::SecurityLimits::default(),
+            &crate::security::SecurityLimits::default(),
         )
         .expect("HWP extraction should succeed");
     }

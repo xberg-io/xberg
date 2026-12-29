@@ -147,7 +147,7 @@ pub(crate) fn classify_images(images: &mut [ExtractedImage], config: &Extraction
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-wasm")))]
 pub(crate) mod classification_fixture {
     use crate::core::config::ExtractionConfig;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use base64::Engine;
 
     /// A flat gray 100x100 PNG: 10,000 decoded bytes, classified as a chart once it is read.

@@ -1059,7 +1059,7 @@ fn process_single_page_with_folio(
         let mut paragraphs = if let Some(ref hints) = page_hints {
             let wrapper_ownership = wrapper_ownership_by_hint(hints, &hint_validations);
             if use_layout_reading_order
-                && crate::extractors::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership)
+                && crate::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership)
             {
                 process_layout_segment_groups(
                     page_segments,
@@ -1985,7 +1985,7 @@ struct LayoutParagraphContext<'a> {
 
 #[cfg(feature = "layout-detection")]
 struct NativeLayoutProjection {
-    groups: Vec<crate::extractors::pdf::reading_order::LayoutSegmentGroup>,
+    groups: Vec<crate::pdf::reading_order::LayoutSegmentGroup>,
     group_bounds: Vec<Option<(f32, f32, f32, f32)>>,
     classification_hints: Vec<LayoutHint>,
 }
@@ -2000,11 +2000,11 @@ fn native_layout_projection(
     page_width_pts: Option<f32>,
 ) -> Option<NativeLayoutProjection> {
     let wrapper_ownership = wrapper_ownership_by_hint(hints, validations);
-    if !crate::extractors::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership) {
+    if !crate::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership) {
         return None;
     }
     let no_reorder = super::layout_debug::layout_debug_flags().no_reorder;
-    let groups = crate::extractors::pdf::reading_order::plan_segment_groups_by_layout(
+    let groups = crate::pdf::reading_order::plan_segment_groups_by_layout(
         segments,
         hints,
         &wrapper_ownership,
@@ -2027,7 +2027,7 @@ fn process_layout_segment_groups(
     context: LayoutParagraphContext<'_>,
 ) -> Vec<PdfParagraph> {
     let no_reorder = super::layout_debug::layout_debug_flags().no_reorder;
-    let groups = crate::extractors::pdf::reading_order::plan_segment_groups_by_layout(
+    let groups = crate::pdf::reading_order::plan_segment_groups_by_layout(
         &segments,
         hints,
         wrapper_ownership,
@@ -2119,7 +2119,7 @@ fn process_layout_segment_groups(
 #[cfg(feature = "layout-detection")]
 fn assign_native_paragraph_layout(
     paragraphs: &mut Vec<PdfParagraph>,
-    groups: &[crate::extractors::pdf::reading_order::LayoutSegmentGroup],
+    groups: &[crate::pdf::reading_order::LayoutSegmentGroup],
     group_bounds: &[Option<(f32, f32, f32, f32)>],
 ) {
     for paragraph in paragraphs {
@@ -2440,7 +2440,7 @@ pub(super) fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
 
 #[cfg(feature = "layout-detection")]
 fn layout_group_bounds(
-    groups: &[crate::extractors::pdf::reading_order::LayoutSegmentGroup],
+    groups: &[crate::pdf::reading_order::LayoutSegmentGroup],
     segments: &[SegmentData],
 ) -> Vec<Option<(f32, f32, f32, f32)>> {
     groups

@@ -77,7 +77,7 @@ pub struct PptxExtractionOptions {
     /// and compression ratio (`max_compression_ratio`), from
     /// `ExtractionConfig.security_limits`. Defaults to `SecurityLimits::default()`
     /// when unset.
-    pub security_limits: crate::extractors::security::SecurityLimits,
+    pub security_limits: crate::security::SecurityLimits,
     /// Maximum number of slides the presentation may contain, from
     /// `ExtractionConfig.security_limits.max_pages` (#1451). `None` (the
     /// default) means unlimited.
@@ -153,8 +153,8 @@ impl Default for PptxExtractionOptions {
             page_config: None,
             plain: false,
             inject_placeholders: true,
-            security_limits: crate::extractors::security::SecurityLimits::default(),
-            max_pages: crate::extractors::security::SecurityLimits::default().max_pages,
+            security_limits: crate::security::SecurityLimits::default(),
+            max_pages: crate::security::SecurityLimits::default().max_pages,
             include_hidden_text: true,
             include_comments: true,
         }
@@ -173,7 +173,7 @@ impl Default for PptxExtractionOptions {
 /// [`slide_order`]) before this function ever runs, so the count is exact by the
 /// time it is checked.
 fn enforce_slide_limit(slide_count: usize, max_pages: Option<usize>) -> Result<()> {
-    Ok(crate::extractors::security::enforce_page_count(slide_count, max_pages)?)
+    Ok(crate::security::enforce_page_count(slide_count, max_pages)?)
 }
 
 /// Join a paragraph's runs. Text runs are contiguous, so `<a:t>Sum</a:t><a:t>mary</a:t>`
@@ -313,7 +313,7 @@ fn extract_slide_images<R: std::io::Read + std::io::Seek>(
     slide: &elements::Slide,
     iterator: &mut SlideIterator<R>,
     extracted_images: &mut Vec<ExtractedImage>,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<Vec<Option<u32>>> {
     let image_data = iterator.get_slide_images(slide)?;
@@ -435,7 +435,7 @@ struct SlideProcessingContext<'a> {
     collected_hyperlinks: &'a mut Vec<(String, Option<String>)>,
     collected_formulas: &'a mut Vec<(String, bool)>,
     extracted_images: &'a mut Vec<ExtractedImage>,
-    security_limits: &'a crate::extractors::security::SecurityLimits,
+    security_limits: &'a crate::security::SecurityLimits,
     total_image_count: &'a mut usize,
     total_table_count: &'a mut usize,
 }

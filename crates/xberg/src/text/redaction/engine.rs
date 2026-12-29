@@ -32,7 +32,7 @@ use crate::Result;
 use crate::cancellation::CancellationToken;
 use crate::core::config::redaction::{ExternalRedactionFinding, RedactionConfig, RedactionOffsetEncoding};
 use crate::extraction::derive::surfaces::{RedactionSurfaces, VerifiedMarkup};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::ocr_metadata_keys as ocr_keys;
 use crate::types::document_structure::{AnnotationKind, NodeContent};
 use crate::types::entity::{Entity, EntityCategory};

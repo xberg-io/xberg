@@ -438,7 +438,7 @@ mod tests {
         for name in ["a.png", "b.png", "c.png"] {
             std::fs::write(dir.path().join(name), b"four").unwrap();
         }
-        let limits = |max_content_size, max_files_in_archive| crate::extractors::security::SecurityLimits {
+        let limits = |max_content_size, max_files_in_archive| crate::security::SecurityLimits {
             max_content_size,
             max_files_in_archive,
             ..Default::default()

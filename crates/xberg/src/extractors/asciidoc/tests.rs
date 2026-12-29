@@ -1,5 +1,5 @@
 use super::*;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::internal::ElementKind;
 
 fn parse(source: &str) -> InternalDocument {

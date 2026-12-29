@@ -14,7 +14,7 @@ use tree_sitter_language_pack as tslp;
 use crate::Result;
 use crate::core::config::{CodeContentMode, ExtractionConfig};
 use crate::core::mime::SOURCE_CODE_MIME_TYPE;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::InternalDocumentExtractor;
 use crate::plugins::Plugin;
 use crate::types::internal::InternalDocument;
@@ -421,7 +421,7 @@ fn extract_path_sync(path: &Path, mime_type: &str, config: &ExtractionConfig) ->
         .security_limits
         .as_ref()
         .map(|limits| limits.max_content_size)
-        .unwrap_or_else(|| crate::extractors::security::SecurityLimits::default().max_content_size);
+        .unwrap_or_else(|| crate::security::SecurityLimits::default().max_content_size);
     let max_read = u64::try_from(max_content_size).unwrap_or(u64::MAX).saturating_add(1);
     let mut source = String::with_capacity(declared_size);
     file.take(max_read).read_to_string(&mut source)?;
@@ -725,10 +725,10 @@ mod tests {
     async fn text_notebook_should_share_code_extraction_security_budget() {
         let source = "# %% [markdown]\n# first\n# %%\nx = 1\n";
         let mut config = disabled_tree_sitter_config("test.py");
-        config.security_limits = Some(crate::extractors::security::SecurityLimits {
+        config.security_limits = Some(crate::security::SecurityLimits {
             max_content_size: source.len() * 4,
             max_iterations: 1,
-            ..crate::extractors::security::SecurityLimits::default()
+            ..crate::security::SecurityLimits::default()
         });
 
         let error = CodeExtractor::new()
@@ -747,9 +747,9 @@ mod tests {
         let mut file = tempfile::NamedTempFile::new().expect("temporary source file");
         file.write_all(&[b'x'; 128]).expect("write source fixture");
         let mut config = disabled_tree_sitter_config("test.py");
-        config.security_limits = Some(crate::extractors::security::SecurityLimits {
+        config.security_limits = Some(crate::security::SecurityLimits {
             max_content_size: 16,
-            ..crate::extractors::security::SecurityLimits::default()
+            ..crate::security::SecurityLimits::default()
         });
 
         let error = CodeExtractor::new()

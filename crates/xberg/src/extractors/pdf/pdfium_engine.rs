@@ -65,7 +65,7 @@ use crate::Result;
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::ExtractionConfig;
 use crate::error::XbergError;
-use crate::extractors::security::{SecurityBudget, enforce_page_count};
+use crate::security::{SecurityBudget, enforce_page_count};
 use crate::pdf::metadata::PdfMetadata as PdfSpecificMetadata;
 use crate::pdf::native::metadata::{parse_authors, parse_keywords, parse_pdf_date, record_pdf_dates};
 use crate::pdf::native::text::PageMarginFractions;
@@ -776,7 +776,7 @@ mod tests {
     #[test]
     fn should_read_limits_and_options_from_the_config() {
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_pages: Some(3),
                 max_content_size: 10,
                 ..Default::default()

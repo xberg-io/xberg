@@ -15,7 +15,7 @@ use std::io::{Cursor, Read, Seek};
 use crate::error::{Result, XbergError};
 use crate::extraction::ooxml::rels::{Relationship, parse_relationships};
 use crate::extraction::package::Package;
-use crate::extractors::security::{SecurityError, SecurityLimits};
+use crate::security::{SecurityError, SecurityLimits};
 use crate::types::{ExcelSheet, ProcessingWarning};
 
 use super::SheetFormulas;
