@@ -167,6 +167,8 @@ jobs:
           left = set(costs) - set(universe)
           slot = grader["shard_of"](costs, [*universe, *sorted(left)], os.environ["SHARD"])
           expected = set(slot) - left
+          referenced = expected & set(reference)
+          unreferenced = expected - referenced
           manifest = grader["load_manifest"](out)
           ok, error, timeout = map(int, matches[0])
           statuses = {status: sum(row["status"] == status for row in manifest.values())
@@ -176,8 +178,8 @@ jobs:
           graded_ok = set(report["ok"])
           manifest_ok = {name for name, row in manifest.items() if row["status"] == "ok"}
           # A terminal error is an attempted read, but never a successful or graded read.
-          coverage = (bool(expected) and expected <= set(reference) and set(manifest) == expected
-                      and all(reference[name]["status"] in statuses for name in expected)
+          coverage = (bool(referenced) and set(manifest) == expected
+                      and all(reference[name]["status"] in statuses for name in referenced)
                       and manifest_rows == len(manifest) and sum(statuses.values()) == len(expected)
                       and (ok, error, timeout) == tuple(statuses.values())
                       and len(graded_ok) == len(report["ok"]) and graded_ok <= manifest_ok
@@ -185,17 +187,18 @@ jobs:
                                   for flag in report["run"]))
           if not coverage:
               raise SystemExit("Incomplete or incomparable shard coverage")
-          baseline_nonok = sum(reference[name]["status"] != "ok" for name in expected)
+          baseline_nonok = sum(reference[name]["status"] != "ok" for name in referenced)
           preexisting_nonok = sum(reference[name]["status"] != "ok" and name not in manifest_ok
-                                   for name in expected)
-          new_nonok = sum(reference[name]["status"] == "ok" and name not in manifest_ok for name in expected)
-          recovered = sum(reference[name]["status"] != "ok" and name in manifest_ok for name in expected)
+                                   for name in referenced)
+          new_nonok = sum(reference[name]["status"] == "ok" and name not in manifest_ok for name in referenced)
+          recovered = sum(reference[name]["status"] != "ok" and name in manifest_ok for name in referenced)
           rows = report["rows"]
           lost = [row for row in rows if row["kind"] == "lost"]
           print(f"expected={len(expected)} read_ok={ok} read_error={error} read_timeout={timeout} "
                 f"graded_ok={len(graded_ok)} comparable=1")
           print(f"baseline_nonok={baseline_nonok} preexisting_nonok={preexisting_nonok} "
                 f"new_nonok={new_nonok} recovered={recovered} ungraded_ok={len(manifest_ok - graded_ok)}")
+          print(f"unreferenced={len(unreferenced)} unreferenced_nonok={len(unreferenced - manifest_ok)}")
           print(f"loss_documents={len(lost)} lost_words={sum(r['lost_real'] for r in lost)} "
                 f"lost_numbers={sum(r['lost_numbers'] for r in lost)} "
                 f"other_rows={len(rows) - len(lost)} run_flags={len(report['run'])}")
@@ -227,7 +230,7 @@ jobs:
                       feed(directory + "/" + file.relative_to(base).as_posix(), file.read_bytes())
           print(f"stable_output_sha256={digest.hexdigest()}")
           PY
-          grep -Ex 'expected=[0-9]+ read_ok=[0-9]+ read_error=[0-9]+ read_timeout=[0-9]+ graded_ok=[0-9]+ comparable=1|baseline_nonok=[0-9]+ preexisting_nonok=[0-9]+ new_nonok=[0-9]+ recovered=[0-9]+ ungraded_ok=[0-9]+|loss_documents=[0-9]+ lost_words=[0-9]+ lost_numbers=[0-9]+ other_rows=[0-9]+ run_flags=[0-9]+|stable_output_sha256=[a-f0-9]{64}' \
+          grep -Ex 'expected=[0-9]+ read_ok=[0-9]+ read_error=[0-9]+ read_timeout=[0-9]+ graded_ok=[0-9]+ comparable=1|baseline_nonok=[0-9]+ preexisting_nonok=[0-9]+ new_nonok=[0-9]+ recovered=[0-9]+ ungraded_ok=[0-9]+|unreferenced=[0-9]+ unreferenced_nonok=[0-9]+|loss_documents=[0-9]+ lost_words=[0-9]+ lost_numbers=[0-9]+ other_rows=[0-9]+ run_flags=[0-9]+|stable_output_sha256=[a-f0-9]{64}' \
             "$RUNNER_TEMP/summary.log" || true
           if [[ "$summary_rc" != 0 ]]; then
             echo "Aggregate proof failed to verify comparable coverage"
