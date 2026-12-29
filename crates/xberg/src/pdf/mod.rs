@@ -30,6 +30,11 @@ pub(crate) mod object_graph;
 #[cfg(feature = "pdf")]
 /// PDF page rendering to raster images.
 pub mod render;
+#[cfg(feature = "layout-detection")]
+/// Layout-guided PDF reading order.
+pub(crate) mod reading_order;
+/// Rotation-aware text-run assembly, independent of layout inference.
+pub(crate) mod rotation;
 /// Drawn ruling-line detection shared by the layout gate and the table gate.
 pub(crate) mod rules;
 /// Scanned-page detection.

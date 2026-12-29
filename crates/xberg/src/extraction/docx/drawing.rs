@@ -158,6 +158,7 @@ fn handle_drawing_start_event(
     reader: &mut Reader<&[u8]>,
     budget: &mut SecurityBudget,
     hidden_text: Option<&HiddenText>,
+    references: &mut super::parser::StoryReferences,
 ) -> Result<(), SecurityError> {
     let local = e.local_name();
     let local_name = local.as_ref();
@@ -190,7 +191,7 @@ fn handle_drawing_start_event(
             // must not also increment `depth` (#81). `collect_txbx_content_text`
             // now threads `budget` through and balances the `enter()` above
             // internally, so no manual `budget.leave()` is needed here. ~keep
-            let text = collect_txbx_content_text(reader, budget, hidden_text)?;
+            let text = collect_txbx_content_text(reader, budget, hidden_text, references)?;
             if !text.is_empty() {
                 drawing.text_box_content = Some(text);
             }
@@ -276,11 +277,13 @@ fn apply_drawing_empty_event(e: &BytesStart, drawing: &mut Drawing) {
 /// same-named nesting so this function can find its *own* matching `</w:drawing>`
 /// end tag, and is unrelated to `budget`'s document-wide depth accounting.
 ///
-/// `hidden_text` is `Some` when hidden text is left out of a hosted text box (#3440).
-pub(crate) fn parse_drawing(
+/// `hidden_text` is `Some` when hidden text is left out of a hosted text box (#3440). What a hosted
+/// text box refers to is added to `references`.
+pub(in crate::extraction::docx) fn parse_drawing(
     reader: &mut Reader<&[u8]>,
     budget: &mut SecurityBudget,
     hidden_text: Option<&HiddenText>,
+    references: &mut super::parser::StoryReferences,
 ) -> Result<Drawing, SecurityError> {
     let mut drawing = Drawing {
         drawing_type: DrawingType::Inline,
@@ -298,7 +301,7 @@ pub(crate) fn parse_drawing(
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 budget.enter()?;
-                handle_drawing_start_event(e, &mut drawing, &mut depth, reader, budget, hidden_text)?;
+                handle_drawing_start_event(e, &mut drawing, &mut depth, reader, budget, hidden_text, references)?;
             }
             Ok(Event::Empty(ref e)) => {
                 apply_drawing_empty_event(e, &mut drawing);
@@ -458,6 +461,7 @@ impl TxbxRowsAndCells {
 #[derive(Debug, Default)]
 struct TxbxHiddenContent<'a> {
     move_from_depth: usize,
+    deletion_depth: usize,
     rows_and_cells: TxbxRowsAndCells,
     placeholder: super::parser::PlaceholderState,
     hidden_text: Option<HiddenText<'a>>,
@@ -486,6 +490,11 @@ impl<'a> TxbxHiddenContent<'a> {
             && !self.runs.iter().any(|run| run.hidden)
     }
 
+    fn reference_place(&self) -> super::parser::Place {
+        let is_deleted = self.deletion_depth > 0 || self.rows_and_cells.any_deleted();
+        super::parser::Place::new(is_deleted, self.visible())
+    }
+
     /// Track an opening (`paired`) or self-closing tag, and return the tab or line break
     /// it stands for when it is neither a tracked tag nor inside hidden content.
     fn track(&mut self, local_name: &str, e: &BytesStart, paired: bool, in_tab_stops: bool) -> Option<char> {
@@ -494,7 +503,11 @@ impl<'a> TxbxHiddenContent<'a> {
         }
         match local_name {
             "showingPlcHdr" => self.placeholder.apply_showing_placeholder(e),
-            "moveFrom" | "del" if paired => self.move_from_depth += 1,
+            "moveFrom" if paired => self.move_from_depth += 1,
+            "del" if paired => {
+                self.move_from_depth += 1;
+                self.deletion_depth += 1;
+            }
             "sdt" if paired => self.placeholder.open_sdt(),
             "sdtContent" if paired => self.placeholder.open_content(),
             "p" if paired => self.paragraph_styles.push(None),
@@ -547,7 +560,11 @@ impl<'a> TxbxHiddenContent<'a> {
             return;
         }
         match local_name {
-            "moveFrom" | "del" => self.move_from_depth = self.move_from_depth.saturating_sub(1),
+            "moveFrom" => self.move_from_depth = self.move_from_depth.saturating_sub(1),
+            "del" => {
+                self.move_from_depth = self.move_from_depth.saturating_sub(1);
+                self.deletion_depth = self.deletion_depth.saturating_sub(1);
+            }
             "sdt" => self.placeholder.close_sdt(),
             "sdtContent" => self.placeholder.close_content(),
             "p" => {
@@ -576,6 +593,30 @@ impl<'a> TxbxHiddenContent<'a> {
     }
 }
 
+/// Add the note or comment that a run element of a text box refers to, if it is such an element.
+fn add_txbx_reference(
+    references: &mut super::parser::StoryReferences,
+    local_name: &str,
+    e: &BytesStart,
+    place: super::parser::Place,
+) {
+    use super::parser::NoteType;
+
+    let note_type = match local_name {
+        "footnoteReference" => Some(NoteType::Footnote),
+        "endnoteReference" => Some(NoteType::Endnote),
+        "commentReference" => None,
+        _ => return,
+    };
+    let Some(id) = super::parser::reference_id(e) else {
+        return;
+    };
+    match note_type {
+        Some(note_type) => references.add_note(note_type, &id, place),
+        None => references.add_comment(&id, place),
+    }
+}
+
 /// Collect visible text from a `<w:txbxContent>` subtree (#81): the paragraphs of a
 /// text box, reached either via the DrawingML `wps:txbx` path (from [`parse_drawing`])
 /// or the VML `v:textbox` fallback path (from [`parse_vml_pict`]).
@@ -592,10 +633,14 @@ impl<'a> TxbxHiddenContent<'a> {
 /// unaccounted (GH#1395/#384). The caller already performed `budget.enter()` for the
 /// opening `<w:txbxContent>` tag; this function balances that when it reaches its own
 /// matching `</w:txbxContent>` (depth 0).
+///
+/// References to notes and comments add no text here. They go to `references`, so that what a text
+/// box still refers to is kept.
 fn collect_txbx_content_text(
     reader: &mut Reader<&[u8]>,
     budget: &mut SecurityBudget,
     hidden_text: Option<&HiddenText>,
+    references: &mut super::parser::StoryReferences,
 ) -> Result<String, SecurityError> {
     let mut buf = Vec::new();
     let mut depth = 1u32;
@@ -643,6 +688,7 @@ fn collect_txbx_content_text(
                     "t" => in_text = true,
                     "tabs" => in_tab_stops = true,
                     name => {
+                        add_txbx_reference(references, name, e, hidden.reference_place());
                         if let Some(c) = hidden.track(name, e, true, in_tab_stops) {
                             budget.account_text(c.len_utf8())?;
                             current.push(c);
@@ -652,6 +698,7 @@ fn collect_txbx_content_text(
                 }
             }
             Ok(Event::Empty(ref e)) => {
+                add_txbx_reference(references, e.local_name().as_ref(), e, hidden.reference_place());
                 if let Some(c) = hidden.track(e.local_name().as_ref(), e, false, in_tab_stops) {
                     budget.account_text(c.len_utf8())?;
                     current.push(c);
@@ -730,6 +777,7 @@ fn parse_vml_textbox(
     reader: &mut Reader<&[u8]>,
     budget: &mut SecurityBudget,
     hidden_text: Option<&HiddenText>,
+    references: &mut super::parser::StoryReferences,
 ) -> Result<Option<String>, SecurityError> {
     let mut buf = Vec::new();
     let mut depth = 1u32;
@@ -744,7 +792,7 @@ fn parse_vml_textbox(
                     // `collect_txbx_content_text` consumes its own end tag and
                     // balances the `enter()` above internally, so no manual
                     // `budget.leave()` is needed here. ~keep
-                    let collected = collect_txbx_content_text(reader, budget, hidden_text)?;
+                    let collected = collect_txbx_content_text(reader, budget, hidden_text, references)?;
                     if !collected.is_empty() {
                         text = Some(collected);
                     }
@@ -782,10 +830,11 @@ fn parse_vml_textbox(
 /// budget-aware delegate in this module; see GH#1395/#384). The caller already
 /// performed `budget.enter()` for the opening `<w:pict>` tag; this function balances
 /// that when it reaches its own matching `</w:pict>` (depth 0).
-pub(crate) fn parse_vml_pict(
+pub(in crate::extraction::docx) fn parse_vml_pict(
     reader: &mut Reader<&[u8]>,
     budget: &mut SecurityBudget,
     hidden_text: Option<&HiddenText>,
+    references: &mut super::parser::StoryReferences,
 ) -> Result<Option<Drawing>, SecurityError> {
     let mut buf = Vec::new();
     let mut depth = 1u32;
@@ -800,7 +849,7 @@ pub(crate) fn parse_vml_pict(
                     // `parse_vml_textbox` consumes its own end tag and balances
                     // the `enter()` above internally, so no manual
                     // `budget.leave()` is needed here. ~keep
-                    text_box_content = parse_vml_textbox(reader, budget, hidden_text)?;
+                    text_box_content = parse_vml_textbox(reader, budget, hidden_text, references)?;
                 } else {
                     depth += 1;
                 }
@@ -862,7 +911,13 @@ mod tests {
         }
 
         let mut budget = SecurityBudget::with_defaults();
-        parse_drawing(&mut reader, &mut budget, None).expect("parse_drawing should not exceed the default budget")
+        parse_drawing(
+            &mut reader,
+            &mut budget,
+            None,
+            &mut super::super::parser::StoryReferences::default(),
+        )
+        .expect("parse_drawing should not exceed the default budget")
     }
 
     fn alternate_content_text_box(choice: &str) -> Option<String> {
@@ -885,6 +940,15 @@ mod tests {
         assert_eq!(
             alternate_content_text_box(r#"<w16se:symEx w16se:char="1F60A"/>"#).as_deref(),
             Some("fallback after")
+        );
+    }
+
+    #[test]
+    fn a_text_box_leaves_out_the_tabs_and_breaks_of_a_tracked_deletion() {
+        let xml = r#"<w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>Kept</w:t></w:r><w:del w:id="1" w:author="A"><w:r><w:delText>gone</w:delText><w:tab/><w:br/></w:r></w:del><w:r><w:t>text</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing>"#;
+        assert_eq!(
+            parse_drawing_from_xml(xml.as_bytes()).text_box_content.as_deref(),
+            Some("Kepttext")
         );
     }
 

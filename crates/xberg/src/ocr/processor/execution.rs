@@ -86,7 +86,6 @@ use crate::core::config::ExtractionConfig;
 /// GH#1630/GH#1621: the explicit-hint-then-embedded-PNG-density-then-`None` precedence is
 /// defined once and shared with `extractors::image::normalize_image_bytes_for_ocr`.
 use crate::extraction::image::resolve_known_source_dpi;
-use crate::security::SecurityLimits;
 use crate::ocr::cache::OcrCache;
 use crate::ocr::conversion::{TsvRow, tesseract_elements_with_lines, tsv_row_to_element};
 use crate::ocr::error::OcrError;
@@ -109,6 +108,7 @@ use crate::ocr::table::{
 #[cfg(test)]
 use crate::ocr::types::BatchItemResult;
 use crate::ocr::types::TesseractConfig;
+use crate::security::SecurityLimits;
 #[cfg(any(feature = "pdf", test))]
 use crate::types::OcrTableBoundingBox;
 use crate::types::formats::RetainedHocrRead;
@@ -1845,6 +1845,10 @@ impl OcrRequest<'_> {
         #[cfg(not(feature = "pdf"))]
         let _ = single_region;
         let mut outcome = RegionOutcome::default();
+        #[cfg(feature = "pdf")]
+        if self.config.known_full_page_scan {
+            region.detach_leading_prose(self.config.table_row_threshold_ratio);
+        }
         let small_candidate = region.words.len() < MIN_TABLE_CANDIDATE_WORDS;
         let Some(mark_words) = self.keep_region_candidate(region_index, &mut region) else {
             return outcome;

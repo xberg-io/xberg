@@ -349,7 +349,7 @@ impl InternalDocumentBuilder {
             return;
         };
         if let Some(table) = self.doc.tables.get_mut(table_index as usize) {
-            table.cell_annotations = crate::rendering::table_math::validated_annotations(&table.cells, records);
+            table.cell_annotations = crate::types::table_annotations::validated_annotations(&table.cells, records);
         }
     }
 

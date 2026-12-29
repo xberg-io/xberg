@@ -68,3 +68,11 @@ mod inline_html_writer_tests;
 
 #[cfg(test)]
 mod math_tex_escape_tests;
+
+pub(crate) fn table_to_markdown(table: &crate::types::Table) -> String {
+    if table.cell_annotations.is_empty() {
+        common::render_cells_markdown(&table.cells, table.has_header)
+    } else {
+        table_math::render_annotated_table(table)
+    }
+}

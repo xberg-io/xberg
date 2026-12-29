@@ -35,6 +35,7 @@ pub(crate) mod serde_helpers;
 pub(crate) mod source_map;
 pub mod summary;
 pub mod tables;
+pub(crate) mod table_annotations;
 pub mod translation;
 pub mod uri;
 

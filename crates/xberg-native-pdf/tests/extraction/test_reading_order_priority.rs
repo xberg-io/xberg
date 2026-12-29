@@ -170,10 +170,7 @@ fn test_header_footer_order_via_structure() {
     // Physical order might be different if page has headers/footers
     // But structure should win ~keep
     for (i, (struct_type, _text)) in elements.iter().enumerate() {
-        assert!(match *struct_type {
-            "H1" | "H2" | "P" => true,
-            _ => false,
-        });
+        assert!(matches!(*struct_type, "H1" | "H2" | "P"));
         assert_eq!(mcid_order[i], (i + 1) as u32);
     }
 }

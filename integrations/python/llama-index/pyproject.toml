@@ -1,6 +1,7 @@
 [project]
 name = "llama-index-xberg"
 version = "0.0.0"
+license = "MIT"
 requires-python = ">=3.11"
 classifiers = [
   "Programming Language :: Python :: 3 :: Only",

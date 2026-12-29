@@ -1424,6 +1424,8 @@ impl PdfDocument {
         let mut index = start_index.unwrap_or(1);
         let mut result = Vec::new();
 
+        // Increment after saving, including at the caller-provided index boundary.
+        #[allow(clippy::explicit_counter_loop)]
         for image in images {
             let (format, extension) = match image.data() {
                 crate::extractors::ImageData::Jpeg(_) => (ImageFormat::Jpeg, "jpg"),

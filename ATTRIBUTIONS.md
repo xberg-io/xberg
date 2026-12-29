@@ -594,7 +594,7 @@ Code derived from the Hugging Face Candle project (<https://github.com/huggingfa
 
 ## Docling reading order
 
-Rust port of the Docling reading-order predictor in `crates/xberg/src/extractors/pdf/reading_order.rs`:
+Rust port of the Docling reading-order predictor in `crates/xberg/src/pdf/reading_order.rs`:
 
 - **Source**: `BoundingBox::is_strictly_above` and `overlaps_horizontally` port `docling_core/types/doc/base.py` in <https://github.com/docling-project/docling-core> (formerly DS4SD/docling-core). `ReadingOrderPredictor._predict_page`, `_init_ud_maps`, `_has_sequence_interruption`, `_depth_first_search_upwards`/`_downwards`, `_do_horizontal_dilation` and `PageElement.__lt__` port `docling_ibm_models/reading_order/reading_order_rb.py` in <https://github.com/docling-project/docling-ibm-models> (formerly DS4SD/docling-ibm-models). Both confirmed by reading the upstream files. The predictor has since moved: ibm-models v3.15.0 removed the models, and the current predictor is `docling/models/postprocessing/reading_order_rb.py` in <https://github.com/docling-project/docling> (also MIT). The `docling` repository is not the source of the port, which used the ibm-models layout
 - **License**: MIT, both repositories
