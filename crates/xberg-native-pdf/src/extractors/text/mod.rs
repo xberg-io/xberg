@@ -1798,6 +1798,7 @@ fn is_citation_context(
 #[derive(Debug)]
 struct TjBuffer {
     cmsy_v_slot: bool,
+    form_glyph_source: Option<placed_paint::FormGlyphSource>,
     /// Accumulated Unicode text
     unicode: String,
     /// Byte offsets in `unicode` of spaces synthesized from positioning rather than decoded.
@@ -2132,6 +2133,7 @@ impl TjBuffer {
         let user_pos = state.ctm.transform_point(text_pos.x, text_pos.y);
         Self {
             cmsy_v_slot: false,
+            form_glyph_source: None,
             unicode: String::new(),
             inferred_space_offsets: Vec::new(),
             start_matrix: state.text_matrix,
@@ -2755,6 +2757,8 @@ pub struct TextExtractor<'doc> {
     processed_xobjects: HashSet<crate::document::XObjectPlacement>,
     // Only Forms whose tracked operator walk cannot emit text or invoke another Form.
     paint_only_forms: HashSet<ObjectRef>,
+    /// Certified direct leaf Forms whose shown source spans can be reused on a replay.
+    mixed_form_replays: HashMap<crate::document::XObjectPlacement, form_replay::MixedFormReplay>,
     /// Placements visited below the current top-level invocation, in walk order.
     nested_xobject_placements: Vec<crate::document::XObjectPlacement>,
     /// Cached XObject name → ObjectRef mapping for current resources context.
@@ -3189,6 +3193,7 @@ mod marked_content;
 mod ocr_layer_rows;
 mod operators;
 pub(crate) use operators::ext_g_state_font;
+mod form_replay;
 mod ordering_snap;
 mod placed_paint;
 use placed_paint::PlacedPaint;

@@ -205,6 +205,130 @@ fn repeated_form_with_text_keeps_its_label_once() {
 }
 
 #[test]
+fn repeated_text_form_respects_paint_on_both_sides_of_the_show() {
+    let intervening = "Intervening separate label";
+    let label = target_at(100);
+    let other = text_lines_stream(&[intervening.to_string()], 20, 100);
+    for (form, expected_label) in [
+        (format!("{FORM_FILL}0 g\n{label}"), 1),
+        (format!("{label}{FORM_FILL}"), 0),
+    ] {
+        let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{other}/Fm Do\n")));
+        let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+        let text = text_of(pdf);
+        assert_count(&text, HIDDEN, expected_label);
+        assert_count(&text, intervening, 0);
+    }
+}
+
+#[test]
+fn a_repeated_form_replays_disjoint_fragments_at_the_show_order() {
+    let form = "1 g 0 0 30 40 re f 0 g BT /F1 10 Tf 1 0 0 1 20 10 Tm (ABCD) Tj ET";
+    for (last_draw, expected_intervening) in [("", 1), ("/Fm Do\n", 0)] {
+        let stream = format!(
+            "{}{}",
+            body(),
+            placed(&format!("/Fm Do\nBT /F1 10 Tf 1 0 0 1 5 10 Tm (X) Tj ET\n{last_draw}"))
+        );
+        let pdf = pdf_from_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [5 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding \
+             /FirstChar 65 /LastChar 68 /Widths [600 2400 -2400 600] >>"
+                .to_string(),
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 30 40] \
+                 /Resources << /Font << /F1 3 0 R >> >> /Length {} >>\nstream\n{form}\nendstream",
+                form.len()
+            ),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 6 0 R \
+             /Resources << /Font << /F1 7 0 R >> /XObject << /Fm 4 0 R >> >> >>"
+                .to_string(),
+            format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        ]);
+        let text = text_of(pdf);
+        assert_count(&text, "X", expected_intervening);
+        let mut letters: Vec<_> = text.chars().filter(|&c| matches!(c, 'A' | 'B' | 'C' | 'D')).collect();
+        letters.sort_unstable();
+        assert_eq!(letters, ['A', 'D'], "{text:?}");
+    }
+}
+
+#[test]
+fn a_clipped_or_transparent_form_redraw_does_not_cover_intervening_text() {
+    let intervening = "Label painted between Form draws";
+    let between = text_lines_stream(&[intervening.to_string()], 20, 100);
+    let form = format!("{FORM_FILL}0 g\n{}", target_at(100));
+    let resources = "/ExtGState << /Off << /ca 0 /CA 0 >> >>";
+    for hidden_draw in [
+        "q 0 400 600 400 re W n /Fm Do Q\n",
+        "q /Off gs /Fm Do Q\n",
+    ] {
+        let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{between}{hidden_draw}")));
+        let pdf = build_pages_pdf(
+            &[("[0 0 600 800]", &stream)],
+            &[("Fm", "[0 0 600 800]", &form)],
+            "",
+            resources,
+        );
+        let text = text_of(pdf);
+        assert_count(&text, HIDDEN, 1);
+        assert_count(&text, intervening, 1);
+    }
+}
+
+#[test]
+fn a_text_form_at_a_different_placement_remains_independent() {
+    let form = format!("{FORM_FILL}0 g\n{}", target_at(100));
+    let mut second_y = None;
+    for (cover_first, expected) in [("", 2), ("1 g 0 80 500 40 re f\n", 1)] {
+        let stream = format!(
+            "{}{}",
+            body(),
+            placed(&format!("/Fm Do\n{cover_first}q 1 0 0 1 0 300 cm /Fm Do Q\n"))
+        );
+        let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+        let spans = open(pdf)
+            .extract_spans_with_reading_order(0, ReadingOrder::TopToBottom)
+            .unwrap();
+        let mut positions: Vec<_> = spans.iter().filter(|span| span.text.contains(HIDDEN)).map(|span| span.bbox.y).collect();
+        positions.sort_by(f32::total_cmp);
+        assert_eq!(positions.len(), expected, "{spans:?}");
+        if expected == 2 {
+            assert!((positions[1] - positions[0]).abs() > 250.0, "{positions:?}");
+            second_y = Some(positions[1]);
+        } else {
+            assert_eq!(Some(positions[0]), second_y);
+        }
+    }
+}
+
+#[test]
+fn repeated_text_form_keeps_each_show_on_its_own_side_of_a_fill() {
+    let later = "Label painted after fill";
+    let intervening = "Label painted between Form draws";
+    let after_fill = text_lines_stream(&[later.to_string()], 20, 100);
+    let between_draws = text_lines_stream(&[intervening.to_string()], 20, 100);
+    let form = format!("{}{FORM_FILL}0 g\n{after_fill}", target_at(100));
+    let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{between_draws}/Fm Do\n")));
+    let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+    for (limit, expected_intervening) in [(4096, 1), (8192, 0)] {
+        let limits = ResourceLimits::default().with_max_form_content_bytes(limit);
+        let doc = PdfDocument::from_bytes_with_limits(pdf.clone(), limits).unwrap();
+        doc.placed_text_by_visibility.store(true, Ordering::Relaxed);
+        let text = doc.extract_text(0).unwrap();
+        assert_count(&text, HIDDEN, 0);
+        assert_count(&text, later, 1);
+        assert_count(&text, intervening, expected_intervening);
+        assert_eq!(
+            doc.structured_warnings().iter().any(|warning| warning.message.contains("Form XObject content limit")),
+            limit == 4096,
+        );
+    }
+}
+
+#[test]
 fn repeated_form_fill_is_charged_as_another_walk() {
     let stream = format!("/Fm Do\n{}/Fm Do\n", placed(&target_at(100)));
     let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", FORM_FILL)]);

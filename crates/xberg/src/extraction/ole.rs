@@ -384,7 +384,17 @@ pub(crate) fn read_ole_package<F: Read + Seek>(
     wrapper_len: usize,
     config: &ExtractionConfig,
 ) -> Option<(Vec<u8>, String)> {
-    let buf = OleReader::new(wrapper_len).read_stream(compound_file, "Package").ok()?;
+    read_ole_package_stream(compound_file, "Package", &mut OleReader::new(wrapper_len), config)
+}
+
+#[cfg(any(feature = "office", feature = "hwp"))]
+pub(crate) fn read_ole_package_stream<F: Read + Seek>(
+    compound_file: &mut cfb::CompoundFile<F>,
+    path: &str,
+    reader: &mut OleReader,
+    config: &ExtractionConfig,
+) -> Option<(Vec<u8>, String)> {
+    let buf = reader.read_stream(compound_file, path).ok()?;
     if buf.is_empty() {
         return None;
     }
