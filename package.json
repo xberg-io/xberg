@@ -2,6 +2,7 @@
   "name": "xberg-root",
   "version": "2.0.0-rc.1",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "typecheck": "pnpm -r --if-present run typecheck"
   },

@@ -152,7 +152,7 @@ async fn should_reject_doc_picture_when_content_budget_is_exceeded() {
         extract_images: true,
         ..Default::default()
     });
-    config.security_limits = Some(crate::extractors::security::SecurityLimits {
+    config.security_limits = Some(crate::security::SecurityLimits {
         max_content_size: 16,
         ..Default::default()
     });
@@ -252,7 +252,7 @@ async fn should_reject_doc_picture_count_depth_and_iteration_limits() {
     for limit in 0..3 {
         let (bytes, _) = picture_doc("\x01\r", true);
         let mut config = image_config();
-        let mut limits = crate::extractors::security::SecurityLimits::default();
+        let mut limits = crate::security::SecurityLimits::default();
         match limit {
             0 => limits.max_files_in_archive = 0,
             1 => limits.max_nesting_depth = 0,

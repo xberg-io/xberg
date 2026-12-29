@@ -21,7 +21,7 @@ use bytes::Bytes;
 use thiserror::Error;
 
 use crate::cancellation::CancellationToken;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::heuristics::StructuredCallMode;
 use crate::pdf::render::{BoundedPdfRenderSession, PdfPageRenderLimits, PdfRenderSessionLimits};
 

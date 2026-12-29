@@ -75,7 +75,7 @@ fn form(pdf: &mut Document) {
 
 fn allowed(doc: &PdfDocument) -> bool {
     let limits = SecurityLimits::default();
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let mut budget = crate::security::SecurityBudget::from_limits(&limits);
     let mut context = XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None);
     can_project_stored_jpeg_page(doc, 0, &limits, &mut context).unwrap()
 }
@@ -150,7 +150,7 @@ fn projection_proof_obeys_the_existing_attempt_budget_and_cancellation() {
         max_iterations: 0,
         ..Default::default()
     };
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let mut budget = crate::security::SecurityBudget::from_limits(&limits);
     let mut context = XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None);
     assert!(can_project_stored_jpeg_page(&doc, 0, &limits, &mut context).is_err());
     let token = crate::cancellation::CancellationToken::new();

@@ -10,7 +10,7 @@
 use super::flattened::place_flattened_tables;
 use super::{SourceTable, push_link_uris_from_annotations};
 use crate::extraction::html::is_void_element;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::{
     HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK, InternalDocument, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,

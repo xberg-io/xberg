@@ -1,8 +1,7 @@
 //! Private inline annotations for plain table-cell strings.
 
 #[cfg(feature = "pdf")]
-use crate::types::TableCellAnnotation;
-use crate::types::{AnnotationKind, TextAnnotation};
+use crate::types::{AnnotationKind, TableCellAnnotation, TextAnnotation};
 
 /// Private delimiters that carry a PDF table cell's sub/superscript ranges through table
 /// reconstruction as plain cell text. They are removed again into [`TableCellAnnotation`]s
@@ -96,26 +95,6 @@ pub(crate) fn take_cell_script_markup(cells: &mut [Vec<String>]) -> Vec<TableCel
         }
     }
     annotations
-}
-
-/// Whether `annotation` is an inline mark a table cell can render and its byte range fits `text`.
-pub(crate) fn is_renderable_annotation(text: &str, annotation: &TextAnnotation) -> bool {
-    (matches!(
-        annotation.kind,
-        AnnotationKind::Bold
-            | AnnotationKind::Italic
-            | AnnotationKind::Code
-            | AnnotationKind::Link { .. }
-            | AnnotationKind::Highlight
-            | AnnotationKind::Underline
-            | AnnotationKind::Strikethrough
-            | AnnotationKind::Subscript
-            | AnnotationKind::Superscript
-    ) || crate::types::internal::annotated_picture(&annotation.kind).is_some()
-        || crate::types::internal::is_raw_inline_annotation(&annotation.kind)
-        || crate::types::internal::is_inserted_annotation(&annotation.kind))
-        && annotation.start < annotation.end
-        && text.get(annotation.start as usize..annotation.end as usize).is_some()
 }
 
 #[cfg(test)]

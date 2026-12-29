@@ -28,7 +28,7 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::transform::normalize_line_endings;
-use crate::extractors::security::{SecurityBudget, SecurityError};
+use crate::security::{SecurityBudget, SecurityError};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
@@ -118,13 +118,13 @@ impl<'a> AsciiDocParser<'a> {
     fn new(text: &'a str) -> Self {
         Self::with_table_span_budget(
             text,
-            crate::extractors::security::SecurityLimits::default().max_table_cells,
+            crate::security::SecurityLimits::default().max_table_cells,
         )
     }
 
     #[cfg(test)]
     fn with_table_span_budget(text: &'a str, max_table_cells: usize) -> Self {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_table_cells,
             ..Default::default()
         };

@@ -9,7 +9,7 @@ use super::{
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::SHAPEFILE_ZIP_MIME_TYPE;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
@@ -201,7 +201,7 @@ struct BundleParts {
     layers: Vec<Layer>,
     warnings: Vec<ProcessingWarning>,
     contents: crate::extractors::archive::ArchiveContents,
-    archive_budget: std::sync::Arc<crate::extractors::security::ArchiveBudget>,
+    archive_budget: std::sync::Arc<crate::security::ArchiveBudget>,
 }
 
 #[cfg(feature = "archives")]
@@ -312,7 +312,7 @@ async fn extract_bundle(
 
 #[cfg(not(feature = "archives"))]
 fn read_layers(content: &[u8], config: &ExtractionConfig) -> Result<InternalDocument> {
-    use crate::extractors::security::ZipBombValidator;
+    use crate::security::ZipBombValidator;
     use std::io::{Cursor, Read};
 
     let limits = config.security_limits.clone().unwrap_or_default();

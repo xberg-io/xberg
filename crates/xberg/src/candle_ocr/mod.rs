@@ -14,7 +14,7 @@
 ))]
 async fn read_image_file(
     path: &std::path::Path,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> crate::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt as _;
 
@@ -59,7 +59,6 @@ fn hub_files_cached(
 /// The warning for a page whose decode stopped before the model ended its answer.
 #[cfg(any(
     feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
         any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
@@ -76,7 +75,6 @@ fn truncation_warning(backend: &'static str) -> crate::types::ProcessingWarning 
 /// Adds [`truncation_warning`] to `warnings` when the engine reported a cut-off answer.
 #[cfg(any(
     feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
         any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
@@ -385,7 +383,6 @@ mod cancellation_tests {
     test,
     any(
         feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
         all(
             not(target_arch = "wasm32"),
             any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")

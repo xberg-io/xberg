@@ -406,7 +406,7 @@ async fn ordinary_unwitnessed_complex_markdown_keeps_existing_redaction_path() {
 
 const BUDGET_LITERAL: &str = "Visit force now";
 
-async fn budget_case(limits: crate::extractors::security::SecurityLimits) -> (DerivedResult, Cache, ExtractionConfig) {
+async fn budget_case(limits: crate::security::SecurityLimits) -> (DerivedResult, Cache, ExtractionConfig) {
     assert_eq!(visible(BUDGET_LITERAL), BUDGET_LITERAL);
     assert_eq!(&BUDGET_LITERAL[6..11], "force");
     let mut config = config(RedactionStrategy::Mask, &["force"], &[]);
@@ -428,7 +428,7 @@ async fn budget_case(limits: crate::extractors::security::SecurityLimits) -> (De
     (result, cache, config)
 }
 
-async fn assert_literal_budget_error(limits: crate::extractors::security::SecurityLimits, reason: &str) {
+async fn assert_literal_budget_error(limits: crate::security::SecurityLimits, reason: &str) {
     let (mut result, cache, config) = budget_case(limits).await;
     let before = serde_json::to_value(&*result).unwrap();
     let formatted = result.formatted_content.clone();
@@ -444,7 +444,7 @@ async fn assert_literal_budget_error(limits: crate::extractors::security::Securi
 
 #[tokio::test]
 async fn witnessed_literal_with_ample_operation_and_owned_limits_redacts_normally() {
-    let (mut result, cache, config) = budget_case(crate::extractors::security::SecurityLimits::default()).await;
+    let (mut result, cache, config) = budget_case(crate::security::SecurityLimits::default()).await;
     late(&mut result, &cache, &config).await.unwrap();
     let output = finish(result);
     assert_eq!(output.content, "Visit [REDACTED] now");
@@ -453,7 +453,7 @@ async fn witnessed_literal_with_ample_operation_and_owned_limits_redacts_normall
 
 #[tokio::test]
 async fn witnessed_literal_iteration_limit_aborts_before_document_mutation() {
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_iterations: BUDGET_LITERAL.len() - 1,
         ..Default::default()
     };
@@ -466,7 +466,7 @@ async fn witnessed_literal_requested_owned_limit_aborts_when_all_text_inputs_fit
     assert!(
         BUDGET_LITERAL.len() * std::mem::size_of::<(std::ops::Range<usize>, std::ops::Range<usize>)>() > input_bytes
     );
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: input_bytes,
         ..Default::default()
     };

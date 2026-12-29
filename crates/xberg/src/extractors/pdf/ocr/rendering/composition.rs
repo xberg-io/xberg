@@ -1,5 +1,5 @@
 use super::{XObjectRecoveryContext, XObjectRecoveryOutcome, recover_image_xobjects};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use xberg_native_pdf::content::{Matrix, Operator, parse_content_stream};
 use xberg_native_pdf::{PdfDocument, PdfImageHandle};
 

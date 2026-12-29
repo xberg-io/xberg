@@ -10,4 +10,4 @@ mod engine;
 mod model;
 mod processor;
 
-pub use engine::{PaddleOcrVlEngine, PaddleOcrVlTask};
+pub use engine::{PaddleOcrVlEngine, PaddleOcrVlStopReason, PaddleOcrVlTask};

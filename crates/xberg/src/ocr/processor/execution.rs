@@ -86,7 +86,7 @@ use crate::core::config::ExtractionConfig;
 /// GH#1630/GH#1621: the explicit-hint-then-embedded-PNG-density-then-`None` precedence is
 /// defined once and shared with `extractors::image::normalize_image_bytes_for_ocr`.
 use crate::extraction::image::resolve_known_source_dpi;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::ocr::cache::OcrCache;
 use crate::ocr::conversion::{TsvRow, tesseract_elements_with_lines, tsv_row_to_element};
 use crate::ocr::error::OcrError;

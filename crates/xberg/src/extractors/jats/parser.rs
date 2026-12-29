@@ -1,7 +1,7 @@
 //! XML parsing and document structure traversal for JATS documents.
 
 use crate::Result;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use quick_xml::events::Event;
 
 use crate::utils::xml_utils::EntityReader;

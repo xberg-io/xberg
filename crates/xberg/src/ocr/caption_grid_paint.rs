@@ -6,7 +6,7 @@ use ahash::AHashSet;
 use image::{ColorType, ImageDecoder, RgbImage};
 
 use super::{Rect, SourceElement};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 const MAX_REFERENCE_WORDS: usize = 4;
 const MAX_WORD_PIXELS: usize = 4096;

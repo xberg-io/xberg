@@ -1025,7 +1025,7 @@ traineddata = "traineddata"
 ]
 "crates/xberg/src/extractors/pdf/ocr/scoring.rs" = ["file-too-long", "function-too-long", "too-many-parameters"]
 "crates/xberg/src/extractors/pdf/ocr/tests.rs" = ["file-too-long", "function-too-long"]
-"crates/xberg/src/extractors/pdf/reading_order.rs" = ["file-too-long", "function-too-long", "too-many-parameters"]
+"crates/xberg/src/pdf/reading_order.rs" = ["file-too-long", "function-too-long", "too-many-parameters"]
 "crates/xberg/src/extractors/pptx.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/extractors/rst.rs" = [
   "cyclomatic-complexity",
@@ -5433,7 +5433,7 @@ path = "../../packages/elixir"
 
 [crates.e2e.packages.php]
 name = "xberg-io/xberg"
-path = "../../packages/php"
+path = "../../crates/xberg-php/src"
 
 [crates.e2e.packages.dart]
 path = "../../packages/dart"

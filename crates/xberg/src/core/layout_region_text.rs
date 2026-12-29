@@ -1,10 +1,7 @@
 //! Opt-in region text for explicitly selected native PDF pages.
 
-use std::{ops::Range, sync::Arc};
-
-use parking_lot::Mutex;
-
-use crate::core::config::{ExtractionConfig, ExtractionResult};
+use crate::core::config::ExtractionResult;
+use crate::core::layout_pages::PageRegionRanges;
 use crate::types::{ExtractionMethod, LayoutRegion};
 
 /// An extraction with source-proven text for selected layout regions.
@@ -29,29 +26,7 @@ pub struct LayoutRegionText {
     pub text: String,
 }
 
-pub(crate) type RegionTextCollector = Arc<Mutex<Vec<PageRegionRanges>>>;
-
-pub(crate) struct RegionTextLayout {
-    pub(crate) selection: crate::core::layout_pages::LayoutPageSelection,
-    pub(crate) detector_classes: Vec<Vec<crate::layout::LayoutClass>>,
-}
-
-#[derive(Debug)]
-pub(crate) struct PageRegionRanges {
-    pub(crate) page_number: u32,
-    pub(crate) fingerprint: blake3::Hash,
-    pub(crate) regions: Vec<(LayoutRegion, Range<usize>)>,
-}
-
-pub(crate) fn capture_allowed(config: &ExtractionConfig) -> bool {
-    #[cfg(feature = "redaction")]
-    if crate::text::redaction::external::external_redaction_is_scoped() {
-        return false;
-    }
-    config.redaction.is_none()
-}
-
-pub(super) fn finish(extraction: ExtractionResult, pending: Vec<PageRegionRanges>) -> LayoutRegionTextExtraction {
+pub(crate) fn finish(extraction: ExtractionResult, pending: Vec<PageRegionRanges>) -> LayoutRegionTextExtraction {
     let mut regions = Vec::new();
     if let [doc] = extraction.results.as_slice()
         && doc.extraction_method == Some(ExtractionMethod::Native)
@@ -87,7 +62,8 @@ mod tests {
     #[cfg(feature = "redaction")]
     #[tokio::test]
     async fn region_capture_is_disabled_even_for_empty_redaction_requests() {
-        use crate::core::config::RedactionOffsetEncoding;
+        use crate::core::config::{ExtractionConfig, RedactionOffsetEncoding};
+        use crate::core::layout_pages::capture_allowed;
         use crate::text::redaction::external::{ExternalRedactionRequest, scope_external_redaction};
 
         let ordinary = ExtractionConfig::default();

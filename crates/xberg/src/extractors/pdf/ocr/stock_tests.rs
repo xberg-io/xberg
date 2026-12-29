@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::ocr::tesseract_backend::read_counter;
 
 const ARABIC: &[u8] = include_bytes!(concat!(

@@ -98,8 +98,8 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         writes = self.writes()
         filed = [w["input"] for w in writes if w["argv"][2] == "POST" and w["argv"][3].endswith("/issues")]
         titles = [i["title"] for i in filed]
-        night = "bug(ci): nightly corpus regressions of 17 Dec 2026"  # the day of the fixed `created_at` of the run
-        assert titles == ["bug(ci): word regressions on main", night, "bug(txt): 1 TXT document loses words"]
+        night = "fix(ci): nightly corpus regressions of 17 Dec 2026"  # the day of the fixed `created_at` of the run
+        assert titles == ["fix(ci): word regressions on main", night, "fix(txt): 1 TXT document loses words"]
         assert "- `a.txt`: real: beta, possible" in filed[2]["body"]
         attached = [w for w in writes if w["argv"][3].endswith("/sub_issues")]
         number = {  # the fake gives a new issue the position of its call in the log, counted from one
@@ -114,7 +114,7 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         done = self.report(self.checked(XBERG_PLANT_LOSS="a.txt"))
         filed = [w["input"] for w in self.writes() if w["argv"][2] == "POST" and w["argv"][3].endswith("/issues")]
         assert done.returncode == 0, done.stderr
-        assert [i["title"] for i in filed][-1] == "bug(txt): 1 TXT document loses words"
+        assert [i["title"] for i in filed][-1] == "fix(txt): 1 TXT document loses words"
         assert "- `a.txt`: real: possible" in filed[-1]["body"]
 
     def test_should_file_nothing_for_a_run_with_no_regression(self) -> None:

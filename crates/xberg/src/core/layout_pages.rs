@@ -1,10 +1,47 @@
+// Shared, inference-independent evidence carried from the PDF extractor to the engine.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+mod region_text {
+    use std::{ops::Range, sync::Arc};
+
+    use parking_lot::Mutex;
+
+    use super::LayoutPageSelection;
+    use crate::core::config::ExtractionConfig;
+    use crate::types::LayoutRegion;
+
+    pub(crate) type RegionTextCollector = Arc<Mutex<Vec<PageRegionRanges>>>;
+
+    pub(crate) struct RegionTextLayout {
+        pub(crate) selection: LayoutPageSelection,
+        pub(crate) detector_classes: Vec<Vec<crate::layout::types::LayoutClass>>,
+    }
+
+    #[derive(Debug)]
+    pub(crate) struct PageRegionRanges {
+        pub(crate) page_number: u32,
+        pub(crate) fingerprint: blake3::Hash,
+        pub(crate) regions: Vec<(LayoutRegion, Range<usize>)>,
+    }
+
+    pub(crate) fn capture_allowed(config: &ExtractionConfig) -> bool {
+        #[cfg(feature = "redaction")]
+        if crate::text::redaction::external::external_redaction_is_scoped() {
+            return false;
+        }
+        config.redaction.is_none()
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+pub(crate) use region_text::{PageRegionRanges, RegionTextCollector, RegionTextLayout, capture_allowed};
+
 use crate::types::ProcessingWarning;
 
 #[derive(Clone, Debug)]
 pub(crate) struct LayoutPageSelection {
     pages: std::collections::BTreeSet<u32>,
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    pub(crate) region_text: Option<crate::engine::layout_region_text::RegionTextCollector>,
+    pub(crate) region_text: Option<RegionTextCollector>,
 }
 
 #[cfg_attr(not(all(feature = "pdf", feature = "layout-detection")), allow(dead_code))]

@@ -8,7 +8,7 @@ use crate::core::config::ExtractionConfig;
 use crate::extraction::office_metadata;
 use crate::extraction::package::Package;
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::internal::{InternalDocument, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE};
@@ -1026,7 +1026,7 @@ fn parse_docx_core(
     output_format: crate::core::config::OutputFormat,
     inject_placeholders: bool,
     mut budget: SecurityBudget,
-    limits: crate::extractors::security::SecurityLimits,
+    limits: crate::security::SecurityLimits,
     parse_options: crate::extraction::docx::parser::ParseOptions,
     cancel: Option<&CancellationToken>,
 ) -> crate::error::Result<DocxParseResult> {
@@ -1388,7 +1388,7 @@ impl DocxExtractor {
         check_cancelled(cancel)?;
         // A second, independent open of the bytes `parse_docx_core` read: it is checked against
         // the same limits here rather than relying on the order of the two.
-        let open_package = |content: Bytes, limits: &crate::extractors::security::SecurityLimits| {
+        let open_package = |content: Bytes, limits: &crate::security::SecurityLimits| {
             Package::open(Cursor::new(content), limits)
         };
         let mut package = {
@@ -1630,7 +1630,7 @@ impl DocxExtractor {
             // past the package root is rejected. A leading `/` re-roots to the package root.
             let member = source_path
                 .as_deref()
-                .and_then(|target| crate::extractors::security::resolve_container_entry("word", target).ok());
+                .and_then(|target| crate::security::resolve_container_entry("word", target).ok());
             // Taken from the parsed element list, not by searching rendered markdown for a
             // placeholder: `to_markdown` renders every drawing to the same `![alt](image)`
             // target, so the per-image key this used to look for never existed and every image
@@ -6596,7 +6596,7 @@ mod tests {
 
         let extractor = DocxExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 3,
                 ..Default::default()
             }),
@@ -6639,7 +6639,7 @@ mod tests {
 
         let extractor = DocxExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 50,
                 ..Default::default()
             }),
@@ -6827,8 +6827,8 @@ mod tests {
         );
     }
 
-    fn limits_with_member_cap(max_content_size: usize) -> crate::extractors::security::SecurityLimits {
-        crate::extractors::security::SecurityLimits {
+    fn limits_with_member_cap(max_content_size: usize) -> crate::security::SecurityLimits {
+        crate::security::SecurityLimits {
             max_content_size,
             max_compression_ratio: 10_000,
             ..Default::default()
@@ -7109,7 +7109,7 @@ mod tests {
     /// ceiling". One entry past that default must be rejected.
     #[tokio::test]
     async fn test_docx_extract_content_rejects_archive_over_default_entry_limit() {
-        let default_limit = crate::extractors::security::SecurityLimits::default().max_files_in_archive;
+        let default_limit = crate::security::SecurityLimits::default().max_files_in_archive;
         let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body>
@@ -7171,7 +7171,7 @@ mod tests {
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
             xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>{body}</w:body></w:document>"#
         );
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let mut budget = SecurityBudget::from_limits(&limits);
         crate::extraction::docx::parser::parse_document(&build_test_docx(&document_xml), &mut budget, &limits)
             .unwrap()

@@ -650,7 +650,7 @@ pdf-ocr)
   run_exact 'commands::extract::tests::uri_extraction_failure_does_not_assert_a_false_readability_diagnosis' --cli
   expected=$((expected + 15))
   run_numeral_noise_cases
-  expected=$((expected + 8))
+  expected=$((expected + 9))
   run_mixed_plain_cases
   expected=$((expected + 11))
   run_cancellation_cases

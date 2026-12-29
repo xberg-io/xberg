@@ -17,7 +17,7 @@ use crate::Result;
 #[cfg(feature = "office")]
 use crate::core::config::ExtractionConfig;
 #[cfg(feature = "office")]
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 #[cfg(feature = "office")]
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 #[cfg(feature = "office")]
@@ -292,7 +292,7 @@ struct RstReferences<'a> {
     /// Charged for the text substitutions add, so their expansion stays within the content limit
     budget: Option<std::cell::RefCell<&'a mut SecurityBudget>>,
     /// The limit an expansion ran into; the document is then refused
-    exceeded: std::cell::RefCell<Option<crate::extractors::security::SecurityError>>,
+    exceeded: std::cell::RefCell<Option<crate::security::SecurityError>>,
 }
 
 #[cfg(feature = "office")]
@@ -3437,7 +3437,7 @@ Second paragraph.
 
         let rst = format!(".. |big| replace:: {}\n\n{}\n", "x".repeat(256), "|big| ".repeat(48));
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 4 * rst.len(),
                 ..Default::default()
             }),
@@ -4543,7 +4543,7 @@ Second paragraph.
         let grid = "+---+---+---+\n| a |   |   |\n+---+---+---+\n| b |   |   |\n+---+---+---+\n";
         for (max_table_cells, rows, warnings) in [(6, 2, 0), (5, 1, 1), (2, 0, 1)] {
             let config = ExtractionConfig {
-                security_limits: Some(crate::extractors::security::SecurityLimits {
+                security_limits: Some(crate::security::SecurityLimits {
                     max_table_cells,
                     ..Default::default()
                 }),

@@ -20,7 +20,7 @@ use crate::types::internal::{
     ADMONITION_BLOCKS_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, PICTURE_PLACEHOLDER_ATTRIBUTE,
     RelationshipTarget,
 };
-use crate::types::tables::Table;
+use crate::types::tables::{Table, native_grid_matches_table, validated_table_grid_occupancy};
 use std::sync::Arc;
 
 mod formulas;
@@ -904,11 +904,6 @@ fn raw_block_node_content(elem: &mut InternalElement) -> NodeContent {
     }
 }
 
-/// Check that retained geometry still describes the dense table after table repair.
-pub(crate) fn native_grid_matches_table(table: &Table, grid: &TableGrid) -> bool {
-    validated_table_grid_occupancy(table, grid).is_some()
-}
-
 /// A valid retained grid records the source's per-cell header roles and decides the header row of
 /// the rendered table, so the published `has_header` must say the same, or `table_to_markdown`
 /// promotes a first row the document renderer wrote as data. ~keep
@@ -937,42 +932,6 @@ fn align_header_flag_with_retained_grids(doc: &mut InternalDocument) {
         }
         table.has_header = has_header;
     }
-}
-
-pub(crate) fn validated_table_grid_occupancy(table: &Table, grid: &TableGrid) -> Option<Vec<Vec<bool>>> {
-    if grid.rows == 0
-        || grid.cols == 0
-        || grid.rows as usize != table.cells.len()
-        || table.cells.iter().any(|row| row.len() != grid.cols as usize)
-    {
-        return None;
-    }
-
-    let mut occupied = vec![vec![false; grid.cols as usize]; grid.rows as usize];
-    let mut nonempty_anchors = 0;
-    for cell in &grid.cells {
-        let row_end = cell.row.checked_add(cell.row_span)?;
-        let col_end = cell.col.checked_add(cell.col_span)?;
-        if cell.row_span == 0 || cell.col_span == 0 || row_end > grid.rows || col_end > grid.cols {
-            return None;
-        }
-        if table.cells[cell.row as usize][cell.col as usize] != cell.content {
-            return None;
-        }
-        nonempty_anchors += usize::from(!cell.content.is_empty());
-        for row in cell.row..row_end {
-            for col in cell.col..col_end {
-                let slot = &mut occupied[row as usize][col as usize];
-                let covered_text =
-                    (row != cell.row || col != cell.col) && !table.cells[row as usize][col as usize].is_empty();
-                if *slot || covered_text {
-                    return None;
-                }
-                *slot = true;
-            }
-        }
-    }
-    (nonempty_anchors == table.cells.iter().flatten().filter(|text| !text.is_empty()).count()).then_some(occupied)
 }
 
 fn table_to_grid(table: &Table, native_grid: Option<&TableGrid>) -> TableGrid {
@@ -1316,6 +1275,15 @@ fn derive_code_intelligence(doc: &mut InternalDocument) -> Option<serde_json::Va
     doc.code_intelligence
         .take()
         .or_else(|| serde_json::to_value(code_metadata).ok())
+}
+
+impl From<InternalDocument> for ExtractedDocument {
+    /// Run the canonical derivation pipeline with `OutputFormat::Plain` and no document
+    /// structure derivation. Used at FFI/trait-bridge boundaries where the rich
+    /// `InternalDocument` must be converted to the public `ExtractedDocument` shape.
+    fn from(doc: InternalDocument) -> Self {
+        derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain)
+    }
 }
 
 /// Derive a complete `ExtractedDocument` from an `InternalDocument`.

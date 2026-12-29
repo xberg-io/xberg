@@ -2,7 +2,7 @@
 
 use super::super::{MAX_GROUP_BYTES, chpx};
 use crate::error::{Result, XbergError};
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 
 pub(super) struct PieceTable<'a> {
     pub(super) plc_pcd: &'a [u8],

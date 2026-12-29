@@ -23,7 +23,7 @@ The fastest, most precise open-source document and PDF-to-Markdown engine — [s
 
 </div>
 
-> **Xberg is the next iteration of [Kreuzberg](https://github.com/kreuzberg-dev/kreuzberg-v4-lts).** Same document-intelligence engine, rebuilt and released under a new name.
+> **Xberg is the next iteration of [Kreuzberg](https://github.com/kreuzberg-dev/kreuzberg-lts).** Same document-intelligence engine, rebuilt and released under a new name.
 
 ---
 

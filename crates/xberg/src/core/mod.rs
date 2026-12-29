@@ -41,6 +41,8 @@ pub(crate) mod extractor;
 pub(crate) mod image_encode;
 pub(crate) mod io;
 pub(crate) mod layout_pages;
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+pub mod layout_region_text;
 #[cfg(feature = "api-types")]
 pub mod mcp_config;
 pub mod mime;
@@ -49,6 +51,8 @@ pub mod pipeline;
 /// Shared runtime plumbing; public only for the CLI and outside the alef-scanned binding surface.
 #[doc(hidden)]
 pub mod runtime;
+#[cfg(feature = "api")]
+pub(crate) mod server_auth;
 #[cfg(feature = "api-types")]
 pub mod server_config;
 /// Split-and-extract for multi-document PDFs. Core-only, not part of the

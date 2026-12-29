@@ -17,7 +17,7 @@ use regex::Regex;
 
 use crate::core::config::OutputFormat;
 use crate::extractors::MarkdownExtractor;
-use crate::extractors::security::{SecurityLimits, TableValidator};
+use crate::security::{SecurityLimits, TableValidator};
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::{
     ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, Relationship, RelationshipTarget,

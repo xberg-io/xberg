@@ -144,11 +144,11 @@ fn diagonal_table(side: i32) -> Vec<u8> {
 
 #[test]
 fn should_fail_with_a_security_error_when_tables_exceed_max_table_cells() {
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 15,
         ..Default::default()
     };
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let mut budget = crate::security::SecurityBudget::from_limits(&limits);
     let body = diagonal_table(3);
     let within = read_table(&body, 0, body.len(), &mut budget).expect("9 of 15 cells");
     assert_eq!(within.map(|rows| rows.len()), Some(3));
@@ -168,6 +168,6 @@ fn should_keep_a_table_over_ten_thousand_cells_within_the_default_limit() {
     assert!(table.iter().all(|row| row.len() == 101));
 }
 
-fn budget() -> crate::extractors::security::SecurityBudget {
-    crate::extractors::security::SecurityBudget::from_limits(&Default::default())
+fn budget() -> crate::security::SecurityBudget {
+    crate::security::SecurityBudget::from_limits(&Default::default())
 }

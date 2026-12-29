@@ -118,7 +118,7 @@ SOFTWARE.
 
 
 ==============================================================================
-docling-core (MIT) - crates/xberg/src/extractors/pdf/reading_order.rs (BoundingBox predicates)
+docling-core (MIT) - crates/xberg/src/pdf/reading_order.rs (BoundingBox predicates)
 Source: https://github.com/docling-project/docling-core LICENSE @ tag v2.108.0 (5b767924cced614163e893d87612f4f674fc99d6)
 ==============================================================================
 
@@ -146,7 +146,7 @@ SOFTWARE.
 
 
 ==============================================================================
-docling-ibm-models (MIT) - crates/xberg/src/extractors/pdf/reading_order.rs (reading-order predictor)
+docling-ibm-models (MIT) - crates/xberg/src/pdf/reading_order.rs (reading-order predictor)
 Source: https://github.com/docling-project/docling-ibm-models LICENSE @ tag v3.13.3 (c655e0c9f12c3bed85f3c2226932f5788d2abbf4)
 ==============================================================================
 

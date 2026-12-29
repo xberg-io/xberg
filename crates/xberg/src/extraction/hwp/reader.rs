@@ -3,7 +3,7 @@
 /// Consolidated from hwpers reader/cfb.rs, reader/stream.rs, and utils/compression.rs.
 use super::error::{HwpError, Result};
 use crate::extraction::ole::{OleReader, StreamError};
-use crate::extractors::security::SecurityError;
+use crate::security::SecurityError;
 use cfb::CompoundFile;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use std::io::{Cursor, Read, Seek};

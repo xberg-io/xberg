@@ -1,5 +1,5 @@
 use super::*;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 fn default_limits() -> SecurityLimits {
     SecurityLimits::default()

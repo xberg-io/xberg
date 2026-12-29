@@ -563,7 +563,7 @@ fn stored_zip(members: &[(&str, &[u8])]) -> Vec<u8> {
     cursor.into_inner()
 }
 
-fn config_with_limits(limits: crate::extractors::security::SecurityLimits) -> ExtractionConfig {
+fn config_with_limits(limits: crate::security::SecurityLimits) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
         security_limits: Some(limits),
@@ -609,7 +609,7 @@ async fn nested_archive_levels_share_one_decompression_budget() {
     let inner_doc = &level2_doc.result.children[0];
     assert_eq!(inner_doc.path, "inner.txt");
 
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_archive_size: limit,
         ..Default::default()
     };
@@ -642,7 +642,7 @@ async fn sibling_nested_archives_share_one_decompression_budget() {
     let inner_text = vec![b'y'; 3000];
     let nested = stored_zip(&[("inner.txt", inner_text.as_slice())]);
     let root = stored_zip(&[("a.zip", nested.as_slice()), ("b.zip", nested.as_slice())]);
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_archive_size: 2 * nested.len() + 2 * inner_text.len() - 1,
         ..Default::default()
     };
@@ -674,7 +674,7 @@ async fn accumulated_child_output_is_capped_by_max_content_size() {
     let max_content_size = 1000;
     let config = ExtractionConfig {
         max_archive_depth: 1,
-        ..config_with_limits(crate::extractors::security::SecurityLimits {
+        ..config_with_limits(crate::security::SecurityLimits {
             max_content_size,
             ..Default::default()
         })

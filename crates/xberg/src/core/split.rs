@@ -748,7 +748,7 @@ mod tests {
     #[tokio::test]
     async fn input_is_sniffed_under_the_configured_limits() {
         use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
 
         let one_file = SecurityLimits {
             max_files_in_archive: 1,

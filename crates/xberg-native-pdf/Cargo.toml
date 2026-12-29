@@ -11,6 +11,7 @@ license = "MIT"
 description = "PDF parsing, extraction and rendering -- the native PDF engine behind xberg."
 repository.workspace = true
 documentation = "https://docs.rs/xberg-native-pdf"
+homepage.workspace = true
 readme = "README.md"
 keywords = ["pdf", "text-extraction", "pdf-parser", "pdf-rendering", "document-parser"]
 categories = ["parsing", "text-processing"]

@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::mime::SHAPEFILE_ZIP_MIME_TYPE;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::metadata::format_json;
 use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
@@ -565,7 +565,7 @@ async fn bundle_extracts_other_members_like_a_zip_archive() {
 #[tokio::test]
 async fn bundle_member_decompression_is_charged_to_the_shared_archive_budget() {
     let limits = SecurityLimits::default();
-    let budget = std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(&limits));
+    let budget = std::sync::Arc::new(crate::security::ArchiveBudget::new(&limits));
     let before = budget.remaining_decompressed();
     let shp = points_shp();
     let note = b"plain sidecar text";

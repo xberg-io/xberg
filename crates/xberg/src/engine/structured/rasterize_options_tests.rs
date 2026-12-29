@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use bytes::Bytes;
 
 use super::{RasterizeOptions, pages_for_call_with_options, pages_for_call_with_security_limits};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::heuristics::StructuredCallMode;
 
 fn bounded(max_edge: u32) -> RasterizeOptions {
