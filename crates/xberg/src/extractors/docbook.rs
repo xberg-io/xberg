@@ -502,7 +502,7 @@ fn build_docbook_internal_document(
                         }
                     }
                     "figure" => {
-                        let caption = extract_figure_with_caption(&mut reader, budget)?;
+                        let caption = read_figure(&mut reader, budget, TextMode::Collapsed)?.into_string();
                         if inject_placeholders {
                             if !caption.is_empty() {
                                 builder.push_paragraph(&format!("[Figure: {}]", caption), vec![], None, None);
@@ -704,19 +704,19 @@ fn parse_docbook_metadata(content: &str, budget: &mut SecurityBudget) -> Result<
                     }
                     "title" | "para" | "simpara" | "programlisting" | "screen" | "literallayout" | "synopsis"
                     | "blockquote" | "note" | "warning" | "tip" | "caution" | "important" | "footnote" => {
-                        extract_element_text(&mut reader, budget)?;
+                        extract_text_parts(&mut reader, budget, TextMode::Discard)?;
                     }
                     "figure" => {
-                        extract_figure_with_caption(&mut reader, budget)?;
+                        read_figure(&mut reader, budget, TextMode::Discard)?;
                     }
                     "listitem" if in_list || in_variablelist => {
-                        extract_element_text(&mut reader, budget)?;
+                        extract_text_parts(&mut reader, budget, TextMode::Discard)?;
                     }
                     "term" if in_variablelist => {
-                        extract_element_text(&mut reader, budget)?;
+                        extract_text_parts(&mut reader, budget, TextMode::Discard)?;
                     }
                     "entry" | "td" | "th" if in_table => {
-                        extract_element_text(&mut reader, budget)?;
+                        extract_text_parts(&mut reader, budget, TextMode::Discard)?;
                     }
                     _ => {}
                 }
@@ -754,9 +754,9 @@ fn parse_docbook_metadata(content: &str, budget: &mut SecurityBudget) -> Result<
     Ok(metadata)
 }
 
-/// Extract figure element, capturing the `<title>` as the caption.
-fn extract_figure_with_caption(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<String> {
-    let mut caption = String::new();
+/// Read a figure, using its direct `<title>` as the caption.
+fn read_figure(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget, mode: TextMode) -> Result<TextBuffer> {
+    let mut caption = TextBuffer::new(mode);
     let mut depth = 0;
 
     loop {
@@ -775,7 +775,7 @@ fn extract_figure_with_caption(reader: &mut EntityReader<'_>, budget: &mut Secur
                 }
 
                 if tag == "title" && depth == 0 {
-                    caption = extract_element_text(reader, budget)?;
+                    caption = extract_text_parts(reader, budget, mode)?.1;
                 } else {
                     depth += 1;
                 }
@@ -799,7 +799,7 @@ fn extract_figure_with_caption(reader: &mut EntityReader<'_>, budget: &mut Secur
                 let trimmed = decoded.trim();
                 if !trimmed.is_empty() {
                     budget.account_text(trimmed.len())?;
-                    caption.push_str(trimmed);
+                    caption.push(trimmed, true);
                 }
             }
             Ok(Event::Text(t)) => {
@@ -1063,12 +1063,12 @@ fn extract_para_with_annotations(
 /// Extract text content from a DocBook element and its children.
 /// Used for extracting nested content within elements.
 fn extract_element_text(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<String> {
-    extract_text_parts(reader, budget, false, false).map(|(_, text)| text)
+    extract_text_parts(reader, budget, TextMode::Collapsed).map(|(_, text)| text.into_string())
 }
 
 /// Like [`extract_element_text`], for preformatted text, whose white space is kept.
 fn extract_verbatim_text(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<String> {
-    extract_text_parts(reader, budget, false, true).map(|(_, text)| text)
+    extract_text_parts(reader, budget, TextMode::Verbatim).map(|(_, text)| text.into_string())
 }
 
 fn is_inline(tag: &str) -> bool {
@@ -1088,17 +1088,73 @@ fn is_inline_name(name: &str) -> bool {
 /// Like [`extract_element_text`], but the text of a `<title>` child is returned apart, as
 /// `(title, text)`: an admonition's title is not part of its body.
 fn extract_text_and_title(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<(String, String)> {
-    extract_text_parts(reader, budget, true, false)
+    extract_text_parts(reader, budget, TextMode::SplitTitle)
+        .map(|(title, text)| (title.into_string(), text.into_string()))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextMode {
+    Collapsed,
+    Verbatim,
+    SplitTitle,
+    Discard,
+}
+
+/// Track emptiness even in the metadata pass. A figure with an empty caption
+/// treats its next nonempty text event as fallback; keep that same budget path
+/// without constructing the ignored caption.
+enum TextBuffer {
+    Capture(String),
+    Discard { has_text: bool },
+}
+
+impl TextBuffer {
+    fn new(mode: TextMode) -> Self {
+        if mode == TextMode::Discard {
+            Self::Discard { has_text: false }
+        } else {
+            Self::Capture(String::new())
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Capture(text) => text.is_empty(),
+            Self::Discard { has_text } => !has_text,
+        }
+    }
+
+    fn push(&mut self, fragment: &str, verbatim: bool) {
+        match self {
+            Self::Capture(text) if verbatim => text.push_str(fragment),
+            Self::Capture(text) => push_collapsed(text, fragment),
+            Self::Discard { has_text } => *has_text |= !fragment.trim().is_empty(),
+        }
+    }
+
+    fn trimmed(self) -> Self {
+        match self {
+            Self::Capture(text) => Self::Capture(text.trim().to_owned()),
+            discarded => discarded,
+        }
+    }
+
+    fn into_string(self) -> String {
+        match self {
+            Self::Capture(text) => text,
+            Self::Discard { .. } => String::new(),
+        }
+    }
 }
 
 fn extract_text_parts(
     reader: &mut EntityReader<'_>,
     budget: &mut SecurityBudget,
-    split_title: bool,
-    verbatim: bool,
-) -> Result<(String, String)> {
-    let mut text = String::new();
-    let mut title = String::new();
+    mode: TextMode,
+) -> Result<(TextBuffer, TextBuffer)> {
+    let verbatim = mode == TextMode::Verbatim;
+    let mut text = TextBuffer::new(mode);
+    let mut title = TextBuffer::new(mode);
     let mut in_title = false;
     let mut depth = 0;
 
@@ -1112,20 +1168,20 @@ fn extract_text_parts(
                     let val = std::borrow::Cow::Borrowed(attr.value.as_ref());
                     budget.check_attr(&key, &val)?;
                 }
-                if split_title && depth == 0 {
+                if mode == TextMode::SplitTitle && depth == 0 {
                     let name = e.name();
                     in_title = strip_namespace(&crate::utils::xml_tag_name(name.as_ref())) == "title";
                 }
                 depth += 1;
                 if !verbatim && !is_inline_name(e.name().as_ref()) {
-                    push_collapsed(if in_title { &mut title } else { &mut text }, " ");
+                    (if in_title { &mut title } else { &mut text }).push(" ", false);
                 }
                 if is_manual_volume(e.name().as_ref()) {
-                    if in_title { &mut title } else { &mut text }.push('(');
+                    (if in_title { &mut title } else { &mut text }).push("(", true);
                 }
             }
             Ok(Event::Empty(e)) if !verbatim && !is_inline_name(e.name().as_ref()) => {
-                push_collapsed(if in_title { &mut title } else { &mut text }, " ");
+                (if in_title { &mut title } else { &mut text }).push(" ", false);
             }
             Ok(Event::End(e)) => {
                 // The caller entered the element this end tag closes.
@@ -1134,10 +1190,10 @@ fn extract_text_parts(
                     break;
                 }
                 if !verbatim && !is_inline_name(e.name().as_ref()) {
-                    push_collapsed(if in_title { &mut title } else { &mut text }, " ");
+                    (if in_title { &mut title } else { &mut text }).push(" ", false);
                 }
                 if is_manual_volume(e.name().as_ref()) {
-                    if in_title { &mut title } else { &mut text }.push(')');
+                    (if in_title { &mut title } else { &mut text }).push(")", true);
                 }
                 depth -= 1;
                 if depth == 0 {
@@ -1149,11 +1205,7 @@ fn extract_text_parts(
                 budget.check_entity(&decoded)?;
                 budget.account_text(decoded.trim().len())?;
                 let text = if in_title { &mut title } else { &mut text };
-                if verbatim {
-                    text.push_str(&decoded);
-                } else {
-                    push_collapsed(text, &decoded);
-                }
+                text.push(&decoded, verbatim);
             }
             Ok(Event::CData(t)) => {
                 let decoded_str = t.as_ref();
@@ -1162,11 +1214,7 @@ fn extract_text_parts(
                 if !trimmed.is_empty() {
                     budget.account_text(trimmed.len())?;
                     let text = if in_title { &mut title } else { &mut text };
-                    if verbatim {
-                        text.push_str(decoded_str);
-                    } else {
-                        push_collapsed(text, decoded_str);
-                    }
+                    text.push(decoded_str, verbatim);
                 }
             }
             Ok(Event::Eof) => break,
@@ -1177,7 +1225,7 @@ fn extract_text_parts(
         }
     }
 
-    Ok((title.trim().to_string(), text.trim().to_string()))
+    Ok((title.trimmed(), text.trimmed()))
 }
 
 impl Plugin for DocbookExtractor {
@@ -1319,6 +1367,36 @@ impl InternalDocumentExtractor for DocbookExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_charge_discarded_body_and_figure_text_during_metadata_extraction() {
+        use crate::extractors::security::SecurityLimits;
+
+        let source = "<article><para>body</para><figure><title>cap</title></figure><title>Book</title></article>";
+        let limits = SecurityLimits {
+            max_iterations: 14,
+            max_content_size: 11,
+            ..Default::default()
+        };
+        let mut budget = SecurityBudget::from_limits(&limits);
+        assert_eq!(parse_docbook_metadata(source, &mut budget).unwrap().title, "Book");
+
+        for limits in [
+            SecurityLimits {
+                max_iterations: 13,
+                ..limits.clone()
+            },
+            SecurityLimits {
+                max_content_size: 10,
+                ..limits
+            },
+        ] {
+            let error = parse_docbook_metadata(source, &mut SecurityBudget::from_limits(&limits))
+                .err()
+                .expect("discarded text still consumes the original limits");
+            assert!(matches!(error, crate::XbergError::Security { .. }), "{error}");
+        }
+    }
 
     #[test]
     fn test_docbook_extractor_plugin_interface() {
