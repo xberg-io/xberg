@@ -5896,11 +5896,13 @@ impl MixedOcrContext<'_> {
                 let boxes = match layers.get(page_number) {
                     Some(layer)
                         if !self.noise_verdict_pages.contains(page_number)
-                            && super::document::ocr_confirms_layer(
-                                layer,
-                                confirmation_text,
-                                &self.ocr_output_thresholds,
-                            ) =>
+                            && ((self.pages.band_kept.contains(page_number)
+                                && super::document::may_have_confusable_band_identifier(layer, confirmation_text))
+                                || super::document::ocr_confirms_layer(
+                                    layer,
+                                    confirmation_text,
+                                    &self.ocr_output_thresholds,
+                                )) =>
                     {
                         geometry.page_boxes(*page_number, self.ocr_page_paragraphs.get(page_number), ocr_scale)?
                     }
@@ -5968,11 +5970,14 @@ impl MixedOcrContext<'_> {
                     && let Some((source, independent_read)) = remaining.inputs(layer, confirmation_text)
                     && let Some((_, read)) = remaining.inputs(layer, text)
                     && let Some(first) = (if self.pages.band_kept.contains(page_number) {
-                        super::document::band_lines_to_put_first(
+                        super::document::band_lines_to_put_first_with_boxes(
                             source,
                             read,
                             super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
                             self.band_redrawn_rows.get(page_number).unwrap_or(&no_redrawn_rows),
+                            boxes
+                                .as_ref()
+                                .filter(|_| matches!(remaining, super::document::NativePrepend::Original)),
                         )
                     } else {
                         mixed_layer_lines_to_put_first(
@@ -9352,7 +9357,9 @@ fn run_merge_geometry(
         else {
             continue;
         };
-        if !super::document::ocr_confirms_layer(layer, read, &thresholds) {
+        let confusable_band =
+            run.band_kept.contains(&page_number) && super::document::may_have_confusable_band_identifier(layer, read);
+        if !confusable_band && !super::document::ocr_confirms_layer(layer, read, &thresholds) {
             continue;
         }
         // Per-page OCR frames are optional; unknown frames cannot authorize removal. ~keep
