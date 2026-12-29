@@ -357,6 +357,11 @@ fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &Extraction
     })
 }
 
+fn warn_failed_topic(warnings: &mut Vec<ProcessingWarning>, path: &str, error: &XbergError) {
+    crate::core::extractor::cacheability::block_publication_after_stage_failure(error);
+    push_warning(warnings, SOURCE, format!("Failed to extract CHM topic '{path}': {error}"));
+}
+
 async fn finish_chm(prepared: PreparedChm, config: &ExtractionConfig) -> Result<InternalDocument> {
     let PreparedChm {
         topics,
@@ -382,11 +387,7 @@ async fn finish_chm(prepared: PreparedChm, config: &ExtractionConfig) -> Result<
         }
         match Box::pin(crate::core::extractor::extract_bytes(&bytes, "text/html", config)).await {
             Err(XbergError::Cancelled) => return Err(XbergError::Cancelled),
-            Err(error) => push_warning(
-                &mut warnings,
-                SOURCE,
-                format!("Failed to extract CHM topic '{path}': {error}"),
-            ),
+            Err(error) => warn_failed_topic(&mut warnings, &path, &error),
             Ok(result) => {
                 if let Err(error) = charge_child_output(config, result.content.len()) {
                     crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
@@ -720,6 +721,22 @@ mod tests {
                 if *compressed_size == floor / 2 - 1 && *uncompressed_size == floor
         ));
         assert!(check_archive_ratio(u64::MAX, u64::MAX, usize::MAX).is_ok());
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn chm_failed_topic_keeps_partial_results_out_of_cache() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            let mut warnings = Vec::new();
+            assert!(cacheability::can_publish_outer_result());
+            warn_failed_topic(&mut warnings, "failed.html", &XbergError::parsing("synthetic failure"));
+            assert_eq!(warnings.len(), 1);
+            assert!(warnings[0].message.contains("failed.html"));
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
     }
 
     #[cfg(feature = "tokio-runtime")]

@@ -41,7 +41,7 @@ fn zip_ratio_allows_small_highly_compressible_entry() {
 #[cfg(feature = "office")]
 #[test]
 fn zip_ratio_rejects_large_highly_compressible_entry() {
-    let floor = ZipBombValidator::RATIO_FLOOR;
+    let floor = ARCHIVE_RATIO_FLOOR;
     let mut archive = archive_with_compressible_entry(usize::try_from(floor).expect("floor fits in usize"));
 
     assert!(matches!(
