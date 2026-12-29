@@ -65,12 +65,17 @@ class TypeScriptTokenReductionSamples(unittest.TestCase):
     def test_options_use_declared_fields_on_a_typed_config(self) -> None:
         declared = interface_fields("TokenReductionOptions")
         self.assertIn("mode", declared)
+        declarations = read("crates/xberg-node/index.d.ts")
+        reduction_levels = declarations.split("export declare enum ReductionLevel {")[1].split("\n}")[0]
+        self.assertRegex(reduction_levels, r'(?m)^  Moderate = "moderate",?$')
         for path in ("typescript/config/token_reduction_config.md", "typescript/utils/token_reduction_example.md"):
             with self.subTest(path=path):
                 text = snippet(path)
                 options = text.split("tokenReduction: {")[1].split("}")[0]
                 self.assertLessEqual(set(re.findall(r"^\s*(\w+):", options, re.MULTILINE)), declared)
-                self.assertIn('mode: "Moderate"', options)
+                sdk_imports = re.findall(r'import\s*\{([^}]*)\}\s*from "@xberg-io/xberg"', text)
+                self.assertIn("ReductionLevel", {name.strip() for group in sdk_imports for name in group.split(",")})
+                self.assertRegex(options, r"(?m)^\s*mode:\s*ReductionLevel\.Moderate\s*,?\s*$")
                 self.assertIn("const config: ExtractionConfig =", text)
 
 

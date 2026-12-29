@@ -383,59 +383,10 @@ async fn extract_regular_entry(
     }
 }
 
-/// Attempt to identify and unwrap an OLE (CFB) compound-file embedded object.
-///
-/// Two shapes are recognized:
-/// - A "Package" stream: the OLE wrapper carries a modern Office document (e.g. an
-///   embedded `.xlsx` chart source) verbatim as an OPC/ZIP package in a stream named
-///   `Package`. The stream bytes are returned (owned) as-is with their detected MIME type.
-/// - A legacy binary root stream (`WordDocument`, `PowerPoint Document`, `Workbook`, or
-///   `Book`): the OLE container itself *is* the legacy `.doc`/`.ppt`/`.xls` document, so
-///   the original bytes are handed back with the matching legacy MIME type for the
-///   existing OLE-aware extractors to parse (borrowed, not copied).
-///
-/// Returns `None` when the container can't be opened or none of the above streams are
-/// present, so the caller can fall back to a "format identification not supported"
-/// warning instead of silently dropping the object.
-///
-/// Only compiled when the `cfb` dependency is guaranteed active (via `office`, `hwp`, or
-/// `email`); other feature combinations (e.g. `excel` alone, which also calls this
-/// module) keep the pre-existing warn-and-skip behavior.
 #[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
-pub(crate) fn extract_ole_embedded_object<'a>(
-    data: &'a [u8],
-    config: &ExtractionConfig,
-) -> Option<(Cow<'a, [u8]>, String)> {
-    let mut compound_file = cfb::CompoundFile::open(Cursor::new(data)).ok()?;
+pub(crate) use crate::extraction::ole::extract_ole_embedded_object;
 
-    if compound_file.exists("Package") {
-        let buf = crate::extraction::ole::OleReader::new(data.len())
-            .read_stream(&mut compound_file, "Package")
-            .ok()?;
-        if buf.is_empty() {
-            return None;
-        }
-        let limits = config.security_limits.clone().unwrap_or_default();
-        let mime = crate::core::mime::detect_mime_type_from_bytes_with_limits(&buf, &limits).ok()?;
-        return Some((Cow::Owned(buf), mime));
-    }
-
-    let legacy_mime = if compound_file.exists("WordDocument") {
-        "application/msword"
-    } else if compound_file.exists("PowerPoint Document") {
-        "application/vnd.ms-powerpoint"
-    } else if compound_file.exists("Workbook") || compound_file.exists("Book") {
-        "application/vnd.ms-excel"
-    } else {
-        return None;
-    };
-
-    Some((Cow::Borrowed(data), legacy_mime.to_string()))
-}
-
-/// Fallback used when the `cfb` dependency isn't active for the enabled feature set
-/// (e.g. `excel` without `office`/`hwp`/`email`): OLE objects are always reported as
-/// unidentifiable rather than attempting extraction.
+/// OLE is unavailable in Excel-only feature sets.
 #[cfg(not(any(feature = "office", feature = "hwp", feature = "email")))]
 pub(crate) fn extract_ole_embedded_object<'a>(
     _data: &'a [u8],

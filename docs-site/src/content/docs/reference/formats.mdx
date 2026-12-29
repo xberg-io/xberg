@@ -51,6 +51,8 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Apple Keynote            | `.key`                                                                      | `application/x-iwork-keynote-sffkey`                                        | Native Rust             | No                        | Slide and speaker notes extraction                          |
 | WordPerfect              | `.wpd`, `.wp`, `.wp5`, `.wp6`                                               | `application/vnd.wordperfect`                                               | Native libwpd binding   | No                        | WP 4.2–X-series document extraction                          |
 
+HWP can return recognized compound-file `Package` streams from `BinData` as child documents. HWPX can return the same kind of child when an explicit OLE reference names a local BinData member in the manifest. The archive depth and per-object limits apply to these children.
+
 ODT and ODP extraction return referenced OLE objects as child documents when Xberg recognizes the embedded format.
 Archive depth, file count, and embedded size limits apply.
 
@@ -151,6 +153,8 @@ Audio/video formats use Whisper ONNX transcription when the `transcription` Carg
 | Gzip   | `.gz`          | `application/gzip`, `application/x-gzip`                                            | Native Rust (flate2)      | No          | Gzip decompression with text extraction          |
 
 ### Academic & Publishing (Native)
+
+EPUB extraction can return package-local documents referenced by XHTML `<object data>` as child results. Supported targets are manifest-declared text, HTML/XHTML, and PDF members. The parent keeps its fallback text. Set `max_archive_depth` to `0` to disable child extraction.
 
 | Format           | Extensions         | MIME Type                                        | Extraction Method                                                                             | OCR Support | Special Features                                                               |
 | ---------------- | ------------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------ |

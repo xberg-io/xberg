@@ -38,7 +38,7 @@ fn an_oversized_chapter_or_image_is_a_security_error() {
         security_limits: Some(tight_limits()),
         ..Default::default()
     };
-    let extract = |data: &[u8]| extract_epub_sync(data, "application/epub+zip", &config);
+    let extract = |data: &[u8]| extract_epub_sync(data, "application/epub+zip", &config).map(|(doc, _)| doc);
     let intact = extract(&epub).expect("the book reads under the limit");
     assert_eq!(intact.images.len(), 2);
 

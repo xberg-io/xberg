@@ -718,6 +718,14 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
             }
         }
     }
+    #[cfg(feature = "hwp")]
+    if handles(crate::extractors::HwpExtractor::new().supported_mime_types()) {
+        return true;
+    }
+    #[cfg(feature = "hwpx")]
+    if handles(crate::extractors::HwpxExtractor::new().supported_mime_types()) {
+        return true;
+    }
     #[cfg(feature = "email")]
     {
         use crate::extractors::{EmailExtractor, PstExtractor};
@@ -727,8 +735,10 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     }
     #[cfg(feature = "office")]
     {
-        use crate::extractors::{docx::DocxExtractor, ppt::PptExtractor, pptx::PptxExtractor};
-        if handles(DocxExtractor.supported_mime_types())
+        use crate::extractors::{doc::DocExtractor, docx::DocxExtractor, ppt::PptExtractor, pptx::PptxExtractor};
+        if handles(DocExtractor::new().supported_mime_types())
+            || handles(DocxExtractor.supported_mime_types())
+            || handles(crate::extractors::EpubExtractor.supported_mime_types())
             || handles(PptxExtractor.supported_mime_types())
             || handles(PptExtractor.supported_mime_types())
         {
@@ -2250,6 +2260,16 @@ mod explicit_mode_tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[cfg(feature = "office")]
+    #[test]
+    fn doc_packages_key_ocr_models_until_archive_depth_is_exhausted() {
+        let mut config = config(None);
+        config.ocr_embedded_images = Some(false);
+        assert_eq!(CacheDependency::for_config(&config, Some("application/msword")).tessdata.len(), 1);
+        config.max_archive_depth = 0;
+        assert!(CacheDependency::for_config(&config, Some("application/msword")).tessdata.is_empty());
     }
 
     #[tokio::test]

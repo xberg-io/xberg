@@ -121,3 +121,62 @@ async fn failed_async_job_still_returns_200_with_the_error_recorded() {
     .await
     .expect("job must reach a terminal state within the deadline");
 }
+
+#[cfg(feature = "url-ingestion")]
+#[tokio::test]
+async fn extract_keeps_a_failed_url_as_a_typed_error_beside_successful_text() {
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/missing.txt"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1..)
+        .mount(&server)
+        .await;
+
+    let mut operator = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    operator.url.mode = xberg::UrlExtractionMode::Document;
+    operator.url.crawl = crawlberg::CrawlConfig::builder()
+        .allow_private_networks(true)
+        .respect_robots_txt(false)
+        .build();
+    operator.url.crawl.download_documents = true;
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v2/extract")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "inputs": [
+                    {"uri": format!("{}/missing.txt", server.uri())},
+                    {"text": "Observatory notes", "mime_type": "text/asciidoc"}
+                ]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let app = xberg::api::router(operator, xberg::ServerConfig::default()).expect("valid server configuration");
+    let response = tokio::time::timeout(DEADLINE, app.oneshot(request))
+        .await
+        .expect("local batch completed before its test deadline")
+        .expect("batch response");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = json_body(response).await;
+    let results = body["results"].as_array().expect("batch results");
+    let errors = body["errors"].as_array().expect("per-input errors");
+    assert_eq!(results.len(), 1);
+    assert!(results[0]["content"].as_str().unwrap().contains("Observatory notes"));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["index"], 0);
+    assert_eq!(errors[0]["code"], 1023);
+    assert_eq!(errors[0]["error_type"], "network");
+}

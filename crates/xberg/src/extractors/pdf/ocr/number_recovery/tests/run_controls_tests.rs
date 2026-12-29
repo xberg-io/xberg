@@ -486,8 +486,8 @@ async fn should_warn_without_a_model_even_when_accepted_geometry_is_unavailable(
     let metadata = crate::types::Metadata::default();
     let run = Arc::new(Run::default());
     for located in [false, true] {
-        let mut paragraphs = [paragraph("VOU", "VOU")];
-        let mut text = if located { "different accepted read" } else { "VOU" }.to_owned();
+        let paragraphs = [paragraph("VOU", "VOU")];
+        let text = if located { "different accepted read" } else { "VOU" }.to_owned();
         let before = text.clone();
         let mut warnings = Vec::new();
         let prepared = PreparedPage {
@@ -514,18 +514,19 @@ async fn should_warn_without_a_model_even_when_accepted_geometry_is_unavailable(
             run: &run,
         };
         assert!(
-            !prepared
-                .apply(
+            prepared
+                .plan(
                     AcceptedRead {
                         accepted: true,
-                        paragraphs: located.then_some(&mut paragraphs),
-                        text: &mut text,
+                        paragraphs: located.then_some(paragraphs.as_slice()),
+                        text: &text,
                         warnings: &mut warnings
                     },
                     &[],
                     &[]
                 )
                 .await
+                .is_none()
         );
         assert_eq!(text, before);
         assert_eq!(
