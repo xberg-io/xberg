@@ -707,11 +707,12 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     }
     #[cfg(feature = "archives")]
     {
-        use crate::extractors::{GzipExtractor, SevenZExtractor, TarExtractor, ZipExtractor};
+        use crate::extractors::{GzipExtractor, Rar5Extractor, SevenZExtractor, TarExtractor, ZipExtractor};
         if handles(ZipExtractor.supported_mime_types())
             || handles(TarExtractor.supported_mime_types())
             || handles(SevenZExtractor.supported_mime_types())
             || handles(GzipExtractor.supported_mime_types())
+            || handles(Rar5Extractor.supported_mime_types())
         {
             return true;
         }
