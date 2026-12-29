@@ -8,6 +8,7 @@ use crate::core::config::ExtractionConfig;
 use crate::core::diagnostics::push_warning;
 use crate::extraction::hwp::error::HwpError;
 use crate::extraction::hwp::model::{CharShape, HwpDocument, HwpImage, HwpTable, Paragraph, SummaryInfo};
+use crate::extractors::security::{charge_child_output, is_cancelled};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
@@ -254,26 +255,147 @@ fn apply_char_shapes(text: &str, runs: &[(u32, u16)], char_shapes: &[CharShape])
     annotations
 }
 
-fn extract_hwp_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-    let hwp_doc = extract_hwp_content(content, config)?;
+/// Parsed document and the bounded OLE packages to extract after the CPU-bound parse.
+struct PreparedHwp {
+    document: InternalDocument,
+    packages: Vec<(String, Vec<u8>, String)>,
+}
+
+/// Separate only recognized CFB Package streams. All other BinData retains its existing
+/// image handling. The HWP parser has already applied its local inflate budget.
+fn take_hwp_packages(hwp: &mut HwpDocument, config: &ExtractionConfig) -> Result<Vec<(String, Vec<u8>, String)>> {
+    if config.max_archive_depth == 0 {
+        return Ok(Vec::new());
+    }
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let cap = config.max_embedded_file_bytes.unwrap_or(limits.max_archive_size as u64);
+    let mut packages = Vec::new();
+    let mut candidates = 0usize;
+    let images = std::mem::take(&mut hwp.images);
+    for image in images {
+        if !image
+            .data
+            .starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])
+        {
+            hwp.images.push(image);
+            continue;
+        }
+        if is_cancelled(config) {
+            return Err(crate::XbergError::Cancelled);
+        }
+        candidates = candidates.saturating_add(1);
+        if candidates > limits.max_files_in_archive {
+            hwp.warnings.push(format!(
+                "Skipped HWP embedded object '{}': archive entry limit exceeded",
+                image.name
+            ));
+            continue;
+        }
+        if image.data.len() as u64 > cap {
+            hwp.warnings.push(format!(
+                "Skipped HWP embedded object '{}': embedded file exceeds {cap} bytes",
+                image.name
+            ));
+            continue;
+        }
+        // Charge the decoded wrapper once. Its Package stream is contained in those
+        // bytes and must not be charged again as decompressed content.
+        if let Some(budget) = &config.runtime.archive_budget
+            && let Err(error) = budget.charge_decompressed(image.data.len())
+        {
+            hwp.warnings
+                .push(format!("Skipped HWP embedded object '{}': {error}", image.name));
+            continue;
+        }
+        match crate::extraction::ole::extract_ole_embedded_object(&image.data, config) {
+            Some((Cow::Owned(data), mime)) => packages.push((image.name, data, mime)),
+            _ => hwp.images.push(image),
+        }
+    }
+    Ok(packages)
+}
+
+fn extract_hwp_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<PreparedHwp> {
+    let mut hwp_doc = extract_hwp_content(content, config)?;
     if hwp_doc.sections.is_empty() {
         return Err(crate::XbergError::parsing(
             "no BodyText sections found in HWP document".to_string(),
         ));
     }
+    let packages = take_hwp_packages(&mut hwp_doc, config)?;
     let mut doc = build_hwp_internal_document(&hwp_doc);
-    if doc.elements.is_empty() {
+    // A package-only document may have no remaining visible elements.
+    if doc.elements.is_empty() && packages.is_empty() {
         return Err(crate::XbergError::parsing(
             "no BodyText sections found in HWP document".to_string(),
         ));
     }
     doc.mime_type = mime_type.to_string();
-    // #236 — name what parsing could not recover instead of returning `Ok` with
-    // no indication that some body-text content was abandoned.
     for warning in &hwp_doc.warnings {
         push_warning(&mut doc.processing_warnings, HWP_WARNING_SOURCE, warning.clone());
     }
-    Ok(doc)
+    Ok(PreparedHwp {
+        document: doc,
+        packages,
+    })
+}
+
+async fn extract_hwp_with_children(
+    content: &[u8],
+    shared: Option<Bytes>,
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let child_config = config.child_for_container();
+    let mut parse_config = config.clone();
+    parse_config.runtime.archive_budget = child_config.runtime.archive_budget.clone();
+    let prepared = crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let content = crate::core::io::owned_or_copy(shared, content);
+            let mime_type = mime_type.to_owned();
+            let config = parse_config.clone();
+            move || extract_hwp_sync(&content, &mime_type, &config)
+        },
+        || extract_hwp_sync(content, mime_type, &parse_config),
+    )
+    .await?;
+    let PreparedHwp { mut document, packages } = prepared;
+    let mut children = Vec::new();
+    for (path, data, mime_type) in packages {
+        if is_cancelled(&child_config) {
+            return Err(crate::XbergError::Cancelled);
+        }
+        match crate::core::extractor::extract_bytes(&data, &mime_type, &child_config).await {
+            Ok(result) => {
+                if let Err(error) = charge_child_output(&child_config, result.content.len()) {
+                    push_warning(
+                        &mut document.processing_warnings,
+                        HWP_WARNING_SOURCE,
+                        format!(
+                            "Skipped '{path}' and the remaining embedded objects: extracted output exceeds max_content_size ({error})"
+                        ),
+                    );
+                    break;
+                }
+                children.push(crate::types::ArchiveEntry {
+                    path,
+                    mime_type,
+                    result: Box::new(result),
+                });
+            }
+            Err(crate::XbergError::Cancelled) => return Err(crate::XbergError::Cancelled),
+            Err(error) => push_warning(
+                &mut document.processing_warnings,
+                HWP_WARNING_SOURCE,
+                format!("Failed to extract embedded object '{path}': {error}"),
+            ),
+        }
+    }
+    if !children.is_empty() {
+        document.children = Some(children);
+    }
+    Ok(document)
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -285,7 +407,7 @@ impl InternalDocumentExtractor for HwpExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_hwp_sync).await
+        extract_hwp_with_children(content, None, mime_type, config).await
     }
 
     async fn extract_shared(
@@ -294,17 +416,7 @@ impl InternalDocumentExtractor for HwpExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_hwp_sync).await
-    }
-
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    async fn extract_path(
-        &self,
-        path: &std::path::Path,
-        mime_type: &str,
-        config: &ExtractionConfig,
-    ) -> Result<InternalDocument> {
-        crate::core::io::extract_path_blocking(path, mime_type, config, extract_hwp_sync).await
+        extract_hwp_with_children(&content, Some(content.clone()), mime_type, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -592,6 +704,122 @@ mod tests {
 
         let text: String = result.elements.iter().map(|element| element.text.as_str()).collect();
         assert!(!text.trim().is_empty(), "expected non-empty extracted text");
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    fn hwp_with_package_child() -> Vec<u8> {
+        use std::io::{Cursor, Write};
+
+        let mut package = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create package");
+        package
+            .create_stream("Package")
+            .expect("package stream")
+            .write_all(b"Synthetic embedded child text.")
+            .expect("write package");
+        let package = package.into_inner().into_inner();
+
+        let mut header = vec![0u8; 256];
+        header[..17].copy_from_slice(b"HWP Document File");
+        let mut section = (0x42u32 | (24 << 20)).to_le_bytes().to_vec();
+        section.extend_from_slice(&[0; 24]);
+        let text: Vec<u8> = "Parent text".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        section.extend_from_slice(&(0x43u32 | (1 << 10) | ((text.len() as u32) << 20)).to_le_bytes());
+        section.extend_from_slice(&text);
+
+        let mut hwp = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create HWP");
+        hwp.create_stream("FileHeader")
+            .expect("header")
+            .write_all(&header)
+            .expect("write header");
+        hwp.create_storage("BodyText").expect("body");
+        hwp.create_stream("BodyText/Section0")
+            .expect("section")
+            .write_all(&section)
+            .expect("write section");
+        hwp.create_storage("BinData").expect("binary data");
+        hwp.create_stream("BinData/BIN0001.ole")
+            .expect("object")
+            .write_all(&package)
+            .expect("write object");
+        hwp.create_stream("BinData/BIN0002.png")
+            .expect("image")
+            .write_all(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+            .expect("write image");
+        hwp.into_inner().into_inner()
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[test]
+    fn hwp_package_wrapper_is_charged_once() {
+        use crate::extractors::security::{ArchiveBudget, SecurityLimits};
+        use std::sync::Arc;
+
+        let bytes = hwp_with_package_child();
+        let mut hwp = extract_hwp_content(&bytes, &ExtractionConfig::default()).expect("parse HWP");
+        let wrapper_size = hwp.images[0].data.len();
+        let limits = SecurityLimits {
+            max_archive_size: wrapper_size,
+            ..Default::default()
+        };
+        let budget = Arc::new(ArchiveBudget::new(&limits));
+        let config = ExtractionConfig {
+            security_limits: Some(limits),
+            runtime: crate::core::config::ExtractionRuntime {
+                archive_budget: Some(budget.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let packages = take_hwp_packages(&mut hwp, &config).expect("separate packages");
+        assert_eq!(packages.len(), 1);
+        assert_eq!(budget.remaining_decompressed(), 0);
+        assert_eq!(hwp.images.len(), 1);
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn hwp_package_children_share_limits_and_leave_images_alone() {
+        let bytes = hwp_with_package_child();
+        let config = ExtractionConfig {
+            max_archive_depth: 1,
+            ..Default::default()
+        };
+        let doc = HwpExtractor::new()
+            .extract_content(&bytes, "application/x-hwp", &config)
+            .await
+            .expect("extract");
+        let children = doc.children.expect("package child");
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].path, "BinData/BIN0001.ole");
+        assert!(children[0].result.content.contains("Synthetic embedded child text"));
+        assert_eq!(doc.images.len(), 1);
+        assert_eq!(doc.images[0].format, "png");
+
+        let limited = ExtractionConfig {
+            max_embedded_file_bytes: Some(1),
+            ..config.clone()
+        };
+        let doc = HwpExtractor::new()
+            .extract_content(&bytes, "application/x-hwp", &limited)
+            .await
+            .expect("extract");
+        assert!(doc.children.is_none());
+        assert_eq!(doc.images.len(), 1);
+        assert!(
+            doc.processing_warnings
+                .iter()
+                .any(|w| w.message.contains("embedded file exceeds"))
+        );
+
+        let no_depth = ExtractionConfig {
+            max_archive_depth: 0,
+            ..config
+        };
+        let doc = HwpExtractor::new()
+            .extract_content(&bytes, "application/x-hwp", &no_depth)
+            .await
+            .expect("extract");
+        assert!(doc.children.is_none());
     }
 
     #[test]
