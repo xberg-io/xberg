@@ -839,7 +839,7 @@ struct NativeBlockingInput {
     #[cfg(feature = "layout-detection")]
     layout_acceleration_override: Option<crate::core::config::acceleration::AccelerationConfig>,
     #[cfg(feature = "layout-detection")]
-    region_text_layout: Option<crate::engine::layout_region_text::RegionTextLayout>,
+    region_text_layout: Option<crate::core::layout_pages::RegionTextLayout>,
     preopened_native: Option<PreopenedNativeDocument>,
 }
 
@@ -1002,17 +1002,15 @@ async fn run_native_pass(
     let blocking_config = Box::new(config.clone());
     #[cfg(feature = "layout-detection")]
     let region_text_layout = layout_pages
-        .filter(|pages| pages.region_text.is_some() && crate::engine::layout_region_text::capture_allowed(config))
+        .filter(|pages| pages.region_text.is_some() && crate::core::layout_pages::capture_allowed(config))
         .zip(markdown_layout_detections.as_deref())
-        .map(
-            |(selection, detections)| crate::engine::layout_region_text::RegionTextLayout {
-                selection: selection.clone(),
-                detector_classes: detections
-                    .iter()
-                    .map(|page| page.detections.iter().map(|detection| detection.class_name).collect())
-                    .collect(),
-            },
-        );
+        .map(|(selection, detections)| crate::core::layout_pages::RegionTextLayout {
+            selection: selection.clone(),
+            detector_classes: detections
+                .iter()
+                .map(|page| page.detections.iter().map(|detection| detection.class_name).collect())
+                .collect(),
+        });
     #[cfg_attr(not(feature = "layout-detection"), allow(unused_mut))]
     let mut native_output = spawn_pdf_blocking(move || {
         extract_native_blocking(NativeBlockingInput {
