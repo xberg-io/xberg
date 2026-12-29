@@ -50,6 +50,11 @@ impl Word6Encoding {
         characters.checked_mul(if self.two_byte { 2 } else { 1 })
     }
 
+    /// The legacy scan interprets each byte independently as Windows-1252.
+    pub(super) fn supports_ansi_scan(&self) -> bool {
+        !self.two_byte && std::ptr::eq(self.encoding, encoding_rs::WINDOWS_1252)
+    }
+
     pub(super) fn decode(&self, text: &[u8]) -> String {
         if self.two_byte {
             self.decode_two_byte(text)
@@ -93,11 +98,13 @@ fn east_asian_font_codepage(word_doc: &[u8]) -> Option<u32> {
     let size = read_u32(word_doc, FC_FONT_TABLE + 4)?;
     let table = word_doc.get(start..start.checked_add(size)?)?;
     let mut fonts = table.get(2..)?;
-    while let Some(&charset) = fonts.get(4) {
+    while let Some(&size_minus_one) = fonts.first() {
+        let (font, remaining) = fonts.split_at_checked(usize::from(size_minus_one) + 1)?;
+        let &charset = font.get(4)?;
         if matches!(charset, 0x80 | 0x81 | 0x86 | 0x88) {
             return charset_codepage(u16::from(charset));
         }
-        fonts = fonts.get(usize::from(fonts[0]) + 1..)?;
+        fonts = remaining;
     }
     None
 }
@@ -154,5 +161,26 @@ fn ansi_codepage(lid: u16) -> u32 {
         0x25..=0x27 => 1257,
         0x2A => 1258,
         _ => 1252,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_byte_scan_requires_single_byte_windows_1252() {
+        for (ident, flags, lid, supports_scan) in [
+            (0xA5DC, 0, 0x0409, true),
+            (0xA5DC, FLAG_EXT_CHAR, 0x0409, false),
+            (0xA5DC, 0, 0x0419, false),
+            (IDENT_JAPANESE, FLAG_EXT_CHAR, 0x0409, false),
+        ] {
+            let mut fib = [0; 0x16];
+            fib[..2].copy_from_slice(&ident.to_le_bytes());
+            fib[6..8].copy_from_slice(&u16::to_le_bytes(lid));
+            fib[0x0A..0x0C].copy_from_slice(&flags.to_le_bytes());
+            assert_eq!(Word6Encoding::from_fib(&fib).supports_ansi_scan(), supports_scan);
+        }
     }
 }

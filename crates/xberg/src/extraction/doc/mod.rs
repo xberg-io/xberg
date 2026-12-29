@@ -838,7 +838,10 @@ fn extract_text_word6(word_doc: &[u8]) -> Result<String> {
         ));
     };
     if fc_mac > word_doc.len() {
-        return extract_text_fallback(word_doc, ccp_text);
+        if encoding.supports_ansi_scan() {
+            return extract_text_fallback(word_doc, ccp_text);
+        }
+        return Err(XbergError::parsing("Word 6/95 text range exceeds the document stream"));
     }
 
     Ok(normalize_doc_text(&encoding.decode(&word_doc[fc_min..fc_mac])))
