@@ -211,13 +211,11 @@ fn test_iso_21111_10_layout_extraction_completes() {
 /// its descender must not count as ink inside the gap and glue `link local` together (#5308).
 #[test]
 fn iso_21111_figure_label_keeps_link_local_space() {
-    if !test_documents_available() {
+    let fixture = "pdf/iso_21111_10_2021_road_vehicles_in_vehicle_ethernet_conformance_test_plans.pdf";
+    if skip_if_missing(fixture) {
         return;
     }
-    let path = get_test_file_path("pdf/iso_21111_10_2021_road_vehicles_in_vehicle_ethernet_conformance_test_plans.pdf");
-    if !path.exists() {
-        return;
-    }
+    let path = get_test_file_path(fixture);
     let document = xberg_native_pdf::PdfDocument::open(&path).expect("open ISO 21111-10 document");
     let text = document.extract_text(90).expect("page 91 text");
     assert!(
