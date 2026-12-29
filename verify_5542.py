@@ -122,7 +122,7 @@ def main():
     repository = args.repository.resolve()
     with tempfile.TemporaryDirectory(prefix="xberg-5542-route-") as directory:
         private = Path(directory)
-        measured = [grade(args, private, repository, mode) for mode in ("auto", "native")]
+        measured = [grade(args, private, repository, reference, mode) for mode in ("auto", "native")]
         prefix_timings(args, private, repository)
     return int(not all(measured))
 
