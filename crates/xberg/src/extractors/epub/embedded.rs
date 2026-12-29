@@ -8,7 +8,7 @@ use super::metadata::EpubPackageDocument;
 use super::parsing::resolve_path;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::package::Package;
-use crate::extractors::security::{SecurityBudget, charge_child_output, is_cancelled};
+use crate::security::{SecurityBudget, charge_child_output, is_cancelled};
 use crate::types::{ArchiveEntry, ProcessingWarning, internal::InternalDocument};
 
 pub(super) struct Reference {

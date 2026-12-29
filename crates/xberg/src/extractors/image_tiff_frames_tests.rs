@@ -143,7 +143,7 @@ fn each_frame_becomes_its_own_compact_image() {
         dimensions: (1, 1),
         image_kind: None,
         kind_confidence: None,
-        limits: &crate::extractors::security::SecurityLimits::default(),
+        limits: &crate::security::SecurityLimits::default(),
     };
     let images = frame_images(&tiff, &walk(&tiff), &spec);
 
@@ -174,7 +174,7 @@ fn each_frame_becomes_its_own_compact_image() {
 #[test]
 fn a_failed_reencode_does_not_retain_a_full_copy_per_frame() {
     let tiff = grayscale_tiff(&[0, 128, 255]);
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 1,
         ..Default::default()
     };
@@ -231,7 +231,7 @@ fn frame_images_get_one_placeholder_each_and_list_their_pages() {
         dimensions: (1, 1),
         image_kind: None,
         kind_confidence: None,
-        limits: &crate::extractors::security::SecurityLimits::default(),
+        limits: &crate::security::SecurityLimits::default(),
     };
     let images = frame_images(&tiff, &walk(&tiff), &spec);
     let mut doc = InternalDocument::new("image");

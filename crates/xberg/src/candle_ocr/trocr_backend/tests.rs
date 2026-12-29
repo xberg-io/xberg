@@ -179,7 +179,7 @@ async fn configured_raster_budget_is_checked_before_truncated_pixels() {
     let limit = 1024;
     assert!(bmp.len() < limit);
     let config = OcrConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: limit,
             ..Default::default()
         }),
@@ -211,7 +211,7 @@ async fn configured_encoded_budget_rejects_a_file_before_decoding() {
     let temp = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(temp.path(), [0; 64]).unwrap();
     let config = OcrConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: 32,
             ..Default::default()
         }),

@@ -10,7 +10,7 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::{KML_MIME_TYPE, KMZ_MIME_TYPE};
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::{SecurityLimits, ZipBombValidator};
+use crate::security::{SecurityLimits, ZipBombValidator};
 use crate::extractors::xml::XmlExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;

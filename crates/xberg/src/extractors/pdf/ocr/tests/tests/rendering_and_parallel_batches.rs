@@ -841,7 +841,7 @@ fn parallel_full_ocr_batch_render_dispatches_across_more_than_one_thread() {
             &doc,
             &page_rotations,
             0..page_count,
-            &crate::extractors::security::SecurityLimits::default(),
+            &crate::security::SecurityLimits::default(),
             None,
         )
     });

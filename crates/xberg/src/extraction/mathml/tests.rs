@@ -792,7 +792,7 @@ fn test_mmultiscripts_blank_script_is_absent() {
 /// `none` and `mprescripts` are never collected, so the loop itself must charge them.
 #[test]
 fn test_mmultiscripts_empty_slots_charge_iteration_budget() {
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_iterations: 10,
         ..Default::default()
     };
@@ -1184,7 +1184,7 @@ fn test_convert_mathml_node_to_latex_from_pre_parsed_node() {
 
 #[test]
 fn test_depth_failure_does_not_leak_mathml_budget_depth() {
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_nesting_depth: 1,
         max_xml_depth: 1,
         ..Default::default()

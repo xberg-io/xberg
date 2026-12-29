@@ -4,7 +4,7 @@
 //! and recursive processing of `<outline>` elements in the `<body>` section.
 
 use crate::Result;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::text::utf8_validation;
 #[cfg(feature = "office")]
 use crate::types::metadata_keys;

@@ -186,6 +186,9 @@ pub mod utils;
 #[cfg(feature = "pdf")]
 pub(crate) mod script_run;
 
+/// Resource limits and budgets shared by document extractors.
+pub mod security;
+
 #[cfg(any(feature = "ocr", feature = "pdf", paddle_ocr))]
 pub(crate) mod table_core;
 
@@ -438,7 +441,7 @@ pub use crawlberg::{
 };
 #[cfg(feature = "url-ingestion")]
 pub use crawlberg::{MapResult, SitemapUrl};
-pub use extractors::security::SecurityLimits;
+pub use security::SecurityLimits;
 
 #[cfg_attr(alef, alef(skip))]
 pub use retrieval::rrf_fuse;

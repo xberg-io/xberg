@@ -157,7 +157,7 @@ fn test_epub_full_dublin_core_metadata() {
   </spine>
 </package>"#;
 
-    let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
+    let mut budget = crate::security::SecurityBudget::with_defaults();
     let (package, _warnings) = metadata::parse_opf(opf, "", &mut budget, SecurityLimits::default().max_iterations)
         .expect("Metadata parse failed");
     let epub_meta = &package.metadata;
@@ -248,7 +248,7 @@ fn epub_with_two_chapters() -> Vec<u8> {
 
 fn config_with_html_element_cap(max_html_elements: usize) -> ExtractionConfig {
     ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_html_elements,
             ..Default::default()
         }),
@@ -276,8 +276,8 @@ async fn html_element_cap_is_shared_across_the_spine() {
         matches!(
             source
                 .as_deref()
-                .and_then(|s| s.downcast_ref::<crate::extractors::security::SecurityError>()),
-            Some(crate::extractors::security::SecurityError::TooManyHtmlElements { count: 12, max: 10 })
+                .and_then(|s| s.downcast_ref::<crate::security::SecurityError>()),
+            Some(crate::security::SecurityError::TooManyHtmlElements { count: 12, max: 10 })
         ),
         "{error:?}"
     );
@@ -314,8 +314,8 @@ async fn html_element_cap_charges_a_navigation_document_that_is_not_extracted() 
         matches!(
             source
                 .as_deref()
-                .and_then(|s| s.downcast_ref::<crate::extractors::security::SecurityError>()),
-            Some(crate::extractors::security::SecurityError::TooManyHtmlElements { max: 50, .. })
+                .and_then(|s| s.downcast_ref::<crate::security::SecurityError>()),
+            Some(crate::security::SecurityError::TooManyHtmlElements { max: 50, .. })
         ),
         "{error:?}"
     );
@@ -457,7 +457,7 @@ async fn should_not_let_column_padding_take_a_book_past_the_cell_limit() {
 
     assert_eq!(document.tables[0].cells, [["a"], ["b"]]);
     assert_eq!(document.tables[1].cells, [["c", "d"]]);
-    assert!(crate::extractors::security::enforce_table_cell_limit(&document, &limits).is_ok());
+    assert!(crate::security::enforce_table_cell_limit(&document, &limits).is_ok());
     let unpadded = document
         .processing_warnings
         .iter()

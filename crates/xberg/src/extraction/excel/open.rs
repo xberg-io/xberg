@@ -611,7 +611,7 @@ fn validate_spreadsheet_archive<R: Read + Seek>(
             limits.max_files_in_archive
         )));
     }
-    crate::extractors::security::ZipBombValidator::new(limits.clone()).validate(archive)?;
+    crate::security::ZipBombValidator::new(limits.clone()).validate(archive)?;
     archive.validate_header_consistency().map_err(|error| {
         XbergError::security_with_source(format!("Invalid spreadsheet ZIP header consistency: {error}"), error)
     })?;
@@ -641,7 +641,7 @@ fn check_ods_manifest_size<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, max
     };
     let ceiling = (max as u64).saturating_add(1);
     match std::io::copy(&mut manifest.take(ceiling), &mut std::io::sink()) {
-        Ok(size) if size > max as u64 => Err(crate::extractors::security::SecurityError::ContentTooLarge {
+        Ok(size) if size > max as u64 => Err(crate::security::SecurityError::ContentTooLarge {
             size: size as usize,
             max,
         }
@@ -1389,7 +1389,7 @@ fn read_ods_file(
 #[cfg(all(test, any(feature = "excel", feature = "excel-wasm")))]
 mod zip_header_consistency_tests {
     use super::validate_zip_container;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use std::borrow::Cow;
     use std::io::{Cursor, Write};
 
@@ -1695,7 +1695,7 @@ mod dimension_detection_tests {
 mod encrypted_workbook_tests {
     use super::{read_excel_bytes, validate_spreadsheet_archive};
     use crate::XbergError;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use std::io::{Cursor, Write};
 
     fn assert_encrypted(data: &[u8], extension: &str, expected: &str) {

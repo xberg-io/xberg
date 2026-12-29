@@ -759,7 +759,7 @@ fn a_refused_charge_debits_nothing_and_the_ceiling_is_a_multiple_of_the_page_lim
 #[test]
 fn the_ocr_security_limit_lowers_the_preview_budget() {
     use super::{PREVIEW_WORK_PER_ITERATION, PreviewWorkBudget};
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     let limited = |top: usize, ocr: Option<usize>| crate::ExtractionConfig {
         security_limits: Some(SecurityLimits {
@@ -830,7 +830,7 @@ fn the_default_budget_covers_six_pages_and_refuses_the_seventh() {
     // remaining 0.6 of a cost is less than the seventh probe needs, so it is refused.
     let max_iterations = (page_cost + page_cost / 10).div_ceil(PREVIEW_WORK_PER_ITERATION);
     let config = crate::ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_iterations,
             ..Default::default()
         }),

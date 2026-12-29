@@ -10,7 +10,7 @@
 //! accent, fence, and escaping fixes the render sweep found across 26,504
 //! formulas, so AsciiMath inherits all of them.
 
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 
 /// Convert one AsciiMath expression to LaTeX.
 ///

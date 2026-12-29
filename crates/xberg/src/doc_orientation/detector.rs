@@ -271,7 +271,7 @@ impl DocOrientationDetector {
     /// Returns the detected orientation (0°, 90°, 180°, 270°) and confidence.
     /// Thread-safe: can be called concurrently from multiple pages.
     pub(crate) fn detect(&self, image: &RgbImage) -> Result<OrientationResult> {
-        self.detect_with_security_limits(image, &crate::extractors::security::SecurityLimits::default())
+        self.detect_with_security_limits(image, &crate::security::SecurityLimits::default())
             .map_err(|error| match error {
                 OrientationDetectionError::Budget(error) | OrientationDetectionError::Backend(error) => error,
             })
@@ -280,7 +280,7 @@ impl DocOrientationDetector {
     pub(crate) fn detect_with_security_limits(
         &self,
         image: &RgbImage,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> std::result::Result<OrientationResult, OrientationDetectionError> {
         validate_orientation_peak(image, security_limits).map_err(OrientationDetectionError::Budget)?;
         let session = self.get_or_init_session().map_err(OrientationDetectionError::Backend)?;
@@ -392,7 +392,7 @@ fn model_load_error(error: &dyn std::fmt::Display) -> XbergError {
 
 fn validate_orientation_peak(
     image: &RgbImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<()> {
     let (width, height) = image.dimensions();
     validate_orientation_peak_dimensions(width, height, security_limits)
@@ -401,7 +401,7 @@ fn validate_orientation_peak(
 fn validate_orientation_peak_dimensions(
     width: u32,
     height: u32,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<()> {
     let (resized_width, resized_height) = orientation_resize_dimensions(width, height)?;
     let current = crate::extraction::image_decode::decoded_byte_count(width, height, RGB_BYTES_PER_PIXEL)?;
@@ -442,7 +442,7 @@ fn validate_orientation_reference_resize(
     height: u32,
     resized_width: u32,
     resized_height: u32,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<()> {
     // image's triangle fallback first allocates a width × resized_height
     // Rgba32F image, then the RGB destination while that image remains live.
@@ -535,7 +535,7 @@ pub(crate) fn model_cached(cache_dir: &std::path::Path) -> Result<bool> {
 /// fallbacks for sparse pages whose text lies outside the center crop. ~keep
 fn preprocess_crops(
     image: &RgbImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> std::result::Result<[RgbImage; 3], OrientationDetectionError> {
     let (width, height) = image.dimensions();
     let (resized_width, resized_height) =
@@ -787,7 +787,7 @@ mod tests {
     fn should_reject_extreme_aspect_resize_before_orientation_allocation() {
         let image = RgbImage::from_pixel(1, 10_000, image::Rgb([255, 255, 255]));
 
-        let error = validate_orientation_peak(&image, &crate::extractors::security::SecurityLimits::default())
+        let error = validate_orientation_peak(&image, &crate::security::SecurityLimits::default())
             .expect_err("resize-short expansion must be bounded before allocation");
 
         assert!(matches!(error, XbergError::Validation { .. }));
@@ -797,7 +797,7 @@ mod tests {
     fn orientation_budget_counts_live_resize_pixels() {
         // 6400² RGB source, 256² RGB destination, and the vertical-pass
         // RGB buffer with its one-pixel alignment gap coexist during resize.
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 124_000_000,
             ..Default::default()
         };
@@ -805,7 +805,7 @@ mod tests {
             validate_orientation_peak_dimensions(6400, 6400, &limits),
             Err(XbergError::Validation { .. })
         ));
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 127_991_811,
             ..Default::default()
         };
@@ -822,7 +822,7 @@ mod tests {
     fn orientation_budget_is_classified_before_loading_the_model() {
         let detector = DocOrientationDetector::from_bytes(Vec::new(), None);
         let image = RgbImage::new(3, 2);
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: image.as_raw().len(),
             ..Default::default()
         };

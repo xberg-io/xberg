@@ -9,7 +9,7 @@ use crate::Result;
 use crate::XbergError;
 use crate::core::config::{ExtractionConfig, OutputFormat};
 use crate::core::mime::{GML_MIME_TYPE, GPX_MIME_TYPE, KML_MIME_TYPE, ODG_FLAT_MIME_TYPE};
-use crate::extractors::security::{SecurityError, SecurityLimits};
+use crate::security::{SecurityError, SecurityLimits};
 use crate::plugins::InternalDocumentExtractor;
 use crate::types::ExtractedDocument;
 use crate::types::internal::InternalDocument;

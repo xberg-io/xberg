@@ -82,7 +82,7 @@ fn test_extract_text_from_xhtml_budgeted_converts_math_to_latex() {
 <math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mi>x</mi><mn>2</mn></msup></math>
   </body>
 </html>"#;
-    let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits::default());
+    let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits::default());
     let result = extract_text_from_xhtml_budgeted(xhtml, &mut budget);
     assert_eq!(result, "$$x^{2}$$");
 }
@@ -330,7 +330,7 @@ fn test_deeply_nested_xhtml_does_not_overflow_the_stack() {
     assert!(text.contains("lead"), "got: {text}");
     assert!(text.contains("tail"), "got: {text}");
 
-    let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits::default());
+    let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits::default());
     let text = extract_text_from_xhtml_budgeted(&xhtml, &mut budget);
     assert!(text.contains("lead"), "got: {text}");
     assert!(text.contains("tail"), "got: {text}");

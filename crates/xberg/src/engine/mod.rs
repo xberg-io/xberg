@@ -315,7 +315,7 @@ impl Engine {
         #[cfg(feature = "tokio-runtime")]
         {
             let max_findings = max_findings.unwrap_or(crate::text::redaction::external::DEFAULT_MAX_FINDINGS);
-            let default_limits = crate::extractors::security::SecurityLimits::default();
+            let default_limits = crate::security::SecurityLimits::default();
             let security_max = crate::text::redaction::external::security_finding_limit(
                 config.security_limits.as_ref().unwrap_or(&default_limits),
             );

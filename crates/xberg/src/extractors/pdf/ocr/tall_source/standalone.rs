@@ -320,7 +320,7 @@ async fn read_strips(
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn standalone_budget(config: &ExtractionConfig, ocr: &OcrConfig, bounds: &StandaloneFrame) -> Option<usize> {
-    let defaults = crate::extractors::security::SecurityLimits::default();
+    let defaults = crate::security::SecurityLimits::default();
     let limits = config.security_limits.as_ref().unwrap_or(&defaults);
     let byte_limit = ocr.security_limits.as_ref().map_or(limits.max_content_size, |ocr| {
         limits.max_content_size.min(ocr.max_content_size)
@@ -335,7 +335,7 @@ fn standalone_budget(config: &ExtractionConfig, ocr: &OcrConfig, bounds: &Standa
 fn decode_gray(
     bytes: &[u8],
     (width, height): (u32, u32),
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Option<Vec<u8>> {
     use image::ImageFormat;
     if !matches!(
@@ -443,7 +443,7 @@ mod tests {
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     #[test]
     fn decode_gray_returns_the_source_luma_samples() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let gray = png(image::ExtendedColorType::L8, (3, 2), &[0, 64, 128, 192, 255, 7]);
         assert_eq!(decode_gray(&gray, (3, 2), &limits), Some(vec![0, 64, 128, 192, 255, 7]));
         let rgb = png(image::ExtendedColorType::Rgb8, (1, 2), &[255, 255, 255, 0, 0, 0]);
@@ -454,9 +454,9 @@ mod tests {
     #[test]
     fn decode_gray_refuses_a_mismatched_frame_or_an_over_budget_source() {
         let gray = png(image::ExtendedColorType::L8, (3, 2), &[0; 6]);
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert_eq!(decode_gray(&gray, (2, 3), &limits), None);
-        let tight = crate::extractors::security::SecurityLimits {
+        let tight = crate::security::SecurityLimits {
             max_content_size: 5,
             ..Default::default()
         };

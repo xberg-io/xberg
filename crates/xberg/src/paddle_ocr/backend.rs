@@ -754,7 +754,7 @@ impl PageInput {
 
     /// The page as shared RGB pixels under `security_limits`. Encoded input is decoded on a
     /// blocking thread.
-    fn decode(self, security_limits: &crate::extractors::security::SecurityLimits) -> Result<Arc<image::RgbImage>> {
+    fn decode(self, security_limits: &crate::security::SecurityLimits) -> Result<Arc<image::RgbImage>> {
         match self {
             PageInput::Decoded { image, .. } => Ok(image),
             PageInput::Encoded(bytes) => Ok(Arc::new(
@@ -939,7 +939,7 @@ fn rotate_for_detected_orientation(
     image: &mut Arc<image::RgbImage>,
     orientation: crate::doc_orientation::OrientationResult,
     retained_source_bytes: u64,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> std::result::Result<RotationOutcome, OrientationFailure> {
     let degrees = if orientation.confidence < crate::doc_orientation::MIN_CONFIDENCE {
         0
@@ -977,7 +977,7 @@ fn rotation_scratch_len(pixels: usize, degrees: u32, unique: bool) -> Option<usi
 async fn detect_and_rotate_on_worker<F>(
     image: Arc<image::RgbImage>,
     retained_source_bytes: u64,
-    limits: crate::extractors::security::SecurityLimits,
+    limits: crate::security::SecurityLimits,
     detect: F,
 ) -> (
     Arc<image::RgbImage>,
@@ -986,7 +986,7 @@ async fn detect_and_rotate_on_worker<F>(
 where
     F: FnOnce(
             &image::RgbImage,
-            &crate::extractors::security::SecurityLimits,
+            &crate::security::SecurityLimits,
         ) -> std::result::Result<crate::doc_orientation::OrientationResult, OrientationFailure>
         + Send
         + 'static,
@@ -1018,7 +1018,7 @@ fn rotate_rgb_bounded(
     image: &mut Arc<image::RgbImage>,
     degrees: u32,
     retained_source_bytes: u64,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> std::result::Result<(), OrientationFailure> {
     let (width, height) = image.dimensions();
     let bytes = u64::try_from(image.as_raw().len()).unwrap_or(u64::MAX);
@@ -1133,7 +1133,7 @@ fn rotate_downsampled(
     image: &image::RgbImage,
     degrees: u32,
     current_bytes: u64,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     full_rotation_error: crate::XbergError,
 ) -> std::result::Result<image::RgbImage, OrientationFailure> {
     let (width, height) = image.dimensions();
@@ -1795,7 +1795,7 @@ impl PaddleOcrBackend {
     /// Decode the page for orientation detection, off the async worker.
     async fn decode_for_orientation(
         input: PageInput,
-        security_limits: crate::extractors::security::SecurityLimits,
+        security_limits: crate::security::SecurityLimits,
     ) -> Result<Arc<image::RgbImage>> {
         run_orientation_blocking(move || {
             input.decode(&security_limits).map_err(|error| crate::XbergError::Ocr {
@@ -1811,7 +1811,7 @@ impl PaddleOcrBackend {
         image: &image::RgbImage,
         context: &PaddleModelContext,
         acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> std::result::Result<crate::doc_orientation::OrientationResult, OrientationFailure> {
         let detector_cell = context
             .doc_ori_detectors
@@ -1863,7 +1863,7 @@ impl PaddleOcrBackend {
         page: PageInput,
         language: &str,
         execution: PaddleOcrExecution,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
         ruled_repairs: RuledRepairs,
     ) -> Result<PaddlePageOcr> {
         let PaddleOcrExecution {
@@ -2204,7 +2204,7 @@ impl PaddleOcrBackend {
     /// The limits for decoding an image in this call (GH#1554): [`OcrConfig::security_limits`],
     /// which the extraction routes fill from `ExtractionConfig::security_limits`, else
     /// `SecurityLimits::default()`, never an unbounded check.
-    fn resolve_security_limits(config: &OcrConfig) -> crate::extractors::security::SecurityLimits {
+    fn resolve_security_limits(config: &OcrConfig) -> crate::security::SecurityLimits {
         config.security_limits.clone().unwrap_or_default()
     }
 
@@ -2251,7 +2251,7 @@ impl PaddleOcrBackend {
         page: PageInput,
         ocr_engine: &Arc<PaddleOcrEngine>,
         config: &PaddleOcrConfig,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
         deskew: bool,
         ruled_repairs: RuledRepairs,
     ) -> Result<PaddleRasterOcr> {
@@ -3068,7 +3068,7 @@ impl RequiredModelSet {
 fn rotate_for_test(
     mut image: Arc<image::RgbImage>,
     orientation: crate::doc_orientation::OrientationResult,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> std::result::Result<(RotationOutcome, Arc<image::RgbImage>), OrientationFailure> {
     let outcome = rotate_for_detected_orientation(&mut image, orientation, 0, limits)?;
     Ok((outcome, image))
@@ -4348,7 +4348,7 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         let raster = Arc::new(crate::plugins::OcrRaster::from_rgb8(pixels.clone().into_raw(), 64, 48).unwrap());
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
 
         let from_raster = PageInput::Raster(Arc::clone(&raster)).decode(&limits).unwrap();
         let from_png = PageInput::Encoded(bytes::Bytes::from(png)).decode(&limits).unwrap();
@@ -4365,7 +4365,7 @@ mod tests {
     #[tokio::test]
     async fn paddle_raster_dispatch_reaches_decode_without_encoding_png() {
         use crate::extractors::image::OcrPage;
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
         use crate::plugins::OcrRaster;
 
         let cache_dir = tempfile::tempdir().unwrap();
@@ -4419,7 +4419,7 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         let raster = Arc::new(crate::plugins::OcrRaster::from_rgb8(pixels.into_raw(), 64, 48).unwrap());
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 64 * 48 * 3 - 1,
             ..Default::default()
         };
@@ -4621,11 +4621,11 @@ mod tests {
         let neither = OcrConfig::default();
         assert_eq!(
             PaddleOcrBackend::resolve_security_limits(&neither).max_content_size,
-            crate::extractors::security::SecurityLimits::default().max_content_size
+            crate::security::SecurityLimits::default().max_content_size
         );
 
         let inherited_only = OcrConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 200 * 1024 * 1024,
                 ..Default::default()
             }),
@@ -4661,7 +4661,7 @@ mod tests {
         assert!(matches!(default_error, crate::XbergError::Validation { .. }));
 
         let configured_config = OcrConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 200 * 1024 * 1024,
                 ..Default::default()
             }),
@@ -4843,7 +4843,7 @@ mod tests {
                 degrees: 0,
                 confidence: 1.0,
             },
-            &crate::extractors::security::SecurityLimits {
+            &crate::security::SecurityLimits {
                 max_content_size: 18,
                 ..Default::default()
             },
@@ -4882,7 +4882,7 @@ mod tests {
                 degrees: 90,
                 confidence: 1.0,
             },
-            &crate::extractors::security::SecurityLimits {
+            &crate::security::SecurityLimits {
                 max_content_size: 36,
                 ..Default::default()
             },
@@ -4937,7 +4937,7 @@ mod tests {
     #[test]
     fn paddle_rotation_requires_room_for_both_buffers_only_when_it_turns() {
         let image = Arc::new(image::RgbImage::new(3, 2));
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 35,
             ..Default::default()
         };
@@ -5017,7 +5017,7 @@ mod tests {
                 degrees: detected,
                 confidence: 1.0,
             };
-            let limits = crate::extractors::security::SecurityLimits::default();
+            let limits = crate::security::SecurityLimits::default();
             let (outcome, unique) = rotate_for_test(Arc::new(original.clone()), orientation(), &limits).unwrap();
             assert!(outcome.rotated);
             assert_eq!(unique.as_ref(), &expected);
@@ -5034,7 +5034,7 @@ mod tests {
         let coarse = image::RgbImage::from_fn(96, 64, |x, y| image::Rgb([x as u8, y as u8, (x + 3 * y) as u8]));
         let original = image::RgbImage::from_fn(192, 128, |x, y| *coarse.get_pixel(x / 2, y / 2));
         let shared = Arc::new(original.clone());
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: original.as_raw().len() + coarse.as_raw().len(),
             ..Default::default()
         };
@@ -5056,7 +5056,7 @@ mod tests {
             assert_eq!(rotated.as_ref(), &expected);
             assert_eq!(shared.as_ref(), &original);
         }
-        let tighter = crate::extractors::security::SecurityLimits {
+        let tighter = crate::security::SecurityLimits {
             max_content_size: limits.max_content_size - 1,
             ..limits
         };
@@ -5071,7 +5071,7 @@ mod tests {
     #[test]
     fn shared_rotation_keeps_an_exactly_fitting_minimum_size() {
         let shared = Arc::new(image::RgbImage::new(65, 65));
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: shared.as_raw().len() + 64 * 64 * 3,
             ..Default::default()
         };
@@ -5090,7 +5090,7 @@ mod tests {
             degrees: 90,
             confidence: 1.0,
         };
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 47, // 45 RGB bytes plus a two-byte bitmap
             ..Default::default()
         };
@@ -5102,7 +5102,7 @@ mod tests {
         assert_eq!(rotated.as_raw().as_ptr(), initial_pixels);
         assert_eq!(rotated.as_ref(), &expected);
 
-        let tighter = crate::extractors::security::SecurityLimits {
+        let tighter = crate::security::SecurityLimits {
             max_content_size: limits.max_content_size - 1,
             ..limits.clone()
         };
@@ -5159,7 +5159,7 @@ mod tests {
     #[tokio::test]
     async fn rotation_accounts_for_already_retained_source_bytes() {
         let original = image::RgbImage::from_fn(5, 3, |x, y| image::Rgb([x as u8, y as u8, 0]));
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 47,
             ..Default::default()
         };
@@ -5179,12 +5179,12 @@ mod tests {
         let pixels = 5500usize * 4250;
         let bytes = u64::try_from(pixels * 3).unwrap();
         let scratch = u64::try_from(rotation_scratch_len(pixels, 270, true).unwrap()).unwrap();
-        let default_limits = crate::extractors::security::SecurityLimits::default();
+        let default_limits = crate::security::SecurityLimits::default();
         assert!(
             crate::extraction::image_decode::validate_image_live_bytes(5500, 4250, bytes, scratch, &default_limits,)
                 .is_ok()
         );
-        let tight = crate::extractors::security::SecurityLimits {
+        let tight = crate::security::SecurityLimits {
             max_content_size: usize::try_from(bytes + scratch - 1).unwrap(),
             ..Default::default()
         };

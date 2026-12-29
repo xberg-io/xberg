@@ -16,7 +16,7 @@ use crate::core::config::OcrConfig;
 use crate::core::extractor::cacheability;
 use crate::extraction::image_decode::{MixedInkPicture, picture_for_ocr};
 use crate::extractors::image::optional_read_failed;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::{ExtractedDocument, OcrElement};
 
 /// How often a running read asks whether the time limit stopped the extraction.

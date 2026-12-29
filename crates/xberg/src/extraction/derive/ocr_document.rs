@@ -1,6 +1,6 @@
 //! ~keep Validate a backend's public structure before it enters the OCR composition pipeline.
 
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::ExtractedDocument;
 use crate::types::document_structure::{DocumentNode, DocumentStructure, NodeContent, TextAnnotation};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, Relationship, RelationshipTarget};

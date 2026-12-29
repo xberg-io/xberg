@@ -38,7 +38,7 @@ use std::path::Path;
 use crate::core::diagnostics::push_warning;
 use crate::error::{Result, XbergError};
 use crate::extraction::capacity;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::revisions::{DocumentRevision, RevisionDelta, RevisionKind};
 use crate::types::{ExcelSheet, ExcelWorkbook, ProcessingWarning};
 

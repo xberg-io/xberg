@@ -169,7 +169,7 @@ async fn qualify_affordable_jpeg_mask(bytes: &[u8], model: &std::path::Path) {
         .await
         .expect("default OCR with affordable JPEG SMask");
     fixture::assert_words(&text);
-    default.security_limits = Some(crate::extractors::security::SecurityLimits {
+    default.security_limits = Some(crate::security::SecurityLimits {
         max_content_size: 512 * 1024 * 1024,
         ..Default::default()
     });

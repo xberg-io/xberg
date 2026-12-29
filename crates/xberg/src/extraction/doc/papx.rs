@@ -18,7 +18,7 @@ use ahash::AHashMap;
 use super::list_numbers::{DocListMembership, ListFormats, NumberingState};
 use super::{DataStream, MAX_GROUP_BYTES};
 use crate::error::{Result, XbergError};
-use crate::extractors::security::{SecurityBudget, SecurityError};
+use crate::security::{SecurityBudget, SecurityError};
 
 /// `FibRgFcLcb97` pair holding `fcPlcfBtePapx`/`lcbPlcfBtePapx`.
 const FIB_FC_LCB_IDX_PLCF_BTE_PAPX: usize = 13;

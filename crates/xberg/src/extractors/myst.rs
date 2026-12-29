@@ -1,6 +1,6 @@
 use super::frontmatter_utils::extract_frontmatter_with_warning;
 use crate::Result;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use serde_json::{Map, Value, json};
 
 const ADMONITION_METADATA_PREFIX: &str = "\u{e000}xberg-myst-admonition:";
