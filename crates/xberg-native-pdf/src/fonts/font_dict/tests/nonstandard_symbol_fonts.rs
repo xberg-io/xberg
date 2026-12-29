@@ -121,11 +121,15 @@ fn a_unicode_cmap_alone_confirms_the_chart_or_the_encoding() {
     let standard = truetype_font("/BaseFont /ABCDEF+ZapfDingbats", &[(3, 1, letters)]);
     assert_codes(&standard, &[(0x20, " "), (0x41, "✡")]);
 
-    // The chart is right about code 0xB8 only if the font can show a division sign.
-    let with_division = truetype_font("/BaseFont /Geosymbol", &[(3, 1, &[(DIVISION, 9), (DIAMOND, 0xB8)])]);
-    assert_codes(&with_division, &[(0xB8, "÷")]);
-    let without = truetype_font("/BaseFont /Geosymbol", &[(3, 1, &[(DIAMOND, 0xB8)])]);
-    assert_codes(&without, &[(0xB8, "◆"), (0x61, "α")]);
+    // Glyph 0xB8 is a diamond. Only a cmap for the codes says that code 0xB8 draws it.
+    let unicode: &[(u16, u16)] = &[(DIAMOND, 0xB8)];
+    let coincidence = truetype_font("/BaseFont /Geosymbol", &[(3, 1, unicode)]);
+    assert_codes(&coincidence, &[(0xB8, "÷"), (0x61, "α")]);
+    for (platform, encoding, code) in [(1, 0, 0xB8), (3, 0, 0xF0B8)] {
+        let subtables = [(platform, encoding, &[(code, 0xB8)][..]), (3, 1, unicode)];
+        let proven = truetype_font("/BaseFont /Geosymbol", &subtables);
+        assert_codes(&proven, &[(0xB8, "◆"), (0x61, "α")]);
+    }
 }
 
 /// Neither a symbol cmap nor private use characters say what the glyphs are.
@@ -139,6 +143,26 @@ fn a_cmap_without_characters_leaves_the_chart() {
         let font = truetype_font("/BaseFont /Geosymbol", subtables);
         assert_codes(&font, &[(0xB8, "÷")]);
     }
+    // Only a format 12 cmap has the characters above U+FFFF.
+    let known = |character: char| {
+        let words = |values: &[u32]| values.iter().flat_map(|value| value.to_be_bytes()).collect::<Vec<u8>>();
+        let code = character.into();
+        let header = words(&[0x0001_0000, 0x0001_0010, 0, 0x636D_6170, 0, 28, 40]);
+        let table = words(&[1, 0x0003_000A, 12, 0x000C_0000, 28, 0, 1, code, code, 5]);
+        known_character(&TrueTypeCMap::from_font_data(&[header, table].concat()).unwrap(), 5)
+    };
+    for private_use in [0xE000, 0xF8FF, 0xF_0000, 0xF_FFFD, 0x10_0000, 0x10_FFFD] {
+        assert_eq!(known(char::from_u32(private_use).unwrap()), None, "U+{private_use:04X}");
+    }
+    assert_eq!(known('🗹').as_deref(), Some("🗹"));
+}
+
+/// U+F8EB is private use as well, but it stands for a piece of a bracket.
+#[test]
+fn a_bracket_piece_is_known_by_its_private_use_character() {
+    let subtables: &[(u16, u16, &[(u16, u16)])] = &[(3, 0, &[(0xF0B8, 5)]), (3, 1, &[(0xF8EB, 5)])];
+    let font = truetype_font("/BaseFont /Geosymbol", subtables);
+    assert_codes(&font, &[(0xB8, "⎛")]);
 }
 
 /// An explicit base encoding takes the place of the program's encoding in [`FontInfo::encoding`], but
@@ -181,6 +205,30 @@ fn the_glyph_names_of_a_type1c_program_come_before_the_chart() {
     assert_codes(&font, &[(0x41, "A"), (0x48, "H"), (0x42, "✢")]);
     let standard = type1c_font("/BaseFont /ABCDEF+ZapfDingbats", &glyphs);
     assert_codes(&standard, &[(0x41, "✡"), (0x48, "★")]);
+}
+
+/// `fi` can be one glyph. Then the program has none for the two letters it is written with.
+#[test]
+fn a_ligature_of_the_encoding_is_found_in_the_program() {
+    // String ID 34 is `A`, 35 is `B` and 109 is `fi`.
+    let glyphs = [(0xAE, 35), (1, 109), (2, 34)];
+    for (encoding, expected) in [
+        ("", "B"),
+        ("/Encoding /StandardEncoding", "fi"),
+        ("/Encoding << /BaseEncoding /StandardEncoding >>", "fi"),
+    ] {
+        let font = type1c_font(&format!("/BaseFont /Symbol-Geometric {encoding}"), &glyphs);
+        assert_codes(&font, &[(0xAE, expected)]);
+    }
+}
+
+/// A Type 1 program can also change some codes of a copy of the standard encoding.
+#[test]
+fn a_changed_copy_of_the_standard_encoding_is_an_encoding_of_the_program() {
+    let copy =
+        "%!PS-AdobeFont-1.0: Foo 1.0\n/Encoding StandardEncoding 256 array copy\ndup 65 /Alpha put\nreadonly def\n";
+    let font = type1_font("/BaseFont /Symbol-Geometric", copy);
+    assert_codes(&font, &[(65, "Α"), (66, "B"), (0xAE, "fi")]);
 }
 
 /// A text font can have such a name too. Where the PDF names its encoding and the program has the

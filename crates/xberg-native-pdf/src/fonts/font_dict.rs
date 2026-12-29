@@ -4847,8 +4847,10 @@ impl FontInfo {
         if self.subtype == "Type0" {
             return None;
         }
-        let confirmed =
-            |text: &String| !text.is_empty() && text.chars().all(|character| self.program_has_glyph_for(character));
+        let confirmed = |text: &String| {
+            let has_every_letter = text.chars().all(|character| self.program_has_glyph_for(character));
+            !text.is_empty() && (has_every_letter || ligatures_of(text).any(|glyph| self.program_has_glyph_for(glyph)))
+        };
         let from_encoding = self.pdf_encoding_mapping(char_code).filter(confirmed);
         if self.has_explicit_base_encoding && from_encoding.is_some() {
             return from_encoding;
@@ -4860,13 +4862,10 @@ impl FontInfo {
             return Some(known);
         }
 
-        // With only a Unicode cmap, a viewer looks up the code itself. The codes of a subset font can
-        // also be glyph IDs. ~keep
-        let cmap = self.unicode_cmap().filter(|cmap| !cmap.maps_codes())?;
-        char::from_u32(char_code)
-            .map(String::from)
-            .filter(confirmed)
-            .or_else(|| known_character(cmap, char_code as u16))
+        // With only a Unicode cmap, a viewer looks up the code itself. That the code is also the number
+        // of a glyph says nothing. ~keep
+        self.unicode_cmap().filter(|cmap| !cmap.maps_codes())?;
+        char::from_u32(char_code).map(String::from).filter(confirmed)
     }
 
     /// The built-in encoding of a symbolic Symbol or ZapfDingbats font.
@@ -5885,10 +5884,18 @@ pub(crate) fn glyph_name_to_unicode_string(glyph_name: &str) -> Option<String> {
     super::character_mapper::glyph_name_to_unicode(glyph_name)
 }
 
-/// The character that a Unicode cmap gives a glyph. A private use one doesn't say what the glyph is.
+/// The character that a Unicode cmap gives a glyph. A private use one doesn't say what the glyph is,
+/// except for the pieces of a bracket.
 fn known_character(cmap: &TrueTypeCMap, gid: u16) -> Option<String> {
-    cmap.get_unicode(gid)
-        .filter(|character| !matches!(character, '\u{E000}'..='\u{F8FF}'))
+    let character = cmap.get_unicode(gid)?;
+    super::symbol_brackets::symbol_bracket(character)
+        .or_else(|| {
+            let is_private_use = matches!(
+                character,
+                '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
+            );
+            (!is_private_use).then_some(character)
+        })
         .map(String::from)
 }
 
@@ -6004,6 +6011,11 @@ fn expand_ligature_char(c: char) -> Option<&'static str> {
         'ﬆ' => Some("st"),
         _ => None,
     }
+}
+
+/// The ligatures that [`expand_ligature_char`] writes as `text`.
+fn ligatures_of(text: &str) -> impl Iterator<Item = char> {
+    ('\u{FB00}'..='\u{FB06}').filter(move |&ligature| expand_ligature_char(ligature) == Some(text))
 }
 
 /// Decode a raw CJK multi-byte character code to Unicode using legacy encodings.

@@ -36,14 +36,18 @@ pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
 
     // Check if it's "/Encoding StandardEncoding def" — if so, return None
     // to let the default StandardEncoding handling work. ~keep
-    let after_encoding = &search_data[encoding_pos + 9..];
-    let trimmed = skip_whitespace(after_encoding);
-    if trimmed.starts_with(b"StandardEncoding") {
-        tracing::debug!("Type 1 font uses StandardEncoding (predefined)");
-        return None;
-    }
-
     let mut encoding_map = HashMap::new();
+    match standard_encoding_use(&search_data[encoding_pos + 9..]) {
+        Some(StandardEncodingUse::Unchanged) => {
+            tracing::debug!("Type 1 font uses StandardEncoding (predefined)");
+            return None;
+        }
+        Some(StandardEncodingUse::Copied) => encoding_map.extend((0..=u8::MAX).filter_map(|code| {
+            let name = super::cff_encoding::mac_encoding_tables::standard_encoding_byte_to_name(code)?;
+            Some((code, super::font_dict::glyph_name_to_unicode(name)?))
+        })),
+        None => {}
+    }
     let mut pos = encoding_pos;
 
     while pos < search_limit {
@@ -63,6 +67,8 @@ pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
         if let Some((code, glyph_name, consumed)) = parse_dup_entry(remaining) {
             if let Some(unicode_char) = super::font_dict::glyph_name_to_unicode(&glyph_name) {
                 encoding_map.insert(code, unicode_char);
+            } else {
+                encoding_map.remove(&code);
             }
             pos += consumed;
         }
@@ -85,12 +91,32 @@ pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
     }
 }
 
+/// How an `/Encoding` uses StandardEncoding.
+#[derive(PartialEq)]
+enum StandardEncodingUse {
+    /// `StandardEncoding def`
+    Unchanged,
+    /// `StandardEncoding 256 array copy dup 65 /Alpha put readonly def` changes some of its codes.
+    Copied,
+}
+
+/// `encoding` is what follows `/Encoding`.
+fn standard_encoding_use(encoding: &[u8]) -> Option<StandardEncodingUse> {
+    let rest = skip_whitespace(encoding).strip_prefix(b"StandardEncoding")?;
+    Some(if skip_whitespace(rest).starts_with(b"256") {
+        StandardEncodingUse::Copied
+    } else {
+        StandardEncodingUse::Unchanged
+    })
+}
+
 /// Whether a Type 1 font program names StandardEncoding as its encoding instead of listing glyphs.
 /// [`parse_type1_encoding`] gives `None` for such a program.
 pub(crate) fn uses_standard_encoding(font_data: &[u8]) -> bool {
     let clear_text = &font_data[..font_data.len().min(65536)];
-    find_bytes(clear_text, b"/Encoding")
-        .is_some_and(|position| skip_whitespace(&clear_text[position + 9..]).starts_with(b"StandardEncoding"))
+    find_bytes(clear_text, b"/Encoding").is_some_and(|position| {
+        standard_encoding_use(&clear_text[position + 9..]) == Some(StandardEncodingUse::Unchanged)
+    })
 }
 
 /// Parse a single "CODE /GLYPHNAME put" entry after "dup".
@@ -204,6 +230,25 @@ mod tests {
     fn test_parse_type1_encoding_standard() {
         let font_data = b"/Encoding StandardEncoding def\n";
         assert!(parse_type1_encoding(font_data).is_none());
+    }
+
+    #[test]
+    fn a_changed_copy_of_the_standard_encoding_is_read() {
+        let copy = b"/Encoding StandardEncoding 256 array copy\ndup 65 /Alpha put\ndup 67 /g123 put\nreadonly def\ndup 66 /Beta put\n";
+        let map = parse_type1_encoding(copy).unwrap();
+        // Nothing is known about the glyph of code 67, but it isn't `C` anymore.
+        assert_eq!(
+            [65, 66, 67, 0xAE, 0x80].map(|code| map.get(&code).copied()),
+            [Some('Α'), Some('B'), None, Some('ﬁ'), None]
+        );
+        assert!(!uses_standard_encoding(copy));
+        for unchanged in [
+            &b"/Encoding StandardEncoding def\ndup 65 /Alpha put\n"[..],
+            b"/Encoding  StandardEncoding readonly def\n",
+        ] {
+            assert!(uses_standard_encoding(unchanged));
+            assert!(parse_type1_encoding(unchanged).is_none());
+        }
     }
 
     #[test]
