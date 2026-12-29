@@ -1,0 +1,52 @@
+--- a/crates/xberg/src/extractors/pdf/mod.rs
++++ b/crates/xberg/src/extractors/pdf/mod.rs
+@@ -4447,6 +4447,8 @@
+         layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+         preopened_native: Option<PreopenedNativeDocument>,
+     ) -> Result<InternalDocument> {
++        let audit_epoch = std::time::Instant::now();
++        eprintln!("XBERG_5542_DOC_V1 phase=begin ms=0");
+         let _ = (&path, &layout_pages);
+
+         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+@@ -4463,9 +4465,11 @@
+             Some(preopened) => preopened,
+             None => preopen_native_document(&content, config).await?.1,
+         };
++        eprintln!("XBERG_5542_DOC_V1 phase=preopen ms={}", audit_epoch.elapsed().as_millis());
+         #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_mut))]
+         let (mut native_output, mut layout) =
+             Box::pin(run_native_pass(&content, config, layout_pages, preopened_native)).await?;
++        eprintln!("XBERG_5542_DOC_V1 phase=native ms={}", audit_epoch.elapsed().as_millis());
+         #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+         let reopening_config = config_with_shared_document(config, native_output.shared_document.as_ref());
+         #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+@@ -4479,6 +4483,7 @@
+             apply_inline_image_ocr(imgs, config).await?;
+         }
+
++        eprintln!("XBERG_5542_DOC_V1 phase=inline ms={}", audit_epoch.elapsed().as_millis());
+         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+         let mut routing = native_routing::OcrRoutingState::default();
+         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+@@ -4498,7 +4503,8 @@
+             ExtractionMethod::Native,
+         );
+
+-        Box::pin(reconcile::build_document(
++        eprintln!("XBERG_5542_DOC_V1 phase=route ms={}", audit_epoch.elapsed().as_millis());
++        let audit_result = Box::pin(reconcile::build_document(
+             config,
+             mime_type,
+             native_output,
+@@ -4508,7 +4514,9 @@
+             text,
+             extraction_method,
+         ))
+-        .await
++        .await;
++        eprintln!("XBERG_5542_DOC_V1 phase=reconcile ms={}", audit_epoch.elapsed().as_millis());
++        audit_result
+     }
+
+     /// Fallback extraction path when pdf feature is not enabled.

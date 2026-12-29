@@ -1,0 +1,113 @@
+--- a/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+@@ -1801,7 +1801,9 @@
+     all_pages_failed_policy: AllPagesFailedPolicy,
+     #[cfg(feature = "layout-detection")] layout_inputs: MixedLayoutInputs<'_>,
+ ) -> OcrRunResult<MixedOcrRun> {
+-    let Some(mut context) = MixedOcrContext::prepare(
++    let audit_prepare = std::time::Instant::now();
++    eprintln!("XBERG_5542_V1 phase=prepare event=begin ms=0");
++    let prepared = MixedOcrContext::prepare(
+         native_text,
+         boundaries,
+         pages,
+@@ -1811,8 +1813,9 @@
+         #[cfg(feature = "layout-detection")]
+         layout_inputs,
+     )
+-    .await?
+-    else {
++    .await;
++    eprintln!("XBERG_5542_V1 phase=prepare event=end ms={}", audit_prepare.elapsed().as_millis());
++    let Some(mut context) = prepared? else {
+         return Ok(MixedOcrRun::native(native_text));
+     };
+     context.run_page_batches().await?;
+@@ -1830,7 +1833,11 @@
+         all_pages_failed_policy: AllPagesFailedPolicy,
+         #[cfg(feature = "layout-detection")] layout_inputs: MixedLayoutInputs<'a>,
+     ) -> OcrRunResult<Option<Self>> {
+-        let Some(selected) = select_mixed_ocr_pages(native_text, boundaries, &pages, content, config).await? else {
++        let audit_select = std::time::Instant::now();
++        eprintln!("XBERG_5542_V1 phase=select event=begin ms=0");
++        let selection = select_mixed_ocr_pages(native_text, boundaries, &pages, content, config).await;
++        eprintln!("XBERG_5542_V1 phase=select event=end ms={}", audit_select.elapsed().as_millis());
++        let Some(selected) = selection? else {
+             return Ok(None);
+         };
+
+@@ -3102,6 +3109,8 @@
+             self.batch_started = web_time::Instant::now();
+         }
+
++        let audit_render = std::time::Instant::now();
++        eprintln!("XBERG_5542_V1 phase=mixed_render event=begin ms=0");
+         #[cfg(feature = "layout-detection")]
+         let batch_render = if let Some(images) = self.layout_images_for_mixed() {
+             let mut page_images = Vec::with_capacity(batch_end - batch_start);
+@@ -3124,6 +3133,7 @@
+         };
+         #[cfg(not(feature = "layout-detection"))]
+         let batch_render = self.render_batch_pages(render_pages, &security_limits).await;
++        eprintln!("XBERG_5542_V1 phase=mixed_render event=end ms={}", audit_render.elapsed().as_millis());
+         let (page_images, render_failures, batch_raster_dpis) = match batch_render {
+             Ok(rendered) => rendered,
+             Err(error) => return self.stop_or_fail_batch(batch_start, error),
+@@ -3138,6 +3148,8 @@
+             self.record_page_failure(page_idx, error);
+         }
+
++        let audit_read = std::time::Instant::now();
++        eprintln!("XBERG_5542_V1 phase=mixed_read event=begin ms=0");
+         if self.effective_pipeline.is_some() {
+             self.run_pipeline_batch(
+                 page_images,
+@@ -3152,6 +3164,7 @@
+             self.run_single_backend_batch(page_images, budget_refused, &security_limits)
+                 .await?;
+         }
++        eprintln!("XBERG_5542_V1 phase=mixed_read event=end ms={}", audit_read.elapsed().as_millis());
+         Ok(true)
+     }
+
+--- a/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/batches.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/batches.rs
+@@ -25,7 +25,11 @@
+                 unread.extend(batch_start..total_pages);
+                 break;
+             }
+-            let (next, rendered) = this.render_batch(batch_start).await?;
++            let audit_phase = std::time::Instant::now();
++            eprintln!("XBERG_5542_V1 phase=render event=begin ms=0");
++            let result = this.render_batch(batch_start).await;
++            eprintln!("XBERG_5542_V1 phase=render event=end ms={}", audit_phase.elapsed().as_millis());
++            let (next, rendered) = result?;
+             // A render the time limit interrupted yields no page. ~keep
+             #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+             if rendered.encoded.is_empty() && limit_reached() {
+@@ -33,7 +37,11 @@
+                 unread.extend(batch_start..total_pages);
+                 break;
+             }
+-            let (next, mut reads) = next.read_batch(batch_start, &rendered).await?;
++            let audit_phase = std::time::Instant::now();
++            eprintln!("XBERG_5542_V1 phase=read event=begin ms=0");
++            let result = next.read_batch(batch_start, &rendered).await;
++            eprintln!("XBERG_5542_V1 phase=read event=end ms={}", audit_phase.elapsed().as_millis());
++            let (next, mut reads) = result?;
+             #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+             unread.extend(
+                 reads
+@@ -43,7 +51,11 @@
+                     .filter(|(_, result)| result.is_none())
+                     .map(|(offset, _)| batch_start + offset),
+             );
+-            this = next.process_batch(batch_start, &rendered, &mut reads).await?;
++            let audit_phase = std::time::Instant::now();
++            eprintln!("XBERG_5542_V1 phase=process event=begin ms=0");
++            let result = next.process_batch(batch_start, &rendered, &mut reads).await;
++            eprintln!("XBERG_5542_V1 phase=process event=end ms={}", audit_phase.elapsed().as_millis());
++            this = result?;
+             #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+             unread.append(&mut reads.unrecovered_at_limit);
+             band_redrawn_rows.extend(std::mem::take(&mut reads.band_redrawn_rows));
