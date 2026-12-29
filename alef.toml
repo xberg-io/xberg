@@ -3471,6 +3471,11 @@ options_type = "ExtractionConfig"
 [crates.e2e.calls.extract_with_explicit_config.overrides.elixir]
 options_type = "ExtractionConfig"
 
+[crates.e2e.calls.extract_with_explicit_config.overrides.php]
+class = "Xberg\\XbergApi"
+options_type = "ExtractionConfig"
+options_via = "from_json"
+
 [crates.e2e.calls.extract_with_explicit_config.overrides.dart]
 async = true
 options_type = "ExtractionConfig"
