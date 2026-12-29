@@ -3132,7 +3132,7 @@ precondition = "command -v composer >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && cargo build --release -p xberg-php && cd e2e/php && composer install"
 # Hand-written package tests run through the e2e runner, which loads the built extension. ~keep
 command = "cd e2e/php && php run_tests.php \"$PWD/../../packages/php/tests\""
-e2e = "cd e2e/php && php run_tests.php"
+e2e = "bash scripts/ci/php/run-e2e.sh"
 
 [crates.test.java]
 precondition = "command -v mvn >/dev/null 2>&1"
@@ -3412,7 +3412,7 @@ unnamed_arg_indices = [0, 1, 2]
 # instead of re-deriving it, so this value is now both accepted and correct; before
 # that fix no value satisfied both sides and the php leg was red by construction. ~keep
 [crates.e2e.call.overrides.php]
-class = "Xberg\\XbergApi"
+class = "Xberg\\Xberg"
 function = "extract"
 options_type = "ExtractionConfig"
 
