@@ -427,41 +427,41 @@ fn parse_plist_metadata(plist: &str, metadata: &mut crate::types::metadata::Meta
             .peek()
             .and_then(|line| extract_plist_tag(line, "<string>", "</string>"))
         {
-            apply_plist_metadata_field(key, value.to_owned(), metadata);
+            apply_plist_metadata_field(key, value, metadata);
             lines.next();
         }
     }
 }
 
 /// Apply a single `<key>...</key><string>...</string>` pair to `metadata`.
-fn apply_plist_metadata_field(key: &str, value: String, metadata: &mut crate::types::metadata::Metadata) {
+fn apply_plist_metadata_field(key: &str, value: &str, metadata: &mut crate::types::metadata::Metadata) {
     match key {
         "title" | "Title" if metadata.title.is_none() => {
-            metadata.title = Some(value);
+            metadata.title = Some(value.to_owned());
         }
         "author" | "Author" | "creator" | "Creator" => {
             let authors = metadata.authors.get_or_insert_with(Vec::new);
-            if !authors.contains(&value) {
-                authors.push(value);
+            if !authors.iter().any(|author| author == value) {
+                authors.push(value.to_owned());
             }
         }
         "keywords" | "Keywords" => {
             merge_plist_keywords(value, metadata);
         }
         "language" | "Language" if metadata.language.is_none() => {
-            metadata.language = Some(value);
+            metadata.language = Some(value.to_owned());
         }
         _ => {}
     }
 }
 
 /// Split a comma-separated `keywords` plist value and merge new entries into `metadata`.
-fn merge_plist_keywords(value: String, metadata: &mut crate::types::metadata::Metadata) {
+fn merge_plist_keywords(value: &str, metadata: &mut crate::types::metadata::Metadata) {
     let kw = metadata.keywords.get_or_insert_with(Vec::new);
     for word in value.split(',') {
-        let trimmed = word.trim().to_string();
-        if !trimmed.is_empty() && !kw.contains(&trimmed) {
-            kw.push(trimmed);
+        let trimmed = word.trim();
+        if !trimmed.is_empty() && !kw.iter().any(|existing| existing == trimmed) {
+            kw.push(trimmed.to_owned());
         }
     }
 }
