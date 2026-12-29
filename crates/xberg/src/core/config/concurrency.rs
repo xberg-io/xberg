@@ -1129,11 +1129,7 @@ pub(crate) fn active_thread_budget() -> usize {
 /// instead of the automatic limit, so a caller that has not reached
 /// [`init_thread_pools`] yet can still size from its own `max_threads`. A value
 /// accepted by [`configure_runtime`] wins over that one.
-#[cfg(any(
-    all(sceptre_ocr, not(target_arch = "wasm32")),
-    paddle_ocr,
-    all(feature = "tokio-runtime", not(target_arch = "wasm32"))
-))]
+#[cfg(any(all(sceptre_ocr, not(target_arch = "wasm32")), paddle_ocr, async_native))]
 pub(crate) fn active_thread_budget_for(config: Option<&ConcurrencyConfig>) -> usize {
     // The document semaphore and the Tokio runtime are sized here, possibly before the pools. ~keep
     let effective = fill_unset(CONFIGURED.get(), config);
@@ -1144,7 +1140,7 @@ pub(crate) fn active_thread_budget_for(config: Option<&ConcurrencyConfig>) -> us
 #[cfg(any(
     all(sceptre_ocr, not(target_arch = "wasm32")),
     paddle_ocr,
-    all(feature = "tokio-runtime", not(target_arch = "wasm32")),
+    async_native,
     all(
         not(target_arch = "wasm32"),
         any(

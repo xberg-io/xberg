@@ -1565,7 +1565,7 @@ pub(super) fn render_full_pdf_ocr_batch_with_dpi(
 ) -> crate::Result<(Vec<EncodedPage>, PageRasterDpis)> {
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so this falls back to a
     // sequential iterator there, matching `render_selected_pages_from_document`. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         let (rendered, batch_warnings) = crate::pdf::render::par_render_pages_collecting_warnings(
             page_range.collect(),
@@ -1814,7 +1814,7 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so this falls back to a
     // sequential iterator there, matching the same gate used for the PNG-encode parallel path
     // in `pipeline.rs`. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         let (outcomes, page_warnings) =
             crate::pdf::render::par_render_pages_collecting_results(page_indices.to_vec(), |idx, page_warnings| {

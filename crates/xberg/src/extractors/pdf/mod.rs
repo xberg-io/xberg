@@ -594,7 +594,7 @@ struct NativeBlockingOutput {
 /// them and fail the call, losing the pages already read.
 #[cfg(pdf_ocr)]
 fn native_text_stopped_by_time_limit(config: &ExtractionConfig) -> bool {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         config
             .runtime
@@ -602,7 +602,7 @@ fn native_text_stopped_by_time_limit(config: &ExtractionConfig) -> bool {
             .as_ref()
             .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit)
     }
-    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(not(async_native))]
     {
         let _ = config;
         false

@@ -164,7 +164,7 @@ impl OcrRaster {
     ///
     /// As [`Self::encoded_png_for_output`], plus `XbergError::Other` if the blocking task fails.
     pub async fn encoded_png_for_output_async(self: &Arc<Self>) -> Result<Arc<Vec<u8>>> {
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png_for_output())
@@ -184,7 +184,7 @@ impl OcrRaster {
         if let Some(png) = self.png.get() {
             return Ok(Arc::clone(png));
         }
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png())
@@ -196,7 +196,7 @@ impl OcrRaster {
 }
 
 /// Rasters from this size up are PNG-encoded off the async executor.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 const BLOCKING_ENCODE_MIN_BYTES: usize = 256 * 1024;
 
 #[cfg(feature = "image-encode")]

@@ -53,7 +53,7 @@ pub(super) fn arm(token: Option<&CancellationToken>, secs: u64) {
 ///
 /// The caller's token gets its own soft-stop state, and the deadline is armed before queueing so
 /// the slot wait counts toward `extraction_timeout_secs` instead of starting after acquisition.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(super) fn for_entry_point(
     config: &crate::core::config::ExtractionConfig,
 ) -> Option<Box<crate::core::config::ExtractionConfig>> {

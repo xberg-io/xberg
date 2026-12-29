@@ -931,7 +931,7 @@ impl PageOcrContext<'_> {
             };
             // Past the time limit the embedded images are not read: finished pages of an abandoned
             // batch would otherwise issue one backend read after another inside the grace. ~keep
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             let render_doc = render_doc.filter(|doc| {
                 let skipped = doc
                     .page_image_handles(document_page_idx)

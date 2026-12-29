@@ -579,7 +579,7 @@ fn recognize_with_cpu_retry(
 /// Run `work` on the shared formula worker, off the async executor.
 #[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"))]
 async fn in_formula_slot<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, FormulaError> {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         use std::sync::{Arc, LazyLock};
         use tokio::sync::Semaphore;

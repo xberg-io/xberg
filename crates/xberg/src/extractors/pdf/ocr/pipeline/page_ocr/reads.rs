@@ -6,7 +6,7 @@
 use super::super::*;
 use super::*;
 use std::sync::Arc;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 use tokio::task::JoinSet;
 
 /// The original and effective configs of a page's primary read, and the handle its observations come
@@ -322,7 +322,7 @@ impl PageOcrContext<'_> {
         let mut paint_frames = vec![false; batch_count];
 
         // See the sibling JoinSet block above: `Send` futures aren't available on wasm32. ~keep
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         {
             let mut join_set = JoinSet::new();
             #[cfg(feature = "pdf")]

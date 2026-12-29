@@ -252,7 +252,7 @@ fn select_image_ocr_result(
     let whole_image_doc = match whole_image_result {
         Ok(doc) => doc,
         Err(crate::XbergError::Cancelled) => {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             crate::core::extractor::cacheability::invalidate_current();
             return layout_doc;
         }
@@ -5813,7 +5813,7 @@ mod offload_probe {
             .push((input_len, std::thread::current().id()));
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     pub(super) fn thread_for(input_len: usize) -> Option<ThreadId> {
         RUNS.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
