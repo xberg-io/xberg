@@ -2369,14 +2369,18 @@ struct ParsedSection {
 ///
 /// Handles `<w:b>`, `<w:i>`, `<w:u>`, `<w:strike>`, `<w:dstrike>`,
 /// `<w:vertAlign>`, `<w:sz>`, `<w:color>`, and `<w:highlight>`.
-/// Works for both `Event::Start` and `Event::Empty` events.
-fn apply_run_formatting(e: &BytesStart, current_run: &mut Option<Run>) {
+/// Works for both `Event::Start` and `Event::Empty` events. `direct_strike` records a
+/// strikethrough the run sets itself, which its styles do not override.
+fn apply_run_formatting(e: &BytesStart, current_run: &mut Option<Run>, direct_strike: &mut Option<bool>) {
     if let Some(run) = current_run {
         match e.name().as_ref() {
             "w:b" => run.bold = is_format_enabled(e),
             "w:i" => run.italic = is_format_enabled(e),
             "w:u" => run.underline = is_format_enabled(e),
-            "w:strike" | "w:dstrike" => run.strikethrough = is_format_enabled(e),
+            "w:strike" | "w:dstrike" => {
+                run.strikethrough = is_format_enabled(e);
+                *direct_strike = Some(run.strikethrough);
+            }
             "w:vertAlign" => {
                 if let Some(val) = get_val_attr_string(e) {
                     match val.as_str() {
@@ -3079,13 +3083,20 @@ fn run_is_hidden(
     current_paragraph: &Option<Paragraph>,
     run: &super::hidden_text::RunVisibility,
 ) -> bool {
-    hidden_text.is_some_and(|hidden_text| {
-        let paragraph = match table_stack.last() {
-            Some(ctx) => ctx.paragraph.as_ref(),
-            None => current_paragraph.as_ref(),
-        };
-        hidden_text.is_hidden(paragraph.and_then(|paragraph| paragraph.style.as_deref()), run)
-    })
+    hidden_text
+        .is_some_and(|hidden_text| hidden_text.is_hidden(open_paragraph_style(table_stack, current_paragraph), run))
+}
+
+/// The style of the paragraph being read, in the innermost open table cell or the body.
+fn open_paragraph_style<'a>(
+    table_stack: &'a [TableContext],
+    current_paragraph: &'a Option<Paragraph>,
+) -> Option<&'a str> {
+    let paragraph = match table_stack.last() {
+        Some(ctx) => ctx.paragraph.as_ref(),
+        None => current_paragraph.as_ref(),
+    };
+    paragraph.and_then(|paragraph| paragraph.style.as_deref())
 }
 
 /// Mark the open paragraph as part of a table of contents.
@@ -3982,6 +3993,9 @@ impl<R: Read + Seek> DocxParser<R> {
             (!self.options.include_hidden_text).then(|| super::hidden_text::HiddenText::new(self.styles.as_ref()));
         let mut run_visibility = super::hidden_text::RunVisibility::default();
         let mut run_hidden = false;
+        // Strikethrough the open run sets itself. A run that sets none takes it from its styles.
+        let style_toggles = super::style_toggles::StyleToggles::new(self.styles.as_ref());
+        let mut run_strike: Option<bool> = None;
         // The open paragraph lost a run to hidden text. Left with no text or equation, it is
         // dropped whole, so it adds no empty paragraph and takes no list number.
         let mut paragraph_lost_hidden_run = false;
@@ -4017,6 +4031,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             }
                             current_run = Some(run);
                             run_visibility = super::hidden_text::RunVisibility::default();
+                            run_strike = None;
                             run_hidden = move_from_depth > 0
                                 || run_is_hidden(
                                     hidden_text.as_ref(),
@@ -4243,7 +4258,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             if in_run_property_change {
                                 collect_run_property_change(e, &mut pending_property_changes);
                             } else {
-                                apply_run_formatting(e, &mut current_run);
+                                apply_run_formatting(e, &mut current_run, &mut run_strike);
                             }
                         }
                         // Inside `w:pPrChange` these are the paragraph's properties before a tracked change.
@@ -4463,7 +4478,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             if in_run_property_change {
                                 collect_run_property_change(e, &mut pending_property_changes);
                             } else {
-                                apply_run_formatting(e, &mut current_run);
+                                apply_run_formatting(e, &mut current_run, &mut run_strike);
                             }
                         }
                         // Inside `w:pPrChange` these are the paragraph's properties before a tracked change.
@@ -4708,10 +4723,16 @@ impl<R: Read + Seek> DocxParser<R> {
                                     &mut revision_id_counter,
                                 );
                             }
-                            if let Some(run) = current_run.take()
+                            if let Some(mut run) = current_run.take()
                                 && move_from_depth == 0
                                 && !placeholder.active()
                             {
+                                run.strikethrough = style_toggles.resolve(
+                                    run_strike,
+                                    open_paragraph_style(&table_stack, &current_paragraph),
+                                    run_visibility.style(),
+                                    |properties| properties.strikethrough,
+                                );
                                 if run_hidden {
                                     paragraph_lost_hidden_run = true;
                                 } else {
@@ -9553,6 +9574,68 @@ mod tests {
         let xml = wrap_body(r#"<w:p><w:r><w:rPr><w:dstrike/></w:rPr><w:t>DStruck</w:t></w:r></w:p>"#);
         let doc = parse_xml(&xml);
         assert!(doc.paragraphs[0].runs[0].strikethrough);
+    }
+
+    /// Parse document XML with the styles of a `word/styles.xml` body.
+    fn parse_xml_with_styles(xml: &str, styles: &str) -> Document {
+        let styles = super::super::styles::parse_styles_xml(&format!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{styles}</w:styles>"#
+        ))
+        .unwrap();
+        let parser_struct = DocxParser {
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
+            styles: Some(styles),
+            namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
+        };
+        let mut document = Document::new();
+        let mut budget = crate::security::SecurityBudget::with_defaults();
+        parser_struct
+            .parse_document_xml(xml, &mut document, &mut budget)
+            .unwrap();
+        document
+    }
+
+    const STRUCK_STYLES: &str = r#"
+        <w:style w:type="paragraph" w:default="1" w:styleId="Normal"/>
+        <w:style w:type="paragraph" w:styleId="StruckPara"><w:rPr><w:strike/></w:rPr></w:style>
+        <w:style w:type="paragraph" w:styleId="StruckParaChild"><w:basedOn w:val="StruckPara"/></w:style>
+        <w:style w:type="character" w:styleId="StruckChar"><w:rPr><w:strike/></w:rPr></w:style>
+    "#;
+
+    #[test]
+    fn test_strikethrough_from_a_character_style() {
+        let xml = wrap_body(
+            r#"<w:p><w:r><w:t>Kept </w:t></w:r><w:r><w:rPr><w:rStyle w:val="StruckChar"/></w:rPr><w:t>Struck</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        let runs = &doc.paragraphs[0].runs;
+        assert!(!runs[0].strikethrough);
+        assert!(runs[1].strikethrough);
+        let md = doc.to_markdown(true);
+        assert!(md.contains("Kept ~~Struck~~"), "Markdown: {}", md);
+    }
+
+    #[test]
+    fn test_strikethrough_from_a_paragraph_style_and_its_direct_override() {
+        let xml = wrap_body(
+            r#"<w:p><w:pPr><w:pStyle w:val="StruckParaChild"/></w:pPr><w:r><w:t>Struck </w:t></w:r><w:r><w:rPr><w:strike w:val="0"/></w:rPr><w:t>Kept</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        let runs = &doc.paragraphs[0].runs;
+        assert!(runs[0].strikethrough);
+        assert!(!runs[1].strikethrough);
+    }
+
+    #[test]
+    fn test_strikethrough_from_a_paragraph_style_in_a_table_cell() {
+        let xml = wrap_body(
+            r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:pStyle w:val="StruckPara"/></w:pPr><w:r><w:t>Struck</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>Kept</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        assert!(doc.tables[0].rows[0].cells[0].paragraphs[0].runs[0].strikethrough);
+        assert!(!doc.paragraphs[0].runs[0].strikethrough);
     }
 
     #[test]

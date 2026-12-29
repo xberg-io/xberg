@@ -756,6 +756,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **docx:** strikethrough set by a paragraph style or a character style, directly or through `basedOn`, is detected. Only a `w:strike` on the run itself was read, so text struck through by a style came out as ordinary text in Markdown, HTML and the document structure. A run's own `w:strike w:val="0"` still turns it off.
 - **packaging:** add missing MIT declarations to the Python package and LlamaIndex integration, include missing
   `LICENSE` files in affected packages, and fill in missing project links. The Apache-2.0 `xberg-gliner` crate gains
   a link to its API documentation (refs #5664).
