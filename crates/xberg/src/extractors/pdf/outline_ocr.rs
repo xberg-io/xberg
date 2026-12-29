@@ -347,7 +347,7 @@ fn native_layer_covered(
     let limit = super::ocr::preview_byte_limit(config);
     if text_only_in_margins {
         // A visible margin word keeps the coverage proof from rejecting the layer.
-        super::ocr::native_margin_layer_covered(doc, index, limit, &cancelled)
+        super::ocr::native_margin_layer_covered(doc, index, limit, super::keeps_white_text(config), &cancelled)
     } else {
         super::ocr::native_page_layer_covered(doc, index, limit, &cancelled)
     }
@@ -358,8 +358,8 @@ fn drawn_prose_rows(doc: &PdfDocument, index: usize) -> bool {
         || visible_stroke_rows(doc, index).is_some_and(|rows| rows >= MIN_PROSE_ROWS)
 }
 
-/// Preserve exact source rows only when the rendered evidence accounts for each
-/// original line exactly once and establishes both covered and visible rows.
+/// Preserve exact source rows when rendered evidence accounts for each original line
+/// exactly once and proves covered rows to omit or opt-in white rows to retain.
 fn visible_margin_lines(doc: &PdfDocument, index: usize, config: &ExtractionConfig, page_text: &str) -> Option<String> {
     let cancelled = || {
         config
@@ -368,14 +368,19 @@ fn visible_margin_lines(doc: &PdfDocument, index: usize, config: &ExtractionConf
             .as_ref()
             .is_some_and(|token| token.is_cancelled())
     };
-    let rows =
-        super::ocr::native_margin_row_visibility(doc, index, super::ocr::preview_byte_limit(config), &cancelled)?;
-    visible_rows_in_source_order(&rows, page_text)
+    let (rows, kept_white) = super::ocr::native_margin_row_visibility(
+        doc,
+        index,
+        super::ocr::preview_byte_limit(config),
+        super::keeps_white_text(config),
+        &cancelled,
+    )?;
+    visible_rows_in_source_order(&rows, page_text, kept_white)
 }
 
 /// Bind visibility to the native extractor's authoritative row order. Repeated
 /// text is safe only when the complete ordered sequence agrees with the page.
-fn visible_rows_in_source_order(rows: &[(String, bool)], page_text: &str) -> Option<String> {
+fn visible_rows_in_source_order(rows: &[(String, bool)], page_text: &str, kept_white: bool) -> Option<String> {
     let mut source = page_text.lines().filter(|row| !row.trim().is_empty());
     let mut kept = Vec::new();
     let mut had_covered = false;
@@ -390,7 +395,7 @@ fn visible_rows_in_source_order(rows: &[(String, bool)], page_text: &str) -> Opt
             had_covered = true;
         }
     }
-    (source.next().is_none() && had_covered && !kept.is_empty()).then(|| kept.join("\n"))
+    (source.next().is_none() && (had_covered || kept_white) && !kept.is_empty()).then(|| kept.join("\n"))
 }
 
 /// Rows of glyph-sized filled contours that lie on the page, regardless of where native glyphs stand:
@@ -1610,7 +1615,7 @@ mod tests {
         let page = page_with_content(&content);
         let cancelled = || false;
         assert!(
-            !super::super::ocr::native_margin_layer_covered(&page, 0, 1 << 26, &cancelled),
+            !super::super::ocr::native_margin_layer_covered(&page, 0, 1 << 26, false, &cancelled),
             "visible punctuation is part of the margin layer",
         );
     }
@@ -1639,7 +1644,7 @@ mod tests {
             "the Type 3 footer must be present in the native layer",
         );
         assert!(
-            !super::super::ocr::native_margin_layer_covered(&page, 0, 1 << 26, &|| false),
+            !super::super::ocr::native_margin_layer_covered(&page, 0, 1 << 26, false, &|| false),
             "visible Type 3 paint remains in the glyph-free raster",
         );
     }
@@ -1713,6 +1718,33 @@ mod tests {
     }
 
     #[test]
+    fn keeping_white_margin_text_does_not_restore_white_text_under_later_paint() {
+        let header = "White heading";
+        let covered = "Covered white heading";
+        let footer = "Visible footer";
+        let content = "1 g ".to_owned()
+            + &text_at(778, header)
+            + &text_at(746, covered)
+            + "1 g 0 730 612 34 re f 0 g\n"
+            + &stroked_letters(3, false)
+            + &text_at(40, footer);
+        let doc = page_with_content(&content);
+        doc.set_keep_white_text(true);
+        let source = format!("{header}\n{covered}\n{footer}");
+        let mut config = ocr_config();
+        assert_eq!(visible_margin_lines(&doc, 0, &config, &source).as_deref(), Some(footer));
+        config.pdf_options = Some(crate::core::config::PdfConfig {
+            keep_white_text: true,
+            ..Default::default()
+        });
+        let expected = format!("{header}\n{footer}");
+        assert_eq!(
+            visible_margin_lines(&doc, 0, &config, &source).as_deref(),
+            Some(expected.as_str())
+        );
+    }
+
+    #[test]
     fn repeated_margin_rows_keep_their_own_visibility_in_source_order() {
         let repeated = "Repeated label";
         let content = text_at(780, repeated)
@@ -1730,8 +1762,8 @@ mod tests {
         assert_eq!(pages.visible_margin_layers.get(&1).map(String::as_str), Some(repeated));
 
         let rows = vec![("First".to_string(), false), ("Second".to_string(), true)];
-        assert_eq!(visible_rows_in_source_order(&rows, "Second\nFirst"), None);
-        assert_eq!(visible_rows_in_source_order(&rows, "First\nSecond\nExtra"), None);
+        assert_eq!(visible_rows_in_source_order(&rows, "Second\nFirst", false), None);
+        assert_eq!(visible_rows_in_source_order(&rows, "First\nSecond\nExtra", false), None);
     }
 
     #[test]

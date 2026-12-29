@@ -711,9 +711,27 @@ pub fn render_margin_text_ink_rasters(
     max_working_bytes: usize,
     cancelled: impl Fn() -> bool,
 ) -> Result<Option<MarginTextInkMask>> {
+    render_margin_text_ink_rasters_on_background(doc, page_num, dpi, max_working_bytes, None, cancelled)
+}
+
+/// Internal Core bridge for distinguishing white glyphs on bare paper from covered paint.
+/// An alternate background changes only the initial canvas; all PDF paint still runs in order.
+#[doc(hidden)]
+pub fn render_margin_text_ink_rasters_on_background(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    max_working_bytes: usize,
+    background: Option<[f32; 4]>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<MarginTextInkMask>> {
     let render = |without_glyphs: bool, budget: usize| {
         let _scope = crate::extractors::recovery_tally::RecoveryScope::enter(doc.recovery_counts());
-        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(dpi).as_raw());
+        let mut options = RenderOptions::with_dpi(dpi).as_raw();
+        if let Some(background) = background {
+            options.background = Some(background);
+        }
+        let mut renderer = PageRenderer::new(options);
         if without_glyphs {
             renderer = renderer.without_text_ink().without_type3_ink();
         }

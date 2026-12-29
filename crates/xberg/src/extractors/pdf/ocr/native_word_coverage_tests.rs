@@ -505,11 +505,15 @@ mod ink_ownership {
     #[test]
     fn margin_rows_distinguish_faint_text_from_a_gray_cover() {
         let faint = pdf_between("0.9 g", "");
-        let rows = native_margin_row_visibility(&faint, 0, WORKING_BYTES, &|| false).expect("faint rows");
+        let (rows, kept_white) =
+            native_margin_row_visibility(&faint, 0, WORKING_BYTES, false, &|| false).expect("faint rows");
+        assert!(!kept_white);
         assert!(rows.iter().any(|(text, visible)| text == "mov eax, ebx" && *visible));
 
         let covered = pdf_with("0.5 g 60 670 200 45 re f");
-        let rows = native_margin_row_visibility(&covered, 0, WORKING_BYTES, &|| false).expect("covered rows");
+        let (rows, kept_white) =
+            native_margin_row_visibility(&covered, 0, WORKING_BYTES, false, &|| false).expect("covered rows");
+        assert!(!kept_white);
         assert!(rows.iter().any(|(text, visible)| text == "mov eax, ebx" && !*visible));
         assert!(rows.iter().any(|(text, visible)| text == PROSE[0] && *visible));
     }
