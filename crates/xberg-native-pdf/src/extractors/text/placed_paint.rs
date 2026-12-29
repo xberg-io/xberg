@@ -312,6 +312,27 @@ pub(super) struct SpanPaint {
     source: Option<FormGlyphSource>,
 }
 
+#[derive(Debug)]
+struct PendingCover {
+    order: usize,
+    bounds: ClipBox,
+    outline: Option<Outline>,
+    clip: Option<usize>,
+}
+
+/// A repeated paint-only Form's pending covers and the caller path it temporarily replaces.
+#[derive(Debug)]
+struct CoverReplay {
+    covers: Vec<PendingCover>,
+    shape_start: usize,
+    path: Option<ClipBox>,
+    segments: Vec<(ClipBox, Option<(Point, Point)>)>,
+    pen: Option<(Point, Point)>,
+    pending_clip: Option<bool>,
+    outline: Vec<Vec<Point>>,
+    outline_points: usize,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct PlacedPaint {
     /// The content in hand holds a placed region: paths and clips are read.
@@ -336,6 +357,7 @@ pub(super) struct PlacedPaint {
     /// The depth that a `Q` of the form in hand does not go below.
     floor: usize,
     covers: Covers,
+    cover_replay: Option<CoverReplay>,
     /// The `Tm × CTM` of each placed span that can show, by sequence number, and the last clip path
     /// in force for it.
     spans: HashMap<usize, SpanPaint>,
@@ -430,6 +452,38 @@ impl PlacedPaint {
         self.floor = floor;
     }
 
+    pub(super) fn begin_cover_replay(&mut self) {
+        debug_assert!(self.cover_replay.is_none());
+        self.cover_replay = Some(CoverReplay {
+            covers: Vec::new(),
+            shape_start: self.shapes.len(),
+            path: self.path.take(),
+            segments: std::mem::take(&mut self.segments),
+            pen: self.pen.take(),
+            pending_clip: self.pending_clip.take(),
+            outline: std::mem::take(&mut self.outline),
+            outline_points: std::mem::take(&mut self.outline_points),
+        });
+    }
+
+    pub(super) fn finish_cover_replay(&mut self, completed: bool) {
+        let replay = self.cover_replay.take().expect("cover replay opened");
+        self.path = replay.path;
+        self.segments = replay.segments;
+        self.pen = replay.pen;
+        self.pending_clip = replay.pending_clip;
+        self.outline = replay.outline;
+        self.outline_points = replay.outline_points;
+        if completed {
+            for cover in replay.covers {
+                self.covers.push(cover.order, cover.bounds, cover.outline, cover.clip);
+            }
+        } else {
+            // The enclosing Form frame restores the caller's clip pointer.
+            self.shapes.truncate(replay.shape_start);
+        }
+    }
+
     /// Note a paint over `cover`, as far as the clip and the form let it through.
     fn cover(&mut self, order: usize, cover: ClipBox) {
         self.cover_outlined(order, cover, None);
@@ -443,7 +497,14 @@ impl PlacedPaint {
         for clip in self.state.clip.iter().chain(&self.state.frame) {
             cover = cover.within(*clip);
         }
-        self.covers.push(order, cover, outline, self.state.shape);
+        let clip = self.state.shape;
+        if let Some(replay) = &mut self.cover_replay {
+            if cover.has_area() {
+                replay.covers.push(PendingCover { order, bounds: cover, outline, clip });
+            }
+        } else {
+            self.covers.push(order, cover, outline, clip);
+        }
     }
 
     /// The path in hand as the outline of a fill, if it is within the bound on points.
@@ -1123,6 +1184,53 @@ mod tests {
                 assert!(extractor.placed_paint.spans[&span.sequence].source.is_none());
             }
         }
+    }
+
+    #[test]
+    fn replay_cover_transaction_commits_complete_paints_and_clips() {
+        let limits = crate::limits::ResourceLimits::default();
+        let mut extractor = TextExtractor::new();
+        extractor.placed_paint.track = true;
+        extractor.span_sequence_counter = 10;
+        let frame = extractor.placed_paint.enter_isolated();
+        let completed = extractor.replay_form_covers(b"0 0 10 10 re W n 0 0 50 50 re f", &limits).unwrap();
+        extractor.placed_paint.leave_isolated(frame);
+
+        assert!(completed);
+        let paint = &extractor.placed_paint;
+        assert!(paint.covers.hide(test_glyph_box(5.0, 5.0), 0, &paint.shapes));
+        assert!(!paint.covers.hide(test_glyph_box(20.0, 20.0), 0, &paint.shapes));
+        assert_eq!(paint.shapes.len(), 1);
+    }
+
+    #[test]
+    fn replay_cover_transaction_rolls_back_an_incomplete_walk() {
+        let limits = crate::limits::ResourceLimits::default().with_max_operators(5);
+        let mut extractor = TextExtractor::new();
+        extractor.placed_paint.track = true;
+        extractor.span_sequence_counter = 10;
+        let caller_path = ClipBox { min_x: 70.0, min_y: 70.0, max_x: 80.0, max_y: 80.0 };
+        extractor.placed_paint.path = Some(caller_path);
+        extractor.placed_paint.cover(1, caller_path);
+        let frame = extractor.placed_paint.enter_isolated();
+        // The cap is reached after a clip and a fill, before the final q/Q.
+        let result = extractor.replay_form_covers(b"0 0 10 10 re W n 0 0 50 50 re f q Q", &limits);
+        extractor.placed_paint.leave_isolated(frame);
+
+        assert!(result.is_err());
+        let paint = &extractor.placed_paint;
+        assert!(paint.shapes.is_empty());
+        assert!(!paint.covers.hide(test_glyph_box(5.0, 5.0), 0, &paint.shapes));
+        assert!(paint.covers.hide(test_glyph_box(75.0, 75.0), 0, &paint.shapes));
+        let path = paint.path.expect("caller path");
+        assert!(path.holds_exactly(75.0, 75.0));
+        assert!(!path.holds_exactly(5.0, 5.0));
+        assert!(extractor.spans.is_empty());
+        assert_eq!(extractor.placed_hold_groups, 0);
+    }
+
+    fn test_glyph_box(x: f32, y: f32) -> ClipBox {
+        ClipBox { min_x: x - 0.5, min_y: y - 0.5, max_x: x + 0.5, max_y: y + 0.5 }
     }
 
     #[test]
