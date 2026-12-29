@@ -1,0 +1,125 @@
+"""Measure two synthetic outlined-text tables at different separations."""
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from fontTools.pens.reportLabPen import ReportLabPen
+from fontTools.ttLib import TTFont
+from reportlab.pdfgen.canvas import Canvas
+
+FONT_SHA256 = "abdc775b21b1bc470d50c97e790d276f2054b7504e56e5bd3e64f48d68582322"
+TABLES = (
+    (("Grain", "Sacks", "Price"), ("Oats", "3917", "12.50"), ("Rye", "482", "7.25"), ("Barley", "66", "104.00")),
+    (("Cart", "Loads", "Toll"), ("Dray", "1208", "4.50"), ("Wain", "73", "19.25"), ("Sledge", "5", "0.75")),
+)
+PROSE = (
+    "Quarter report of the granary",
+    "Tally of the east store in May",
+    "Counted twice by the steward",
+    "Tolls taken at the weir bridge",
+    "Signed on the last day of June",
+)
+
+
+class OutlinePen(ReportLabPen):
+    def _closePath(self) -> None:
+        self.path.close()
+
+
+def render(font_path: Path, output: Path, gap: int) -> None:
+    font = TTFont(font_path)
+    glyphs = font.getGlyphSet()
+    cmap = font.getBestCmap()
+    canvas = Canvas(str(output), pagesize=(612, 792), invariant=1)
+
+    def label(text: str, left: int, top: int, size: int = 12) -> None:
+        canvas.saveState()
+        canvas.translate(left, 792 - top)
+        scale = size / font["head"].unitsPerEm
+        canvas.scale(scale, scale)
+        for char in text:
+            glyph = glyphs[cmap[ord(char)]]
+            outline = canvas.beginPath()
+            glyph.draw(OutlinePen(glyphs, outline))
+            canvas.drawPath(outline, stroke=0, fill=1, fillMode=1)
+            canvas.translate(glyph.width, 0)
+        canvas.restoreState()
+
+    def table(rows: tuple[tuple[str, ...], ...], top: int) -> int:
+        left, column_width, row_height = 72, 118, 24
+        bottom = top + row_height * len(rows)
+        for col in range(4):
+            x = left + col * column_width
+            canvas.line(x, 792 - top, x, 792 - bottom)
+        for row in range(len(rows) + 1):
+            y = 792 - (top + row * row_height)
+            canvas.line(left, y, left + 3 * column_width, y)
+        for row, columns in enumerate(rows):
+            for col, value in enumerate(columns):
+                label(value, left + col * column_width + 7, top + row * row_height + 16)
+        return bottom
+
+    label(PROSE[0], 72, 82, 16)
+    label(PROSE[1], 72, 116)
+    label(PROSE[2], 72, 138)
+    bottom = table(TABLES[0], 158)
+    label(PROSE[3], 72, bottom + 15)
+    label(PROSE[4], 72, bottom + 30)
+    table(TABLES[1], bottom + gap)
+    canvas.showPage()
+    canvas.save()
+    font.close()
+
+
+def tokens(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
+def probe(cli: Path, pdf: Path, name: str) -> None:
+    args = [str(cli), "extract", str(pdf), "--format", "json", "--content-format", "markdown", "--no-cache"]
+    result = subprocess.run(args, capture_output=True, timeout=180, check=True)
+    data = json.loads(result.stdout)["result"]
+    if isinstance(data, list):
+        [data] = data
+    tables = [table["cells"] for table in data["tables"]]
+    cells = [tokens(" ".join(cell for row in table for cell in row)) for table in tables]
+    outside = tokens(" ".join(line for line in data["content"].splitlines() if not line.lstrip().startswith("|")))
+    shaped = sum(len(table) == 4 and all(len(row) == 3 for row in table) for table in tables)
+    inside = sum(any(tokens(line) in table for table in cells) for line in PROSE)
+    outside_count = sum(tokens(line) in outside for line in PROSE)
+    print(f"probe5708 case={name} tables={len(tables)} shapes={shaped} prose_in={inside} prose_out={outside_count}")  # noqa: T201
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--font", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--cli", type=Path)
+    mode.add_argument("--emit", type=Path)
+    args = parser.parse_args()
+    if hashlib.sha256(args.font.read_bytes()).hexdigest() != FONT_SHA256:
+        raise ValueError("unexpected fixture font")
+    with tempfile.TemporaryDirectory(prefix="outline5708-") as tmp:
+        folder = args.emit or Path(tmp)
+        folder.mkdir(exist_ok=True, parents=True)
+        for name, gap in (("wide", 82), ("close", 42)):
+            pdf = folder / f"{name}.pdf"
+            render(args.font, pdf, gap)
+            text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, timeout=20, check=True)
+            if text.stdout.strip():
+                raise RuntimeError("fixture contains native text")
+            if args.cli:
+                probe(args.cli.resolve(), pdf, name)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+        print("probe5708 status=invalid_or_incomplete")  # noqa: T201
+        raise SystemExit(1) from None
