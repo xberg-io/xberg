@@ -2,7 +2,6 @@
 #![allow(clippy::type_complexity)]
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::needless_range_loop)]
-#![allow(clippy::collapsible_match)]
 
 //! # xberg-native-pdf
 //!
