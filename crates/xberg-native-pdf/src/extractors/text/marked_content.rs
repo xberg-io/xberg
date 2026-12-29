@@ -148,7 +148,14 @@ impl<'doc> TextExtractor<'doc> {
     /// `invisible` says the span paints no ink of its own ([`super::paints_invisible_text`]); such a
     /// span is noted so [`Self::drop_unpainted_invisible_text`] can drop it unless painted content
     /// lies under it.
-    pub(super) fn push_span(&mut self, mut span: TextSpan, render_mode: u8, invisible: bool, rendering: &Matrix) {
+    pub(super) fn push_span(
+        &mut self,
+        mut span: TextSpan,
+        render_mode: u8,
+        invisible: bool,
+        rendering: &Matrix,
+        source: Option<super::placed_paint::FormGlyphSource>,
+    ) {
         // ~keep Layout text that the page does not paint is decoration that no reader sees. Only here is the render
         // mode known, so the span is retyped: a raw read keeps it, and a filter on the type drops it. A blank run
         // shows nothing to hide and can be the only space between two words, so it keeps its type.
@@ -173,7 +180,7 @@ impl<'doc> TextExtractor<'doc> {
                 if !shows {
                     return;
                 }
-                self.placed_paint.note_span(span.sequence, rendering);
+                self.placed_paint.note_span(span.sequence, rendering, source);
             }
             self.push_shown_span(span, render_mode, invisible, hold);
         }

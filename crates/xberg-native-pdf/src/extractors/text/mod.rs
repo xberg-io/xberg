@@ -1798,6 +1798,7 @@ fn is_citation_context(
 #[derive(Debug)]
 struct TjBuffer {
     cmsy_v_slot: bool,
+    form_glyph_source: Option<placed_paint::FormGlyphSource>,
     /// Accumulated Unicode text
     unicode: String,
     /// Byte offsets in `unicode` of spaces synthesized from positioning rather than decoded.
@@ -2132,6 +2133,7 @@ impl TjBuffer {
         let user_pos = state.ctm.transform_point(text_pos.x, text_pos.y);
         Self {
             cmsy_v_slot: false,
+            form_glyph_source: None,
             unicode: String::new(),
             inferred_space_offsets: Vec::new(),
             start_matrix: state.text_matrix,

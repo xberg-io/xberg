@@ -273,11 +273,44 @@ pub(super) enum PaintFrame {
     },
 }
 
+/// Byte indexes in one ASCII Tj string in the decoded Form operator stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FormGlyphSource {
+    pub(super) form: ObjectRef,
+    pub(super) operator: usize,
+    pub(super) start: usize,
+    pub(super) len: usize,
+}
+
+impl FormGlyphSource {
+    fn slice(self, range: std::ops::Range<usize>) -> Option<Self> {
+        (range.end <= self.len).then_some(Self {
+            form: self.form,
+            operator: self.operator,
+            start: self.start + range.start,
+            len: range.len(),
+        })
+    }
+}
+
+struct VisibleFragment {
+    span: TextSpan,
+    source: Option<FormGlyphSource>,
+}
+
+impl VisibleFragment {
+    fn into_span(self) -> TextSpan {
+        debug_assert!(self.source.is_none_or(|source| source.len == self.span.text.len()));
+        self.span
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
-struct SpanPaint {
+pub(super) struct SpanPaint {
     rendering: Matrix,
     shape: Option<usize>,
     draw_order: usize,
+    source: Option<FormGlyphSource>,
 }
 
 #[derive(Debug, Default)]
@@ -510,7 +543,7 @@ impl PlacedPaint {
         ClipShape::chain_holds(&self.shapes, last, point)
     }
 
-    pub(super) fn note_span(&mut self, sequence: usize, rendering: &Matrix) {
+    pub(super) fn note_span(&mut self, sequence: usize, rendering: &Matrix, source: Option<FormGlyphSource>) {
         if !self.state.off {
             self.spans.insert(
                 sequence,
@@ -518,19 +551,28 @@ impl PlacedPaint {
                     rendering: *rendering,
                     shape: self.state.shape,
                     draw_order: sequence,
+                    source,
                 },
             );
         }
     }
 
-    /// A Form clip can give a surviving fragment a new sequence without repainting it.
-    pub(super) fn copy_span_paint(&mut self, from: usize, to: usize) {
-        if let Some(&paint) = self.spans.get(&from) {
-            self.spans.insert(to, paint);
-        }
+    pub(super) fn span_paint(&self, sequence: usize) -> Option<SpanPaint> {
+        self.spans.get(&sequence).copied()
     }
 
-    fn keep_visible_pieces(&self, span: TextSpan, paint: &SpanPaint) -> Vec<TextSpan> {
+    /// The output sequence changes but the source operator and draw order stay fixed.
+    pub(super) fn inherit_span_paint(
+        &mut self,
+        sequence: usize,
+        mut paint: SpanPaint,
+        range: std::ops::Range<usize>,
+    ) {
+        paint.source = paint.source.and_then(|source| source.slice(range));
+        self.spans.insert(sequence, paint);
+    }
+
+    fn keep_visible_pieces(&self, span: TextSpan, paint: &SpanPaint) -> Vec<VisibleFragment> {
         let size = span.bbox.height;
         let origin = Point {
             x: span.bbox.x,
@@ -538,7 +580,7 @@ impl PlacedPaint {
         };
         let advance = span.bbox.width;
         let rendering = &paint.rendering;
-        shown_pieces(span, rendering, advance, |from, to| {
+        shown_pieces(span, rendering, advance, paint.source, |from, to| {
             self.shapes_hold(paint.shape, glyph_box_centre(origin, rendering, from + to, size))
                 && !self.covers.hide(
                     run_box(origin, rendering, from, to, size),
@@ -813,10 +855,12 @@ impl<'doc> TextExtractor<'doc> {
                 continue;
             };
             if paint.shape.is_none() && self.placed_paint.covers.is_empty() {
-                self.spans.push(span);
+                self.spans.push(VisibleFragment { span, source: paint.source }.into_span());
                 continue;
             }
-            self.spans.extend(self.placed_paint.keep_visible_pieces(span, paint));
+            self.spans.extend(
+                self.placed_paint.keep_visible_pieces(span, paint).into_iter().map(VisibleFragment::into_span),
+            );
         }
     }
 
@@ -839,7 +883,13 @@ impl<'doc> TextExtractor<'doc> {
 }
 
 /// The parts of `span` whose glyphs show. `shows` reads where a glyph starts and ends on the advance.
-fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn(f32, f32) -> bool) -> Vec<TextSpan> {
+fn shown_pieces(
+    span: TextSpan,
+    rendering: &Matrix,
+    advance: f32,
+    source: Option<FormGlyphSource>,
+    shows: impl Fn(f32, f32) -> bool,
+) -> Vec<VisibleFragment> {
     let chars: Vec<char> = span.text.chars().collect();
     let widths = if span.char_widths.len() == chars.len() && span.char_widths.iter().sum::<f32>() > 0.0 {
         span.char_widths.clone()
@@ -855,7 +905,7 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
     let shown = |index: usize| shows(advance * edges[index], advance * edges[index + 1]);
     let shown: Vec<bool> = (0..chars.len()).map(shown).collect();
     if !shown.contains(&false) {
-        return vec![span];
+        return vec![VisibleFragment { span, source }];
     }
     // A word is one piece: it shows when most of its glyphs show. The whitespace after it goes with it. ~keep
     let mut shown = shown;
@@ -869,7 +919,7 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
         shown[range].fill(whole);
     }
     if !shown.contains(&false) {
-        return vec![span];
+        return vec![VisibleFragment { span, source }];
     }
     let scale = rendering.advance_scale().max(f32::EPSILON);
     let mut pieces = Vec::new();
@@ -890,9 +940,12 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
             piece.char_widths = span.char_widths[range.clone()].to_vec();
         }
         if span.char_x_offsets.len() == chars.len() {
-            piece.char_x_offsets = span.char_x_offsets[range].to_vec();
+            piece.char_x_offsets = span.char_x_offsets[range.clone()].to_vec();
         }
-        pieces.push(piece);
+        pieces.push(VisibleFragment {
+            span: piece,
+            source: source.and_then(|source| source.slice(range)),
+        });
     }
     pieces
 }
@@ -900,6 +953,72 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_form_glyph_sources(stream: &[u8]) -> TextExtractor<'static> {
+        let mut extractor = TextExtractor::new();
+        extractor.extract_spans = true;
+        extractor.xobject_depth = 1;
+        extractor.inside_placed_pdf = true;
+        extractor.placed_paint.track = true;
+        extractor.add_font("F1".to_owned(), super::super::tests::create_test_font());
+        extractor.walk_form_content_stream(stream, ObjectRef::new(42, 0)).unwrap();
+        extractor
+    }
+
+    #[test]
+    fn direct_form_glyph_identity_survives_suppression_and_both_clips() {
+        use super::super::form_bbox_clip::FormBBoxClip;
+
+        for render_mode in [0, 3] {
+            let stream = format!(
+                "BT /F1 10 Tf {render_mode} Tr (skip) Tj ET \
+                 BT /F1 10 Tf 0 Tr 10 10 Td (ABC DEF GHI) Tj ET"
+            );
+            let mut extractor = read_form_glyph_sources(stream.as_bytes());
+            assert_eq!(extractor.spans.len(), if render_mode == 3 { 1 } else { 2 });
+            let index = extractor.spans.len() - 1;
+            let source = FormGlyphSource { form: ObjectRef::new(42, 0), operator: 9, start: 0, len: 11 };
+            let span = &extractor.spans[index];
+            assert_eq!(span.text, "ABC DEF GHI");
+            assert_eq!(extractor.placed_paint.spans[&span.sequence].source, Some(source));
+            let left = span.bbox.x + span.char_widths[0];
+            let bbox = FormBBoxClip::new([left, 0.0, 600.0, 100.0], &Matrix::identity()).unwrap();
+            extractor.clip_form_spans_to_bbox(index, &bbox);
+
+            let span = extractor.spans.pop().unwrap();
+            assert_eq!(span.text, "BC DEF GHI");
+            let paint = extractor.placed_paint.spans[&span.sequence];
+            assert_eq!(paint.source, Some(FormGlyphSource { start: 1, len: 10, ..source }));
+            let left_of = |index| span.bbox.x + span.char_widths[..index].iter().sum::<f32>();
+            extractor.placed_paint.cover(
+                extractor.span_sequence_counter,
+                ClipBox { min_x: left_of(3), min_y: 0.0, max_x: left_of(6), max_y: 100.0 },
+            );
+            let pieces = extractor.placed_paint.keep_visible_pieces(span, &paint);
+            let tagged: Vec<_> = pieces.iter().map(|piece| (piece.span.text.as_str(), piece.source)).collect();
+            assert_eq!(
+                tagged,
+                [
+                    ("BC ", Some(FormGlyphSource { start: 1, len: 3, ..source })),
+                    ("GHI", Some(FormGlyphSource { start: 8, len: 3, ..source })),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn combined_or_non_ascii_form_shows_have_no_source_identity() {
+        for stream in [
+            b"BT /F1 10 Tf (abc) Tj (def) Tj ET".as_slice(),
+            b"BT /F1 10 Tf (caf\\351) Tj ET".as_slice(),
+        ] {
+            let extractor = read_form_glyph_sources(stream);
+            assert!(!extractor.spans.is_empty());
+            for span in extractor.spans {
+                assert!(extractor.placed_paint.spans[&span.sequence].source.is_none());
+            }
+        }
+    }
 
     #[test]
     fn form_bbox_fragments_keep_the_original_clip_and_paint_order() {
@@ -932,7 +1051,7 @@ mod tests {
                 .unwrap();
             extractor.track_clip(&Operator::ClipNonZero).unwrap();
             extractor.track_clip(&Operator::EndPath).unwrap();
-            extractor.placed_paint.note_span(2, &matrix);
+            extractor.placed_paint.note_span(2, &matrix, None);
             extractor.placed_paint.leave_isolated(frame);
             if later_cover {
                 // This was painted after the original span but before its new
@@ -958,7 +1077,7 @@ mod tests {
                     let paint = extractor.placed_paint.spans.get(&span.sequence).expect("fragment provenance");
                     extractor.placed_paint.keep_visible_pieces(span, paint)
                 })
-                .map(|span| span.text)
+                .map(|fragment| fragment.into_span().text)
                 .collect::<String>();
             assert_eq!(visible, expected, "clip width {draw_clip_width}, later cover {later_cover}");
         }
