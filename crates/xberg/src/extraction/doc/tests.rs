@@ -270,23 +270,32 @@ pub(super) fn build_doc_ole(word_doc: &[u8], table_stream: &[u8]) -> Vec<u8> {
 }
 
 fn build_legacy_doc_ole(w_ident: u16, n_fib: u16, flags: u16, text: &str) -> Vec<u8> {
-    const TEXT_OFFSET: usize = 0x80;
+    let word_doc = build_legacy_word_doc(w_ident, n_fib, flags, text.len(), text.as_bytes());
+    build_word_document_ole(&word_doc)
+}
+
+/// A Word 6/95 WordDocument stream holding `text`, `ccp_text` characters long.
+fn build_legacy_word_doc(w_ident: u16, n_fib: u16, flags: u16, ccp_text: usize, text: &[u8]) -> Vec<u8> {
+    const TEXT_OFFSET: usize = 0x100;
 
     let mut word_doc = vec![0u8; TEXT_OFFSET + text.len()];
     write_u16(&mut word_doc, 0, w_ident);
     write_u16(&mut word_doc, 2, n_fib);
     write_u16(&mut word_doc, 0x0A, flags);
     write_u32(&mut word_doc, 0x18, TEXT_OFFSET as u32);
-    write_u32(&mut word_doc, 0x34, text.len() as u32);
+    write_u32(&mut word_doc, 0x34, ccp_text as u32);
     write_u32(&mut word_doc, 0x4C, 0xFFFF_FFFF);
-    word_doc[TEXT_OFFSET..].copy_from_slice(text.as_bytes());
+    word_doc[TEXT_OFFSET..].copy_from_slice(text);
+    word_doc
+}
 
+fn build_word_document_ole(word_doc: &[u8]) -> Vec<u8> {
     let cursor = Cursor::new(Vec::new());
     let mut compound = cfb::CompoundFile::create(cursor).expect("create Word 6 CFB container");
     let mut stream = compound
         .create_stream("/WordDocument")
         .expect("create WordDocument stream");
-    std::io::Write::write_all(&mut stream, &word_doc).expect("write WordDocument stream");
+    std::io::Write::write_all(&mut stream, word_doc).expect("write WordDocument stream");
     drop(stream);
     compound.into_inner().into_inner()
 }
@@ -311,6 +320,100 @@ fn should_route_a5ec_word_7_header_to_legacy_extraction() {
 
     assert_eq!(result.content, TEXT);
     assert!(result.paragraphs.is_empty());
+}
+
+/// One byte a character, in the code page of the FIB's `chs` or else its `lid`.
+#[test]
+fn should_decode_word_6_text_in_the_code_page_of_the_fib() {
+    for (lid, chs, text, expected) in [
+        (0x0409, 0, &b"caf\xE9 \x93x\x94"[..], "café “x”"),
+        (0x0000, 0, b"caf\xE9", "café"),
+        (0x0419, 0, b"\xCF\xF0\xE8\xE2\xE5\xF2", "Привет"),
+        (0x0415, 0, b"\xA3\xF3d\x9F", "Łódź"),
+        (0x0C1A, 0, b"\xD1\xF0\xE1", "Срб"),
+        (0x040D, 0, b"\xF9\xEC\xE5\xED", "שלום"),
+        (0x0404, 0, b"\xA4\xA4\xA4\xE5", "中文"),
+        (0x0804, 0, b"\xD6\xD0\xCE\xC4", "中文"),
+        (0x0411, 0, b"\x93\xFA\x96{", "日本"),
+        (0x0412, 0, b"\xC7\xD1\xB1\xDB", "한글"),
+        (0x0409, 0xCC, b"\xCF\xF0\xE8\xE2\xE5\xF2", "Привет"),
+        (0x0409, 0x100, b"caf\x8E", "café"),
+    ] {
+        let mut word_doc = build_legacy_word_doc(0xA5DC, 0x0065, 0, text.len(), text);
+        write_u16(&mut word_doc, 0x06, lid);
+        write_u16(&mut word_doc, 0x14, chs);
+
+        let result = extract_doc_text(&build_word_document_ole(&word_doc)).expect("Word 6 extraction should succeed");
+
+        assert_eq!(result.content, expected, "lid {lid:#06X}, chs {chs:#X}");
+    }
+}
+
+/// The East Asian versions of Word 6/95 have a `wIdent` of their own, name
+/// English as the language and store two bytes a character.
+#[test]
+fn should_decode_east_asian_word_95_by_its_fonts() {
+    const TIMES: (u8, &[u8]) = (0x00, b"Times New Roman\0");
+    for (w_ident, fonts, units, expected) in [
+        (
+            0xA697,
+            &[TIMES, (0x80, b"\x82l\x82r\0")][..],
+            &[0x93FA, 0x967B, 0x0041][..],
+            "日本A",
+        ),
+        (
+            0xA698,
+            &[(0x81, b"\xB9\xD9\0"), TIMES],
+            &[0xC7D1, 0xB1DB, 0x0020, 0x0031],
+            "한글 1",
+        ),
+        (
+            0xA699,
+            &[(0x88, b"\xB2\xD3\0"), TIMES],
+            &[0xA4A4, 0xA4E5, 0x000D, 0xB3F8, 0xA769],
+            "中文\n報告",
+        ),
+        (
+            0xA699,
+            &[(0x86, b"\xCB\xCE\0"), TIMES],
+            &[0x1093, 0xCEC4, 0xBCFE, 0x1094],
+            "“文件”",
+        ),
+        // No East Asian font: the version of Word is all there is to go by.
+        (0xA699, &[TIMES], &[0xD6D0, 0xCEC4], "中文"),
+        (0xA697, &[], &[0x93FA, 0x967B], "日本"),
+    ] {
+        let text: Vec<u8> = units.iter().flat_map(|unit: &u16| unit.to_le_bytes()).collect();
+        let mut word_doc = build_legacy_word_doc(w_ident, 0x0065, 0x1000, units.len(), &text);
+        write_u16(&mut word_doc, 0x06, 0x0409);
+        let mut table = vec![0u8; 2];
+        for (charset, name) in fonts {
+            table.extend_from_slice(&[name.len() as u8 + 5, 0x02, 0x90, 0x01, *charset, 0]);
+            table.extend_from_slice(name);
+        }
+        let table_offset = word_doc.len() as u32;
+        write_u32(&mut word_doc, 0xD0, table_offset);
+        write_u32(&mut word_doc, 0xD4, table.len() as u32);
+        word_doc.extend_from_slice(&table);
+
+        let result = extract_doc_text(&build_word_document_ole(&word_doc)).expect("Word 95 extraction should succeed");
+
+        assert_eq!(result.content, expected, "wIdent {w_ident:#X}");
+    }
+}
+
+/// A font table outside the stream or cut short is not read past its end.
+#[test]
+fn should_ignore_a_damaged_word_95_font_table() {
+    for (offset, size) in [(u32::MAX, u32::MAX), (0x100, u32::MAX), (0x102, 1), (0x100, 4)] {
+        let mut word_doc = build_legacy_word_doc(0xA699, 0x0065, 0x1000, 2, b"\xD0\xD6\xC4\xCE");
+        write_u32(&mut word_doc, 0xD0, offset);
+        write_u32(&mut word_doc, 0xD4, size);
+
+        let result = extract_doc_text(&build_word_document_ole(&word_doc)).expect("the text is intact");
+
+        assert_eq!(result.content, "中文", "font table at {offset:#X}, {size} bytes");
+    }
 }
 
 #[test]
