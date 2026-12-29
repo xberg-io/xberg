@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parents[1]
@@ -185,6 +186,39 @@ class NoticeBundleTest(unittest.TestCase):
         assert content.count(WIDGET_TEXT.rstrip()) == 1
         assert content.count(MIT_TEXT.rstrip()) == 1
         assert "2 crates from 1 graphs" in content
+
+    def test_manifest_listed_nested_license_covers_crate_omitted_from_metadata(self) -> None:
+        root = self.fixture.root
+        cargo_home = root / "cargo-home"
+        crate_dir = cargo_home / "registry/src/example-index/native-demo-3.7.3"
+        license_path = crate_dir / "native/LICENSE"
+        license_path.parent.mkdir(parents=True)
+        license_content = "MIT License\n\nCopyright (c) Example Native Authors.\n"
+        license_path.write_text(license_content, encoding="utf-8")
+        manifest = crate_dir / "Cargo.toml"
+        manifest_content = '[package]\nname = "native-demo"\nversion = "3.7.3"\ninclude = ["/native/LICENSE"]\n'
+        manifest.write_text(manifest_content + 'license = "MIT"\n', encoding="utf-8")
+
+        with (
+            patch.dict("os.environ", {"CARGO_HOME": str(cargo_home)}),
+            patch.object(generate_notices, "package_index", return_value={}),
+            patch.object(generate_notices, "crate_inventory", return_value=[("native-demo", "3.7.3")]),
+        ):
+            bundle = generate_notices.build(root, native_inputs=self.fixture.native)
+            [crate] = bundle.crates
+            assert crate.expression == "MIT"
+            [license_text] = crate.texts
+            assert (license_text.name, license_text.content) == ("LICENSE", license_content)
+            content = generate_notices.text_sections(bundle)
+            assert license_content in content
+            assert "Applies to: native-demo 3.7.3" in content
+
+            license_path.unlink()
+            manifest.write_text(manifest_content, encoding="utf-8")
+            assert_raises(
+                r"native-demo 3\.7\.3 ships no license file",
+                lambda: generate_notices.build(root, native_inputs=self.fixture.native),
+            )
 
     def test_check_passes_for_the_written_bundle(self) -> None:
         content = self.fixture.render()

@@ -11,6 +11,7 @@ use rusqlite::{Connection, MAIN_DB};
 
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::ExtractionConfig;
+use crate::core::diagnostics;
 use crate::core::mime::{GEOPACKAGE_MIME_TYPE, SQLITE_MIME_TYPE};
 use crate::error::XbergError;
 use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
@@ -26,6 +27,12 @@ const SQLITE_APPLICATION_ID_OFFSET: usize = 68;
 const SQLITE_APPLICATION_ID_LENGTH: usize = size_of::<u32>();
 const GEOPACKAGE_APPLICATION_ID: &[u8; SQLITE_APPLICATION_ID_LENGTH] = b"GPKG";
 const GEOPACKAGE_LEGACY_APPLICATION_ID: &[u8; SQLITE_APPLICATION_ID_LENGTH] = b"GP10";
+/// `pragma_table_xinfo.hidden` of an ordinary column.
+const COLUMN_ORDINARY: i64 = 0;
+/// `pragma_table_xinfo.hidden` of a `VIRTUAL` generated column, whose values are not saved in the file.
+const COLUMN_VIRTUAL_GENERATED: i64 = 2;
+/// `pragma_table_xinfo.hidden` of a `STORED` generated column, whose values are saved in the file.
+const COLUMN_STORED_GENERATED: i64 = 3;
 
 #[derive(Debug)]
 struct TableSpec {
@@ -42,6 +49,7 @@ struct ColumnSpec {
 #[derive(Debug)]
 struct TableColumns {
     visible: Vec<ColumnSpec>,
+    virtual_generated: Vec<String>,
     all_names: HashSet<String>,
 }
 
@@ -49,6 +57,7 @@ struct TableColumns {
 struct ExtractedTable {
     name: String,
     table: Table,
+    virtual_generated: Vec<String>,
 }
 
 /// Extracts user tables from SQLite databases and GeoPackage containers.
@@ -340,6 +349,7 @@ fn extract_table(
     budget.account_text(rendering::common::table_markdown_len(&cells))?;
     Ok(ExtractedTable {
         name: spec.name,
+        virtual_generated: columns.virtual_generated,
         table: Table {
             cells,
             page_number: 0,
@@ -364,6 +374,7 @@ fn table_columns(
         })
         .map_err(|error| sqlite_error("inspect columns in", error, cancel_token))?;
     let mut visible_columns = Vec::new();
+    let mut virtual_generated = Vec::new();
     let mut all_names = HashSet::new();
     for column in columns {
         check_cancelled(cancel_token)?;
@@ -373,11 +384,13 @@ fn table_columns(
         budget.check_entity(&name)?;
         budget.account_text(name.len())?;
         all_names.insert(name.to_ascii_lowercase());
-        if hidden == 0 {
-            visible_columns.push(ColumnSpec {
+        match hidden {
+            COLUMN_ORDINARY | COLUMN_STORED_GENERATED => visible_columns.push(ColumnSpec {
                 name,
                 primary_key_position,
-            });
+            }),
+            COLUMN_VIRTUAL_GENERATED => virtual_generated.push(name),
+            _ => {}
         }
     }
     if visible_columns.is_empty() {
@@ -388,6 +401,7 @@ fn table_columns(
     }
     Ok(TableColumns {
         visible: visible_columns,
+        virtual_generated,
         all_names,
     })
 }
@@ -476,6 +490,21 @@ fn build_document(tables: Vec<ExtractedTable>, geopackage: bool) -> InternalDocu
     for extracted in tables {
         builder.push_heading(2, &extracted.name, None, None);
         builder.push_table(extracted.table, None, None);
+        if !extracted.virtual_generated.is_empty() {
+            let names: Vec<String> = extracted
+                .virtual_generated
+                .iter()
+                .map(|name| format!("{name:?}"))
+                .collect();
+            builder.add_warning(diagnostics::warning(
+                "sqlite",
+                format!(
+                    "Table {:?}: virtual generated columns are not evaluated and were left out: {}",
+                    extracted.name,
+                    diagnostics::format_entry_list(&names)
+                ),
+            ));
+        }
     }
     builder.build()
 }

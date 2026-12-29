@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FormulaModel {
-    /// RapidLaTeXOCR (MIT, pix2tex-derived): resizer + encoder + decoder ONNX,
+    /// RapidLaTeXOCR (pix2tex-derived): resizer + encoder + decoder ONNX,
     /// ~180 MB total, downloaded on demand.
     LatexOcr,
     /// The OCR VLM in `ocr.vlm_config`, asked about each formula crop with its task prompt
