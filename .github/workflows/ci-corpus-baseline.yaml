@@ -34,13 +34,12 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ matrix.revision == 'parent' && 'e4115afa94b68e9bb6b5672afa813e43601b6d15' || '9188d6b6812a6681abfe1c4de8b8debe762800c0' }}
-          path: source
           persist-credentials: false
           submodules: false
 
       - name: Check the public corpus pin
         run: |
-          test "$(git -C source ls-tree HEAD test_documents | cut -f1 | awk '{print $3}')" = 44dc82d9f7596d83f134a92646ff4ac06007cc6d
+          test "$(git ls-tree HEAD test_documents | cut -f1 | awk '{print $3}')" = 44dc82d9f7596d83f134a92646ff4ac06007cc6d
 
       - name: Check out the pinned public fixture manifest
         uses: actions/checkout@v7
@@ -60,30 +59,28 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           toolchain: "1.100.1"
-          working-directory: source
           use-sccache: "false"
           disable-cache: "true"
           install-llvm-cov: "false"
 
-      - uses: ./source/.github/actions/install-system-deps
+      - uses: ./.github/actions/install-system-deps
         with:
           use-cache: "false"
 
       - name: Set up ONNX Runtime
-        uses: ./source/.github/actions/setup-onnx-runtime
+        uses: ./.github/actions/setup-onnx-runtime
         with:
           dest-dir: ort-libs
           use-cache: "false"
 
       - name: Build release CLI
-        working-directory: source
         run: |
           if ! cargo build --locked --release -p xberg-cli >"$RUNNER_TEMP/build.log" 2>&1; then
             echo "Release CLI build failed"
             exit 1
           fi
           mkdir "$RUNNER_TEMP/cli"
-          cp target/release/xberg ../ort-libs/libonnxruntime*.so* "$RUNNER_TEMP/cli/"
+          cp target/release/xberg ort-libs/libonnxruntime*.so* "$RUNNER_TEMP/cli/"
 
       - name: Prepare grading tools and pinned OCR data
         run: |
@@ -92,12 +89,12 @@ jobs:
             sudo apt-get install -y --no-install-recommends poppler-utils
             python3 -m venv "$RUNNER_TEMP/venv"
             "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
-              -r source/scripts/ci/corpus-baseline/python-requirements.txt
+              -r scripts/ci/corpus-baseline/python-requirements.txt
           ) >"$RUNNER_TEMP/setup.log" 2>&1; then
             echo "Grading setup failed"
             exit 1
           fi
-          if ! tessdata="$(bash source/scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata" 2>"$RUNNER_TEMP/tessdata.log")"; then
+          if ! tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata" 2>"$RUNNER_TEMP/tessdata.log")"; then
             echo "OCR data setup failed"
             exit 1
           fi
@@ -121,7 +118,6 @@ jobs:
           path: reference
 
       - name: Grade and report aggregate counts only
-        working-directory: source
         env:
           SHARD: ${{ matrix.shard }}
         shell: bash
