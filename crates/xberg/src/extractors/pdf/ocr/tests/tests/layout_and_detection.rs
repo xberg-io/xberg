@@ -569,7 +569,7 @@ fn detection_scaling_targets_ocr_coordinate_space() {
 /// page 2's very different `page_width`/`page_height`/bbox values instead of page 1's.
 #[cfg(all(
     feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "ocr-pipeline",
     feature = "pdf"
 ))]
 #[test]
@@ -638,7 +638,7 @@ fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_
 /// route pages to the wrong OCR engine while still calling it "layout enabled".
 #[cfg(all(
     feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "ocr-pipeline",
     feature = "pdf"
 ))]
 #[test]
@@ -669,7 +669,7 @@ fn single_stage_pipeline_for_layout_wraps_the_configured_backend() {
 
 #[cfg(all(
     feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "ocr-pipeline",
     feature = "pdf"
 ))]
 #[test]
@@ -688,7 +688,7 @@ fn single_stage_pipeline_for_layout_leaves_an_english_alias_unset() {
 /// stage built without it fails every page with "VLM OCR requires vlm_config to be set".
 #[cfg(all(
     feature = "layout-detection",
-    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "ocr-pipeline",
     feature = "pdf"
 ))]
 #[test]

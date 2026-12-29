@@ -1,7 +1,7 @@
 #![cfg(feature = "pdf")]
 
 use super::super::document::{LayerFirst, LineAt, put_layer_first_in_document};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use crate::extractors::pdf::unmapped_glyphs::{LOST_SYMBOL_GLYPH_MARKER, is_lost_glyph};
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -692,7 +692,7 @@ fn a_noisy_read_that_repairs_lost_ligatures_is_not_judged_a_second_copy() {
 }
 
 /// A readable page that lost six glyphs: the lost-glyph markers sit between its words.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn readable_page_with_lost_glyphs() -> String {
     let words = "the committee reviewed the annual budget and approved the design of the new archive reader \
                  for every branch library after the long public meeting about the shared reading room";
@@ -709,7 +709,7 @@ fn readable_page_with_lost_glyphs() -> String {
     page
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn one_page(page: &str) -> Vec<crate::types::PageBoundary> {
     vec![crate::types::PageBoundary {
         byte_start: 0,
@@ -718,7 +718,7 @@ fn one_page(page: &str) -> Vec<crate::types::PageBoundary> {
     }]
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marked_page_still_routes_to_ocr_but_keeps_its_readable_layer() {
     use super::super::document::clean_native_page_layers;
@@ -733,7 +733,7 @@ fn a_marked_page_still_routes_to_ocr_but_keeps_its_readable_layer() {
     assert!(layers.contains_key(&1), "the readable words of the page stay a layer");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn ocr_that_drops_the_readable_words_of_a_marked_page_is_not_accepted() {
     use super::super::document::accepted_ocr_page_replacements;
@@ -774,7 +774,7 @@ const ROW_WORDS: [&str; 20] = [
 ];
 
 /// Forty distinct readable rows. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn forty_rows() -> Vec<String> {
     (0..40)
         .map(|n| {
@@ -792,7 +792,7 @@ fn forty_rows() -> Vec<String> {
 
 /// The ways a page loses glyphs, each on every fourth row: the native rows with markers, and the
 /// rows as OCR reads them whole. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn marked_cases() -> Vec<(&'static str, Vec<String>, Vec<String>)> {
     type Loss = fn(usize, &str) -> (String, String);
     let cases: [(&str, Loss); 5] = [
@@ -840,7 +840,7 @@ fn marked_cases() -> Vec<(&'static str, Vec<String>, Vec<String>)> {
 }
 
 /// The stored layer of a one-page native text, which keeps its markers. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn stored_layer(native: &str) -> String {
     let thresholds = crate::core::config::OcrQualityThresholds::default();
     let layers = super::super::document::clean_native_page_layers(native, &one_page(native), None, &thresholds);
@@ -854,7 +854,7 @@ fn stored_layer(native: &str) -> String {
 
 /// The page the caller gets after the rows the layer owns are put first: the production steps of
 /// the mixed route, from the native text of the page to the merged text. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn merged_page(native: &str, read: &str, boxes: Option<&super::super::document::PageLineBoxes>) -> String {
     use super::super::document::{layer_lines_to_put_first, text_with_layer_first};
     let thresholds = crate::core::config::OcrQualityThresholds::default();
@@ -872,7 +872,7 @@ fn merged_page(native: &str, read: &str, boxes: Option<&super::super::document::
 /// The line boxes of a page whose native rows and OCR rows lie on the same baselines. Each native
 /// row with a marker comes as two segments that break before its first marker, as a text layer
 /// can give it. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn row_boxes(native: &[String], read: &[String]) -> super::super::document::PageLineBoxes {
     let read: Vec<(String, usize)> = read.iter().map(|row| (row.clone(), 1)).collect();
     spanning_row_boxes(native, &read)
@@ -880,7 +880,7 @@ fn row_boxes(native: &[String], read: &[String]) -> super::super::document::Page
 
 /// As `row_boxes`, with each OCR row given as its text and the number of native rows its box
 /// spans, from the row after the one before it. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn spanning_row_boxes(native: &[String], read: &[(String, usize)]) -> super::super::document::PageLineBoxes {
     use crate::pdf::hierarchy::SegmentData;
     use crate::pdf::structure::types::{PdfLine, PdfParagraph};
@@ -960,7 +960,7 @@ fn spanning_row_boxes(native: &[String], read: &[(String, usize)]) -> super::sup
     boxes
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn marked_rows_that_ocr_read_whole_are_not_printed_twice() {
     for (name, native, read) in marked_cases() {
@@ -974,7 +974,7 @@ fn marked_rows_that_ocr_read_whole_are_not_printed_twice() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn marked_rows_that_ocr_read_whole_are_not_printed_twice_with_row_geometry() {
     for (name, native, read) in marked_cases() {
@@ -984,7 +984,7 @@ fn marked_rows_that_ocr_read_whole_are_not_printed_twice_with_row_geometry() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marked_row_is_judged_at_its_own_ocr_row_not_at_a_row_elsewhere() {
     let mut native = forty_rows();
@@ -1001,7 +1001,7 @@ fn a_marked_row_is_judged_at_its_own_ocr_row_not_at_a_row_elsewhere() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn bullet_rows_ocr_read_with_another_marker_are_not_put_first() {
     let topics = [
@@ -1041,7 +1041,7 @@ fn bullet_rows_ocr_read_with_another_marker_are_not_put_first() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn rows_with_a_repeated_letter_bullet_and_another_marker_keep_the_ocr_row() {
     let topics = [
@@ -1069,7 +1069,7 @@ fn rows_with_a_repeated_letter_bullet_and_another_marker_keep_the_ocr_row() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_misread_prose_row_does_not_let_a_bullet_claim_the_same_ocr_row() {
     let bullet = "• Comprehensive annual planning committee report was published";
@@ -1101,7 +1101,7 @@ fn a_misread_prose_row_does_not_let_a_bullet_claim_the_same_ocr_row() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_value_sign_before_a_number_is_not_a_list_marker() {
     let layer = "≤ 100 units of stock remain in the warehouse today";
@@ -1113,7 +1113,7 @@ fn a_value_sign_before_a_number_is_not_a_list_marker() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_unplaced_marker_row_takes_the_ocr_row_that_holds_it_after_the_marker() {
     let topics = [
@@ -1153,7 +1153,7 @@ fn an_unplaced_marker_row_takes_the_ocr_row_that_holds_it_after_the_marker() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_claimed_ocr_row_is_released_before_a_misread_is_chosen() {
     let base = forty_rows();
@@ -1187,7 +1187,7 @@ fn a_claimed_ocr_row_is_released_before_a_misread_is_chosen() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marker_row_does_not_take_a_longer_prose_row_with_its_first_word() {
     let filler = "The archive keeps the records in order.\n".repeat(8);
@@ -1198,7 +1198,7 @@ fn a_marker_row_does_not_take_a_longer_prose_row_with_its_first_word() {
     assert!(merged.contains("Backup runs daily with logging"), "{merged}");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn repeated_uppercase_i_is_not_a_bullet_marker() {
     let layer = "I approve the annual budget\nI support the library plans\nI recommend the revised schedule";
@@ -1207,7 +1207,7 @@ fn repeated_uppercase_i_is_not_a_bullet_marker() {
     assert!(merged.contains("I recommend the revised schedule"), "{merged}");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_minus_sign_before_a_number_is_content_not_a_list_marker() {
     let prose = "The harbour team checks the valves before the granite meeting in spring. ".repeat(4);
@@ -1219,7 +1219,7 @@ fn a_minus_sign_before_a_number_is_content_not_a_list_marker() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn repeated_lowercase_letters_before_capitalized_words_are_content_not_markers() {
     let layer = "Notes\nx Invoice received\nx Goods inspected\nx Payment approved";
@@ -1230,7 +1230,7 @@ fn repeated_lowercase_letters_before_capitalized_words_are_content_not_markers()
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn repeated_uppercase_letters_before_names_are_content_not_markers() {
     let layer = "Names\nI Smith\nI Jones\nI Brown\nA Smith\nA Jones\nA Brown";
@@ -1241,7 +1241,7 @@ fn repeated_uppercase_letters_before_names_are_content_not_markers() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_row_without_a_native_box_of_its_text_comes_from_the_ocr_row_that_holds_it_whole() {
     let native = forty_rows();
@@ -1261,7 +1261,7 @@ fn a_row_without_a_native_box_of_its_text_comes_from_the_ocr_row_that_holds_it_w
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_unplaced_native_row_takes_the_ocr_row_that_misreads_it() {
     let (native, read) = measure_rows();
@@ -1277,7 +1277,7 @@ fn an_unplaced_native_row_takes_the_ocr_row_that_misreads_it() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn native_rows_that_ocr_reads_as_one_line_are_not_put_first() {
     let native = forty_rows();
@@ -1290,7 +1290,7 @@ fn native_rows_that_ocr_reads_as_one_line_are_not_put_first() {
     assert_eq!(merged_page(&native.join("\n"), &read, Some(&boxes)), read);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_row_covers_each_equal_native_row_once() {
     let mut native = forty_rows();
@@ -1310,7 +1310,7 @@ fn an_ocr_row_covers_each_equal_native_row_once() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marked_row_that_ocr_reads_with_another_word_is_put_first() {
     for (name, native, read) in marked_cases() {
@@ -1331,7 +1331,7 @@ fn a_marked_row_that_ocr_reads_with_another_word_is_put_first() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marked_row_the_ocr_read_lacks_is_put_first_once_and_counts_only_its_own_markers() {
     use super::super::document::layer_lines_to_put_first;
@@ -1357,7 +1357,7 @@ fn a_marked_row_the_ocr_read_lacks_is_put_first_once_and_counts_only_its_own_mar
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_row_of_markers_alone_is_not_put_first() {
     use super::super::document::layer_lines_to_put_first;
@@ -1378,7 +1378,7 @@ fn a_row_of_markers_alone_is_not_put_first() {
     assert_eq!(first.lost_glyphs, 0);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_equal_row_takes_its_ocr_row_before_a_marked_row_does() {
     use super::super::document::layer_lines_to_put_first;
@@ -1402,7 +1402,7 @@ fn an_equal_row_takes_its_ocr_row_before_a_marked_row_does() {
 /// The ways geometry can hold two native rows that one OCR row reads: none (the text check), both
 /// rows with their own box under the one OCR row that spans them (placed), and both rows without a
 /// native box of their text (unplaced). The OCR read is the forty clean rows. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn one_ocr_row_under_two_native_rows(
     native: &[String],
 ) -> Vec<(&'static str, Option<super::super::document::PageLineBoxes>)> {
@@ -1422,7 +1422,7 @@ fn one_ocr_row_under_two_native_rows(
 
 /// Review point 3 of #2637: a marked row consumes the OCR row it matches, with row geometry as
 /// without it, and an equal row takes its OCR row before a marked row does. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_equal_row_takes_its_ocr_row_before_a_marked_row_does_with_row_geometry() {
     let clean = forty_rows();
@@ -1441,7 +1441,7 @@ fn an_equal_row_takes_its_ocr_row_before_a_marked_row_does_with_row_geometry() {
 
 /// Review point 3 of #2637: two native copies of a marked row and one OCR row that reads it: the
 /// OCR row covers one copy, and the other copy is put first. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn two_marked_copies_of_a_row_that_ocr_reads_once_put_one_copy_first() {
     let clean = forty_rows();
@@ -1463,7 +1463,7 @@ fn two_marked_copies_of_a_row_that_ocr_reads_once_put_one_copy_first() {
 
 /// Two native copies of one marked row and one OCR occurrence of it: the occurrence covers one
 /// copy, so the other is put first, once, with and without row geometry. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn one_ocr_occurrence_covers_one_of_two_marked_copies() {
     use super::super::document::layer_lines_to_put_first;
@@ -1496,7 +1496,7 @@ fn one_ocr_occurrence_covers_one_of_two_marked_copies() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marker_inside_a_word_does_not_fuse_the_word_the_ocr_confirms() {
     use super::super::document::ocr_confirms_layer;
@@ -1529,7 +1529,7 @@ fn a_marker_inside_a_word_does_not_fuse_the_word_the_ocr_confirms() {
 
 /// A page whose first twenty rows read and whose other half is lost glyphs, one for each letter or
 /// digit of the readable half: the rows, the native text and its readable half. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn half_lost_page() -> (Vec<String>, String, String) {
     let clean = forty_rows();
     let readable = clean[..20].join("\n");
@@ -1538,7 +1538,7 @@ fn half_lost_page() -> (Vec<String>, String, String) {
     (clean, native, readable)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn half_a_page_lost_to_markers_is_judged_against_the_whole_page() {
     use super::super::document::accepted_ocr_page_replacements;
@@ -1582,7 +1582,7 @@ fn half_a_page_lost_to_markers_is_judged_against_the_whole_page() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn ocr_that_reads_sixty_percent_of_a_half_lost_page_is_accepted() {
     use super::super::document::accepted_ocr_page_replacements;
@@ -1612,7 +1612,7 @@ fn ocr_that_reads_sixty_percent_of_a_half_lost_page_is_accepted() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn only_the_marked_page_of_a_document_keeps_its_native_text() {
     use super::super::document::accepted_ocr_page_replacements;
@@ -1665,7 +1665,7 @@ fn only_the_marked_page_of_a_document_keeps_its_native_text() {
 
 /// Forty rows whose row 3 ends in a measure, and the same rows as OCR reads them: the measure's
 /// digit as a quote. The OCR row keeps every word of the native row. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn measure_rows() -> (Vec<String>, Vec<String>) {
     let mut native = forty_rows();
     native[3] = format!("{} 12 cm3", native[3]);
@@ -1674,7 +1674,7 @@ fn measure_rows() -> (Vec<String>, Vec<String>) {
     (native, read)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_row_that_misreads_a_native_row_put_first_is_not_printed() {
     let (native, read) = measure_rows();
@@ -1692,7 +1692,7 @@ fn an_ocr_row_that_misreads_a_native_row_put_first_is_not_printed() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_row_with_a_word_the_native_row_lacks_stays_beside_it() {
     let (native, mut read) = measure_rows();
@@ -1709,7 +1709,7 @@ fn an_ocr_row_with_a_word_the_native_row_lacks_stays_beside_it() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_row_with_a_number_the_native_row_lacks_stays_beside_it() {
     let native = forty_rows();
@@ -1727,7 +1727,7 @@ fn an_ocr_row_with_a_number_the_native_row_lacks_stays_beside_it() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_row_that_drops_the_sign_of_a_number_stays_beside_it() {
     let mut native = forty_rows();
@@ -1746,7 +1746,7 @@ fn an_ocr_row_that_drops_the_sign_of_a_number_stays_beside_it() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_row_too_unlike_the_native_row_stays_beside_it() {
     let native = forty_rows();
@@ -1765,7 +1765,7 @@ fn an_ocr_row_too_unlike_the_native_row_stays_beside_it() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_row_that_misreads_a_native_row_inside_a_heading_stays_beside_it() {
     use super::super::document::{PlainOcrRows, layer_lines_to_put_first, text_with_layer_first};
@@ -1802,7 +1802,7 @@ fn an_ocr_row_that_misreads_a_native_row_inside_a_heading_stays_beside_it() {
 /// The misread OCR row is a plain paragraph of a page that also holds a table: the row leaves
 /// by the element that holds it, not by the payload of the page. The whole-document run route,
 /// without a noise verdict, so the OCR text has to confirm the layer first. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn should_print_a_row_once_when_its_ocr_misread_is_a_paragraph_on_a_page_with_a_table() {
     use super::super::document::{PageLayers, put_layers_first_in_run};
@@ -1853,7 +1853,7 @@ fn should_print_a_row_once_when_its_ocr_misread_is_a_paragraph_on_a_page_with_a_
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_misread_ocr_row_leaves_the_structured_page_once_and_an_emptied_element_leaves_it() {
     use super::super::document::{LayerFirst, MisreadOcrRow, finish_mixed_layer_prepend};
@@ -1910,7 +1910,7 @@ fn a_misread_ocr_row_leaves_the_structured_page_once_and_an_emptied_element_leav
 
 /// A heading and a plain paragraph hold the same misread row: both stay without evidence that
 /// identifies the paragraph occurrence. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
     use super::super::document::{LayerFirst, MisreadOcrRow, finish_mixed_layer_prepend};
@@ -1952,7 +1952,7 @@ fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
 /// Off the band rule, a misread OCR row whose text no element or table cell holds stays in the text,
 /// boxed or not: the structured page shows the row in another form (here a list item that lost its
 /// leading dash), so nothing was taken out of it, and the text keeps what the structured page keeps.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_misread_row_off_the_band_rule_stays_in_the_text_when_no_structured_line_holds_it() {
     use super::super::document::{MisreadOcrRow, finish_mixed_layer_prepend};
@@ -1991,7 +1991,7 @@ fn a_misread_row_off_the_band_rule_stays_in_the_text_when_no_structured_line_hol
 /// On a page outside the band rule, two equal native rows that the OCR text misreads the same way
 /// keep every equal unboxed OCR row: no structured line can be told to stand for one of them, so
 /// each stays in the text and in the structured page, as before the band rule.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn two_equal_unboxed_misread_rows_off_the_band_rule_keep_every_ocr_row() {
     use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
@@ -2033,7 +2033,7 @@ fn two_equal_unboxed_misread_rows_off_the_band_rule_keep_every_ocr_row() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_whole_document_run_drops_the_misread_row_on_a_plain_page_only() {
     use super::super::document::{PageLayers, flat_ocr_page_document, put_layers_first_in_run};
@@ -2098,7 +2098,7 @@ fn a_whole_document_run_drops_the_misread_row_on_a_plain_page_only() {
 
 /// Forty rows whose row 0 begins with a lost glyph (`marker`, a checkbox before the text), and the
 /// rows as OCR reads them, with `glyph` for what OCR made of the checkbox. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn checkbox_rows(marker: char, glyph: &str) -> (Vec<String>, Vec<String>) {
     let (mut native, mut read) = (forty_rows(), forty_rows());
     native[0] = format!("{marker}{}", native[0]);
@@ -2106,7 +2106,7 @@ fn checkbox_rows(marker: char, glyph: &str) -> (Vec<String>, Vec<String>) {
     (native, read)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_symbol_glyph_the_ocr_glued_to_a_word_puts_the_native_row_first_without_the_glued_row() {
     let (native, read) = checkbox_rows(LOST_SYMBOL_GLYPH_MARKER, "o");
@@ -2122,7 +2122,7 @@ fn a_symbol_glyph_the_ocr_glued_to_a_word_puts_the_native_row_first_without_the_
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_symbol_glyph_the_ocr_read_as_its_own_token_or_not_at_all_is_a_whole_read() {
     for glyph in ["o ", "", "☐ "] {
@@ -2136,7 +2136,7 @@ fn a_symbol_glyph_the_ocr_read_as_its_own_token_or_not_at_all_is_a_whole_read() 
 }
 
 /// A lost glyph whose font is unknown may be a letter of the word, so the OCR read wins. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_lost_glyph_of_an_unknown_font_glued_by_the_ocr_is_a_whole_read() {
     let (native, read) = checkbox_rows('\u{FFFD}', "o");
@@ -2149,7 +2149,7 @@ fn a_lost_glyph_of_an_unknown_font_glued_by_the_ocr_is_a_whole_read() {
 
 /// The native text lost a ligature inside a word; OCR read the word whole, so the page is the OCR
 /// read, whichever font the lost glyph had. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_word_with_a_lost_glyph_inside_comes_from_the_ocr_that_read_it_whole() {
     let mut native = forty_rows();
@@ -2163,7 +2163,7 @@ fn a_word_with_a_lost_glyph_inside_comes_from_the_ocr_that_read_it_whole() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marked_page_whose_remainder_is_garbage_keeps_no_layer() {
     use super::super::document::{accepted_ocr_page_replacements, clean_native_page_layers};
@@ -2178,7 +2178,7 @@ fn a_marked_page_whose_remainder_is_garbage_keeps_no_layer() {
     assert!(accepted.contains_key(&1), "the OCR text replaces the page");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn the_marked_page_judgement_is_off_under_a_configured_pipeline() {
     use super::super::document::accepted_ocr_page_replacements;
@@ -2499,7 +2499,7 @@ fn a_marked_page_is_judged_on_readable_text_only_in_automatic_mode_with_ink() {
 }
 
 /// With the page-wise judgement, only the page the ink corroborates keeps its native text. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn only_the_corroborated_marked_page_keeps_its_native_text() {
     use super::super::document::accepted_ocr_page_replacements;
@@ -2817,7 +2817,7 @@ fn native_spells_read_compares_unspaced_scripts_by_bigrams() {
 
 /// An OCR row that adds a one-letter word to a native row is no misread of it: it prints beside
 /// the native row, so the letter stays on the page. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn an_ocr_row_with_one_more_letter_than_the_native_row_stays() {
     let native = forty_rows();
@@ -2832,7 +2832,7 @@ fn an_ocr_row_with_one_more_letter_than_the_native_row_stays() {
 
 /// Native row B comes before native row A. OCR row x misreads A and also passes for B; OCR row y
 /// misreads only B. Each native row takes its best misread, so both x and y leave. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn each_native_row_takes_its_best_misread_not_the_first() {
     let base = forty_rows();
@@ -2861,7 +2861,7 @@ fn each_native_row_takes_its_best_misread_not_the_first() {
 
 /// Two pages hold the same OCR row and page 2 misreads a native row with it: only the row of
 /// page 2 leaves the structured document, even when the caller names no page. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_misread_row_leaves_only_the_page_it_was_matched_on() {
     use super::super::document::{PlainOcrRows, layer_lines_to_put_first};
@@ -2892,7 +2892,7 @@ fn a_misread_row_leaves_only_the_page_it_was_matched_on() {
 }
 
 /// The rows of a page, each with a tag word, two row words, a number and a unit. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn tagged_rows(count: usize, tag: &str, unit: &str) -> String {
     (0..count)
         .map(|n| {
@@ -2904,7 +2904,7 @@ fn tagged_rows(count: usize, tag: &str, unit: &str) -> String {
 }
 
 /// The row similarity tests that putting the native rows first runs on a page. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn similarity_tests_of(native: &str, read: &str) -> (usize, String) {
     use super::super::document::{
         MISREAD_SIMILARITY_CALLS, PlainOcrRows, layer_lines_to_put_first, text_with_layer_first,
@@ -2919,7 +2919,7 @@ fn similarity_tests_of(native: &str, read: &str) -> (usize, String) {
 
 /// A page whose OCR rows read no native row runs no similarity test: a cheap check of the words
 /// rejects each pair first, so the work grows with the rows and not with their square. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn rows_that_share_no_words_run_no_similarity_test() {
     for count in [300, 600] {
@@ -2934,7 +2934,7 @@ fn rows_that_share_no_words_run_no_similarity_test() {
 
 /// A native row reads only the OCR rows whose length can reach the similarity: OCR rows far longer
 /// than every native row are never read. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn ocr_rows_too_long_to_misread_a_native_row_are_not_read() {
     use super::super::document::MISREAD_CANDIDATES_READ;
@@ -2948,7 +2948,7 @@ fn ocr_rows_too_long_to_misread_a_native_row_are_not_read() {
 
 /// A page whose every OCR row misreads one native row runs about one similarity test per row, and
 /// every misread row leaves. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn misread_rows_run_about_one_similarity_test_each() {
     let count = 300;
@@ -2967,7 +2967,7 @@ fn misread_rows_run_about_one_similarity_test_each() {
 /// The OCR text holds a misread row twice, before and after the rows it shares with the native
 /// text. The native row takes the nearer one in reading order, and the page text drops that line,
 /// not the first line with the same text. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_misread_row_leaves_the_page_text_at_its_own_line() {
     use super::super::document::{PlainOcrRows, layer_lines_to_put_first, text_with_layer_first};
@@ -2983,7 +2983,7 @@ fn a_misread_row_leaves_the_page_text_at_its_own_line() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn boxed_duplicate_misread_leaves_only_its_own_flat_and_structured_row() {
     use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
@@ -3040,7 +3040,7 @@ fn boxed_duplicate_misread_leaves_only_its_own_flat_and_structured_row() {
 
 /// The OCR text holds a boxed misread row twice and the structured page once, at the row's box: the
 /// box still finds the row's own line, so the row leaves the text and the structured page there.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_boxed_misread_row_the_ocr_text_holds_more_often_leaves_at_its_box() {
     use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
@@ -3081,7 +3081,7 @@ fn a_boxed_misread_row_the_ocr_text_holds_more_often_leaves_at_its_box() {
     assert_eq!(doc.elements[1..], expected);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn test_row_bbox(bbox: super::super::document::LineBox) -> crate::types::BoundingBox {
     crate::types::BoundingBox {
         x0: f64::from(bbox.left),
@@ -3095,7 +3095,7 @@ const DRAWN_LABELS: [&str; 6] = ["OAKLEAF", "MARLOW", "TERNWICK", "HOLLIS", "BRA
 
 /// A page of invented labels drawn one letter at a time: every label reads as one-letter words,
 /// six labels to a row. Also the OCR rows that read the same labels as whole words. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn letter_by_letter_labels(count: usize) -> (String, Vec<&'static str>) {
     let labels: Vec<&'static str> = (0..count)
         .map(|n| DRAWN_LABELS[(n * 5 + n / 3) % DRAWN_LABELS.len()])
@@ -3113,7 +3113,7 @@ fn letter_by_letter_labels(count: usize) -> (String, Vec<&'static str>) {
 }
 
 /// The OCR text that reads whole labels until it holds `share` of the page's letters and digits. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn ocr_that_keeps(labels: &[&str], share: f64) -> (String, f64) {
     let total: usize = labels.iter().map(|label| label.len()).sum();
     let mut kept = 0;
@@ -3128,7 +3128,7 @@ fn ocr_that_keeps(labels: &[&str], share: f64) -> (String, f64) {
     (read.join(" "), kept as f64 / total as f64)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn accepted_for(native: &str, ocr: &str, judge_marked: bool) -> bool {
     use super::super::document::accepted_ocr_page_replacements;
     let thresholds = crate::core::config::OcrQualityThresholds::default();
@@ -3137,7 +3137,7 @@ fn accepted_for(native: &str, ocr: &str, judge_marked: bool) -> bool {
         .contains_key(&1)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_page_of_letter_by_letter_labels_fails_the_check_on_one_clause_only() {
     use super::super::scoring::evaluate_native_text_for_ocr;
@@ -3156,7 +3156,7 @@ fn a_page_of_letter_by_letter_labels_fails_the_check_on_one_clause_only() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn the_half_line_decides_for_a_letter_by_letter_page() {
     let (native, labels) = letter_by_letter_labels(300);
@@ -3175,7 +3175,7 @@ fn the_half_line_decides_for_a_letter_by_letter_page() {
 
 /// The letter-by-letter labels plus whole words, so that one-letter words make `share` of the page's
 /// words. Whole words never repeat in a row. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn labels_page_with_one_letter_share(share: f64) -> String {
     const WHOLE_WORDS: [&str; 7] = ["bridge", "garden", "lantern", "meadow", "harbor", "quarry", "willow"];
     let (labels_text, _) = letter_by_letter_labels(300);
@@ -3185,7 +3185,7 @@ fn labels_page_with_one_letter_share(share: f64) -> String {
     format!("{labels_text}\n{}", words.join(" "))
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn the_one_letter_share_limit_decides_when_a_page_fails_the_check() {
     use super::super::scoring::evaluate_native_text_for_ocr;
@@ -3219,7 +3219,7 @@ fn the_one_letter_share_limit_decides_when_a_page_fails_the_check() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
     use super::super::scoring::evaluate_native_text_for_ocr;
@@ -3250,7 +3250,7 @@ mod reopen_password_route_tests;
 
 /// A marked table row whose clean code OCR reads as letters (`B12` as `Bl2`) is the OCR row's row:
 /// restoring the native row with its marker stripped would replace the value with a broken one. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marked_row_whose_clean_code_ocr_misreads_as_letters_keeps_the_ocr_read() {
     let mut native = forty_rows();

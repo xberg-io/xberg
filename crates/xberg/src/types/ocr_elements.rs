@@ -482,7 +482,7 @@ pub struct OcrElementConfig {
     pub build_hierarchy: bool,
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 impl OcrElementConfig {
     pub(crate) fn select_elements(&self, elements: &[OcrElement]) -> Vec<OcrElement> {
         if !self.include_elements {
@@ -537,7 +537,7 @@ pub(crate) fn element_level_rank(level: OcrElementLevel) -> u8 {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn hierarchy_parent_index(elements: &[OcrElement], child_index: usize) -> Option<usize> {
     let child = &elements[child_index];
     let child_rank = element_level_rank(child.level);
@@ -562,7 +562,7 @@ fn hierarchy_parent_index(elements: &[OcrElement], child_index: usize) -> Option
         .map(|(index, _, _)| index)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn geometry_bounds(geometry: &OcrBoundingGeometry) -> Option<(u64, u64, u64, u64)> {
     match geometry {
         OcrBoundingGeometry::Rectangle {
@@ -586,7 +586,7 @@ fn geometry_bounds(geometry: &OcrBoundingGeometry) -> Option<(u64, u64, u64, u64
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn bounds_contain(parent: (u64, u64, u64, u64), child: (u64, u64, u64, u64)) -> bool {
     parent.0 <= child.0
         && parent.1 <= child.1

@@ -54,7 +54,7 @@ fn public_attributes_preserve_explicit_empty_map() {
     assert_eq!(element.public_attributes(), Some(std::collections::HashMap::new()));
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn public_attributes_hide_internal_image_ocr_suppression() {
     let mut element = InternalElement::text(ElementKind::Image { image_index: 0 }, "", 0);

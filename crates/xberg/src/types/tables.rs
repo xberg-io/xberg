@@ -5,7 +5,7 @@ use super::extraction::BoundingBox;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+#[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
 /// Takes the tables out of their `Arc`s: an unshared table moves, a shared one is cloned.
 pub(crate) fn into_owned_tables(tables: Vec<Arc<Table>>) -> Vec<Table> {
     tables.into_iter().map(Arc::unwrap_or_clone).collect()

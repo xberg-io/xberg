@@ -16,14 +16,14 @@ pub(crate) struct NativeExtraction {
     pub(crate) warnings: Vec<crate::types::ProcessingWarning>,
     pub(crate) page_labels: Option<Vec<String>>,
     pub(crate) coordinate_frames: Vec<crate::types::PdfPageCoordinateFrame>,
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
     pub(crate) outlined_ocr_pages: super::extraction::OutlinedPages,
     pub(crate) hidden_form_fields: std::collections::HashSet<usize>,
 }
 
 /// What the layout pass over the Markdown rasters leaves for the steps after the native read.
 #[cfg(feature = "pdf")]
-#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+#[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
 pub(crate) struct MarkdownLayout {
     #[cfg(feature = "layout-detection")]
     pub(crate) images: Option<Vec<std::sync::Arc<image::RgbImage>>>,
@@ -48,14 +48,14 @@ pub(crate) struct MarkdownLayout {
     /// recognition and VLM regions read the rasters on the native path. ~keep
     #[cfg(all(
         feature = "layout-detection",
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         any(feature = "formula-recognition", feature = "liter-llm")
     ))]
     pub(super) native_only: Option<super::native_routing::NativeOnlyLayoutInputs>,
 }
 
 /// What an OCR read of a whole document produced.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) struct WholePageOcr {
     pub(crate) text: String,
     pub(crate) tables: Vec<crate::types::Table>,
@@ -74,7 +74,7 @@ pub(crate) struct WholePageOcr {
 }
 
 /// The native text of a document with the OCR reads of its selected pages applied.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct MixedOcrPages {
     pub(crate) text: String,

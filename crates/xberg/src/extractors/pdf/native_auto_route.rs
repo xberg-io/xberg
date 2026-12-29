@@ -1666,7 +1666,7 @@ mod band_route_tests;
     test,
     feature = "layout-detection",
     feature = "formula-recognition",
-    any(feature = "ocr", feature = "ocr-pipeline")
+    feature = "ocr-pipeline"
 ))]
 mod held_inputs_tests {
     use super::super::extraction::OutlinedPages;
@@ -1756,7 +1756,7 @@ mod held_inputs_tests {
     }
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 #[path = "native_auto_route/usage_tests.rs"]
 mod usage_tests;
 

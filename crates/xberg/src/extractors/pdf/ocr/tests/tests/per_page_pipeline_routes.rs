@@ -1,6 +1,6 @@
 use super::*;
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn full_pdf_ocr_reuses_open_document_across_bounded_batches() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
@@ -31,7 +31,7 @@ fn full_pdf_ocr_reuses_open_document_across_bounded_batches() {
     assert_eq!(second_batch[0].0, 0);
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn pdf_ocr_stamps_backend_options_with_each_pages_true_number() {
     crate::extractors::pdf::ocr::run_on_ocr_test_stack(
@@ -40,7 +40,7 @@ fn pdf_ocr_stamps_backend_options_with_each_pages_true_number() {
     );
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 async fn check_pdf_ocr_stamps_backend_options_with_each_pages_true_number() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -132,7 +132,7 @@ async fn check_pdf_ocr_stamps_backend_options_with_each_pages_true_number() {
     );
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[tokio::test]
 async fn mixed_ocr_all_out_of_range_pages_skips_backend_lookup() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
@@ -584,7 +584,7 @@ async fn full_document_per_page_pipeline_preserves_structured_partial_failure() 
 /// regardless of which real page is being OCR'd. When only a LATER page (page 2
 /// here) is routed through the pipeline route, the merged output must carry the
 /// raw backend text with no leaked "PAGE 1" marker from the nested call.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[tokio::test]
 async fn mixed_ocr_later_page_pipeline_route_does_not_leak_page_one_marker() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, PageConfig};
@@ -704,7 +704,7 @@ async fn mixed_ocr_later_page_pipeline_route_does_not_leak_page_one_marker() {
     );
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[tokio::test]
 async fn mixed_pipeline_later_page_warning_uses_document_page_number() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
@@ -1286,7 +1286,7 @@ async fn pipeline_recovers_default_backend_after_global_registry_cleared() {
 /// page whose OCR text comes back blank, but whose page carries a real (decodable)
 /// image XObject, must be retried against the embedded image bytes and the recovered
 /// text must replace the blank result.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[tokio::test]
 async fn should_recover_blank_pipeline_page_and_warn_when_embedded_image_exists() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
@@ -1438,7 +1438,7 @@ async fn should_recover_blank_pipeline_page_and_warn_when_embedded_image_exists(
 /// the force_ocr fallback warning -- `page_ocr_fallback_image_bytes` degrades to an
 /// empty vec, and the reference implementation's `if !fallback_images.is_empty()`
 /// guard is a no-op in that case.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[tokio::test]
 async fn should_not_warn_or_fabricate_content_when_blank_pipeline_page_has_no_embedded_images() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
@@ -1539,7 +1539,7 @@ async fn should_not_warn_or_fabricate_content_when_blank_pipeline_page_has_no_em
 /// page had image XObjects worth retrying, even if the retry also comes back blank.
 /// The defining property of the original bug is silence, so the warning is the part
 /// that must never be skipped, independent of whether any text was recovered.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[tokio::test]
 async fn should_warn_when_pipeline_fallback_ocr_recovers_nothing() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};

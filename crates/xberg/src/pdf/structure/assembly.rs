@@ -74,7 +74,7 @@ pub(crate) fn assemble_internal_document_ref(
 /// Assemble one page of a document as a document of its own. The page is page 1 of the result, so
 /// its tables, which carry their number in the whole document, are numbered 1 to match. A table
 /// left under another number finds no page and its text is written beside the page text. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn assemble_single_page_document(
     paragraphs: Vec<PdfParagraph>,
     page_tables: &[crate::types::Table],
@@ -8893,7 +8893,7 @@ mod tests {
 
     /// A table that carries the page number of the whole document finds no page in a one-page
     /// assembly, so its text is written beside the paragraph that already holds it.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn should_number_the_tables_of_a_single_page_as_that_page() {
         let mut table = cells_table(&[&["Site", "42", "north"]]);

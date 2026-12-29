@@ -24,7 +24,7 @@ use crate::types::tables::Table;
 use std::sync::Arc;
 
 mod formulas;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 mod ocr_document;
 mod pages;
 pub(crate) mod surfaces;
@@ -32,9 +32,9 @@ use formulas::derive_formulas;
 pub(crate) use formulas::strip_math_delimiters;
 #[cfg(any(feature = "xml", all(feature = "pdf", feature = "formula-recognition")))]
 pub(crate) use formulas::tag_equation;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) use ocr_document::adopt_public_ocr_document;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 pub(crate) use ocr_document::is_invalid_public_ocr_document;
 #[cfg(all(
     test,
@@ -52,7 +52,7 @@ use pages::derive_pages;
 #[cfg(feature = "quality")]
 pub(crate) use pages::drop_unusable_page_boundaries;
 pub(crate) use pages::reconcile_page_boundaries;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 pub(crate) use pages::render_plain_page_elements;
 #[cfg(all(
     feature = "pdf",
@@ -61,7 +61,7 @@ pub(crate) use pages::render_plain_page_elements;
     not(target_arch = "wasm32")
 ))]
 pub(crate) use pages::render_plain_selected_pages;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 pub(crate) use pages::source_short_circuits_ocr_page_text;
 
 /// Add the OCR text of a picture to the prebuilt content of its page, if the document has one.
