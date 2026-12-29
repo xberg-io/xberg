@@ -456,7 +456,12 @@ impl<'a> TxbxHiddenContent<'a> {
                     self.refresh_innermost_run();
                 }
             }
-            "rFonts" if self.paragraph_properties_depth == 0 && self.run_property_change_depth == 0 => {
+            // DrawingML has an `a:cs` of its own.
+            "rFonts" | "cs" | "rtl"
+                if e.name().as_ref().starts_with("w:")
+                    && self.paragraph_properties_depth == 0
+                    && self.run_property_change_depth == 0 =>
+            {
                 if let Some(run) = self.runs.last_mut() {
                     run.symbol_fonts.apply(e);
                 }

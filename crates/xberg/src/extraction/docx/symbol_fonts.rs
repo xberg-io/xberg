@@ -156,41 +156,64 @@ pub(super) fn symbol_character(font: Option<&str>, code: Option<&str>) -> Option
         .or(Some(code))
 }
 
-/// The symbol fonts a run is set in.
+/// A font of a run: `None` when the run does not name one, and `Some(None)` for one without a chart.
+type RunFont = Option<Option<&'static Chart>>;
+
+/// The fonts a run is set in, as far as they are symbol fonts.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct RunSymbolFonts {
     /// The font of the ASCII characters.
-    ascii: Option<&'static Chart>,
+    ascii: RunFont,
     /// The font of the characters above them.
-    high_ansi: Option<&'static Chart>,
+    high_ansi: RunFont,
+    /// The font of every character when the run is complex script or right to left text.
+    complex_script: RunFont,
+    is_complex_script: bool,
+    is_right_to_left: bool,
 }
 
 impl RunSymbolFonts {
-    /// Record the `w:rFonts` of the run's own `w:rPr`. A theme font takes the place of a named one.
+    /// Record the `w:rFonts`, `w:cs` or `w:rtl` of the run's own `w:rPr`. A theme font takes the
+    /// place of a named one.
     pub(super) fn apply(&mut self, e: &BytesStart) {
-        let named = |name: &str, theme: &str| {
-            let themed = e.attributes().flatten().any(|attr| attr.key.as_ref() == theme);
-            attribute_value(e, name)
-                .filter(|_| !themed)
-                .and_then(|font| chart(&font))
-        };
-        self.ascii = named("w:ascii", "w:asciiTheme");
-        self.high_ansi = named("w:hAnsi", "w:hAnsiTheme");
+        match e.name().as_ref() {
+            "w:cs" => self.is_complex_script = super::parser::is_format_enabled(e),
+            "w:rtl" => self.is_right_to_left = super::parser::is_format_enabled(e),
+            _ => {
+                let named = |name: &str, theme: &str| {
+                    if e.attributes().flatten().any(|attr| attr.key.as_ref() == theme) {
+                        return Some(None);
+                    }
+                    attribute_value(e, name).map(|font| chart(&font))
+                };
+                self.ascii = named("w:ascii", "w:asciiTheme");
+                self.high_ansi = named("w:hAnsi", "w:hAnsiTheme");
+                self.complex_script = named("w:cs", "w:cstheme");
+            }
+        }
     }
 
     /// Replace the codes of the run's symbol fonts in `text` by their characters.
     pub(super) fn decode<'t>(self, text: impl Into<Cow<'t, str>>) -> Cow<'t, str> {
         let text = text.into();
-        if self.ascii.is_none() && self.high_ansi.is_none() {
+        let (ascii, high_ansi) = if self.is_complex_script || self.is_right_to_left {
+            (self.complex_script.flatten(), self.complex_script.flatten())
+        } else {
+            (self.ascii.flatten(), self.high_ansi.flatten())
+        };
+        if ascii.is_none() && high_ansi.is_none() {
             return text;
         }
+        // Word takes the font of the characters above ASCII for a private use one. A run that names
+        // only one of the two means that one.
+        let private_use = if self.high_ansi.is_some() { high_ansi } else { ascii };
         let decode = |character: char| {
             let chart = match character {
                 // A no-break space stays one in every font.
                 '\u{A0}' => None,
-                '\u{F020}'..='\u{F0FF}' => self.high_ansi.or(self.ascii),
-                _ if character.is_ascii() => self.ascii,
-                _ => self.high_ansi,
+                '\u{F020}'..='\u{F0FF}' => private_use,
+                _ if character.is_ascii() => ascii,
+                _ => high_ansi,
             };
             chart
                 .and_then(|chart| chart_character(chart, character))
