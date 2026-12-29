@@ -51,7 +51,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Apple Keynote            | `.key`                                                                      | `application/x-iwork-keynote-sffkey`                                        | Native Rust             | No                        | Slide and speaker notes extraction                          |
 | WordPerfect              | `.wpd`, `.wp`, `.wp5`, `.wp6`                                               | `application/vnd.wordperfect`                                               | Native libwpd binding   | No                        | WP 4.2–X-series document extraction                          |
 
-ODT extraction returns referenced OLE objects as child documents when Xberg recognizes the embedded format.
+ODT and ODP extraction return referenced OLE objects as child documents when Xberg recognizes the embedded format.
 Archive depth, file count, and embedded size limits apply.
 
 ### Text & Markup
