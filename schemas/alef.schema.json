@@ -3609,6 +3609,19 @@
           "default": false,
           "description": "Affirms every configured capsule wrapper uses the exact native runtime instance ~keep\nand ownership contract that produced its pointer. ~keep",
           "type": "boolean"
+        },
+        "wrapper_test_skips": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Types or fields the wrapper tests must not check, keyed `Type` or `Type.Field` with the\nreason as the value. Every entry is reported as a skipped test, and an entry naming no\ngenerated type or field fails generation.",
+          "type": "object"
+        },
+        "wrapper_tests": {
+          "default": false,
+          "description": "Generate Go tests for the binding's own wrappers: field round trips (also through the\nnative library), enum conversions, opaque-handle lifecycle and trait-bridge callbacks.\n\nThe generated files carry the `alef_wrapper_tests` build tag, so they cost consumers nothing.\nRun them with `go test -tags alef_wrapper_tests ./...`. Defaults to `false`.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -7846,6 +7859,17 @@
           ],
           "description": "Command to run e2e tests for this language."
         },
+        "e2e_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StringOrVec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Command(s) running the e2e suite instrumented against the binding package, used by\n`alef test --e2e --coverage`. Writes `target/coverage/<crate>/<language>.lcov`, or for Go\n`target/coverage/<crate>/go-*.coverprofile`. Go has a built-in default."
+        },
         "e2e_precondition": {
           "description": "Shell command that must exit 0 for the `e2e` phase to run; skip with warning on failure.\nScopes the e2e tooling check separately from `precondition`, which is written for\n`command`/`before` and is often unrelated to what `e2e` needs (e.g. a linter required by\n`command` but not by the e2e suite). When unset, `e2e` runs without a precondition gate\nrather than inheriting `precondition` -- see `check_e2e_precondition` in\n`cli::pipeline::commands::test` for the rationale.",
           "type": [
@@ -8977,7 +9001,7 @@
       "type": "object"
     }
   },
-  "$id": "https://github.com/xberg-io/alef/releases/download/v1.4.0/alef.schema.json",
+  "$id": "https://github.com/xberg-io/alef/releases/download/v1.5.0/alef.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "JSON Schema for the JSON representation of alef.toml.",
@@ -9112,6 +9136,6 @@
   ],
   "title": "Alef configuration",
   "type": "object",
-  "version": "1.4.0",
-  "x-alef-version": "1.4.0"
+  "version": "1.5.0",
+  "x-alef-version": "1.5.0"
 }
