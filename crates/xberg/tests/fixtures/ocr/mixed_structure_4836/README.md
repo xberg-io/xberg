@@ -8,6 +8,7 @@ Synthetic documents of eight typed pages and a ninth page of large drawn letters
 - `picture_over_text_beside_added.pdf`: a typed page, a picture of prose that covers a typed header and foot, and a page of large drawn letters.
 - `covered_table_beside_added.pdf`: the eight typed pages of `table.pdf`, a page of large drawn letters with a typed table under a white box, and a page of large drawn letters.
 - `placed_label.pdf`: one page of large drawn letters under two typed lines, and a typed label in content that is marked as placed from another PDF. The text layer leaves the label out.
+- `placed_label_over_hidden_line.pdf`: one page of large drawn letters without typed text that shows, a hidden line at the foot, and such a label.
 - `repeated_hidden_line_3.pdf`: three pages of large drawn letters without typed text that shows. A small drawn line at the foot is the same on each page, and an invisible text layer holds only that line.
 - `repeated_hidden_line_6.pdf`: six such pages.
 - `repeated_long_hidden_line.pdf`: three such pages with a line of more than 80 letters and digits.

@@ -40,6 +40,9 @@ const COVERED_TABLE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/c
 const TABLES_AROUND: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/tables_around.pdf");
 /// The drawn letters of `TABLE`, with a typed label in content that is marked as placed from another PDF.
 const PLACED_LABEL: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/placed_label.pdf");
+/// Such a label on a page of drawn letters whose text layer is one hidden line.
+const PLACED_LABEL_OVER_HIDDEN_LINE: &[u8] =
+    include_bytes!("fixtures/ocr/mixed_structure_4836/placed_label_over_hidden_line.pdf");
 const LONG: &str =
     "Minutes of the harbour board and its working groups for moorings, dredging, storage and ferry services 4,821";
 /// The pages after these hold the drawn letters.
@@ -186,6 +189,22 @@ async fn placed_text_prints_once_on_a_page_that_is_read_without_its_glyphs() {
             "Issued by the clerk",
             "pump house",
         ] {
+            assert_eq!(
+                read[0].matches(line).count(),
+                1,
+                "{line}, {output_format:?}: {}",
+                read[0]
+            );
+        }
+    }
+}
+
+/// The text layer shows nothing, so OCR reads the page with its glyphs and the read holds the label.
+#[tokio::test]
+async fn placed_text_prints_once_on_a_page_that_is_read_with_its_glyphs() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let read = pages(PLACED_LABEL_OVER_HIDDEN_LINE, output_format.clone(), true).await;
+        for line in ["Quartz marker north", "harbor meadow lantern"] {
             assert_eq!(
                 read[0].matches(line).count(),
                 1,

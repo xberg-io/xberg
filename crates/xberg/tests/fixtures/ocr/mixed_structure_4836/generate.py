@@ -205,6 +205,8 @@ if __name__ == "__main__":
     write("covered_table_beside_added.pdf", [*typed, covered_table(9), drawn(10, 34)])
     label = g.typed([(360, 730, 10, "Quartz marker north")])
     write("placed_label.pdf", [drawn(1, 34) + f"/PlacedPDF /MC0 BDC\n{label}EMC\n"])
+    shown = "/PlacedPDF /MC0 BDC\n" + g.typed([(72, 250, 16, "Quartz marker north")]) + "EMC\n"
+    write("placed_label_over_hidden_line.pdf", [shown + drawn_with_hidden_line(0, REPEATED)])
     around = [page(1, 12) + table(), drawn(2, 34), page(3, 12), page(4, 12) + table()]
     write("tables_around.pdf", around)
     write("repeated_hidden_line_3.pdf", [drawn_with_hidden_line(number, REPEATED) for number in range(3)])
