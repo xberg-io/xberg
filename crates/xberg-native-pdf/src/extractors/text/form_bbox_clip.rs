@@ -750,6 +750,7 @@ impl<'doc> TextExtractor<'doc> {
                 } else {
                     piece.sequence = self.span_sequence_counter;
                     self.span_sequence_counter += 1;
+                    self.placed_paint.copy_span_paint(old_sequence, piece.sequence);
                 }
                 if word_spaced {
                     self.word_spaced_spans.insert(piece.sequence);

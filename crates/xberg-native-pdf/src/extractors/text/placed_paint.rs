@@ -272,6 +272,13 @@ pub(super) enum PaintFrame {
     },
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SpanPaint {
+    rendering: Matrix,
+    shape: Option<usize>,
+    draw_order: usize,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct PlacedPaint {
     /// The content in hand holds a placed region: paths and clips are read.
@@ -298,7 +305,7 @@ pub(super) struct PlacedPaint {
     covers: Covers,
     /// The `Tm × CTM` of each placed span that can show, by sequence number, and the last clip path
     /// in force for it.
-    spans: HashMap<usize, (Matrix, Option<usize>)>,
+    spans: HashMap<usize, SpanPaint>,
     /// In a judged read, the sequence numbers of the placed spans that the rule rejects.
     pub(super) placed: Option<HashSet<usize>>,
 }
@@ -504,8 +511,40 @@ impl PlacedPaint {
 
     pub(super) fn note_span(&mut self, sequence: usize, rendering: &Matrix) {
         if !self.state.off {
-            self.spans.insert(sequence, (*rendering, self.state.shape));
+            self.spans.insert(
+                sequence,
+                SpanPaint {
+                    rendering: *rendering,
+                    shape: self.state.shape,
+                    draw_order: sequence,
+                },
+            );
         }
+    }
+
+    /// A Form clip can give a surviving fragment a new sequence without repainting it.
+    pub(super) fn copy_span_paint(&mut self, from: usize, to: usize) {
+        if let Some(&paint) = self.spans.get(&from) {
+            self.spans.insert(to, paint);
+        }
+    }
+
+    fn keep_visible_pieces(&self, span: TextSpan, paint: &SpanPaint) -> Vec<TextSpan> {
+        let size = span.bbox.height;
+        let origin = Point {
+            x: span.bbox.x,
+            y: span.bbox.y,
+        };
+        let advance = span.bbox.width;
+        let rendering = &paint.rendering;
+        shown_pieces(span, rendering, advance, |from, to| {
+            self.shapes_hold(paint.shape, glyph_box_centre(origin, rendering, from + to, size))
+                && !self.covers.hide(
+                    run_box(origin, rendering, from, to, size),
+                    paint.draw_order,
+                    &self.shapes,
+                )
+        })
     }
 }
 
@@ -859,29 +898,15 @@ impl<'doc> TextExtractor<'doc> {
                 break;
             }
             // The page's own text stays until the doubles are removed. ~keep
-            let Some((rendering, shape)) = noted.get(&span.sequence) else {
+            let Some(paint) = noted.get(&span.sequence) else {
                 self.spans.push(span);
                 continue;
             };
-            if shape.is_none() && self.placed_paint.covers.is_empty() {
+            if paint.shape.is_none() && self.placed_paint.covers.is_empty() {
                 self.spans.push(span);
                 continue;
             }
-            let (sequence, size) = (span.sequence, span.bbox.height);
-            let origin = Point {
-                x: span.bbox.x,
-                y: span.bbox.y,
-            };
-            let advance = span.bbox.width;
-            let pieces = shown_pieces(span, rendering, advance, |from, to| {
-                self.placed_paint
-                    .shapes_hold(*shape, glyph_box_centre(origin, rendering, from + to, size))
-                    && !self
-                        .placed_paint
-                        .covers
-                        .hide(run_box(origin, rendering, from, to, size), sequence, &self.placed_paint.shapes)
-            });
-            self.spans.extend(pieces);
+            self.spans.extend(self.placed_paint.keep_visible_pieces(span, paint));
         }
     }
 
@@ -980,6 +1005,69 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn form_bbox_fragments_keep_the_original_clip_and_paint_order() {
+        use super::super::form_bbox_clip::FormBBoxClip;
+
+        let matrix = Matrix::identity();
+        let bbox = FormBBoxClip::new([0.0, 0.0, 50.0, 30.0], &matrix).unwrap();
+        for (draw_clip_width, later_cover, expected) in [(50.0, false, "ac"), (20.0, false, "a"), (50.0, true, "a")] {
+            let mut extractor = TextExtractor::new();
+            extractor.placed_paint.track = true;
+            extractor.span_sequence_counter = 3;
+            // A text run can leave the BBox and return when its pen moves back.
+            extractor.spans.push(TextSpan {
+                text: "abc".into(),
+                bbox: crate::geometry::Rect::new(10.0, 10.0, 96.0, 10.0),
+                char_widths: vec![6.0; 3],
+                char_x_offsets: vec![10.0, 100.0, 30.0],
+                sequence: 2,
+                ..TextSpan::default()
+            });
+
+            let frame = extractor.placed_paint.enter_isolated();
+            extractor
+                .track_clip(&Operator::Rectangle {
+                    x: 0.0,
+                    y: 0.0,
+                    width: draw_clip_width,
+                    height: 30.0,
+                })
+                .unwrap();
+            extractor.track_clip(&Operator::ClipNonZero).unwrap();
+            extractor.track_clip(&Operator::EndPath).unwrap();
+            extractor.placed_paint.note_span(2, &matrix);
+            extractor.placed_paint.leave_isolated(frame);
+            if later_cover {
+                // This was painted after the original span but before its new
+                // fragment sequence was assigned at the end of the Form.
+                extractor.placed_paint.cover(
+                    3,
+                    ClipBox {
+                        min_x: 28.0,
+                        min_y: 0.0,
+                        max_x: 44.0,
+                        max_y: 30.0,
+                    },
+                );
+            }
+            extractor.clip_form_spans_to_bbox(0, &bbox);
+            assert_eq!(extractor.spans.len(), 2);
+            assert_eq!(extractor.spans[0].sequence, 2);
+            assert_eq!(extractor.spans[1].sequence, 3);
+
+            let visible = std::mem::take(&mut extractor.spans)
+                .into_iter()
+                .flat_map(|span| {
+                    let paint = extractor.placed_paint.spans.get(&span.sequence).expect("fragment provenance");
+                    extractor.placed_paint.keep_visible_pieces(span, paint)
+                })
+                .map(|span| span.text)
+                .collect::<String>();
+            assert_eq!(visible, expected, "clip width {draw_clip_width}, later cover {later_cover}");
+        }
+    }
 
     #[test]
     fn paint_snapshots_are_disabled_or_bounded_like_the_graphics_stack() {
