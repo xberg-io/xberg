@@ -900,6 +900,11 @@ fn parse_sceptre_options(config: &OcrConfig) -> Result<sceptre::OcrConfig> {
         config.backend_options.as_ref(),
         config.call_context,
     )?;
+    parse_sceptre_sections(&options).map_err(ocr_error)
+}
+
+/// Deserialize the nested options using Sceptre's own schema.
+pub(crate) fn parse_sceptre_sections(options: &SceptreOptions) -> std::result::Result<sceptre::OcrConfig, String> {
     let mut parsed = sceptre::OcrConfig::default();
     if let Some(value) = options.detection.as_ref() {
         parsed.detection = parse_sceptre_section("detection", value)?;
@@ -943,12 +948,12 @@ fn validate_inference_backend(backend: Backend) -> Result<()> {
     }
 }
 
-fn parse_sceptre_section<T: serde::de::DeserializeOwned>(name: &str, value: &serde_json::Value) -> Result<T> {
-    serde_json::from_value(value.clone()).map_err(|error| {
-        ocr_error(format!(
-            "Invalid Sceptre `backend_options.{name}` configuration: {error}"
-        ))
-    })
+fn parse_sceptre_section<T: serde::de::DeserializeOwned>(
+    name: &str,
+    value: &serde_json::Value,
+) -> std::result::Result<T, String> {
+    serde_json::from_value(value.clone())
+        .map_err(|error| format!("Invalid Sceptre `backend_options.{name}` configuration: {error}"))
 }
 
 fn reader_cache_key(config: &sceptre::OcrConfig) -> Result<String> {
