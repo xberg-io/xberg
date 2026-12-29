@@ -293,6 +293,33 @@ fn a_large_upright_placed_shadow_is_not_added() {
 }
 
 #[test]
+fn a_split_near_level_placed_copy_uses_its_drawn_baseline() {
+    use std::fmt::Write as _;
+
+    const COS: f32 = 0.9962;
+    const SIN: f32 = 0.0872;
+    let ordinary = "BT /F1 10 Tf 0.9962 0.0872 -0.0872 0.9962 20 400 Tm (LIGHTHOUSE KEEPERS) Tj ET\n";
+    // Helvetica advances for the two words, including the space that has no separate draw.
+    let advances = [
+        5.56, 2.78, 7.78, 7.22, 6.11, 7.22, 7.78, 7.22, 6.67, 6.67, 2.78, 6.67, 6.67, 6.67, 6.67, 6.67, 7.22, 6.67,
+    ];
+    for (across, expected) in [(0.0, 0), (3.0, 1)] {
+        let mut line = "BT /F1 10 Tf\n".to_string();
+        let mut along = 0.0;
+        for (c, width) in "LIGHTHOUSE KEEPERS".chars().zip(advances) {
+            if c != ' ' {
+                let x = 20.0 + along * COS - across * SIN;
+                let y = 400.0 + along * SIN + across * COS;
+                writeln!(line, "0.9962 0.0872 -0.0872 0.9962 {x:.4} {y:.4} Tm ({c}) Tj").unwrap();
+            }
+            along += width;
+        }
+        line.push_str("ET\n");
+        assert_count(&added_after(ordinary, &line), "KEEPERS", expected);
+    }
+}
+
+#[test]
 fn quarter_turn_shadows_use_signed_along_and_across_distances() {
     fn word(text: &str, sign: i32, x: f32, y: f32) -> String {
         format!("BT /F1 10 Tf 0 {sign} {} 0 {x} {y} Tm ({text}) Tj ET\n", -sign)

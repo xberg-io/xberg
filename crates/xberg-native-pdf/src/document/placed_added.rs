@@ -15,6 +15,11 @@ use crate::optional_content::ExcludedLayers;
 
 use super::{PdfDocument, ReadingOrder};
 
+mod angled;
+mod single_space;
+
+use angled::{AngledGlyphs, Baseline};
+
 /// Two glyphs are at one place if their left edges differ by at most this part of the text height, or
 /// by half the width of the narrower glyph.
 const SAME_PLACE_SHARE: f32 = 0.25;
@@ -31,7 +36,7 @@ impl PdfDocument {
             return Ok(Vec::new());
         }
         let hidden_layers = crate::optional_content::compute_default_off_layers(self);
-        let held = self.glyphs_of_the_page(page_index, hidden_layers.clone())?;
+        let (held, held_spans) = self.glyphs_of_the_page(page_index, hidden_layers.clone())?;
         let Some(reader) = self.shown_reader.get_or_init(|| self.new_shown_reader()) else {
             return Ok(Vec::new());
         };
@@ -50,11 +55,11 @@ impl PdfDocument {
         );
         // The read of the page can print placed text that the judged read rejects. What it prints is
         // never added, whatever layer drew it.
-        Ok(spans_not_held(&shown, &held, &page))
+        Ok(spans_not_held(&shown, &held, &held_spans, &page))
     }
 
     /// The places of the glyphs that the read of the page gives. A glyph at one of them is not added.
-    fn glyphs_of_the_page(&self, page_index: usize, hidden_layers: ExcludedLayers) -> Result<Glyphs> {
+    fn glyphs_of_the_page(&self, page_index: usize, hidden_layers: ExcludedLayers) -> Result<(Glyphs, Vec<TextSpan>)> {
         let spans = self.extract_spans_filtered_with_reading_order_with_layers(
             page_index,
             ReadingOrder::TopToBottom,
@@ -62,7 +67,7 @@ impl PdfDocument {
             HashSet::new(),
         )?;
         let chars = self.extract_chars_impl(page_index, hidden_layers, HashSet::new())?;
-        Ok(Glyphs::of(&spans).with_chars(&chars))
+        Ok((Glyphs::of(&spans).with_chars(&chars), spans))
     }
 
     /// Whether the content of the page, or a form that it names, holds a `/PlacedPDF` tag.
@@ -91,6 +96,7 @@ impl PdfDocument {
 struct Glyphs {
     places: HashMap<(char, i32), Vec<GlyphPlace>>,
     quarter_turns: HashMap<(QuarterTurn, char, i32), Vec<QuarterTurnPlace>>,
+    angled: AngledGlyphs,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -141,13 +147,16 @@ struct GlyphPlace {
     large_upright_height: f32,
 }
 
-fn large_upright_span(span: &TextSpan) -> bool {
-    span.font_size > 10.0
-        && span.bbox.height.is_finite()
+fn upright_span(span: &TextSpan) -> bool {
+    span.bbox.height.is_finite()
         && span.rotation_degrees == 0.0
         && span.wmode == 0
         && !span.mirrored
         && !crate::text::bidi::looks_rtl(&span.text)
+}
+
+fn large_upright_span(span: &TextSpan) -> bool {
+    span.font_size > 10.0 && upright_span(span)
 }
 
 fn baseline_reach(height: f32) -> f32 {
@@ -160,7 +169,11 @@ impl Glyphs {
         for span in spans {
             let large_upright = large_upright_span(span);
             let quarter_turn = QuarterTurn::of(span);
+            let baseline = Baseline::of(span);
             for glyph in span.to_chars() {
+                if let Some(baseline) = &baseline {
+                    places.angled.push(baseline, &glyph);
+                }
                 places.push(&glyph, large_upright);
                 if let Some(turn) = quarter_turn {
                     let place = turn.place(span, &glyph);
@@ -247,13 +260,15 @@ fn centre_is_on(bbox: &Rect, page: &Rect) -> bool {
 /// The spans of `spans` cut to their words on `page` of which most glyphs are not in `held`. A span that
 /// keeps each word is returned as it is. Words that follow each other in a span stay in one piece, with
 /// the whitespace between them.
-fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpan> {
+fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], page: &Rect) -> Vec<TextSpan> {
+    let spaced = single_space::held_words(spans, held_spans);
     let mut kept = Vec::new();
     // Text of size 0 paints nothing. ~keep
-    for span in spans.iter().filter(|span| span.bbox.height > 0.0) {
+    for (span_index, span) in spans.iter().enumerate().filter(|(_, span)| span.bbox.height > 0.0) {
         let glyphs = span.to_chars();
         let large_upright = large_upright_span(span);
         let quarter_turn = QuarterTurn::of(span);
+        let baseline = Baseline::of(span);
         // The glyph ranges of the words, and whether each is kept. ~keep
         let mut words: Vec<(usize, usize, bool)> = Vec::new();
         let mut start = None;
@@ -266,9 +281,10 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
                     let new = run
                         .iter()
                         .filter(|glyph| {
-                            let already_held = match quarter_turn {
-                                Some(turn) => held.holds_quarter_turn(turn, span, glyph),
-                                None => held.holds(glyph.char, &glyph.bbox, large_upright),
+                            let already_held = match (quarter_turn, &baseline) {
+                                (Some(turn), _) => held.holds_quarter_turn(turn, span, glyph),
+                                (None, Some(baseline)) => held.angled.holds(baseline, glyph),
+                                (None, None) => held.holds(glyph.char, &glyph.bbox, large_upright),
                             };
                             !already_held
                         })
@@ -278,7 +294,11 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
                         .map(|glyph| glyph.bbox)
                         .reduce(|one, other| one.union(&other));
                     let on_page = bbox.is_some_and(|bbox| centre_is_on(&bbox, page));
-                    words.push((from, index, new * 2 > run.len() && on_page));
+                    words.push((
+                        from,
+                        index,
+                        new * 2 > run.len() && on_page && !spaced.contains(&(span_index, from)),
+                    ));
                     start = None;
                 }
                 _ => {}
@@ -303,7 +323,7 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
             };
             let mut piece = span.clone();
             piece.text = glyphs[range.clone()].iter().map(|glyph| glyph.char).collect();
-            piece.bbox = bbox;
+            piece.bbox = baseline.as_ref().map_or(bbox, |baseline| baseline.anchor_piece(bbox));
             if span.char_widths.len() == count {
                 piece.char_widths = span.char_widths[range.clone()].to_vec();
             } else {
