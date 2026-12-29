@@ -62,7 +62,6 @@ impl RecognitionRecovery {
 }
 
 pub(super) struct OrientationRetry {
-    #[cfg(auto_rotate)]
     plugins: Arc<crate::plugins::set::PluginSet>,
     thresholds: OcrQualityThresholds,
     attempts: parking_lot::Mutex<SecurityBudget>,
@@ -77,7 +76,6 @@ pub(super) struct OrientationRetry {
 impl OrientationRetry {
     pub(super) fn new(config: &ExtractionConfig, thresholds: OcrQualityThresholds) -> Self {
         Self {
-            #[cfg(auto_rotate)]
             plugins: Arc::clone(config.plugins()),
             thresholds,
             attempts: parking_lot::Mutex::new(SecurityBudget::from_config(config)),
@@ -548,14 +546,26 @@ impl OrientationRetry {
         // The half-turned page is upright, so it is read the way the primary was: the caller's page
         // segmentation and tessdata, not the recognition read's forced PSM 1 and OSD directory (PSM 1
         // would run orientation detection again). Eligible configs never set a PSM. ~keep
-        let candidate = backend
-            .process_image_owned(bytes::Bytes::from(half_turned), &recognition::capture_words(config))
-            .await;
+        let bytes = bytes::Bytes::from(half_turned);
+        let read_config = recognition::capture_words(config);
+        let builtin = self.plugins.ocr().read().is_builtin_tesseract(backend);
+        let candidate = if builtin {
+            backend
+                .process_page(bytes, &read_config)
+                .await
+                .map(|read| (read.document, read.processed_size))
+        } else {
+            backend
+                .process_image_owned(bytes, &read_config)
+                .await
+                .map(|document| (document, None))
+        };
         check_cancelled(cancel)?;
         match candidate {
-            Ok(candidate) => Ok(recognition::select_half_turned_optional(
+            Ok((candidate, processed_size)) => Ok(recognition::select_half_turned_optional(
                 original,
                 candidate,
+                processed_size,
                 &self.thresholds,
                 backend.capabilities().confidence_semantics,
                 config,
@@ -616,7 +626,8 @@ impl OrientationRetry {
         let text = if result.tables.is_empty() {
             &result.content
         } else {
-            let Some(text) = complete_table_text(result, row_threshold, table_matches_iterator_rows)
+            let Some(text) = processed_ocr_layout_dimensions(&result.metadata)
+                .and_then(|frame| complete_table_text(result, frame, row_threshold, table_matches_iterator_rows))
                 .or_else(|| prose::complete_text(result, row_threshold).map(|(text, _)| text))
             else {
                 return false;
@@ -745,14 +756,13 @@ fn raster_has_glyphs(raster: &[u8], limits: &SecurityLimits) -> bool {
         .is_some()
 }
 
-fn single_table(result: &ExtractedDocument) -> Option<(&Table, BoundingBox, (u32, u32))> {
+fn single_table(result: &ExtractedDocument, (width, height): (u32, u32)) -> Option<(&Table, BoundingBox)> {
     const MIN_ROWS: usize = 3;
     const MIN_COLUMNS: usize = 2;
     let [table] = result.tables.as_slice() else {
         return None;
     };
     let first = table.cells.first()?;
-    let (width, height) = processed_ocr_layout_dimensions(&result.metadata)?;
     let bbox = table.bounding_box?;
     if !(0.0 <= bbox.x0
         && bbox.x0 < bbox.x1
@@ -769,15 +779,16 @@ fn single_table(result: &ExtractedDocument) -> Option<(&Table, BoundingBox, (u32
     {
         return None;
     }
-    Some((table, bbox, (width, height)))
+    Some((table, bbox))
 }
 
 fn complete_table_text(
     result: &ExtractedDocument,
+    dimensions: (u32, u32),
     row_threshold: f64,
     matches: impl Fn(&[Vec<String>], &[OcrElement], BoundingBox, f64) -> bool,
 ) -> Option<String> {
-    let (table, bbox, _) = single_table(result)?;
+    let (table, bbox) = single_table(result, dimensions)?;
     let markdown = crate::table_to_markdown(table);
     let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
     if usize::try_from(word_count_of(&result.metadata.additional)?).ok()? != words.clone().count()
@@ -1895,6 +1906,10 @@ mod tests {
                 confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 100.0 },
                 ..Default::default()
             }
+        }
+
+        async fn process_page(&self, _: bytes::Bytes, _: &OcrConfig) -> crate::Result<crate::plugins::OcrPageRead> {
+            panic!("orientation retries must keep the legacy method for custom backends");
         }
 
         async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {

@@ -133,7 +133,7 @@ impl NativeTableMetadata {
             && self
                 .grid
                 .as_ref()
-                .is_some_and(|grid| crate::extraction::derive::native_grid_matches_table(table, grid))
+                .is_some_and(|grid| crate::types::tables::native_grid_matches_table(table, grid))
             && let Some(labels) = table.cells.first()
             && labels.iter().all(|label| !label.trim().is_empty())
         {
