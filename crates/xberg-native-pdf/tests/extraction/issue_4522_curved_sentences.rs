@@ -44,29 +44,32 @@ fn concentric_sentences() -> Vec<u8> {
 
 fn concentric_sentences_with_marked_content(marked: bool) -> Vec<u8> {
     let mut ops = String::new();
-    let size = 12.0_f64;
-    let advance = 0.52 * size;
     for (k, sentence) in SENTENCES.iter().enumerate() {
-        let radius = 150.0 + k as f64 * 30.0;
-        let mut theta = std::f64::consts::FRAC_PI_2 + sentence.len() as f64 * advance / (2.0 * radius);
-        for ch in sentence.chars() {
-            if ch != ' ' {
-                let x = 306.0 + radius * theta.cos();
-                let y = 80.0 + radius * theta.sin();
-                let rot = theta - std::f64::consts::FRAC_PI_2;
-                let (sin, cos) = rot.sin_cos();
-                ops.push_str(&format!(
-                    "BT /F1 {size:.1} Tf {cos:.4} {sin:.4} {:.4} {cos:.4} {x:.2} {y:.2} Tm ({ch}) Tj ET\n",
-                    -sin
-                ));
-            }
-            theta -= advance / radius;
-        }
+        push_arc(&mut ops, sentence, 150.0 + k as f64 * 30.0);
     }
     if marked {
         ops = format!("/Span << /MCID 0 >> BDC\n{ops}EMC\n");
     }
     pdf(&ops, "Helvetica")
+}
+
+fn push_arc(ops: &mut String, sentence: &str, radius: f64) {
+    let size = 12.0_f64;
+    let advance = 0.52 * size;
+    let mut theta = std::f64::consts::FRAC_PI_2 + sentence.len() as f64 * advance / (2.0 * radius);
+    for ch in sentence.chars() {
+        if ch != ' ' {
+            let x = 306.0 + radius * theta.cos();
+            let y = 80.0 + radius * theta.sin();
+            let rot = theta - std::f64::consts::FRAC_PI_2;
+            let (sin, cos) = rot.sin_cos();
+            ops.push_str(&format!(
+                "BT /F1 {size:.1} Tf {cos:.4} {sin:.4} {:.4} {cos:.4} {x:.2} {y:.2} Tm ({ch}) Tj ET\n",
+                -sin
+            ));
+        }
+        theta -= advance / radius;
+    }
 }
 
 fn extract(bytes: Vec<u8>) -> String {
@@ -140,8 +143,15 @@ fn issue_4522_curved_span_keeps_original_glyph_frames() {
     let raw = doc.extract_chars(0).expect("extract original glyphs");
     let spans = doc.extract_spans(0).expect("extract recovered spans");
     for sentence in SENTENCES {
-        let span = spans.iter().find(|span| span.text == sentence).expect("recovered sentence");
-        let glyphs: Vec<_> = span.to_chars().into_iter().filter(|glyph| !glyph.char.is_whitespace()).collect();
+        let span = spans
+            .iter()
+            .find(|span| span.text == sentence)
+            .expect("recovered sentence");
+        let glyphs: Vec<_> = span
+            .to_chars()
+            .into_iter()
+            .filter(|glyph| !glyph.char.is_whitespace())
+            .collect();
         assert_eq!(glyphs.len(), sentence.chars().filter(|c| !c.is_whitespace()).count());
         for glyph in &glyphs {
             // The raw character API exposes the original text-matrix origin
@@ -155,7 +165,10 @@ fn issue_4522_curved_span_keeps_original_glyph_frames() {
                         .total_cmp(&(b.origin_y - glyph.origin_y).abs())
                 })
                 .expect("original glyph at recovered x");
-            assert!((original.origin_y - glyph.origin_y).abs() < 0.05, "{glyph:?} vs {original:?}");
+            assert!(
+                (original.origin_y - glyph.origin_y).abs() < 0.05,
+                "{glyph:?} vs {original:?}"
+            );
             // Span extraction snaps angles within five degrees of horizontal;
             // the raw character API retains the text matrix's exact angle.
             let expected_angle = if original.rotation_degrees.abs() <= 5.0 {
@@ -163,7 +176,10 @@ fn issue_4522_curved_span_keeps_original_glyph_frames() {
             } else {
                 original.rotation_degrees
             };
-            assert!((expected_angle - glyph.rotation_degrees).abs() < 0.1, "{glyph:?} vs {original:?}");
+            assert!(
+                (expected_angle - glyph.rotation_degrees).abs() < 0.1,
+                "{glyph:?} vs {original:?}"
+            );
         }
         let first = glyphs.first().expect("nonempty sentence");
         let last = glyphs.last().expect("nonempty sentence");
@@ -178,5 +194,54 @@ fn issue_4522_marked_content_keeps_existing_span_path() {
     let doc = PdfDocument::from_bytes(concentric_sentences_with_marked_content(true)).expect("parse marked PDF");
     let spans = doc.extract_spans(0).expect("extract marked spans");
     assert!(spans.iter().any(|span| span.mcid == Some(0)));
-    assert!(spans.iter().filter(|span| span.mcid == Some(0)).all(|span| span.glyph_geometry.is_none()));
+    assert!(
+        spans
+            .iter()
+            .filter(|span| span.mcid == Some(0))
+            .all(|span| span.glyph_geometry.is_none())
+    );
+}
+#[test]
+fn issue_4522_straight_amount_under_arc_keeps_its_own_line() {
+    let mut ops = String::new();
+    push_arc(&mut ops, SENTENCES[1], 150.0);
+    ops.push_str("BT /F1 11 Tf 1 0 0 1 284 211.62 Tm (1,204.50) Tj ET\n");
+    let doc = PdfDocument::from_bytes(pdf(&ops, "Helvetica")).expect("parse synthetic PDF");
+    let spans = doc.extract_spans(0).expect("extract spans");
+    assert!(spans.iter().all(|span| span.glyph_geometry.is_none()));
+    let text = doc.extract_text(0).expect("extract plain text");
+    assert_eq!(text.lines().filter(|line| line.trim() == "1,204.50").count(), 1);
+}
+
+#[test]
+fn issue_4522_straight_table_under_arc_keeps_its_cells() {
+    let mut ops = String::new();
+    push_arc(&mut ops, SENTENCES[1], 150.0);
+    for x in [270, 306, 342] {
+        ops.push_str(&format!("0.7 w {x} 187 m {x} 223 l S\n"));
+    }
+    for y in [187, 205, 223] {
+        ops.push_str(&format!("0.7 w 270 {y} m 342 {y} l S\n"));
+    }
+    ops.push_str("BT /F1 9 Tf\n");
+    for (x, y, text) in [
+        (273, 212, "Item"),
+        (309, 212, "Count"),
+        (273, 194, "Pens"),
+        (309, 194, "120"),
+    ] {
+        ops.push_str(&format!("1 0 0 1 {x} {y} Tm ({text}) Tj\n"));
+    }
+    ops.push_str("ET\n");
+    let doc = PdfDocument::from_bytes(pdf(&ops, "Helvetica")).expect("parse synthetic PDF");
+    let spans = doc.extract_spans(0).expect("extract spans");
+    assert!(spans.iter().all(|span| span.glyph_geometry.is_none()));
+    let tables = doc.extract_tables(0).expect("extract tables");
+    let cells: Vec<_> = tables
+        .iter()
+        .flat_map(|table| &table.rows)
+        .flat_map(|row| &row.cells)
+        .map(|cell| cell.text.trim())
+        .collect();
+    assert_eq!(cells, ["Item", "Count", "Pens", "120"]);
 }

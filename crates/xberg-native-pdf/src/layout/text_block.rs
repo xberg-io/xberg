@@ -660,11 +660,16 @@ impl TextSpan {
         }
 
         if let Some(geometry) = self.glyph_geometry.as_ref().filter(|g| g.len() == char_count) {
-            return self.text.chars().zip(geometry).map(|(c, &(bbox, rotation))| {
-                let mut glyph = self.text_char_at_rect(c, bbox, bbox.width);
-                glyph.rotation_degrees = rotation;
-                glyph
-            }).collect();
+            return self
+                .text
+                .chars()
+                .zip(geometry)
+                .map(|(c, &(bbox, rotation))| {
+                    let mut glyph = self.text_char_at_rect(c, bbox, bbox.width);
+                    glyph.rotation_degrees = rotation;
+                    glyph
+                })
+                .collect();
         }
 
         // Preferred path: accurate per-glyph x-origins captured from the

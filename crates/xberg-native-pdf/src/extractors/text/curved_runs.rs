@@ -6,10 +6,12 @@
 //! gaps. Isolated labels and straight-to-bent runs retain the ordinary path.
 
 use super::{SpanKey, TextExtractor, TextSpan};
+use crate::PdfDocument;
 use crate::geometry::Rect;
 use crate::layout::TextStyles;
 
 const MIN_GLYPHS: usize = 24;
+const MAX_STRAIGHT_NEIGHBOR_CHECKS: usize = 1 << 20;
 const MAX_TANGENT_ERROR_DEGREES: f32 = 6.0;
 
 fn letter(span: &TextSpan) -> bool {
@@ -177,6 +179,18 @@ fn recover_line(run: &[TextSpan]) -> Option<TextSpan> {
     Some(line)
 }
 
+/// Flattening creates a horizontal footprint that includes empty space below
+/// the arc. Leave the source glyphs alone when that footprint could place
+/// unrelated straight ink on the same line or in its table cells.
+fn overlaps_straight_text(line: &TextSpan, other: &TextSpan) -> bool {
+    other.rotation_degrees.abs() <= 0.5
+        && other.wmode == 0
+        && other.bbox.x < line.bbox.x + line.bbox.width
+        && other.bbox.x + other.bbox.width > line.bbox.x
+        && (other.bbox.y - line.bbox.y).abs() <= PdfDocument::same_line_threshold(line, other)
+        && !other.text.trim().is_empty()
+}
+
 impl<'doc> TextExtractor<'doc> {
     /// Recover only verified runs before geometric sorting destroys stream
     /// order. Unmatched spans, including all ordinary turned-pen runs, pass
@@ -194,6 +208,7 @@ impl<'doc> TextExtractor<'doc> {
                 && !self.ocr_layer_spans.contains(&SpanKey::of(span))
         };
         let mut plans = Vec::new();
+        let mut remaining_checks = MAX_STRAIGHT_NEIGHBOR_CHECKS;
         let mut i = 0;
         while i < spans.len() {
             if !eligible(&spans[i]) {
@@ -209,7 +224,17 @@ impl<'doc> TextExtractor<'doc> {
             let has_neighbour = (i > 0 && adjacent(&spans[i - 1], &spans[i]))
                 || (end < spans.len() && adjacent(&spans[end - 1], &spans[end]));
             if !has_neighbour && let Some(line) = recover_line(&spans[i..end]) {
-                plans.push((i, end, line));
+                let Some(budget) = remaining_checks.checked_sub(spans.len() - (end - i)) else {
+                    break;
+                };
+                remaining_checks = budget;
+                if !spans[..i]
+                    .iter()
+                    .chain(&spans[end..])
+                    .any(|span| overlaps_straight_text(&line, span))
+                {
+                    plans.push((i, end, line));
+                }
             }
             i = end;
         }
