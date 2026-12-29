@@ -5,7 +5,7 @@
   "docs": {
     "topic": "format_specific",
     "title": "QuickTime transcription duration limit",
-    "description": "The transcription extractor decodes the audio track from branded QuickTime and stops at the configured duration limit before loading a model.",
+    "description": "This example requires a native Xberg build with the `transcription` feature. The extractor decodes the standard QuickTime audio track and stops at the configured duration limit before loading a model.",
     "side_effects": "safe"
   },
   "tags": [

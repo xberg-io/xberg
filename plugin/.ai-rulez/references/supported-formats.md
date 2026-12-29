@@ -157,12 +157,15 @@ Xberg supports 139 formats across 170 unique file extensions and accepts 69 comp
 
 ## Audio & Video
 
-| Category         | Extensions                                                        | Capabilities              |
-| ---------------- | ----------------------------------------------------------------- | ------------------------- |
-| Audio            | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription     |
-| MP4 audio track  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                  | Audio-track transcription |
-| MPEG audio track | `.mpeg`, `.mpg`, `.mpe`                                           | Audio-track transcription |
-| WebM audio track | `.webm`                                                           | Audio-track transcription |
+| Category              | Extensions                                                        | Capabilities                                 |
+| --------------------- | ----------------------------------------------------------------- | -------------------------------------------- |
+| Audio                 | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription                        |
+| MP4 audio track       | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                  | Audio-track transcription                    |
+| MPEG audio track      | `.mpeg`, `.mpg`, `.mpe`                                           | Audio-track transcription                    |
+| FLAC                  | `.flac`                                                           | Speech-to-text transcript                    |
+| WebM audio track      | `.webm`                                                           | Audio-track transcription                    |
+| Matroska audio track  | `.mkv`                                                            | Audio-track transcription                    |
+| QuickTime audio track | `.mov`                                                            | Standard QuickTime audio-track transcription |
 
 ## Email & Archives
 
