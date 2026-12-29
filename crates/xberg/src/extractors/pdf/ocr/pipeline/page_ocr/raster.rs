@@ -336,6 +336,8 @@ impl<'a> PageOcrContext<'a> {
                     }
                     Err(error) => {
                         #[cfg(ocr_native)]
+                        let (doc, _, _) = state;
+                        #[cfg(ocr_native)]
                         let error = diagnose_djot_budget_refusal(
                             error,
                             doc,
