@@ -7,8 +7,8 @@ use super::tall_geometry::{StripLimits, plan_strips};
 use crate::cancellation::CancellationToken;
 use crate::core::config::{ExtractionConfig, OcrConfig};
 use crate::extractors::image::optional_read_failed;
-use crate::ocr_receipt::{OcrReadReceipt, psm_value};
-use crate::plugins::OcrBackend;
+use crate::ocr_receipt::psm_value;
+use crate::plugins::{OcrBackend, OcrPageRead, set::PluginSet};
 use crate::types::{ExtractedDocument, ProcessingWarning};
 use image::ImageEncoder;
 use std::borrow::Cow;
@@ -581,6 +581,32 @@ fn apply_recovery(original: &mut ExtractedDocument, recovered: TextAccumulator, 
     });
 }
 
+struct StripReader<'a> {
+    backend: &'a dyn OcrBackend,
+    builtin_tesseract: bool,
+}
+
+impl<'a> StripReader<'a> {
+    fn new(backend: &'a Arc<dyn OcrBackend>, plugins: &PluginSet) -> Self {
+        Self {
+            backend: backend.as_ref(),
+            builtin_tesseract: plugins.ocr().read().is_builtin_tesseract(backend),
+        }
+    }
+
+    async fn read(&self, png: Vec<u8>, config: &OcrConfig) -> crate::Result<OcrPageRead> {
+        let bytes = bytes::Bytes::from(png);
+        if self.builtin_tesseract {
+            self.backend.process_page(bytes, config).await
+        } else {
+            self.backend
+                .process_image_owned(bytes, config)
+                .await
+                .map(OcrPageRead::from)
+        }
+    }
+}
+
 async fn recover(
     attempt: &Attempt<'_>,
     backend: &Arc<dyn OcrBackend>,
@@ -650,6 +676,7 @@ async fn recover(
         ..Default::default()
     };
     let strip_count = rows.len();
+    let reader = StripReader::new(backend, attempt.plugins);
     let mut may_reread = source.reread_split_row && strip_count + row_reread::EXTRA_CALLS <= attempt.max_strips;
     for rows in rows {
         if cancelled() {
@@ -661,7 +688,7 @@ async fn recover(
         if !config.admit_optional_read() {
             return Ok(None);
         }
-        let result = backend.process_image_owned(bytes::Bytes::from(png), &config).await;
+        let result = reader.read(png, &config).await;
         if cancelled() {
             return Err(crate::XbergError::Cancelled);
         }
@@ -673,7 +700,8 @@ async fn recover(
                 return Ok(None);
             }
         };
-        let certified = certified_strip_lines(&result, source.width, &rows, &ink_rows);
+        let certified =
+            certified_strip_lines_in_frame(&result.document, result.processed_size, source.width, &rows, &ink_rows);
         if source.dpi < MIN_STANDARD_SOURCE_DPI && !certified {
             if !std::mem::take(&mut may_reread) {
                 return Ok(None);
@@ -683,7 +711,7 @@ async fn recover(
                 &rows,
                 &ink_rows,
                 &result,
-                (backend, &config, attempt.plugins),
+                (&reader, &config),
                 cancelled,
                 &attempt.read_error,
             )
@@ -699,21 +727,11 @@ async fn recover(
         if !ink_rows.is_empty() {
             output.complete_source_rows &= certified;
         }
-        if !output.add(result) {
+        if !output.add(result.document) {
             return Ok(None);
         }
     }
     Ok(Some((output, strip_count)))
-}
-
-fn certified_strip_lines(result: &ExtractedDocument, width: u32, strip: &Range<u32>, ink: &[Range<u32>]) -> bool {
-    certified_strip_lines_in_frame(
-        result,
-        OcrReadReceipt::from_metadata(&result.metadata).processed_size,
-        width,
-        strip,
-        ink,
-    )
 }
 
 fn certified_strip_lines_in_frame(
@@ -1339,6 +1357,9 @@ mod tests {
         fn supports_language(&self, _: &str) -> bool {
             true
         }
+        async fn process_page(&self, _: bytes::Bytes, _: &OcrConfig) -> crate::Result<OcrPageRead> {
+            panic!("custom primary strips must use owned-byte dispatch");
+        }
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             Ok(recognized(
                 "alpha bravo charlie delta echo foxtrot golf hotel india juliet \
@@ -1688,12 +1709,15 @@ mod tests {
             .additional
             .insert(Cow::Borrowed(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY), 60.into());
         let ink = [110..117, 130..137];
-        assert!(certified_strip_lines(&result, 200, &(100..160), &ink));
+        let frame = crate::ocr_receipt::processed_sides(&result.metadata);
+        let frame = frame.0.zip(frame.1);
+        result.metadata.additional.clear();
+        assert!(certified_strip_lines_in_frame(&result, frame, 200, &(100..160), &ink));
         result.ocr_elements[1] = line("two", 12);
-        assert!(!certified_strip_lines(&result, 200, &(100..160), &ink));
+        assert!(!certified_strip_lines_in_frame(&result, frame, 200, &(100..160), &ink));
         result.ocr_elements.pop();
         result.content = "one".to_owned();
-        assert!(!certified_strip_lines(&result, 200, &(100..160), &ink));
+        assert!(!certified_strip_lines_in_frame(&result, frame, 200, &(100..160), &ink));
     }
 
     fn source_with_filter_spellings(singleton_content: bool, singleton_image: bool) -> PdfDocument {
