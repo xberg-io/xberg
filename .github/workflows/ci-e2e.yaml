@@ -201,6 +201,55 @@ jobs:
           PYTHON
           exit "$status"
 
+      - name: Preflight the generated Rust mock server
+        shell: bash
+        timeout-minutes: 120
+        env:
+          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+        run: |
+          umask 077
+          log=$(mktemp "$RUNNER_TEMP/swift-mock-build.XXXXXX")
+          trap 'rm -f -- "$log"' EXIT
+          start=$SECONDS
+          status=0
+          RUST_LOG=info bash scripts/e2e/build-mock-server.sh e2e >"$log" 2>&1 || status=$?
+          echo "Swift mock build exit status: $status; elapsed seconds: $((SECONDS - start))"
+          python3 - "$log" <<'PYTHON'
+          import collections
+          import re
+          import sys
+
+          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          categories = {
+              "cargo-dependency": r"(?i)failed to (?:get|select a version|download|fetch|load source)|checksum .* changed",
+              "cargo-build-script": r"(?i)failed to run custom build command|build script .* exited",
+              "cargo-compiler": r"(?i)could not compile|^\s*error\[E\d{4}\]",
+              "native-link": r"(?i)linking with .* failed|^\s*ld: |linker command failed",
+              "native-dependency": r"(?i)pkg.config.*(?:failed|not found)|could not find .* library|library .* not found",
+              "disk-space": r"(?i)no space left on device|disk quota exceeded",
+              "signal": r"(?i)signal: [0-9]+|SIGKILL|segmentation fault",
+              "cargo-error-other": r"^\s*error:",
+          }
+          patterns = {label: re.compile(pattern) for label, pattern in categories.items()}
+          counts = collections.Counter()
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  line = ansi.sub("", line)
+                  for label, pattern in patterns.items():
+                      if pattern.search(line):
+                          counts[label] += 1
+          for label, count in sorted(counts.items()):
+              print(f"Swift mock build diagnostic {label}: {count}")
+          PYTHON
+          if [[ -x e2e/rust/target/release/mock-server ]]; then
+            echo "Swift mock server executable ready: 1"
+          else
+            echo "Swift mock server executable ready: 0"
+          fi
+          exit "$status"
+
       - name: Run the configured Swift E2E command directly
         id: run-swift-e2e
         shell: bash
@@ -228,7 +277,8 @@ jobs:
           PYTHON
           # Match [crates.test.swift].e2e without rerunning the native and bridge hooks.
           RUST_LOG=info bash scripts/e2e/run-with-mock-server.sh bash -c \
-            'cd e2e/swift_e2e && swift test ${XBERG_SWIFT_BINDING_COVERAGE:+--enable-code-coverage}' \
+            'printf "%s\n" swift-e2e-child-entered >&2
+             cd e2e/swift_e2e && exec swift test ${XBERG_SWIFT_BINDING_COVERAGE:+--enable-code-coverage}' \
             >"$log" 2>&1 || status=$?
           echo "Swift E2E exit status: $status; elapsed seconds: $((SECONDS - start))"
           python3 - "$log" <<'PYTHON' || echo "Swift E2E failure classification unavailable"
@@ -251,6 +301,7 @@ jobs:
               "bridge-output": r"(?i)(?:no usable swift-bridge build output|could not find swift-bridge build output|failed to re-materialize swift-bridge files)",
               "bridge-setup-complete": r"Swift-bridge files setup complete",
               "cargo-build-error": r"(?i)^\s*error(?:\[E\d{4}\])?: (?:could not compile|failed to run custom build command|linking with)",
+              "swift-child-entered": r"^swift-e2e-child-entered$",
               "mock-endpoint": r"^\s*mock-server did not emit MOCK_SERVER_URL",
               "mock-startup": r"(?i)(?:mock-server[^\n]*: (?:No such file or directory|Permission denied)|failed to (?:bind|start) mock.server)",
               "toolchain": r"(?i)(?:xcode-select: error|xcrun: error|invalid active developer path|requires a minimum Swift tools version)",
