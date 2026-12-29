@@ -5833,3 +5833,50 @@ fn test_rotate_rgb_image_data_unsupported_angle() {
     assert_eq!(w, 2);
     assert_eq!(h, 2);
 }
+
+#[test]
+fn faint_scan_recovery_requires_automatic_fast_english_otsu() {
+    let mut config = TesseractConfig {
+        known_full_page_scan: true,
+        ..Default::default()
+    };
+    let options = crate::types::ImagePreprocessingConfig::default();
+    assert!(automatic_faint_scan(&config, &options, 150));
+    assert!(!automatic_faint_scan(&config, &options, 0));
+    config.preprocessing = Some(options.clone());
+    assert!(!automatic_faint_scan(&config, &options, 150));
+    config.preprocessing = None;
+    config.known_full_page_scan = false;
+    assert!(!automatic_faint_scan(&config, &options, 150));
+    config.known_full_page_scan = true;
+    config.language = "eng+fra".into();
+    assert!(!automatic_faint_scan(&config, &options, 150));
+    config.language = "eng".into();
+    config.tessdata_model = crate::core::config::TessdataModel::Best;
+    assert!(!automatic_faint_scan(&config, &options, 150));
+    config.tessdata_model = crate::core::config::TessdataModel::Fast;
+    for changed in [
+        crate::types::ImagePreprocessingConfig {
+            binarization_method: "adaptive".into(),
+            ..options.clone()
+        },
+        crate::types::ImagePreprocessingConfig {
+            invert_colors: true,
+            ..options.clone()
+        },
+        crate::types::ImagePreprocessingConfig {
+            denoise: true,
+            ..options.clone()
+        },
+        crate::types::ImagePreprocessingConfig {
+            contrast_enhance: true,
+            ..options.clone()
+        },
+        crate::types::ImagePreprocessingConfig {
+            normalize_shaded_rows: true,
+            ..options.clone()
+        },
+    ] {
+        assert!(!automatic_faint_scan(&config, &changed, 150));
+    }
+}
