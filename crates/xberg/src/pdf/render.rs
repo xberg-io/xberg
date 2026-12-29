@@ -458,7 +458,7 @@ pub(crate) fn rotate_png_page_if_needed(
         width,
         height,
         rotation_degrees,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
     )
 }
 
@@ -468,7 +468,7 @@ pub(crate) fn rotate_png_page_if_needed_with_security_limits(
     width: u32,
     height: u32,
     rotation_degrees: u32,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<(Vec<u8>, u32, u32)> {
     if rotation_degrees.is_multiple_of(360) {
         return Ok((png_data, width, height));
@@ -530,7 +530,7 @@ pub(crate) fn normalize_rendered_page_for_ocr_with_security_limits(
     width: u32,
     height: u32,
     rotation_degrees: u32,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<(Vec<u8>, u32, u32)> {
     rotate_png_page_if_needed_with_security_limits(
         png_data,
@@ -785,7 +785,7 @@ pub(crate) fn render_pdf_ocr_page_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> std::result::Result<(xberg_native_pdf::rendering::RenderedImage, OcrRasterDpi), xberg_native_pdf::Error> {
     render_pdf_ocr_page_with_budget_evidence(
@@ -807,7 +807,7 @@ pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     source_budget_exceeded: &mut bool,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<ProcessingWarning>,
@@ -830,7 +830,7 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     source_budget_exceeded: &mut bool,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<ProcessingWarning>,
@@ -857,7 +857,7 @@ pub(crate) fn planned_pdf_ocr_render_dimensions(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     preprocessing_dpi: Option<i32>,
 ) -> Option<(u32, u32)> {
     let (_, planned) = match preprocessing_dpi {
@@ -901,7 +901,7 @@ type OcrPageRenderer<T> = fn(
 fn render_pdf_ocr_page_through<T>(
     (doc, page_index): (&xberg_native_pdf::PdfDocument, usize),
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     source_budget_exceeded: &mut bool,
     preprocessing_dpi: Option<i32>,
     render: OcrPageRenderer<T>,
@@ -2274,7 +2274,7 @@ mod tests {
         image::DynamicImage::ImageRgb8(image)
             .write_to(&mut std::io::Cursor::new(&mut encoded), image::ImageFormat::Png)
             .expect("encode rotation fixture");
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 1_000,
             ..Default::default()
         };

@@ -53,7 +53,7 @@ fn document(bottom_left_grid: bool) -> InternalDocument {
         ..Default::default()
     };
     let grid = source_grid(bottom_left_grid);
-    assert!(crate::extraction::derive::native_grid_matches_table(&table, &grid));
+    assert!(crate::types::tables::native_grid_matches_table(&table, &grid));
     let mut element = InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0).with_page(4);
     element.bbox = table.bounding_box;
     element.attributes.get_or_insert_with(Default::default).insert(

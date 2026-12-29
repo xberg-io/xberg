@@ -1202,7 +1202,7 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
         &expected_doc,
         &expected_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
     .expect("fixture page must render");

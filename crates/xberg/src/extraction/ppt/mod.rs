@@ -14,7 +14,7 @@ use crate::extraction::office_art::{
     child_records, collect_art_records, pib_values, shape_property,
 };
 use crate::extraction::ole::{PropertyValue, cp1252_to_char, parse_property_set, read_office_stream as read_stream};
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::types::{ExtractedImage, ProcessingWarning};
 use bytes::Bytes;
 use std::borrow::Cow;

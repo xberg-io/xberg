@@ -1129,7 +1129,7 @@ fn should_drop_the_spans_of_a_table_wider_than_the_cell_limit_and_keep_its_text(
 fn should_apply_the_given_cell_limit_to_spanned_tables() {
     let html = r#"<table><tr><td colspan="4">wide</td></tr><tr><td>a</td></tr></table>"#;
     let columns = |max_table_cells| {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_table_cells,
             ..Default::default()
         };
@@ -1185,7 +1185,7 @@ fn should_mark_a_header_row_only_when_the_first_row_has_header_cells() {
 #[test]
 #[cfg(feature = "office")]
 fn equations_follow_the_configured_limits_and_the_cancel_token() {
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     let html = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mn>1</mn><mn>2</mn></mfrac></math>"#;
     let formulas = |limits: &SecurityLimits, cancel: Option<&crate::cancellation::CancellationToken>| {
         build_document_structure_within(html, limits, cancel)

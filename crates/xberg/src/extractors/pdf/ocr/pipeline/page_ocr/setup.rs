@@ -8,6 +8,149 @@ pub(super) enum PageOcrStart<'a> {
     Pages(Box<PageOcrContext<'a>>),
 }
 
+/// Normalize a whole-document backend result into the page OCR output. Keep the output boxed
+/// here so the partially moved result and temporary elements are dropped after allocation.
+fn normalize_document_result(
+    result: crate::types::ExtractedDocument,
+    base_ocr_config: &crate::core::config::OcrConfig,
+    backend_confidence_scale: Option<f64>,
+) -> Box<PageOcrOutput> {
+    let preprocessing = result
+        .metadata
+        .image_preprocessing
+        .clone()
+        .map(|metadata| ahash::AHashMap::from([(1, metadata)]))
+        .unwrap_or_default();
+    let mean_conf = backend_confidence_scale.and_then(|scale_max| {
+        result
+            .metadata
+            .additional
+            .get("mean_text_conf")
+            .and_then(|v| v.as_f64())
+            .map(|v| v / scale_max)
+    });
+    let backend_elements = result.ocr_elements;
+    let ocr_elements = filter_public_ocr_elements(&backend_elements, base_ocr_config);
+    let llm_usage = result.llm_usage;
+    let formulas = result.formulas;
+    let page_texts = if result.pages.is_empty() {
+        vec![result.content.clone()]
+    } else {
+        result.pages.into_iter().map(|p| p.content).collect()
+    };
+    // #1575: this route returns `None` for the structured document, so a backend
+    // warning (e.g. a document-processing capability notice) had nowhere to land and
+    // was silently dropped. Only builds a document when there is a warning to carry --
+    // `None` otherwise, matching this branch's pre-#1575 output byte-for-byte. Restricted
+    // to the single-page case: `select_pdf_document`'s `ExtractionMethod::Ocr` arm uses
+    // `ocr_doc` verbatim as *the* document when it is `Some`, and for `page_texts.len() >
+    // 1` a document built from `result.content` alone would not reflect this route's own
+    // per-page split (`page_texts`, above) -- risking a content regression worse than the
+    // warning loss this fixes. `None` still falls through to the caller's own
+    // `flat_pdf_document(text, ..)`, built from the correctly page-joined `text`, so the
+    // warning is the only thing still missing for a multi-page document-level result.
+    let ocr_doc = if result.processing_warnings.is_empty() || page_texts.len() > 1 {
+        None
+    } else {
+        let mut doc = super::document::flat_ocr_page_document(&result.content);
+        doc.processing_warnings = result.processing_warnings.clone();
+        Some(doc)
+    };
+    let mut tables = crate::types::tables::into_owned_tables(result.tables);
+    // Page numbers are 1-based; a backend that sets none leaves its table on the first page. ~keep
+    for table in &mut tables {
+        table.page_number = table.page_number.max(1);
+    }
+    Box::new((
+        result.content,
+        mean_conf,
+        tables,
+        ocr_elements,
+        ocr_doc,
+        llm_usage,
+        page_texts,
+        None,
+        formulas,
+        // The document-level backend route returns whole-document content, not per-page
+        // paragraph geometry, so there is nothing for the document-global heuristic to
+        // cluster over here.
+        Vec::new(),
+        preprocessing,
+        // The backend judged the document as a whole, so there is no per-page confidence
+        // to report. An empty map keeps every page's `ocr_confidence` absent rather than
+        // pinning a document-wide number onto page 1 and leaving the rest bare (#1568). ~keep
+        ahash::AHashMap::new(),
+        // Same reasoning: this route never calls `accept_or_reject_ocr_page` per page.
+        Vec::new(),
+        OcrReadEvidence::default(),
+    ))
+}
+
+/// Backend selection and the route-specific capabilities derived from that same registry entry.
+struct ResolvedPageBackend {
+    backend: std::sync::Arc<dyn crate::plugins::OcrBackend>,
+    #[cfg(ocr_native)]
+    builtin_tesseract: bool,
+    #[cfg(ocr_native)]
+    can_retry_orientation: bool,
+    can_prove_no_admitted_images: bool,
+}
+
+/// Resolve under the registry read lock, then release it before any backend work.
+#[allow(clippy::too_many_arguments)]
+fn resolve_page_backend(
+    config: &ExtractionConfig,
+    base_ocr_config: &crate::core::config::OcrConfig,
+    #[allow(unused_variables)] has_stored_scan: bool,
+    #[allow(unused_variables)] has_detached_page: bool,
+    #[allow(unused_variables)] has_single_image: bool,
+    #[allow(unused_variables)] has_layout_detections: bool,
+    #[allow(unused_variables)] page_ocr_hints: Option<&PageOcrHints>,
+) -> OcrRunResult<ResolvedPageBackend> {
+    #[cfg(ocr_native)]
+    let can_retry_orientation;
+    #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
+    let can_prove_no_admitted_images = false;
+    #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+    let can_prove_no_admitted_images;
+    #[cfg(ocr_native)]
+    let builtin_tesseract;
+    let backend = {
+        let registry = config.plugins().ocr();
+        let registry = registry.read();
+        let backend = registry.get(&base_ocr_config.backend)?;
+        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+        if has_stored_scan && !registry.is_builtin_tesseract(&backend) {
+            return Err(
+                crate::XbergError::validation("Stored JPEG OCR requires the built-in Tesseract backend").into(),
+            );
+        }
+        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+        {
+            can_prove_no_admitted_images =
+                has_detached_page && has_single_image && registry.is_builtin_tesseract(&backend);
+        }
+        #[cfg(ocr_native)]
+        {
+            builtin_tesseract = registry.is_builtin_tesseract(&backend);
+            can_retry_orientation = !has_layout_detections && builtin_tesseract;
+        }
+        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+        if !builtin_tesseract && page_ocr_hints.is_some_and(|hints| hints.sparse_glyph_trial.is_some()) {
+            return Err(sparse_glyph_read::declined());
+        }
+        backend
+    };
+    Ok(ResolvedPageBackend {
+        backend,
+        #[cfg(ocr_native)]
+        builtin_tesseract,
+        #[cfg(ocr_native)]
+        can_retry_orientation,
+        can_prove_no_admitted_images,
+    })
+}
+
 /// Resolve the backend, the render plan and every accumulator the page batches write, or hand
 /// back the document-level answer when the backend read the whole document itself.
 #[allow(clippy::too_many_arguments)]
@@ -51,52 +194,29 @@ pub(super) async fn prepare<'a>(
     let base_ocr_config = resolved_ocr_config.as_ref();
 
     #[cfg(ocr_native)]
-    let can_retry_orientation;
-    let no_admitted_images = false;
-    #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
-    let can_prove_no_admitted_images = false;
-    #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-    let can_prove_no_admitted_images;
-    #[cfg(ocr_native)]
     let forced_layout_frames: Option<&[bool]> = {
         page_ocr_hints
             .as_ref()
             .filter(|_| config.ocr_mode.forces_all() && has_layout_detections && base_ocr_config.auto_rotate.is_none())
             .and_then(|hints| hints.layout_rasters_in_page_frame.as_deref())
     };
-    #[cfg(ocr_native)]
-    let builtin_tesseract;
-    let backend = {
-        let registry = config.plugins().ocr();
-        let registry = registry.read();
-        let backend = registry.get(&base_ocr_config.backend)?;
-        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        if has_stored_scan && !registry.is_builtin_tesseract(&backend) {
-            return Err(
-                crate::XbergError::validation("Stored JPEG OCR requires the built-in Tesseract backend").into(),
-            );
-        }
-        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        {
-            can_prove_no_admitted_images = detached_page.is_some()
-                && images.is_some_and(|images| images.len() == 1)
-                && registry.is_builtin_tesseract(&backend);
-        }
+    let ResolvedPageBackend {
+        backend,
         #[cfg(ocr_native)]
-        {
-            builtin_tesseract = registry.is_builtin_tesseract(&backend);
-            can_retry_orientation = !has_layout_detections && builtin_tesseract;
-        }
-        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        if !builtin_tesseract
-            && page_ocr_hints
-                .as_ref()
-                .is_some_and(|hints| hints.sparse_glyph_trial.is_some())
-        {
-            return Err(sparse_glyph_read::declined());
-        }
-        backend
-    };
+        builtin_tesseract,
+        #[cfg(ocr_native)]
+        can_retry_orientation,
+        can_prove_no_admitted_images,
+    } = resolve_page_backend(
+        config,
+        base_ocr_config,
+        has_stored_scan,
+        detached_page.is_some(),
+        images.is_some_and(|images| images.len() == 1),
+        has_layout_detections,
+        page_ocr_hints.as_ref(),
+    )?;
+    let no_admitted_images = false;
     // Only `ConfidenceSemantics::Legibility` backends report a `mean_text_conf` whose scale
     // means legibility; anything else (`Uncalibrated`, `None`) must never be turned into a
     // normalized confidence, or a page-rejection gate downstream would compare it against an
@@ -153,75 +273,11 @@ pub(super) async fn prepare<'a>(
     {
         tracing::debug!(backend = %ocr_config.backend, "Using document-level OCR processing");
         let result = backend.process_document(doc_path, ocr_config).await?;
-        let preprocessing = result
-            .metadata
-            .image_preprocessing
-            .clone()
-            .map(|metadata| ahash::AHashMap::from([(1, metadata)]))
-            .unwrap_or_default();
-        let mean_conf = backend_confidence_scale.and_then(|scale_max| {
-            result
-                .metadata
-                .additional
-                .get("mean_text_conf")
-                .and_then(|v| v.as_f64())
-                .map(|v| v / scale_max)
-        });
-        let backend_elements = result.ocr_elements;
-        let ocr_elements = filter_public_ocr_elements(&backend_elements, base_ocr_config);
-        let llm_usage = result.llm_usage;
-        let formulas = result.formulas;
-        let page_texts = if result.pages.is_empty() {
-            vec![result.content.clone()]
-        } else {
-            result.pages.into_iter().map(|p| p.content).collect()
-        };
-        // #1575: this route returns `None` for the structured document, so a backend
-        // warning (e.g. a document-processing capability notice) had nowhere to land and
-        // was silently dropped. Only builds a document when there is a warning to carry --
-        // `None` otherwise, matching this branch's pre-#1575 output byte-for-byte. Restricted
-        // to the single-page case: `select_pdf_document`'s `ExtractionMethod::Ocr` arm uses
-        // `ocr_doc` verbatim as *the* document when it is `Some`, and for `page_texts.len() >
-        // 1` a document built from `result.content` alone would not reflect this route's own
-        // per-page split (`page_texts`, above) -- risking a content regression worse than the
-        // warning loss this fixes. `None` still falls through to the caller's own
-        // `flat_pdf_document(text, ..)`, built from the correctly page-joined `text`, so the
-        // warning is the only thing still missing for a multi-page document-level result.
-        let ocr_doc = if result.processing_warnings.is_empty() || page_texts.len() > 1 {
-            None
-        } else {
-            let mut doc = super::document::flat_ocr_page_document(&result.content);
-            doc.processing_warnings = result.processing_warnings.clone();
-            Some(doc)
-        };
-        let mut tables = crate::types::tables::into_owned_tables(result.tables);
-        // Page numbers are 1-based; a backend that sets none leaves its table on the first page. ~keep
-        for table in &mut tables {
-            table.page_number = table.page_number.max(1);
-        }
-        return Ok(PageOcrStart::DocumentLevel(Box::new((
-            result.content,
-            mean_conf,
-            tables,
-            ocr_elements,
-            ocr_doc,
-            llm_usage,
-            page_texts,
-            None,
-            formulas,
-            // The document-level backend route returns whole-document content, not per-page
-            // paragraph geometry, so there is nothing for the document-global heuristic to
-            // cluster over here.
-            Vec::new(),
-            preprocessing,
-            // The backend judged the document as a whole, so there is no per-page confidence
-            // to report. An empty map keeps every page's `ocr_confidence` absent rather than
-            // pinning a document-wide number onto page 1 and leaving the rest bare (#1568). ~keep
-            ahash::AHashMap::new(),
-            // Same reasoning: this route never calls `accept_or_reject_ocr_page` per page.
-            Vec::new(),
-            OcrReadEvidence::default(),
-        ))));
+        return Ok(PageOcrStart::DocumentLevel(normalize_document_result(
+            result,
+            base_ocr_config,
+            backend_confidence_scale,
+        )));
     }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let preprocessing_render_dpi = configured_preprocessing_render_dpi(
@@ -431,7 +487,7 @@ pub(super) async fn prepare<'a>(
     // Warnings from the force_ocr image-XObject fallback (#1355): a page rendered
     // blank by xberg_native_pdf but carrying image XObjects the renderer couldn't paint.
     let image_fallback_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
-    let xobject_recovery_budget = crate::extractors::security::SecurityBudget::from_config(config);
+    let xobject_recovery_budget = crate::security::SecurityBudget::from_config(config);
 
     // #1444: a backend failure on one page used to propagate with `?`, aborting the whole
     // extraction and — crucially — never reaching the image-XObject fallback below, which is

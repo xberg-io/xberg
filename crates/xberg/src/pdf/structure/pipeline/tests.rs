@@ -2144,6 +2144,7 @@ mod layout_hints_and_table_stitching;
 mod loose_entry_rule;
 mod markers_and_scripts;
 mod paragraph_gaps;
+mod repeated_values;
 mod script_stacks;
 mod table_dedup;
 mod table_dominant_cleanup;

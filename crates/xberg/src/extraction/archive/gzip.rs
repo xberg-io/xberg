@@ -9,7 +9,7 @@
 
 use super::{ArchiveEntry, ArchiveMetadata, DecompressedBudget, MemberContents};
 use crate::error::{Result, XbergError};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use ahash::AHashMap;
 use flate2::bufread::GzDecoder;
 use std::io::{self, Read};

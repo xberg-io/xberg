@@ -4,7 +4,7 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::transform::normalize_line_endings;
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::{
+use crate::security::{
     SecurityBudget, SecurityLimits, charge_child_output, is_cancelled, table_grid_cells,
 };
 use crate::plugins::{InternalDocumentExtractor, Plugin};
@@ -1023,7 +1023,7 @@ mod tests;
 mod sniff_limit_tests {
     use super::*;
     use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     #[test]
     fn attachments_are_sniffed_under_the_configured_limits() {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use xberg_native_pdf::PdfDocument;
 
 use crate::ocr_pixel_phase_fixture as fixture;

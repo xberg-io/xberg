@@ -28,7 +28,7 @@
 //! ```
 
 use crate::error::{Result, XbergError};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::{EmailExtractionResult, ProcessingWarning};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};

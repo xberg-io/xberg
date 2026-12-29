@@ -26,9 +26,7 @@ mod crawl_handle;
 mod extract_impl;
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub(crate) mod layout_region_text;
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub use layout_region_text::{LayoutRegionText, LayoutRegionTextExtraction};
+pub use crate::core::layout_region_text::{LayoutRegionText, LayoutRegionTextExtraction};
 pub mod seams;
 
 /// Generic, MIT-clean structured-extraction mechanism (rasterize, chunk, schema,
@@ -222,13 +220,13 @@ impl Engine {
         options: &ExtractOptions,
     ) -> Result<LayoutRegionTextExtraction> {
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
-        let pending: layout_region_text::RegionTextCollector = Default::default();
+        let pending: crate::core::layout_pages::RegionTextCollector = Default::default();
         selection.region_text = Some(Arc::clone(&pending));
         let extraction =
             Box::pin(self.extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection))
                 .await?;
         let pending = std::mem::take(&mut *pending.lock());
-        Ok(layout_region_text::finish(extraction, pending))
+        Ok(crate::core::layout_region_text::finish(extraction, pending))
     }
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -315,7 +313,7 @@ impl Engine {
         #[cfg(feature = "tokio-runtime")]
         {
             let max_findings = max_findings.unwrap_or(crate::text::redaction::external::DEFAULT_MAX_FINDINGS);
-            let default_limits = crate::extractors::security::SecurityLimits::default();
+            let default_limits = crate::security::SecurityLimits::default();
             let security_max = crate::text::redaction::external::security_finding_limit(
                 config.security_limits.as_ref().unwrap_or(&default_limits),
             );

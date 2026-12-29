@@ -6,7 +6,7 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 #[cfg(feature = "office")]
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;

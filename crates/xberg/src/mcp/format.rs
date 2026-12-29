@@ -268,7 +268,7 @@ mod tests {
 
     fn hardened_operator() -> ExtractionConfig {
         ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_archive_size: 1024 * 1024,
                 max_pages: Some(50),
                 ..Default::default()
@@ -357,7 +357,7 @@ mod tests {
 
         assert_eq!(
             config.security_limits.expect("caller limits stay set").max_archive_size,
-            crate::extractors::security::SecurityLimits::default().max_archive_size
+            crate::security::SecurityLimits::default().max_archive_size
         );
     }
 }

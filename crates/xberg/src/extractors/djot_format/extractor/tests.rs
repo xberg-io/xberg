@@ -6,7 +6,7 @@ async fn should_charge_all_djot_table_cells_to_the_configured_limit() {
     let content = b"| a | b |\n|---|---|\n| c | d |\n\nBetween tables.\n\n| e | f |\n|---|---|\n| g | h |\n";
     for (limit, succeeds) in [(3, false), (7, false), (8, true)] {
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_table_cells: limit,
                 ..Default::default()
             }),
@@ -36,7 +36,7 @@ async fn should_charge_empty_cells_in_ragged_djot_rows() {
     let content = b"| a |\n|---|\n| b | c |\n| d |\n";
     for limit in [5, 6] {
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_table_cells: limit,
                 ..Default::default()
             }),

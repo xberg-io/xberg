@@ -29,7 +29,7 @@ pub(in crate::extractors) fn referenced_objects(
     let limits = config.security_limits.clone().unwrap_or_default();
     if config.max_archive_depth == 0
         || limits.max_files_in_archive == 0
-        || crate::extractors::security::is_cancelled(config)
+        || crate::security::is_cancelled(config)
     {
         return Vec::new();
     }
@@ -39,7 +39,7 @@ pub(in crate::extractors) fn referenced_objects(
         .descendants()
         .filter(|node| node.has_tag_name((DRAW_NS, "object-ole")))
     {
-        if crate::extractors::security::is_cancelled(config) || names.len() >= limits.max_files_in_archive {
+        if crate::security::is_cancelled(config) || names.len() >= limits.max_files_in_archive {
             break;
         }
         if let Some(path) = object.attribute((XLINK_NS, "href")).and_then(package_path)

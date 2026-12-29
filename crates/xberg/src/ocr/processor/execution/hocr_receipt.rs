@@ -5,7 +5,7 @@ use super::fragmented_tables::{
     reconcile_retained_table_leaders,
 };
 use super::sort_ocr_line_word_refs;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use crate::ocr::hocr_parser::DictionaryLineFilter;
 use crate::ocr::hocr_parser::parse_hocr_without_claimed_table_rows;

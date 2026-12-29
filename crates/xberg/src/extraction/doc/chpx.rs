@@ -2,7 +2,7 @@
 
 use super::{DOC_WARNING_SOURCE, normalized_doc_character, papx};
 use crate::error::{Result, XbergError};
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::types::{AnnotationKind, ProcessingWarning, TextAnnotation};
 
 #[path = "style_scripts.rs"]

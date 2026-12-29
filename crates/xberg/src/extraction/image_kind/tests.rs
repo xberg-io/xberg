@@ -2,7 +2,7 @@
 //! to keep that file under the line-count limit.
 
 use super::*;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 use image::{ImageBuffer, Rgba};
 

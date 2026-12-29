@@ -67,15 +67,19 @@ fn assert_painted_exhibit_table(bytes: &[u8], last_identifier: &str) {
             .filter(|node| node.page == Some(92) && node.content.text() == Some(expected))
             .count()
     };
-    assert_eq!(page_92("A LLP"), 1);
-    let names = result
-        .tables
-        .iter()
-        .filter(|table| table.page_number == 92)
-        .flat_map(|table| table.cells.iter().flatten())
-        .filter(|cell| cell.contains("Fujian Wei Ya Culture Communication Co., Ltd."))
-        .count();
-    assert_eq!(names, 1, "the table on page 92 holds the whole name");
+    assert_eq!(page_92("A LLP"), 0, "a cut copy of `JLKZ CPA LLP` follows the table");
+    let names = |name: &str| {
+        let tables = result.tables.iter().filter(|table| table.page_number == 92);
+        let cells = tables.flat_map(|table| table.cells.iter().flatten());
+        cells.filter(|cell| cell.contains(name)).count()
+    };
+    assert_eq!(
+        names("JLKZ CPA LLP"),
+        2,
+        "the table on page 92 holds the whole name twice"
+    );
+    let name = "Fujian Wei Ya Culture Communication Co., Ltd.";
+    assert_eq!(names(name), 1, "the table on page 92 holds the whole name");
     assert_eq!(page_92("Wei Y"), 0, "a cut copy of the name follows the table");
     assert!(
         document.nodes.iter().all(|node| {

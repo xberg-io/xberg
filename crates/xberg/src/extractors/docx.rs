@@ -8,7 +8,7 @@ use crate::core::config::ExtractionConfig;
 use crate::extraction::office_metadata;
 use crate::extraction::package::Package;
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::internal::{InternalDocument, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE};
@@ -1026,7 +1026,7 @@ fn parse_docx_core(
     output_format: crate::core::config::OutputFormat,
     inject_placeholders: bool,
     mut budget: SecurityBudget,
-    limits: crate::extractors::security::SecurityLimits,
+    limits: crate::security::SecurityLimits,
     parse_options: crate::extraction::docx::parser::ParseOptions,
     cancel: Option<&CancellationToken>,
 ) -> crate::error::Result<DocxParseResult> {
@@ -1388,7 +1388,7 @@ impl DocxExtractor {
         check_cancelled(cancel)?;
         // A second, independent open of the bytes `parse_docx_core` read: it is checked against
         // the same limits here rather than relying on the order of the two.
-        let open_package = |content: Bytes, limits: &crate::extractors::security::SecurityLimits| {
+        let open_package = |content: Bytes, limits: &crate::security::SecurityLimits| {
             Package::open(Cursor::new(content), limits)
         };
         let mut package = {
@@ -1630,7 +1630,7 @@ impl DocxExtractor {
             // past the package root is rejected. A leading `/` re-roots to the package root.
             let member = source_path
                 .as_deref()
-                .and_then(|target| crate::extractors::security::resolve_container_entry("word", target).ok());
+                .and_then(|target| crate::security::resolve_container_entry("word", target).ok());
             // Taken from the parsed element list, not by searching rendered markdown for a
             // placeholder: `to_markdown` renders every drawing to the same `![alt](image)`
             // target, so the per-image key this used to look for never existed and every image
@@ -1659,7 +1659,7 @@ impl DocxExtractor {
             let filtered_out = config.content_filter.as_ref().is_some_and(|filter| match image.origin {
                 PartOrigin::Header => !filter.include_headers,
                 PartOrigin::Footer => !filter.include_footers,
-                PartOrigin::Note(..) => false,
+                PartOrigin::Note => false,
             });
             if filtered_out || !listed_members.insert(image.path.clone()) {
                 continue;
@@ -2373,6 +2373,32 @@ mod tests {
         let extracted = extract_with_images(&data).await;
 
         assert_eq!(extracted.images.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_image_whose_deletion_is_tracked_is_not_listed() {
+        let picture = picture_paragraph("rId1", "old logo");
+        let run = picture.trim_start_matches("<w:p>").trim_end_matches("</w:p>");
+        let document = format!(
+            r#"<w:document {PART_NS}><w:body><w:p><w:r><w:t>Kept</w:t></w:r><w:del w:id="9" w:author="A">{run}</w:del></w:p>{}</w:body></w:document>"#,
+            picture_paragraph("rId2", "new logo")
+        );
+        let document_rels = rels_part(&[("rId1", "image", "media/old.png"), ("rId2", "image", "media/new.png")]);
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/_rels/document.xml.rels", &document_rels),
+            ("word/media/old.png", "old bytes"),
+            ("word/media/new.png", "new bytes"),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        let paths: Vec<Option<&str>> = extracted
+            .images
+            .iter()
+            .map(|image| image.source_path.as_deref())
+            .collect();
+        assert_eq!(paths, vec![Some("media/new.png")]);
     }
 
     #[tokio::test]
@@ -4145,6 +4171,487 @@ mod tests {
         let plain = crate::rendering::render_plain(&internal);
         assert!(!plain.contains("Removed"), "{plain}");
         assert!(plain.contains("Live comment text."), "{plain}");
+    }
+
+    /// The text of a deletion is in `w:delText`, but what else it holds looks like live content.
+    #[tokio::test]
+    async fn a_tracked_deletion_takes_its_tabs_symbols_boxes_and_equations_with_it() {
+        const TEXT_BOX: &str = r#"<w:txbxContent><w:p><w:r><w:t>BOX</w:t></w:r></w:p></w:txbxContent>"#;
+        let deleted = [
+            r#"<w:r><w:delText>gone</w:delText><w:tab/><w:br/><w:cr/><w:noBreakHyphen/></w:r>"#.to_string(),
+            r#"<w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r>"#.to_string(),
+            r#"<m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath>"#.to_string(),
+            r#"<m:oMathPara><m:oMath><m:r><m:t>y=2</m:t></m:r></m:oMath></m:oMathPara>"#.to_string(),
+            format!(r#"<w:r><w:pict><v:shape><v:textbox>{TEXT_BOX}</v:textbox></v:shape></w:pict></w:r>"#),
+            format!(r#"<w:r><w:drawing><wps:wsp><wps:txbx>{TEXT_BOX}</wps:txbx></wps:wsp></w:drawing></w:r>"#),
+        ];
+        for deleted in deleted {
+            let document_xml = format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:r><w:t>Kept</w:t></w:r><w:del w:id="1" w:author="A">{deleted}</w:del><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"#
+            );
+            let internal = DocxExtractor::new()
+                .extract_content(&build_test_docx(&document_xml), DOCX_MIME, &ExtractionConfig::default())
+                .await
+                .unwrap();
+            assert_eq!(
+                crate::rendering::render_plain(&internal).trim(),
+                "Kepttext",
+                "{deleted}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_note_or_comment_referenced_only_from_a_tracked_deletion_is_dropped() {
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>First</w:t></w:r><w:del w:id="9" w:author="A"><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:commentReference w:id="0"/></w:r></w:del></w:p>
+    <w:p><w:r><w:t>Second</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>
+    <w:p><w:r><w:t>Third</w:t></w:r><w:r><w:commentReference w:id="1"/></w:r></w:p>
+  </w:body>
+</w:document>"#;
+        let footnotes_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:footnote w:id="1"><w:p><w:r><w:t>Removed note text.</w:t></w:r></w:p></w:footnote>
+  <w:footnote w:id="2"><w:p><w:r><w:t>Kept note text.</w:t></w:r></w:p></w:footnote>
+</w:footnotes>"#;
+        let comments_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:comment w:id="0" w:author="A"><w:p><w:r><w:t>Removed comment text.</w:t></w:r></w:p></w:comment>
+  <w:comment w:id="1" w:author="A"><w:p><w:r><w:t>Kept comment text.</w:t></w:r></w:p></w:comment>
+</w:comments>"#;
+        let data = build_test_docx_with_files(
+            document_xml,
+            &[
+                ("word/footnotes.xml", footnotes_xml),
+                ("word/comments.xml", comments_xml),
+            ],
+        );
+        let internal = DocxExtractor::new()
+            .extract_content(&data, DOCX_MIME, &ExtractionConfig::default())
+            .await
+            .unwrap();
+        let plain = crate::rendering::render_plain(&internal);
+        assert!(!plain.contains("Removed"), "{plain}");
+        assert!(plain.contains("Second[^1]"), "later note is numbered 1: {plain}");
+        assert!(plain.contains("Kept note text."), "{plain}");
+        assert!(plain.contains("Kept comment text."), "{plain}");
+    }
+
+    /// Headers, footers and notes count for what a deletion takes with it, both ways: a comment
+    /// deleted there goes, and one that is still referenced there stays.
+    #[tokio::test]
+    async fn deletions_in_headers_and_notes_take_their_comments_with_them() {
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let comment_mark = |id: u32| format!(r#"<w:r><w:commentReference w:id="{id}"/></w:r>"#);
+        let note_mark = |id: u32| format!(r#"<w:r><w:footnoteReference w:id="{id}"/></w:r>"#);
+        let deleted = |runs: &str| format!(r#"<w:del w:id="9" w:author="A">{runs}</w:del>"#);
+
+        let document_xml = with_default_hf_sect(&format!(
+            r#"<w:document {NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r>{}{}{}</w:p></w:body></w:document>"#,
+            note_mark(2),
+            deleted(&note_mark(1)),
+            deleted(&comment_mark(1)),
+        ));
+        // Comment 0 is deleted in the header and comment 1 only in the body.
+        let header_xml = format!(
+            r#"<w:hdr {NS}><w:p><w:r><w:t>Head</w:t></w:r>{}{}</w:p></w:hdr>"#,
+            deleted(&comment_mark(0)),
+            comment_mark(1),
+        );
+        // Note 1 goes with its reference and takes comment 2 along. Note 2 stays and deletes comment 3.
+        let footnotes_xml = format!(
+            r#"<w:footnotes {NS}><w:footnote w:id="1"><w:p><w:r><w:t>Removed note</w:t></w:r>{}</w:p></w:footnote><w:footnote w:id="2"><w:p><w:r><w:t>Kept note</w:t></w:r>{}{}</w:p></w:footnote></w:footnotes>"#,
+            comment_mark(2),
+            deleted(&comment_mark(3)),
+            comment_mark(4),
+        );
+        let comments: String = ["Removed", "Kept", "Removed", "Removed", "Kept"]
+            .iter()
+            .enumerate()
+            .map(|(id, text)| {
+                format!(r#"<w:comment w:id="{id}" w:author="A"><w:p><w:r><w:t>{text} comment {id}</w:t></w:r></w:p></w:comment>"#)
+            })
+            .collect();
+        let comments_xml = format!("<w:comments {NS}>{comments}</w:comments>");
+        let rels = hf_rels(&[("word/header1.xml", ""), ("word/footer1.xml", "")]);
+        let data = build_test_docx_with_files(
+            &document_xml,
+            &[
+                ("word/header1.xml", &header_xml),
+                ("word/footer1.xml", &format!("<w:ftr {NS}><w:p/></w:ftr>")),
+                ("word/footnotes.xml", &footnotes_xml),
+                ("word/comments.xml", &comments_xml),
+                ("word/_rels/document.xml.rels", &rels),
+            ],
+        );
+        let internal = DocxExtractor::new()
+            .extract_content(&data, DOCX_MIME, &ExtractionConfig::default())
+            .await
+            .unwrap();
+        let plain = crate::rendering::render_plain(&internal);
+        assert!(!plain.contains("Removed"), "{plain}");
+        for kept in ["Kept note", "Kept comment 1", "Kept comment 4"] {
+            assert!(plain.contains(kept), "{kept}: {plain}");
+        }
+    }
+
+    /// A note can refer to one that is defined before or after it, also across the footnotes and
+    /// endnotes. What a deletion takes with it is the same in every order.
+    #[tokio::test]
+    async fn the_order_of_the_notes_does_not_decide_which_ones_a_deletion_takes() {
+        let mark = |kind: &str, id: u32| format!(r#"<w:r><w:{kind}Reference w:id="{id}"/></w:r>"#);
+        let deleted = |runs: &str| format!(r#"<w:del w:id="9" w:author="A">{runs}</w:del>"#);
+        for (target, other) in [
+            ("footnote", "footnote"),
+            ("footnote", "endnote"),
+            ("endnote", "footnote"),
+            ("endnote", "endnote"),
+        ] {
+            for (is_first, is_kept) in [(true, true), (true, false), (false, true), (false, false)] {
+                // The body deletes its reference to the target and the other note still has one, or
+                // the only reference to the target is deleted in the other note.
+                let (in_body, in_other) = if is_kept {
+                    (deleted(&mark(target, 1)), mark(target, 1))
+                } else {
+                    (String::new(), deleted(&mark(target, 1)))
+                };
+                let document = format!(
+                    r#"<w:document {PART_NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r>{}{in_body}</w:p></w:body></w:document>"#,
+                    mark(other, 2)
+                );
+                let mut notes = [
+                    (
+                        target,
+                        format!(
+                            r#"<w:{target} w:id="1"><w:p><w:r><w:t>Target note</w:t></w:r></w:p>{}</w:{target}>"#,
+                            picture_paragraph("rId1", "chart")
+                        ),
+                    ),
+                    (
+                        other,
+                        format!(
+                            r#"<w:{other} w:id="2"><w:p><w:r><w:t>Other note</w:t></w:r>{in_other}</w:p></w:{other}>"#
+                        ),
+                    ),
+                ];
+                if !is_first {
+                    notes.reverse();
+                }
+                let part = |kind: &str| {
+                    let notes: String = notes
+                        .iter()
+                        .filter(|(note_kind, _)| *note_kind == kind)
+                        .map(|(_, note)| note.as_str())
+                        .collect();
+                    format!("<w:{kind}s {PART_NS}>{notes}</w:{kind}s>")
+                };
+                let data = docx_package(&[
+                    ("word/document.xml", &document),
+                    ("word/footnotes.xml", &part("footnote")),
+                    ("word/endnotes.xml", &part("endnote")),
+                    (
+                        &format!("word/_rels/{target}s.xml.rels"),
+                        &rels_part(&[("rId1", "image", "media/chart.png")]),
+                    ),
+                    ("word/media/chart.png", "chart bytes"),
+                ]);
+
+                let extracted = extract_with_images(&data).await;
+
+                let case = format!("{target} in {other}, first: {is_first}, kept: {is_kept}");
+                let plain = crate::rendering::render_plain(&extracted);
+                assert_eq!(plain.contains("Target note"), is_kept, "{case}: {plain}");
+                assert!(plain.contains("Other note"), "{case}: {plain}");
+                assert_eq!(extracted.images.len(), usize::from(is_kept), "{case}");
+            }
+        }
+    }
+
+    /// The text of a text box does not show its references, but they count as well.
+    #[tokio::test]
+    async fn a_comment_that_a_text_box_still_refers_to_stays() {
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape""#;
+        let mark = r#"<w:r><w:commentReference w:id="7"/></w:r>"#;
+        let deleted = |runs: &str| format!(r#"<w:del w:id="9" w:author="A">{runs}</w:del>"#);
+        let text_box = |runs: &str| {
+            let content = format!(r#"<w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r>{runs}</w:p></w:txbxContent>"#);
+            [
+                format!(r#"<w:r><w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict></w:r>"#),
+                format!(r#"<w:r><w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing></w:r>"#),
+            ]
+        };
+        let comments = format!(
+            r#"<w:comments {NS}><w:comment w:id="7" w:author="A"><w:p><w:r><w:t>Remark</w:t></w:r></w:p></w:comment></w:comments>"#
+        );
+        for form in 0..2 {
+            for (runs, is_kept) in [
+                (format!("{}{}", deleted(mark), text_box(mark)[form]), true),
+                (format!("{}{}", deleted(mark), text_box("")[form]), false),
+                (text_box(&deleted(mark))[form].clone(), false),
+                (deleted(&text_box(mark)[form]), false),
+                (text_box(mark)[form].clone(), true),
+            ] {
+                let document = format!(
+                    r#"<w:document {NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r>{runs}</w:p></w:body></w:document>"#
+                );
+                let data = build_test_docx_with_files(&document, &[("word/comments.xml", &comments)]);
+                let internal = DocxExtractor::new()
+                    .extract_content(&data, DOCX_MIME, &ExtractionConfig::default())
+                    .await
+                    .unwrap();
+                let plain = crate::rendering::render_plain(&internal);
+                assert_eq!(plain.contains("Remark"), is_kept, "{runs}: {plain}");
+            }
+        }
+    }
+
+    /// A paragraph that deletes its reference to note 7 and comment 7.
+    const DELETED_MARKS: &str = r#"<w:p><w:del w:id="9" w:author="A"><w:r><w:footnoteReference w:id="7"/><w:commentReference w:id="7"/></w:r></w:del></w:p>"#;
+
+    /// Whether note 7 and comment 7 stay next to what refers to them: `body`, the last runs of the
+    /// note itself and `other_notes`.
+    async fn note_and_comment_7_stay(body: &str, in_note: &str, other_notes: &str) -> (bool, bool) {
+        let document = format!(
+            r#"<w:document {PART_NS} xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p>{body}</w:body></w:document>"#
+        );
+        let footnotes = format!(
+            r#"<w:footnotes {PART_NS}>{other_notes}<w:footnote w:id="7"><w:p><w:r><w:t>The note</w:t></w:r>{in_note}</w:p>{}</w:footnote></w:footnotes>"#,
+            picture_paragraph("rId1", "chart")
+        );
+        let comments = format!(
+            r#"<w:comments {PART_NS}><w:comment w:id="7" w:author="A"><w:p><w:r><w:t>The comment</w:t></w:r></w:p></w:comment></w:comments>"#
+        );
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/footnotes.xml", &footnotes),
+            ("word/comments.xml", &comments),
+            (
+                "word/_rels/footnotes.xml.rels",
+                &rels_part(&[("rId1", "image", "media/chart.png")]),
+            ),
+            ("word/media/chart.png", "chart bytes"),
+        ]);
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::extraction::ImageExtractionConfig {
+                extract_images: true,
+                ..Default::default()
+            }),
+            content_filter: Some(crate::core::config::ContentFilterConfig {
+                include_hidden_text: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let extracted = DocxExtractor::new()
+            .extract_content(&data, DOCX_MIME, &config)
+            .await
+            .unwrap();
+        let plain = crate::rendering::render_plain(&extracted);
+        let has_note = plain.contains("The note");
+        let has_picture = extracted
+            .images
+            .iter()
+            .any(|image| image.source_path.as_deref() == Some("media/chart.png"));
+        assert_eq!(has_picture, has_note, "{body}: {plain}");
+        (has_note, plain.contains("The comment"))
+    }
+
+    /// A reference counts by where it stands, and both XML forms of it are the same.
+    #[tokio::test]
+    async fn only_a_reference_in_kept_content_keeps_what_a_deletion_refers_to() {
+        const VANISH: &str = "<w:rPr><w:vanish/></w:rPr>";
+        for marks in [
+            r#"<w:footnoteReference w:id="7"/><w:commentReference w:id="7"/>"#,
+            r#"<w:footnoteReference w:id="7"></w:footnoteReference><w:commentReference w:id="7"></w:commentReference>"#,
+            r#"<w:footnoteReference w:id="&#55;"/><w:commentReference w:id="&#x37;"/>"#,
+        ] {
+            let moved =
+                |content: &str| format!(r#"<w:p><w:moveFrom w:id="8" w:author="A">{content}</w:moveFrom></w:p>"#);
+            let mut cases = vec![
+                (format!("<w:p><w:r>{marks}</w:r></w:p>"), true),
+                (format!("<w:p><w:r>{VANISH}{marks}</w:r></w:p>"), false),
+                (moved(&format!("<w:r>{marks}</w:r>")), false),
+                (
+                    format!(r#"<w:p><w:del w:id="8" w:author="A"><w:r>{marks}</w:r></w:del></w:p>"#),
+                    false,
+                ),
+            ];
+            for run_properties in ["", VANISH] {
+                let content = format!(
+                    "<w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r><w:r>{run_properties}{marks}</w:r></w:p></w:txbxContent>"
+                );
+                for text_box in [
+                    format!("<w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict>"),
+                    format!("<w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing>"),
+                ] {
+                    let is_shown = run_properties.is_empty();
+                    cases.push((format!("<w:p><w:r>{text_box}</w:r></w:p>"), is_shown));
+                    cases.push((format!("<w:p><w:r>{VANISH}{text_box}</w:r></w:p>"), false));
+                    cases.push((moved(&format!("<w:r>{text_box}</w:r>")), false));
+                }
+            }
+            for (other, is_kept) in cases {
+                let stays = note_and_comment_7_stay(&format!("{DELETED_MARKS}{other}"), "", "").await;
+                assert_eq!(stays, (is_kept, is_kept), "{other}");
+            }
+        }
+    }
+
+    /// A hidden reference counts for nothing, but a deletion around it takes the note and the comment
+    /// with it, also when the reference is in a text box.
+    #[tokio::test]
+    async fn a_deletion_takes_what_a_hidden_reference_in_it_refers_to() {
+        let hidden =
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:footnoteReference w:id="7"/><w:commentReference w:id="7"/></w:r>"#;
+        let content = format!("<w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r>{hidden}</w:p></w:txbxContent>");
+        for runs in [
+            hidden.to_string(),
+            format!("<w:r><w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict></w:r>"),
+            format!("<w:r><w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing></w:r>"),
+        ] {
+            let deleted = format!(r#"<w:p><w:del w:id="8" w:author="A">{runs}</w:del></w:p>"#);
+            assert_eq!(
+                note_and_comment_7_stay(&deleted, "", "").await,
+                (false, false),
+                "{runs}"
+            );
+            let not_deleted = format!("<w:p>{runs}</w:p>");
+            assert_eq!(
+                note_and_comment_7_stay(&not_deleted, "", "").await,
+                (true, true),
+                "{runs}"
+            );
+        }
+    }
+
+    /// The deletion of a row or cell is marked in its properties, also in the table of a text box.
+    #[tokio::test]
+    async fn a_deleted_row_or_cell_of_a_text_box_takes_its_references_with_it() {
+        let marks = r#"<w:r><w:footnoteReference w:id="7"/><w:commentReference w:id="7"/></w:r>"#;
+        for (row_mark, cell_mark, is_kept) in [
+            (r#"<w:del w:id="8" w:author="A"/>"#, "", false),
+            (r#"<w:del w:id="8" w:author="A"></w:del>"#, "", false),
+            ("", r#"<w:cellDel w:id="8" w:author="A"/>"#, false),
+            ("<w:cantSplit/>", "<w:noWrap/>", true),
+            // The old properties of a tracked change delete nothing.
+            (
+                r#"<w:trPrChange w:id="8" w:author="A"><w:trPr><w:del w:id="9" w:author="A"/></w:trPr></w:trPrChange>"#,
+                r#"<w:tcPrChange w:id="8" w:author="A"><w:tcPr><w:cellDel w:id="9" w:author="A"/></w:tcPr></w:tcPrChange>"#,
+                true,
+            ),
+        ] {
+            let content = format!(
+                "<w:txbxContent><w:tbl><w:tr><w:trPr>{row_mark}</w:trPr><w:tc><w:tcPr>{cell_mark}</w:tcPr><w:p>{marks}</w:p></w:tc></w:tr></w:tbl><w:p/></w:txbxContent>"
+            );
+            for text_box in [
+                format!("<w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict>"),
+                format!("<w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing>"),
+            ] {
+                let body = format!("<w:p><w:r>{text_box}</w:r></w:p>");
+                let stays = note_and_comment_7_stay(&body, "", "").await;
+                assert_eq!(stays, (is_kept, is_kept), "{row_mark}{cell_mark}: {text_box}");
+            }
+        }
+    }
+
+    /// Notes that refer to themselves or to each other don't keep each other. Only kept content
+    /// outside of them does, or that nothing at all leads to them.
+    #[tokio::test]
+    async fn notes_that_refer_to_each_other_do_not_outlive_a_deletion() {
+        let note = |id: u32| format!(r#"<w:r><w:footnoteReference w:id="{id}"/></w:r>"#);
+        let comment = r#"<w:r><w:commentReference w:id="7"/></w:r>"#;
+        let deleted_row = format!(
+            r#"<w:tbl><w:tr><w:trPr><w:del w:id="8" w:author="A"/></w:trPr><w:tc><w:p>{}</w:p></w:tc></w:tr></w:tbl>"#,
+            note(7)
+        );
+        let kept = format!("<w:p>{}</w:p>", note(8));
+        let itself = (format!("{}{comment}", note(7)), String::new());
+        let each_other = (
+            note(8),
+            format!(
+                r#"<w:footnote w:id="8"><w:p><w:r><w:t>Next note</w:t></w:r>{}{comment}</w:p></w:footnote>"#,
+                note(7)
+            ),
+        );
+        for ((in_note, other_notes), body, is_kept) in [
+            (&itself, deleted_row.clone(), false),
+            (&itself, String::new(), true),
+            (&each_other, deleted_row.clone(), false),
+            (&each_other, format!("{deleted_row}{kept}"), true),
+            (&each_other, String::new(), true),
+        ] {
+            let stays = note_and_comment_7_stay(&body, in_note, other_notes).await;
+            assert_eq!(stays, (is_kept, is_kept), "{body} with {in_note}");
+        }
+    }
+
+    /// The separator lines above the notes are not written, so what they refer to doesn't count.
+    #[tokio::test]
+    async fn a_reference_in_a_note_separator_keeps_nothing() {
+        let content =
+            r#"<w:p><w:r><w:separator/><w:footnoteReference w:id="7"/><w:commentReference w:id="7"/></w:r></w:p>"#;
+        for (note, is_kept) in [
+            (r#"w:id="-1""#, false),
+            (r#"w:id="5" w:type="continuationSeparator""#, false),
+            (r#"w:id="5""#, true),
+        ] {
+            let other_note = format!("<w:footnote {note}>{content}</w:footnote>");
+            let body = format!(r#"{DELETED_MARKS}<w:p><w:r><w:footnoteReference w:id="5"/></w:r></w:p>"#);
+            let stays = note_and_comment_7_stay(&body, "", &other_note).await;
+            assert_eq!(stays, (is_kept, is_kept), "{note}");
+        }
+    }
+
+    /// `<w:footnoteReference w:id="3"></w:footnoteReference>` is the same reference as the
+    /// self-closing one, and `&#51;` is the same id as `3`.
+    #[tokio::test]
+    async fn every_xml_form_of_a_note_or_comment_reference_reads_the_same() {
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let note = |kind: &str| {
+            format!(
+                r#"<w:{kind}s {NS}><w:{kind} w:id="3" w:author="A"><w:p><w:r><w:t>The {kind}</w:t></w:r></w:p></w:{kind}></w:{kind}s>"#
+            )
+        };
+        let mut texts = Vec::new();
+        for (attributes, is_paired) in [(r#"w:id="3""#, false), (r#"w:id="3""#, true), (r#"w:id="&#51;""#, true)] {
+            let reference = |kind: &str| {
+                let end = if is_paired {
+                    format!("></w:{kind}Reference>")
+                } else {
+                    "/>".to_string()
+                };
+                format!("<w:r><w:t>Before the {kind}</w:t><w:{kind}Reference {attributes}{end}</w:r>")
+            };
+            let document = format!(
+                "<w:document {NS}><w:body><w:p>{}</w:p><w:p>{}</w:p><w:p>{}</w:p></w:body></w:document>",
+                reference("footnote"),
+                reference("endnote"),
+                reference("comment")
+            );
+            let data = build_test_docx_with_files(
+                &document,
+                &[
+                    ("word/footnotes.xml", &note("footnote")),
+                    ("word/endnotes.xml", &note("endnote")),
+                    ("word/comments.xml", &note("comment")),
+                ],
+            );
+            let internal = DocxExtractor::new()
+                .extract_content(&data, DOCX_MIME, &ExtractionConfig::default())
+                .await
+                .unwrap();
+            texts.push(crate::rendering::render_plain(&internal));
+        }
+        let expected = "Before the footnote[^1]";
+        assert!(
+            texts[0].contains(expected) && texts[0].contains("The comment"),
+            "{}",
+            texts[0]
+        );
+        assert_eq!(texts[1], texts[0]);
+        assert_eq!(texts[2], texts[0]);
     }
 
     #[tokio::test]
@@ -6596,7 +7103,7 @@ mod tests {
 
         let extractor = DocxExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 3,
                 ..Default::default()
             }),
@@ -6639,7 +7146,7 @@ mod tests {
 
         let extractor = DocxExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 50,
                 ..Default::default()
             }),
@@ -6827,8 +7334,8 @@ mod tests {
         );
     }
 
-    fn limits_with_member_cap(max_content_size: usize) -> crate::extractors::security::SecurityLimits {
-        crate::extractors::security::SecurityLimits {
+    fn limits_with_member_cap(max_content_size: usize) -> crate::security::SecurityLimits {
+        crate::security::SecurityLimits {
             max_content_size,
             max_compression_ratio: 10_000,
             ..Default::default()
@@ -7109,7 +7616,7 @@ mod tests {
     /// ceiling". One entry past that default must be rejected.
     #[tokio::test]
     async fn test_docx_extract_content_rejects_archive_over_default_entry_limit() {
-        let default_limit = crate::extractors::security::SecurityLimits::default().max_files_in_archive;
+        let default_limit = crate::security::SecurityLimits::default().max_files_in_archive;
         let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:body>
@@ -7171,7 +7678,7 @@ mod tests {
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
             xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>{body}</w:body></w:document>"#
         );
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let mut budget = SecurityBudget::from_limits(&limits);
         crate::extraction::docx::parser::parse_document(&build_test_docx(&document_xml), &mut budget, &limits)
             .unwrap()

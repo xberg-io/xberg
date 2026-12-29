@@ -1,5 +1,5 @@
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::ocr::preprocessing::geometry_evidence::WordInventory;
 use crate::ocr_receipt::OcrReadReceipt;
 use crate::types::document_structure::ContentLayer;

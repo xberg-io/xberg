@@ -1059,7 +1059,7 @@ fn process_single_page_with_folio(
         let mut paragraphs = if let Some(ref hints) = page_hints {
             let wrapper_ownership = wrapper_ownership_by_hint(hints, &hint_validations);
             if use_layout_reading_order
-                && crate::extractors::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership)
+                && crate::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership)
             {
                 process_layout_segment_groups(
                     page_segments,
@@ -1144,8 +1144,15 @@ const TABLE_SPILL_MIN_PARAGRAPH_OVERLAP: f64 = 0.2;
 ///
 /// The page-level dominance guards activate the cleanup. Removal requires one
 /// overlapping table to account for every occurrence of each exact word in the
-/// paragraph. Order and cell boundaries do not affect that evidence.
-fn suppress_table_dominant_paragraph_spill(pages: &mut [Vec<PdfParagraph>], emitted_tables: &[crate::types::Table]) {
+/// paragraph, and the page's tables to account for every copy of it that the page prints in their boxes
+/// (`printed`, one entry per page): a copy the cells do not hold was kept as text on purpose. Order and cell
+/// boundaries do not affect that evidence.
+fn suppress_table_dominant_paragraph_spill(
+    pages: &mut [Vec<PdfParagraph>],
+    emitted_tables: &[crate::types::Table],
+    printed: &[ahash::AHashMap<String, usize>],
+) {
+    let none_printed = ahash::AHashMap::new();
     for (page_index, paragraphs) in pages.iter_mut().enumerate() {
         let page_number = page_index.saturating_add(1) as u32;
         let page_tables = emitted_tables
@@ -1195,7 +1202,8 @@ fn suppress_table_dominant_paragraph_spill(pages: &mut [Vec<PdfParagraph>], emit
             continue;
         }
         let before = paragraphs.len();
-        paragraphs.retain(|paragraph| !is_table_crop_spill(paragraph, &spill_tables));
+        let printed = printed.get(page_index).unwrap_or(&none_printed);
+        paragraphs.retain(|paragraph| !is_table_crop_spill(paragraph, &spill_tables, printed));
         tracing::debug!(
             page = page_number,
             body_rows,
@@ -1223,7 +1231,28 @@ fn exact_word_counts<'a>(words: impl Iterator<Item = &'a str>) -> ahash::AHashMa
     counts
 }
 
-fn is_table_crop_spill(paragraph: &PdfParagraph, tables: &[SpillTable<'_>]) -> bool {
+/// How often the page prints each word inside a table's box, where its tables are long enough for
+/// [`suppress_table_dominant_paragraph_spill`].
+fn words_printed_in_tables(segments: &[SegmentData], tables: &[TableCoverage]) -> ahash::AHashMap<String, usize> {
+    let mut printed = ahash::AHashMap::new();
+    if tables.iter().map(|table| table.rows.len()).sum::<usize>() > TABLE_DOMINANT_MIN_BODY_ROWS {
+        let in_a_table = |segment: &&SegmentData| tables.iter().any(|table| covers(segment, table));
+        for word in segments
+            .iter()
+            .filter(in_a_table)
+            .flat_map(|segment| segment.text.split_whitespace())
+        {
+            *printed.entry(word.to_string()).or_default() += 1;
+        }
+    }
+    printed
+}
+
+fn is_table_crop_spill(
+    paragraph: &PdfParagraph,
+    tables: &[SpillTable<'_>],
+    printed: &ahash::AHashMap<String, usize>,
+) -> bool {
     if is_preserved_table_page_annotation(paragraph) {
         return false;
     }
@@ -1254,6 +1283,10 @@ fn is_table_crop_spill(paragraph: &PdfParagraph, tables: &[SpillTable<'_>]) -> b
                     .word_counts
                     .get(word)
                     .is_some_and(|available| available >= required)
+                    && printed.get(*word).is_none_or(|printed| {
+                        let held = tables.iter().filter_map(|table| table.word_counts.get(word));
+                        held.sum::<usize>() >= *printed
+                    })
             })
         })
 }
@@ -1952,7 +1985,7 @@ struct LayoutParagraphContext<'a> {
 
 #[cfg(feature = "layout-detection")]
 struct NativeLayoutProjection {
-    groups: Vec<crate::extractors::pdf::reading_order::LayoutSegmentGroup>,
+    groups: Vec<crate::pdf::reading_order::LayoutSegmentGroup>,
     group_bounds: Vec<Option<(f32, f32, f32, f32)>>,
     classification_hints: Vec<LayoutHint>,
 }
@@ -1967,11 +2000,11 @@ fn native_layout_projection(
     page_width_pts: Option<f32>,
 ) -> Option<NativeLayoutProjection> {
     let wrapper_ownership = wrapper_ownership_by_hint(hints, validations);
-    if !crate::extractors::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership) {
+    if !crate::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership) {
         return None;
     }
     let no_reorder = super::layout_debug::layout_debug_flags().no_reorder;
-    let groups = crate::extractors::pdf::reading_order::plan_segment_groups_by_layout(
+    let groups = crate::pdf::reading_order::plan_segment_groups_by_layout(
         segments,
         hints,
         &wrapper_ownership,
@@ -1994,7 +2027,7 @@ fn process_layout_segment_groups(
     context: LayoutParagraphContext<'_>,
 ) -> Vec<PdfParagraph> {
     let no_reorder = super::layout_debug::layout_debug_flags().no_reorder;
-    let groups = crate::extractors::pdf::reading_order::plan_segment_groups_by_layout(
+    let groups = crate::pdf::reading_order::plan_segment_groups_by_layout(
         &segments,
         hints,
         wrapper_ownership,
@@ -2086,7 +2119,7 @@ fn process_layout_segment_groups(
 #[cfg(feature = "layout-detection")]
 fn assign_native_paragraph_layout(
     paragraphs: &mut Vec<PdfParagraph>,
-    groups: &[crate::extractors::pdf::reading_order::LayoutSegmentGroup],
+    groups: &[crate::pdf::reading_order::LayoutSegmentGroup],
     group_bounds: &[Option<(f32, f32, f32, f32)>],
 ) {
     for paragraph in paragraphs {
@@ -2407,7 +2440,7 @@ pub(super) fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
 
 #[cfg(feature = "layout-detection")]
 fn layout_group_bounds(
-    groups: &[crate::extractors::pdf::reading_order::LayoutSegmentGroup],
+    groups: &[crate::pdf::reading_order::LayoutSegmentGroup],
     segments: &[SegmentData],
 ) -> Vec<Option<(f32, f32, f32, f32)>> {
     groups
@@ -6345,6 +6378,119 @@ fn mark_native_math_formulas(doc: &mut crate::types::internal::InternalDocument)
 #[cfg(all(test, feature = "formula-recognition", feature = "layout-detection"))]
 mod native_math_formula_tests;
 
+/// Document-wide heading and furniture policy, applied after page processing and before
+/// layout projection. Keeping the passes together preserves their ordering: recovered
+/// headings must be known before furniture is removed.
+struct NativeParagraphFinalization<'a> {
+    used_structure_tree: bool,
+    outline_entries: &'a [PdfOutlineEntry],
+    layout_hints: Option<&'a [Vec<LayoutHint>]>,
+    page_band_frames: &'a [PageBandFrame],
+    page_heights: &'a [f32],
+    include_headers: bool,
+    include_footers: bool,
+    include_watermarks: bool,
+    strip_repeating_text: bool,
+    ocr_text: bool,
+    bold_heading_body_font_size: Option<f32>,
+}
+
+fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativeParagraphFinalization<'_>) {
+    let NativeParagraphFinalization {
+        used_structure_tree,
+        outline_entries,
+        layout_hints,
+        page_band_frames,
+        page_heights,
+        include_headers,
+        include_footers,
+        include_watermarks,
+        strip_repeating_text,
+        ocr_text,
+        bold_heading_body_font_size,
+    } = policy;
+    if !used_structure_tree {
+        for (page_index, paragraphs) in pages.iter_mut().enumerate() {
+            let page_hints = layout_hints.and_then(|pages| pages.get(page_index));
+            if page_hints.is_none_or(Vec::is_empty) {
+                super::paragraphs::reattach_chart_legend_markers(paragraphs);
+            }
+        }
+    }
+
+    if !used_structure_tree && outline_entries.is_empty() {
+        refine_existing_font_heading_tiers(pages);
+    }
+    refine_heading_hierarchy(pages);
+    demote_unnumbered_subsections(pages);
+    demote_heading_runs(pages);
+    split_colon_semicolon_run_in_lists(pages);
+
+    let mark_running_lines = |pages: &mut [Vec<PdfParagraph>]| {
+        if !used_structure_tree {
+            classify_running_margin_regions(pages, page_band_frames, include_headers, include_footers, layout_hints);
+        }
+        if strip_repeating_text {
+            mark_cross_page_repeating_text(pages, page_band_frames, include_headers, include_footers);
+            mark_cross_page_repeating_short_text(pages);
+        }
+    };
+    // OCR text keeps its page numbers, so it has no number to separate. ~keep
+    let marked_on_split_lines = !ocr_text
+        && margin_folios::split_margin_folios(
+            pages,
+            page_band_frames,
+            outline_entries,
+            mark_running_lines,
+            |pages, removals| {
+                mark_validated_page_numbers(pages, page_heights, include_headers, include_footers);
+                for (page_index, page) in pages.iter_mut().enumerate() {
+                    retain_page_furniture_safely_with(page, |page, keep| removals.retain(page_index, page, keep));
+                    // A header or footer layer that the caller did not ask for is not printed. ~keep
+                    removals.retain(page_index, page, |paragraph| match paragraph.layout_class {
+                        Some(LayoutHintClass::PageHeader) => include_headers,
+                        Some(LayoutHintClass::PageFooter) => include_footers,
+                        _ => true,
+                    });
+                }
+            },
+        );
+    if !marked_on_split_lines {
+        mark_running_lines(pages);
+    }
+    if !include_watermarks {
+        mark_arxiv_noise(pages);
+    }
+    recover_headings_from_outline(pages, outline_entries);
+    // Runs after heading recovery (so recovered headings are excluded) and
+    // immediately before the deletion pass it feeds. It needs every page in
+    // hand, which is why it cannot live in `process_single_page`. OCR text keeps its page
+    // numbers (`page_number`'s module docs): the OCR heading pass is discarded unless every
+    // character of its input survives, so deleting "Page 3 of 5" here threw away all of
+    // nougat_005's headings. ~keep
+    if !ocr_text {
+        mark_validated_page_numbers(pages, page_heights, include_headers, include_footers);
+    }
+    for page in pages.iter_mut() {
+        retain_page_furniture_safely(page);
+    }
+    if strip_repeating_text {
+        deduplicate_paragraphs(pages);
+    }
+    compact_final_heading_hierarchy(pages);
+    promote_repeated_body_size_bold_headings(pages, bold_heading_body_font_size);
+    // Tagged and outline headings are the author's own, and OCR font sizes are estimates. After the bold pass,
+    // which counts the headings the document has: demoted lines must not turn bold table cells into its only
+    // headings. ~keep
+    if !used_structure_tree && !ocr_text && outline_entries.is_empty() {
+        demote_running_text_size_headings(pages, bold_heading_body_font_size);
+    }
+    if !used_structure_tree {
+        level_numbered_headings_by_depth(pages);
+        level_outline_enumerated_headings(pages, bold_heading_body_font_size);
+    }
+}
+
 fn build_document_structure_with_native(
     mut all_page_segments: Vec<Vec<SegmentData>>,
     native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
@@ -6880,6 +7026,14 @@ fn build_document_structure_with_native(
             })
         })
         .collect();
+    let printed_in_tables: Vec<ahash::AHashMap<String, usize>> = all_page_segments
+        .iter()
+        .enumerate()
+        .map(|(page, segments)| {
+            let tables = extracted_table_bboxes_by_page.get(&page);
+            tables.map_or_else(Default::default, |tables| words_printed_in_tables(segments, tables))
+        })
+        .collect();
     let page_inputs: Vec<PageInput> = (0..page_count)
         .map(|i| {
             let heuristic_segments = std::mem::take(&mut all_page_segments[i]);
@@ -7008,91 +7162,22 @@ fn build_document_structure_with_native(
         }
     }
 
-    if !used_structure_tree {
-        for (page_index, paragraphs) in all_page_paragraphs.iter_mut().enumerate() {
-            let page_hints = layout_hints.and_then(|pages| pages.get(page_index));
-            if page_hints.is_none_or(Vec::is_empty) {
-                super::paragraphs::reattach_chart_legend_markers(paragraphs);
-            }
-        }
-    }
-
-    if !used_structure_tree && outline_entries.is_empty() {
-        refine_existing_font_heading_tiers(&mut all_page_paragraphs);
-    }
-    refine_heading_hierarchy(&mut all_page_paragraphs);
-    demote_unnumbered_subsections(&mut all_page_paragraphs);
-    demote_heading_runs(&mut all_page_paragraphs);
-    split_colon_semicolon_run_in_lists(&mut all_page_paragraphs);
-
-    let mark_running_lines = |pages: &mut [Vec<PdfParagraph>]| {
-        if !used_structure_tree {
-            classify_running_margin_regions(pages, &page_band_frames, include_headers, include_footers, layout_hints);
-        }
-        if strip_repeating_text {
-            mark_cross_page_repeating_text(pages, &page_band_frames, include_headers, include_footers);
-            mark_cross_page_repeating_short_text(pages);
-        }
-    };
-    // OCR text keeps its page numbers, so it has no number to separate. ~keep
-    let marked_on_split_lines = !ocr_text
-        && margin_folios::split_margin_folios(
-            &mut all_page_paragraphs,
-            &page_band_frames,
+    finalize_native_paragraphs(
+        &mut all_page_paragraphs,
+        NativeParagraphFinalization {
+            used_structure_tree,
             outline_entries,
-            mark_running_lines,
-            |pages, removals| {
-                mark_validated_page_numbers(pages, &page_heights, include_headers, include_footers);
-                for (page_index, page) in pages.iter_mut().enumerate() {
-                    retain_page_furniture_safely_with(page, |page, keep| removals.retain(page_index, page, keep));
-                    // A header or footer layer that the caller did not ask for is not printed. ~keep
-                    removals.retain(page_index, page, |paragraph| match paragraph.layout_class {
-                        Some(LayoutHintClass::PageHeader) => include_headers,
-                        Some(LayoutHintClass::PageFooter) => include_footers,
-                        _ => true,
-                    });
-                }
-            },
-        );
-    if !marked_on_split_lines {
-        mark_running_lines(&mut all_page_paragraphs);
-    }
-    if !include_watermarks {
-        mark_arxiv_noise(&mut all_page_paragraphs);
-    }
-    recover_headings_from_outline(&mut all_page_paragraphs, outline_entries);
-    // Runs after heading recovery (so recovered headings are excluded) and
-    // immediately before the deletion pass it feeds. It needs every page in
-    // hand, which is why it cannot live in `process_single_page`. OCR text keeps its page
-    // numbers (`page_number`'s module docs): the OCR heading pass is discarded unless every
-    // character of its input survives, so deleting "Page 3 of 5" here threw away all of
-    // nougat_005's headings. ~keep
-    if !ocr_text {
-        mark_validated_page_numbers(
-            &mut all_page_paragraphs,
-            &page_heights,
+            layout_hints,
+            page_band_frames: &page_band_frames,
+            page_heights: &page_heights,
             include_headers,
             include_footers,
-        );
-    }
-    for page in &mut all_page_paragraphs {
-        retain_page_furniture_safely(page);
-    }
-    if strip_repeating_text {
-        deduplicate_paragraphs(&mut all_page_paragraphs);
-    }
-    compact_final_heading_hierarchy(&mut all_page_paragraphs);
-    promote_repeated_body_size_bold_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
-    // Tagged and outline headings are the author's own, and OCR font sizes are estimates. After the bold pass,
-    // which counts the headings the document has: demoted lines must not turn bold table cells into its only
-    // headings. ~keep
-    if !used_structure_tree && !ocr_text && outline_entries.is_empty() {
-        demote_running_text_size_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
-    }
-    if !used_structure_tree {
-        level_numbered_headings_by_depth(&mut all_page_paragraphs);
-        level_outline_enumerated_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
-    }
+            include_watermarks,
+            strip_repeating_text,
+            ocr_text,
+            bold_heading_body_font_size,
+        },
+    );
     #[cfg(feature = "layout-detection")]
     for ((page, projection), accepted_folio) in all_page_paragraphs
         .iter_mut()
@@ -7110,7 +7195,7 @@ fn build_document_structure_with_native(
     }
     // Spill cleanup runs after deferred annotation so layout-only captions,
     // footnotes, and furniture retain their semantic provenance.
-    suppress_table_dominant_paragraph_spill(&mut all_page_paragraphs, &emitted_tables);
+    suppress_table_dominant_paragraph_spill(&mut all_page_paragraphs, &emitted_tables, &printed_in_tables);
     // Native semantic roles are finalized in source order before the
     // independent layout geometry projection controls final reading order.
     reorder_pages_by_layout_region(&mut all_page_paragraphs);

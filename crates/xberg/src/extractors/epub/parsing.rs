@@ -36,7 +36,7 @@ pub(super) fn parse_packaging_xml<'a>(
     .map_err(|error| {
         if matches!(error, roxmltree::Error::NodesLimitReached) {
             let max = nodes_limit as usize;
-            return crate::extractors::security::SecurityError::TooManyIterations {
+            return crate::security::SecurityError::TooManyIterations {
                 count: max.saturating_add(1),
                 max,
             }
@@ -169,7 +169,7 @@ fn split_href(href: &str) -> (&str, Option<&str>) {
 /// Resolve an EPUB href relative to the OPF directory.
 ///
 /// The returned path is package-relative and normalized. This is a thin wrapper around the
-/// shared [`crate::extractors::security::resolve_container_entry`], which implements the
+/// shared [`crate::security::resolve_container_entry`], which implements the
 /// boundary-relative rule this function pioneered: an in-bounds `..` (leaving and returning
 /// without crossing the package root) is allowed, and only a `..` that pops past the root is
 /// rejected. Percent-decoding happens here, before the call, and not inside the shared
@@ -184,8 +184,8 @@ pub(super) fn resolve_path(base_dir: &str, href: &str) -> Result<CanonicalHref> 
     let decoded = urlencoding::decode(relative_path).unwrap_or(std::borrow::Cow::Borrowed(relative_path));
     let relative_path: &str = &decoded;
 
-    let path = crate::extractors::security::resolve_container_entry(base_dir, relative_path).map_err(|error| {
-        use crate::extractors::security::PathTraversalError;
+    let path = crate::security::resolve_container_entry(base_dir, relative_path).map_err(|error| {
+        use crate::security::PathTraversalError;
         // Preserve the exact wording the two pre-existing failure modes always had; the
         // other variants (NUL byte, drive/UNC prefix) are new checks this migration adds,
         // so they get the shared helper's generic message.
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn member_reads_follow_configured_limits_above_the_old_epub_cap() {
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
         use std::io::Write;
 
         // Stored bytes keep this fixture independent of compression-ratio limits.

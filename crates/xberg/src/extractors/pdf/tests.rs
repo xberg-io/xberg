@@ -5099,7 +5099,7 @@ fn assert_public_pdf_page_ranges(result: &crate::types::ExtractedDocument, expec
 #[test]
 fn an_adopted_hocr_document_keeps_the_extractors_marks_and_rerenders_its_pages() {
     use crate::core::config::OutputFormat;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use crate::types::document_structure::{DocumentNode, DocumentStructure, NodeContent};
 
     const NODE_TEXT: &str = "Adopted paragraph one";
@@ -5286,7 +5286,7 @@ fn assert_unmarked_hocr_transcript(
 #[test]
 fn an_adopted_document_without_a_source_format_defaults_to_ocr_and_keeps_no_marks() {
     use crate::core::config::OutputFormat;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use crate::types::document_structure::{DocumentNode, DocumentStructure, NodeContent};
 
     const NODE_TEXT: &str = "Default-source paragraph one";
@@ -5478,7 +5478,7 @@ fn native_text_pdf_with_optional_annotation(add_annotation_page: bool) -> Vec<u8
 #[tokio::test]
 async fn large_thread_budget_does_not_turn_off_ocr_at_a_fixed_content_limit() {
     use crate::core::config::{OcrConfig, PageConfig};
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     const OCR_TEXT: &str = "issue sixteen sixty five recovered scanned page text";
     let plugins = mock_ocr_set("pdf-1665-batch-peak-thread-budget", OCR_TEXT);
@@ -6546,7 +6546,7 @@ async fn should_reject_document_exceeding_max_pages() {
 
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_pages: Some(real_page_count - 1),
             ..Default::default()
         }),
@@ -6697,7 +6697,7 @@ async fn encrypted_document_over_max_pages_is_rejected_like_any_other() {
 
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_pages: Some(2),
             ..Default::default()
         }),
@@ -6732,7 +6732,7 @@ async fn should_extract_fully_when_page_count_is_at_max_pages() {
 
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_pages: Some(real_page_count),
             ..Default::default()
         }),
@@ -6762,7 +6762,7 @@ fn page_limit_reuse_config(
         use_cache: false,
         ocr_mode: crate::OcrMode::Disabled,
         runtime: crate::core::config::ExtractionRuntime::with_token(token),
-        security_limits: max_pages.map(|max_pages| crate::extractors::security::SecurityLimits {
+        security_limits: max_pages.map(|max_pages| crate::security::SecurityLimits {
             max_pages: Some(max_pages),
             ..Default::default()
         }),
@@ -12501,7 +12501,7 @@ fn empty_user_object_stream_pdf() -> Vec<u8> {
 
 fn page_limited_config(max_pages: usize, passwords: Option<Vec<String>>) -> ExtractionConfig {
     ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_pages: Some(max_pages),
             ..Default::default()
         }),
@@ -12684,7 +12684,7 @@ fn extracts_text_style_follows_include_document_structure() {
 #[tokio::test]
 async fn the_configured_content_size_limit_bounds_the_extracted_images() {
     use crate::core::config::PdfConfig;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use crate::pdf::native::images::byte_budget_tests::image_pages_pdf;
 
     async fn extract(pdf: &[u8], max_content_size: usize) -> crate::types::ExtractedDocument {

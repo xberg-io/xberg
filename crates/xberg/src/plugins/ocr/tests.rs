@@ -1046,6 +1046,36 @@ fn a_custom_backend_opts_into_the_capability_routes() {
     }
 }
 
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[test]
+fn pdf_input_checks_a_replacement_backends_declared_deskew_capability() {
+    for declares in [false, true] {
+        let plugins = crate::plugins::set::PluginSet::without_ocr_backends();
+        plugins
+            .register_ocr_backend(std::sync::Arc::new(DeclaringBackend {
+                name: "paddle-ocr",
+                deskews_raster: declares,
+                stock_tesseract_profile: false,
+            }))
+            .expect("register the replacement");
+        for name in ["paddle-ocr", "paddleocr"] {
+            let mut config = OcrConfig {
+                backend: name.to_string(),
+                preprocessing: Some(crate::types::ImagePreprocessingConfig {
+                    deskew: true,
+                    ..Default::default()
+                }),
+                ..OcrConfig::default()
+            };
+            let validate =
+                |config: &OcrConfig| crate::core::config::ocr::deskew_request::reject_for_pdf(&plugins, config);
+            assert_eq!(validate(&config).is_err(), declares, "{name}");
+            config.backend_options = Some(serde_json::json!({"deskew": false}));
+            assert!(validate(&config).is_ok(), "{name}");
+        }
+    }
+}
+
 struct ReceiptOcrBackend;
 
 impl Plugin for ReceiptOcrBackend {

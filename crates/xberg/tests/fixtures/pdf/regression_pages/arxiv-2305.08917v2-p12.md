@@ -129,6 +129,8 @@ FIG. 7: The $n_{h}$ and $n_{w}$ for 100 equilibrated clusters plotted for the U(
 
 EEcorr EEcorr
 
+χ
+
 1.5
 
 1.0
@@ -147,7 +149,9 @@ QMC, $L=8$
 
 *t*
 
-FIG. 8: Comparison of Meron Cluster QMC values with the ED values for χ<sub>EEcorr</sub> (top), χ<sub>CDW</sub> (middle), and the ¯ bare ψψ (bottom). tions:
+FIG. 8: Comparison of Meron Cluster QMC values with the ED values for χ<sub>EEcorr</sub> (top), χ<sub>CDW</sub> (middle), and the ¯ bare ψψ (bottom). χ
+
+tions:
 
 $$
 \chi_{CDW}=\frac{1}{L_{{}^{t}x,y,t}}^{X}(-1)^{x+y}n_{x}-\frac{1}{2}

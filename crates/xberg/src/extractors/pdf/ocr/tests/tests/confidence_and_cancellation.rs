@@ -16,7 +16,7 @@ fn page_raster_is_blank_distinguishes_an_empty_raster_from_an_inked_one() {
     }
 
     let white = image::RgbImage::from_pixel(400, 500, image::Rgb([255; 3]));
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     assert!(page_raster_is_blank(&encode_png(&white), &limits));
 
     let mut inked = white.clone();
@@ -207,7 +207,7 @@ fn pipeline_accept_score_is_not_the_same_quantity_as_page_ocr_confidence() {
 async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     use crate::core::config::OcrConfig;
     use crate::core::diagnostics::RenderWarnings;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

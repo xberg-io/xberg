@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn glyph_workspace_of_a_ten_megapixel_scan_fits_the_default_content_limit() {
         let (width, height, encoded) = (3630u64, 2777u64, 1_020_601u64);
-        let default_limit = crate::extractors::security::SecurityLimits::default().max_content_size as u64;
+        let default_limit = crate::security::SecurityLimits::default().max_content_size as u64;
         let available = default_limit - (2 * encoded + 3 * width * height);
         let peak = glyph_workspace_bound(width as usize, height as usize).unwrap();
         assert!(

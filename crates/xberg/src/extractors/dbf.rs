@@ -4,7 +4,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::{SecurityError, SecurityLimits, TableValidator};
+use crate::security::{SecurityError, SecurityLimits, TableValidator};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;

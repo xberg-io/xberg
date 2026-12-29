@@ -425,6 +425,7 @@ impl<'doc> TextExtractor<'doc> {
                             .extend_from_slice(&cached.descendants.placements);
                     }
                     cached.replay_pen_continuations(&mut self.pen_continuations, self.span_sequence_counter);
+                    cached.replay_stretched(&mut self.stretched_spans, self.span_sequence_counter);
                     cached.replay_nonpainting(&mut self.nonpainting_form_spans, self.span_sequence_counter);
                     cached.replay_invisible(&mut self.invisible_spans, self.span_sequence_counter);
                     (cached.required_depth, cached.replay(&mut self.span_sequence_counter))
@@ -795,6 +796,11 @@ impl<'doc> TextExtractor<'doc> {
                         .iter()
                         .map(SpanKey::of)
                         .filter(|key| self.pen_continuations.contains(key));
+                    let stretched = self.spans[spans_before..].iter().filter_map(|span| {
+                        self.stretched_spans
+                            .get(&span.sequence)
+                            .map(|&stretch| (span.sequence, stretch))
+                    });
                     let new_nonpainting = self.spans[spans_before..]
                         .iter()
                         .map(|span| span.sequence)
@@ -812,6 +818,7 @@ impl<'doc> TextExtractor<'doc> {
                         &self.fonts,
                     )
                     .with_pen_continuations(new_continuations, sequence_start)
+                    .with_stretched(stretched, sequence_start)
                     .with_nonpainting(new_nonpainting, sequence_start)
                     .with_invisible(&self.invisible_spans[invisible_start..], sequence_start);
                     doc.xobject_spans_cache

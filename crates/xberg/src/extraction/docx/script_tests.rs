@@ -1,7 +1,7 @@
 use super::{Paragraph, Run, parse_document};
 #[cfg(feature = "tokio-runtime")]
 use crate::core::config::{ExtractionConfig, OutputFormat};
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use std::io::{Cursor, Write};
 
 const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";

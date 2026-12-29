@@ -15,7 +15,7 @@ use image::ColorType;
 use image::{ImageDecoder, ImageFormat, ImageReader};
 
 use crate::error::{Result, XbergError};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ImageDecodeBudget {

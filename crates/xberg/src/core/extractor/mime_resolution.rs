@@ -1,7 +1,7 @@
 //! MIME type resolution and format availability for the file and bytes routes.
 
 use crate::core::config::{ExtractionConfig, MimeDetectionPolicy};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::{Result, XbergError};
 use std::fs::{File, OpenOptions};
 #[cfg(unix)]

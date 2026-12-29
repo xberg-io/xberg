@@ -3,7 +3,7 @@
 use super::metadata::JatsMetadataExtracted;
 use super::parser::extract_text_content;
 use crate::Result;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use quick_xml::events::Event;
 
 use crate::utils::xml_utils::EntityReader;

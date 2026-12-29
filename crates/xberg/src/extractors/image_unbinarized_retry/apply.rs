@@ -19,7 +19,7 @@ pub(super) fn apply_changes(
     apply_element_changes(primary, primary_lines, changes, new_lines);
     apply_internal_changes(primary, primary_lines, changes, new_lines);
     apply_table_changes(primary, changes);
-    let raster = super::raster_size(primary);
+    let raster = super::raster_size(primary, None);
     let raster = raster.map(|frame| (frame.width, frame.height));
     for doc in [&mut primary.ocr_internal_document, &mut primary.internal_document]
         .into_iter()

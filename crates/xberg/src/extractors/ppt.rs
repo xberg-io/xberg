@@ -7,7 +7,7 @@ use crate::cancellation::check_cancelled;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::LEGACY_POWERPOINT_MIME_TYPE;
 use crate::extraction::ppt::{EmbeddedObjectLimits, PptEmbeddedObject, PptSlideText};
-use crate::extractors::security::{SecurityBudget, charge_child_output, is_cancelled};
+use crate::security::{SecurityBudget, charge_child_output, is_cancelled};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::internal::InternalDocument;
@@ -609,14 +609,14 @@ mod tests {
 
     #[tokio::test]
     async fn should_charge_an_embedded_objects_output_to_the_shared_budget() {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 0,
             ..Default::default()
         };
         let config = ExtractionConfig {
             max_archive_depth: 1,
             runtime: crate::core::config::extraction::ExtractionRuntime {
-                archive_budget: Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+                archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(
                     &limits,
                 ))),
                 ..Default::default()

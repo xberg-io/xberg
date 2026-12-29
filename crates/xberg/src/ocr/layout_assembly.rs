@@ -65,7 +65,7 @@ impl RecognizedTablesOutcome {
             columns,
             ..Default::default()
         };
-        crate::extraction::derive::native_grid_matches_table(&table, &grid).then_some(TableGridSidecar { table, grid })
+        crate::types::tables::native_grid_matches_table(&table, &grid).then_some(TableGridSidecar { table, grid })
     }
 }
 

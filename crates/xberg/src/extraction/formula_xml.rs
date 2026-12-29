@@ -7,7 +7,7 @@
 
 use crate::Result;
 use crate::extraction::derive::strip_math_delimiters;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::utils::xml_utils::EntityReader;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 

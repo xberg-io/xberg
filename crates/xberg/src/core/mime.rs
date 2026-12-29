@@ -6,7 +6,7 @@
 //! Format information is centralized in the `FORMATS` registry. All extension-to-MIME
 //! mappings and supported MIME type validation are derived from this single source of truth.
 
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::{Result, XbergError};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -2576,7 +2576,7 @@ fn detect_office_format_from_archive<R: Read + Seek>(archive: &mut zip::ZipArchi
     feature = "hwp",
     feature = "email"
 ))]
-fn is_encrypted_ooxml<R: Read + Seek>(mut reader: R, limits: &crate::extractors::security::SecurityLimits) -> bool {
+fn is_encrypted_ooxml<R: Read + Seek>(mut reader: R, limits: &crate::security::SecurityLimits) -> bool {
     const OLE_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
     let Ok(length) = reader.seek(SeekFrom::End(0)) else {
@@ -2602,7 +2602,7 @@ fn is_encrypted_ooxml<R: Read + Seek>(mut reader: R, limits: &crate::extractors:
 pub(crate) fn reject_encrypted_ooxml<R: Read + Seek>(
     reader: R,
     mime_type: &str,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Result<()> {
     #[cfg(any(
         feature = "office",

@@ -259,7 +259,7 @@ fn webp(width: u32, height: u32) -> Vec<u8> {
 #[test]
 fn only_camera_photos_qualify() {
     let photo = jpeg(960, 1280);
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     assert!(is_camera_photo(&photo, "image/jpeg", &limits));
     assert!(is_camera_photo(&photo, "IMAGE/JPEG", &limits));
     assert!(is_camera_photo(&webp(1024, 768), "image/webp", &limits));

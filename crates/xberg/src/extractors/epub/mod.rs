@@ -45,7 +45,7 @@ use async_trait::async_trait;
 use std::borrow::Cow;
 use std::io::Cursor;
 
-use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use content::extract_text_from_xhtml_budgeted;
 use metadata::{build_additional_metadata, parse_opf};
 use parsing::{parse_container_xml, parse_encrypted_members, read_file_from_zip, resolve_path};
@@ -701,7 +701,7 @@ type PaddedTable = (usize, Vec<Vec<String>>, Vec<crate::types::TableCellAnnotati
 fn unpad_tables_over_limit(doc: &mut InternalDocument, padded_tables: Vec<PaddedTable>, config: &ExtractionConfig) {
     let default_limits = SecurityLimits::default();
     let limits = config.security_limits.as_ref().unwrap_or(&default_limits);
-    let Err(error) = crate::extractors::security::enforce_table_cell_limit(doc, limits) else {
+    let Err(error) = crate::security::enforce_table_cell_limit(doc, limits) else {
         return;
     };
     if padded_tables.is_empty() {

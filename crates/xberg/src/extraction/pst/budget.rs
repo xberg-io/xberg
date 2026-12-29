@@ -2,7 +2,7 @@
 //! recipient rows of one message.
 
 use super::MAX_TABLE_ROWS;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::{EmailAttachment, EmailExtractionResult, ProcessingWarning};
 use outlook_pst::messaging::attachment::{Attachment as PstAttachment, AttachmentData};
 use std::borrow::Cow;

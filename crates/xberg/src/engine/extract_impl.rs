@@ -2914,7 +2914,7 @@ mod input_options_tests;
 mod sniff_limit_tests {
     use super::*;
     use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     #[tokio::test]
     async fn owned_bytes_are_sniffed_under_the_configured_limits() {

@@ -248,7 +248,7 @@ pub(crate) fn planned_pdf_ocr_render_dpi(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> (i32, i32) {
     planned_pdf_ocr_render_dpi_with_preprocessing(doc, page_idx, images_config, security_limits, None)
 }
@@ -260,7 +260,7 @@ pub(crate) fn planned_pdf_ocr_render_dpi_with_preprocessing(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     preprocessing_dpi: Option<i32>,
 ) -> (i32, i32) {
     let images_config = render_dpi_settings(images_config);

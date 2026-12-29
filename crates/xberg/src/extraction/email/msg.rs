@@ -407,7 +407,7 @@ pub(super) fn read_msg_core_fields<F: std::io::Read + std::io::Seek>(
 /// path of an embedded message (`afEmbeddedMessage` attachment) when called
 /// recursively. `budget` guards against pathological/malicious
 /// message-in-message nesting via its `SecurityLimits`-derived
-/// [`crate::extractors::security::DepthValidator`] — the same nesting-depth
+/// [`crate::security::DepthValidator`] — the same nesting-depth
 /// counter every other format uses, rather than a bespoke one for MSG.
 /// `warnings` collects a [`ProcessingWarning`] whenever the depth cap stops a
 /// nested embedded message from being extracted further.

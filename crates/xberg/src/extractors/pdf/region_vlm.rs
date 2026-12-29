@@ -30,7 +30,7 @@ use image::{ExtendedColorType, ImageEncoder};
 use crate::RegionKind;
 use crate::core::config::layout::VlmRegionConfig;
 use crate::core::config::{ExtractionConfig, LlmConfig, VlmFallbackPolicy};
-use crate::extractors::security::{SecurityLimits, VlmEscalationBudget};
+use crate::security::{SecurityLimits, VlmEscalationBudget};
 use crate::layout::{DetectionResult, LayoutDetection};
 use crate::llm::region_extractor::extract_region_with_params;
 use crate::llm::vlm_ocr::RequestParams;

@@ -575,6 +575,38 @@ fn first_unsupported_predefined_cmap_warning(name: &str) -> bool {
     first
 }
 
+struct DescendantFields {
+    cid_to_gid_map: Option<CIDToGIDMap>,
+    cid_system_info: Option<CIDSystemInfo>,
+    cid_font_type: Option<String>,
+    cid_widths: Option<HashMap<u16, f32>>,
+    cid_default_width: f32,
+    has_explicit_dw: bool,
+    descendant_tt_cmap: Option<TrueTypeCMap>,
+    desc_raw_ascent: Option<f32>,
+    desc_raw_descent: Option<f32>,
+    cid_vertical_metrics: Option<HashMap<u16, VerticalMetrics>>,
+    cid_default_vertical_metrics: VerticalMetrics,
+}
+
+impl DescendantFields {
+    fn empty() -> Self {
+        Self {
+            cid_to_gid_map: None,
+            cid_system_info: None,
+            cid_font_type: None,
+            cid_widths: None,
+            cid_default_width: 1000.0,
+            has_explicit_dw: false,
+            descendant_tt_cmap: None,
+            desc_raw_ascent: None,
+            desc_raw_descent: None,
+            cid_vertical_metrics: None,
+            cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
+        }
+    }
+}
+
 impl FontInfo {
     /// Get the TrueType cmap, lazily extracting it on first access.
     /// Returns `None` if the font is not TrueType or has no embedded data.
@@ -962,7 +994,7 @@ impl FontInfo {
 
         let default_width = Self::fallback_advance(font_dict, doc, &subtype, flags, font_matrix_a);
 
-        let (
+        let DescendantFields {
             cid_to_gid_map,
             cid_system_info,
             cid_font_type,
@@ -974,90 +1006,17 @@ impl FontInfo {
             desc_raw_descent,
             cid_vertical_metrics,
             cid_default_vertical_metrics,
-        ) = if subtype == "Type0" {
-            match Self::parse_descendant_fonts(font_dict, &base_font, doc) {
-                Ok((
-                    map,
-                    info,
-                    ftype,
-                    widths,
-                    dw,
-                    explicit_dw,
-                    desc_is_truetype,
-                    (desc_has_font_program, desc_embedded),
-                    d_ascent,
-                    d_descent,
-                    vmetrics,
-                    dvmetrics,
-                )) => {
-                    tracing::debug!(
-                        "Font '{}': Parsed DescendantFonts - CIDFontType={}, CIDSystemInfo={}-{}, widths={}, embedded={}",
-                        base_font,
-                        ftype.as_ref().unwrap_or(&"Unknown".to_string()),
-                        info.as_ref().map(|s| s.registry.as_str()).unwrap_or("Unknown"),
-                        info.as_ref().map(|s| s.ordering.as_str()).unwrap_or("Unknown"),
-                        widths.as_ref().map(|m| m.len()).unwrap_or(0),
-                        desc_embedded.is_some()
-                    );
-                    let mut tt_cmap = None;
-                    if let Some(desc_data) = desc_embedded {
-                        if embedded_font_data.is_none() {
-                            // `truetype_cmap()` parses the adopted program on first use. ~keep
-                            is_truetype_font |= desc_is_truetype;
-                            embedded_font_data = Some(desc_data);
-                        } else if desc_is_truetype {
-                            // The lazy accessor would read the wrapper's own program instead. ~keep
-                            tt_cmap = TrueTypeCMap::from_font_data(&desc_data)
-                                .ok()
-                                .filter(|cmap| !cmap.is_empty());
-                        }
-                    }
-                    has_font_program |= desc_has_font_program;
-                    (
-                        map,
-                        info,
-                        ftype,
-                        widths,
-                        dw,
-                        explicit_dw,
-                        tt_cmap,
-                        d_ascent,
-                        d_descent,
-                        vmetrics,
-                        dvmetrics,
-                    )
-                }
-                Err(error) => {
-                    crate::error::trace_recovery("parse_descendant_fonts", &error);
-                    (
-                        Some(CIDToGIDMap::Identity),
-                        None,
-                        None,
-                        None,
-                        1000.0,
-                        false,
-                        None,
-                        None,
-                        None,
-                        None,
-                        VerticalMetrics::SPEC_DEFAULT,
-                    )
-                }
-            }
-        } else {
-            (
-                None,
-                None,
-                None,
-                None,
-                1000.0,
-                false,
-                None,
-                None,
-                None,
-                None,
-                VerticalMetrics::SPEC_DEFAULT,
+        } = if subtype == "Type0" {
+            Self::resolve_descendant_fields(
+                font_dict,
+                &base_font,
+                doc,
+                &mut embedded_font_data,
+                &mut is_truetype_font,
+                &mut has_font_program,
             )
+        } else {
+            DescendantFields::empty()
         };
 
         // For Type0 fonts the /FontDescriptor lives on the CIDFont descendant (§9.7.4).
@@ -1072,45 +1031,13 @@ impl FontInfo {
             let _ = truetype_cmap_lock.set(Some(desc_cmap));
         }
 
-        // A CID-keyed CFF names glyphs through its charset, not by CID value
-        // (§9.7.4.2); only Type0 fonts carry CIDs. ~keep
-        let cff_cid_to_gid = if subtype == "Type0" {
-            embedded_font_data.as_ref().and_then(|data| {
-                super::cff_encoding::parse_cff_cid_to_gid(data).inspect(|map| {
-                    tracing::debug!(
-                        "Font '{}': CID-keyed CFF, {} CID->GID entries from the charset",
-                        base_font,
-                        map.len()
-                    );
-                })
-            })
-        } else {
-            None
-        };
-
-        // Parse CFF GID mapping ONLY for simple (non-Type0) fonts with embedded CFF data.
-        // Type0/CID fonts use Identity-H encoding and CIDToGIDMap, not CFF Standard Encoding.
-        //
-        // §9.6.6: the byte → GID resolution must use the PDF font dictionary's
-        // /Encoding as the byte → glyph-name source and the CFF Charset as the
-        // glyph-name → GID resolver. Subsetter-emitted custom CFF Encoding
-        // tables are frequently sparse (some prepress subsetters emit only
-        // `space` and `A`) and would silently drop most content bytes to
-        // `.notdef` without this routing. ~keep
-        let cff_gid_map = if subtype != "Type0" {
-            embedded_font_data.as_ref().and_then(|data| {
-                super::cff_encoding::parse_cff_gid_mapping_with_pdf_encoding(data, &encoding, &diff_glyph_names)
-                    .inspect(|map| {
-                        tracing::debug!(
-                            "Font '{}': parsed CFF GID mapping via PDF /Encoding ({} entries)",
-                            base_font,
-                            map.len()
-                        );
-                    })
-            })
-        } else {
-            None
-        };
+        let (cff_gid_map, cff_cid_to_gid) = Self::resolve_cff_glyph_maps(
+            &subtype,
+            &base_font,
+            embedded_font_data.as_deref().map(Vec::as_slice),
+            &encoding,
+            &diff_glyph_names,
+        );
 
         let (ascent, descent) = normalized_font_metrics(&base_font, raw_ascent, raw_descent);
         let wmode = encoding_wmode_with_diagnostic(&base_font, encoding_wmode, to_unicode.as_ref());
@@ -1166,6 +1093,135 @@ impl FontInfo {
             cid_default_vertical_metrics,
             cjk_substitution,
         })
+    }
+
+    /// Resolve Type 0 descendants, adopting their font program only when the wrapper has none.
+    fn resolve_descendant_fields(
+        font_dict: &HashMap<String, Object>,
+        base_font: &str,
+        doc: &PdfDocument,
+        embedded_font_data: &mut Option<Arc<Vec<u8>>>,
+        is_truetype_font: &mut bool,
+        has_font_program: &mut bool,
+    ) -> DescendantFields {
+        match Self::parse_descendant_fonts(font_dict, base_font, doc) {
+            Ok((
+                cid_to_gid_map,
+                cid_system_info,
+                cid_font_type,
+                cid_widths,
+                cid_default_width,
+                has_explicit_dw,
+                desc_is_truetype,
+                (desc_has_font_program, desc_embedded),
+                desc_raw_ascent,
+                desc_raw_descent,
+                cid_vertical_metrics,
+                cid_default_vertical_metrics,
+            )) => {
+                tracing::debug!(
+                    "Font '{}': Parsed DescendantFonts - CIDFontType={}, CIDSystemInfo={}-{}, widths={}, embedded={}",
+                    base_font,
+                    cid_font_type.as_ref().unwrap_or(&"Unknown".to_string()),
+                    cid_system_info
+                        .as_ref()
+                        .map(|s| s.registry.as_str())
+                        .unwrap_or("Unknown"),
+                    cid_system_info
+                        .as_ref()
+                        .map(|s| s.ordering.as_str())
+                        .unwrap_or("Unknown"),
+                    cid_widths.as_ref().map(|m| m.len()).unwrap_or(0),
+                    desc_embedded.is_some()
+                );
+                let mut descendant_tt_cmap = None;
+                if let Some(desc_data) = desc_embedded {
+                    if embedded_font_data.is_none() {
+                        // `truetype_cmap()` parses the adopted program on first use. ~keep
+                        *is_truetype_font |= desc_is_truetype;
+                        *embedded_font_data = Some(desc_data);
+                    } else if desc_is_truetype {
+                        // The lazy accessor would read the wrapper's own program instead. ~keep
+                        descendant_tt_cmap = TrueTypeCMap::from_font_data(&desc_data)
+                            .ok()
+                            .filter(|cmap| !cmap.is_empty());
+                    }
+                }
+                *has_font_program |= desc_has_font_program;
+                DescendantFields {
+                    cid_to_gid_map,
+                    cid_system_info,
+                    cid_font_type,
+                    cid_widths,
+                    cid_default_width,
+                    has_explicit_dw,
+                    descendant_tt_cmap,
+                    desc_raw_ascent,
+                    desc_raw_descent,
+                    cid_vertical_metrics,
+                    cid_default_vertical_metrics,
+                }
+            }
+            Err(error) => {
+                crate::error::trace_recovery("parse_descendant_fonts", &error);
+                DescendantFields {
+                    cid_to_gid_map: Some(CIDToGIDMap::Identity),
+                    ..DescendantFields::empty()
+                }
+            }
+        }
+    }
+
+    /// Resolve the CFF maps after any descendant font program has been adopted.
+    fn resolve_cff_glyph_maps(
+        subtype: &str,
+        base_font: &str,
+        font_data: Option<&[u8]>,
+        encoding: &Encoding,
+        diff_glyph_names: &HashMap<u8, String>,
+    ) -> (Option<HashMap<u8, u16>>, Option<HashMap<u16, u16>>) {
+        // A CID-keyed CFF names glyphs through its charset, not by CID value
+        // (§9.7.4.2); only Type0 fonts carry CIDs. ~keep
+        let cff_cid_to_gid = if subtype == "Type0" {
+            font_data.and_then(|data| {
+                super::cff_encoding::parse_cff_cid_to_gid(data).inspect(|map| {
+                    tracing::debug!(
+                        "Font '{}': CID-keyed CFF, {} CID->GID entries from the charset",
+                        base_font,
+                        map.len()
+                    );
+                })
+            })
+        } else {
+            None
+        };
+
+        // Parse CFF GID mapping ONLY for simple (non-Type0) fonts with embedded CFF data.
+        // Type0/CID fonts use Identity-H encoding and CIDToGIDMap, not CFF Standard Encoding.
+        //
+        // §9.6.6: the byte → GID resolution must use the PDF font dictionary's
+        // /Encoding as the byte → glyph-name source and the CFF Charset as the
+        // glyph-name → GID resolver. Subsetter-emitted custom CFF Encoding
+        // tables are frequently sparse (some prepress subsetters emit only
+        // `space` and `A`) and would silently drop most content bytes to
+        // `.notdef` without this routing. ~keep
+        let cff_gid_map = if subtype != "Type0" {
+            font_data.and_then(|data| {
+                super::cff_encoding::parse_cff_gid_mapping_with_pdf_encoding(data, encoding, diff_glyph_names).inspect(
+                    |map| {
+                        tracing::debug!(
+                            "Font '{}': parsed CFF GID mapping via PDF /Encoding ({} entries)",
+                            base_font,
+                            map.len()
+                        );
+                    },
+                )
+            })
+        } else {
+            None
+        };
+
+        (cff_gid_map, cff_cid_to_gid)
     }
 
     /// Records that a Type 3 font may decode by glyph name only.
@@ -1541,7 +1597,27 @@ impl FontInfo {
         let has_font_program = descriptor_dict.contains_key("FontFile2")
             || descriptor_dict.contains_key("FontFile3")
             || descriptor_dict.contains_key("FontFile");
-        let (embedded_font, is_truetype_font) = if let Some(ff2_obj) = descriptor_dict.get("FontFile2") {
+        let (embedded_font, is_truetype_font) = Self::load_descriptor_font_program(descriptor_dict, doc, base_font);
+
+        (
+            weight,
+            descriptor_flags,
+            stem_v_value,
+            embedded_font,
+            is_truetype_font,
+            ascent_value,
+            descent_value,
+            has_font_program,
+        )
+    }
+
+    /// Load the embedded program, preserving the descriptor's FontFile2/3/1 precedence.
+    fn load_descriptor_font_program(
+        descriptor_dict: &HashMap<String, Object>,
+        doc: &PdfDocument,
+        base_font: &str,
+    ) -> (Option<Arc<Vec<u8>>>, bool) {
+        if let Some(ff2_obj) = descriptor_dict.get("FontFile2") {
             tracing::debug!("Font '{}' has FontFile2 entry (TrueType)", base_font);
             let font_data = ff2_obj
                 .as_reference()
@@ -1641,18 +1717,7 @@ impl FontInfo {
         } else {
             tracing::debug!("Font '{}' has no embedded font data", base_font);
             (None, false)
-        };
-
-        (
-            weight,
-            descriptor_flags,
-            stem_v_value,
-            embedded_font,
-            is_truetype_font,
-            ascent_value,
-            descent_value,
-            has_font_program,
-        )
+        }
     }
 
     /// Only a procedure containing d0 or d1 and no other operators is known
@@ -1812,65 +1877,13 @@ impl FontInfo {
             let (mut parsed_enc, mut multi_map, glyph_names) =
                 Self::parse_encoding(&resolved_enc_obj, doc, font_program_enc_cache.as_ref(), is_type3)?;
 
-            // When /Encoding is a named encoding (e.g., /WinAnsiEncoding) AND the font
-            // has an embedded program, merge the font program's encoding. Per ISO 32000-1
-            // §9.6.6.1 the named encoding is the base, so the program's built-in encoding
-            // only fills the codes the named encoding leaves undefined. ~keep
-            if matches!(parsed_enc, Encoding::Standard(_))
+            // The named encoding wins; the program can fill only its undefined codes. ~keep
+            if let Encoding::Standard(std_name) = &parsed_enc
                 && let Some(prog_enc) = &font_program_enc_cache
+                && let Some(merged) =
+                    Self::merge_named_font_program_encoding(std_name, prog_enc, &mut multi_map, base_font)
             {
-                let std_name = match &parsed_enc {
-                    Encoding::Standard(n) => n.clone(),
-                    _ => "StandardEncoding".to_string(),
-                };
-
-                // Decide whether the embedded program's built-in encoding is a
-                // meaningful text encoding (a few non-standard slots to overlay,
-                // e.g. space at 0xCA) or a re-indexed *cipher* — a subset font's
-                // own glyph ordering that bears no relation to the producer's
-                // declared named base encoding. Overlaying a cipher rewrites every
-                // mapped code into mojibake. Discriminate by agreement: count how
-                // many program codes resolve to the SAME character the named base
-                // already gives. A real encoding agrees on most; a cipher on
-                // almost none. ~keep
-                let looks_like_cipher = builtin_encoding_looks_like_cipher(prog_enc, &std_name);
-
-                if looks_like_cipher {
-                    tracing::debug!(
-                        "Font '{base_font}': built-in encoding disagrees with {std_name} on most overlapping codes — treating as a subset cipher and keeping the named encoding"
-                    );
-                } else {
-                    tracing::debug!(
-                        "Font '{}': merging {} font program encoding entries with {}",
-                        base_font,
-                        prog_enc.len(),
-                        std_name,
-                    );
-                    let mut custom_map: HashMap<u8, char> = HashMap::new();
-                    for code in 0u8..=255 {
-                        let Some(unicode_str) = standard_encoding_lookup(&std_name, code) else {
-                            continue;
-                        };
-                        let Some(ch) = unicode_str.chars().next() else {
-                            continue;
-                        };
-                        custom_map.insert(code, ch);
-                    }
-                    for (&code, &ch) in prog_enc {
-                        if custom_map.contains_key(&code) {
-                            continue;
-                        }
-                        custom_map.insert(code, ch);
-                        if !is_ligature_char(ch) {
-                            continue;
-                        }
-                        let Some(expanded) = expand_ligature_char(ch) else {
-                            continue;
-                        };
-                        multi_map.insert(code, expanded.to_string());
-                    }
-                    parsed_enc = Encoding::Custom(custom_map);
-                }
+                parsed_enc = merged;
             }
 
             (parsed_enc, multi_map, glyph_names)
@@ -1921,6 +1934,61 @@ impl FontInfo {
             diff_glyph_names,
             embedded_cid_map,
         ))
+    }
+
+    /// Fill gaps in a named encoding from the embedded program when it is not a subset cipher.
+    fn merge_named_font_program_encoding(
+        std_name: &str,
+        prog_enc: &HashMap<u8, char>,
+        multi_map: &mut HashMap<u8, String>,
+        base_font: &str,
+    ) -> Option<Encoding> {
+        // Decide whether the embedded program's built-in encoding is a
+        // meaningful text encoding (a few non-standard slots to overlay,
+        // e.g. space at 0xCA) or a re-indexed *cipher* — a subset font's
+        // own glyph ordering that bears no relation to the producer's
+        // declared named base encoding. Overlaying a cipher rewrites every
+        // mapped code into mojibake. Discriminate by agreement: count how
+        // many program codes resolve to the SAME character the named base
+        // already gives. A real encoding agrees on most; a cipher on
+        // almost none. ~keep
+        if builtin_encoding_looks_like_cipher(prog_enc, std_name) {
+            tracing::debug!(
+                "Font '{base_font}': built-in encoding disagrees with {std_name} on most overlapping codes — treating as a subset cipher and keeping the named encoding"
+            );
+            return None;
+        }
+
+        tracing::debug!(
+            "Font '{}': merging {} font program encoding entries with {}",
+            base_font,
+            prog_enc.len(),
+            std_name,
+        );
+        let mut custom_map: HashMap<u8, char> = HashMap::new();
+        for code in 0u8..=255 {
+            let Some(unicode_str) = standard_encoding_lookup(std_name, code) else {
+                continue;
+            };
+            let Some(ch) = unicode_str.chars().next() else {
+                continue;
+            };
+            custom_map.insert(code, ch);
+        }
+        for (&code, &ch) in prog_enc {
+            if custom_map.contains_key(&code) {
+                continue;
+            }
+            custom_map.insert(code, ch);
+            if !is_ligature_char(ch) {
+                continue;
+            }
+            let Some(expanded) = expand_ligature_char(ch) else {
+                continue;
+            };
+            multi_map.insert(code, expanded.to_string());
+        }
+        Some(Encoding::Custom(custom_map))
     }
 
     /// Parse encoding from an encoding object.
@@ -4313,16 +4381,8 @@ impl FontInfo {
         // When all encoding-based lookups fail, try the embedded TrueType cmap as a last
         // resort. For subset fonts, character codes may be GIDs that the encoding table
         // doesn't cover. The cmap provides GID → Unicode mapping. ~keep
-        if self.subtype != "Type0"
-            && let Some(tt_cmap) = self.truetype_cmap()
-        {
-            // Symbolic TrueType fonts index glyphs by content byte through a
-            // (3,0)/(1,0) symbol cmap, so the byte is not the GID. Resolve
-            // byte→GID first; fall back to byte-as-GID when no symbol cmap. ~keep
-            let gid = tt_cmap.code_to_gid(char_code as u16).unwrap_or(char_code as u16);
-            if let Some(unicode_char) = tt_cmap.get_unicode(gid) {
-                return Some(unicode_char.to_string());
-            }
+        if let Some(unicode) = self.truetype_fallback_mapping(char_code) {
+            return Some(unicode);
         }
 
         // ==================================================================================
@@ -4366,6 +4426,17 @@ impl FontInfo {
         }
 
         unmapped_minus::recover(self, char_code).map(|minus| minus.to_string())
+    }
+
+    fn truetype_fallback_mapping(&self, char_code: u32) -> Option<String> {
+        if self.subtype == "Type0" {
+            return None;
+        }
+        let cmap = self.truetype_cmap()?;
+        // Symbol cmaps map the content byte to a GID before Unicode lookup. ~keep
+        let code = char_code as u16;
+        let gid = cmap.code_to_gid(code).unwrap_or(code);
+        cmap.get_unicode(gid).map(|character| character.to_string())
     }
 
     /// Priority 1: the mapping of the `/ToUnicode` CMap.

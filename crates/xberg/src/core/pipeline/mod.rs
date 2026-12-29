@@ -1754,7 +1754,7 @@ fn apply_output_format_pass_with_security_limits(
     images: &mut [crate::types::ExtractedImage],
     warnings: &mut Vec<crate::types::ProcessingWarning>,
     config: &crate::core::config::extraction::ImageExtractionConfig,
-    security_limits: Option<&crate::extractors::security::SecurityLimits>,
+    security_limits: Option<&crate::security::SecurityLimits>,
 ) {
     use crate::core::config::extraction::ImageOutputFormat;
     use crate::core::image_encode::re_encode;
@@ -1769,7 +1769,7 @@ fn apply_output_format_pass_with_security_limits(
     }
 
     let target = config.output_format;
-    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let default_security_limits = crate::security::SecurityLimits::default();
     let security_limits = security_limits.unwrap_or(&default_security_limits);
     for image in images {
         match re_encode(

@@ -88,7 +88,7 @@ fn one_undecodable_enumerated_xobject_sets_the_failure_flag() {
 fn jpeg2000_fallback_preserves_compressed_pixels_without_png_reencoding() {
     let doc = image_document(120, 40, false);
     let images =
-        page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::extractors::security::SecurityLimits::default());
+        page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::security::SecurityLimits::default());
     assert_eq!(images.len(), 1, "the valid tiny JP2 must remain recoverable");
     assert_eq!(images[0].format, "jpeg2000");
     assert_eq!(images[0].bytes.as_ref(), JP2);
@@ -101,7 +101,7 @@ fn oversized_pdf_dimensions_do_not_require_decoding_a_small_jpeg2000_payload() {
     let handles = doc.page_image_handles(0).unwrap();
     assert_eq!((handles[0].width, handles[0].height), (u32::MAX, u32::MAX));
     let images =
-        page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::extractors::security::SecurityLimits::default());
+        page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::security::SecurityLimits::default());
     assert_eq!(
         images.len(),
         1,
@@ -117,7 +117,7 @@ fn jpeg2000_behind_an_outer_filter_is_not_treated_as_direct_compressed_bytes() {
     let handles = doc.page_image_handles(0).unwrap();
     assert_eq!(handles[0].filter_chain.len(), 2);
     assert!(
-        page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::extractors::security::SecurityLimits::default())
+        page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::security::SecurityLimits::default())
             .is_empty()
     );
 }
@@ -136,7 +136,7 @@ fn unlimited_legacy_recovery_retains_valid_outer_filtered_jpeg2000() {
 #[test]
 fn bounded_compressed_fallback_rejects_actual_payload_larger_than_the_request_limit() {
     let doc = image_document(120, 40, false);
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: JP2.len() - 1,
         ..Default::default()
     };
@@ -172,7 +172,7 @@ fn bounded_fallback_applies_one_inclusive_copy_limit_to_distinct_image_objects()
         assert_eq!((decoded.width(), decoded.height()), (120, 40));
     }
     for (cap, expected_count) in [(2 * JP2.len() - 1, 1), (2 * JP2.len(), 2)] {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: cap,
             ..Default::default()
         };
@@ -306,7 +306,7 @@ fn separation_black_fallback_images_read_tint_zero_as_paper() {
 /// tints and read as a negative; a DeviceGray one still passes.
 #[test]
 fn stored_stream_recovery_skips_a_separation_codestream() {
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     for (color_space, expected) in [("[/Separation /Black /DeviceCMYK 6 0 R]", 0), ("/DeviceGray", 1)] {
         let pdf = super::tests::single_image_pdf(color_space, true);
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf).unwrap();
@@ -335,7 +335,7 @@ fn devicen_fallback_images_read_tint_zero_as_paper() {
 /// #3975: the stored-stream recovery must not hand on a DeviceN codestream, whose samples are tints.
 #[test]
 fn stored_stream_recovery_skips_a_devicen_codestream() {
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let pdf = super::tests::single_image_pdf("[/DeviceN [/Black] /DeviceCMYK 6 0 R]", true);
     let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf).unwrap();
     assert!(page_ocr_fallback_image_bytes_with_limits(&doc, 0, &limits).is_empty());

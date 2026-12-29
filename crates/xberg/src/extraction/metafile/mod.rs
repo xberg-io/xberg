@@ -1,7 +1,7 @@
 //! Bounded native text recovery from Windows metafile records, without rasterization.
 //! Strings retain record order; glyph indices and ambiguous font code pages remain explicit gaps.
 
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::{Result, XbergError};
 
 mod emf;
