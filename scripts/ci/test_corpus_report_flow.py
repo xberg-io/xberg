@@ -1600,6 +1600,45 @@ class OrderTests(Base):
     def paths(self, group: list[dict]) -> list[str]:
         return [d["path"] for d in group]
 
+    def stale_canonical_epic(self, group: list[dict], *, without_marker: bool = False) -> int:
+        self.ok(part(group), commit=H1)
+        canonical = self.epic()
+        earlier = self.issue(canonical)["body"]
+        self.ok(part(group), commit=H3)
+        latest = self.issue(canonical)["body"]
+        state = self.forge()
+        state["issues"][str(canonical)]["body"] = "" if without_marker else earlier
+        self.seed(**state)
+        return self.add_issue("bug(ci): word regressions on main", ["epic"], latest)
+
+    def test_should_skip_a_late_run_when_a_duplicate_epic_already_checked_newer(self) -> None:
+        group = docs(2)
+        self.stale_canonical_epic(group)
+        before, at = self.forge(), self.mark()
+        done = self.ok(part([], ok=self.paths(group)), commit=H2)
+        assert not self.writes(at)
+        assert self.forge() == before
+        assert f"SKIP {H2[:7]} is older than {H3[:7]}" in done.stdout
+
+    def test_should_preserve_the_duplicate_epics_marker_when_a_partial_run_writes(self) -> None:
+        group = docs(2)
+        duplicate = self.stale_canonical_epic(group, without_marker=True)
+        at = self.mark()
+        self.ok(part([], ok=["another.epub"], scope="only"), commit=H4, event="push")
+        assert self.marker() == H3
+        assert not self.patches(duplicate, at)
+
+    def test_should_report_a_fix_after_the_latest_marker_across_epics(self) -> None:
+        group = docs(2)
+        self.stale_canonical_epic(group)
+        issue = self.group_of()
+        at = self.mark()
+        self.ok(part([], ok=self.paths(group)), commit=H4)
+        assert self.marker() == H4
+        assert self.issue(issue)["state"] == "closed"
+        (comment,) = self.comments(issue, at)
+        assert f"/compare/{H3}...{H4}" in comment["input"]["body"]
+
     def test_should_not_reopen_a_regression_that_a_descendant_commit_fixed(self) -> None:
         group = docs(3)
         self.ok(part(group), commit=H1)

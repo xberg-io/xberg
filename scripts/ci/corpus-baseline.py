@@ -4262,12 +4262,26 @@ class Reporter:
         run_issues = [i for i in listing if "<!-- corpus-regression-run: " in i["body"]]
         labelled = self.open_issues("epic")
         # Prefer the original umbrella even if a newer duplicate was updated more recently.
-        epics = (i for i in labelled if i["title"] in (EPIC_TITLE, LEGACY_EPIC_TITLE))
+        epics = [i for i in labelled if i["title"] in (EPIC_TITLE, LEGACY_EPIC_TITLE)]
         self.epic = min(epics, key=lambda issue: issue["number"], default=None)
-        marker = re.search(r"<!-- corpus-regression-epic: last (\w+) -->", self.epic["body"]) if self.epic else None
-        if marker and not self.descends_from(marker[1]):
-            print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")
-            return
+        applied = None
+        commits = dict.fromkeys(
+            marker[1]
+            for epic in epics
+            if (marker := re.search(r"<!-- corpus-regression-epic: last (\w+) -->", epic["body"]))
+        )
+        for commit in commits:
+            if not self.descends_from(commit):
+                print(f"SKIP {self.a.commit[:7]} is older than {commit[:7]}, which the issues already follow")
+                return
+            if applied is None:
+                applied = commit
+                continue
+            status = self.call("GET", f"compare/{applied}...{commit}")["status"]
+            if status == "ahead":
+                applied = commit
+            elif status not in ("behind", "identical"):
+                raise GhError(f"cannot order corpus regression markers {applied[:7]} and {commit[:7]}")
         # one summary for each day: every run of the day, push or nightly, re-run or not, uses the same one ~keep
         # A closed summary still names its day and its run, so a later report of that day finds it and makes no second. ~keep
         self.nights = [i for i in self.open_issues("epic", "all") if night_day(i)]
@@ -4278,7 +4292,6 @@ class Reporter:
             self.report_failure(failures, run_issues)
             self.refresh_nights(created_only=True)
             return
-        applied = marker[1] if marker else None
         # Whole runs reach this point in commit order, by the marker; a push does not. So a push files only the groups
         # that no open issue holds, and no run changes an issue that a newer commit filed. ~keep
         for issue in [] if self.partial else run_issues:
