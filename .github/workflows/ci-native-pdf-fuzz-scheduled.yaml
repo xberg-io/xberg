@@ -20,6 +20,9 @@ jobs:
     if: ${{ github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # The prebuilt cargo-fuzz defaults to musl, while nightly and ASan use the GNU target.
+      RUST_TARGET: x86_64-unknown-linux-gnu
     strategy:
       fail-fast: false
       matrix:
@@ -54,7 +57,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           # A warning that is new in nightly must not stop the run.
           RUSTFLAGS: ""
-        run: cargo +nightly fuzz build --fuzz-dir crates/xberg-native-pdf/fuzz "$TARGET"
+        run: cargo +nightly fuzz build --target "$RUST_TARGET" --fuzz-dir crates/xberg-native-pdf/fuzz "$TARGET"
       # The fuzzer's output and artifacts can hold document bytes, and job logs and uploaded artifacts
       # of this repository are public. Neither is published: a failed leg puts the seed and the command
       # that reruns it in the job summary.
@@ -69,7 +72,7 @@ jobs:
           # libFuzzer takes 0 as "pick a seed", which the summary could not name.
           seed=$((GITHUB_RUN_ID % 2147483647 + 1))
           status=0
-          cargo +nightly fuzz run --fuzz-dir "$fuzz" "$TARGET" \
+          cargo +nightly fuzz run --target "$RUST_TARGET" --fuzz-dir "$fuzz" "$TARGET" \
             "$fuzz/corpus/$TARGET" crates/xberg-native-pdf/tests/fixtures \
             -- -max_total_time=600 -timeout=60 -seed="$seed" >"$RUNNER_TEMP/fuzz.log" 2>&1 || status=$?
           if [ "$status" -eq 0 ]; then
@@ -85,7 +88,7 @@ jobs:
 
           \`\`\`sh
           mkdir -p $fuzz/corpus/$TARGET
-          cargo +nightly fuzz run --fuzz-dir $fuzz $TARGET \\
+          cargo +nightly fuzz run --target $RUST_TARGET --fuzz-dir $fuzz $TARGET \\
             $fuzz/corpus/$TARGET crates/xberg-native-pdf/tests/fixtures \\
             -- -max_total_time=600 -timeout=60 -seed=$seed
           \`\`\`

@@ -1,5 +1,6 @@
 #[cfg(any(feature = "pdf", feature = "office", feature = "ocr"))]
 pub mod blank_detection;
+pub(crate) mod annotation_utils;
 pub mod derive;
 /// Deterministic node/edge recovery from vector diagrams. The SVG front end
 /// needs `svg` for the geometry and `xml` for the source-text pass that
@@ -127,6 +128,8 @@ pub(crate) mod office_art;
 #[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
 pub(crate) mod ole;
 
+#[cfg(feature = "office")]
+pub(crate) mod odf;
 #[cfg(feature = "office")]
 pub mod office_metadata;
 
