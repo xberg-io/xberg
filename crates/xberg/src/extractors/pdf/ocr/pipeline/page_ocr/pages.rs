@@ -359,8 +359,8 @@ impl PageOcrContext<'_> {
                 })
             && !skip_optional_read_at_limit(config, content, detached_page.is_some(), &mut page_failure_warnings)
         {
-            super::tall_source::probe_anchored_occurrences(
-                &mut ocr_result,
+            let plan = super::tall_source::plan_anchored_occurrences(
+                &ocr_result,
                 &backend,
                 config,
                 &config.ocr_for_page(base_ocr_config, document_page_idx),
@@ -368,6 +368,7 @@ impl PageOcrContext<'_> {
                 &encoded_batch[offset],
             )
             .await?;
+            plan.apply(&mut ocr_result);
         }
 
         #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
