@@ -70,7 +70,6 @@ pub mod vtt;
 pub mod djot_format;
 pub mod frontmatter_utils;
 
-pub(crate) mod annotation_utils;
 pub(crate) mod markdown_utils;
 
 pub mod security;

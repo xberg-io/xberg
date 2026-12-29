@@ -67,10 +67,24 @@ pub(super) fn print_tables_of_read_pages(
 
     let mut inserted = Vec::with_capacity(missing.len());
     let mut partials: Vec<PartialEdit> = Vec::new();
+    let mut number_budgets = vec![ahash::AHashMap::<String, usize>::new(); doc.tables.len()];
     for ((table_index, table), claim) in missing.into_iter().zip(claims) {
         let Some(claim) = claim else {
             continue;
         };
+        if !claim.spans.is_empty() && is_rejected(table.page_number) {
+            let budget = &mut number_budgets[table_index as usize];
+            for number in table_numbers(table) {
+                *budget.entry(number).or_default() += 1;
+            }
+            for &line in &claim.lines {
+                for number in doc.elements[line].text.split_whitespace().filter_map(numeric_identity) {
+                    if let Some(count) = budget.get_mut(&number) {
+                        *count = count.saturating_sub(1);
+                    }
+                }
+            }
+        }
         let mut element = InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(table.page_number);
         element.bbox = table.bounding_box;
         element.source = Some(ElementSource::Native);
@@ -83,6 +97,7 @@ pub(super) fn print_tables_of_read_pages(
                     table: None,
                     keep: span.keep.clone(),
                     contained: span.contained,
+                    table_index,
                 });
             }
         } else if let Some((first, rest)) = claim.spans.split_first() {
@@ -92,6 +107,7 @@ pub(super) fn print_tables_of_read_pages(
                 table: Some(element),
                 keep: first.keep.clone(),
                 contained: first.contained,
+                table_index,
             });
             for span in rest {
                 partials.push(PartialEdit {
@@ -100,6 +116,7 @@ pub(super) fn print_tables_of_read_pages(
                     table: None,
                     keep: span.keep.clone(),
                     contained: span.contained,
+                    table_index,
                 });
             }
         } else {
@@ -108,7 +125,7 @@ pub(super) fn print_tables_of_read_pages(
         }
         withheld.remove(&table_index);
     }
-    rewrite_elements(doc, &claimed, inserted, partials);
+    rewrite_elements(doc, &claimed, inserted, partials, is_rejected, &mut number_budgets);
     withheld
 }
 
@@ -122,7 +139,7 @@ fn claim_lines(
     let mut claimed = vec![false; elements.len()];
     let mut claims: Vec<Option<Claim>> = missing
         .iter()
-        .map(|(_, table)| claim_lines_of(table, elements, &mut claimed))
+        .map(|(_, table)| claim_lines_of(table, elements, &mut claimed, is_rejected(table.page_number)))
         .collect();
     // The words that already back a left-out table of a page, so that they back no second one. ~keep
     let mut spent = ahash::AHashMap::<u32, ahash::AHashMap<String, usize>>::new();
@@ -133,14 +150,28 @@ fn claim_lines(
         };
         let words = token_multiset(table.cells.iter().flatten().map(String::as_str));
         if is_rejected(table.page_number) {
-            let aligned = !found.lines.is_empty() || !found.spans.is_empty();
-            if !aligned && !read_holds_table_words(&words, table.page_number, elements) {
-                for &line in &found.lines {
-                    claimed[line] = false;
+            if found.lines.is_empty() && found.spans.is_empty() {
+                if !read_holds_table_words(&words, table.page_number, elements) {
+                    *claim = None;
                 }
-                *claim = None;
+                continue;
             }
-            continue;
+
+            // A contained span can drop bare numbers outside its matched
+            // cells. Keep the read paragraph when it holds the full table
+            // and would otherwise lose an unrelated value.
+            let represented: ahash::AHashSet<_> = table_numbers(table).collect();
+            let has_unmatched_value = found.spans.iter().filter(|span| span.contained).any(|span| {
+                let text = &elements[span.element].text;
+                [&text[..span.start], &text[span.end..]]
+                    .into_iter()
+                    .flat_map(str::split_whitespace)
+                    .filter_map(numeric_identity)
+                    .any(|number| !represented.contains(&number))
+            });
+            if !has_unmatched_value {
+                continue;
+            }
         }
         let rows_stay = rows_stay_in_the_read(table, found, elements, &claimed);
         let may_be_left_out = rows_stay
@@ -241,6 +272,7 @@ struct PartialEdit {
     table: Option<InternalElement>,
     keep: String,
     contained: bool,
+    table_index: u32,
 }
 
 /// Whether `element` is text that a read found on `page`.
@@ -252,11 +284,11 @@ fn is_read_text(element: &InternalElement, page: u32) -> bool {
 
 /// Claims the read elements that are lines of `table`. A line that holds a word that is no misread of a cell
 /// word left over is not claimed, as that word would go with the line.
-fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool]) -> Option<Claim> {
+fn claim_lines_of(table: &Table, elements: &[InternalElement], claimed: &mut [bool], rejected: bool) -> Option<Claim> {
     // The other lines are matched again without such a line, so that the cell words it took go back to them. ~keep
     let mut kept = ahash::AHashSet::new();
     loop {
-        let (claim, unaccounted) = match_lines(table, elements, claimed, &kept);
+        let (claim, unaccounted) = match_lines(table, elements, claimed, &kept, rejected);
         if unaccounted.is_empty() {
             for &line in &claim.lines {
                 claimed[line] = true;
@@ -274,12 +306,19 @@ fn match_lines(
     elements: &[InternalElement],
     claimed: &[bool],
     kept: &ahash::AHashSet<usize>,
+    rejected: bool,
 ) -> (Claim, Vec<usize>) {
     let mut words = token_multiset(table.cells.iter().flatten().map(String::as_str));
     let words_in_table: usize = words.values().sum();
     let mut lines = Vec::new();
     let mut spans = Vec::new();
     let mut misread = Vec::new();
+    let mut numbers = ahash::AHashMap::<String, usize>::new();
+    if rejected {
+        for number in table_numbers(table) {
+            *numbers.entry(number).or_default() += 1;
+        }
+    }
     for (index, (element, claimed)) in elements.iter().zip(claimed.iter()).enumerate() {
         if *claimed || kept.contains(&index) || !is_read_text(element, table.page_number) {
             continue;
@@ -288,6 +327,20 @@ fn match_lines(
         let total: usize = tokens.values().sum();
         if total == 0 {
             continue;
+        }
+        let mut line_numbers = ahash::AHashMap::<String, usize>::new();
+        if rejected {
+            // Word normalization drops signs and leading decimal separators.
+            // A whole-line replacement must retain each distinct numeric value.
+            for number in element.text.split_whitespace().filter_map(numeric_identity) {
+                *line_numbers.entry(number).or_default() += 1;
+            }
+            if line_numbers
+                .iter()
+                .any(|(number, count)| numbers.get(number).is_none_or(|own| own < count))
+            {
+                continue;
+            }
         }
         let matched: usize = tokens
             .iter()
@@ -307,6 +360,11 @@ fn match_lines(
         };
         if !is_line {
             continue;
+        }
+        for (number, count) in line_numbers {
+            if let Some(remaining) = numbers.get_mut(&number) {
+                *remaining -= count;
+            }
         }
         for (token, count) in tokens {
             let remaining = words.get_mut(&token);
@@ -391,7 +449,7 @@ fn match_lines(
                 }
             }
             words.retain(|_, count| *count > 0);
-            let keep = unheld_tokens(&sequence, &tokens, start..end + 1, &element.text);
+            let keep = unheld_tokens(&sequence, &tokens, start..end + 1, &element.text, None);
             spans.push(SpanClaim {
                 element: index,
                 start: tokens[start].range.start,
@@ -414,16 +472,33 @@ fn match_lines(
 /// The words of `tokens[range]` that the table cells do not hold, in order and without duplicates
 /// from one source word. They stay beside the table, so a removed range loses no word that the
 /// table does not print. ~keep
-fn unheld_tokens(sequence: &[String], tokens: &[TextToken], range: std::ops::Range<usize>, text: &str) -> String {
+fn unheld_tokens(
+    sequence: &[String],
+    tokens: &[TextToken],
+    range: Range<usize>,
+    text: &str,
+    mut consume: Option<&mut dyn FnMut(&str) -> bool>,
+) -> String {
     let held: ahash::AHashSet<&str> = sequence.iter().map(String::as_str).collect();
     let mut keep = String::new();
     let mut kept_range: Option<&Range<usize>> = None;
+    let mut previous_range: Option<&Range<usize>> = None;
+    let mut numeric_retention = None;
+    let mut has_letters = false;
     for token in tokens.iter().take(range.end).skip(range.start) {
         let word = &text[token.range.clone()];
-        if held.contains(token.token.as_str())
-            || !word.chars().any(char::is_alphabetic)
-            || kept_range.is_some_and(|own| own == &token.range)
-        {
+        if kept_range.is_some_and(|own| own == &token.range) {
+            continue;
+        }
+        if previous_range != Some(&token.range) {
+            previous_range = Some(&token.range);
+            numeric_retention = consume
+                .as_deref_mut()
+                .and_then(|consume| numeric_identity(word).map(|id| !consume(&id)));
+            has_letters = numeric_retention.is_none() && word.chars().any(char::is_alphabetic);
+        }
+        let keep_word = numeric_retention.unwrap_or_else(|| has_letters && !held.contains(token.token.as_str()));
+        if !keep_word {
             continue;
         }
         if !keep.is_empty() {
@@ -681,16 +756,148 @@ fn text_outside_ranges(text: &str, ranges: &[Range<usize>]) -> String {
     kept
 }
 
+/// Keep a signed value or a complete range as a single identity, even though
+/// general word alignment splits on dashes.
+fn numeric_identity(word: &str) -> Option<String> {
+    let word = word
+        .trim_start_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '.' | ',' | '$' | '%'))
+        .trim_end_matches(|c: char| c.is_ascii_punctuation() && !matches!(c, '-' | '+' | '$' | '%'));
+    if !word.chars().any(char::is_numeric) {
+        return None;
+    }
+    let normalized = word.replace(['–', '—', '−'], "-");
+    if let Some((currency, number)) = numeric_endpoint(&normalized) {
+        return Some(format!(
+            "{}{number}",
+            currency.map_or_else(String::new, |c| c.to_string())
+        ));
+    }
+    let (_, _, _, magnitude) = numeric_prefix(&normalized);
+    let split = normalized.len() - magnitude.len() + magnitude.find('-')?;
+    let (start_currency, mut start) = numeric_endpoint(&normalized[..split])?;
+    let (end_currency, end) = numeric_endpoint(&normalized[split + 1..])?;
+    // A percent unit on the right can apply to the entire range.
+    if end.ends_with('%') && !start.ends_with('%') {
+        start.push('%');
+    }
+    let start_currency = start_currency.or(end_currency);
+    let end_currency = end_currency.or(start_currency);
+    Some(format!(
+        "{}{start}-{}{end}",
+        start_currency.map_or_else(String::new, |c| c.to_string()),
+        end_currency.map_or_else(String::new, |c| c.to_string()),
+    ))
+}
+
+/// Parse a sign, optional percent, and currency, leaving the amount unconsumed.
+fn numeric_prefix(endpoint: &str) -> (Option<char>, Option<char>, bool, &str) {
+    let (leading_sign, rest) = match endpoint.strip_prefix(['-', '+']) {
+        Some(rest) => (endpoint.chars().next(), rest),
+        None => (None, endpoint),
+    };
+    let (percent, rest) = rest.strip_prefix('%').map_or((false, rest), |rest| (true, rest));
+    let (currency, rest) = match rest.strip_prefix(['€', '£', '$']) {
+        Some(amount) => (rest.chars().next(), amount),
+        None => (None, rest),
+    };
+    let (percent, rest) = if percent {
+        (true, rest)
+    } else {
+        rest.strip_prefix('%').map_or((false, rest), |rest| (true, rest))
+    };
+    let (sign, magnitude) = if leading_sign.is_none() {
+        match rest.strip_prefix(['-', '+']) {
+            Some(amount) => (rest.chars().next(), amount),
+            None => (None, rest),
+        }
+    } else {
+        (leading_sign, rest)
+    };
+    (sign, currency, percent, magnitude)
+}
+
+/// A signed amount with a currency or a percent sign before or after it.
+fn numeric_endpoint(endpoint: &str) -> Option<(Option<char>, String)> {
+    let (endpoint, trailing_percent) = endpoint
+        .strip_suffix('%')
+        .map_or((endpoint, false), |amount| (amount, true));
+    let (endpoint, trailing_currency) = match endpoint.strip_suffix(['€', '£', '$']) {
+        Some(amount) => (amount, endpoint.chars().last()),
+        None => (endpoint, None),
+    };
+    let (sign, currency, leading_percent, magnitude) = numeric_prefix(endpoint);
+    if leading_percent && trailing_percent {
+        return None;
+    }
+    let percent = leading_percent || trailing_percent;
+    if currency.is_some() && trailing_currency.is_some() {
+        return None;
+    }
+    let currency = currency.or(trailing_currency);
+    let fraction = magnitude.split_once('/').is_some_and(|(numerator, denominator)| {
+        !numerator.is_empty()
+            && !denominator.is_empty()
+            && numerator.chars().all(char::is_numeric)
+            && denominator.chars().all(char::is_numeric)
+    });
+    if !is_number(magnitude) && !fraction {
+        return None;
+    }
+    // Three trailing digits can denote a thousands group only when an integer part precedes them.
+    let integer = magnitude.split_once(['.', ',']).and_then(|(whole, fraction)| {
+        (whole.bytes().all(|c| c.is_ascii_digit())
+            && !fraction.is_empty()
+            && (whole.is_empty() || fraction.len() != 3)
+            && fraction.bytes().all(|c| c == b'0'))
+        .then_some(if whole.is_empty() { "0" } else { whole })
+    });
+    let magnitude = if let Some(integer) = integer {
+        integer.to_string()
+    } else if magnitude
+        .strip_prefix(['.', ','])
+        .is_some_and(|fraction| fraction.chars().all(char::is_numeric))
+    {
+        format!("0{magnitude}")
+    } else {
+        magnitude.to_string()
+    };
+    let amount = if sign == Some('-') {
+        format!("-{magnitude}")
+    } else {
+        magnitude
+    };
+    let amount = if percent { format!("{amount}%") } else { amount };
+    Some((currency, amount))
+}
+
+fn table_numbers(table: &Table) -> impl Iterator<Item = String> + '_ {
+    table
+        .cells
+        .iter()
+        .flatten()
+        .flat_map(|cell| cell.split_whitespace())
+        .filter_map(numeric_identity)
+}
+
 /// The trimmed `piece`; inside a table block of the read, bare numbers and marks around the table
-/// cells are dropped, as the cells print the values. ~keep
-fn text_keeping_words(piece: &str, inside_table_block: bool) -> String {
+/// cells are dropped. In a rejected paragraph, a number stays when no contributing table occurrence is left. ~keep
+fn text_keeping_words(
+    piece: &str,
+    inside_table_block: bool,
+    mut consume: Option<&mut dyn FnMut(&str) -> bool>,
+) -> String {
     let trimmed = piece.trim();
     if !inside_table_block {
         return trimmed.to_string();
     }
     trimmed
         .split_whitespace()
-        .filter(|word| word.chars().any(char::is_alphabetic))
+        .filter(|word| {
+            word.chars().any(char::is_alphabetic)
+                || consume
+                    .as_deref_mut()
+                    .is_some_and(|consume| numeric_identity(word).is_some_and(|number| !consume(&number)))
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -703,6 +910,8 @@ fn rewrite_elements(
     removed: &[bool],
     mut inserted: Vec<(usize, InternalElement)>,
     mut partials: Vec<PartialEdit>,
+    is_rejected: &dyn Fn(u32) -> bool,
+    number_budgets: &mut [ahash::AHashMap<String, usize>],
 ) {
     inserted.sort_by_key(|(at, _)| *at);
     partials.sort_by_key(|edit| (edit.element, edit.range.start));
@@ -718,17 +927,57 @@ fn rewrite_elements(
         while let Some(edit) = partials.next_if(|edit| edit.element == index) {
             edits.push(edit);
         }
-        if !removed[index] && !edits.is_empty() {
+        if removed[index] {
+            // A full-line claim can remove the anchor of another table's span.
+            // Its insertion must still be emitted for the remaining span edits.
+            for edit in edits {
+                if let Some(table) = edit.table {
+                    doc.elements.push(table);
+                }
+            }
+        } else if !edits.is_empty() {
             let has_table = edits.iter().any(|edit| edit.table.is_some());
-            if has_table {
+            let contained = edits.iter().any(|edit| edit.contained);
+            let rejected = element.page.is_some_and(is_rejected);
+            // Only tables that actually edit this paragraph may account for its numbers.
+            // Budget is spent in document order. Retain any number without available corroboration.
+            let mut contributing = Vec::new();
+            if rejected {
+                contributing.extend(edits.iter().map(|edit| edit.table_index));
+                contributing.sort_unstable();
+                contributing.dedup();
+            }
+            let mut accounted_in_paragraph = ahash::AHashSet::<String>::new();
+            let mut consume = |number: &str| {
+                // Repeated text in this paragraph may repeat an already matched value.
+                // Reserve other printed occurrences for independent OCR paragraphs.
+                if accounted_in_paragraph.contains(number) {
+                    return true;
+                }
+                for &table_index in &contributing {
+                    if let Some(count) = number_budgets[table_index as usize].get_mut(number)
+                        && *count > 0
+                    {
+                        *count -= 1;
+                        accounted_in_paragraph.insert(number.to_string());
+                        return true;
+                    }
+                }
+                false
+            };
+            let first_fragment = doc.elements.len();
+            if has_table || rejected {
                 let mut cursor = 0usize;
                 let mut first_emitted = None;
-                let contained = edits.iter().any(|edit| edit.contained);
                 for edit in edits {
                     let start = edit.range.start.min(element.text.len());
                     let end = edit.range.end.min(element.text.len());
                     if start > cursor {
-                        let piece = text_keeping_words(&element.text[cursor..start], contained);
+                        let piece = text_keeping_words(
+                            &element.text[cursor..start],
+                            contained,
+                            rejected.then_some(&mut consume as &mut dyn FnMut(&str) -> bool),
+                        );
                         if !piece.is_empty() {
                             let mut fragment = element.clone();
                             fragment.text = piece.to_string();
@@ -744,9 +993,23 @@ fn rewrite_elements(
                         }
                         doc.elements.push(table);
                     }
-                    if !edit.keep.is_empty() {
+                    let keep = if rejected {
+                        // Earlier overlapping edits already accounted for their original words.
+                        let piece = &element.text[start.max(cursor).min(end)..end];
+                        let tokens = tokens_with_ranges(piece);
+                        let sequence: Vec<_> = doc.tables[edit.table_index as usize]
+                            .cells
+                            .iter()
+                            .flatten()
+                            .flat_map(|cell| alignment_tokens(cell))
+                            .collect();
+                        unheld_tokens(&sequence, &tokens, 0..tokens.len(), piece, Some(&mut consume))
+                    } else {
+                        edit.keep
+                    };
+                    if !keep.is_empty() {
                         let mut fragment = element.clone();
-                        fragment.text = edit.keep;
+                        fragment.text = keep;
                         if first_emitted.is_none() {
                             first_emitted = Some(doc.elements.len() as u32);
                         }
@@ -754,7 +1017,11 @@ fn rewrite_elements(
                     }
                     cursor = cursor.max(end);
                 }
-                let piece = text_keeping_words(&element.text[cursor.min(element.text.len())..], contained);
+                let piece = text_keeping_words(
+                    &element.text[cursor.min(element.text.len())..],
+                    contained,
+                    rejected.then_some(&mut consume as &mut dyn FnMut(&str) -> bool),
+                );
                 if !piece.is_empty() {
                     let mut fragment = element.clone();
                     fragment.text = piece.to_string();
@@ -763,9 +1030,19 @@ fn rewrite_elements(
                     }
                     doc.elements.push(fragment);
                 }
+                if !has_table && first_emitted.is_some() {
+                    let fragments: Vec<_> = doc.elements.drain(first_fragment..).collect();
+                    let text = fragments
+                        .iter()
+                        .flat_map(|fragment| fragment.text.split_whitespace())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let mut fragment = element;
+                    fragment.text = text;
+                    doc.elements.push(fragment);
+                }
                 moved[index] = first_emitted;
             } else {
-                let inside_table_block = edits.iter().any(|edit| edit.contained);
                 let mut replaced = element.text.clone();
                 let mut sorted = edits;
                 sorted.sort_by_key(|edit| std::cmp::Reverse(edit.range.start));
@@ -776,11 +1053,8 @@ fn rewrite_elements(
                         replaced.replace_range(start..end, &edit.keep);
                     }
                 }
-                let words: Vec<&str> = replaced
-                    .split_whitespace()
-                    .filter(|word| !inside_table_block || word.chars().any(char::is_alphabetic))
-                    .collect();
-                let kept = words.join(" ");
+                let kept = text_keeping_words(&replaced, contained, None);
+                let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !kept.is_empty() {
                     let mut fragment = element;
                     fragment.text = kept;
@@ -965,6 +1239,392 @@ mod tests {
         print_tables(&mut doc, &reads(&[1]));
 
         assert_eq!(printed(&doc), [paragraph]);
+    }
+
+    #[test]
+    fn a_rejected_table_does_not_remove_numbers_from_a_read_paragraph() {
+        let paragraph = "Alpha 10 Beta 20 Gamma 30 Delta 40 Extra 900";
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line(paragraph, 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Delta 40")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+
+        assert!(withheld.contains(&0));
+        assert_eq!(printed(&doc), [paragraph]);
+    }
+
+    #[test]
+    fn overlapping_rejected_tables_keep_numbers_outside_their_claims() {
+        let mut doc = InternalDocument::new("pdf");
+        // The extra 900 must survive, while the duplicate 10 is already in both tables.
+        doc.push_element(line(
+            "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50 Extra 900 10",
+            420.0,
+            435.0,
+        ));
+        doc.tables = vec![
+            placed_table(400.0, 460.0, "Alpha 10 Beta 20 Gamma 30 Delta 40"),
+            placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50"),
+        ];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(withheld.contains(&0));
+        assert!(!withheld.contains(&1));
+        assert_eq!(printed(&doc), ["table 1 on 1", "Extra 900"]);
+    }
+
+    #[test]
+    fn rejected_span_numbers_keep_their_sign_and_range_identity() {
+        let table = placed_table(400.0, 450.0, "−10 20 30 40–50");
+        let represented: ahash::AHashSet<String> = super::table_numbers(&table).collect();
+        let sequence = super::alignment_tokens("−10 20 30 40–50");
+        let text = "10 -10 20–30 40-50";
+        let tokens = super::tokens_with_ranges(text);
+        // General alignment sees the same components. Only the exact numbers
+        // and complete ranges already in the table are duplicates.
+        assert_eq!(
+            super::unheld_tokens(
+                &sequence,
+                &tokens,
+                0..tokens.len(),
+                text,
+                Some(&mut |number: &str| represented.contains(number))
+            ),
+            "10 20–30",
+        );
+        assert_eq!(
+            super::text_keeping_words(text, true, Some(&mut |number: &str| represented.contains(number))),
+            "10 20–30"
+        );
+    }
+
+    #[test]
+    fn a_positive_sign_is_optional_but_a_leading_decimal_separator_is_significant() {
+        let identity = super::numeric_identity;
+        assert_eq!(identity("+10"), identity("10"));
+        assert_ne!(identity("−10"), identity("10"));
+        assert_eq!(identity("+10–+20"), identity("10-20"));
+        assert_eq!(identity(".5"), identity("0.5"));
+        assert_eq!(identity(",5"), identity("0,5"));
+        assert_eq!(identity("−.5"), identity("-0.5"));
+        assert_ne!(identity(".5"), identity("5"));
+        assert_ne!(identity(",5"), identity("5"));
+        assert_ne!(identity(".5"), identity(",5"));
+
+        let table = placed_table(400.0, 450.0, "10 .5 0,6");
+        let represented: ahash::AHashSet<String> = super::table_numbers(&table).collect();
+        let text = "+10 .5 5 ,6 6";
+        let tokens = super::tokens_with_ranges(text);
+        let sequence = super::alignment_tokens("10 .5 0,6");
+        assert_eq!(
+            super::unheld_tokens(
+                &sequence,
+                &tokens,
+                0..tokens.len(),
+                text,
+                Some(&mut |number: &str| represented.contains(number))
+            ),
+            "5 6",
+        );
+        assert_eq!(
+            super::text_keeping_words(text, true, Some(&mut |number: &str| represented.contains(number))),
+            "5 6"
+        );
+    }
+
+    #[test]
+    fn a_rejected_full_line_cannot_replace_different_numeric_values() {
+        for (cells, read) in [
+            ("Alpha 10 Beta 10", "Alpha 10 Beta -10"),
+            ("Alpha 10 Beta 5", "Alpha 10 Beta .5"),
+        ] {
+            let mut doc = InternalDocument::new("pdf");
+            doc.push_element(InternalElement::text(ElementKind::Paragraph, read, 0).with_page(1));
+            doc.tables = vec![table(1, cells)];
+
+            let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+            assert!(withheld.contains(&0), "{read}");
+            assert_eq!(printed(&doc), [read], "{read}");
+        }
+    }
+
+    #[test]
+    fn rejected_lines_cannot_reuse_the_same_numeric_value() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10", 435.0, 450.0));
+        doc.push_element(line("Beta 10", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta -10")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(!withheld.contains(&0));
+        assert_eq!(printed(&doc), ["table 0 on 1", "Beta 10"]);
+    }
+
+    #[test]
+    fn a_rejected_span_cannot_reuse_a_number_consumed_by_a_full_line() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10", 435.0, 450.0));
+        doc.push_element(line("Beta 10 Gamma 20 Delta 30", 410.0, 425.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta -10 Gamma 20 Delta 30")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(!withheld.contains(&0));
+        assert_eq!(printed(&doc), ["table 0 on 1", "10"]);
+    }
+
+    #[test]
+    fn a_repeated_number_in_one_span_does_not_spend_an_independent_spans_occurrence() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10 Beta 20 Gamma 30 Delta 40 Commentary 10", 435.0, 450.0));
+        doc.push_element(line("Epsilon 10 Zeta 50 Eta 60 Theta 70 Supplement", 410.0, 425.0));
+        doc.tables = vec![placed_table(
+            400.0,
+            450.0,
+            "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 10 Zeta 50 Eta 60 Theta 70",
+        )];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(!withheld.contains(&0));
+        assert_eq!(printed(&doc), ["table 0 on 1", "Commentary", "Supplement"]);
+    }
+
+    #[test]
+    fn slash_fractions_are_kept_only_when_the_table_does_not_print_them() {
+        let table = placed_table(400.0, 450.0, "Alpha 1/2 Beta 20");
+        let represented: ahash::AHashSet<String> = super::table_numbers(&table).collect();
+        let text = "Alpha 1/2 Beta 20 Extra 3/4";
+        let tokens = super::tokens_with_ranges(text);
+        let sequence = super::alignment_tokens("Alpha 1/2 Beta 20");
+        assert_eq!(
+            super::unheld_tokens(
+                &sequence,
+                &tokens,
+                0..tokens.len(),
+                text,
+                Some(&mut |number: &str| represented.contains(number))
+            ),
+            "Extra 3/4",
+        );
+        assert_eq!(
+            super::text_keeping_words("1/2 3/4", true, Some(&mut |number: &str| represented.contains(number))),
+            "3/4"
+        );
+    }
+
+    #[test]
+    fn repeated_numeric_ranges_and_signed_values_do_not_withhold_a_rejected_table() {
+        for (value, repeated) in [("10-20", "10-20"), ("−10", "−10"), ("10", "+10")] {
+            let cells = format!("Alpha {value} Beta 30 Gamma 40 Delta 50");
+            let mut doc = InternalDocument::new("pdf");
+            doc.push_element(line(&format!("{cells} Extra {repeated}"), 420.0, 435.0));
+            doc.tables = vec![placed_table(400.0, 450.0, &cells)];
+
+            let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+            assert!(!withheld.contains(&0), "{value}");
+            assert_eq!(printed(&doc), ["table 0 on 1", "Extra"], "{value}");
+        }
+    }
+
+    #[test]
+    fn a_surviving_rejected_claim_keeps_numbers_inside_its_overlap_with_a_withheld_table() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line(
+            "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50 Extra 900 10",
+            420.0,
+            435.0,
+        ));
+        doc.tables = vec![
+            placed_table(400.0, 460.0, "Alpha 10 Beta 20 Gamma 30 Delta 40"),
+            placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Epsilon 50"),
+        ];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(withheld.contains(&0));
+        assert!(!withheld.contains(&1));
+        assert_eq!(printed(&doc), ["table 1 on 1", "Delta 40", "Extra 900"]);
+    }
+
+    #[test]
+    fn a_table_is_inserted_when_another_table_removes_its_span_anchor() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10 Beta 20 Other 99", 435.0, 445.0));
+        doc.push_element(line("Gamma 30 Delta 40 Extra 90", 410.0, 425.0));
+        doc.tables = vec![
+            placed_table(400.0, 460.0, "Alpha 10 Beta 20 Gamma 30 Delta 40"),
+            placed_table(400.0, 450.0, "Alpha 10 Beta 20 Other 99"),
+        ];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(withheld.is_empty());
+        assert_eq!(printed(&doc), ["table 1 on 1", "table 0 on 1", "Extra 90"]);
+    }
+
+    #[test]
+    fn a_withheld_table_does_not_remove_currency_values_from_an_overlap() {
+        for (value, identity) in [
+            ("€40", "€40"),
+            ("£40", "£40"),
+            ("-€40", "€-40"),
+            ("-£40", "£-40"),
+            ("€40–€50", "€40-€50"),
+            ("$40", "$40"),
+            ("-$40", "$-40"),
+            ("$40–$50", "$40-$50"),
+        ] {
+            let mut doc = InternalDocument::new("pdf");
+            doc.push_element(line(
+                &format!("Alpha 10 Beta 20 Gamma 30 Delta {value} Epsilon 50 Extra 900 10"),
+                420.0,
+                435.0,
+            ));
+            doc.tables = vec![
+                placed_table(400.0, 460.0, &format!("Alpha 10 Beta 20 Gamma 30 Delta {value}")),
+                placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Epsilon 50"),
+            ];
+
+            let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+            assert!(withheld.contains(&0));
+            assert!(!withheld.contains(&1));
+            assert_eq!(
+                printed(&doc),
+                ["table 1 on 1", &format!("Delta {value}"), "Extra 900"],
+                "{value}"
+            );
+            assert_eq!(super::numeric_identity(value).as_deref(), Some(identity));
+            assert_ne!(super::numeric_identity(value), super::numeric_identity("40"));
+        }
+    }
+
+    #[test]
+    fn currency_range_endpoints_share_currency_and_normalize_signs() {
+        let identity = super::numeric_identity;
+        assert_eq!(identity("-€40"), identity("€-40"));
+        assert_eq!(identity("+£40"), identity("£40"));
+        assert_eq!(identity("€40–50"), identity("€40–€50"));
+        assert_eq!(identity("-€40–-€50"), identity("€-40–€-50"));
+        assert_eq!(identity("-$40"), identity("$-40"));
+        assert_eq!(identity("$40–50"), identity("$40–$50"));
+        assert_ne!(identity("€40–£50"), identity("€40–€50"));
+        assert_ne!(identity("€40–€50"), identity("40–50"));
+        assert_ne!(identity("$40"), identity("40"));
+    }
+
+    #[test]
+    fn percentages_and_trailing_currencies_keep_their_numeric_identity() {
+        let identity = super::numeric_identity;
+        assert_eq!(identity("40%").as_deref(), Some("40%"));
+        assert_eq!(identity("40–50%").as_deref(), Some("40%-50%"));
+        assert_eq!(identity("40%–50").as_deref(), Some("40%-50"));
+        assert_eq!(identity("%40"), identity("40%"));
+        assert_eq!(identity("-%40"), identity("-40%"));
+        assert_eq!(identity("%−40"), identity("-40%"));
+        assert_eq!(identity("%40–%50").as_deref(), Some("40%-50%"));
+        assert_eq!(identity("%−40–%−50").as_deref(), Some("-40%--50%"));
+        assert_ne!(identity("40%"), identity("40"));
+        assert_ne!(identity("40–50%"), identity("40–50"));
+        assert_eq!(identity("-40€"), identity("-€40"));
+        assert_eq!(identity("40£"), identity("£40"));
+        assert_eq!(identity("40$"), identity("$40"));
+        assert_eq!(identity("€%40"), identity("€40%"));
+        assert_eq!(identity("-£%40"), identity("£-40%"));
+        assert_eq!(identity("€%40–€%50"), identity("€40%–€50%"));
+        assert_eq!(identity("%%40"), None);
+        assert_eq!(identity("%€%40"), None);
+        assert_eq!(identity("€%40%"), None);
+        assert_eq!(identity("40€–50€"), identity("€40–€50"));
+        assert_eq!(identity("40–50€"), identity("€40–50"));
+        assert_ne!(identity("40€"), identity("40"));
+    }
+
+    #[test]
+    fn only_unambiguous_zero_fraction_decimals_share_integer_identity() {
+        let identity = super::numeric_identity;
+        assert_eq!(identity("10.0"), identity("10"));
+        assert_eq!(identity("10,00"), identity("10"));
+        assert_eq!(identity(".0").as_deref(), Some("0"));
+        assert_eq!(identity(",00").as_deref(), Some("0"));
+        assert_eq!(identity(".000").as_deref(), Some("0"));
+        assert_eq!(identity("-.0").as_deref(), Some("-0"));
+        assert_eq!(identity("-€10.0"), identity("€-10"));
+        assert_eq!(identity("10.0–20,00%"), identity("10–20%"));
+        assert_ne!(identity("1,000"), identity("1000"));
+        assert_ne!(identity("1.000"), identity("1"));
+        assert_ne!(identity("10.01"), identity("10"));
+        assert_ne!(identity("10.0.0"), identity("10"));
+    }
+
+    #[test]
+    fn overlap_rewrite_preserves_unrepresented_numeric_words_and_nonnumeric_components() {
+        let represented: ahash::AHashSet<String> = ["10-20", "40%", "50", "60%-70%", "10", "1", "1000", "0"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let text = "10–20 40% %50 60–70% 30€ 10.0 10,00 .0 1,000 1.000 foo-bar";
+        let tokens = super::tokens_with_ranges(text);
+        let sequence = super::alignment_tokens("10–20 40% foo");
+        assert_eq!(
+            super::unheld_tokens(
+                &sequence,
+                &tokens,
+                0..tokens.len(),
+                text,
+                Some(&mut |number: &str| represented.contains(number))
+            ),
+            "%50 30€ 1,000 1.000 foo-bar",
+        );
+    }
+
+    #[test]
+    fn malformed_numeric_ranges_are_rejected_without_retrying_each_dash() {
+        let word = format!("1{}", "-1".repeat(100_000));
+        assert_eq!(super::numeric_identity(&word), None);
+    }
+
+    #[test]
+    fn a_number_printed_by_another_surviving_claim_is_not_repeated_in_the_paragraph() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line(
+            "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50 Extra 900 50",
+            420.0,
+            435.0,
+        ));
+        doc.tables = vec![
+            placed_table(400.0, 460.0, "Alpha 10 Beta 20 Gamma 30 Delta 40 Missing 99"),
+            placed_table(
+                400.0,
+                450.0,
+                "Alpha 10 Beta 20 Gamma 30 Delta 40 Epsilon 50 Missing 100",
+            ),
+        ];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+        assert!(withheld.is_empty());
+        assert_eq!(printed(&doc), ["table 0 on 1", "table 1 on 1", "Extra 900"]);
+    }
+
+    #[test]
+    fn a_rejected_table_keeps_its_structure_when_its_claim_preserves_other_words() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Alpha 10 Beta 20 Gamma 30 Delta 40 Extra", 420.0, 435.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Delta 40")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+
+        assert!(!withheld.contains(&0));
+        assert_eq!(printed(&doc), ["table 0 on 1", "Extra"]);
+    }
+
+    #[test]
+    fn an_unaligned_table_from_a_rejected_layer_requires_read_corroboration() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(line("Unrelated page text", 100.0, 115.0));
+        doc.tables = vec![placed_table(400.0, 450.0, "Alpha 10 Beta 20 Gamma 30 Delta 40")];
+
+        let withheld = super::print_tables_of_read_pages(&mut doc, &reads(&[1]), &|_| true);
+
+        assert!(withheld.contains(&0));
+        assert_eq!(printed(&doc), ["Unrelated page text"]);
     }
 
     #[test]

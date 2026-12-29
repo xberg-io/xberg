@@ -10257,7 +10257,7 @@ class Formula {
 
 /// Formula recognition model selection.
 enum FormulaModel {
-  /// RapidLaTeXOCR (MIT, pix2tex-derived): resizer + encoder + decoder ONNX,
+  /// RapidLaTeXOCR (pix2tex-derived): resizer + encoder + decoder ONNX,
   /// ~180 MB total, downloaded on demand.
   latexOcr,
 

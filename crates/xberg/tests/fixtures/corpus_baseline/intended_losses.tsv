@@ -882,7 +882,67 @@ org/math/02_mcmc_246b17.org	tarea	1	0	the target of a link to a heading is not p
 org/math/02_mcmc_246b17.org	una	28	27	the target of a link to a heading is not printed; the text of the link stays
 org/math/02_mcmc_246b17.org	visto	3	2	the target of a link to a heading is not printed; the text of the link stays
 org/math/Org_Mode_885465.org	_underline_	2	1	Org underline marks are not printed as text
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	16	45	44	an old OCR read of 16 is no longer printed
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	2	86	85	a superscript footnote marker joins its word as rerum2
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	4	84	82	a superscript footnote marker joins its word as philosophorum4 and an old OCR read of 4 is no longer printed
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	9	57	56	the superscript footnote marker joins ESP as ESP9
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	ESP	1	0	the superscript footnote marker joins ESP as ESP9
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	philosophorum	27	26	the superscript footnote marker joins philosophorum as philosophorum4
+pdf/C.-G.-Jung-Collected-Works-Volume-16_-The-Practice-of-Psychotherapy.pdf	rerum	3	2	the superscript footnote marker joins rerum as rerum2
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	0	354	338	formula blocks and diagram labels no longer print the reference layout as standalone zero tokens
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	11	63	61	ASCII diagram glyph runs are no longer concatenated into 11
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	2O	3	0	ASCII diagram glyph runs are no longer concatenated into 2O
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	AA	8	6	ASCII diagram glyph runs are no longer concatenated into AA
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	AAA	1	0	ASCII diagram glyph runs are no longer concatenated into AAA
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	RVRVV	1	0	overlapping diagram glyph runs are no longer concatenated into RVRVV
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	Verbindungen	1	0	the bilingual figure caption prints the English text without the German label
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	fieldsdkriesel	5	0	the page header prints fields dkriesel.com with a space instead of fieldsdkriesel.com
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	fusing	2	1	the line-end con- and fusing join into confusing
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	jjTT	1	0	overlapping diagram glyph runs are no longer concatenated into jjTT
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	p2	2	0	a formula block writes the subscript as p_{2}
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	rh	1	0	a formula block writes the distance as r_{h}
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	x2	3	2	a formula block writes the subscript as x_{2}
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	y2	4	2	a formula block writes the subscript as y_{2}
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	Π	15	13	a formula block writes the policy symbol as \Pi
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	γ	4	2	a formula block writes the discount factor as \gamma
+pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf	σ	47	46	a formula block writes the width as \sigma
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	A0	2	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R0	11	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	R00	8	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	a	458	441	the math italic alpha glyph is read as α rather than the ASCII letter a
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	d0	2	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	e0	4	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	i0	3	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	k0	14	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	m0	3	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	m00	3	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	n0	8	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	t0	4	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	u0	4	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
+pdf/a_comprehensive_study_of_convergent_and_commutative_replicated_data_types.pdf	x0	5	0	the TeX math-symbol prime glyph is decoded as U+2032 rather than the old ASCII digit 0
 pdf/a_catalogue_of_optimizing_transformations_1971_allen_catalog.pdf	able	6	3	page 5 now joins the line-end avail- + able into available; the layout layer printed the fragment as a standalone word
+pdf/assembly_language_for_beginners_al4_b_en.pdf	116	27	26	the footnote marker joins its URL as 116wikipedia
+pdf/assembly_language_for_beginners_al4_b_en.pdf	PID5	1	0	the superscript footnote marker 5 stands apart from PID
+pdf/assembly_language_for_beginners_al4_b_en.pdf	Short	12	6	the footnote marker joins Short as 33Short and repeated page text is no longer printed
+pdf/assembly_language_for_beginners_al4_b_en.pdf	zn	1	0	a formula block writes the Mandelbrot recurrence as z_{n+1}=z_{n}^{2}+c
+pdf/evalmatch/scanned_lease_rotated_180.pdf	00	1	0	the rotated scan prints the numeric run as 00005 instead of splitting out 00
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	000	319	318	floating-point and page-table figures print their zero fields as grouped table cells rather than one concatenated token
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	0000	1372	1370	register tables print zero fields as separate cells rather than one concatenated token
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	000000	3	2	the IA32_FIXED_CTR_CTRL figure splits its reset value into spaced groups
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	000000000000	2	0	the x87 environment table prints its reserved field as grouped cells
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Core	1775	1771	table-of-contents and processor-table cells print fewer standalone Core labels
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Encoding1	3	2	the instruction-operand table header prints its footnote marker separately from Encoding
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	FC1_ADAPTIVE_RECORD	1	0	the rotated performance-counter figure prints the label with spaces: FC1_ADAPTIVE_RE CO RD
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	FC2_ADAPTIVE_RECORD	1	0	the rotated performance-counter figure prints the label with spaces: FC2_ ADAPTIV E_ RE CO RD
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	FC3_ADAPTIVE_RECORD	1	0	the rotated performance-counter figure prints the label with spaces: FC3_ ADAPTIV E_RE CO RD
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	IA32_COPY_PLATFORM_TO_LOCAL	2	1	one table occurrence joins its footnote marker to the MSR name
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Register	1872	1870	the repeated MSR table header prints fewer standalone Register labels after table repair
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	ST	1488	1472	the x87 stack table prints register-pair cells with different spacing, leaving fewer standalone ST tokens
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Section	4300	4298	table-of-contents and cross-reference cells print fewer standalone Section labels
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	TT	20	14	the SIMD conversion figure splits its rotated instruction labels differently, leaving fewer standalone TT fragments
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	VMentry	1	0	the VM-entry control name is printed with a space as VM entry
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	Xeon	1219	1218	table-of-contents and processor-table cells print one fewer standalone Xeon label
+pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf	ignored	368	367	bit-field figure cells print one fewer standalone ignored label
 pdf/nougat_048.pdf	1https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
 pdf/nougat_048.pdf	2https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
 pdf/nougat_048.pdf	3https	1	0	a footnote number and its URL are now spaced: 1 https instead of 1https
@@ -906,6 +966,7 @@ pdf/pdfa_033.pdf	_œ	2	0	musical notation glyphs are now joined into one token: 
 pdf/pdfa_033.pdf	llœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/pdfa_033.pdf	œ	77	59	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/pdfa_033.pdf	œœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
+pdf/regression_pages/arxiv-2302.00681v1-p3.pdf	10	6	0	a figure axis tick 10^0 is printed as 100: superscripts and subscripts join their base in plain output
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
 pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	J	3	0	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
@@ -1010,6 +1071,17 @@ typst/undergradmath.typ	sum	7	5	math keeps the source spelling: x0 is now x_0, m
 typst/undergradmath.typ	x	49	47	math keeps the source spelling: x0 is now x_0, muX is now mu_X
 typst/undergradmath.typ	x0	1	0	math keeps the source spelling: x0 is now x_0, muX is now mu_X
 typst/undergradmath.typ	xi	3	2	math keeps the source spelling: x0 is now x_0, muX is now mu_X
+pdf/total_order_panic_1198_text_path.pdf	I幻	1	0	the page-4 broken CJK glyph run is grouped with its adjacent glyphs in the new reading order: I幻吕呶口仰什仁斗①仂一加
+pdf/total_order_panic_1198_text_path.pdf	①忖	2	1	one page-4 broken CJK glyph run is grouped with its adjacent glyphs as ①忖冠一
+pdf/total_order_panic_1198_text_path.pdf	什	10	9	one page-4 broken CJK glyph run is grouped with its adjacent glyphs in the new reading order
+pdf/total_order_panic_1198_text_path.pdf	什了	3	2	one page-4 broken CJK glyph run is grouped with its preceding glyphs as 冒什了
+pdf/total_order_panic_1198_text_path.pdf	仂	5	4	one page-4 broken CJK glyph run is grouped with its adjacent glyphs in the new reading order
+pdf/total_order_panic_1198_text_path.pdf	倒口Q	1	0	the page-4 broken CJK glyph run is grouped with its preceding glyph as 一倒口Q
+pdf/total_order_panic_1198_text_path.pdf	冒	3	2	one page-4 broken CJK glyph run is grouped with its following glyphs as 冒什了
+pdf/total_order_panic_1198_text_path.pdf	剑一	1	0	the page-4 broken CJK glyph run is grouped with its following glyphs as 剑一昌仂n
+pdf/total_order_panic_1198_text_path.pdf	山j	1	0	the page-4 broken CJK glyph run is grouped with its following glyphs as 仙仁皂口呶山j
+pdf/total_order_panic_1198_text_path.pdf	山口	1	0	the page-4 broken CJK glyph run is grouped with its following glyphs as 山口仂①
+pdf/total_order_panic_1198_text_path.pdf	老丁	1	0	the page-4 broken CJK glyph run is grouped with its preceding glyph as 巾老丁
 vendored/docling/md/docling.md	8	8	7	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
 vendored/docling/md/docling.md	_	3	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
 vendored/docling/md/docling.md	_3	1	0	the file is read as Markdown and no longer as HTML: emphasis marks, escapes and link targets are not printed
@@ -1032,6 +1104,15 @@ vendored/docling/pdf/2206.01062.pdf	SSO	2	0	unmapped CID font glyph IDs are no l
 vendored/docling/pdf/2206.01062.pdf	SSURDFK	2	0	unmapped CID font glyph IDs are no longer fabricated as Unicode characters
 vendored/markitdown/msg/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 vendored/markitdown/test_outlook_msg.msg	00	3	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
+vendored/pdfplumber/pdf/issue-192-example.pdf	Aaaabmaaba	1	0	the word is split with a space as Aaaab maaba
+vendored/pdfplumber/pdf/issue-982-example.pdf	bers	1	0	the page keeps its two columns and joins the line-end hyphen: num- + bers is numbers
+vendored/pdfplumber/pdf/issue-982-example.pdf	ence	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdf/issue-982-example.pdf	experi	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdf/issue-982-example.pdf	numlike	1	0	the page keeps its two columns, so the right-column num- joins bers and the left-column like stays whole
+vendored/pdfplumber/pdfs/issue-982-example.pdf	bers	1	0	the page keeps its two columns and joins the line-end hyphen: num- + bers is numbers
+vendored/pdfplumber/pdfs/issue-982-example.pdf	ence	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdfs/issue-982-example.pdf	experi	1	0	the page keeps its two columns and joins the line-end hyphen: experi- + ence is experience
+vendored/pdfplumber/pdfs/issue-982-example.pdf	numlike	1	0	the page keeps its two columns, so the right-column num- joins bers and the left-column like stays whole
 vendored/unstructured/msg/fake-email-attachment.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z
 vendored/unstructured/msg/fake-email-attachment.msg	475	1	0	the date of the message keeps its fraction of a second and ends in Z: 31.9986382+00:00 is now 31.9986382Z
 vendored/unstructured/msg/fake-email-multiple-attachments.msg	00	2	0	the date of the message ends in Z: 2016-12-03T18:08:54+00:00 is now 2016-12-03T18:08:54Z

@@ -83,14 +83,17 @@ impl WalkState for Walked<'_, '_> {
 
     fn save(&mut self) {
         self.0.state_stack.save();
+        self.0.placed_paint.save();
     }
 
     fn restore(&mut self, (): ()) {
         self.0.state_stack.restore();
+        self.0.placed_paint.restore();
     }
 
     fn restore_unmatched(&mut self) {
         self.0.state_stack.restore();
+        self.0.placed_paint.restore();
     }
 }
 
@@ -146,6 +149,9 @@ impl<'doc> TextExtractor<'doc> {
     fn read_operator(&mut self, op: Operator, paint_restarts: Option<&mut Vec<usize>>) -> Result<()> {
         // The seam of the previous `TJ` array reaches this operator only (see `PenSeam`). ~keep
         let seam = self.pen_seam.take();
+        if self.placed_paint.track {
+            self.track_clip(&op)?;
+        }
         match op {
             Operator::Tf { font, size } => self.op_set_font(font, size)?,
 
@@ -397,7 +403,12 @@ impl<'doc> TextExtractor<'doc> {
             Operator::SetFlatness { tolerance } => {
                 self.state_stack.current_mut().flatness = tolerance;
             }
-            Operator::SetExtGState { dict_name } => self.op_set_ext_g_state(&dict_name, paint_restarts)?,
+            Operator::SetExtGState { dict_name } => {
+                if self.placed_paint.track {
+                    self.track_ext_g_state(&dict_name);
+                }
+                self.op_set_ext_g_state(&dict_name, paint_restarts)?;
+            }
             Operator::PaintShading { name } => {
                 // Shading operator - paint gradient/shading pattern
                 // PDF Spec: ISO 32000-1:2008, Section 8.7.4.3
