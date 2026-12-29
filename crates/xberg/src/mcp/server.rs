@@ -335,10 +335,12 @@ impl XbergMcp {
             return Ok(());
         }
         #[cfg(feature = "mcp-http")]
-        if extensions
-            .get::<axum::http::request::Parts>()
-            .is_some_and(|parts| parts.extensions.get::<crate::api::auth::AdminCredential>().is_some())
-        {
+        if extensions.get::<axum::http::request::Parts>().is_some_and(|parts| {
+            parts
+                .extensions
+                .get::<crate::core::server_auth::AdminCredential>()
+                .is_some()
+        }) {
             return Ok(());
         }
         Err(rmcp::ErrorData::invalid_request(ADMIN_TOKEN_REQUIRED, None))
@@ -1604,7 +1606,7 @@ pub async fn start_mcp_server_http_with_settings(
     let (addresses, router) = prepare_mcp_http(
         host.as_ref(),
         port,
-        &crate::api::auth::ApiAuth::from_server(&server),
+        &crate::core::server_auth::ApiAuth::from_server(&server),
         routes,
         &limits,
     )?;
@@ -1699,7 +1701,7 @@ impl HttpLimits {
 fn prepare_mcp_http(
     host: &str,
     port: u16,
-    auth: &crate::api::auth::ApiAuth,
+    auth: &crate::core::server_auth::ApiAuth,
     router: axum::Router,
     limits: &HttpLimits,
 ) -> Result<(Vec<std::net::SocketAddr>, axum::Router), Box<dyn std::error::Error + Send + Sync>> {
@@ -1724,9 +1726,9 @@ mod tests {
     mod http_auth {
         use super::super::{HttpLimits, mcp_http_routes, prepare_mcp_http};
         use crate::ExtractionConfig;
-        use crate::api::auth::ApiAuth;
         use crate::api::{ApiSizeLimits, RequestBounds};
         use crate::core::mcp_config::McpConfig;
+        use crate::core::server_auth::ApiAuth;
         use axum::{
             Router,
             body::{Body, Bytes},

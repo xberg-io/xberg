@@ -49,6 +49,8 @@ pub mod pipeline;
 /// Shared runtime plumbing; public only for the CLI and outside the alef-scanned binding surface.
 #[doc(hidden)]
 pub mod runtime;
+#[cfg(feature = "api")]
+pub(crate) mod server_auth;
 #[cfg(feature = "api-types")]
 pub mod server_config;
 /// Split-and-extract for multi-document PDFs. Core-only, not part of the
