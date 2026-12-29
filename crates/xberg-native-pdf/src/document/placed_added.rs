@@ -144,16 +144,11 @@ impl Glyphs {
     }
 
     fn holds(&self, character: char, bbox: &Rect, large_upright: bool) -> bool {
-        let row = bbox.y.round() as i32;
         let height = if large_upright { bbox.height } else { 0.0 };
         let reach = baseline_reach(height);
-        let mut rows = if large_upright {
-            // Round the endpoints: half-integer ties on either side of zero
-            // can be an extra bin apart, even within the exact distance limit.
-            ((bbox.y - reach).round() as i32)..=((bbox.y + reach).round() as i32)
-        } else {
-            row.saturating_sub(1)..=row.saturating_add(1)
-        };
+        // Round the endpoints: half-integer ties on either side of zero
+        // can be an extra bin apart, even within the exact distance limit.
+        let mut rows = ((bbox.y - reach).round() as i32)..=((bbox.y + reach).round() as i32);
         let least = (bbox.height * SAME_PLACE_SHARE).max(1.0);
         rows.any(|near| {
             self.0.get(&(character, near)).is_some_and(|places| {
@@ -250,8 +245,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn large_upright_baseline_lookup_covers_rounding_across_zero() {
-        for (height, offset) in [(30.0, 1.5), (50.0, 2.5)] {
+    fn baseline_lookup_covers_rounding_across_zero() {
+        for (height, offset, large) in [(10.0, 0.5, false), (30.0, 1.5, true), (50.0, 2.5, true)] {
             let below = TextSpan {
                 text: "H".into(),
                 bbox: Rect::new(0.0, -offset, 12.0, height),
@@ -260,7 +255,7 @@ mod tests {
             };
             let above = Rect::new(0.0, offset, 12.0, height);
             let held = Glyphs::of(&[below]);
-            assert!(held.holds('H', &above, true));
+            assert!(held.holds('H', &above, large));
         }
     }
 }
