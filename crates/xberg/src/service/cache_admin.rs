@@ -1273,7 +1273,9 @@ mod tests {
             .join(revision);
         for entry in entries {
             let path = snapshot.join(entry.relative_path);
-            let metadata = path.metadata().unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let metadata = path
+                .metadata()
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
             assert!(metadata.is_file(), "{}", path.display());
             assert_eq!(metadata.len(), entry.size_bytes, "{}", path.display());
         }
