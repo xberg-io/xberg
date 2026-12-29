@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   id-token: write
 
 env:
@@ -44,9 +45,39 @@ jobs:
       # first use. Publishing from a git checkout guarantees only tracked source
       # is uploaded (~300KB), never stray build output. ~keep
       - uses: actions/checkout@v7
+        id: release-source
         with:
           ref: ${{ inputs.ref || github.ref_name }}
           submodules: recursive
+
+      # Match publish.yaml using the resolved checkout commit, including a ref override. ~keep
+      - name: Require a green dry run of this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.release-source.outputs.commit }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          test -n "$COMMIT"
+          artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=publish-dry-run-$COMMIT&per_page=100")"
+          runs="$(jq -r '.artifacts[] | select(.expired | not) | .workflow_run.id' <<<"$artifacts")"
+          for id in $runs; do
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")"
+            # Only dispatches count: they need write access, unlike a pull request that edits workflows. ~keep
+            if jq -e '.conclusion == "success" and (.path | split("@")[0]) == ".github/workflows/publish.yaml"
+              and (.event == "workflow_dispatch" or .event == "repository_dispatch")' <<<"$run" >/dev/null; then
+              echo "Dry run $id of $COMMIT succeeded"
+              exit 0
+            fi
+          done
+          at_commit="<a branch or tag at $COMMIT>"
+          if [[ "$(git rev-parse --quiet --verify "refs/tags/$TAG^{commit}")" == "$COMMIT" ]]; then
+            printf -v at_commit '%q' "$TAG"
+          fi
+          printf -v tag_arg '%q' "tag=$TAG"
+          echo "::error::no successful dry run of $COMMIT. Run: gh workflow run publish.yaml --ref $at_commit -f $tag_arg -f ref=$COMMIT -f dry_run=true, wait for it to succeed, then publish again"
+          exit 1
 
       # Dart/Flutter stay on their setup action (toolchain-management rule). ~keep
       - uses: dart-lang/setup-dart@v1
