@@ -720,6 +720,45 @@ fn a_bar_that_the_clip_cuts_away_hides_nothing() {
     assert_count(&page(&placed(&cut), ""), HIDDEN, 1);
 }
 
+#[test]
+fn a_later_cover_keeps_the_clip_shape_at_its_draw() {
+    for (hole, count) in [("0 270 500 80 re", 1), ("400 270 100 80 re", 0)] {
+        let content = format!(
+            "{}q 0 0 600 800 re {hole} W* n 1 g 0 270 600 80 re f Q\n",
+            target_at(300)
+        );
+        assert_eq!(page(&placed(&content), "").matches(HIDDEN).count(), count, "{hole}");
+    }
+
+    // Both clips apply at the cover, and Q must not change its recorded shape.
+    let content = format!(
+        "{}q 0 0 600 800 re 0 270 500 80 re W* n q 0 270 600 80 re W n \
+         1 g 0 270 600 80 re f Q Q\n",
+        target_at(300)
+    );
+    assert_count(&page(&placed(&content), ""), HIDDEN, 1);
+}
+
+#[test]
+fn paints_in_hidden_marked_content_do_not_cover_placed_text() {
+    let resources = "/Properties << /Layer 5 0 R >>";
+    let content = format!(
+        "{} /OC /Layer BDC 1 g 0 270 600 80 re f /Fm Do EMC\n",
+        target_at(300)
+    );
+    let stream = placed(&content);
+    for (state, count) in [("/OFF", 1), ("/ON", 0)] {
+        let catalog = format!("/OCProperties << /OCGs [5 0 R] /D << {state} [5 0 R] >> >>");
+        let lines = added(build_pages_pdf(
+            &[("[0 0 600 800]", &stream)],
+            &[("Fm", "[0 0 600 800]", "1 g 0 270 600 80 re f\n")],
+            &catalog,
+            resources,
+        ));
+        assert_count(&lines, HIDDEN, count);
+    }
+}
+
 /// A second clip inside a first one leaves the part that both hold. ~keep
 #[test]
 fn placed_text_outside_the_first_of_two_clips_is_not_printed() {
