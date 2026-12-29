@@ -398,8 +398,8 @@ const COMPILED_PRODUCER_SOURCES: &[(&str, &[u8])] = &[
         include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/extraction/image_decode.rs")),
     ),
     (
-        "src/extractors/security.rs",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/extractors/security.rs")),
+        "src/security/mod.rs",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/security/mod.rs")),
     ),
     (
         "src/inference/mod.rs",
