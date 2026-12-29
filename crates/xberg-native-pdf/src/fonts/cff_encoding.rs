@@ -41,12 +41,7 @@ use sid_names::sid_to_name;
 
 /// Look up the SID for a standard glyph name by searching the predefined SID table.
 fn glyph_name_to_sid(name: &str) -> Option<u16> {
-    for sid in 0u16..391 {
-        if sid_to_name(sid) == Some(name) {
-            return Some(sid);
-        }
-    }
-    None
+    (0u16..391).find(|&sid| sid_to_name(sid) == Some(name))
 }
 
 /// Parse a CFF INDEX structure, returning byte slices for each entry.
