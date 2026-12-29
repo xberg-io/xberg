@@ -166,10 +166,22 @@ pub(super) struct RunSymbolFonts {
     ascii: RunFont,
     /// The font of the characters above them.
     high_ansi: RunFont,
+    /// The font of the characters in [`follows_east_asian_hint`] when `w:hint` is `eastAsia`.
+    east_asian: RunFont,
+    has_east_asian_hint: bool,
     /// The font of every character when the run is complex script or right to left text.
     complex_script: RunFont,
     is_complex_script: bool,
     is_right_to_left: bool,
+}
+
+/// Whether Word shows `character` in the East Asian font of a run with `w:hint="eastAsia"`, by the
+/// table of \[MS-OI29500\] 2.1.88. Only characters that a chart can have a code for are listed.
+fn follows_east_asian_hint(character: char) -> bool {
+    matches!(
+        u32::from(character),
+        0xA1 | 0xA4 | 0xA7 | 0xA8 | 0xAA | 0xAD | 0xAF..=0xB4 | 0xB6..=0xBA | 0xBC..=0xBF | 0xD7 | 0xF7 | 0xF020..=0xF0FF
+    )
 }
 
 impl RunSymbolFonts {
@@ -188,6 +200,8 @@ impl RunSymbolFonts {
                 };
                 self.ascii = named("w:ascii", "w:asciiTheme");
                 self.high_ansi = named("w:hAnsi", "w:hAnsiTheme");
+                self.east_asian = named("w:eastAsia", "w:eastAsiaTheme");
+                self.has_east_asian_hint = attribute_value(e, "w:hint").as_deref() == Some("eastAsia");
                 self.complex_script = named("w:cs", "w:cstheme");
             }
         }
@@ -196,22 +210,24 @@ impl RunSymbolFonts {
     /// Replace the codes of the run's symbol fonts in `text` by their characters.
     pub(super) fn decode<'t>(self, text: impl Into<Cow<'t, str>>) -> Cow<'t, str> {
         let text = text.into();
-        let (ascii, high_ansi) = if self.is_complex_script || self.is_right_to_left {
-            (self.complex_script.flatten(), self.complex_script.flatten())
+        let (ascii, high_ansi, hinted) = if self.is_complex_script || self.is_right_to_left {
+            (self.complex_script.flatten(), self.complex_script.flatten(), None)
         } else {
-            (self.ascii.flatten(), self.high_ansi.flatten())
+            let hinted = self.east_asian.filter(|_| self.has_east_asian_hint);
+            (self.ascii.flatten(), self.high_ansi.flatten(), hinted)
         };
-        if ascii.is_none() && high_ansi.is_none() {
+        if ascii.is_none() && high_ansi.is_none() && hinted.flatten().is_none() {
             return text;
         }
         // Word takes the font of the characters above ASCII for a private use one. A run that names
         // only one of the two means that one.
         let private_use = if self.high_ansi.is_some() { high_ansi } else { ascii };
         let decode = |character: char| {
-            let chart = match character {
+            let chart = match (character, hinted) {
                 // A no-break space stays one in every font.
-                '\u{A0}' => None,
-                '\u{F020}'..='\u{F0FF}' => private_use,
+                ('\u{A0}', _) => None,
+                (_, Some(east_asian)) if follows_east_asian_hint(character) => east_asian,
+                ('\u{F020}'..='\u{F0FF}', _) => private_use,
                 _ if character.is_ascii() => ascii,
                 _ => high_ansi,
             };

@@ -4195,11 +4195,14 @@ impl<R: Read + Seek> DocxParser<R> {
                             if let Some(ref mut run) = current_run {
                                 let character = element_character(e, warnings);
                                 budget.account_text(character.len_utf8())?;
-                                run.text.push(character);
                                 if revision_kind.is_some() {
                                     revision_text.push(character);
                                 }
-                                page_breaks.text_since_break |= !run_hidden;
+                                // Like `w:delText`, a deleted one belongs to the revision only.
+                                if revision_kind != Some(RevisionKind::Deletion) {
+                                    run.text.push(character);
+                                    page_breaks.text_since_break |= !run_hidden;
+                                }
                             }
                         }
                         "w:lastRenderedPageBreak" if !run_hidden => {
@@ -4338,11 +4341,14 @@ impl<R: Read + Seek> DocxParser<R> {
                             if let Some(ref mut run) = current_run {
                                 let character = element_character(e, warnings);
                                 budget.account_text(character.len_utf8())?;
-                                run.text.push(character);
                                 if revision_kind.is_some() {
                                     revision_text.push(character);
                                 }
-                                page_breaks.text_since_break |= !run_hidden;
+                                // Like `w:delText`, a deleted one belongs to the revision only.
+                                if revision_kind != Some(RevisionKind::Deletion) {
+                                    run.text.push(character);
+                                    page_breaks.text_since_break |= !run_hidden;
+                                }
                             }
                         }
                         "w:lastRenderedPageBreak" if !run_hidden => {
@@ -9262,6 +9268,26 @@ mod tests {
             ),
             "{revisions:?}"
         );
+        assert_eq!(doc.paragraphs[0].to_text(), "5 μμ\u{2011}\u{2011}m");
+    }
+
+    #[test]
+    fn a_deleted_symbol_in_a_text_box_is_left_out() {
+        for symbol in [
+            r#"<w:sym w:font="Symbol" w:char="F06D"/>"#,
+            r#"<w:sym w:font="Symbol" w:char="F06D"></w:sym>"#,
+            "<w:noBreakHyphen/>",
+            "<w:noBreakHyphen></w:noBreakHyphen>",
+        ] {
+            let doc = parse_xml(&wrap_body(&format!(
+                r#"<w:p><w:r><w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>kept</w:t></w:r><w:del w:id="1" w:author="A"><w:r>{symbol}</w:r></w:del><w:r><w:t> text</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>"#
+            )));
+            assert_eq!(
+                doc.drawings[0].text_box_content.as_deref(),
+                Some("kept text"),
+                "{symbol}"
+            );
+        }
     }
 
     #[test]
@@ -9297,6 +9323,39 @@ mod tests {
             (SYMBOL, r#"<w:rtl w:val="0"/><w:cs w:val="off"/>"#, "m", "μ"),
             (SYMBOL, r#"<w:rtl w:val="false"></w:rtl>"#, "m", "μ"),
             (SYMBOL, "<w:rtl></w:rtl>", "m", "m"),
+            // `w:hint` moves private use characters and some of Latin-1 to the East Asian font.
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial""#,
+                "",
+                "\u{F06D}\u{B4}\u{C9}",
+                "μ×⊃",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial" w:hint="eastAsia""#,
+                "",
+                "\u{F06D}\u{B4}\u{C9}",
+                "\u{F06D}\u{B4}⊃",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Symbol" w:hint="eastAsia""#,
+                "",
+                "m\u{F06D}",
+                "mμ",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Symbol" w:hint="default""#,
+                "",
+                "\u{F06D}",
+                "\u{F06D}",
+            ),
+            // Without an East Asian font the hint changes nothing, and complex script comes first.
+            (r#"w:hAnsi="Symbol" w:hint="eastAsia""#, "", "\u{F06D}", "μ"),
+            (
+                r#"w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Symbol" w:hint="eastAsia""#,
+                "<w:cs/>",
+                "\u{F06D}",
+                "μ",
+            ),
         ] {
             let run = format!("<w:r><w:rPr><w:rFonts {fonts}/>{script}</w:rPr><w:t>{text}</w:t></w:r>");
             let doc = parse_xml(&wrap_body(&format!(

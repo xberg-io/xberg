@@ -399,9 +399,10 @@ struct TxbxRun {
 }
 
 /// What a text box reads but does not keep. As in the body loop, that is a `w:moveFrom`
-/// source, the prompt of a content control that shows its placeholder, and, when
-/// `hidden_text` is set, a run hidden with `w:vanish` (#3440). A run's `w:rPr` comes
-/// before its content, so the run is known to be hidden before any of its text is read.
+/// source, a tracked deletion (`w:del`), the prompt of a content control that shows its
+/// placeholder, and, when `hidden_text` is set, a run hidden with `w:vanish` (#3440). A run's
+/// `w:rPr` comes before its content, so the run is known to be hidden before any of its text
+/// is read.
 #[derive(Debug, Default)]
 struct TxbxHiddenContent<'a> {
     move_from_depth: usize,
@@ -434,7 +435,7 @@ impl<'a> TxbxHiddenContent<'a> {
     fn track(&mut self, local_name: &str, e: &BytesStart, paired: bool, in_tab_stops: bool) -> Option<char> {
         match local_name {
             "showingPlcHdr" => self.placeholder.apply_showing_placeholder(e),
-            "moveFrom" if paired => self.move_from_depth += 1,
+            "moveFrom" | "del" if paired => self.move_from_depth += 1,
             "sdt" if paired => self.placeholder.open_sdt(),
             "sdtContent" if paired => self.placeholder.open_content(),
             "p" if paired => self.paragraph_styles.push(None),
@@ -484,7 +485,7 @@ impl<'a> TxbxHiddenContent<'a> {
 
     fn close(&mut self, local_name: &str) {
         match local_name {
-            "moveFrom" => self.move_from_depth = self.move_from_depth.saturating_sub(1),
+            "moveFrom" | "del" => self.move_from_depth = self.move_from_depth.saturating_sub(1),
             "sdt" => self.placeholder.close_sdt(),
             "sdtContent" => self.placeholder.close_content(),
             "p" => {
