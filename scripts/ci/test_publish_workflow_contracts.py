@@ -2437,7 +2437,9 @@ def test_republish_validates_versions_before_moving_the_tag() -> None:
         assert run(["bash", "-c", steps[read]["run"]], Path(directory), {**env, "TAG": ""}).returncode != 0
 
 
-def run_dry_run_gate(artifacts: list[dict], runs: dict[int, dict]) -> subprocess.CompletedProcess[str]:
+def run_dry_run_gate(
+    artifacts: list[dict], runs: dict[int, dict], *, tagged_checkout: bool = False
+) -> subprocess.CompletedProcess[str]:
     [step] = [
         s
         for s in release_jobs(WORKFLOW)["prepare"]["steps"]
@@ -2458,6 +2460,12 @@ def run_dry_run_gate(artifacts: list[dict], runs: dict[int, dict]) -> subprocess
             "esac\n"
         )
         gh.chmod(0o755)
+        if tagged_checkout:
+            git_executable = root / "git"
+            git_executable.write_text(
+                '#!/bin/sh\n[ "$*" = "rev-parse --quiet --verify refs/tags/v2.0.0^{commit}" ] || exit 3\necho abc123\n'
+            )
+            git_executable.chmod(0o755)
         env = {
             **os.environ,
             "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
@@ -2489,6 +2497,11 @@ def test_a_real_release_requires_a_green_dry_run_of_the_same_commit() -> None:
         result = run_dry_run_gate(artifacts, runs)
         assert result.returncode == 1, (case, result.stdout, result.stderr)
         assert command in result.stdout, case
+
+    tagged = run_dry_run_gate([], {}, tagged_checkout=True)
+    assert tagged.returncode == 1, tagged.stdout + tagged.stderr
+    assert "gh workflow run publish.yaml --ref v2.0.0 -f tag=v2.0.0 -f ref=abc123 -f dry_run=true" in tagged.stdout
+    assert "<v2.0.0>" not in tagged.stdout
 
 
 def test_the_dry_run_gate_precedes_every_tag_and_release_mutation() -> None:
