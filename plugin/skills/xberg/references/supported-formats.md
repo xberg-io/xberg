@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:56f40c4b75f4b92930c5d34b9175ab181db816d335c9cbcf184691e965feb2a8
-Source-Hash: blake3:8ab5b74bf8df0b540ec9fdeda9e925be689f076191ee002e227506861cdf2483
+Content-Hash: blake3:6a3c1b579d22baa531ae839006ae730d419e8b86c197d64614f1b56326b10c6a
+Source-Hash: blake3:ec16498419b64712f1806d5d972fc6960a92ad9d16eb58f3cf981f5d549c40d0
 Schema-Version: v1
 -->
 
 # Supported Formats Reference
 
-Xberg supports 143 formats across 174 unique file extensions and accepts 71 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+Xberg supports 144 formats across 175 unique file extensions and accepts 72 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 

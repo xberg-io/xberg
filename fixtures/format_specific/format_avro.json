@@ -1,0 +1,42 @@
+{
+  "id": "format_avro",
+  "category": "format_specific",
+  "description": "Extract flat scalar records from a synthetic Avro object container",
+  "docs": {
+    "topic": "format_specific",
+    "title": "Avro object container extraction",
+    "description": "With the Rust avro feature, read scalar records from an Avro Object Container File using null or raw Deflate blocks.",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "format_specific",
+    "avro",
+    "table_extraction"
+  ],
+  "call": "extract_native_avro_probe",
+  "input": {
+    "kind": "uri",
+    "uri": "../../crates/xberg/tests/fixtures/avro/ordered-records.avro"
+  },
+  "config": {},
+  "assertions": [
+    {
+      "type": "not_error"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "North Garden"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Harbor Depot"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "visits"
+    }
+  ]
+}
