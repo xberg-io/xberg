@@ -3311,20 +3311,11 @@ fn apply_last_rendered_page_break(
 /// it isn't a character code, a placeholder is inserted and a `ProcessingWarning` records the
 /// degradation (#171).
 fn apply_symbol(e: &BytesStart, current_run: &mut Option<Run>, warnings: &mut Vec<crate::types::ProcessingWarning>) {
-    let mut font: Option<String> = None;
-    let mut code: Option<String> = None;
-    for attr in e.attributes().flatten() {
-        match attr.key.as_ref() {
-            "w:font" => font = Some(attr.value.to_string()),
-            "w:char" => code = Some(attr.value.to_string()),
-            _ => {}
-        }
-    }
-
     let Some(run) = current_run else {
         return;
     };
 
+    let (font, code) = super::symbol_fonts::symbol_attributes(e);
     match super::symbol_fonts::symbol_character(font.as_deref(), code.as_deref()) {
         Some(ch) => run.text.push(ch),
         None => {
@@ -4201,6 +4192,18 @@ impl<R: Read + Seek> DocxParser<R> {
                             );
                         }
                         "w:tab" | "w:ptab" if !run_hidden => apply_tab(&mut current_run, &mut page_breaks),
+                        "w:noBreakHyphen" => {
+                            content_read += 1;
+                            if let Some(ref mut run) = current_run {
+                                run.text.push('\u{2011}');
+                                page_breaks.text_since_break |= !run_hidden;
+                            }
+                        }
+                        "w:sym" => {
+                            content_read += 1;
+                            apply_symbol(e, &mut current_run, warnings);
+                            page_breaks.text_since_break |= !run_hidden;
+                        }
                         "w:lastRenderedPageBreak" if !run_hidden => {
                             apply_last_rendered_page_break(
                                 &table_stack,
@@ -4257,10 +4260,14 @@ impl<R: Read + Seek> DocxParser<R> {
                             revision_attrs = collect_revision_attrs(e);
                             revision_text.clear();
                         }
-                        "w:rPrChange" if revision_kind.is_none() => {
+                        // The properties in here are the run's old ones, also inside an insertion or a
+                        // deletion, which is the only revision recorded for the run.
+                        "w:rPrChange" => {
                             in_run_property_change = true;
-                            pending_format_revision_attrs = Some(collect_revision_attrs(e));
                             pending_property_changes.clear();
+                            if revision_kind.is_none() {
+                                pending_format_revision_attrs = Some(collect_revision_attrs(e));
+                            }
                         }
                         "w:delText" => {
                             in_del_text = true;
@@ -9187,6 +9194,39 @@ mod tests {
 
         let result = try_parse_xml_with_budget(&xml, &mut budget);
         assert!(matches!(result, Err(DocxParseError::SecurityLimit(_))));
+    }
+
+    #[test]
+    fn a_text_box_charges_its_symbols_to_the_text_budget() {
+        for symbol in [
+            r#"<w:sym w:font="Symbol" w:char="F06D"/>"#,
+            r#"<w:sym w:font="Symbol" w:char="F06D"></w:sym>"#,
+        ] {
+            let xml = wrap_body(&format!(
+                "<w:p><w:r><w:drawing><wps:txbx><w:txbxContent><w:p><w:r>{}</w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>",
+                symbol.repeat(5)
+            ));
+            // A `μ` takes two bytes.
+            for (max_content_size, fits) in [(10, true), (9, false)] {
+                let limits = crate::security::SecurityLimits {
+                    max_content_size,
+                    ..Default::default()
+                };
+                let result = try_parse_xml_with_budget(&xml, &mut SecurityBudget::from_limits(&limits));
+                assert_eq!(result.is_ok(), fits, "{symbol} {max_content_size}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_old_formatting_of_an_inserted_run_is_not_applied() {
+        let xml = wrap_body(
+            r#"<w:p><w:ins w:id="1" w:author="A"><w:r><w:rPr><w:b/><w:rPrChange w:id="2" w:author="A"><w:rPr><w:b w:val="0"/><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>new</w:t></w:r></w:ins></w:p>"#,
+        );
+        let doc = parse_xml(&xml);
+        let run = &doc.paragraphs[0].runs[0];
+        assert!(run.bold && !run.italic, "{run:?}");
+        assert_eq!(doc.revisions.len(), 1);
     }
 
     #[test]

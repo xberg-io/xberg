@@ -6,7 +6,7 @@
 
 use super::hidden_text::{HiddenText, RunVisibility};
 use super::parser::AlternateContent;
-use super::symbol_fonts::{RunSymbolFonts, symbol_character};
+use super::symbol_fonts::{RunSymbolFonts, symbol_attributes, symbol_character};
 use crate::security::{SecurityBudget, SecurityError};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -462,7 +462,7 @@ impl<'a> TxbxHiddenContent<'a> {
                 }
             }
             "sym" if self.visible() => {
-                let (font, code) = (get_attr(e, "font"), get_attr(e, "char"));
+                let (font, code) = symbol_attributes(e);
                 return Some(symbol_character(font.as_deref(), code.as_deref()).unwrap_or('\u{FFFD}'));
             }
             name if self.visible() => return txbx_run_char(name, in_tab_stops),
@@ -576,6 +576,7 @@ fn collect_txbx_content_text(
                     "tabs" => in_tab_stops = true,
                     name => {
                         if let Some(c) = hidden.track(name, e, true, in_tab_stops) {
+                            budget.account_text(c.len_utf8())?;
                             current.push(c);
                             content_read += 1;
                         }
@@ -584,6 +585,7 @@ fn collect_txbx_content_text(
             }
             Ok(Event::Empty(ref e)) => {
                 if let Some(c) = hidden.track(e.local_name().as_ref(), e, false, in_tab_stops) {
+                    budget.account_text(c.len_utf8())?;
                     current.push(c);
                     content_read += 1;
                 }

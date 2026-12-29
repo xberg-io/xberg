@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 
+use quick_xml::XmlVersion;
 use quick_xml::events::BytesStart;
 
 /// A code chart: rows of 16 characters from code 0x20 on. A space other than the first is a
@@ -129,6 +130,20 @@ fn chart_character(chart: &Chart, code: char) -> Option<char> {
         .filter(|&character| character != ' ' || code == 0x20)
 }
 
+/// The value an XML reader gives attribute `key`: `Wingdings&#x20;2` is `Wingdings 2`.
+fn attribute_value(e: &BytesStart, key: &str) -> Option<String> {
+    let attribute = e.attributes().flatten().find(|attr| attr.key.as_ref() == key)?;
+    attribute
+        .normalized_value(XmlVersion::Explicit1_0)
+        .ok()
+        .map(Cow::into_owned)
+}
+
+/// The `w:font` and `w:char` of a `w:sym`.
+pub(super) fn symbol_attributes(e: &BytesStart) -> (Option<String>, Option<String>) {
+    (attribute_value(e, "w:font"), attribute_value(e, "w:char"))
+}
+
 /// The character of a `w:sym` with this `w:font` and `w:char` (#224), or `None` when `w:char`
 /// is not a character code.
 ///
@@ -154,11 +169,10 @@ impl RunSymbolFonts {
     /// Record the `w:rFonts` of the run's own `w:rPr`. A theme font takes the place of a named one.
     pub(super) fn apply(&mut self, e: &BytesStart) {
         let named = |name: &str, theme: &str| {
-            let value = |key: &str| e.attributes().flatten().find(|attr| attr.key.as_ref() == key);
-            match value(theme) {
-                Some(_) => None,
-                None => value(name).and_then(|attr| chart(&attr.value)),
-            }
+            let themed = e.attributes().flatten().any(|attr| attr.key.as_ref() == theme);
+            attribute_value(e, name)
+                .filter(|_| !themed)
+                .and_then(|font| chart(&font))
         };
         self.ascii = named("w:ascii", "w:asciiTheme");
         self.high_ansi = named("w:hAnsi", "w:hAnsiTheme");

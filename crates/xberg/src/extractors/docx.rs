@@ -8,8 +8,8 @@ use crate::core::config::ExtractionConfig;
 use crate::extraction::office_metadata;
 use crate::extraction::package::Package;
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
-use crate::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::types::ExtractedImage;
 use crate::types::internal::{InternalDocument, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE};
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -1388,9 +1388,8 @@ impl DocxExtractor {
         check_cancelled(cancel)?;
         // A second, independent open of the bytes `parse_docx_core` read: it is checked against
         // the same limits here rather than relying on the order of the two.
-        let open_package = |content: Bytes, limits: &crate::security::SecurityLimits| {
-            Package::open(Cursor::new(content), limits)
-        };
+        let open_package =
+            |content: Bytes, limits: &crate::security::SecurityLimits| Package::open(Cursor::new(content), limits);
         let mut package = {
             #[cfg(async_native)]
             if crate::core::batch_mode::is_batch_mode()
@@ -6551,11 +6550,22 @@ mod tests {
     async fn a_run_in_a_symbol_font_is_read_as_the_characters_it_shows() {
         let run = |properties: &str, text: &str| format!("<w:r><w:rPr>{properties}</w:rPr>{text}</w:r>");
         let font = |name: &str| format!(r#"<w:rFonts w:ascii="{name}" w:hAnsi="{name}"/>"#);
+        // The font before a tracked change of the formatting.
+        let old_symbol_font = format!(
+            r#"<w:rPrChange w:id="1" w:author="A"><w:rPr>{}</w:rPr></w:rPrChange>"#,
+            font("Symbol")
+        );
         let cases = [
             (run(&font("Symbol"), "<w:t>m</w:t>"), "μ"),
             (run(&font("Symbol"), "<w:t>\u{F06D}</w:t>"), "μ"),
             (run(&font("Symbol"), "<w:t>&#xF06D;</w:t>"), "μ"),
             (run("", r#"<w:sym w:font="Symbol" w:char="F06D"/>"#), "μ"),
+            // A start and an end tag instead of the self-closing form.
+            (run("", r#"<w:sym w:font="Symbol" w:char="F06D"></w:sym>"#), "μ"),
+            (run("", "<w:noBreakHyphen></w:noBreakHyphen>"), "\u{2011}"),
+            // An escaped font name is the same font.
+            (run("", r#"<w:sym w:font="Wingdings&#x20;2" w:char="F052"/>"#), "☑"),
+            (run(&font("Wingdings&#x20;2"), "<w:t>R</w:t>"), "☑"),
             (run(&font("Wingdings 2"), "<w:t>R</w:t>"), "☑"),
             (run(&font("Wingdings"), "<w:t>\u{FE}</w:t>"), "🗹"),
             (run(&font("Symbol"), "<w:t>\u{A0}</w:t>"), "\u{A0}"),
@@ -6567,14 +6577,11 @@ mod tests {
                 ),
                 "m",
             ),
-            // The font before a tracked change of the formatting.
+            (run(&old_symbol_font, "<w:t>m</w:t>"), "m"),
             (
-                run(
-                    &format!(
-                        r#"<w:rPrChange w:id="1" w:author="A"><w:rPr>{}</w:rPr></w:rPrChange>"#,
-                        font("Symbol")
-                    ),
-                    "<w:t>m</w:t>",
+                format!(
+                    r#"<w:ins w:id="2" w:author="A">{}</w:ins>"#,
+                    run(&old_symbol_font, "<w:t>m</w:t>")
                 ),
                 "m",
             ),
