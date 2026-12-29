@@ -85,6 +85,7 @@ pub(super) fn extract_text_word97(
     warnings: &mut Vec<ProcessingWarning>,
     picture_limits: Option<&crate::extractors::security::SecurityLimits>,
     include_hidden_text: bool,
+    collect_package_ids: bool,
     budget: &mut crate::extractors::security::SecurityBudget,
 ) -> Result<MainText> {
     let fib = Word97Layout::read(word_doc)?;
@@ -114,7 +115,12 @@ pub(super) fn extract_text_word97(
             ranges: &fib.ranges,
             total_cp: fib.total_cp,
         };
-        return extract_text_from_piece_table(word_doc, piece_table.plc_pcd, warnings, &tables, budget);
+        // The text reader intentionally accepts loose CLX framing. Child
+        // discovery needs exact Pcdt length and a declared field-table slot.
+        let exact_clx = clx.len() == 21 && clx[0] == 2 && clx[1..5] == 16u32.to_le_bytes();
+        let declared_pairs = read_u16_checked(word_doc, fib.pairs - 2, "cbRgFcLcb")?;
+        let package_table = (collect_package_ids && exact_clx && declared_pairs > 16).then_some(table_stream);
+        return extract_text_from_piece_table(word_doc, piece_table.plc_pcd, warnings, &tables, package_table, budget);
     }
 
     images::warn_unsupported_fallback(picture_limits.is_some(), warnings, "unavailable-piece-table fallback");
@@ -493,6 +499,7 @@ fn extract_text_from_piece_table(
     plc_pcd: &[u8],
     warnings: &mut Vec<ProcessingWarning>,
     tables: &DocTables<'_>,
+    package_table: Option<&[u8]>,
     budget: &mut crate::extractors::security::SecurityBudget,
 ) -> Result<MainText> {
     let ranges = tables.ranges;
@@ -543,7 +550,21 @@ fn extract_text_from_piece_table(
         );
     }
 
-    assemble_main_text(&text, tables, warnings, budget)
+    let mut main = assemble_main_text(&text, tables, warnings, budget)?;
+    if let Some(table) = package_table {
+        match packages::live_ids(word_doc, table, plc_pcd, &text, budget, warnings) {
+            Ok(ids) => main.package_ids = ids,
+            Err(error) if packages::iteration_limit(&error) => {
+                crate::core::diagnostics::push_warning(
+                    warnings,
+                    DOC_WARNING_SOURCE,
+                    "Skipped DOC embedded Package extraction because the iteration limit was reached",
+                );
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(main)
 }
 
 fn assemble_main_text(
@@ -572,6 +593,7 @@ fn assemble_main_text(
         paragraphs,
         picture_positions,
         unsupported_pictures,
+        package_ids: Vec::new(),
         subdocuments: collect_subdocuments(text, tables, warnings, budget)?,
         content,
     })

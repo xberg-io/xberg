@@ -503,6 +503,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 ### Changed
 
 - EPUB members now follow `security_limits.max_content_size` instead of an additional 16 MiB ceiling. The package archive limits and XML parsing safeguards still apply.
+- **deps:** update liter-llm to 3.3.0. Providers have new or retired routes, and Docker Model Runner, Lemonade, and llama.cpp have new default ports. Set an explicit LLM base URL when preserving an existing destination.
 
 #### PDF
 

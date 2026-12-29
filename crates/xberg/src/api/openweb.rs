@@ -162,6 +162,23 @@ struct PreparedDoclingRequest {
     config: crate::core::config::ExtractionConfig,
 }
 
+/// Multipart form shared by the synchronous and asynchronous Docling routes.
+/// Additional named extraction settings are also accepted as form fields.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct DoclingMultipartForm {
+    /// Document to convert, also accepted as `files`.
+    #[schema(value_type = Option<String>, format = Binary, nullable = false)]
+    file: Option<Vec<u8>>,
+    /// Document to convert, also accepted as `file`.
+    #[schema(value_type = Option<String>, format = Binary, nullable = false)]
+    files: Option<Vec<u8>>,
+    /// JSON extraction settings.
+    config: Option<String>,
+    /// Alternative name for the JSON extraction settings.
+    parameters: Option<String>,
+}
+
 /// Parse a Docling multipart request, resolve the file MIME type and merge its config.
 async fn prepare_docling_request(
     state: &ApiState,
@@ -223,7 +240,7 @@ fn docling_failure(message: String) -> DoclingCompatResponse {
     post,
     path = "/v1/convert/file",
     tag = "openweb",
-    request_body(content_type = "multipart/form-data"),
+    request_body(content = DoclingMultipartForm, content_type = "multipart/form-data"),
     responses(
         (status = 200, description = "Document converted", body = DoclingCompatResponse),
         (status = 400, description = "Bad request", body = crate::api::types::ErrorResponse),
@@ -271,7 +288,7 @@ pub(crate) async fn openweb_docling_handler(
     post,
     path = "/v1/convert/file/async",
     tag = "openweb",
-    request_body(content_type = "multipart/form-data"),
+    request_body(content = DoclingMultipartForm, content_type = "multipart/form-data"),
     responses(
         (status = 200, description = "Conversion task accepted", body = DoclingTaskStatusResponse),
         (status = 400, description = "Bad request", body = crate::api::types::ErrorResponse),

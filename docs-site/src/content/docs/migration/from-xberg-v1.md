@@ -947,6 +947,12 @@ that field. To get content offsets only, keep the entries without it. Rust struc
 
 ## LLM calls
 
+The default LLM client uses liter-llm 3.3. Named provider prefixes that previously fell back to
+OpenAI can now direct requests and credentials to the named provider. Set `llm.base_url` and
+supply the intended key if your requests must continue to reach a specific endpoint. Check the
+upstream release notes for removed routes, provider aliases, and the changed default ports for
+Docker Model Runner, Lemonade, and llama.cpp. [liter-llm 3.3.0 release notes](https://github.com/xberg-io/liter-llm/releases/tag/v3.3.0)
+
 - A reply that does not match the requested JSON schema is an error, and so is a schema that does not compile.
 - A reply cut off at the token limit is an error for translation, structured extraction, classification, LLM NER and
   `complete_with_json_schema`; summaries and VLM OCR keep the text and add a warning. Raise `llm.max_tokens` or lower

@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::io::{self, Read, Seek};
 
-#[cfg(any(feature = "office", feature = "hwp"))]
+#[cfg(any(feature = "office", feature = "hwp", feature = "hwpx"))]
 use crate::core::config::ExtractionConfig;
 
 /// Why a stream could not be read. Each format words its own error for the two cases.
@@ -378,13 +378,23 @@ pub(crate) fn extract_ole_embedded_object<'a>(
 }
 
 /// Read the Package stream from an already opened OLE wrapper.
-#[cfg(any(feature = "office", feature = "hwp"))]
+#[cfg(any(feature = "office", feature = "hwp", feature = "hwpx"))]
 pub(crate) fn read_ole_package<F: Read + Seek>(
     compound_file: &mut cfb::CompoundFile<F>,
     wrapper_len: usize,
     config: &ExtractionConfig,
 ) -> Option<(Vec<u8>, String)> {
-    let buf = OleReader::new(wrapper_len).read_stream(compound_file, "Package").ok()?;
+    read_ole_package_stream(compound_file, "Package", &mut OleReader::new(wrapper_len), config)
+}
+
+#[cfg(any(feature = "office", feature = "hwp"))]
+pub(crate) fn read_ole_package_stream<F: Read + Seek>(
+    compound_file: &mut cfb::CompoundFile<F>,
+    path: &str,
+    reader: &mut OleReader,
+    config: &ExtractionConfig,
+) -> Option<(Vec<u8>, String)> {
+    let buf = reader.read_stream(compound_file, path).ok()?;
     if buf.is_empty() {
         return None;
     }
