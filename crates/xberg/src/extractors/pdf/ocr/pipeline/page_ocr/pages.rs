@@ -154,6 +154,8 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
             #[cfg(feature = "pdf")]
+            mut sideways_table_page_boxes,
+            #[cfg(feature = "pdf")]
             mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
@@ -798,6 +800,13 @@ impl PageOcrContext<'_> {
                 resolved_ocr_layout_dimensions(&ocr_result.metadata, encoded_batch[offset].2, encoded_batch[offset].3);
             rescale_ocr_bboxes_to_page_box(None, &mut backend_tables, table_px_width, table_px_height, page_box);
         }
+        #[cfg(feature = "pdf")]
+        let primary_tables_have_page_boxes = !backend_tables.is_empty()
+            && table_page_box.is_some()
+            && page_index_offset == 0
+            && detached_page.is_none()
+            && xobject_document.is_none()
+            && lazy_pdf_render_state.is_some();
         collected_tables.append(&mut backend_tables);
 
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1287,6 +1296,8 @@ impl PageOcrContext<'_> {
             } else {
                 RecognizedTableFrame::ImagePixels
             };
+            #[cfg(feature = "pdf")]
+            let tables_before_recognition = collected_tables.len();
             append_recognized_tables(
                 &recognized_tables,
                 document_page_number,
@@ -1499,6 +1510,14 @@ impl PageOcrContext<'_> {
                     paragraph_rasters[page_idx] = layout_paragraph_scale
                         .is_none()
                         .then_some((ocr_layout_width, ocr_layout_height));
+                    if primary_tables_have_page_boxes
+                        && !xobject_trigger.needs_fallback
+                        && ocr_scaled_detection.is_none()
+                        && layout_paragraph_scale.is_none()
+                        && collected_tables.len() == tables_before_recognition
+                    {
+                        sideways_table_page_boxes[page_idx] = table_page_box;
+                    }
                 }
                 all_page_paragraphs[page_idx] = Some(paragraphs);
                 detached_page_scales[page_idx] = detached_paragraph_scale;
@@ -1698,6 +1717,8 @@ impl PageOcrContext<'_> {
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
                 #[cfg(feature = "pdf")]
+                sideways_table_page_boxes,
+                #[cfg(feature = "pdf")]
                 page_turns,
                 public_ocr_pages,
                 ocr_page_heights,
@@ -1836,6 +1857,11 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             {
                 paragraph_rasters[page_idx] = Some(raster_px);
+                // Both boxes come from this read at the same processed resolution.
+                // Detached pages and pages with a secondary image read have other frames.
+                if primary_tables_have_page_boxes && !xobject_trigger.needs_fallback {
+                    sideways_table_page_boxes[page_idx] = table_page_box;
+                }
             }
             all_page_paragraphs[page_idx] = Some(paragraphs);
             detached_page_scales[page_idx] = detached_paragraph_scale;
@@ -2034,6 +2060,8 @@ impl PageOcrContext<'_> {
             detached_page_scales,
             #[cfg(feature = "pdf")]
             paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            sideways_table_page_boxes,
             #[cfg(feature = "pdf")]
             page_turns,
             public_ocr_pages,
