@@ -345,6 +345,16 @@ mod tests {
     }
 
     #[test]
+    fn the_record_of_a_table_that_prints_no_word_is_not_complete() {
+        let lines = [vec![word_box("Ada", [10, 10, 50, 30])]];
+        for cells in [Vec::new(), vec![vec![String::new(), " ".to_string()]]] {
+            let (words, complete) = cell_words(&cells, &TABLE, (1000.0, 500.0), &lines);
+            assert!(words.is_empty());
+            assert!(!complete);
+        }
+    }
+
+    #[test]
     fn native_frame_wins_and_unusable_receipts_keep_the_legacy_float_frame() {
         let hocr = [
             r#"<div class="ocr_page" title="bbox 0 0 1000 500; ppageno 0">"#.to_string(),

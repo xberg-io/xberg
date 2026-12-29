@@ -197,7 +197,8 @@ impl OcrCellWord {
 
     /// The words of `at_table`, the words of the read at a table, that `cells` print, and whether these
     /// are all the words of the cells. A word that the read has more often at the table than the cells
-    /// print it is left out, each copy of it: the table does not say which copy it dropped. ~keep
+    /// print it is left out, each copy of it: the table does not say which copy it dropped. Cells that
+    /// print no word have no record to complete. ~keep
     #[cfg(any(
         feature = "ocr",
         all(feature = "layout-detection", feature = "ocr-wasm", feature = "pdf")
@@ -212,7 +213,7 @@ impl OcrCellWord {
         for word in &at_table {
             *read.entry(word.text.clone()).or_default() += 1;
         }
-        let complete = printed.iter().all(|(word, count)| read.get(*word) == Some(count));
+        let complete = !printed.is_empty() && printed.iter().all(|(word, count)| read.get(*word) == Some(count));
         let is_printed = |word: &Self| printed.get(&*word.text).is_some_and(|count| read[&word.text] <= *count);
         (at_table.into_iter().filter(is_printed).collect(), complete)
     }
