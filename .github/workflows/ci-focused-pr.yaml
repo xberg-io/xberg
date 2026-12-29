@@ -1,4 +1,4 @@
-name: Diagnose top PDF page losses
+name: Diagnose PDF route ownership
 
 on:
   workflow_dispatch:
@@ -21,7 +21,7 @@ env:
 
 jobs:
   compare:
-    if: github.ref == 'refs/heads/proof/5028-top-page-attribution'
+    if: github.ref == 'refs/heads/proof/5028-route-ownership'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -56,7 +56,9 @@ jobs:
           path: proof-tools
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: scripts/ci/probe_5028_top_pages.py
+          sparse-checkout: |
+            scripts/ci/probe_5028_route_ownership.py
+            scripts/ci/probe_5028_route_receipt.patch
 
       - name: Check out the pinned fetch helper
         uses: actions/checkout@v7
@@ -80,7 +82,7 @@ jobs:
           INCLUDE_PATTERNS=$(python3 - <<'PY'
           import ast
           from pathlib import Path
-          tree = ast.parse(Path("proof-tools/scripts/ci/probe_5028_top_pages.py").read_text())
+          tree = ast.parse(Path("proof-tools/scripts/ci/probe_5028_route_ownership.py").read_text())
           rel = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
                      and any(isinstance(t, ast.Name) and t.id == "REL" for t in n.targets))
           print(rel)
@@ -106,7 +108,7 @@ jobs:
 
       - name: Check pinned inputs before building
         run: |
-          python3 proof-tools/scripts/ci/probe_5028_top_pages.py --preflight \
+          python3 proof-tools/scripts/ci/probe_5028_route_ownership.py --preflight \
             --repo "$GITHUB_WORKSPACE" --old-src "$GITHUB_WORKSPACE/old-src" \
             --corpus "$GITHUB_WORKSPACE/test_documents" --reference "$RUNNER_TEMP/reference"
 
@@ -129,6 +131,23 @@ jobs:
           verify-linux-archive: "true"
           dest-dir: ort-libs
           use-cache: "false"
+
+      - name: Apply count-only receipt instrumentation to the current checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          private=$(mktemp -d "$RUNNER_TEMP/receipt-patch.XXXXXX")
+          trap 'rm -rf -- "$private"' EXIT
+          patch="$GITHUB_WORKSPACE/proof-tools/scripts/ci/probe_5028_route_receipt.patch"
+          if ! git apply --check "$patch" >"$private/check" 2>&1; then
+            echo 'route_patch_ok=0'
+            exit 1
+          fi
+          if ! git apply "$patch" >"$private/apply" 2>&1; then
+            echo 'route_patch_ok=0'
+            exit 1
+          fi
+          echo 'route_patch_ok=1'
 
       - name: Build both release CLIs with the same default features
         run: |
@@ -162,7 +181,7 @@ jobs:
       - name: Compare selected pages and emit numeric attribution only
         run: |
           export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/ort-libs:${LD_LIBRARY_PATH:-}"
-          python3 proof-tools/scripts/ci/probe_5028_top_pages.py \
+          python3 proof-tools/scripts/ci/probe_5028_route_ownership.py \
             --repo "$GITHUB_WORKSPACE" --old-src "$GITHUB_WORKSPACE/old-src" \
             --corpus "$GITHUB_WORKSPACE/test_documents" --reference "$RUNNER_TEMP/reference" \
             --old-cli "$RUNNER_TEMP/paired-clis/xberg-old" --new-cli "$RUNNER_TEMP/paired-clis/xberg-new"

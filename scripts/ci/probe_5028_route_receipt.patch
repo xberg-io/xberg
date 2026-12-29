@@ -1,0 +1,131 @@
+diff --git a/crates/xberg/src/extractors/pdf/mod.rs b/crates/xberg/src/extractors/pdf/mod.rs
+--- a/crates/xberg/src/extractors/pdf/mod.rs
++++ b/crates/xberg/src/extractors/pdf/mod.rs
+@@ -23,6 +23,7 @@
+ #[cfg(pdf_ocr)]
+ mod native_auto_route;
+ mod native_finalize;
++mod proof_5028;
+ #[cfg(pdf_ocr)]
+ mod native_routing;
+ #[cfg(ocr_native)]
+diff --git a/crates/xberg/src/extractors/pdf/native_auto_route.rs b/crates/xberg/src/extractors/pdf/native_auto_route.rs
+--- a/crates/xberg/src/extractors/pdf/native_auto_route.rs
++++ b/crates/xberg/src/extractors/pdf/native_auto_route.rs
+@@ -182,6 +182,11 @@
+     no_text: &[u32],
+ ) -> Result<(ocr::OcrGateOutcome, AutoGate)> {
+     let boundaries = route.boundaries;
++    let initial_quality: Vec<_> = super::proof_5028::pages()
++        .iter()
++        .copied()
++        .filter(|page| decision.failing_pages.contains(page))
++        .collect();
+     #[cfg(ocr_native)]
+     let mut script = probe_native_script(route, routing, native_text, &mut decision).await?;
+     #[cfg(not(ocr_native))]
+@@ -241,6 +246,28 @@
+         &thresholds,
+         (total_chars, alnum_ws_ratio),
+     );
++    for &page in super::proof_5028::pages() {
++        let whole = matches!(&outcome, ocr::OcrGateOutcome::RunFallback);
++        let targeted = matches!(&outcome, ocr::OcrGateOutcome::RunFallbackOnPages(pages) if pages.contains(&page));
++        let meta = &route.pdf_metadata.pdf_specific;
++        let outlined = &*route.outlined_ocr_pages;
++        let table_marker = route.tables.iter().filter(|table| table.page_number == page).any(|table| {
++            table.cells.iter().flatten().any(|cell| cell.chars().any(unmapped_glyphs::is_lost_glyph))
++        });
++        super::proof_5028::emit("G", &[
++            usize::from(whole || targeted),
++            usize::from(whole),
++            usize::from(targeted),
++            usize::from(initial_quality.contains(&page)),
++            usize::from(meta.fabricated_text_pages.as_deref().is_some_and(|pages| pages.contains(&page))),
++            usize::from(meta.implausible_text_pages.as_deref().is_some_and(|pages| pages.contains(&page))),
++            usize::from(no_text.contains(&page)),
++            usize::from(outlined.sparse_body.contains(&page) || outlined.margin_only.contains(&page) || outlined.band_kept.contains(&page)),
++            usize::from(script.native_script_pages.contains(&page)),
++            usize::from(script.refused_layer_pages.contains(&page)),
++            usize::from(table_marker),
++        ]);
++    }
+     Ok((
+         outcome,
+         AutoGate {
+diff --git a/crates/xberg/src/extractors/pdf/ocr/pipeline.rs b/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+--- a/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+@@ -5367,6 +5367,17 @@
+         let ink_proof_layout_free = true;
+
+         let mut accepted_replacements = self.decide_replacements();
++        for &page in crate::extractors::pdf::proof_5028::pages() {
++            let native = self.boundaries.iter().find(|b| b.page_number == page)
++                .and_then(|b| self.native_text.get(b.byte_start..b.byte_end));
++            let candidate = self.ocr_results.get(&page).map(String::as_str);
++            let accepted = accepted_replacements.get(&page).map(String::as_str);
++            let mut fields = Vec::new();
++            for text in [native, candidate, accepted] {
++                fields.extend(crate::extractors::pdf::proof_5028::measure(text));
++            }
++            crate::extractors::pdf::proof_5028::emit("D", &fields);
++        }
+         self.prune_noise_lines(&mut accepted_replacements);
+         // The restored footer cannot turn a discarded body read into a replacement.
+         accepted_replacements.retain(|page, text| {
+@@ -6718,6 +6729,16 @@
+
+     fn assemble_run(&mut self, accepted_replacements: ahash::AHashMap<u32, String>) -> MixedOcrRun {
+         let result = apply_ocr_page_replacements(self.native_text, self.boundaries, &accepted_replacements);
++        if !crate::extractors::pdf::proof_5028::pages().is_empty() {
++            let bounds = super::document::boundaries_after_replacements(self.boundaries, &accepted_replacements);
++            for &page in crate::extractors::pdf::proof_5028::pages() {
++                let final_text = bounds.iter().find(|b| b.page_number == page)
++                    .and_then(|b| result.get(b.byte_start..b.byte_end));
++                let mut fields = vec![usize::from(accepted_replacements.contains_key(&page))];
++                fields.extend(crate::extractors::pdf::proof_5028::measure(final_text));
++                crate::extractors::pdf::proof_5028::emit("F", &fields);
++            }
++        }
+         self.page_failures.sort_by_key(|failure| failure.page);
+         #[cfg(feature = "formula-recognition")]
+         let formula_layout_inputs = if self.pages.hidden_layer_backend.is_some() {
+diff --git a/crates/xberg/src/extractors/pdf/proof_5028.rs b/crates/xberg/src/extractors/pdf/proof_5028.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/xberg/src/extractors/pdf/proof_5028.rs
+@@ -0,0 +1,33 @@
++//! Temporary count-only diagnostic for the #5028 paired proof. No text leaves the process.
++use std::io::Write;
++use std::sync::OnceLock;
++
++pub(super) fn pages() -> &'static [u32] {
++    static PAGES: OnceLock<Vec<u32>> = OnceLock::new();
++    PAGES.get_or_init(|| {
++        let Ok(value) = std::env::var("XBERG_5028_SELECTED") else { return Vec::new() };
++        let pages: Vec<_> = value.split(',').filter_map(|s| s.parse::<u32>().ok()).collect();
++        if pages.len() != 4 || pages.contains(&0) || (0..4).any(|i| pages[..i].contains(&pages[i])) {
++            return Vec::new();
++        }
++        pages
++    })
++}
++
++pub(super) fn measure(text: Option<&str>) -> [usize; 3] {
++    text.map_or([0, 0, 0], |s| [1, s.split_whitespace().count(), s.chars().filter(|c| c.is_alphanumeric()).count()])
++}
++
++// Only fixed stage names and integer counts go through the inherited private pipe.
++pub(super) fn emit(stage: &'static str, fields: &[usize]) {
++    let Ok(fd) = std::env::var("XBERG_5028_FD") else { return };
++    let Ok(fd) = fd.parse::<u32>() else { return };
++    let Ok(mut pipe) = std::fs::OpenOptions::new().write(true).open(format!("/dev/fd/{fd}")) else { return };
++    let mut line = String::from(stage);
++    for value in fields {
++        use std::fmt::Write as _;
++        let _ = write!(&mut line, " {value}");
++    }
++    line.push('\n');
++    let _ = pipe.write_all(line.as_bytes());
++}
