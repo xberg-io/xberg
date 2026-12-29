@@ -701,6 +701,10 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
         let _ = &handles;
         return false;
     }
+    #[cfg(feature = "mobi")]
+    if handles(crate::extractors::mobi::MobiExtractor.supported_mime_types()) {
+        return true;
+    }
     #[cfg(feature = "chm")]
     if handles(crate::extractors::chm::ChmExtractor.supported_mime_types()) {
         return true;

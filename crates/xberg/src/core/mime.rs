@@ -369,6 +369,27 @@ const ODF_OFFICE_NAMESPACE: &str = "urn:oasis:names:tc:opendocument:xmlns:office
 #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
 const ZIP_MIME_TYPE: &str = "application/zip";
 
+pub(crate) const MOBI_MIME_TYPE: &str = "application/x-mobipocket-ebook";
+pub(crate) const MOBI_PDB_SIGNATURE: &[u8] = b"BOOKMOBI";
+pub(crate) const MOBI_PDB_SIGNATURE_OFFSET: usize = 60;
+
+fn is_mobi_container(content: &[u8]) -> bool {
+    if !content
+        .get(MOBI_PDB_SIGNATURE_OFFSET..)
+        .is_some_and(|header| header.starts_with(MOBI_PDB_SIGNATURE))
+    {
+        return false;
+    }
+    let Some(directory) = content.get(76..82) else {
+        return false;
+    };
+    let records = usize::from(u16::from_be_bytes([directory[0], directory[1]]));
+    let first = u32::from_be_bytes([directory[2], directory[3], directory[4], directory[5]]) as usize;
+    records > 1
+        && first >= 78 + records * 8
+        && content.get(first..).and_then(|record| record.get(16..20)) == Some(b"MOBI")
+}
+
 pub(crate) const RAR_MIME_TYPE: &str = "application/vnd.rar";
 pub(crate) const RAR5_SIGNATURE: &[u8] = b"Rar!\x1a\x07\x01\x00";
 
@@ -957,6 +978,11 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["tzst"],
         mime_type: TAR_ZSTD_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["mobi", "azw"],
+        mime_type: MOBI_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -2250,6 +2276,9 @@ fn detect_mime_type_from_bytes_with_inspection(
     if content.len() >= 18 && content.starts_with(b"ARROW1") && content.ends_with(b"ARROW1") {
         return Ok("application/vnd.apache.arrow.file".to_string());
     }
+    if is_mobi_container(content) {
+        return Ok(MOBI_MIME_TYPE.to_owned());
+    }
     if content.starts_with(RAR5_SIGNATURE) {
         return Ok(RAR_MIME_TYPE.to_owned());
     }
@@ -2289,7 +2318,8 @@ fn detect_mime_type_from_bytes_with_inspection(
         return sniffed.map(str::to_string);
     }
 
-    if let Some(kind) = infer::get(content) {
+    // The verified MOBI container signature above is stricter than infer's marker-only match.
+    if let Some(kind) = infer::get(content).filter(|kind| kind.mime_type() != MOBI_MIME_TYPE) {
         let mime_type = kind.mime_type();
 
         #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]

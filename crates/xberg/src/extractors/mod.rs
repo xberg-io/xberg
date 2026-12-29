@@ -69,6 +69,8 @@ mod avro;
 pub(crate) mod chm;
 pub mod csv;
 pub mod ical_vcard;
+#[cfg(feature = "mobi")]
+pub(crate) mod mobi;
 pub mod srt;
 pub mod structured;
 pub mod text;
@@ -519,6 +521,8 @@ fn register_baseline_extractors(registry: &mut crate::plugins::registry::Documen
     registry.register_internal_if_absent(Arc::new(arrow_ipc::ArrowIpcExtractor))?;
     #[cfg(feature = "chm")]
     registry.register_internal_if_absent(Arc::new(chm::ChmExtractor))?;
+    #[cfg(feature = "mobi")]
+    registry.register_internal_if_absent(Arc::new(mobi::MobiExtractor))?;
     registry.register_internal_if_absent(Arc::new(PlainTextExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(AsciiDocExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(WebVttExtractor::new()))?;

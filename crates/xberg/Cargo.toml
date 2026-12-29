@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 146 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 147 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -194,6 +194,7 @@ notebook = ["html", "dep:unicode-width"]
 hwp = ["dep:cfb", "dep:flate2"]
 avro = ["dep:flate2"]
 chm = ["html", "dep:chm-rs"]
+mobi = ["html"]
 arrow-ipc = ["dep:arrow-array", "dep:arrow-buffer", "dep:arrow-ipc", "dep:arrow-schema", "dep:flatbuffers"]
 hwpx = ["dep:unhwp", "dep:zip", "dep:quick-xml"]
 iwork = ["dep:zip", "dep:snap"]
@@ -802,6 +803,7 @@ prometheus = ["api", "otel", "dep:opentelemetry-prometheus", "dep:prometheus"]
 no-ort-target = [
     "avro",
     "chm",
+    "mobi",
     "arrow-ipc",
     "pdf",
     "html",
@@ -935,6 +937,7 @@ android-target = [
 windows-target = [
     "avro",
     "chm",
+    "mobi",
     "arrow-ipc",
     "pdf",
     "ocr",
@@ -1093,6 +1096,7 @@ windows-target = [
 windows-gnu-target = [
     "avro",
     "chm",
+    "mobi",
     "arrow-ipc",
     "pdf",
     "ocr",
@@ -1178,6 +1182,7 @@ formats = ["formats-no-heic", "heic"]
 formats-no-heic = [
     "avro",
     "chm",
+    "mobi",
     "arrow-ipc",
     "pdf",
     "excel",
