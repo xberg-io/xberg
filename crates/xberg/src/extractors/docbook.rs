@@ -336,6 +336,7 @@ fn build_docbook_internal_document(
     // A `tfoot` may stand before the body it closes, so its rows are appended last.
     let mut footer_rows: Vec<Vec<String>> = Vec::new();
     let mut current_row: Vec<String> = Vec::new();
+    let mut table_width: usize = 0;
     // Text that no handled element reads, and the number of metadata elements open around it.
     let mut loose = String::new();
     let mut metadata_depth: u32 = 0;
@@ -522,6 +523,7 @@ fn build_docbook_internal_document(
                     "table" | "informaltable" => {
                         in_table = true;
                         table_has_header = false;
+                        table_width = 0;
                         current_table.clear();
                         footer_rows.clear();
                     }
@@ -539,6 +541,7 @@ fn build_docbook_internal_document(
                     }
                     "entry" | "td" | "th" if in_row => {
                         table_has_header |= tag == "th" && current_table.is_empty() && !in_tfoot;
+                        budget.add_cells(1)?;
                         let text = extract_element_text(&mut reader, budget)?;
                         current_row.push(text);
                     }
@@ -547,6 +550,7 @@ fn build_docbook_internal_document(
             }
             // A self-closed cell (`<entry/>`) is an empty cell and still holds its column ~keep
             Ok(Event::Empty(e)) if in_row && strip_namespace(e.name().as_ref()) == "entry" => {
+                budget.add_cells(1)?;
                 current_row.push(String::new());
             }
             Ok(Event::End(e)) => {
@@ -601,6 +605,14 @@ fn build_docbook_internal_document(
                     }
                     "row" | "tr" if in_row => {
                         if !current_row.is_empty() {
+                            // Charge the implicit cells of a rectangular grid as its width grows.
+                            let width = table_width.max(current_row.len());
+                            let previous_rows = current_table.len().saturating_add(footer_rows.len());
+                            let padding = (width - table_width)
+                                .saturating_mul(previous_rows)
+                                .saturating_add(width - current_row.len());
+                            budget.add_cells(padding)?;
+                            table_width = width;
                             let rows = if in_tfoot { &mut footer_rows } else { &mut current_table };
                             rows.push(std::mem::take(&mut current_row));
                         }
@@ -1367,6 +1379,30 @@ impl InternalDocumentExtractor for DocbookExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_charge_rectangular_table_cells_before_emitting_rows() {
+        use crate::extractors::security::SecurityLimits;
+
+        let source = "<article><table><thead><row><entry>A</entry><entry>B</entry></row></thead>\
+            <tfoot><row><entry>Foot</entry></row></tfoot>\
+            <tbody><row><entry>C</entry><entry>D</entry><entry/></row></tbody></table></article>";
+        let budget = |max_table_cells| {
+            SecurityBudget::from_limits(&SecurityLimits {
+                max_table_cells,
+                ..SecurityLimits::default()
+            })
+        };
+        let doc = build_docbook_internal_document(source, false, &mut budget(9)).unwrap();
+        assert_eq!(doc.tables.len(), 1);
+        assert!(doc.tables[0].has_header);
+        assert_eq!(
+            doc.tables[0].cells,
+            vec![vec!["A", "B"], vec!["C", "D", ""], vec!["Foot"],]
+        );
+        let error = build_docbook_internal_document(source, false, &mut budget(8)).unwrap_err();
+        assert!(matches!(error, crate::XbergError::Security { .. }), "{error}");
+    }
 
     #[test]
     fn should_charge_discarded_body_and_figure_text_during_metadata_extraction() {
