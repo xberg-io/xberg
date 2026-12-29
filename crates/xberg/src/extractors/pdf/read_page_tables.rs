@@ -59,6 +59,9 @@ pub(super) fn print_tables_of_read_pages(
     // A native grid can be a pair of independent columns. Merge its words into the
     // corresponding read blocks before withholding the grid's rendered element. ~keep
     let mut repaired = ahash::AHashSet::new();
+    let audit = std::env::var_os("XBERG_AUDIT_4953_ASSEMBLY").is_some();
+    let mut repair_count = 0usize;
+    let mut inserted_words = 0usize;
     missing.retain(|(_, table)| {
         if is_rejected(table.page_number) {
             return true;
@@ -70,11 +73,16 @@ pub(super) fn print_tables_of_read_pages(
             return true;
         }
         repaired.extend(indices);
+        repair_count += 1;
         for (index, text) in edits {
+            inserted_words += text.split_whitespace().count().saturating_sub(doc.elements[index].text.split_whitespace().count());
             doc.elements[index].text = text;
         }
         false
     });
+    if audit {
+        eprintln!("AUDIT4953_ASSEMBLY phase=repair tables={repair_count} inserted_words={inserted_words} fallback_candidates={}", missing.len());
+    }
     if missing.is_empty() {
         return withheld;
     }
@@ -83,6 +91,11 @@ pub(super) fn print_tables_of_read_pages(
     missing.sort_by(|(_, a), (_, b)| a.page_number.cmp(&b.page_number).then(top(b).total_cmp(&top(a))));
 
     let (claimed, claims) = claim_lines(&missing, &doc.elements, is_rejected);
+    if audit {
+        let placed = claims.iter().filter(|claim| claim.is_some()).count();
+        let fallback_words: usize = missing.iter().zip(&claims).filter_map(|((_, table), claim)| claim.as_ref().map(|_| table.cells.iter().flatten().map(|cell| cell.split_whitespace().count()).sum::<usize>())).sum();
+        eprintln!("AUDIT4953_ASSEMBLY phase=claim candidates={} placed={placed} fallback_words={fallback_words}", missing.len());
+    }
 
     let mut inserted = Vec::with_capacity(missing.len());
     let mut partials: Vec<PartialEdit> = Vec::new();
