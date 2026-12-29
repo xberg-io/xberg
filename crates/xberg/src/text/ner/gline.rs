@@ -696,7 +696,7 @@ fn spans_to_entities(spans: Vec<xberg_gliner::Span>) -> Result<Vec<Entity>> {
         .collect()
 }
 
-#[cfg(all(test, feature = "ner-onnx"))]
+#[cfg(all(test, feature = "ner-ort"))]
 mod tests {
     use super::*;
 
@@ -1222,7 +1222,7 @@ mod tests {
         assert_ne!(key(&cpu), key(&with(crate::ExecutionProviderType::Cuda)));
     }
 
-    #[cfg(not(feature = "cuda"))]
+    #[cfg(not(feature = "ort-cuda"))]
     #[test]
     fn an_explicit_provider_this_build_lacks_fails_the_model_load() {
         if let Err(error) = crate::inference::discovery::ort_environment() {
@@ -1296,7 +1296,7 @@ mod tests {
 
     /// Smoke test — downloads the real model and runs one inference.
     /// Excluded from normal CI; run with:
-    ///   cargo test -p xberg --features ner-onnx,ner --lib ner::gline -- --ignored
+    ///   cargo test -p xberg --features ner-ort,ner --lib ner::gline -- --ignored
     #[ignore = "downloads the real model and needs network access"]
     #[tokio::test]
     async fn smoke_test_real_inference() {

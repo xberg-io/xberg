@@ -337,7 +337,7 @@ fn token_counting() {
     assert!(try_count_tokens("text", TokenizerSource::Bytes(b"not a tokenizer")).is_err());
 }
 
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 #[test]
 fn embedding_presets() {
     use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingBackend};
@@ -374,7 +374,7 @@ fn late_interaction_cache_limit() {
     let _: fn(Option<std::num::NonZeroUsize>) = xberg::late_interaction::set_engine_cache_limit;
 }
 
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 #[test]
 fn ner_models() {
     use xberg::text::ner;
@@ -415,13 +415,13 @@ fn captioning() {
     let _ = xberg::captioning::llm::caption_image_with_usage;
 }
 
-#[cfg(feature = "captioning-onnx-types")]
+#[cfg(feature = "captioning-ort-types")]
 #[test]
 fn local_captioning() {
     names::<xberg::captioning::local::LocalCaptioningConfig>();
 }
 
-#[cfg(feature = "classification-onnx-types")]
+#[cfg(feature = "classification-ort-types")]
 #[test]
 fn local_classification() {
     names::<xberg::classification::local::LocalClassificationConfig>();
@@ -609,7 +609,7 @@ fn embed_role_is_at_the_root_and_in_core_config() {
     );
 }
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 #[test]
 fn embed_texts_takes_a_role() {
     type EmbedTexts = fn(&[String], &xberg::EmbeddingConfig, xberg::EmbedRole) -> xberg::Result<Vec<Vec<f32>>>;
@@ -665,7 +665,7 @@ fn rerank_has_one_definition() {
     );
 }
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 #[test]
 fn embedding_calls_that_report_usage_are_at_the_root() {
     let _ = xberg::embed_texts_with_usage::<String>;

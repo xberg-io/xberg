@@ -40,7 +40,7 @@ impl Deadline {
     }
 
     /// A one-second limit that has already run out.
-    #[cfg(all(test, any(onnx_retrieval, feature = "static-embeddings")))]
+    #[cfg(all(test, any(onnx_retrieval, feature = "embeddings-static")))]
     pub(crate) fn expired() -> Self {
         Self::resume(Some(Duration::from_secs(1)), Duration::from_secs(1))
     }

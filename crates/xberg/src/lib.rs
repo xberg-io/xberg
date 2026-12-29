@@ -133,10 +133,12 @@ compile_error!("`ocr-sceptre-ort` supports desktop and server targets only; use 
 compile_error!("`ocr-paddle-ort` supports desktop and server targets only; use `ocr-paddle-tract` on mobile");
 
 #[cfg(all(
-    any(feature = "classification-onnx", feature = "captioning-onnx"),
+    any(feature = "classification-ort", feature = "captioning-ort"),
     any(target_arch = "wasm32", target_os = "android", target_os = "ios")
 ))]
-compile_error!("`-onnx` adapters are desktop/server only; use the `-types` features for portable DTOs");
+compile_error!(
+    "`classification-ort` and `captioning-ort` are desktop/server only; use the `-types` features for portable DTOs"
+);
 
 pub mod cache;
 pub(crate) mod cache_dir;
@@ -211,14 +213,14 @@ pub mod diff;
 #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
 pub mod llm;
 
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 pub mod embeddings;
 
 #[cfg(any(feature = "reranker-presets", feature = "reranker"))]
 pub mod reranking;
 
 /// Sparse (SPLADE) learned embeddings for hybrid dense+sparse retrieval.
-#[cfg(any(feature = "sparse-embedding-presets", feature = "sparse-embeddings"))]
+#[cfg(any(feature = "sparse-embeddings-presets", feature = "sparse-embeddings"))]
 pub mod sparse_embeddings;
 
 /// ColBERT late-interaction (multi-vector) embeddings for MaxSim retrieval.
@@ -228,7 +230,7 @@ pub mod late_interaction;
 /// The time limit of a retrieval call.
 #[cfg(any(
     feature = "embeddings",
-    feature = "static-embeddings",
+    feature = "embeddings-static",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction"
@@ -348,7 +350,7 @@ pub mod captioning;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod candidate_models;
 
-#[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+#[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
 mod local_control;
 
 // No `#[cfg]` here or on `captioning`: alef applies a root module's gate to every item whose path
@@ -431,7 +433,7 @@ pub use core::config::{
     LateInteractionConfig, LateInteractionModelType, SparseEmbeddingConfig, SparseEmbeddingModelType,
 };
 pub use core::config::{TranscriptionConfig, WhisperModel};
-#[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+#[cfg(any(feature = "url-ingestion", feature = "url-ingestion-types"))]
 pub use crawlberg::{
     AssetCategory, AuthConfig, BrowserBackend, BrowserConfig, BrowserMode, BrowserWait, ContentConfig, CrawlConfig,
     ProxyConfig, SsrfPolicy,
@@ -454,7 +456,7 @@ pub use text::ner::llm::LlmBackend;
 #[cfg(feature = "ner")]
 pub use text::ner::NerBackend;
 
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 pub use text::ner::gline::GlineBackend;
 
 #[cfg(feature = "ner")]
@@ -584,26 +586,26 @@ pub use plugins::{
     ProcessingStage, Renderer, RendererCapabilities, RerankerBackend, TokenizerBackend, Validator,
 };
 
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 pub use embeddings::EmbeddingPreset;
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 pub use embeddings::embed_texts;
 
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 pub use embeddings::embed_texts_async;
 
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 #[cfg_attr(alef, alef(skip))]
 pub use embeddings::embed_texts_async_with_usage;
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 #[cfg_attr(alef, alef(skip))]
 pub use embeddings::embed_texts_with_usage;
 
@@ -636,7 +638,7 @@ pub const fn version() -> &'static str {
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
     let _ = max_resident;
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     embeddings::set_engine_cache_limit(max_resident);
     #[cfg(feature = "reranker")]
     reranking::set_engine_cache_limit(max_resident);
@@ -646,7 +648,7 @@ pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
     late_interaction::set_engine_cache_limit(max_resident);
     #[cfg(feature = "chunking-tokenizers")]
     chunking::tokenizer_cache::set_resident_limit(max_resident);
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     text::ner::gline::set_resident_limit(max_resident);
     #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
     text::ner::candle::set_resident_limit(max_resident);
@@ -689,7 +691,7 @@ pub fn set_engine_cache_limit(max_resident: Option<u32>) {
 /// feature has nothing to drop and returns 0.
 pub fn clear_engine_caches() -> usize {
     let removed = 0;
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     let removed = removed + embeddings::clear_engine_cache();
     #[cfg(feature = "reranker")]
     let removed = removed + reranking::clear_engine_cache();
@@ -704,17 +706,17 @@ pub fn clear_engine_caches() -> usize {
     removed
 }
 
-#[cfg(all(test, feature = "onnx-runtime"))]
+#[cfg(all(test, feature = "ort-models"))]
 static ONNX_ENGINE_CACHE_CLEAR_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Number of times [`clear_onnx_engine_caches`] ran in this test binary.
-#[cfg(all(test, feature = "onnx-runtime"))]
+#[cfg(all(test, feature = "ort-models"))]
 pub(crate) fn onnx_engine_cache_clear_count() -> usize {
     ONNX_ENGINE_CACHE_CLEAR_CALLS.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Drop only engines whose sessions use the shared ONNX Runtime session options. ~keep
-#[cfg(feature = "onnx-runtime")]
+#[cfg(feature = "ort-models")]
 pub(crate) fn clear_onnx_engine_caches() -> usize {
     #[cfg(test)]
     ONNX_ENGINE_CACHE_CLEAR_CALLS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -734,7 +736,7 @@ pub(crate) fn clear_onnx_engine_caches() -> usize {
 ///
 /// Returns `None` if no preset with the given name exists. Returns an owned
 /// clone so the value is safe to pass across FFI boundaries.
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 #[cfg_attr(alef, alef(skip))]
 pub fn get_embedding_preset(name: &str) -> Option<embeddings::EmbeddingPreset> {
     embeddings::get_preset(name)
@@ -743,7 +745,7 @@ pub fn get_embedding_preset(name: &str) -> Option<embeddings::EmbeddingPreset> {
 /// List the names of all available embedding presets.
 ///
 /// Returns owned `String`s so the values are safe to pass across FFI boundaries.
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 #[cfg_attr(alef, alef(skip))]
 pub fn list_embedding_presets() -> Vec<String> {
     embeddings::list_presets()
@@ -799,7 +801,7 @@ pub use sparse_embeddings::embed_sparse_async;
 
 /// Get a sparse-embedding preset by name.
 ///
-#[cfg(feature = "sparse-embedding-presets")]
+#[cfg(feature = "sparse-embeddings-presets")]
 #[cfg_attr(alef, alef(skip))]
 pub fn get_sparse_embedding_preset(name: &str) -> Option<sparse_embeddings::SparseEmbeddingPreset> {
     sparse_embeddings::get_preset(name)
@@ -807,7 +809,7 @@ pub fn get_sparse_embedding_preset(name: &str) -> Option<sparse_embeddings::Spar
 
 /// List the names of all available sparse-embedding presets.
 ///
-#[cfg(feature = "sparse-embedding-presets")]
+#[cfg(feature = "sparse-embeddings-presets")]
 #[cfg_attr(alef, alef(skip))]
 pub fn list_sparse_embedding_presets() -> Vec<String> {
     sparse_embeddings::list_presets()

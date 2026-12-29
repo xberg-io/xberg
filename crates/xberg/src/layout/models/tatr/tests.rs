@@ -360,7 +360,7 @@ fn test_preprocess_detr_output_shape() {
     assert_eq!(rw, 1000);
 }
 
-#[cfg(all(unix, not(feature = "cuda")))]
+#[cfg(all(unix, not(feature = "ort-cuda")))]
 #[test]
 fn an_explicit_provider_that_cannot_build_is_not_retried_on_cpu() {
     use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};

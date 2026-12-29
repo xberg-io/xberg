@@ -8,7 +8,7 @@ use crate::core::config::EmbeddingModelType;
 
 #[cfg(feature = "embeddings")]
 use super::FAMILY;
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 use super::STATIC_ENGINE_CACHE;
 
 /// Resolve the repository and model file that identify `model` in the engine caches.
@@ -50,7 +50,7 @@ pub fn evict_model(model: &EmbeddingModelType) -> crate::Result<usize> {
     {
         removed += FAMILY.evict(&repo_name, &model_file);
     }
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     {
         removed += STATIC_ENGINE_CACHE.evict_where(|key| key.repo_name == repo_name && key.model_file == model_file);
     }
@@ -66,7 +66,7 @@ pub fn clear_engine_cache() -> usize {
     {
         removed += FAMILY.clear();
     }
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     {
         removed += STATIC_ENGINE_CACHE.clear();
     }
@@ -89,7 +89,7 @@ pub(crate) fn clear_onnx_engine_cache() -> usize {
 pub fn set_engine_cache_limit(max_resident: Option<NonZeroUsize>) {
     #[cfg(feature = "embeddings")]
     FAMILY.set_limit(max_resident);
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     STATIC_ENGINE_CACHE.set_limit(max_resident);
 }
 
@@ -98,7 +98,7 @@ pub(crate) fn resident_limit() -> NonZeroUsize {
     FAMILY.limit()
 }
 
-#[cfg(all(test, feature = "static-embeddings"))]
+#[cfg(all(test, feature = "embeddings-static"))]
 pub(crate) fn static_resident_limit() -> NonZeroUsize {
     STATIC_ENGINE_CACHE.limit()
 }

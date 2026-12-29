@@ -142,7 +142,7 @@ jobs:
         shell: bash
 
       - name: Clippy full ORT surface (layout + OCR + ML)
-        run: mise run rust:lint:features full,api-compat,classification-onnx,captioning-onnx
+        run: mise run rust:lint:features full,api-compat,classification-ort,captioning-ort
         shell: bash
 
       - name: Clippy no-ORT tract engine
@@ -445,9 +445,9 @@ jobs:
       - name: Run doctests
         if: matrix.doctests
         run: |
-          features=full,api-compat,formula-recognition,classification-onnx,ocr-tesseract-bundled-eng
+          features=full,api-compat,formula-recognition,classification-ort,ocr-tesseract-bundled-eng
           if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
-            features=full-no-candle,api-compat,formula-recognition,classification-onnx,ocr-tesseract-bundled-eng
+            features=full-no-candle,api-compat,formula-recognition,classification-ort,ocr-tesseract-bundled-eng
           fi
           echo "xberg doctest features: ${features}"
 
@@ -551,12 +551,12 @@ jobs:
   # an isolated macOS compile probe -- nothing exercised the actual MSVC LINK step, so a
   # future dependency bump silently re-enabling `esaxx_fast` would go undetected.
   #
-  # `--features "ocr,static-embeddings"` (not `--no-default-features --features full`) is
+  # `--features "ocr,embeddings-static"` (not `--no-default-features --features full`) is
   # the minimal combination that genuinely reproduces both halves of the mismatch:
   #   - `ocr` pulls `dep:xberg-tesseract`, whose native capi object is the /MD side.
-  #   - `static-embeddings` pulls `dep:xberg-model2vec`, the path
+  #   - `embeddings-static` pulls `dep:xberg-model2vec`, the path
   #     that used to pull the /MT `esaxx-rs/cpp` object.
-  # Neither feature needs ONNX Runtime (static-embeddings's whole point is a pure-Rust,
+  # Neither feature needs ONNX Runtime (embeddings-static's whole point is a pure-Rust,
   # ORT-free embedder), so this leg skips the ORT setup step entirely and stays cheap
   # relative to a `full` build.
   #
@@ -565,7 +565,7 @@ jobs:
   # a real MSVC link of every native object, including the two above -- without spending
   # time actually running the (fixture-heavy) test suite. ~keep
   windows-static-embeddings-link:
-    name: Rust (windows-latest, static-embeddings link)
+    name: Rust (windows-latest, embeddings-static link)
     if: >-
       ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: windows-latest
@@ -578,7 +578,7 @@ jobs:
       # `--lib` (not `--all-targets`) keeps the fixture surface to extraction::image's
       # ocr-gated `#[cfg(test)]` modules, whose include_bytes! fixtures must exist at
       # compile time even though the tests never run -- so `images/**` is sufficient.
-      # `static-embeddings`'s test fixtures are synthetic in-memory safetensors bytes. ~keep
+      # `embeddings-static`'s test fixtures are synthetic in-memory safetensors bytes. ~keep
       - name: Fetch test_documents fixtures
         uses: xberg-io/actions/fetch-test-documents@v1
         with:
@@ -593,12 +593,12 @@ jobs:
           use-sccache: "true"
 
       # Provisions Tesseract (for `ocr`'s xberg-tesseract capi object) on Windows. No ORT
-      # setup is needed here -- neither `ocr` nor `static-embeddings` links ONNX Runtime.
+      # setup is needed here -- neither `ocr` nor `embeddings-static` links ONNX Runtime.
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
-      - name: Build xberg test harness (ocr + static-embeddings, real MSVC link)
-        run: cargo test --locked -p xberg --no-default-features --features "ocr,static-embeddings" --lib --no-run
+      - name: Build xberg test harness (ocr + embeddings-static, real MSVC link)
+        run: cargo test --locked -p xberg --no-default-features --features "ocr,embeddings-static" --lib --no-run
         shell: bash
 
   # `cfg(target_os = "windows")` dependency blocks (ureq/tokenizers/liter-llm).
@@ -838,7 +838,7 @@ jobs:
           - { name: tract-parity, system_deps: true, ort: true }
           - { name: no-tokio, system_deps: false, ort: false }
           - { name: no-optional, system_deps: false, ort: false }
-          - { name: captioning-onnx, system_deps: false, ort: true }
+          - { name: captioning-ort, system_deps: false, ort: true }
           - { name: ner-candle, system_deps: false, ort: false }
           - { name: prometheus, system_deps: false, ort: false }
           - { name: no-paddle-pdf, system_deps: true, ort: false }
@@ -1330,7 +1330,7 @@ jobs:
 
             if cargo test --locked \
               -p xberg \
-              --features "reranker,reranker-presets,embeddings,static-embeddings,sparse-embeddings,late-interaction,tokio-runtime" \
+              --features "reranker,reranker-presets,embeddings,embeddings-static,sparse-embeddings,late-interaction,tokio-runtime,ort-bundled" \
               --test reranker_live \
               --test embedding_preset_live \
               --test sparse_embedding_preset_live \

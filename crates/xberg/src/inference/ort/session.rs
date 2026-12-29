@@ -45,7 +45,7 @@ pub(crate) fn should_retry_on_cpu(explicit_provider_request: bool) -> bool {
     !explicit_provider_request
 }
 
-#[cfg(all(test, any(feature = "onnx-runtime", feature = "transcription")))]
+#[cfg(all(test, any(feature = "ort-models", feature = "transcription")))]
 mod tests {
     use crate::inference::discovery::{SESSION_THREADS_APPLIED, shared_thread_pool_active, test_ort_environment};
     use crate::inference::options::{OrtSessionOptions, ort_session_options, set_ort_session_options};

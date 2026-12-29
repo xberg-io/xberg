@@ -890,7 +890,7 @@ fn explicit_max_threads_is_not_divided_among_worker_processes() {
         feature = "pdf",
         feature = "quality",
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "ocr"
     )
 ))]

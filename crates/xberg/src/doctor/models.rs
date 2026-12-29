@@ -285,7 +285,7 @@ fn chunk_tokenizer_cached(_model: &str) -> Probed {
 }
 
 #[cfg(all(
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     not(target_arch = "wasm32")
 ))]
 fn embedding_cached(config: &EmbeddingConfig) -> Probed {
@@ -293,7 +293,7 @@ fn embedding_cached(config: &EmbeddingConfig) -> Probed {
 }
 
 #[cfg(not(all(
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     not(target_arch = "wasm32")
 )))]
 fn embedding_cached(_config: &EmbeddingConfig) -> Probed {
@@ -320,12 +320,12 @@ fn late_interaction_cached(_config: &LateInteractionConfig) -> Probed {
     None
 }
 
-#[cfg(all(feature = "ner-onnx", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ner-ort", not(target_arch = "wasm32")))]
 fn ner_cached(name: Option<&str>) -> Probed {
     Some(crate::text::ner::gline::model_cached(name, None).map_err(|error| error.to_string()))
 }
 
-#[cfg(not(all(feature = "ner-onnx", not(target_arch = "wasm32"))))]
+#[cfg(not(all(feature = "ner-ort", not(target_arch = "wasm32"))))]
 fn ner_cached(_name: Option<&str>) -> Probed {
     None
 }
@@ -631,7 +631,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     #[test]
     fn the_static_embedding_probe_reads_the_preset_files() {
         let cache = tempfile::TempDir::new().unwrap();
@@ -729,7 +729,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "ner-onnx", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ner-ort", not(target_arch = "wasm32")))]
     #[test]
     fn the_ner_probe_reads_the_default_model_files() {
         let cache = tempfile::TempDir::new().unwrap();

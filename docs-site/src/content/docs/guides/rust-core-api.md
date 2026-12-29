@@ -207,7 +207,7 @@ register_document_extractor(Arc::new(JsonExtractor))?;
 
 ## Embeddings and Reranking
 
-Requires the `embeddings` / `embedding-presets` feature for embeddings; `reranker` / `reranker-presets` for reranking. Both expose a preset system backed by HuggingFace model repositories.
+Requires the `embeddings` / `embeddings-presets` feature for embeddings; `reranker` / `reranker-presets` for reranking. Both expose a preset system backed by HuggingFace model repositories.
 
 **Embeddings**
 
@@ -256,7 +256,7 @@ pub fn get_reranker_preset(name: &str) -> Option<RerankerPreset>;
 
 ### Named-Entity Recognition
 
-Requires the `ner` feature. Use either `LlmBackend` (HTTP providers via liter-llm, requires `ner-llm`) or `GlineBackend` (GLiNER ONNX, requires `ner-onnx`).
+Requires the `ner` feature. Use either `LlmBackend` (HTTP providers via liter-llm, requires `ner-llm`) or `GlineBackend` (GLiNER ONNX, requires `ner-ort`).
 
 ```rust
 // Requires feature = "ner"

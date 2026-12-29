@@ -1201,9 +1201,9 @@ fn complete_ocr_languages(prefix: &str) -> Vec<String> {
 
 /// Return embedding preset completions filtered by prefix.
 fn complete_embedding_presets(prefix: &str) -> Vec<String> {
-    #[cfg(feature = "embedding-presets")]
+    #[cfg(feature = "embeddings-presets")]
     let presets = crate::embeddings::list_presets();
-    #[cfg(not(feature = "embedding-presets"))]
+    #[cfg(not(feature = "embeddings-presets"))]
     let presets: Vec<String> = Vec::new();
     presets.into_iter().filter(|p| p.starts_with(prefix)).collect()
 }
@@ -2508,7 +2508,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     fn should_preserve_operator_crawl_egress_in_mcp_per_input_override() {
         let mut operator = ExtractionConfig::default();
         operator.url.crawl.browser.endpoint = Some("ws://operator-browser.internal/devtools".to_string());
@@ -3692,14 +3692,14 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "embedding-presets")]
+    #[cfg(feature = "embeddings-presets")]
     #[test]
     fn test_complete_embedding_presets() {
         let candidates = complete_embedding_presets("b");
         assert_eq!(candidates, vec!["balanced"]);
     }
 
-    #[cfg(feature = "embedding-presets")]
+    #[cfg(feature = "embeddings-presets")]
     #[test]
     fn every_completed_embedding_preset_exists() {
         let candidates = complete_embedding_presets("");

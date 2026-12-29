@@ -10,9 +10,9 @@ use serde_json::json;
     feature = "layout-detection",
     feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -25,7 +25,7 @@ use xberg::cache;
     feature = "embeddings",
     feature = "ocr-paddle",
     feature = "layout-detection",
-    feature = "ner-onnx",
+    feature = "ner-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -40,9 +40,9 @@ use crate::{WireFormat, style};
     feature = "layout-detection",
     feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -65,9 +65,9 @@ pub fn parse_nonempty_cache_dir(value: &str) -> std::result::Result<PathBuf, Str
         feature = "embeddings",
         feature = "layout-detection",
         feature = "ocr-paddle",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -255,8 +255,8 @@ pub fn manifest_command(format: WireFormat) -> Result<()> {
     if entries.is_empty() {
         anyhow::bail!(
             "manifest command unavailable: no model family with pinned files is compiled in; build xberg-cli with \
-             at least one of --features \"ocr\", \"ocr-paddle\", \"layout-detection\", \"ner-onnx\", \"embeddings\", \
-             \"transcription\", \"classification-onnx\", \"captioning-onnx\" or a \"ocr-candle-*\" feature"
+             at least one of --features \"ocr\", \"ocr-paddle\", \"layout-detection\", \"ner-ort\", \"embeddings\", \
+             \"transcription\", \"classification-ort\", \"captioning-ort\" or a \"ocr-candle-*\" feature"
         );
     }
     print_manifest(format, &entries)
@@ -356,9 +356,9 @@ fn print_manifest(format: WireFormat, entries: &[xberg::ModelManifestEntry]) -> 
     feature = "layout-detection",
     feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -380,11 +380,11 @@ pub struct WarmOptions {
     pub grammar_groups: Option<Vec<String>>,
     #[cfg(feature = "tree-sitter")]
     pub grammars: Option<Vec<String>>,
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     pub ner: bool,
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     pub ner_model: Option<String>,
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     pub all_ner_models: bool,
     #[cfg(feature = "reranker")]
     pub all_reranker_models: bool,
@@ -402,7 +402,7 @@ pub struct WarmOptions {
     pub all_whisper_models: bool,
     #[cfg(feature = "transcription")]
     pub whisper_model: Option<String>,
-    #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+    #[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
     pub onnx: super::onnx_candidates::StageSelection,
     /// Tesseract model sets to warm; empty means the default set.
     #[cfg(any(feature = "ocr", feature = "ocr-paddle"))]
@@ -417,14 +417,14 @@ pub struct WarmOptions {
 
 /// Resolve the Hugging Face cache label shown in the warm summary: `Some` only when at
 /// least one requested model source actually reads the HF cache (ocr-paddle always does;
-/// embeddings/ner-onnx depend on what was requested). `--tessdata-only` skips every other
+/// embeddings/ner-ort depend on what was requested). `--tessdata-only` skips every other
 /// family, so it never reads the HF cache.
 #[cfg(any(
     feature = "embeddings",
-    feature = "ner-onnx",
+    feature = "ner-ort",
     feature = "ocr-paddle",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -435,7 +435,7 @@ fn resolve_hf_cache_label(
     #[cfg_attr(
         not(any(
             feature = "embeddings",
-            feature = "ner-onnx",
+            feature = "ner-ort",
             feature = "ocr",
             feature = "ocr-paddle",
             feature = "reranker",
@@ -470,11 +470,11 @@ fn resolve_hf_cache_label(
             false
         }
     } || {
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         {
             options.ner || options.ner_model.is_some() || options.all_ner_models
         }
-        #[cfg(not(feature = "ner-onnx"))]
+        #[cfg(not(feature = "ner-ort"))]
         {
             false
         }
@@ -515,11 +515,11 @@ fn resolve_hf_cache_label(
             false
         }
     } || {
-        #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+        #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
         {
             !options.onnx.is_empty()
         }
-        #[cfg(not(any(feature = "classification-onnx", feature = "captioning-onnx")))]
+        #[cfg(not(any(feature = "classification-ort", feature = "captioning-ort")))]
         {
             false
         }
@@ -627,7 +627,7 @@ fn warm_shared_models(
     feature = "embeddings",
     feature = "ocr-paddle",
     feature = "layout-detection",
-    feature = "ner-onnx",
+    feature = "ner-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -760,9 +760,9 @@ fn retrieval_warm_options(options: &WarmOptions, hf_cache_dir: Option<PathBuf>) 
         feature = "layout-detection",
         feature = "ocr-paddle",
         feature = "tree-sitter",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -819,9 +819,9 @@ fn warm_tessdata(
         feature = "layout-detection",
         feature = "ocr-paddle",
         feature = "tree-sitter",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -904,7 +904,7 @@ fn warm_tree_sitter_grammars(
 }
 
 /// Download the requested GLiNER NER model(s) into `hf_cache_dir`.
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 // Each field exists only with its feature, so struct-update syntax is needless in some builds. ~keep
 #[allow(clippy::field_reassign_with_default)]
 fn warm_ner_models(
@@ -934,7 +934,7 @@ fn warm_ner_models(
 }
 
 /// The summary line of a warmed NER model, naming the files a local caller may see.
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 fn ner_summary(model: &str, warmed: cache_admin::WarmedModel) -> String {
     match warmed.path {
         Some(path) => format!("ner gliner ({model} -> {} (Hugging Face cache))", path.display()),
@@ -949,9 +949,9 @@ fn ner_summary(model: &str, warmed: cache_admin::WarmedModel) -> String {
     feature = "layout-detection",
     feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -963,10 +963,10 @@ fn warm_model_families(
     #[cfg(any(feature = "ocr-paddle", feature = "layout-detection"))] cache_dir: Option<&Path>,
     #[cfg(any(
         feature = "embeddings",
-        feature = "ner-onnx",
+        feature = "ner-ort",
         feature = "ocr-paddle",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -982,7 +982,7 @@ fn warm_model_families(
         feature = "formula-recognition"
     ))]
     already_cached: &mut Vec<String>,
-    #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))] candidates: &mut Vec<
+    #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))] candidates: &mut Vec<
         super::onnx_candidates::CandidateSummary,
     >,
 ) -> Result<()> {
@@ -1047,7 +1047,7 @@ fn warm_model_families(
         already_cached,
     )?;
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     warm_ner_models(
         options.ner,
         options.ner_model.clone(),
@@ -1056,7 +1056,7 @@ fn warm_model_families(
         downloaded,
     )?;
 
-    #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+    #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
     if !options.onnx.is_empty() {
         *candidates = super::onnx_candidates::stage_and_prepare(&options.onnx, hf_cache_dir.as_deref())?;
         downloaded.extend(
@@ -1075,9 +1075,9 @@ fn warm_model_families(
     feature = "layout-detection",
     feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -1086,10 +1086,10 @@ fn warm_model_families(
 pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: WarmOptions) -> Result<()> {
     #[cfg(any(
         feature = "embeddings",
-        feature = "ner-onnx",
+        feature = "ner-ort",
         feature = "ocr-paddle",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -1098,10 +1098,10 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     let hf_cache_dir = cache_dir.clone();
     #[cfg(any(
         feature = "embeddings",
-        feature = "ner-onnx",
+        feature = "ner-ort",
         feature = "ocr-paddle",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -1110,10 +1110,10 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     let hf_cache_label = resolve_hf_cache_label(&hf_cache_dir, &options);
     #[cfg(not(any(
         feature = "embeddings",
-        feature = "ner-onnx",
+        feature = "ner-ort",
         feature = "ocr-paddle",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -1140,7 +1140,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     )))]
     let already_cached: Vec<String> = Vec::new();
 
-    #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+    #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
     let mut candidates: Vec<super::onnx_candidates::CandidateSummary> = Vec::new();
 
     warm_model_families(
@@ -1150,10 +1150,10 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
         cache_dir.as_deref(),
         #[cfg(any(
             feature = "embeddings",
-            feature = "ner-onnx",
+            feature = "ner-ort",
             feature = "ocr-paddle",
-            feature = "classification-onnx",
-            feature = "captioning-onnx",
+            feature = "classification-ort",
+            feature = "captioning-ort",
             feature = "reranker",
             feature = "sparse-embeddings",
             feature = "late-interaction",
@@ -1169,7 +1169,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
             feature = "formula-recognition"
         ))]
         &mut already_cached,
-        #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+        #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
         &mut candidates,
     )?;
 
@@ -1179,7 +1179,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
         &hf_cache_label,
         &downloaded,
         &already_cached,
-        #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+        #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
         &candidates,
     )
 }
@@ -1253,9 +1253,9 @@ mod layout_warm_tests {
         feature = "layout-detection",
         feature = "ocr-paddle",
         feature = "tree-sitter",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -1310,7 +1310,7 @@ mod tessdata_warm_tests {
         {
             options.all_grammars = true;
         }
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         {
             options.ner = true;
         }
@@ -1327,10 +1327,10 @@ mod tessdata_warm_tests {
 
     #[cfg(any(
         feature = "embeddings",
-        feature = "ner-onnx",
+        feature = "ner-ort",
         feature = "ocr-paddle",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -1378,7 +1378,7 @@ mod tessdata_warm_tests {
         feature = "ocr",
         feature = "ocr-paddle",
         feature = "layout-detection",
-        feature = "ner-onnx"
+        feature = "ner-ort"
     )
 ))]
 mod manifest_report_tests {

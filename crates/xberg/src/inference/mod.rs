@@ -35,11 +35,11 @@ pub(crate) mod recording;
     feature = "ocr-sceptre-ort",
     feature = "embeddings",
     feature = "reranker",
-    feature = "onnx-runtime",
+    feature = "ort-models",
     feature = "layout-detection",
     feature = "auto-rotate",
     feature = "transcription",
-    feature = "ner-onnx"
+    feature = "ner-ort"
 ))]
 pub mod discovery;
 
@@ -52,7 +52,7 @@ pub mod options;
 pub(crate) mod ort;
 
 /// Shared session pools and ORT initializer sharing, for every pooled ORT engine.
-#[cfg(any(feature = "onnx-runtime", feature = "transcription"))]
+#[cfg(any(feature = "ort-models", feature = "transcription"))]
 #[cfg_attr(
     not(any(onnx_retrieval, feature = "transcription")),
     allow(dead_code, reason = "other ORT engines use only a part of it")

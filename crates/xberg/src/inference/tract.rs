@@ -284,7 +284,7 @@ pub(crate) fn resolve_model(repo: &str, filename: &str) -> Option<std::path::Pat
         paddle_ocr,
         feature = "layout-detection",
         auto_rotate,
-        feature = "ner-onnx",
+        feature = "ner-ort",
         feature = "ocr-candle-paddleocr-vl"
     )
 ))]
@@ -299,7 +299,7 @@ fn download_parity_model(repo: &str, filename: &str) -> std::path::PathBuf {
         paddle_ocr,
         feature = "layout-detection",
         auto_rotate,
-        feature = "ner-onnx",
+        feature = "ner-ort",
         feature = "ocr-candle-paddleocr-vl"
     ))
 ))]

@@ -10,13 +10,13 @@ use super::*;
 use crate::core::config::ChunkSizing;
 #[cfg(any(feature = "chunking-tokenizers", all(feature = "chunking", feature = "embeddings")))]
 use crate::core::config::ChunkingConfig;
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 use crate::core::config::{EmbeddingConfig, EmbeddingModelType};
 use crate::core::config::{FileExtractionConfig, OutputFormat, merge::merge_config_json};
 use crate::core::extractor::cache_key::{
     config_fingerprint, has_custom_plugins, lifecycle_registry_generations, set_has_custom_plugins,
 };
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 use crate::plugins::EmbeddingBackend;
 #[cfg(feature = "reranker")]
 use crate::plugins::RerankerBackend;
@@ -504,17 +504,17 @@ async fn a_tokenizer_of_an_isolated_set_sizes_the_chunks_of_its_engine() {
     assert_eq!(chunks[0].metadata.token_count, Some(5));
 }
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings", feature = "reranker"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static", feature = "reranker"))]
 struct FixedModel;
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings", feature = "reranker"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static", feature = "reranker"))]
 impl Plugin for FixedModel {
     fn name(&self) -> &str {
         "plugin-set-model"
     }
 }
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 #[async_trait]
 impl EmbeddingBackend for FixedModel {
     fn dimensions(&self) -> usize {
@@ -561,7 +561,7 @@ async fn an_embedding_backend_of_an_isolated_set_embeds_the_chunks_of_its_engine
 
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 #[tokio::test]
 async fn an_async_embedding_call_looks_its_backend_up_in_the_given_set() {

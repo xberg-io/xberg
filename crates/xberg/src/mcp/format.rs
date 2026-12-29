@@ -232,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     fn should_preserve_operator_crawl_egress_while_applying_caller_owned_options() {
         let mut default_config = ExtractionConfig::default();
         default_config.url.crawl.ssrf.max_redirects = 1;

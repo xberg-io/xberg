@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! XBERG_ORT_POOL_BENCH_MODEL=/path/to/model.onnx cargo test -p xberg \
-//!   --features embeddings --lib -- --ignored --nocapture pooled_session_throughput_rss
+//!   --features embeddings,ort-bundled --lib -- --ignored --nocapture pooled_session_throughput_rss
 //! ```
 //!
 //! Each sessions-per-model count in `XBERG_ORT_POOL_BENCH_SESSIONS` (default `1,2,4`) runs in a

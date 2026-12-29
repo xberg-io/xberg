@@ -1313,7 +1313,7 @@ impl ExtractionConfig {
                 cfg!(any(feature = "keywords-yake", feature = "keywords-rake")),
                 self.keywords.is_some(),
             ),
-            #[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+            #[cfg(any(feature = "url-ingestion", feature = "url-ingestion-types"))]
             (
                 "url.crawl.browser.endpoint",
                 "`url-ingestion-browser`",
@@ -1336,7 +1336,7 @@ impl ExtractionConfig {
     ///   `vlm_fallback` quality threshold.
     /// - `chunking`: `max_size` is non-zero and `overlap` is smaller than it.
     ///   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
-    ///   `preset`, in a build with `embedding-presets`, names a known preset. The `batch_size` of
+    ///   `preset`, in a build with `embeddings-presets`, names a known preset. The `batch_size` of
     ///   `embedding`, `sparse_embedding` and `late_interaction` is non-zero, and so is
     ///   `embedding.dimensions` when set.
     /// - `max_concurrent_extractions`, when set, is non-zero.
@@ -1466,7 +1466,7 @@ impl ExtractionConfig {
                 validate_timeout_secs("chunking.late_interaction.embed_timeout_secs", late.embed_timeout_secs)?;
             }
 
-            #[cfg(feature = "embedding-presets")]
+            #[cfg(feature = "embeddings-presets")]
             if let Some(preset) = chunking.preset.as_deref()
                 && crate::embeddings::get_preset(preset).is_none()
             {
@@ -2479,7 +2479,7 @@ mod tests {
         config.validate().expect("markdown keeps the layout structure");
     }
 
-    #[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+    #[cfg(any(feature = "url-ingestion", feature = "url-ingestion-types"))]
     #[test]
     fn a_browser_endpoint_is_accepted_only_with_the_browser_feature() {
         let mut config = ExtractionConfig::default();

@@ -7,7 +7,7 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 Fetch HTTP(S) URLs, extract their content, and optionally crawl from a seed URL — with a headless-browser fallback for JavaScript-rendered pages. URL ingestion reuses the same `extract` / `extract_batch` entry points as local files; a separate `map_url` function discovers the URL inventory of a site without extracting content.
 
 :::note[Feature gate]
-URL ingestion requires the `url-ingestion` Cargo feature (included in `full`). The headless-browser fallback additionally requires `url-ingestion-browser`, which the [Core and Full Docker images](/guides/docker/#render-javascript-pages-with-an-external-browser) enable and the other published packages do not. The pure-Rust `url-config-types` feature exposes the config types alone (no runtime). URL ingestion is not available on WASM.
+URL ingestion requires the `url-ingestion` Cargo feature (included in `full`). The headless-browser fallback additionally requires `url-ingestion-browser`, which the [Core and Full Docker images](/guides/docker/#render-javascript-pages-with-an-external-browser) enable and the other published packages do not. The pure-Rust `url-ingestion-types` feature exposes the config types alone (no runtime). URL ingestion is not available on WASM.
 :::
 
 ## When to Use

@@ -150,7 +150,7 @@ pub static SPARSE_EMBEDDING_PRESETS: LazyLock<Vec<SparseEmbeddingPreset>> = Lazy
 
 /// Look up a bundled SPLADE preset by exact name.
 ///
-#[cfg(any(feature = "sparse-embedding-presets", feature = "sparse-embeddings"))]
+#[cfg(any(feature = "sparse-embeddings-presets", feature = "sparse-embeddings"))]
 #[cfg_attr(alef, alef(skip))]
 pub fn get_preset(name: &str) -> Option<SparseEmbeddingPreset> {
     SPARSE_EMBEDDING_PRESETS.iter().find(|p| p.name == name).cloned()
@@ -158,7 +158,7 @@ pub fn get_preset(name: &str) -> Option<SparseEmbeddingPreset> {
 
 /// List the names of all bundled SPLADE presets.
 ///
-#[cfg(any(feature = "sparse-embedding-presets", feature = "sparse-embeddings"))]
+#[cfg(any(feature = "sparse-embeddings-presets", feature = "sparse-embeddings"))]
 #[cfg_attr(alef, alef(skip))]
 pub fn list_presets() -> Vec<String> {
     SPARSE_EMBEDDING_PRESETS.iter().map(|p| p.name.clone()).collect()

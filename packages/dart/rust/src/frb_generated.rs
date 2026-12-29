@@ -4170,7 +4170,7 @@ fn wire__crate__create_embedding_model_type_from_json_impl(
         },
     )
 }
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 fn wire__crate__create_embeddings_embedding_backend_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -12288,7 +12288,7 @@ fn wire__crate__doctor_impl(
         },
     )
 }
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn wire__crate__embed_texts_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -12321,7 +12321,7 @@ fn wire__crate__embed_texts_impl(
 }
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 fn wire__crate__embed_texts_async_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
@@ -13331,7 +13331,7 @@ fn wire__crate__register_validator_impl(
         },
     )
 }
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn wire__crate__set_engine_cache_limit_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -28657,7 +28657,7 @@ fn pde_ffi_dispatcher_primary_impl(
         139 => wire__crate__create_embedding_backend_dart_impl_impl(port, ptr, rust_vec_len, data_len),
         140 => wire__crate__create_embedding_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         141 => wire__crate__create_embedding_model_type_from_json_impl(port, ptr, rust_vec_len, data_len),
-        #[cfg(feature = "embedding-presets")]
+        #[cfg(feature = "embeddings-presets")]
         142 => wire__crate__create_embeddings_embedding_backend_from_json_impl(port, ptr, rust_vec_len, data_len),
         143 => wire__crate__create_entity_category_from_json_impl(port, ptr, rust_vec_len, data_len),
         144 => wire__crate__create_entity_from_json_impl(port, ptr, rust_vec_len, data_len),
@@ -28971,11 +28971,11 @@ fn pde_ffi_dispatcher_primary_impl(
         421 => wire__crate__create_year_range_from_json_impl(port, ptr, rust_vec_len, data_len),
         422 => wire__crate__detect_file_mime_type_impl(port, ptr, rust_vec_len, data_len),
         423 => wire__crate__doctor_impl(port, ptr, rust_vec_len, data_len),
-        #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+        #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
         424 => wire__crate__embed_texts_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(all(
             feature = "tokio-runtime",
-            any(feature = "embeddings", feature = "static-embeddings")
+            any(feature = "embeddings", feature = "embeddings-static")
         ))]
         425 => wire__crate__embed_texts_async_impl(port, ptr, rust_vec_len, data_len),
         426 => wire__crate__extract_impl(port, ptr, rust_vec_len, data_len),
@@ -29024,7 +29024,7 @@ fn pde_ffi_dispatcher_primary_impl(
         456 => wire__crate__register_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
         457 => wire__crate__register_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
         458 => wire__crate__register_validator_impl(port, ptr, rust_vec_len, data_len),
-        #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+        #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
         459 => wire__crate__set_engine_cache_limit_impl(port, ptr, rust_vec_len, data_len),
         460 => wire__crate__set_ort_session_options_impl(port, ptr, rust_vec_len, data_len),
         461 => wire__crate__set_ort_sessions_per_model_impl(port, ptr, rust_vec_len, data_len),

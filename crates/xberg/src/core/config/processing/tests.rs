@@ -304,7 +304,7 @@ fn validate_rejects_a_zero_batch_size() {
     }
 }
 
-#[cfg(feature = "embedding-presets")]
+#[cfg(feature = "embeddings-presets")]
 #[test]
 fn validate_rejects_an_unknown_chunking_preset() {
     let config = crate::core::config::ExtractionConfig {

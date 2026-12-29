@@ -871,7 +871,7 @@ fn environment_error(err: ErrCtor, error: crate::inference::discovery::OrtSessio
 
 /// [`build_session_with_weights`] with explicit options and a caller-supplied commit step
 /// (file or memory), so tests never touch the process-global options.
-#[cfg(any(test, feature = "classification-onnx", feature = "captioning-onnx"))]
+#[cfg(any(test, feature = "classification-ort", feature = "captioning-ort"))]
 pub(crate) fn build_session_with(
     options: &OrtSessionOptions,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
@@ -2016,7 +2016,7 @@ mod tests {
         assert_eq!(disabled_at_commit, Some(true));
     }
 
-    #[cfg(not(feature = "cuda"))]
+    #[cfg(not(feature = "ort-cuda"))]
     #[test]
     fn unavailable_provider_errors_before_memory_options_are_applied() {
         if crate::inference::discovery::test_ort_environment(

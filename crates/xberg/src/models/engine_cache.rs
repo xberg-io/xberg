@@ -142,7 +142,7 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// does not carry it as dead code.
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -153,7 +153,7 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
 
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -176,12 +176,12 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// Remove every engine. Returns the number removed.
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
         feature = "transcription",
-        feature = "ner-onnx"
+        feature = "ner-ort"
     ))]
     pub(crate) fn clear(&self) -> usize {
         self.clear_for_pid(fork_safety::current_pid())
@@ -189,12 +189,12 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
 
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
         feature = "transcription",
-        feature = "ner-onnx"
+        feature = "ner-ort"
     ))]
     fn clear_for_pid(&self, pid: u32) -> usize {
         let mut cache = self.write();
@@ -255,7 +255,7 @@ mod tests {
     use super::*;
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -328,8 +328,8 @@ mod tests {
         let mut limits = Vec::new();
         #[cfg(feature = "embeddings")]
         limits.push(("embeddings", crate::embeddings::resident_limit()));
-        #[cfg(feature = "static-embeddings")]
-        limits.push(("static-embeddings", crate::embeddings::static_resident_limit()));
+        #[cfg(feature = "embeddings-static")]
+        limits.push(("embeddings-static", crate::embeddings::static_resident_limit()));
         #[cfg(feature = "reranker")]
         limits.push(("reranker", crate::reranking::resident_limit()));
         #[cfg(feature = "sparse-embeddings")]
@@ -338,7 +338,7 @@ mod tests {
         limits.push(("late-interaction", crate::late_interaction::resident_limit()));
         #[cfg(feature = "chunking-tokenizers")]
         limits.push(("tokenizer", crate::chunking::tokenizer_cache::resident_limit()));
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         limits.push(("gliner", crate::text::ner::gline::resident_limit()));
         #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
         limits.push(("candle-ner", crate::text::ner::candle::resident_limit()));
@@ -532,7 +532,7 @@ mod tests {
     #[test]
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -552,7 +552,7 @@ mod tests {
     #[test]
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -649,7 +649,7 @@ mod tests {
     #[test]
     #[cfg(any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -689,7 +689,7 @@ mod tests {
         not(target_arch = "wasm32"),
         any(
             feature = "embeddings",
-            feature = "static-embeddings",
+            feature = "embeddings-static",
             feature = "reranker",
             feature = "sparse-embeddings",
             feature = "late-interaction"

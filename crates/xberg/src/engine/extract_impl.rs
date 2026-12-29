@@ -603,7 +603,7 @@ async fn extract_batch_items(
     // futures; extractor futures are `!Send` on wasm32 (async_trait(?Send), see
     // plugins/extractor/trait.rs) and wasm32 has no OS threads to run them on regardless. Use
     // the sequential path there even though `tokio-runtime` is active (it's pulled in by
-    // `chunking-tokenizers`/`static-embeddings`, not concurrency support). ~keep
+    // `chunking-tokenizers`/`embeddings-static`, not concurrency support). ~keep
     // Type-erased for the same reason as the single-extract path above: leaving the
     // inner future's concrete type visible here makes callers that `tokio::spawn` a
     // batch exceed the recursion limit proving `Send`. That bit the generated

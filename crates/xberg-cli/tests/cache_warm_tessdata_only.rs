@@ -7,9 +7,9 @@
         feature = "layout-detection",
         feature = "ocr-paddle",
         feature = "tree-sitter",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort"
     )
 ))]
 

@@ -91,7 +91,7 @@ impl SessionPool {
     }
 
     /// Whether the model declares an input called `name`; every session of a pool shares them.
-    #[cfg(feature = "onnx-runtime")]
+    #[cfg(feature = "ort-models")]
     pub(crate) fn has_input(&self, name: &str) -> bool {
         self.sessions[0]
             .lock()

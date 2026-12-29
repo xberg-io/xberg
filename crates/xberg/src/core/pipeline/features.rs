@@ -701,7 +701,7 @@ fn attach_chunk_vectors(
     #[cfg(not(feature = "embeddings"))]
     if chunking_config.embedding.is_some() {
         tracing::warn!(
-            "Embedding config provided but embeddings feature is not enabled. Recompile with --features embeddings."
+            "Embedding config provided but embeddings feature is not enabled. Enable embeddings and select an ONNX Runtime linking mode."
         );
         result.processing_warnings.push(ProcessingWarning {
             source: Cow::Borrowed("embedding"),
@@ -732,7 +732,7 @@ fn attach_chunk_vectors(
     #[cfg(not(feature = "sparse-embeddings"))]
     if chunking_config.sparse_embedding.is_some() {
         tracing::warn!(
-            "Sparse-embedding config provided but sparse-embeddings feature is not enabled. Recompile with --features sparse-embeddings."
+            "Sparse-embedding config provided but sparse-embeddings feature is not enabled. Enable sparse-embeddings and select an ONNX Runtime linking mode."
         );
         result.processing_warnings.push(ProcessingWarning {
             source: Cow::Borrowed("sparse_embedding"),
@@ -769,7 +769,7 @@ fn attach_chunk_vectors(
     #[cfg(not(feature = "late-interaction"))]
     if chunking_config.late_interaction.is_some() {
         tracing::warn!(
-            "Late-interaction config provided but late-interaction feature is not enabled. Recompile with --features late-interaction."
+            "Late-interaction config provided but late-interaction feature is not enabled. Enable late-interaction and select an ONNX Runtime linking mode."
         );
         result.processing_warnings.push(ProcessingWarning {
             source: Cow::Borrowed("late_interaction"),

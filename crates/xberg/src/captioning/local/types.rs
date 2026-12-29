@@ -192,7 +192,7 @@ pub struct LocalCaptioningOptions {
     pub cancel_token: Option<crate::cancellation::CancellationToken>,
 }
 
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 impl LocalCaptioningModel {
     /// Descriptor for a staged evaluation candidate, selected from the canonical inventory at
     /// `precision`. The artifacts are not a supported preset and are not qualified.

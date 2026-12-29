@@ -9,7 +9,7 @@
 //!
 //! Backends implement the [`NerBackend`] trait. Two are bundled:
 //!
-//! - [`gline::GlineBackend`] under `#[cfg(feature = "ner-onnx")]` — local ONNX
+//! - [`gline::GlineBackend`] under `#[cfg(feature = "ner-ort")]` — local ONNX
 //!   inference via `xberg-gliner`. Models download lazily from the
 //!   `xberg-io/gliner-models` Hugging Face repository via
 //!   `crate::models::download`.
@@ -26,7 +26,7 @@
 pub mod backend;
 #[cfg(feature = "ner-candle-backend")]
 pub mod candle;
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 pub mod gline;
 #[cfg(all(
     feature = "ner-llm",
@@ -38,17 +38,17 @@ pub mod offsets;
 pub mod validation;
 
 pub use backend::NerBackend;
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 pub use gline::{GLINER_MODELS_REPO, GLINER_MODELS_REVISION, get_or_init_backend};
 
 use crate::Result;
 use crate::types::entity::Entity;
 
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 use std::path::PathBuf;
 
 // `ner-candle-wasm` builds without `tokio-runtime`, hence the separate tokio gate. ~keep
-#[cfg(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend")))]
+#[cfg(all(feature = "tokio-runtime", any(feature = "ner-ort", feature = "ner-candle-backend")))]
 tokio::task_local! {
     static NER_CANCEL: Option<crate::cancellation::CancellationToken>;
 }
@@ -56,7 +56,7 @@ tokio::task_local! {
 /// Runs `future` so local model inference stops between forward passes once `token` is cancelled or
 /// the extraction time limit is reached. A task-local keeps the public [`NerBackend`] methods
 /// unchanged.
-#[cfg(all(feature = "tokio-runtime", any(feature = "ner-onnx", feature = "ner-candle-backend")))]
+#[cfg(all(feature = "tokio-runtime", any(feature = "ner-ort", feature = "ner-candle-backend")))]
 pub(crate) async fn with_cancel<F: std::future::Future>(
     token: Option<crate::cancellation::CancellationToken>,
     future: F,
@@ -65,7 +65,7 @@ pub(crate) async fn with_cancel<F: std::future::Future>(
 }
 
 /// The token of the enclosing [`with_cancel`] scope. Always `None` without `tokio-runtime`.
-#[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend"))]
+#[cfg(any(feature = "ner-ort", feature = "ner-candle-backend"))]
 fn current_cancel() -> Option<crate::cancellation::CancellationToken> {
     #[cfg(feature = "tokio-runtime")]
     {
@@ -83,25 +83,25 @@ fn current_cancel() -> Option<crate::cancellation::CancellationToken> {
 /// `xberg cache warm --ner` delegates here. `cache_dir`, when provided, is a
 /// custom Hugging Face Hub cache root; otherwise the standard `HF_HUB_CACHE`,
 /// `HF_HOME`, and platform defaults apply.
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 pub fn download_model(name: &str, cache_dir: Option<PathBuf>) -> crate::Result<PathBuf> {
     gline::download_model(name, cache_dir)
 }
 
 /// Pinned default NER model identifier.
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 pub fn default_model_name() -> &'static str {
     gline::DEFAULT_MODEL_NAME
 }
 
 /// All NER models xberg knows about (used by `--all-ner-models`).
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 pub fn known_models() -> &'static [&'static str] {
     gline::KNOWN_MODELS
 }
 
 /// Expected GLiNER cache artifacts for manifest tooling.
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 #[cfg_attr(alef, alef(skip))]
 pub fn manifest() -> Vec<crate::ModelManifestEntry> {
     gline::manifest()
@@ -155,7 +155,7 @@ pub async fn detect_entities(
 #[cfg(all(
     test,
     feature = "tokio-runtime",
-    any(feature = "ner-onnx", feature = "ner-candle-backend")
+    any(feature = "ner-ort", feature = "ner-candle-backend")
 ))]
 mod tests {
     use super::*;

@@ -1,4 +1,4 @@
-#![cfg(any(feature = "onnx-runtime", all(inference_ort, model_download, unix)))]
+#![cfg(any(feature = "ort-models", all(inference_ort, model_download, unix)))]
 
 use super::*;
 

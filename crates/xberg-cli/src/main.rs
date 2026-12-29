@@ -85,9 +85,9 @@ use clap::{CommandFactory, Parser, Subcommand};
     feature = "layout-detection",
     feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -106,9 +106,9 @@ use commands::overrides::ExtractionOverrides;
         feature = "embeddings",
         feature = "layout-detection",
         feature = "ocr-paddle",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -125,9 +125,9 @@ use commands::serve_command;
     feature = "layout-detection",
     feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -402,37 +402,37 @@ enum Commands {
         clean: bool,
 
         /// Hugging Face cache root to inspect for staged experimental candidates
-        #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+        #[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
         #[arg(long, value_name = "DIR")]
         cache_dir: Option<PathBuf>,
 
         /// Inspect this experimental captioning candidate instead of every candidate
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         #[arg(long, value_name = "ID")]
         captioning_model: Option<String>,
 
         /// Captioning graph quantization: quantized (default) or fp32
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         #[arg(long, value_name = "PRECISION")]
         captioning_precision: Option<String>,
 
         /// Captioning backend; only onnx_cpu is implemented
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         #[arg(long, value_name = "BACKEND")]
         captioning_backend: Option<String>,
 
         /// Inspect this experimental classification candidate instead of every candidate
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         #[arg(long, value_name = "ID")]
         classification_model: Option<String>,
 
         /// Classification graph quantization; only quantized is usable on this host
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         #[arg(long, value_name = "PRECISION")]
         classification_precision: Option<String>,
 
         /// Classification backend; only onnx_cpu is implemented
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         #[arg(long, value_name = "BACKEND")]
         classification_backend: Option<String>,
     },
@@ -660,9 +660,9 @@ enum CacheCommands {
             feature = "embeddings",
             feature = "layout-detection",
             feature = "ocr-paddle",
-            feature = "ner-onnx",
-            feature = "classification-onnx",
-            feature = "captioning-onnx",
+            feature = "ner-ort",
+            feature = "classification-ort",
+            feature = "captioning-ort",
             feature = "reranker",
             feature = "sparse-embeddings",
             feature = "late-interaction",
@@ -716,9 +716,9 @@ enum CacheCommands {
         feature = "layout-detection",
         feature = "ocr-paddle",
         feature = "tree-sitter",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -785,19 +785,19 @@ enum CacheCommands {
         grammars: Option<Vec<String>>,
 
         /// Download the default xberg GLiNER NER model alias
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         #[cfg_attr(any(feature = "ocr", feature = "ocr-paddle"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long)]
         ner: bool,
 
         /// Download a specific xberg GLiNER NER model alias or catalog id
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         #[cfg_attr(any(feature = "ocr", feature = "ocr-paddle"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "MODEL")]
         ner_model: Option<String>,
 
         /// Download every GLiNER NER model variant xberg knows about
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         #[cfg_attr(any(feature = "ocr", feature = "ocr-paddle"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long)]
         all_ner_models: bool,
@@ -851,37 +851,37 @@ enum CacheCommands {
         whisper_model: Option<String>,
 
         /// Stage an experimental local captioning candidate so its first request needs no network
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         #[cfg_attr(any(feature = "ocr", feature = "ocr-paddle"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "ID")]
         captioning_model: Option<String>,
 
         /// Captioning graph quantization: quantized (default) or fp32
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         #[cfg_attr(any(feature = "ocr", feature = "ocr-paddle"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "PRECISION")]
         captioning_precision: Option<String>,
 
         /// Captioning backend; only onnx_cpu is implemented
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         #[cfg_attr(any(feature = "ocr", feature = "ocr-paddle"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "BACKEND")]
         captioning_backend: Option<String>,
 
         /// Stage an experimental local classification candidate so its first request needs no network
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         #[cfg_attr(any(feature = "ocr", feature = "ocr-paddle"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "ID")]
         classification_model: Option<String>,
 
         /// Classification graph quantization; only quantized is usable on this host
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         #[cfg_attr(any(feature = "ocr", feature = "ocr-paddle"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "PRECISION")]
         classification_precision: Option<String>,
 
         /// Classification backend; only onnx_cpu is implemented
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         #[cfg_attr(any(feature = "ocr", feature = "ocr-paddle"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "BACKEND")]
         classification_backend: Option<String>,
@@ -1378,9 +1378,9 @@ fn run() -> Result<()> {
                     feature = "embeddings",
                     feature = "layout-detection",
                     feature = "ocr-paddle",
-                    feature = "ner-onnx",
-                    feature = "classification-onnx",
-                    feature = "captioning-onnx",
+                    feature = "ner-ort",
+                    feature = "classification-ort",
+                    feature = "captioning-ort",
                     feature = "reranker",
                     feature = "sparse-embeddings",
                     feature = "late-interaction",
@@ -1399,9 +1399,9 @@ fn run() -> Result<()> {
                 feature = "layout-detection",
                 feature = "ocr-paddle",
                 feature = "tree-sitter",
-                feature = "ner-onnx",
-                feature = "classification-onnx",
-                feature = "captioning-onnx",
+                feature = "ner-ort",
+                feature = "classification-ort",
+                feature = "captioning-ort",
                 feature = "reranker",
                 feature = "sparse-embeddings",
                 feature = "late-interaction",
@@ -1424,11 +1424,11 @@ fn run() -> Result<()> {
                 grammar_groups,
                 #[cfg(feature = "tree-sitter")]
                 grammars,
-                #[cfg(feature = "ner-onnx")]
+                #[cfg(feature = "ner-ort")]
                 ner,
-                #[cfg(feature = "ner-onnx")]
+                #[cfg(feature = "ner-ort")]
                 ner_model,
-                #[cfg(feature = "ner-onnx")]
+                #[cfg(feature = "ner-ort")]
                 all_ner_models,
                 #[cfg(feature = "reranker")]
                 all_reranker_models,
@@ -1446,17 +1446,17 @@ fn run() -> Result<()> {
                 all_whisper_models,
                 #[cfg(feature = "transcription")]
                 whisper_model,
-                #[cfg(feature = "captioning-onnx")]
+                #[cfg(feature = "captioning-ort")]
                 captioning_model,
-                #[cfg(feature = "captioning-onnx")]
+                #[cfg(feature = "captioning-ort")]
                 captioning_precision,
-                #[cfg(feature = "captioning-onnx")]
+                #[cfg(feature = "captioning-ort")]
                 captioning_backend,
-                #[cfg(feature = "classification-onnx")]
+                #[cfg(feature = "classification-ort")]
                 classification_model,
-                #[cfg(feature = "classification-onnx")]
+                #[cfg(feature = "classification-ort")]
                 classification_precision,
-                #[cfg(feature = "classification-onnx")]
+                #[cfg(feature = "classification-ort")]
                 classification_backend,
                 #[cfg(any(feature = "ocr", feature = "ocr-paddle"))]
                 tessdata_model,
@@ -1480,11 +1480,11 @@ fn run() -> Result<()> {
                     grammar_groups,
                     #[cfg(feature = "tree-sitter")]
                     grammars,
-                    #[cfg(feature = "ner-onnx")]
+                    #[cfg(feature = "ner-ort")]
                     ner,
-                    #[cfg(feature = "ner-onnx")]
+                    #[cfg(feature = "ner-ort")]
                     ner_model,
-                    #[cfg(feature = "ner-onnx")]
+                    #[cfg(feature = "ner-ort")]
                     all_ner_models,
                     #[cfg(feature = "reranker")]
                     all_reranker_models,
@@ -1502,19 +1502,19 @@ fn run() -> Result<()> {
                     all_whisper_models,
                     #[cfg(feature = "transcription")]
                     whisper_model,
-                    #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+                    #[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
                     onnx: commands::onnx_candidates::StageSelection {
-                        #[cfg(feature = "captioning-onnx")]
+                        #[cfg(feature = "captioning-ort")]
                         captioning_model,
-                        #[cfg(feature = "captioning-onnx")]
+                        #[cfg(feature = "captioning-ort")]
                         captioning_precision,
-                        #[cfg(feature = "captioning-onnx")]
+                        #[cfg(feature = "captioning-ort")]
                         captioning_backend,
-                        #[cfg(feature = "classification-onnx")]
+                        #[cfg(feature = "classification-ort")]
                         classification_model,
-                        #[cfg(feature = "classification-onnx")]
+                        #[cfg(feature = "classification-ort")]
                         classification_precision,
-                        #[cfg(feature = "classification-onnx")]
+                        #[cfg(feature = "classification-ort")]
                         classification_backend,
                     },
                     #[cfg(any(feature = "ocr", feature = "ocr-paddle"))]
@@ -1560,35 +1560,35 @@ fn run() -> Result<()> {
             no_config_discovery,
             format,
             clean,
-            #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+            #[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
             cache_dir,
-            #[cfg(feature = "captioning-onnx")]
+            #[cfg(feature = "captioning-ort")]
             captioning_model,
-            #[cfg(feature = "captioning-onnx")]
+            #[cfg(feature = "captioning-ort")]
             captioning_precision,
-            #[cfg(feature = "captioning-onnx")]
+            #[cfg(feature = "captioning-ort")]
             captioning_backend,
-            #[cfg(feature = "classification-onnx")]
+            #[cfg(feature = "classification-ort")]
             classification_model,
-            #[cfg(feature = "classification-onnx")]
+            #[cfg(feature = "classification-ort")]
             classification_precision,
-            #[cfg(feature = "classification-onnx")]
+            #[cfg(feature = "classification-ort")]
             classification_backend,
         } => {
             let candidates = commands::doctor::OnnxCandidateOptions {
-                #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+                #[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
                 cache_dir,
-                #[cfg(feature = "captioning-onnx")]
+                #[cfg(feature = "captioning-ort")]
                 captioning_model,
-                #[cfg(feature = "captioning-onnx")]
+                #[cfg(feature = "captioning-ort")]
                 captioning_precision,
-                #[cfg(feature = "captioning-onnx")]
+                #[cfg(feature = "captioning-ort")]
                 captioning_backend,
-                #[cfg(feature = "classification-onnx")]
+                #[cfg(feature = "classification-ort")]
                 classification_model,
-                #[cfg(feature = "classification-onnx")]
+                #[cfg(feature = "classification-ort")]
                 classification_precision,
-                #[cfg(feature = "classification-onnx")]
+                #[cfg(feature = "classification-ort")]
                 classification_backend,
             };
             doctor_command(config, no_config_discovery, format, clean, &candidates)?;
@@ -2082,9 +2082,9 @@ mod feature_profile_tests {
         feature = "layout-detection",
         feature = "ocr-paddle",
         feature = "tree-sitter",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -2102,9 +2102,9 @@ mod feature_profile_tests {
         feature = "layout-detection",
         feature = "ocr-paddle",
         feature = "tree-sitter",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -2297,9 +2297,9 @@ mod tree_sitter_cli_tests {
         should_reject_tessdata_only_with_all_grammars: "tree-sitter" => ["--all-grammars"],
         should_reject_tessdata_only_with_grammar_groups: "tree-sitter" => ["--grammar-groups", "web"],
         should_reject_tessdata_only_with_grammars: "tree-sitter" => ["--grammars", "go"],
-        should_reject_tessdata_only_with_ner: "ner-onnx" => ["--ner"],
-        should_reject_tessdata_only_with_ner_model: "ner-onnx" => ["--ner-model", "x"],
-        should_reject_tessdata_only_with_all_ner_models: "ner-onnx" => ["--all-ner-models"],
+        should_reject_tessdata_only_with_ner: "ner-ort" => ["--ner"],
+        should_reject_tessdata_only_with_ner_model: "ner-ort" => ["--ner-model", "x"],
+        should_reject_tessdata_only_with_all_ner_models: "ner-ort" => ["--all-ner-models"],
         should_reject_tessdata_only_with_all_reranker_models: "reranker" => ["--all-reranker-models"],
         should_reject_tessdata_only_with_reranker_model: "reranker" => ["--reranker-model", "balanced"],
         should_reject_tessdata_only_with_all_sparse_models: "sparse-embeddings" => ["--all-sparse-embedding-models"],
@@ -2308,12 +2308,12 @@ mod tree_sitter_cli_tests {
         should_reject_tessdata_only_with_late_model: "late-interaction" => ["--late-interaction-model", "colbert"],
         should_reject_tessdata_only_with_all_whisper_models: "transcription" => ["--all-whisper-models"],
         should_reject_tessdata_only_with_whisper_model: "transcription" => ["--whisper-model", "tiny"],
-        should_reject_tessdata_only_with_captioning_model: "captioning-onnx" => ["--captioning-model", "x"],
-        should_reject_tessdata_only_with_captioning_precision: "captioning-onnx" => ["--captioning-precision", "fp32"],
-        should_reject_tessdata_only_with_captioning_backend: "captioning-onnx" => ["--captioning-backend", "onnx_cpu"],
-        should_reject_tessdata_only_with_classification_model: "classification-onnx" => ["--classification-model", "x"],
-        should_reject_tessdata_only_with_classification_precision: "classification-onnx" => ["--classification-precision", "quantized"],
-        should_reject_tessdata_only_with_classification_backend: "classification-onnx" => ["--classification-backend", "onnx_cpu"],
+        should_reject_tessdata_only_with_captioning_model: "captioning-ort" => ["--captioning-model", "x"],
+        should_reject_tessdata_only_with_captioning_precision: "captioning-ort" => ["--captioning-precision", "fp32"],
+        should_reject_tessdata_only_with_captioning_backend: "captioning-ort" => ["--captioning-backend", "onnx_cpu"],
+        should_reject_tessdata_only_with_classification_model: "classification-ort" => ["--classification-model", "x"],
+        should_reject_tessdata_only_with_classification_precision: "classification-ort" => ["--classification-precision", "quantized"],
+        should_reject_tessdata_only_with_classification_backend: "classification-ort" => ["--classification-backend", "onnx_cpu"],
     }
 
     #[cfg(all(

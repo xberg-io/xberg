@@ -74,7 +74,7 @@ impl NerConfig {
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum NerBackendKind {
-    /// `xberg-gliner` ONNX inference. Requires `ner-onnx` feature. Models
+    /// `xberg-gliner` ONNX inference. Requires `ner-ort` feature. Models
     /// download lazily from `xberg-io/gliner-models`.
     #[default]
     Onnx,

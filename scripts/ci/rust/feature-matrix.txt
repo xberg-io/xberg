@@ -24,15 +24,15 @@ server ort system-deps
 mobile system-deps
 office
 office,ocr system-deps
-ocr,static-embeddings system-deps
+ocr,embeddings-static system-deps
 api,tokio-runtime
 tokio-runtime,pdf,layout-detection ort
-classification-onnx ort
-captioning-onnx ort
+classification-ort,ort-bundled ort name=classification-ort
+captioning-ort,ort-bundled ort name=captioning-ort
 transcription ort
 formula-recognition,pdf ort
 ocr,auto-rotate-tract system-deps
 layout-detection-tract
 # The opt-in features that `full` leaves out and that build on the Linux runner. Not here: `ocr-candle-accelerate`
 # and `ocr-sceptre-candle-metal` need macOS, `ocr-sceptre-candle-cuda` needs nvcc and `ocr-candle-mkl` needs MKL. ~keep
-full,plan-regions,url-ingestion-browser,ner-candle,ocr-sceptre-candle,cuda,tensorrt,ocr-tesseract-dynamic,profiling ort system-deps name=full-opt-in
+full,plan-regions,url-ingestion-browser,ner-candle,ocr-sceptre-candle,ort-cuda,ort-tensorrt,ocr-tesseract-dynamic,profiling ort system-deps name=full-opt-in

@@ -675,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     fn openweb_config_preserves_operator_egress_and_valid_overrides() {
         let mut operator = crate::ExtractionConfig::default();
         operator.url.crawl.ssrf.max_redirects = 2;

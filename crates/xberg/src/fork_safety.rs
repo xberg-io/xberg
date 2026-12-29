@@ -112,11 +112,11 @@ impl<T> Drop for PidOwned<T> {
 }
 
 #[cfg(any(
-    feature = "onnx-runtime",
+    feature = "ort-models",
     feature = "layout-detection",
     feature = "auto-rotate",
     feature = "ocr-paddle-ort",
-    feature = "ner-onnx",
+    feature = "ner-ort",
     feature = "transcription"
 ))]
 pub(crate) type PidSession = PidOwned<ort::session::Session>;
@@ -201,11 +201,11 @@ impl<T> PidLazy<T> {
 #[cfg(all(
     test,
     any(
-        feature = "onnx-runtime",
+        feature = "ort-models",
         feature = "layout-detection",
         feature = "auto-rotate",
         feature = "ocr-paddle-ort",
-        feature = "ner-onnx",
+        feature = "ner-ort",
         feature = "transcription"
     )
 ))]

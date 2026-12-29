@@ -17,19 +17,19 @@ use crate::{WireFormat, style};
 /// appends no candidate checks. Nothing here downloads; reports only resolve the local cache.
 #[derive(Debug, Default)]
 pub struct OnnxCandidateOptions {
-    #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+    #[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
     pub cache_dir: Option<PathBuf>,
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     pub captioning_model: Option<String>,
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     pub captioning_precision: Option<String>,
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     pub captioning_backend: Option<String>,
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     pub classification_model: Option<String>,
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     pub classification_precision: Option<String>,
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     pub classification_backend: Option<String>,
 }
 
@@ -128,7 +128,7 @@ pub fn doctor_command(
     format: WireFormat,
     clean: bool,
     #[cfg_attr(
-        not(any(feature = "captioning-onnx", feature = "classification-onnx")),
+        not(any(feature = "captioning-ort", feature = "classification-ort")),
         allow(unused_variables)
     )]
     candidates: &OnnxCandidateOptions,
@@ -150,7 +150,7 @@ pub fn doctor_command(
     let mut report = without_server(xberg::doctor(&config));
     report.checks.extend(env_check);
     append_cache_clean_check(&mut report, cleaned);
-    #[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+    #[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
     append_candidate_checks(&mut report, candidates)?;
 
     print_report(&report, format)?;
@@ -238,24 +238,24 @@ fn doctor_server_config(
 /// Without an explicit `--captioning-model`/`--classification-model` every staged candidate is
 /// listed, so the offline doctor output always names each pinned artifact. Naming one model
 /// narrows the catalog to it. Nothing here downloads.
-#[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+#[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
 fn append_candidate_checks(report: &mut DoctorReport, options: &OnnxCandidateOptions) -> Result<()> {
     use super::onnx_candidates;
 
     let cache = options.cache_dir.as_deref();
     #[allow(unused_mut)]
     let mut any_selected = false;
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     {
         any_selected |= options.captioning_model.is_some();
     }
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     {
         any_selected |= options.classification_model.is_some();
     }
     let mut summaries = Vec::new();
 
-    #[cfg(feature = "captioning-onnx")]
+    #[cfg(feature = "captioning-ort")]
     {
         use xberg::captioning::local::LocalCaptioningModel;
         onnx_candidates::parse_backend(options.captioning_backend.as_deref(), "captioning")?;
@@ -271,7 +271,7 @@ fn append_candidate_checks(report: &mut DoctorReport, options: &OnnxCandidateOpt
         }
     }
 
-    #[cfg(feature = "classification-onnx")]
+    #[cfg(feature = "classification-ort")]
     {
         use xberg::classification::local::LocalNliModel;
         onnx_candidates::parse_backend(options.classification_backend.as_deref(), "classification")?;

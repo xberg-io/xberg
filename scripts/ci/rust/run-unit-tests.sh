@@ -226,10 +226,10 @@ if ! {
   # ~180 MB model download stays `#[ignore]`d. ~keep
   # The optional local NLI tests use pinned toy graphs and require no model downloads. ~keep
   # The public OEM regression fixtures require bundled LSTM-only English tessdata. ~keep
-  xberg_test_features=full,api-compat,formula-recognition,classification-onnx,ocr-tesseract-bundled-eng
+  xberg_test_features=full,api-compat,formula-recognition,classification-ort,ocr-tesseract-bundled-eng
   if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
     echo "Linux aarch64: using full-no-candle (full pulls candle -> gemm-f16 needs fullfp16)"
-    xberg_test_features=full-no-candle,api-compat,formula-recognition,classification-onnx,ocr-tesseract-bundled-eng
+    xberg_test_features=full-no-candle,api-compat,formula-recognition,classification-ort,ocr-tesseract-bundled-eng
   fi
   if has_phase lib || has_phase integration; then
     if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then

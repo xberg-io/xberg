@@ -4,7 +4,7 @@
 //! tokenizer on first run, which makes this test slow and network-dependent.
 //! It is marked `#[ignore]` so it does not run in CI by default.
 
-#![cfg(feature = "ner-onnx")]
+#![cfg(feature = "ner-ort")]
 
 use xberg::text::ner::{default_model_name, download_model};
 

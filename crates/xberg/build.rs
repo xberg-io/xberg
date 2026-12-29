@@ -37,7 +37,9 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(coverage)");
 
     println!("cargo::rustc-check-cfg=cfg(inference_ort)");
-    if std::env::var_os("CARGO_FEATURE_ORT_BUNDLED").is_some()
+    // The model feature can use a system runtime without enabling a link-mode feature.
+    if std::env::var_os("CARGO_FEATURE_ORT_MODELS").is_some()
+        || std::env::var_os("CARGO_FEATURE_ORT_BUNDLED").is_some()
         || std::env::var_os("CARGO_FEATURE_ORT_DYNAMIC").is_some()
     {
         println!("cargo::rustc-cfg=inference_ort");
@@ -117,14 +119,14 @@ fn feature_hash() -> String {
 
 fn has_direct_model_download_feature() -> bool {
     [
-        "NER_ONNX",
+        "NER_ORT",
         "OCR_CANDLE",
         "OCR_CANDLE_PADDLEOCR_VL",
         "OCR_CANDLE_DEEPSEEK",
         "TRANSCRIPTION",
         "CHUNKING_TOKENIZERS",
-        "ONNX_RUNTIME",
-        "STATIC_EMBEDDINGS",
+        "ORT_MODELS",
+        "EMBEDDINGS_STATIC",
     ]
     .iter()
     .any(|feature| std::env::var_os(format!("CARGO_FEATURE_{feature}")).is_some())
@@ -138,9 +140,9 @@ fn configure_ort_discovery() {
         "OCR_PADDLE_ORT",
         "AUTO_ROTATE",
         "RERANKER",
-        "ONNX_RUNTIME",
+        "ORT_MODELS",
         "TRANSCRIPTION",
-        "NER_ONNX",
+        "NER_ORT",
     ]
     .iter()
     .any(|feature| std::env::var_os(format!("CARGO_FEATURE_{feature}")).is_some());

@@ -528,19 +528,19 @@ dependency, platform restriction, or CI-untested status per Cargo.toml's own com
 | `ort-bundled`                                                 | Downloads the pyke prebuilt ONNX Runtime at build time                  | Dev-default strategy; the prebuilt requires glibc >= 2.38 to run |
 | `ort-dynamic`                                                 | Loads ONNX Runtime dynamically at runtime via `ORT_DYLIB_PATH`          | Build-time only, no download; used where no static prebuilt exists |
 | `ort-strict-discovery`                                        | `ort-dynamic` that searches only absolute, owner-checked paths          | For executables that ship ONNX Runtime beside themselves (the release CLI); no loader search path, `ORT_DYLIB_PATH` must be absolute |
-| `cuda`                                                        | Explicit opt-in for the CUDA execution provider                         | Requires a CUDA-enabled ONNX Runtime build (the plain prebuilt has no CUDA support); not in `default`/`full` |
-| `tensorrt`                                                    | Explicit opt-in for the TensorRT execution provider                     | Requires a TensorRT-enabled ONNX Runtime build; not in `default`/`full` |
+| `ort-cuda`                                                        | Explicit opt-in for the CUDA execution provider                         | Requires a CUDA-enabled ONNX Runtime build (the plain prebuilt has no CUDA support); not in `default`/`full` |
+| `ort-tensorrt`                                                    | Explicit opt-in for the TensorRT execution provider                     | Requires a TensorRT-enabled ONNX Runtime build; not in `default`/`full` |
 | `auto-rotate` / `auto-rotate-tract`                           | PP-LCNet document-orientation detection (ORT and pure-Rust tract variants) | `-tract` is the no-ORT sibling for Android, iOS and WASM; never enable both together |
 | `tract`                                                       | Pure-Rust ONNX inference engine underlying every `*-tract` feature       | Additive alongside ORT on native targets; the sole inference engine on WASM, Android and iOS |
 | `chunking-tokenizers`                                         | Token-count-based chunk sizing using any HuggingFace tokenizer          | Adds `tokenizers` + `hf-hub`/`reqwest` model download |
-| `static-embeddings`                                           | Pure-Rust static (model2vec) dense embeddings, no ORT                   | The only dense embedder available on WASM/Android; native-only model download |
+| `embeddings-static`                                           | Pure-Rust static (model2vec) dense embeddings, no ORT                   | The only dense embedder available on WASM/Android; native-only model download |
 | `sparse-embeddings`                                           | SPLADE sparse embeddings for hybrid dense+sparse retrieval              | ORT-dependent, WASM-incompatible |
 | `late-interaction`                                            | ColBERT multi-vector (MaxSim) embeddings                                | ORT-dependent, WASM-incompatible |
 | `heuristics`                                                  | Hooks for heuristic-based extraction behavior                           | Pure Rust, no deps; currently a thin placeholder (text-layer-detection heuristics land under a separate future feature) |
 | `keywords-yake` / `keywords-rake`                             | Individual keyword-extraction algorithms (unsupervised YAKE / statistical RAKE) | `keywords` enables both together; use these to pick just one |
 | `markdown-footnotes`                                          | Footnote and citation extraction (`FootnoteConfig`, `Citation`, etc.)   | Pure Rust, no deps |
 | `ner-llm`                                                     | Zero-shot NER via any configured liter-llm provider                     | Requires `liter-llm`; no ORT needed |
-| `ner-onnx`                                                    | NER via the `xberg-gliner` ONNX backend                                 | ORT-dependent; downloads models from Hugging Face on first use |
+| `ner-ort`                                                    | NER via the `xberg-gliner` ONNX backend                                 | ORT-dependent; downloads models from Hugging Face on first use |
 | `presets`                                                     | JSON-schema validation and finalization for structured output               | Pure Rust, no native deps |
 | `structured`                                                  | Enables `ExtractionConfig.structured_extraction` (LLM-driven typed JSON extraction against a caller-supplied schema) | Requires `liter-llm` |
 | `redaction-rehydrate`                                         | Encrypted rehydration map capture for reversible PII redaction          | Requires `redaction`; adds `aes-gcm`, `scrypt`, `zeroize` |
@@ -553,10 +553,14 @@ dependency, platform restriction, or CI-untested status per Cargo.toml's own com
 
 Skipped as internal plumbing (pure marker/aggregate features with no independent behavior, or types-only
 subsets already covered by their parent feature above): `layout-detection-types`,
-`auto-rotate-types`, `transcription-types`, `embedding-presets`, `reranker-presets`,
-`sparse-embedding-presets`, `late-interaction-presets`, `api-types`, `onnx-runtime`,
-`ocr-pipeline`, `image-encode`, `url-config-types`, `tower-service`, `no-ort-target`, `formats-no-heic`,
+`auto-rotate-types`, `transcription-types`, `embeddings-presets`, `reranker-presets`,
+`sparse-embeddings-presets`, `late-interaction-presets`, `api-types`, `ort-models`,
+`ocr-pipeline`, `image-encode`, `url-ingestion-types`, `tower-service`, `no-ort-target`, `formats-no-heic`,
 `full-no-candle`, `simd-utf8`, `tokio-runtime`, `profiling`, `pool-metrics`.
+
+A build selecting only ORT model capabilities such as `embeddings` or `reranker` must select its runtime strategy.
+Use `ort-bundled` for the prebuilt download, `ort-dynamic` for runtime loading, or set `ORT_LIB_LOCATION` to link
+a supplied runtime. Set `ORT_PREFER_DYNAMIC_LINK=1` as well when the supplied library is shared.
 
 ### Package Installation
 

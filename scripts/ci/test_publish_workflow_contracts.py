@@ -2200,7 +2200,7 @@ def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
             assert result.returncode == 0, result.stderr
             features = set(result.stdout.splitlines()[-1].split(","))
             base = {"full-no-candle"} if (system, machine) == ("Linux", "aarch64") else {"full"}
-            required = {"api-compat", "formula-recognition", "classification-onnx", "ocr-tesseract-bundled-eng"}
+            required = {"api-compat", "formula-recognition", "classification-ort", "ocr-tesseract-bundled-eng"}
             assert features == base | required, (
                 system,
                 machine,

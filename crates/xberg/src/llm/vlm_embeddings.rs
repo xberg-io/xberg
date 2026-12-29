@@ -11,20 +11,20 @@
 // ~keep caller: that arm drives `tokio::runtime::Handle`/`block_in_place`/
 // ~keep `global_runtime` directly, and `liter-llm`'s own feature definition does not
 // ~keep imply `tokio-runtime` (unlike `embeddings`, which always does) — so a
-// ~keep `static-embeddings + liter-llm` build without `tokio-runtime` must not
+// ~keep `embeddings-static + liter-llm` build without `tokio-runtime` must not
 // ~keep compile this module in, or it goes dead-code (the caller falls back to the
 // ~keep MissingDependency arm instead). wasm32 has no LLM-hosted embedding transport
 // ~keep wired up yet (see the wasm-llm notes at each call site).
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     not(target_arch = "wasm32")
 ))]
 use crate::engine::seams::EmbedRequest;
 
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     not(target_arch = "wasm32")
 ))]
 use crate::core::config::LlmConfig;
@@ -57,7 +57,7 @@ use crate::core::config::LlmConfig;
 /// failed request and `Decode` for an unusable response.
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     not(target_arch = "wasm32")
 ))]
 pub(crate) async fn embed_via_llm<T: AsRef<str>>(
@@ -85,7 +85,7 @@ pub(crate) async fn embed_via_llm<T: AsRef<str>>(
 /// One embedding request, its vectors in the order of `texts`.
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     not(target_arch = "wasm32")
 ))]
 async fn embed_request<T: AsRef<str>>(
@@ -133,7 +133,7 @@ async fn embed_request<T: AsRef<str>>(
 #[cfg(any(
     all(
         feature = "tokio-runtime",
-        any(feature = "embeddings", feature = "static-embeddings"),
+        any(feature = "embeddings", feature = "embeddings-static"),
         not(target_arch = "wasm32")
     ),
     test
@@ -162,7 +162,7 @@ fn validate_contiguous_indices(sorted_indices: &[u32], expected_len: usize, mode
 #[cfg(any(
     all(
         feature = "tokio-runtime",
-        any(feature = "embeddings", feature = "static-embeddings"),
+        any(feature = "embeddings", feature = "embeddings-static"),
         not(target_arch = "wasm32")
     ),
     test
@@ -281,7 +281,7 @@ mod tests {
 #[cfg(all(
     test,
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     not(target_arch = "wasm32")
 ))]
 mod request_tests {

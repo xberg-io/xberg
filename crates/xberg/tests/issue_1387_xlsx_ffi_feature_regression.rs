@@ -17,7 +17,7 @@
 //! guard structurally blind to any other omission from the same hand-maintained list. The
 //! defect recurred: eleven more features present in core's `full` feature (`analysis`,
 //! `ocr-candle-vlm`, `formats`, `heic`, `redaction-ml`, `redaction-rehydrate`, `services`,
-//! `static-embeddings`, `summarization`, `summarization-llm`, `translation`) were missing from
+//! `embeddings-static`, `summarization`, `summarization-llm`, `translation`) were missing from
 //! the same desktop-target list, silently dropping capabilities such as summarization from
 //! every C-FFI-based binding (Java, Go, C#, Swift, Zig, C). This file now asserts the general
 //! invariant instead of one hardcoded feature name: every feature named in core's `full`
@@ -153,7 +153,7 @@ fn ffi_default_target_features() -> Vec<String> {
 
 /// GH#1387 recurred because the original fix only ever checked for `"excel"`: eleven more
 /// `full` features (`analysis`, `ocr-candle-vlm`, `formats`, `heic`, `redaction-ml`,
-/// `redaction-rehydrate`, `services`, `static-embeddings`, `summarization`,
+/// `redaction-rehydrate`, `services`, `embeddings-static`, `summarization`,
 /// `summarization-llm`, `translation`) were separately missing from the same hand-maintained
 /// desktop-target list, silently dropping capabilities such as summarization from every
 /// C-FFI-based binding. Every feature in core's `full` must now be requested by the default

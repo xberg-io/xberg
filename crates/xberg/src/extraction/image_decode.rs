@@ -590,7 +590,7 @@ pub(crate) fn decode_standard_luma8_with_security_limits(
 ///
 /// The decoder may allocate four bytes per admitted pixel: the widest 8-bit layout (RGBA8) the
 /// caller's former inline decode admitted.
-#[cfg(feature = "captioning-onnx")]
+#[cfg(feature = "captioning-ort")]
 pub(crate) fn decode_standard_rgb8_within_pixels(bytes: &[u8], max_pixels: u32) -> Result<image::RgbImage> {
     let budget = ImageDecodeBudget {
         max_decoded_bytes: u64::from(max_pixels).saturating_mul(4),

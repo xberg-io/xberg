@@ -106,13 +106,13 @@ All features live in `crates/xberg/Cargo.toml`; there is no `FEATURE_MATRIX.md`.
 | ---------- | --------------------------------------------------------------------------------------- |
 | OCR        | `ocr`, `ocr-wasm`, `ocr-paddle`, `ocr-paddle-tract`, `ocr-sceptre`, `ocr-candle-vlm`    |
 | Formats    | `pdf`, `office`, `excel`, `html`, `xml`, `email`, `archives`, and format-specific flags |
-| AI/ML      | `embeddings`, `static-embeddings`, layout, keywords, language detection, and NER flags  |
+| AI/ML      | `embeddings`, `embeddings-static`, layout, keywords, language detection, and NER flags  |
 | Server     | `api` (Axum), `mcp`, `otel`, `prometheus`, `tokio-runtime`                              |
 | Aggregates | `formats`, `analysis`, `services`, `full`, and platform target groups                   |
 
 Bindings are separate crates, not features of `crates/xberg`. The one mutually-exclusive pair
 is `ort-bundled` / `ort-dynamic`. WASM excludes ORT-backed `embeddings`, but **does** carry
-`ocr-wasm`, `keywords` and `static-embeddings`. Full detail in `feature-flag-conventions`.
+`ocr-wasm`, `keywords` and `embeddings-static`. Full detail in `feature-flag-conventions`.
 
 ## Critical Rules
 

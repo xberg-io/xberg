@@ -16,7 +16,8 @@
 #define XBERG_FEATURE_DIFF 1
 #define XBERG_FEATURE_EMAIL 1
 #define XBERG_FEATURE_EMBEDDINGS 1
-#define XBERG_FEATURE_EMBEDDING_PRESETS 1
+#define XBERG_FEATURE_EMBEDDINGS_PRESETS 1
+#define XBERG_FEATURE_EMBEDDINGS_STATIC 1
 #define XBERG_FEATURE_EXCEL 1
 #define XBERG_FEATURE_FORMULA_RECOGNITION 1
 #define XBERG_FEATURE_HEIC 1
@@ -38,7 +39,7 @@
 #define XBERG_FEATURE_MCP_HTTP 1
 #define XBERG_FEATURE_MDX 1
 #define XBERG_FEATURE_NER_LLM 1
-#define XBERG_FEATURE_NER_ONNX 1
+#define XBERG_FEATURE_NER_ORT 1
 #define XBERG_FEATURE_OCR 1
 #define XBERG_FEATURE_OCR_PADDLE 1
 #define XBERG_FEATURE_OCR_SCEPTRE 1
@@ -53,8 +54,7 @@
 #define XBERG_FEATURE_RERANKER 1
 #define XBERG_FEATURE_RERANKER_PRESETS 1
 #define XBERG_FEATURE_SPARSE_EMBEDDINGS 1
-#define XBERG_FEATURE_SPARSE_EMBEDDING_PRESETS 1
-#define XBERG_FEATURE_STATIC_EMBEDDINGS 1
+#define XBERG_FEATURE_SPARSE_EMBEDDINGS_PRESETS 1
 #define XBERG_FEATURE_STOPWORDS 1
 #define XBERG_FEATURE_STRUCTURED 1
 #define XBERG_FEATURE_SUMMARIZATION 1
@@ -65,8 +65,8 @@
 #define XBERG_FEATURE_TRANSCRIPTION_TYPES 1
 #define XBERG_FEATURE_TRANSLATION 1
 #define XBERG_FEATURE_TREE_SITTER 1
-#define XBERG_FEATURE_URL_CONFIG_TYPES 1
 #define XBERG_FEATURE_URL_INGESTION 1
+#define XBERG_FEATURE_URL_INGESTION_TYPES 1
 #define XBERG_FEATURE_WORDPERFECT 1
 #define XBERG_FEATURE_XML 1
 
@@ -864,7 +864,7 @@ typedef struct XBERGEmbeddingModelType XBERGEmbeddingModelType;
  * Inference backend that an `EmbeddingPreset` runs on.
  *
  * `Onnx` presets require the `embeddings` feature (ONNX Runtime, not available on
- * WASM/Android x86_64 emulator). `Static` presets require `static-embeddings`
+ * WASM/Android x86_64 emulator). `Static` presets require `embeddings-static`
  * (pure-Rust model2vec inference, no ORT â the only dense-embedding backend
  * available on `no-ort-target`).
  *
@@ -13129,7 +13129,7 @@ XbergHandle xberg_extraction_config_effective_tessdata_model(XbergHandle this_);
  *   `vlm_fallback` quality threshold.
  * - `chunking`: `max_size` is non-zero and `overlap` is smaller than it.
  *   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
- *   `preset`, in a build with `embedding-presets`, names a known preset. The `batch_size` of
+ *   `preset`, in a build with `embeddings-presets`, names a known preset. The `batch_size` of
  *   `embedding`, `sparse_embedding` and `late_interaction` is non-zero, and so is
  *   `embedding.dimensions` when set.
  * - `max_concurrent_extractions`, when set, is non-zero.
@@ -28543,7 +28543,7 @@ int32_t xberg_url_extraction_config_allow_file_uris(XbergHandle handle);
  */
 XbergHandle xberg_url_extraction_config_default(void);
 
-#if (defined(XBERG_FEATURE_URL_INGESTION) || defined(XBERG_FEATURE_URL_CONFIG_TYPES))
+#if (defined(XBERG_FEATURE_URL_INGESTION) || defined(XBERG_FEATURE_URL_INGESTION_TYPES))
 /**
  * Default `Self.crawl` policy.
  *
@@ -33444,7 +33444,7 @@ uintptr_t xberg_embed_multi_vector_async_len(const char *_texts, XbergHandle _co
                                              int32_t _role);
 #endif
 
-#if (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_STATIC_EMBEDDINGS))
+#if (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_EMBEDDINGS_STATIC))
 /**
  * Generate embeddings for a list of raw text strings (standalone, no chunking pipeline).
  *
@@ -33482,7 +33482,7 @@ uintptr_t xberg_embed_multi_vector_async_len(const char *_texts, XbergHandle _co
 char *xberg_embed_texts(const char *texts, XbergHandle config, int32_t role);
 #endif
 
-#if (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_STATIC_EMBEDDINGS))
+#if (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_EMBEDDINGS_STATIC))
 /**
  * Return the byte length of the C string most recently returned by `xberg_embed_texts` on this
  * thread. Returns 0 when the primary call returned null or failed before producing a string.
@@ -33494,7 +33494,7 @@ uintptr_t xberg_embed_texts_len(const char *_texts, XbergHandle _config, int32_t
 #endif
 
 #if (defined(XBERG_FEATURE_TOKIO_RUNTIME) &&                                                       \
-     (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_STATIC_EMBEDDINGS)))
+     (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_EMBEDDINGS_STATIC)))
 /**
  * Generate embeddings asynchronously for a list of text strings.
  *
@@ -33529,7 +33529,7 @@ char *xberg_embed_texts_async(const char *texts, XbergHandle config, int32_t rol
 #endif
 
 #if (defined(XBERG_FEATURE_TOKIO_RUNTIME) &&                                                       \
-     (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_STATIC_EMBEDDINGS)))
+     (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_EMBEDDINGS_STATIC)))
 /**
  * Cancellable variant of `xberg_embed_texts_async`.
  *
@@ -33571,7 +33571,7 @@ char *xberg_embed_texts_async_cancellable(const char *texts, XbergHandle config,
 #endif
 
 #if (defined(XBERG_FEATURE_TOKIO_RUNTIME) &&                                                       \
-     (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_STATIC_EMBEDDINGS)))
+     (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_EMBEDDINGS_STATIC)))
 /**
  * Return the byte length of the C string most recently returned by `xberg_embed_texts_async` on
  * this thread. Returns 0 when the primary call returned null or failed before producing a string.
@@ -34514,7 +34514,7 @@ char *xberg_rerank_async_cancellable(const char *query, const char *documents, X
 uintptr_t xberg_rerank_async_len(const char *_query, const char *_documents, XbergHandle _config);
 #endif
 
-#if (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_STATIC_EMBEDDINGS))
+#if (defined(XBERG_FEATURE_EMBEDDINGS) || defined(XBERG_FEATURE_EMBEDDINGS_STATIC))
 /**
  * Bound the embedding, reranker, tokenizer, GLiNER, Candle NER, Whisper and Candle OCR engine
  * caches, or lift the bound with no value.

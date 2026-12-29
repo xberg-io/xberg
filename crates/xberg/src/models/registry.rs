@@ -101,7 +101,7 @@ fn hub_entry(
     not(target_arch = "wasm32"),
     any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -132,7 +132,7 @@ fn preset_entries(
     not(target_arch = "wasm32"),
     any(
         feature = "embeddings",
-        feature = "static-embeddings",
+        feature = "embeddings-static",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"
@@ -142,7 +142,7 @@ fn retrieval_entries() -> Vec<ModelManifestEntry> {
     #[allow(unused_mut)]
     let mut entries: Vec<ModelManifestEntry> = Vec::new();
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     entries.extend(preset_entries(
         ModelFamily::Embedding,
         "xberg-io/embedding-models",
@@ -258,7 +258,7 @@ fn candle_entries() -> Vec<ModelManifestEntry> {
 /// The files of the staged candidate models of `task`, from the candidate inventory.
 #[cfg(all(
     not(target_arch = "wasm32"),
-    any(feature = "classification-onnx", feature = "captioning-onnx")
+    any(feature = "classification-ort", feature = "captioning-ort")
 ))]
 fn candidate_entries(
     family: ModelFamily,
@@ -298,14 +298,14 @@ pub fn manifest() -> Vec<ModelManifestEntry> {
     #[cfg(feature = "ocr")]
     entries.extend(crate::ocr::TessdataManager::manifest());
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     entries.extend(crate::text::ner::manifest());
 
     #[cfg(all(
         not(target_arch = "wasm32"),
         any(
             feature = "embeddings",
-            feature = "static-embeddings",
+            feature = "embeddings-static",
             feature = "reranker",
             feature = "sparse-embeddings",
             feature = "late-interaction"
@@ -327,13 +327,13 @@ pub fn manifest() -> Vec<ModelManifestEntry> {
     ))]
     entries.extend(candle_entries());
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "classification-onnx"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "classification-ort"))]
     entries.extend(candidate_entries(
         ModelFamily::LocalClassification,
         crate::candidate_models::CandidateTask::ZeroShotClassification,
     ));
 
-    #[cfg(all(not(target_arch = "wasm32"), feature = "captioning-onnx"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "captioning-ort"))]
     entries.extend(candidate_entries(
         ModelFamily::LocalCaptioning,
         crate::candidate_models::CandidateTask::ImageCaptioning,
@@ -439,9 +439,9 @@ mod tests {
         expected.push(ModelFamily::FormulaRecognition);
         #[cfg(feature = "ocr")]
         expected.push(ModelFamily::Tessdata);
-        #[cfg(feature = "ner-onnx")]
+        #[cfg(feature = "ner-ort")]
         expected.push(ModelFamily::Gliner);
-        #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+        #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
         expected.push(ModelFamily::Embedding);
         #[cfg(feature = "reranker")]
         expected.push(ModelFamily::Reranker);
@@ -458,9 +458,9 @@ mod tests {
             feature = "ocr-candle-deepseek"
         ))]
         expected.push(ModelFamily::CandleOcr);
-        #[cfg(feature = "classification-onnx")]
+        #[cfg(feature = "classification-ort")]
         expected.push(ModelFamily::LocalClassification);
-        #[cfg(feature = "captioning-onnx")]
+        #[cfg(feature = "captioning-ort")]
         expected.push(ModelFamily::LocalCaptioning);
 
         let mut families: Vec<ModelFamily> = manifest().iter().map(|entry| entry.family).collect();
@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(listed, expected);
     }
 
-    #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+    #[cfg(any(feature = "classification-ort", feature = "captioning-ort"))]
     #[test]
     fn lists_every_candidate_inventory_file() {
         use crate::candidate_models::{CandidateModel, CandidateTask};
@@ -621,10 +621,10 @@ mod tests {
         let entries = manifest();
         let compiled = [
             (
-                cfg!(feature = "classification-onnx"),
+                cfg!(feature = "classification-ort"),
                 CandidateTask::ZeroShotClassification,
             ),
-            (cfg!(feature = "captioning-onnx"), CandidateTask::ImageCaptioning),
+            (cfg!(feature = "captioning-ort"), CandidateTask::ImageCaptioning),
         ];
         for model in compiled
             .into_iter()

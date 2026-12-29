@@ -15,7 +15,7 @@
 //!
 //! The ONNX path downloads models, loads the tokenizer, and builds the ORT
 //! session through the shared [`crate::inference::ort::onnx`] helpers (enabled by the
-//! `onnx-runtime` feature that `reranker` pulls in), so no download/lock or ORT
+//! `ort-models` feature that `reranker` pulls in), so no download/lock or ORT
 //! diagnostic code is duplicated here — the cross-encoder pair encoding is the
 //! only reranker-specific step, applied at inference time via `EncodeInput::Dual`.
 //!

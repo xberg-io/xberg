@@ -113,7 +113,7 @@ async fn extract_populates_summary_when_summarization_is_configured() {
 /// Gated on `url-ingestion`: without it there is no HTTP fetch path to exercise, and
 /// `UrlExtractionConfig::crawl` — which this test has to reach to relax the SSRF policy —
 /// does not exist at all (it is `#[cfg(any(feature = "url-ingestion", feature =
-/// "url-config-types"))]` in `core/config/extraction/types.rs:307`).
+/// "url-ingestion-types"))]` in `core/config/extraction/types.rs:307`).
 #[cfg(feature = "url-ingestion")]
 #[tokio::test]
 async fn extract_populates_summary_for_a_remote_uri() {

@@ -319,9 +319,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Build and platforms
 
-- Cargo features for PaddleOCR, Sceptre, Candle OCR, and layout detection use capability-first names. Update builds using the [migration table](https://docs.xberg.io/migration/from-xberg-v1/#cargo-feature-names). (#5086)
-
-- Cargo features `tesseract-dynamic` and `bundle-tessdata-eng` are now `ocr-tesseract-dynamic` and `ocr-tesseract-bundled-eng`. See the [migration guide](https://docs.xberg.io/migration/from-xberg-v1/#cargo-feature-names). (#5086)
+- **Cargo:** Feature names follow the capability, backend and accelerator order with no aliases. The new `ort-models` feature leaves ONNX Runtime linking to the build. Add `ort-bundled` to keep the previous download behavior. See the [migration table](https://docs.xberg.io/migration/from-xberg-v1/#cargo-feature-names-and-onnx-runtime-linking). (#5086)
 
 - **rust:** the minimum supported Rust version is 1.100. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#platforms-and-onnx-runtime))
 - **release:** Intel macOS (`x86_64-apple-darwin`) is no longer supported. No Python wheel, CLI archive, CLI proxy wheel or Go FFI library is built for it, and the Rust `macos-intel-target` and `xberg-cli` `macos-intel` features are removed, because ONNX Runtime 1.24 and later ship no x86_64 macOS build. Apple Silicon (`aarch64-apple-darwin`) is unchanged. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#platforms-and-onnx-runtime))

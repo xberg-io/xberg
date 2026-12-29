@@ -4028,7 +4028,7 @@ impl MixedOcrContext<'_> {
         // are `!Send` on wasm32 (async_trait(?Send), see plugins/extractor/trait.rs) — and
         // wasm32 has no OS threads to run them on regardless. Fall back to the sequential path
         // there even though `tokio-runtime` is active (it's pulled in by
-        // `chunking-tokenizers`/`static-embeddings`, not concurrency support). ~keep
+        // `chunking-tokenizers`/`embeddings-static`, not concurrency support). ~keep
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         self.run_single_backend_pages_async(
             &encoded,

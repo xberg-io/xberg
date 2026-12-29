@@ -655,7 +655,7 @@ pub struct UrlExtractionConfig {
     /// URL extraction mode.
     pub mode: UrlExtractionMode,
     /// Crawlberg crawl configuration used for HTTP(S) URL extraction.
-    #[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+    #[cfg(any(feature = "url-ingestion", feature = "url-ingestion-types"))]
     #[cfg_attr(feature = "api", schema(value_type = serde_json::Value))]
     pub crawl: crawlberg::CrawlConfig,
     /// Optional regex filter for document-discovered URLs.
@@ -674,7 +674,7 @@ impl Default for UrlExtractionConfig {
     fn default() -> Self {
         Self {
             mode: UrlExtractionMode::Auto,
-            #[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+            #[cfg(any(feature = "url-ingestion", feature = "url-ingestion-types"))]
             crawl: UrlExtractionConfig::default_xberg_crawl_config(),
             document_url_pattern: None,
             max_document_urls_per_result: Some(100),
@@ -685,7 +685,7 @@ impl Default for UrlExtractionConfig {
     }
 }
 
-#[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
+#[cfg(any(feature = "url-ingestion", feature = "url-ingestion-types"))]
 impl UrlExtractionConfig {
     /// Default [`Self::crawl`] policy.
     ///

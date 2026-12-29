@@ -983,7 +983,7 @@ mod availability_tests {
         assert_eq!(**lease, 2);
     }
 
-    #[cfg(any(feature = "onnx-runtime", all(inference_ort, model_download, unix)))]
+    #[cfg(any(feature = "ort-models", all(inference_ort, model_download, unix)))]
     #[test]
     fn configured_model_pool_is_shared_across_thread_budgets() {
         let name = "configured_model_pool_is_shared_across_thread_budgets";

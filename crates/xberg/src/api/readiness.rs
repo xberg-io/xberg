@@ -390,7 +390,7 @@ mod tests {
     #[cfg(all(
         feature = "layout-detection",
         any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"),
-        any(feature = "onnx-runtime", all(inference_ort, model_download, unix))
+        any(feature = "ort-models", all(inference_ort, model_download, unix))
     ))]
     #[test]
     fn layout_warm_builds_one_budget_under_the_shared_pool() {

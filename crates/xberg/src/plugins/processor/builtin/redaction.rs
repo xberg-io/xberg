@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(p.processing_stage(), ProcessingStage::Late);
     }
 
-    #[cfg(feature = "ner-onnx")]
+    #[cfg(feature = "ner-ort")]
     #[tokio::test]
     async fn the_redaction_ner_model_is_requested_with_its_cache_dir_and_the_extraction_acceleration() {
         use crate::text::ner::gline::backend_requests;

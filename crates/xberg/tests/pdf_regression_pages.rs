@@ -44,7 +44,7 @@
 // ~keep: test/bench binaries print by design; org logging policy exempts tests
 // The snapshots are written under `pdf` with the default features on, the set the focused
 // `pdf-regression-pages` suite builds (scripts/ci/rust/run-focused-pr-tests.sh). CI Rust's x86_64
-// Linux and macOS legs run them under `full` with `formula-recognition`, `classification-onnx` and
+// Linux and macOS legs run them under `full` with `formula-recognition`, `classification-ort` and
 // `ocr-tesseract-bundled-eng` (scripts/ci/rust/run-unit-tests.sh), so a feature that changes native
 // Markdown output fails there.
 #![cfg(feature = "pdf")]

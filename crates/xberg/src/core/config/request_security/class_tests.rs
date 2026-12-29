@@ -694,7 +694,7 @@ fn looser_values() -> Vec<(&'static str, Value, Value)> {
         ("/transcription/allow_network", json!(false), json!(true)),
         ("/transcription/verify_hash", json!(true), json!(false)),
     ]);
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     cases.extend([
         ("/url/crawl/max_depth", json!(2), json!(50)),
         ("/url/crawl/max_pages", json!(2), json!(9)),
@@ -752,7 +752,7 @@ fn should_replace_a_looser_caller_value_with_the_operators() {
     }
 }
 
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 #[test]
 fn should_hold_crawl_values_to_the_crawler_defaults_when_the_operator_sets_none() {
     let operator = ExtractionConfig::default();
@@ -781,7 +781,7 @@ fn should_hold_crawl_values_to_the_crawler_defaults_when_the_operator_sets_none(
     }
 }
 
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 #[test]
 fn should_bound_max_body_size_by_the_operators_document_max_size() {
     for (document_max_size, expected) in [(10_485_760, 10_485_760), (209_715_200, 104_857_600)] {
@@ -798,7 +798,7 @@ fn should_bound_max_body_size_by_the_operators_document_max_size() {
     }
 }
 
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 #[test]
 fn should_hold_max_concurrent_to_the_crawler_default() {
     let caller = json!({"url": {"crawl": {"max_concurrent": 100}}});
@@ -810,7 +810,7 @@ fn should_hold_max_concurrent_to_the_crawler_default() {
     assert_eq!(crawl.max_concurrent, Some(10));
 }
 
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 #[test]
 fn should_bound_document_url_depth_by_the_operators_max_depth() {
     let operator: ExtractionConfig =
@@ -964,7 +964,7 @@ fn should_let_a_caller_set_the_cache_time_to_live() {
     assert_eq!(resolved.cache_ttl_secs, Some(3600));
 }
 
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 #[test]
 fn should_let_a_caller_set_crawl_auth_and_custom_headers() {
     let caller = json!({"url": {"crawl": {
@@ -981,7 +981,7 @@ fn should_let_a_caller_set_crawl_auth_and_custom_headers() {
     }
 }
 
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 #[test]
 fn should_leave_the_operators_crawl_credentials_out_of_a_remote_callers_config() {
     let operator: ExtractionConfig = serde_json::from_value(json!({"url": {"crawl": {
@@ -1032,7 +1032,7 @@ fn should_recognise_every_config_setting_by_name() {
     }
 }
 
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 #[test]
 fn should_hold_url_following_to_the_engine_defaults_when_the_operator_sets_no_limit() {
     let operator: ExtractionConfig = serde_json::from_value(json!({"url": {

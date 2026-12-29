@@ -15,14 +15,14 @@ import { Content as Snip_rust_ner_custom_labels } from "../../../snippets/rust/n
 Detect named entities (people, organisations, locations, dates, money amounts, emails, phones, URLs, plus caller-supplied custom labels) in extracted text. Result populates `ExtractedDocument.entities`.
 
 :::note[Feature gate]
-The result types ship in the `ner` Cargo feature (included in `no-ort-target`, `wasm-target`, `android-target`, and `full`). Choose a backend: `ner-onnx` (`xberg-gliner` ONNX) or `ner-llm` (liter-llm).
+The result types ship in the `ner` Cargo feature (included in `no-ort-target`, `wasm-target`, `android-target`, and `full`). Choose a backend: `ner-ort` (`xberg-gliner` ONNX) or `ner-llm` (liter-llm).
 :::
 
 ## Backends
 
 | Backend | Cargo feature | When to use | Status |
 |---|---|---|---|
-| `Onnx` (`xberg-gliner`) | `ner-onnx` | High throughput, local inference, deterministic | Available. |
+| `Onnx` (`xberg-gliner`) | `ner-ort` | High throughput, local inference, deterministic | Available. |
 | `Llm` (liter-llm) | `ner-llm` | Domain-specific zero-shot labels, any of 165 providers | Available today. |
 
 ### In the browser
@@ -61,7 +61,7 @@ cache or running inference.
 ## When Not to Use
 
 - You only need regex-detectable PII (emails, phones, IBANs, SSNs). The redaction pattern engine is 1000× cheaper. See [Redaction & Anonymisation](/guides/redaction/).
-- You want sub-100ms latency on a hot path with a large LLM. Prefer the ONNX backend (`ner-onnx`) for deterministic local inference.
+- You want sub-100ms latency on a hot path with a large LLM. Prefer the ONNX backend (`ner-ort`) for deterministic local inference.
 
 ## Configuration
 

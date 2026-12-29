@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Runs the tests that the broad test cells skip. They enable
-# `full,formula-recognition,classification-onnx,ocr-tesseract-bundled-eng`, so a test behind another feature,
+# `full,formula-recognition,classification-ort,ocr-tesseract-bundled-eng`, so a test behind another feature,
 # or behind `not(feature = ...)`, never runs there; nor do `#[ignore]` tests or `xberg-cli`. Each leg names
 # tests that must report `ok`, so a renamed or re-gated test fails the leg instead of dropping out of it. ~keep
 set -euo pipefail
 
-leg="${1:?expected mcp-http, plan-regions, ocr-wasm, tract-parity, no-tokio, no-optional, captioning-onnx, ner-candle, prometheus, no-paddle-pdf, installed-tessdata or cli}"
+leg="${1:?expected mcp-http, plan-regions, ocr-wasm, tract-parity, no-tokio, no-optional, captioning-ort, ner-candle, prometheus, no-paddle-pdf, installed-tessdata or cli}"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
 log="$(mktemp)"
@@ -90,12 +90,12 @@ no-optional)
   xberg_test --features layout-detection-types,office,xml \
     --test layout_model_non_ort --test html_declared_charset --test issue_171_processing_warnings
   ;;
-captioning-onnx)
+captioning-ort)
   required=(
     staged_captioning_candidates_expose_the_files_the_adapter_loads
     pixel_capped_rgb_decode_refuses_an_image_over_the_pixel_cap
   )
-  xberg_test --features captioning-onnx --lib -- captioning::local:: extraction::image_decode::
+  xberg_test --features captioning-ort,ort-bundled --lib -- captioning::local:: extraction::image_decode::
   ;;
 ner-candle)
   required=(

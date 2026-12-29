@@ -1,4 +1,4 @@
-#![cfg(feature = "url-config-types")]
+#![cfg(feature = "url-ingestion-types")]
 
 use serde_json::json;
 use xberg::{BrowserConfig, CrawlConfig};

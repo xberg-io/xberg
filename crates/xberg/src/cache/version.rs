@@ -40,11 +40,11 @@ mod source_hash;
 const LINKED_SOURCE_HASHES: &[&str] = &[
     #[cfg(all(feature = "ocr-candle", not(target_arch = "wasm32")))]
     xberg_candle_ocr::SOURCE_HASH,
-    #[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend"))]
+    #[cfg(any(feature = "ner-ort", feature = "ner-candle-backend"))]
     xberg_gliner::SOURCE_HASH,
     #[cfg(feature = "wordperfect")]
     xberg_libwpd::SOURCE_HASH,
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     xberg_model2vec::SOURCE_HASH,
     #[cfg(feature = "pdf-native")]
     xberg_native_pdf::SOURCE_HASH,

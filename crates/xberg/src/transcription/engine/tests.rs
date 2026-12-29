@@ -71,7 +71,7 @@ fn transcription_sessions_pool_with_shared_weights_and_initializers() {
     );
 }
 
-#[cfg(not(feature = "cuda"))]
+#[cfg(not(feature = "ort-cuda"))]
 #[test]
 fn an_explicit_provider_this_build_lacks_fails_the_engine_load() {
     let name = "an_explicit_provider_this_build_lacks_fails_the_engine_load";
@@ -92,7 +92,7 @@ fn an_explicit_provider_this_build_lacks_fails_the_engine_load() {
     assert_eq!(
         error.to_string(),
         "ONNX Runtime error: CUDA execution provider requested but this build was compiled without CUDA \
-         support; rebuild with the `cuda` feature."
+         support; rebuild with the `ort-cuda` feature."
     );
 }
 

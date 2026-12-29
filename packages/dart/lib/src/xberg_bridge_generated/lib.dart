@@ -7569,7 +7569,7 @@ sealed class EmbeddingModelType with _$EmbeddingModelType {
 /// Inference backend that an [`EmbeddingPreset`] runs on.
 ///
 /// `Onnx` presets require the `embeddings` feature (ONNX Runtime, not available on
-/// WASM/Android x86_64 emulator). `Static` presets require `static-embeddings`
+/// WASM/Android x86_64 emulator). `Static` presets require `embeddings-static`
 /// (pure-Rust model2vec inference, no ORT — the only dense-embedding backend
 /// available on `no-ort-target`).
 ///
@@ -14328,7 +14328,7 @@ class MultidocThresholds {
 
 /// NER backend selector.
 enum NerBackendKind {
-  /// `xberg-gliner` ONNX inference. Requires `ner-onnx` feature. Models
+  /// `xberg-gliner` ONNX inference. Requires `ner-ort` feature. Models
   /// download lazily from `xberg-io/gliner-models`.
   onnx,
 

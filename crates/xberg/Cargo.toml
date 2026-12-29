@@ -419,7 +419,7 @@ ocr-sceptre-candle-cuda = ["ocr-sceptre-candle", "sceptre/candle-cuda"]
 # Opt-in browser engine used by the separate worker-backed WASM build. It
 # intentionally omits the async OCR registry and default `wasm-target`. ~keep
 ocr-sceptre-wasm = ["dep:sceptre", "sceptre/tract", "image-encode"]
-# Dev default: downloads the pyke prebuilt ONNX Runtime (needs glibc >= 2.38 to run).
+# Downloads the pyke prebuilt ONNX Runtime on builds that select this feature (needs glibc >= 2.38 to run).
 # Release links Microsoft's runtime instead (system strategy) — see publish.yaml (#1284).
 ort-bundled = ["ort?/download-binaries", "ort?/tls-rustls", "xberg-gliner?/ort-bundled"]
 # Build-time only: configures ORT to load ONNX Runtime dynamically at runtime.
@@ -434,16 +434,16 @@ ort-dynamic = ["ort?/load-dynamic", "xberg-gliner?/ort-dynamic"]
 ort-strict-discovery = ["ort-dynamic"]
 # CUDA EP opt-in. Requires building against a CUDA-enabled ONNX Runtime (the plain
 # `download-binaries` prebuilt has no CUDA support). `inference/discovery.rs` gates the CUDA EP
-# construction code behind `#[cfg(feature = "cuda")]`; without this feature the explicit
+# construction code behind `#[cfg(feature = "ort-cuda")]`; without this feature the explicit
 # `cuda` execution-provider request returns a clear build-time error instead of failing to
 # link/load. Not included in `default`, `full`, or any binding preset.
-cuda = ["ort?/cuda"]
+ort-cuda = ["ort?/cuda"]
 # TensorRT EP opt-in. Requires building against a TensorRT-enabled ONNX Runtime.
 # `inference/discovery.rs` gates the TensorRT EP construction code behind
-# `#[cfg(feature = "tensorrt")]`; without this feature the explicit `tensorrt`
+# `#[cfg(feature = "ort-tensorrt")]`; without this feature the explicit `tensorrt`
 # execution-provider request returns a clear build-time error. Not included in `default`,
 # `full`, or any binding preset.
-tensorrt = ["ort?/tensorrt"]
+ort-tensorrt = ["ort?/tensorrt"]
 # Layout detection via ONNX Runtime (YOLO + RT-DETR)
 # Document orientation detection using PP-LCNet for auto_rotate
 auto-rotate = [
@@ -579,11 +579,11 @@ chunking-tokenizers = [
     "dep:sha2",
     "dep:fs2",
 ]
-# onnx-runtime: shared ONNX model-loading helpers (crate::inference::ort::onnx) — HF download,
+# ort-models: shared ONNX model-loading helpers (crate::inference::ort::onnx) — HF download,
 # cross-process lock, tokenizer load, ORT session build. Marker feature enabled
 # by every ORT-backed embedding and reranking capability that builds on the
-# shared helper.
-onnx-runtime = [
+# shared helper. Select the ONNX Runtime linking mode separately.
+ort-models = [
     "tokio-runtime",
     "dep:hf-hub",
     "dep:reqwest",
@@ -593,25 +593,24 @@ onnx-runtime = [
     "dep:tokenizers",
     "dep:sha2",
     "dep:fs2",
-    "ort-bundled",
 ]
-# embedding-presets: static preset metadata (WASM-safe, no ORT)
-embedding-presets = []
+# embeddings-presets: static preset metadata (WASM-safe, no ORT)
+embeddings-presets = []
 # embeddings: full embedding generation with ONNX Runtime (ORT-dependent, WASM-incompatible)
-# NOTE: embedding-presets is a subset of embeddings (no ORT); always implied by embeddings.
+# NOTE: embeddings-presets is a subset of embeddings (no ORT); always implied by embeddings.
 embeddings = [
-    "onnx-runtime",
+    "ort-models",
     "dep:ndarray",
     "dep:lru",
     "chunking",
     "tokio-runtime",
-    "embedding-presets",
+    "embeddings-presets",
 ]
-# static-embeddings: pure-Rust static (model2vec) embedding inference — no ONNX Runtime.
+# embeddings-static: pure-Rust static (model2vec) embedding inference — no ONNX Runtime.
 # The only dense embedder available on `no-ort-target` (WASM/Android). Model download is
 # native-only (hf-hub); WASM/Android load model bytes via `StaticEmbeddingEngine::from_bytes`.
-static-embeddings = [
-    "embedding-presets",
+embeddings-static = [
+    "embeddings-presets",
     "tokio-runtime",
     "dep:lru",
     "dep:xberg-model2vec",
@@ -626,19 +625,19 @@ static-embeddings = [
 reranker-presets = []
 # reranker: full cross-encoder inference via ONNX Runtime (ORT-dependent,
 # WASM-incompatible). NOTE: reranker-presets is a subset of reranker; always implied.
-reranker = ["reranker-presets", "onnx-runtime", "dep:ndarray", "dep:lru", "tokio-runtime"]
+reranker = ["reranker-presets", "ort-models", "dep:ndarray", "dep:lru", "tokio-runtime"]
 # v5.0.0: SPLADE sparse embeddings for hybrid dense+sparse retrieval.
-# sparse-embedding-presets: static preset metadata (WASM/Android-safe, no ORT).
-sparse-embedding-presets = []
+# sparse-embeddings-presets: static preset metadata (WASM/Android-safe, no ORT).
+sparse-embeddings-presets = []
 # sparse-embeddings: SPLADE inference via ONNX Runtime (ORT-dependent,
-# WASM-incompatible). Builds on the shared crate::inference::ort::onnx helper (onnx-runtime).
-sparse-embeddings = ["sparse-embedding-presets", "onnx-runtime", "dep:ndarray", "dep:lru", "tokio-runtime"]
+# WASM-incompatible). Builds on the shared crate::inference::ort::onnx helper (ort-models).
+sparse-embeddings = ["sparse-embeddings-presets", "ort-models", "dep:ndarray", "dep:lru", "tokio-runtime"]
 # v5.0.0: ColBERT late-interaction (multi-vector) embeddings for MaxSim retrieval.
 # late-interaction-presets: static preset metadata + pure-CPU MaxSim (WASM/Android-safe, no ORT).
 late-interaction-presets = []
 # late-interaction: ColBERT multi-vector inference via ONNX Runtime (ORT-dependent,
-# WASM-incompatible). Builds on the shared crate::inference::ort::onnx helper (onnx-runtime).
-late-interaction = ["late-interaction-presets", "onnx-runtime", "dep:ndarray", "dep:lru", "tokio-runtime"]
+# WASM-incompatible). Builds on the shared crate::inference::ort::onnx helper (ort-models).
+late-interaction = ["late-interaction-presets", "ort-models", "dep:ndarray", "dep:lru", "tokio-runtime"]
 stopwords = []
 # heuristics: the OCR-confidence fold quality_processor's evidence-floor cap shares with
 # ConfidenceSignals::ocr_aggregate (issue #1694). heuristics itself has zero deps, so this
@@ -673,7 +672,7 @@ ner-candle = ["ner-candle-backend", "tokio-runtime"]
 ner-candle-wasm = ["ner-candle-backend"]
 ner = [] # NER result types only; safe on every target.
 ner-llm = ["ner", "liter-llm"] # LLM-driven zero-shot NER (no ORT).
-ner-onnx = [
+ner-ort = [
     # xberg-gliner ONNX backend with Hugging Face model download.
     "ner",
     "dep:lru",
@@ -711,16 +710,16 @@ translation = ["liter-llm"]
 # tokio-runtime is required by chunk-classification's bounded-concurrency batch scheduler
 # (tokio::sync::Semaphore / tokio::task::JoinSet).
 classification = ["liter-llm", "tokio-runtime"]
-classification-onnx-types = []
-classification-onnx = ["classification-onnx-types", "onnx-runtime", "dep:ndarray"]
+classification-ort-types = []
+classification-ort = ["classification-ort-types", "ort-models", "dep:ndarray"]
 # tokio-runtime powers captioning's bounded-concurrency scheduler (JoinSet), which
 # captions embedded images in parallel instead of one-at-a-time (#1378).
 captioning = ["liter-llm", "tokio-runtime"]
 # Experimental local CPU image captioning (SmolVLM / Florence-2). Portable DTOs live
-# behind `captioning-onnx-types`; the inference adapter adds ONNX Runtime and image decoding.
+# behind `captioning-ort-types`; the inference adapter adds ONNX Runtime and image decoding.
 # Off by default and not part of `full`: no graph is a supported preset until #2334 qualifies it.
-captioning-onnx-types = []
-captioning-onnx = ["captioning-onnx-types", "onnx-runtime", "dep:image", "tokio-runtime"]
+captioning-ort-types = []
+captioning-ort = ["captioning-ort-types", "ort-models", "dep:image", "tokio-runtime"]
 qr-codes = ["dep:rqrr", "dep:image"] # Pure-Rust QR decoding via rqrr.
 
 # SVG support: parse, sanitize (strip external hrefs/JS/foreignObject), re-serialize,
@@ -730,8 +729,8 @@ qr-codes = ["dep:rqrr", "dep:image"] # Pure-Rust QR decoding via rqrr.
 svg = ["dep:resvg", "dep:usvg", "image-encode", "xml"]
 
 tower-service = ["dep:tower", "tokio-runtime"]
-url-config-types = ["dep:crawlberg"]
-url-ingestion = ["url-config-types"]
+url-ingestion-types = ["dep:crawlberg"]
+url-ingestion = ["url-ingestion-types"]
 url-ingestion-browser = ["url-ingestion", "crawlberg/browser"]
 
 api-types = []
@@ -813,10 +812,10 @@ no-ort-target = [
     "mdx",
     "archives",
     "stopwords",
-    "embedding-presets",
-    "static-embeddings",
+    "embeddings-presets",
+    "embeddings-static",
     "reranker-presets",
-    "sparse-embedding-presets",
+    "sparse-embeddings-presets",
     "late-interaction-presets",
     "layout-detection-types",
     "auto-rotate-types",
@@ -896,11 +895,11 @@ android-target = [
     # Same not-feature-aware-binding reason: the Dart FRB dispatch
     # (`frb_generated.rs`) references `crate::map_url` unconditionally, and the
     # Dart/Kotlin bindings reference `UrlExtractionConfig.crawl`. `map_url` is
-    # gated on `#[cfg(url-ingestion)]`, so `url-config-types` alone leaves it
+    # gated on `#[cfg(url-ingestion)]`, so `url-ingestion-types` alone leaves it
     # configured out → E0425. `url-ingestion` adds `crawlberg/native-runtime`,
     # which is a zero-dependency flag (`native-runtime = []`) over pure-Rust
     # crawlberg — no ORT, no new native deps — so it is safe on the no-ORT
-    # Android surface and supersedes the type-only `url-config-types`.
+    # Android surface and supersedes the type-only `url-ingestion-types`.
     "url-ingestion",
 ]
 # windows-target: curated feature set for Windows host builds across every
@@ -957,7 +956,7 @@ windows-target = [
     "stopwords",
     # ORT-dependent ML features. Each implies its corresponding *-types /
     # *-presets marker feature, so the standalone type-only entries that used
-    # to sit here (auto-rotate-types, layout-detection-types, embedding-presets,
+    # to sit here (auto-rotate-types, layout-detection-types, embeddings-presets,
     # reranker-presets, transcription-types) are now redundant and have been
     # folded into the full features below.
     "auto-rotate",
@@ -968,19 +967,19 @@ windows-target = [
     # CPU candle links cleanly on Windows MSVC (no cudarc/metal-kernels). Parity with other platforms.
     "ocr-candle-vlm",
     "embeddings",
-    # static-embeddings = [embedding-presets, tokio-runtime, dep:xberg-model2vec, dep:tokenizers,
-    # dep:hf-hub, dep:reqwest, dep:sha2, dep:fs2]: embedding-presets/tokio-runtime/hf-hub/
+    # embeddings-static = [embeddings-presets, tokio-runtime, dep:xberg-model2vec, dep:tokenizers,
+    # dep:hf-hub, dep:reqwest, dep:sha2, dep:fs2]: embeddings-presets/tokio-runtime/hf-hub/
     # reqwest/sha2/fs2/tokenizers are all already pulled on Windows by `embeddings`/
     # `chunking-tokenizers` above. The only crate this adds is the vendored
     # `xberg-model2vec` — pure Rust with no build script, and its tokenizers dependency
     # uses `fancy-regex` without `esaxx_fast`, whose C++ build breaks Windows MSVC
     # linking (GH#1389). This is the only dense embedder available without ORT.
-    "static-embeddings",
+    "embeddings-static",
     "reranker",
     "sparse-embeddings",
     "late-interaction",
     "transcription",
-    "ner-onnx",
+    "ner-ort",
     "ner",
     "presets",
     "redaction",
@@ -1023,7 +1022,7 @@ windows-target = [
     # chunking-tokenizers = [chunking, tokenizers] (tokenizers is pure Rust on
     # Windows via the target-specific dep block at line ~788), url-ingestion =
     # [crawlberg + native-runtime] (pure-Rust crawlberg; native-runtime = [] is a
-    # zero-dep flag). url-ingestion (not just url-config-types) is required so the
+    # zero-dep flag). url-ingestion (not just url-ingestion-types) is required so the
     # non-feature-aware Dart FRB dispatch resolves `crate::map_url` on Windows.
     "heuristics",
     "xml",
@@ -1071,12 +1070,12 @@ windows-target = [
 # consumer calls an ORT-backed API, on every machine that installs the
 # gem. So this variant drops the ORT-dependent leaves entirely instead,
 # keeping each leaf's pure-Rust *-types / *-presets marker feature
-# (auto-rotate-types, layout-detection-types, embedding-presets, reranker-presets,
-# sparse-embedding-presets, late-interaction-presets, transcription-types) so the generated bindings that reference those
+# (auto-rotate-types, layout-detection-types, embeddings-presets, reranker-presets,
+# sparse-embeddings-presets, late-interaction-presets, transcription-types) so the generated bindings that reference those
 # public types unconditionally still compile. `ocr-candle-vlm` is also
-# dropped even though it is itself ORT-free: its `candle-glm-ocr`
-# sub-feature requires `layout-detection` for paired dispatch, reintroducing
-# the same `dep:ort`/`ort-bundled` chain. `ocr-sceptre` has no *-types-only
+# dropped because its `ocr-candle-glm` sub-feature requires `layout-detection`
+# for paired dispatch, reintroducing the `dep:ort`/`ort-bundled` chain.
+# `ocr-sceptre` has no *-types-only
 # sibling, so it is dropped outright rather than partially substituted.
 # Everything else mirrors `windows-target` 1:1 — see its per-item comments
 # above for the individual pure-Rust-on-Windows rationale. ~keep
@@ -1100,18 +1099,18 @@ windows-gnu-target = [
     "stopwords",
     "auto-rotate-types",
     "layout-detection-types",
-    "embedding-presets",
-    # static-embeddings = [embedding-presets, tokio-runtime, dep:xberg-model2vec,
-    # dep:tokenizers, dep:hf-hub, dep:reqwest, dep:sha2, dep:fs2]: no `dep:ort`/`onnx-runtime`, so unlike `reranker` /
-    # `sparse-embeddings` / `late-interaction` / `transcription` / `ner-onnx` it is not
+    "embeddings-presets",
+    # embeddings-static = [embeddings-presets, tokio-runtime, dep:xberg-model2vec,
+    # dep:tokenizers, dep:hf-hub, dep:reqwest, dep:sha2, dep:fs2]: no `dep:ort`/`ort-models`, so unlike `reranker` /
+    # `sparse-embeddings` / `late-interaction` / `transcription` / `ner-ort` it is not
     # part of the ORT-prebuilt-unavailable-on-gnu exclusion above. Every dep here is
-    # already pulled by `embedding-presets` (this list) or is pure Rust with no build
+    # already pulled by `embeddings-presets` (this list) or is pure Rust with no build
     # script — see the identical rationale on `windows-target` (GH#1443 follow-up: this
     # -gnu list was not updated when that fix landed, breaking the "mirrors
     # windows-target 1:1" comment above for this and the other GH#1443 entries below).
-    "static-embeddings",
+    "embeddings-static",
     "reranker-presets",
-    "sparse-embedding-presets",
+    "sparse-embeddings-presets",
     "late-interaction-presets",
     "transcription-types",
     "ner",
@@ -1208,7 +1207,7 @@ full-no-candle = [
     "ocr-sceptre",
     "layout-detection",
     "embeddings",
-    "static-embeddings",
+    "embeddings-static",
     "reranker",
     "sparse-embeddings",
     "late-interaction",
@@ -1220,7 +1219,7 @@ full-no-candle = [
     "tokio-runtime",
     "diff",
     "ner-llm",
-    "ner-onnx",
+    "ner-ort",
     "presets",
     "structured",
     "redaction",
@@ -1589,7 +1588,7 @@ xberg-paddle-ocr = { path = "../xberg-paddle-ocr", version = "2.0.0-rc.1", optio
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # fs2 (cross-process model-cache file locking, see models/download.rs) has no wasm32 `sys`
 # backend at all — it is target-gated the same way hf-hub/reqwest/tree-sitter-language-pack
-# are below. `chunking-tokenizers`/`onnx-runtime`/etc. reference it unconditionally via
+# are below. `chunking-tokenizers`/`ort-models`/etc. reference it unconditionally via
 # `dep:fs2`, which is a no-op on targets where the dependency isn't declared.
 fs2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["process", "fs", "rt-multi-thread"] }
@@ -1852,7 +1851,7 @@ required-features = ["tokio-runtime"]
 [[bench]]
 name = "embedding_batch"
 harness = false
-required-features = ["static-embeddings", "tokio-runtime"]
+required-features = ["embeddings-static", "tokio-runtime"]
 
 [lints]
 workspace = true

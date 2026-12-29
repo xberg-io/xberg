@@ -23,9 +23,9 @@ pub mod embed;
 mod env_test;
 pub mod extract;
 pub mod formats;
-#[cfg(feature = "ner-onnx")]
+#[cfg(feature = "ner-ort")]
 pub mod ner;
-#[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+#[cfg(any(feature = "captioning-ort", feature = "classification-ort"))]
 pub mod onnx_candidates;
 pub mod overrides;
 #[cfg(any(feature = "api", feature = "mcp"))]
@@ -37,9 +37,9 @@ pub mod tree_sitter;
     feature = "layout-detection",
     feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
@@ -53,9 +53,9 @@ mod warm_report;
         feature = "embeddings",
         feature = "layout-detection",
         feature = "ocr-paddle",
-        feature = "ner-onnx",
-        feature = "classification-onnx",
-        feature = "captioning-onnx",
+        feature = "ner-ort",
+        feature = "classification-ort",
+        feature = "captioning-ort",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
@@ -70,9 +70,9 @@ pub use cache::seed_classic_ocr_command;
     feature = "layout-detection",
     feature = "ocr-paddle",
     feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx",
+    feature = "ner-ort",
+    feature = "classification-ort",
+    feature = "captioning-ort",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",

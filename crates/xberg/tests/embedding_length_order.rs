@@ -1,7 +1,7 @@
 //! Length-ordered batching against input-order batching: same vectors, and the time each takes.
 //!
 //! ```text
-//! cargo test -p xberg --release --features embeddings --test embedding_length_order -- --ignored --nocapture
+//! cargo test -p xberg --release --features embeddings,ort-bundled --test embedding_length_order -- --ignored --nocapture
 //! ```
 
 #![allow(clippy::print_stderr)] // ~keep: the measurement is what this test reports

@@ -15,7 +15,7 @@ import { Content as Snip_python_redaction_with_ner } from "../../../snippets/pyt
 Strip PII from extracted documents before they leave your system—emails, phone numbers, credit cards, names, organizations, and custom patterns you define. The pattern engine runs locally with no network calls, and an audit trail records what was redacted and where.
 
 :::note[Feature gate]
-Requires the `redaction` Cargo feature (pattern engine only; ships in `no-ort-target`, `wasm-target`, `android-target`, `full`). Name, organisation and location categories also need the `ner` feature (`redaction-ml` enables both) and a backend (`ner-onnx` or `ner-llm`). A build without the required feature rejects the configuration with an error instead of ignoring it.
+Requires the `redaction` Cargo feature (pattern engine only; ships in `no-ort-target`, `wasm-target`, `android-target`, `full`). Name, organisation and location categories also need the `ner` feature (`redaction-ml` enables both) and a backend (`ner-ort` or `ner-llm`). A build without the required feature rejects the configuration with an error instead of ignoring it.
 :::
 
 :::caution[Redaction applies to the returned result]

@@ -232,7 +232,7 @@ pub trait LlmClient: Send + Sync + 'static {
 ///
 /// A failed provider call is an [`XbergError::Parsing`] whose `failure_kind()` is `Transport`,
 /// `RateLimited`, `Rejected`, `Timeout` or `Decode`. `embed` needs the `tokio-runtime` feature and
-/// `embeddings` or `static-embeddings`, and `rerank` needs `reranker`; without them the method
+/// `embeddings` or `embeddings-static`, and `rerank` needs `reranker`; without them the method
 /// returns [`XbergError::MissingDependency`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LiterLlmClient;
@@ -364,7 +364,7 @@ fn content_part(part: ChatPart) -> liter_llm::ContentPart {
 
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 async fn provider_embed(config: &LlmConfig, request: EmbedRequest) -> Result<(EmbedResponse, Option<LlmUsage>)> {
     use liter_llm::LlmClient as _;
@@ -400,11 +400,11 @@ async fn provider_embed(config: &LlmConfig, request: EmbedRequest) -> Result<(Em
 
 #[cfg(not(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 )))]
 async fn provider_embed(_config: &LlmConfig, _request: EmbedRequest) -> Result<(EmbedResponse, Option<LlmUsage>)> {
     Err(XbergError::MissingDependency(
-        "Provider-hosted embeddings require the `tokio-runtime` feature and `embeddings` or `static-embeddings`"
+        "Provider-hosted embeddings require the `tokio-runtime` feature and `embeddings` or `embeddings-static`"
             .to_owned(),
     ))
 }
@@ -564,7 +564,7 @@ mod tests {
         assert_eq!(error.failure_kind(), Some(FailureKind::Transport));
     }
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     #[tokio::test]
     async fn embed_returns_each_vector_with_its_index() {
         let server = MockServer::start().await;
@@ -627,7 +627,7 @@ mod tests {
     test,
     not(all(
         feature = "tokio-runtime",
-        any(feature = "embeddings", feature = "static-embeddings"),
+        any(feature = "embeddings", feature = "embeddings-static"),
         feature = "reranker"
     ))
 ))]
@@ -643,7 +643,7 @@ mod missing_dependency_tests {
 
     #[cfg(not(all(
         feature = "tokio-runtime",
-        any(feature = "embeddings", feature = "static-embeddings")
+        any(feature = "embeddings", feature = "embeddings-static")
     )))]
     #[tokio::test]
     async fn embed_names_the_features_this_build_lacks() {
@@ -655,7 +655,7 @@ mod missing_dependency_tests {
         assert!(
             matches!(&error, XbergError::MissingDependency(message) if message
                 == "Provider-hosted embeddings require the `tokio-runtime` feature and `embeddings` or \
-                    `static-embeddings`"),
+                    `embeddings-static`"),
             "{error}"
         );
     }

@@ -41,7 +41,7 @@
 //!
 //! The `"lightweight"` preset (and any future `Static`-backend preset) runs
 //! through a pure-Rust model2vec engine instead of ONNX Runtime, gated behind
-//! the `static-embeddings` feature. It requires no native ONNX dependency and is
+//! the `embeddings-static` feature. It requires no native ONNX dependency and is
 //! the only dense-embedding backend available on `no-ort-target` (WASM, Android
 //! x86_64 emulator). Select it the same way as any other preset:
 //! `EmbeddingConfig { model: EmbeddingModelType::Preset { name: "lightweight".into() }, .. }`.
@@ -75,28 +75,28 @@ pub mod engine;
 
 /// Pure-Rust static (model2vec) embedding inference engine — no ONNX Runtime.
 /// The only dense-embedding backend available on `no-ort-target` (WASM/Android).
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 pub mod static_engine;
 
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 use crate::core::config::EmbedRole;
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 use crate::deadline::Deadline;
 
 #[cfg(feature = "embeddings")]
 use engine::EmbeddingEngine;
 #[cfg(any(
     feature = "embeddings",
-    all(feature = "static-embeddings", feature = "tokio-runtime")
+    all(feature = "embeddings-static", feature = "tokio-runtime")
 ))]
 use std::sync::Arc;
 
 #[cfg(feature = "embeddings")]
 use crate::inference::ort::onnx::family::{ModelFiles, RetrievalFamily};
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 
 #[cfg(feature = "embeddings")]
@@ -261,7 +261,7 @@ static FAMILY: LazyLock<RetrievalFamily<EmbeddingEngineCacheKey, EmbeddingEngine
 ///
 /// [`resolve_batch_concurrency`]: crate::core::config::concurrency::resolve_batch_concurrency
 #[cfg(all(
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     feature = "tokio-runtime"
 ))]
 static EMBED_SEMAPHORE: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| {
@@ -276,7 +276,7 @@ static EMBED_SEMAPHORE: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(||
 /// Inference backend that an [`EmbeddingPreset`] runs on.
 ///
 /// `Onnx` presets require the `embeddings` feature (ONNX Runtime, not available on
-/// WASM/Android x86_64 emulator). `Static` presets require `static-embeddings`
+/// WASM/Android x86_64 emulator). `Static` presets require `embeddings-static`
 /// (pure-Rust model2vec inference, no ORT — the only dense-embedding backend
 /// available on `no-ort-target`).
 ///
@@ -352,12 +352,12 @@ pub struct EmbeddingPreset {
 /// download time by [`crate::inference::ort::onnx::download_model_files`].
 #[cfg(any(
     feature = "embeddings",
-    all(feature = "static-embeddings", not(target_arch = "wasm32")),
+    all(feature = "embeddings-static", not(target_arch = "wasm32")),
     test
 ))]
 pub(crate) const EMBEDDING_SHA256_MANIFEST: &str = include_str!("presets.sha256sum");
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 pub(crate) const EMBEDDING_MODEL_REVISION: &str = "4b127809f88a5aa1569d1238032b5ff40e5879bc";
 
 pub static EMBEDDING_PRESETS: LazyLock<Vec<EmbeddingPreset>> = LazyLock::new(|| {
@@ -492,7 +492,7 @@ pub(crate) fn get_preset(name: &str) -> Option<EmbeddingPreset> {
 
 /// The model input for each text in `role`: only a preset defines a query or document prefix.
 /// Borrowed texts are copied only when a prefix applies.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 pub(crate) fn apply_role<'a>(
     texts: &[&'a str],
     config: &crate::core::config::EmbeddingConfig,
@@ -563,7 +563,7 @@ fn resolve_model_info(
                 .ok_or_else(|| crate::XbergError::embedding(format!("Unknown embedding preset: {name}")))?;
             if preset.backend == EmbeddingBackend::Static {
                 return Err(crate::XbergError::embedding(format!(
-                    "Preset '{name}' uses the static (model2vec) backend, which has no ONNX model to warm or download. Rebuild with --features static-embeddings and call embed_texts directly."
+                    "Preset '{name}' uses the static (model2vec) backend, which has no ONNX model to warm or download. Rebuild with --features embeddings-static and call embed_texts directly."
                 )));
             }
             let pooling = match preset.pooling.as_str() {
@@ -610,11 +610,11 @@ fn custom_pooling(pooling: Option<&str>) -> crate::Result<engine::Pooling> {
 /// Whether the files a load of `config` resolves are cached, or `None` when this build cannot
 /// load the model. Reads no network.
 #[cfg(all(
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     not(target_arch = "wasm32")
 ))]
 pub(crate) fn model_cached(config: &crate::core::config::EmbeddingConfig) -> Option<crate::Result<bool>> {
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     if let crate::core::config::EmbeddingModelType::Preset { name } = &config.model
         && let Some(preset) = get_preset(name)
         && preset.backend == EmbeddingBackend::Static
@@ -702,27 +702,27 @@ fn get_or_init_engine(
 }
 
 /// The ONNX model path inside a `Custom` embedding repository; loading and eviction must agree on it.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn custom_model_file(model_file: Option<&str>) -> String {
     model_file.unwrap_or("onnx/model.onnx").to_string()
 }
 
 // The cache functions live in their own module so the feature gate sits on the module
 // declaration: alef copies a feature named in a function's own `#[cfg]` into every binding
-// manifest, and `static-embeddings` is not a binding feature. ~keep
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+// manifest, and `embeddings-static` is not a binding feature. ~keep
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 mod eviction;
 #[cfg(feature = "embeddings")]
 pub(crate) use eviction::clear_onnx_engine_cache;
 #[cfg(all(test, feature = "embeddings"))]
 pub(crate) use eviction::resident_limit;
-#[cfg(all(test, feature = "static-embeddings"))]
+#[cfg(all(test, feature = "embeddings-static"))]
 pub(crate) use eviction::static_resident_limit;
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 pub use eviction::{clear_engine_cache, evict_model, set_engine_cache_limit};
 
 /// Normalize an embedding vector in-place (L2 normalization).
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn normalize_in_place(embedding: &mut [f32]) {
     let magnitude: f32 = embedding.iter().map(|x| x * x).sum::<f32>().sqrt();
     if magnitude > f32::EPSILON {
@@ -743,7 +743,7 @@ fn normalize_in_place(embedding: &mut [f32]) {
 ///
 /// - [`crate::XbergError::Validation`] if `embeddings.len() != expected_count`.
 /// - [`crate::XbergError::Validation`] if any `embeddings[i].len() != expected_dim`.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn validate_embedding_shape(
     embeddings: &[Vec<f32>],
     expected_count: usize,
@@ -777,7 +777,7 @@ fn validate_embedding_shape(
 }
 
 /// Apply normalization to a batch of embeddings (parallel for large batches).
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn normalize_embeddings(embeddings: &mut [Vec<f32>]) {
     #[cfg(not(target_arch = "wasm32"))]
     const PARALLEL_THRESHOLD: usize = 64;
@@ -794,7 +794,7 @@ fn normalize_embeddings(embeddings: &mut [Vec<f32>]) {
 
 /// The number of texts one model call or hosted request takes when the configuration asks for
 /// `batch_size`; zero takes the [`EmbeddingConfig`](crate::core::config::EmbeddingConfig) default.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 pub(crate) fn effective_batch_size(batch_size: usize) -> usize {
     const DEFAULT_BATCH_SIZE: usize = 32;
     if batch_size == 0 {
@@ -921,7 +921,7 @@ pub(crate) fn generate_embeddings_for_chunks(
 /// assert_eq!(embeddings.len(), 2);
 /// assert_eq!(embeddings[0].len(), 768); // balanced preset = 768 dims
 /// ```
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 pub fn embed_texts(
     texts: &[String],
     config: &crate::core::config::EmbeddingConfig,
@@ -938,7 +938,7 @@ pub fn embed_texts(
 /// # Errors
 ///
 /// The same as [`embed_texts`].
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 #[cfg_attr(alef, alef(skip))]
 pub fn embed_texts_with_usage<T: AsRef<str>>(
     texts: &[T],
@@ -953,7 +953,7 @@ pub fn embed_texts_with_usage<T: AsRef<str>>(
 }
 
 /// Hands `embed` the model input of each text in `role`.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn embed_in_role<T: AsRef<str>>(
     texts: &[T],
     config: &crate::core::config::EmbeddingConfig,
@@ -965,7 +965,7 @@ fn embed_in_role<T: AsRef<str>>(
 }
 
 /// Reject a `config` no call can run with, before a model is loaded or a request sent for it.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn check_config(config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
     if config.dimensions == Some(0) {
         return Err(crate::XbergError::validation("dimensions must be greater than zero"));
@@ -975,7 +975,7 @@ fn check_config(config: &crate::core::config::EmbeddingConfig) -> crate::Result<
 
 /// Cut each vector to [`EmbeddingConfig::dimensions`](crate::core::config::EmbeddingConfig::dimensions),
 /// when set, and normalize it again if the config asks for normalized vectors.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn fit_dimensions(embeddings: &mut [Vec<f32>], config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
     let Some(dimensions) = config.dimensions else {
         return Ok(());
@@ -998,7 +998,7 @@ fn fit_dimensions(embeddings: &mut [Vec<f32>], config: &crate::core::config::Emb
 /// Embeds `texts` exactly as given, adding the usage of each provider request to `usages` as it is
 /// answered, so the caller keeps it when a later request fails. A caller with a role applies it
 /// first with [`apply_role`]. A plugin model is looked up in `plugins`.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 #[cfg_attr(any(not(feature = "tokio-runtime"), target_arch = "wasm32"), allow(unused_variables))]
 pub(crate) fn embed_texts_collecting<T: AsRef<str>>(
     plugins: &crate::plugins::set::PluginSet,
@@ -1124,7 +1124,7 @@ pub(crate) fn embed_texts_collecting<T: AsRef<str>>(
 ///
 /// Split out of [`embed_texts_collecting`] so each backend's `#[cfg]` block stays a single
 /// self-contained arm instead of interleaving `cfg` attributes mid-match.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn embed_texts_local<T: AsRef<str>>(
     texts: &[T],
     config: &crate::core::config::EmbeddingConfig,
@@ -1134,11 +1134,11 @@ fn embed_texts_local<T: AsRef<str>>(
 }
 
 /// A loaded local engine of either backend.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 enum LocalEngine {
     #[cfg(feature = "embeddings")]
     Onnx(Arc<EmbeddingEngine>),
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     Static {
         preset_name: String,
         dimensions: usize,
@@ -1148,7 +1148,7 @@ enum LocalEngine {
 
 /// Fetch or build the engine a `Preset`/`Custom` `config` runs on. This is outside the call's time
 /// limit; [`embed_local`] is inside it.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn load_local_engine(config: &crate::core::config::EmbeddingConfig) -> crate::Result<LocalEngine> {
     match resolve_local_backend(&config.model)? {
         #[cfg(feature = "embeddings")]
@@ -1157,16 +1157,16 @@ fn load_local_engine(config: &crate::core::config::EmbeddingConfig) -> crate::Re
         EmbeddingBackend::Onnx => Err(crate::XbergError::MissingDependency(
             "ONNX-backed embedding presets require the 'embeddings' feature. Rebuild with --features embeddings".into(),
         )),
-        #[cfg(feature = "static-embeddings")]
+        #[cfg(feature = "embeddings-static")]
         EmbeddingBackend::Static => static_engine_for(config).map(|(preset, engine)| LocalEngine::Static {
             preset_name: preset.name,
             dimensions: preset.dimensions,
             engine,
         }),
-        #[cfg(not(feature = "static-embeddings"))]
+        #[cfg(not(feature = "embeddings-static"))]
         EmbeddingBackend::Static => Err(crate::XbergError::MissingDependency(
-            "Static (model2vec) embedding presets require the 'static-embeddings' feature. \
-             Rebuild with --features static-embeddings"
+            "Static (model2vec) embedding presets require the 'embeddings-static' feature. \
+             Rebuild with --features embeddings-static"
                 .into(),
         )),
     }
@@ -1174,7 +1174,7 @@ fn load_local_engine(config: &crate::core::config::EmbeddingConfig) -> crate::Re
 
 /// Embed `texts` on a loaded engine, failing with [`crate::XbergError::Timeout`] once `deadline`
 /// runs out between or after its batches.
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn embed_local<T: AsRef<str>>(
     engine: &LocalEngine,
     texts: &[T],
@@ -1193,7 +1193,7 @@ fn embed_local<T: AsRef<str>>(
             }
             embeddings
         }
-        #[cfg(feature = "static-embeddings")]
+        #[cfg(feature = "embeddings-static")]
         LocalEngine::Static {
             preset_name,
             dimensions,
@@ -1217,7 +1217,7 @@ fn embed_local<T: AsRef<str>>(
 /// `Custom` model types have no preset metadata to consult — they always
 /// target the ONNX path (matches the historical behavior of `resolve_model_info`
 /// / `get_or_init_engine`, which assume an ONNX-shaped custom HF repo).
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
 fn resolve_local_backend(model_type: &crate::core::config::EmbeddingModelType) -> crate::Result<EmbeddingBackend> {
     match model_type {
         crate::core::config::EmbeddingModelType::Preset { name } => get_preset(name)
@@ -1286,15 +1286,15 @@ pub fn warm_embedding_config(config: &crate::core::config::EmbeddingConfig) -> c
     match warmable_backend(config)? {
         EmbeddingBackend::Onnx => onnx_engine_with(config, crate::XbergError::MissingDependency).map(|_| ()),
         // A static engine has no runtime session, so loading it only fails for its model files. ~keep
-        #[cfg(feature = "static-embeddings")]
+        #[cfg(feature = "embeddings-static")]
         EmbeddingBackend::Static => static_engine_for(config).map(|_| ()).map_err(|error| match error {
             crate::XbergError::Embedding { message, .. } => crate::XbergError::MissingDependency(message),
             other => other,
         }),
-        #[cfg(not(feature = "static-embeddings"))]
+        #[cfg(not(feature = "embeddings-static"))]
         EmbeddingBackend::Static => Err(crate::XbergError::MissingDependency(
-            "Static (model2vec) embedding presets require the 'static-embeddings' feature. \
-             Rebuild with --features static-embeddings"
+            "Static (model2vec) embedding presets require the 'embeddings-static' feature. \
+             Rebuild with --features embeddings-static"
                 .into(),
         )),
     }
@@ -1343,7 +1343,7 @@ fn embed_texts_onnx<T: AsRef<str>>(
 /// Pure-Rust static (model2vec) local embedding path — no ONNX Runtime. The
 /// only dense-embedding backend available on `no-ort-target` (WASM, Android
 /// x86_64 emulator).
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 fn embed_texts_static<T: AsRef<str>>(
     engine: &static_engine::StaticEmbeddingEngine,
     texts: &[T],
@@ -1362,7 +1362,7 @@ fn embed_texts_static<T: AsRef<str>>(
 
 /// Resolve the static preset for `config` and fetch or build its cached engine; extraction and
 /// [`warm_embedding_config`] share it so both resolve the same cache key.
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 fn static_engine_for(
     config: &crate::core::config::EmbeddingConfig,
 ) -> crate::Result<(EmbeddingPreset, CachedStaticEngine)> {
@@ -1386,28 +1386,28 @@ fn static_engine_for(
 
 /// Preserve an explicit alternate Hugging Face cache root. `None` delegates
 /// standard cache discovery to hf-hub.
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 fn static_engine_cache_dir(cache_dir: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
     cache_dir
 }
 
-#[cfg(all(feature = "static-embeddings", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "embeddings-static", not(target_arch = "wasm32")))]
 fn static_engine_cache_key(cache_dir: Option<&std::path::Path>) -> String {
     crate::models::download::hf_cache_key(cache_dir)
 }
 
-#[cfg(all(feature = "static-embeddings", target_arch = "wasm32"))]
+#[cfg(all(feature = "embeddings-static", target_arch = "wasm32"))]
 fn static_engine_cache_key(cache_dir: Option<&std::path::Path>) -> String {
     cache_dir
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "wasm-no-hf-cache".to_string())
 }
 
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 type CachedStaticEngine = std::sync::Arc<static_engine::StaticEmbeddingEngine>;
 
 /// Identifies a loaded static (model2vec) engine.
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct StaticEngineCacheKey {
     repo_name: String,
@@ -1416,13 +1416,13 @@ struct StaticEngineCacheKey {
     cache_root: String,
 }
 
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 static STATIC_ENGINE_CACHE: LazyLock<EngineCache<StaticEngineCacheKey, static_engine::StaticEmbeddingEngine>> =
     LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Get or initialize a static-embedding engine from cache, downloading model
 /// files on first use (native/Android only — see [`static_engine`]).
-#[cfg(feature = "static-embeddings")]
+#[cfg(feature = "embeddings-static")]
 fn get_or_init_static_engine(
     repo_name: &str,
     model_file: &str,
@@ -1477,7 +1477,7 @@ fn get_or_init_static_engine(
 /// ```
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 pub async fn embed_texts_async(
     texts: Vec<String>,
@@ -1499,7 +1499,7 @@ pub async fn embed_texts_async(
 /// The same as [`embed_texts_async`].
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 #[cfg_attr(alef, alef(skip))]
 pub async fn embed_texts_async_with_usage<T: AsRef<str> + Send + 'static>(
@@ -1513,7 +1513,7 @@ pub async fn embed_texts_async_with_usage<T: AsRef<str> + Send + 'static>(
 /// [`embed_texts_async_with_usage`] with a plugin model looked up in `plugins`.
 #[cfg(all(
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings")
+    any(feature = "embeddings", feature = "embeddings-static")
 ))]
 pub(crate) async fn embed_texts_async_with_usage_in<T: AsRef<str> + Send + 'static>(
     plugins: &crate::plugins::set::PluginSet,
@@ -1676,7 +1676,7 @@ async fn local_inference_permit(
 #[cfg(all(
     test,
     feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings"),
+    any(feature = "embeddings", feature = "embeddings-static"),
     not(target_arch = "wasm32")
 ))]
 mod permit_tests {
@@ -1803,7 +1803,7 @@ mod permit_tests {
 mod tests {
     use super::*;
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     #[test]
     fn each_role_gives_a_prefixed_preset_its_own_model_input() {
         use crate::core::config::{EmbeddingConfig, EmbeddingModelType};
@@ -1843,7 +1843,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     #[test]
     fn should_hand_the_model_the_input_of_the_requested_role() {
         let config = crate::core::config::EmbeddingConfig {
@@ -2325,7 +2325,7 @@ mod tests {
         assert_ne!(level3_repr, "All", "Level3 must not be the same variant as All");
     }
 
-    // uses `#[tokio::test]` throughout. A `static-embeddings`-only build (no
+    // uses `#[tokio::test]` throughout. A `embeddings-static`-only build (no
     #[cfg(feature = "tokio-runtime")]
     mod plugin_dispatch {
         use crate::core::config::EmbedRole;
@@ -2947,13 +2947,13 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     fn fixture_static_engine() -> static_engine::StaticEmbeddingEngine {
         let (tokenizer, model, config) = static_engine::tests::build_fixture_bytes();
         static_engine::StaticEmbeddingEngine::from_bytes(&tokenizer, &model, &config).expect("fixture engine")
     }
 
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     #[test]
     fn an_expired_deadline_stops_a_static_model_before_its_next_batch() {
         let error = embed_texts_static(
@@ -2971,7 +2971,7 @@ mod tests {
     }
 
     /// No texts means no batch, which leaves only the check after the last one.
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     #[test]
     fn a_static_result_that_finishes_past_the_deadline_is_a_timeout() {
         let engine = LocalEngine::Static {
@@ -2995,7 +2995,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "static-embeddings")]
+    #[cfg(feature = "embeddings-static")]
     #[test]
     fn dimensions_shorten_the_vectors_of_a_local_model() {
         let engine = LocalEngine::Static {
@@ -3017,7 +3017,7 @@ mod tests {
         assert_eq!(embed(Some(2)), vec![full[0][..2].to_vec()]);
     }
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     #[test]
     fn dimensions_cut_the_vector_and_normalize_it_only_when_asked() {
         for (normalize, expected) in [(true, vec![0.6_f32, 0.8]), (false, vec![3.0, 4.0])] {
@@ -3034,7 +3034,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     #[test]
     fn dimensions_above_the_model_output_are_rejected() {
         let config = crate::core::config::EmbeddingConfig {
@@ -3050,7 +3050,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     #[test]
     fn embed_texts_rejects_zero_dimensions() {
         let config = crate::core::config::EmbeddingConfig {
@@ -3092,7 +3092,7 @@ mod tests {
         assert!(value.get("dimensions").is_none(), "{value}");
     }
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     fn over_limit_config() -> crate::core::config::EmbeddingConfig {
         crate::core::config::EmbeddingConfig {
             model: crate::core::config::EmbeddingModelType::Plugin {
@@ -3103,7 +3103,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[cfg(any(feature = "embeddings", feature = "embeddings-static"))]
     #[test]
     fn embed_texts_rejects_a_time_limit_above_seven_days() {
         let error = embed_texts(&["text"].map(String::from), &over_limit_config(), EmbedRole::Raw)
@@ -3117,7 +3117,7 @@ mod tests {
 
     #[cfg(all(
         feature = "tokio-runtime",
-        any(feature = "embeddings", feature = "static-embeddings")
+        any(feature = "embeddings", feature = "embeddings-static")
     ))]
     #[tokio::test]
     async fn embed_texts_async_rejects_a_time_limit_above_seven_days() {
@@ -3134,7 +3134,7 @@ mod tests {
     #[cfg(all(
         feature = "liter-llm",
         feature = "tokio-runtime",
-        any(feature = "embeddings", feature = "static-embeddings"),
+        any(feature = "embeddings", feature = "embeddings-static"),
         not(target_arch = "wasm32")
     ))]
     mod hosted {

@@ -55,7 +55,7 @@ Pure-Rust **type-only** companion features expose the public config/result types
 
 - `layout-detection-types` — `LayoutDetectionConfig`, `TableModel`, `BBox`, `DetectionResult`, `LayoutClass`, `LayoutDetection`, `RecognizedTable`. `layout-detection` implies `layout-detection-types`.
 - `auto-rotate-types` — `OrientationResult`. `auto-rotate` implies `auto-rotate-types`.
-- `embedding-presets` — `EmbeddingPreset` (already existed; pure-Rust preset metadata).
+- `embeddings-presets` — `EmbeddingPreset` (already existed; pure-Rust preset metadata).
 
 Pure-Rust **tract inference** variants run select ONNX models where native ORT cannot link, loading the
 same `.onnx` artifacts through the `tract` engine (CPU-only, no native library):
@@ -84,10 +84,11 @@ The `no-ort-target` aggregate is the shared no-ORT base used by both `wasm-targe
 
 Config value, not feature: `PdfConfig.backend` (`core/config/pdf.rs`) parses exactly `"native"` and `"pdfium"`. The pre-1.1.0 spelling `"pdf_oxide"` is **rejected, not aliased** — deliberately, so it cannot survive in configs. Omitting the field defaults to `Native`.
 
-### ORT Variants (Mutually Exclusive)
+### ONNX Runtime linking
 
-- `ort-bundled` — downloads official Microsoft ORT binaries; default when OCR/ML features active
-- `ort-dynamic` — load ORT from system; only when system ORT is guaranteed present
+- `ort-models` enables ONNX model support. Features such as `embeddings` select `ort-models` and leave the runtime choice to the caller.
+- Add `ort-bundled` to download a prebuilt runtime at build time, or `ort-dynamic` to load a separately supplied runtime at run time. When both features are enabled transitively, `ort-dynamic` takes precedence.
+- To link against an installed runtime at build time, set `ORT_LIB_LOCATION` to its library directory. Set `ORT_PREFER_DYNAMIC_LINK=1` for a shared library.
 
 ### Platform-Conditional
 

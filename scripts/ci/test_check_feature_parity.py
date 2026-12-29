@@ -42,6 +42,19 @@ class FeatureParityTests(unittest.TestCase):
         assert features["formats"] == ["formats-no-heic", "heic"]
         assert features["full"] == ["full-no-candle", "ocr-candle-vlm"]
 
+    def test_ort_models_does_not_select_a_linking_mode(self) -> None:
+        features = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))["features"]
+        reachable = {"ort-models", *parity.closure(features, "ort-models")}
+        self.assertTrue({"ort-bundled", "ort-dynamic"}.isdisjoint(reachable))
+        entries = {entry for feature in reachable for entry in features.get(feature, [])}
+        self.assertIn("dep:ort", entries)
+        # Cargo's weak dependency syntax (ort?/...) can select a linking mode too.
+        for entry in sorted(entries):
+            dependency, _, feature = entry.partition("/")
+            self.assertNotIn(feature, {"ort-bundled", "ort-dynamic"}, entry)
+            if dependency.removesuffix("?") == "ort":
+                self.assertNotIn(feature, {"download-binaries", "load-dynamic"}, entry)
+
     def test_a_feature_added_to_formats_alone_fails(self) -> None:
         status, errors = check_with(FORMATS, 'formats = ["formats-no-heic", "heic", "added"]')
         assert status == 1

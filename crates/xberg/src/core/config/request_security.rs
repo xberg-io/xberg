@@ -254,7 +254,7 @@ pub(crate) fn is_config_field(name: &str) -> bool {
 /// [`classes::EXTRA_REJECTED`]. An object that holds such a setting must be given in its object
 /// form, so that each of its fields is checked by name.
 pub(crate) fn validate_caller_extraction_config(config: &Value) -> Result<(), PolicyError> {
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     if let Some(crawl) = config.pointer("/url/crawl") {
         crawlberg::reject_untrusted_fields(crawl).map_err(|error| {
             PolicyError::at(
@@ -429,9 +429,9 @@ pub(crate) fn resolve_remote_caller_extraction_config(
 /// `operator` without the crawl settings that authenticate to a target site. Remove them before the
 /// merge, which would otherwise keep the operator's entries beside the caller's.
 fn without_crawl_credentials(operator: &super::ExtractionConfig) -> super::ExtractionConfig {
-    #[cfg_attr(not(feature = "url-config-types"), allow(unused_mut))]
+    #[cfg_attr(not(feature = "url-ingestion-types"), allow(unused_mut))]
     let mut operator = operator.clone();
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     {
         let crawl = &mut operator.url.crawl;
         crawl.auth = None;
@@ -726,7 +726,7 @@ fn tighten_security_limits(
 /// the fallbacks in `engine::extract_impl`.
 const DEFAULT_MAX_DOCUMENT_URLS_PER_RESULT: u32 = 100;
 const DEFAULT_MAX_TOTAL_URLS: u32 = 1_000;
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 const DEFAULT_DOCUMENT_URL_DEPTH: u32 = 1;
 
 fn tighten_url_limits(url: &mut super::UrlExtractionConfig, operator: &super::UrlExtractionConfig) {
@@ -742,28 +742,28 @@ fn tighten_url_limits(url: &mut super::UrlExtractionConfig, operator: &super::Ur
     );
     url.allow_local_file_inputs &= operator.allow_local_file_inputs;
     url.allow_file_uris &= operator.allow_file_uris;
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     tighten_crawl_limits(&mut url.crawl, &operator.crawl);
 }
 
 /// The pages the crawler fetches at once when `max_concurrent` is unset.
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 const CRAWL_DEFAULT_MAX_CONCURRENT: usize = 10;
 
 /// The largest document the crawler downloads when `document_max_size` is unset.
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 const CRAWL_DEFAULT_DOCUMENT_MAX_SIZE: usize = 50 * 1024 * 1024;
 
 /// The largest response body the crawler reads when `max_body_size` is unset.
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 const CRAWL_DEFAULT_MAX_BODY_SIZE: usize = 100 * 1024 * 1024;
 
 /// The links the crawler follows from one page when `max_links_per_page` is unset.
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 const CRAWL_DEFAULT_MAX_LINKS_PER_PAGE: usize = 10_000;
 
 /// The delay between HTTP requests to one host when `rate_limit_ms` is unset.
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 const CRAWL_DEFAULT_RATE_LIMIT_MS: u64 = 200;
 
 /// The caller's value, held to the operator's bound or, where the operator names none, the
@@ -775,7 +775,7 @@ fn within<T: Ord + Copy>(caller: Option<T>, operator: Option<T>, default: Option
     }
 }
 
-#[cfg(feature = "url-config-types")]
+#[cfg(feature = "url-ingestion-types")]
 fn tighten_crawl_limits(crawl: &mut crawlberg::CrawlConfig, operator: &crawlberg::CrawlConfig) {
     crawl.max_depth = within(crawl.max_depth, operator.max_depth, None);
     crawl.max_pages = within(crawl.max_pages, operator.max_pages, None);
@@ -1056,9 +1056,9 @@ fn stage_selectors(pointer: &str) -> &'static [StageSelector] {
 }
 
 pub(crate) fn adopt_operator_crawl_egress(config: &mut super::ExtractionConfig, operator: &super::ExtractionConfig) {
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     config.url.crawl.adopt_operator_egress(&operator.url.crawl);
-    #[cfg(not(feature = "url-config-types"))]
+    #[cfg(not(feature = "url-ingestion-types"))]
     let _ = (config, operator);
 }
 
@@ -1066,11 +1066,11 @@ pub(crate) fn adopt_file_operator_crawl_egress(
     config: &mut super::FileExtractionConfig,
     operator: &super::ExtractionConfig,
 ) {
-    #[cfg(feature = "url-config-types")]
+    #[cfg(feature = "url-ingestion-types")]
     if let Some(url) = config.url.as_mut() {
         url.crawl.adopt_operator_egress(&operator.url.crawl);
     }
-    #[cfg(not(feature = "url-config-types"))]
+    #[cfg(not(feature = "url-ingestion-types"))]
     let _ = (config, operator);
 }
 
