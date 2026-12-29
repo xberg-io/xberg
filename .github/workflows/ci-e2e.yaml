@@ -11,6 +11,8 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+  CARGO_BUILD_JOBS: 2
   RUST_BACKTRACE: full
   SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes"
   RUST_MIN_STACK: 16777216
@@ -39,7 +41,7 @@ jobs:
         uses: xberg-io/actions/setup-rust@v1
         with:
           cache-key-prefix: e2e-swift-xcode
-          use-sccache: "true"
+          use-sccache: "false"
 
       # The canonical Swift E2E task builds its own Rust static archive and mock
       # server, so the shared Linux FFI build is unnecessary for this one leg.
@@ -95,7 +97,18 @@ jobs:
           log="$RUNNER_TEMP/swift-native-build.log"
           start=$SECONDS
           status=0
-          cargo build --release -p xberg-swift >"$log" 2>&1 || status=$?
+          (
+            while sleep 90; do
+              echo "Swift native preflight elapsed seconds: $((SECONDS - start))"
+              df -k "$RUNNER_TEMP" | awk 'NR == 2 { print "Runner free KiB: " $4 }'
+            done
+          ) &
+          heartbeat=$!
+          trap 'kill "$heartbeat" 2>/dev/null || true' EXIT
+          env -u RUSTC_WRAPPER cargo build --locked --release -p xberg-swift >"$log" 2>&1 || status=$?
+          kill "$heartbeat" 2>/dev/null || true
+          wait "$heartbeat" 2>/dev/null || true
+          trap - EXIT
           echo "Swift native bridge exit status: $status; elapsed seconds: $((SECONDS - start))"
           if (( status != 0 )); then
             python3 - "$log" <<'PYTHON' || echo "Native failure classifier could not read the private log"
@@ -105,6 +118,10 @@ jobs:
 
           labels = {
               "cargo-error": r"^\s*error(?:\[[A-Z0-9]+\])?:",
+              "cargo-wrapper": r"sccache|could not execute process",
+              "registry-error": r"fetch.*index|registry.*(?:failure|unavailable)|download.*(?:failed|timeout)",
+              "cargo-lock": r"lock file.*(?:updated|locked)|the lock file needs to be updated",
+              "process-signal": r"signal: [0-9]+|continued unexpectedly|killed: [0-9]+",
               "cargo-compile-failed": r"^\s*error: could not compile ",
               "cargo-resolution": r"failed to (?:select a version|resolve|download|get |load |parse )|no matching package named",
               "native-build-script": r"failed to run custom build command|failed to execute build script",
