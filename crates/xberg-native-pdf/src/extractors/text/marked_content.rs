@@ -110,6 +110,7 @@ impl<'doc> TextExtractor<'doc> {
     /// hold no ASCII word opens a hold group for that text, judged by
     /// `span_verdicts` on the decoded text (#3921).
     pub(super) fn open_placed_page_verdict(&mut self, content_stream: &[u8]) {
+        self.mixed_form_replays.clear();
         let has_tag = Self::has_placed_tag(content_stream, self.max_operators(), self.interrupt());
         let by_visibility = self.document.is_some_and(|d| d.judges_placed_visibility(has_tag));
         self.placed_paint =

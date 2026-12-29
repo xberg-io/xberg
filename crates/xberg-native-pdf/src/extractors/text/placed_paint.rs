@@ -309,7 +309,7 @@ pub(super) struct SpanPaint {
     rendering: Matrix,
     shape: Option<usize>,
     draw_order: usize,
-    source: Option<FormGlyphSource>,
+    pub(super) source: Option<FormGlyphSource>,
 }
 
 #[derive(Debug)]
@@ -614,6 +614,26 @@ impl PlacedPaint {
                     source,
                 },
             );
+        }
+    }
+
+    /// Reusing a first-draw glyph requires the same unclipped caller state.
+    pub(super) fn plain_replay_entry(&self) -> bool {
+        self.state.clip.is_none()
+            && self.state.frame.is_none()
+            && self.state.shape.is_none()
+            && !self.state.off
+            && self.path.is_none()
+            && self.pending_clip.is_none()
+            && self.cover_replay.is_none()
+    }
+
+    /// Publish the later draw orders only after the entire replay succeeds.
+    pub(super) fn advance_replayed_spans(&mut self, orders: &[(usize, usize)]) {
+        for &(sequence, order) in orders {
+            if let Some(paint) = self.spans.get_mut(&sequence) {
+                paint.draw_order = order;
+            }
         }
     }
 

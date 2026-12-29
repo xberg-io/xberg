@@ -205,6 +205,47 @@ fn repeated_form_with_text_keeps_its_label_once() {
 }
 
 #[test]
+fn repeated_text_form_respects_paint_on_both_sides_of_the_show() {
+    let intervening = "Intervening separate label";
+    let label = target_at(100);
+    let other = text_lines_stream(&[intervening.to_string()], 20, 100);
+    for (form, expected_label) in [
+        (format!("{FORM_FILL}0 g\n{label}"), 1),
+        (format!("{label}{FORM_FILL}"), 0),
+    ] {
+        let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{other}/Fm Do\n")));
+        let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+        let text = text_of(pdf);
+        assert_count(&text, HIDDEN, expected_label);
+        assert_count(&text, intervening, 0);
+    }
+}
+
+#[test]
+fn repeated_text_form_keeps_each_show_on_its_own_side_of_a_fill() {
+    let later = "Label painted after fill";
+    let intervening = "Label painted between Form draws";
+    let after_fill = text_lines_stream(&[later.to_string()], 20, 100);
+    let between_draws = text_lines_stream(&[intervening.to_string()], 20, 100);
+    let form = format!("{}{FORM_FILL}0 g\n{after_fill}", target_at(100));
+    let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{between_draws}/Fm Do\n")));
+    let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+    for (limit, expected_intervening) in [(4096, 1), (8192, 0)] {
+        let limits = ResourceLimits::default().with_max_form_content_bytes(limit);
+        let doc = PdfDocument::from_bytes_with_limits(pdf.clone(), limits).unwrap();
+        doc.placed_text_by_visibility.store(true, Ordering::Relaxed);
+        let text = doc.extract_text(0).unwrap();
+        assert_count(&text, HIDDEN, 0);
+        assert_count(&text, later, 1);
+        assert_count(&text, intervening, expected_intervening);
+        assert_eq!(
+            doc.structured_warnings().iter().any(|warning| warning.message.contains("Form XObject content limit")),
+            limit == 4096,
+        );
+    }
+}
+
+#[test]
 fn repeated_form_fill_is_charged_as_another_walk() {
     let stream = format!("/Fm Do\n{}/Fm Do\n", placed(&target_at(100)));
     let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", FORM_FILL)]);

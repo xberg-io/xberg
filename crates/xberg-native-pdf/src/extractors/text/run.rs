@@ -323,7 +323,7 @@ impl<'doc> TextExtractor<'doc> {
         }
     }
 
-    fn has_emission_filter(&self) -> bool {
+    pub(super) fn has_emission_filter(&self) -> bool {
         !self.excluded_inks.is_empty() || !self.excluded_layers.is_empty()
     }
 

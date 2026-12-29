@@ -331,11 +331,17 @@ impl<'doc> TextExtractor<'doc> {
         // A containing form skipped this text because of an earlier paint on this
         // page, so its partial result must not enter the shared cache. ~keep
         let repeated = !self.processed_xobjects.insert(xobj_key);
+        let mixed_entry = self.mixed_replay_entry();
+        let mixed_replay = repeated
+            .then(|| self.mixed_form_replays.get(&xobj_key))
+            .flatten()
+            .filter(|replay| self.matches_mixed_entry(replay))
+            .cloned();
         if repeated {
             self.page_bound_forms += 1;
             // Replay only Forms already proven unable to emit text or recurse.
             // Use this invocation's graphics state and charge the full walk below.
-            if !self.placed_paint.track || !self.paint_only_forms.contains(&xobject_ref) {
+            if !self.placed_paint.track || (!self.paint_only_forms.contains(&xobject_ref) && mixed_replay.is_none()) {
                 if self.placed_paint.track && self.document.is_some_and(|doc| !doc.is_form_xobject(xobject_ref)) {
                     self.cover_with_image();
                 }
@@ -635,7 +641,9 @@ impl<'doc> TextExtractor<'doc> {
 
                 let parent_subtree_depth = self.xobject_subtree_depth.replace(0);
                 self.xobject_depth += 1;
-                let parse_result = if repeated {
+                let parse_result = if let Some(replay) = &mixed_replay {
+                    self.replay_mixed_form(&stream_data, replay, doc.limits())
+                } else if repeated {
                     self.replay_form_covers(&stream_data, doc.limits())
                 } else {
                     self.walk_form_content_stream(&stream_data, xobject_ref)
@@ -660,9 +668,12 @@ impl<'doc> TextExtractor<'doc> {
                 // restored even on errors. ~keep
                 self.mcid_scope_stack.pop();
                 let cancelled = matches!(&parse_result, Err(Error::Cancelled));
+                let parsed_mixed_candidate = !repeated && matches!(&parse_result, Ok(false));
                 match parse_result {
                     Ok(true) => {
-                        self.paint_only_forms.insert(xobject_ref);
+                        if !repeated {
+                            self.paint_only_forms.insert(xobject_ref);
+                        }
                     }
                     Ok(false) => {}
                     Err(Error::Cancelled) if !repeated => return Err(Error::Cancelled),
@@ -736,6 +747,24 @@ impl<'doc> TextExtractor<'doc> {
                             }
                         }
                     }
+                }
+
+                // A direct leaf Form with its own fonts can reuse first-draw geometry only
+                // after every show has a unique, directly sourced (possibly clipped) span.
+                if parsed_mixed_candidate
+                    && !xobject_dict.contains_key("Group")
+                    && !xobject_dict.contains_key("OC")
+                    && has_own_resources
+                    && self
+                        .resources
+                        .as_deref()
+                        .and_then(Object::as_dict)
+                        .is_some_and(|r| r.contains_key("Font"))
+                    && let Some(entry) = mixed_entry
+                    && let Some(replay) =
+                        self.certify_mixed_form(entry, xobject_ref, &stream_data, spans_before, doc.limits())
+                {
+                    self.mixed_form_replays.insert(xobj_key, replay);
                 }
 
                 // Keep a form's own font bindings distinct from the caller's under
