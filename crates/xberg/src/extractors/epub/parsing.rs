@@ -8,11 +8,6 @@ use crate::extraction::package::Package;
 use roxmltree;
 use std::io::Cursor;
 
-/// The largest EPUB member that is read, when tighter than the configured
-/// `SecurityLimits::max_content_size`. Members are parsed into a tree, and no real chapter or
-/// cover image approaches this size.
-pub(super) const MAX_EPUB_MEMBER_SIZE: u64 = 16 * 1024 * 1024;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CanonicalHref {
     pub(super) path: String,
@@ -23,37 +18,45 @@ pub(super) struct CanonicalHref {
 ///
 /// Legacy EPUBs may contain DTD declarations. `roxmltree` does not resolve external
 /// entities, and retains its entity-expansion limits when DTD parsing is enabled.
-pub(super) fn parse_packaging_xml(xml: &str) -> std::result::Result<roxmltree::Document<'_>, roxmltree::Error> {
+pub(super) fn parse_packaging_xml<'a>(
+    xml: &'a str,
+    max_iterations: usize,
+    description: &str,
+) -> Result<roxmltree::Document<'a>> {
+    // Includes roxmltree's synthetic root, just like the OPF budget walk.
+    let nodes_limit = u32::try_from(max_iterations).unwrap_or(u32::MAX);
     roxmltree::Document::parse_with_options(
         xml,
         roxmltree::ParsingOptions {
             allow_dtd: true,
+            nodes_limit,
             ..Default::default()
         },
     )
+    .map_err(|error| {
+        if matches!(error, roxmltree::Error::NodesLimitReached) {
+            let max = nodes_limit as usize;
+            return crate::extractors::security::SecurityError::TooManyIterations {
+                count: max.saturating_add(1),
+                max,
+            }
+            .into();
+        }
+        crate::XbergError::parsing(format!("Failed to parse {description}: {error}"))
+    })
 }
 
-/// Parse container.xml to find the OPF file path
-pub(super) fn parse_container_xml(xml: &str) -> Result<String> {
-    match parse_packaging_xml(xml) {
-        Ok(doc) => {
-            for node in doc.descendants() {
-                if node.tag_name().name() == "rootfile"
-                    && let Some(full_path) = node.attribute("full-path")
-                {
-                    return Ok(full_path.to_string());
-                }
-            }
-            Err(crate::XbergError::Parsing {
-                message: "No rootfile found in container.xml".to_string(),
-                source: None,
-            })
+/// Parse container.xml to find the OPF file path.
+pub(super) fn parse_container_xml(xml: &str, max_iterations: usize) -> Result<String> {
+    let doc = parse_packaging_xml(xml, max_iterations, "container.xml")?;
+    for node in doc.descendants() {
+        if node.tag_name().name() == "rootfile"
+            && let Some(full_path) = node.attribute("full-path")
+        {
+            return Ok(full_path.to_owned());
         }
-        Err(e) => Err(crate::XbergError::Parsing {
-            message: format!("Failed to parse container.xml: {}", e),
-            source: None,
-        }),
     }
+    Err(crate::XbergError::parsing("No rootfile found in container.xml"))
 }
 
 /// Read a file from the ZIP archive
@@ -72,7 +75,7 @@ pub(super) fn read_file_from_zip(package: &mut Package<Cursor<&[u8]>>, path: &st
         }
     };
     let path: &str = &path;
-    match package.read_member_within(path, MAX_EPUB_MEMBER_SIZE)? {
+    match package.read_member(path)? {
         Some(bytes) => decode_member_text(bytes),
         None => Err(crate::XbergError::Parsing {
             message: format!("File not found in EPUB: {path}"),
@@ -122,10 +125,16 @@ const FONT_OBFUSCATION_ALGORITHMS: &[&str] = &["http://www.idpf.org/2008/embeddi
 /// Return the package-relative paths of the members that
 /// `META-INF/encryption.xml` encrypts with an algorithm other than font
 /// obfuscation.
-pub(super) fn parse_encrypted_members(xml: &str) -> std::collections::BTreeSet<String> {
+pub(super) fn parse_encrypted_members(
+    xml: &str,
+    max_iterations: usize,
+) -> Result<std::collections::BTreeSet<String>> {
     let mut encrypted = std::collections::BTreeSet::new();
-    let Ok(doc) = parse_packaging_xml(xml) else {
-        return encrypted;
+    let doc = match parse_packaging_xml(xml, max_iterations, "encryption.xml") {
+        Ok(doc) => doc,
+        Err(error @ crate::XbergError::Security { .. }) => return Err(error),
+        // Preserve the best-effort handling of ordinary malformed indexes.
+        Err(_) => return Ok(encrypted),
     };
     for data in doc
         .descendants()
@@ -149,7 +158,7 @@ pub(super) fn parse_encrypted_members(xml: &str) -> std::collections::BTreeSet<S
             }
         }
     }
-    encrypted
+    Ok(encrypted)
 }
 
 fn split_href(href: &str) -> (&str, Option<&str>) {
@@ -213,7 +222,7 @@ mod tests {
                 </rootfiles>
             </container>"#;
 
-        let path = parse_container_xml(xml).expect("legacy packaging DTD should be accepted");
+        let path = parse_container_xml(xml, 32).expect("legacy packaging DTD should be accepted");
 
         assert_eq!(path, "OEBPS/content.opf");
     }
@@ -229,7 +238,7 @@ mod tests {
                 </rootfiles>
             </container>"#;
 
-        let error = parse_container_xml(xml).expect_err("external entities must not be resolved in packaging XML");
+        let error = parse_container_xml(xml, 32).expect_err("external entities must not be resolved in packaging XML");
 
         assert!(error.to_string().contains("unknown entity reference"));
     }
@@ -248,9 +257,61 @@ mod tests {
                 </rootfiles>
             </container>"#;
 
-        let error = parse_container_xml(xml).expect_err("entity amplification must be rejected in packaging XML");
+        let error = parse_container_xml(xml, 32).expect_err("entity amplification must be rejected in packaging XML");
 
         assert!(error.to_string().contains("entity reference loop"));
+    }
+
+    #[test]
+    fn packaging_tree_counts_the_synthetic_root_and_keeps_encryption_limit_errors() {
+        let container = r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
+        assert_eq!(parse_container_xml(container, 4).unwrap(), "book.opf");
+        assert!(matches!(
+            parse_container_xml(container, 3),
+            Err(crate::XbergError::Security { .. })
+        ));
+
+        let encryption = "<encryption><EncryptedData/></encryption>";
+        assert!(parse_encrypted_members(encryption, 3).unwrap().is_empty());
+        assert!(matches!(
+            parse_encrypted_members(encryption, 2),
+            Err(crate::XbergError::Security { .. })
+        ));
+        assert!(parse_encrypted_members("<encryption>", 3).unwrap().is_empty());
+    }
+
+    #[test]
+    fn member_reads_follow_configured_limits_above_the_old_epub_cap() {
+        use crate::extractors::security::SecurityLimits;
+        use std::io::Write;
+
+        // Stored bytes keep this fixture independent of compression-ratio limits.
+        let size = 16 * 1024 * 1024 + 1;
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            writer.start_file("chapter.xhtml", options).unwrap();
+            writer.write_all(&vec![b'x'; size]).unwrap();
+            writer.finish().unwrap();
+        }
+        let bytes = buffer.into_inner();
+        let roomy = SecurityLimits {
+            max_content_size: size,
+            ..Default::default()
+        };
+        let mut package = Package::open(Cursor::new(bytes.as_slice()), &roomy).unwrap();
+        assert_eq!(read_file_from_zip(&mut package, "chapter.xhtml").unwrap().len(), size);
+
+        let tight = SecurityLimits {
+            max_content_size: 1024,
+            ..Default::default()
+        };
+        let mut package = Package::open(Cursor::new(bytes.as_slice()), &tight).unwrap();
+        assert!(matches!(
+            read_file_from_zip(&mut package, "chapter.xhtml"),
+            Err(crate::XbergError::Security { .. })
+        ));
     }
 
     /// A package whose entry name holds a literal `%` is read by the name as
@@ -335,7 +396,7 @@ mod tests {
     <enc:CipherData><enc:CipherReference URI="OEBPS/c1.xhtml"/></enc:CipherData>
   </enc:EncryptedData>
 </encryption>"#;
-        let encrypted = parse_encrypted_members(xml);
+        let encrypted = parse_encrypted_members(xml, 32).unwrap();
         assert_eq!(encrypted.into_iter().collect::<Vec<_>>(), vec!["OEBPS/c1.xhtml"]);
     }
 
