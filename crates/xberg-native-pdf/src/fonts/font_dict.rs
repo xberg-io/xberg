@@ -1597,7 +1597,27 @@ impl FontInfo {
         let has_font_program = descriptor_dict.contains_key("FontFile2")
             || descriptor_dict.contains_key("FontFile3")
             || descriptor_dict.contains_key("FontFile");
-        let (embedded_font, is_truetype_font) = if let Some(ff2_obj) = descriptor_dict.get("FontFile2") {
+        let (embedded_font, is_truetype_font) = Self::load_descriptor_font_program(descriptor_dict, doc, base_font);
+
+        (
+            weight,
+            descriptor_flags,
+            stem_v_value,
+            embedded_font,
+            is_truetype_font,
+            ascent_value,
+            descent_value,
+            has_font_program,
+        )
+    }
+
+    /// Load the embedded program, preserving the descriptor's FontFile2/3/1 precedence.
+    fn load_descriptor_font_program(
+        descriptor_dict: &HashMap<String, Object>,
+        doc: &PdfDocument,
+        base_font: &str,
+    ) -> (Option<Arc<Vec<u8>>>, bool) {
+        if let Some(ff2_obj) = descriptor_dict.get("FontFile2") {
             tracing::debug!("Font '{}' has FontFile2 entry (TrueType)", base_font);
             let font_data = ff2_obj
                 .as_reference()
@@ -1697,18 +1717,7 @@ impl FontInfo {
         } else {
             tracing::debug!("Font '{}' has no embedded font data", base_font);
             (None, false)
-        };
-
-        (
-            weight,
-            descriptor_flags,
-            stem_v_value,
-            embedded_font,
-            is_truetype_font,
-            ascent_value,
-            descent_value,
-            has_font_program,
-        )
+        }
     }
 
     /// Only a procedure containing d0 or d1 and no other operators is known
