@@ -11,7 +11,7 @@ native build scripts, the Dockerfiles, the OCR build scripts, the vendored sourc
 the pinned asset checksum manifests — so this file describes the release it ships with rather
 than a hand-maintained snapshot.
 
-It covers 15 non-Rust components and 896 Rust crates
+It covers 15 non-Rust components and 899 Rust crates
 resolved from 13 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
@@ -190,7 +190,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-896 crates from 13 shipped dependency graphs, 516 distinct license texts. Each crate
+899 crates from 13 shipped dependency graphs, 516 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.
@@ -14368,7 +14368,7 @@ Applies to: atomic-waker 1.1.2
 
 ### T-62c7a1e35f56
 
-Source: `LICENSE-APACHE`. Applies to 47 entries.
+Source: `LICENSE-APACHE`. Applies to 48 entries.
 
 ```text
                               Apache License
@@ -14549,7 +14549,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-Applies to: allocator-api2 0.2.22, anyhow 1.0.105, bon 3.11.0, constant_time_eq 0.6.2, daachorse 3.0.3, dary_heap 0.3.9, dyn-clone 1.0.20, dyn-hash 1.0.0, ecow 0.2.6, erased-serde 0.4.12, finl_unicode 1.5.1, heapify 0.2.0, inventory 0.3.29, itoa 1.0.19, libc 0.2.192, litrs 1.1.0, monostate 0.1.18, oneshot 0.1.13, prettyplease 0.3.1, proc-macro2 1.0.112, quote 1.0.47, ref-cast 1.0.27, reqwest-middleware 0.5.2, ryu 1.0.23, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, serde_urlencoded 0.7.1, subsetter 0.2.6, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.24, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, unicode-math-class 0.1.0, unscanny 0.1.0, utf8-zero 0.8.1, utf8parse 0.2.2, wasm-streams 0.5.0, whoami 2.1.3, yaml_serde 0.10.7
+Applies to: allocator-api2 0.2.22, anyhow 1.0.105, bon 3.11.0, constant_time_eq 0.4.2, constant_time_eq 0.6.2, daachorse 3.0.3, dary_heap 0.3.9, dyn-clone 1.0.20, dyn-hash 1.0.0, ecow 0.2.6, erased-serde 0.4.12, finl_unicode 1.5.1, heapify 0.2.0, inventory 0.3.29, itoa 1.0.19, libc 0.2.192, litrs 1.1.0, monostate 0.1.18, oneshot 0.1.13, prettyplease 0.3.1, proc-macro2 1.0.112, quote 1.0.47, ref-cast 1.0.27, reqwest-middleware 0.5.2, ryu 1.0.23, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, serde_urlencoded 0.7.1, subsetter 0.2.6, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.24, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, unicode-math-class 0.1.0, unscanny 0.1.0, utf8-zero 0.8.1, utf8parse 0.2.2, wasm-streams 0.5.0, whoami 2.1.3, yaml_serde 0.10.7
 
 ### T-62f78cf02422
 
@@ -22824,7 +22824,7 @@ Applies to: caseless 0.2.2
 
 ### T-9a3aeb3f6365
 
-Source: `LICENSE-MIT0`. Applies to 1 entry.
+Source: `LICENSE-MIT0`. Applies to 2 entries.
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a
@@ -22843,7 +22843,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: constant_time_eq 0.6.2
+Applies to: constant_time_eq 0.4.2, constant_time_eq 0.6.2
 
 ### T-9aa4f92bfcde
 
@@ -23500,7 +23500,7 @@ Applies to: tokio-socks 0.5.3
 
 ### T-a2010f343487
 
-Source: `LICENSE_CC0`. Applies to 6 entries.
+Source: `LICENSE_CC0`. Applies to 7 entries.
 
 ```text
 Creative Commons Legal Code
@@ -23626,7 +23626,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-Applies to: blake3 1.8.9, constant_time_eq 0.6.2, dunce 1.0.5, more-asserts 0.3.1, roman-numerals-rs 3.1.0, tiny-keccak 2.0.2
+Applies to: blake3 1.8.9, constant_time_eq 0.4.2, constant_time_eq 0.6.2, dunce 1.0.5, more-asserts 0.3.1, roman-numerals-rs 3.1.0, tiny-keccak 2.0.2
 
 ### T-a281dd237dee
 
@@ -25774,7 +25774,7 @@ Applies to: fd-lock 4.0.4
 
 ### T-b05785f9f18e
 
-Source: `MIT.txt`. Applies to 55 entries.
+Source: `MIT.txt`. Applies to 56 entries.
 
 ```text
 MIT License
@@ -25797,7 +25797,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.1.1, crawlberg-robots 2.1.1, dart-sys 4.1.5, encodify 1.0.4, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.2.0, jni 0.22.5, jsonschema-graph 0.67.0, jsonschema-regex 0.67.0, jsonschema-value 0.67.0, libmimalloc-sys 3.7.3, liter-llm 3.1.0, lofty 0.26.0, mail-parser 1.1.2, mimalloc 3.7.3, napi 3.18.0, napi-build 2.8.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.11.1, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.12, tree-sitter-language-pack 2.2.0, uuid-rng-internal 1.30.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
+Applies to: base64-simd 0.8.0, blake2s_simd 1.0.5, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.1.1, crawlberg-robots 2.1.1, dart-sys 4.1.5, encodify 1.0.4, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.2.0, jni 0.22.5, jsonschema-graph 0.67.0, jsonschema-regex 0.67.0, jsonschema-value 0.67.0, libmimalloc-sys 3.7.3, liter-llm 3.1.0, lofty 0.26.0, mail-parser 1.1.2, mimalloc 3.7.3, napi 3.18.0, napi-build 2.8.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.11.1, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.12, tree-sitter-language-pack 2.2.0, uuid-rng-internal 1.30.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
 
 ### T-b1181a40b2a7
 
@@ -30721,7 +30721,7 @@ Applies to: multer 3.1.0
 
 ### T-cfc7749b96f6
 
-Source: `LICENSE`. Applies to 37 entries.
+Source: `LICENSE`. Applies to 38 entries.
 
 ```text
 
@@ -30928,7 +30928,7 @@ Source: `LICENSE`. Applies to 37 entries.
    limitations under the License.
 ```
 
-Applies to: `tesseract`, approx 0.5.1, arrow-array 60.3.0, arrow-bit-utils 60.3.0, arrow-buffer 60.3.0, arrow-cmp 60.3.0, arrow-data 60.3.0, arrow-ipc 60.3.0, arrow-schema 60.3.0, arrow-select 60.3.0, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.9, encoding_rs 0.8.44, heifer 1.11.0, heifer-av1-dec 1.10.0, heifer-core 1.1.0, heifer-hevc-dec 1.11.0, heifer-hevc-enc 1.11.0, heifer-isobmff 1.11.0, kurbo 0.13.2, more-asserts 0.3.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, secrecy 0.10.3, siphasher 1.0.6, sse-stream 0.2.6, static_assertions 1.1.0, tinyvec 1.13.3, ureq-proto 0.7.3, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
+Applies to: `tesseract`, approx 0.5.1, arrow-array 60.3.0, arrow-bit-utils 60.3.0, arrow-buffer 60.3.0, arrow-cmp 60.3.0, arrow-data 60.3.0, arrow-ipc 60.3.0, arrow-schema 60.3.0, arrow-select 60.3.0, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.9, encoding_rs 0.8.44, heifer 1.11.0, heifer-av1-dec 1.10.0, heifer-core 1.1.0, heifer-hevc-dec 1.11.0, heifer-hevc-enc 1.11.0, heifer-isobmff 1.11.0, kurbo 0.13.2, more-asserts 0.3.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, rars 0.13.6, secrecy 0.10.3, siphasher 1.0.6, sse-stream 0.2.6, static_assertions 1.1.0, tinyvec 1.13.3, ureq-proto 0.7.3, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
 
 ### T-cfdb7491dfa8
 
