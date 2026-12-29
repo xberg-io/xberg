@@ -15,7 +15,7 @@ use crate::types::metadata_keys::PSM;
 
 /// The typed receipt of one read. A field is `None` when the backend left the value out or wrote
 /// one of another type or range.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct OcrReadReceipt {
     /// Width and height, both present as integers that fit `u32`. Zero is kept: whether an empty
     /// raster is usable is the reader's rule.

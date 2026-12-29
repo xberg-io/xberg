@@ -2,7 +2,7 @@
 //!
 //! Implements the DocumentExtractor and Plugin traits for Djot markup files.
 
-use super::super::annotation_utils::adjust_annotations_for_trim;
+use crate::extraction::annotation_utils::adjust_annotations_for_trim;
 use super::super::markdown_utils::{FootnoteRefHolder, PendingFootnoteRefs};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
@@ -37,7 +37,7 @@ impl DjotExtractor {
 
 impl DjotExtractor {
     /// Build an `InternalDocument` from jotdown events.
-    pub(crate) fn build_internal_document(events: &[Event]) -> InternalDocument {
+    pub(crate) fn build_internal_document(events: &[Event], budget: &mut SecurityBudget) -> Result<InternalDocument> {
         use crate::types::builder;
         use crate::types::document_structure::TextAnnotation;
 
@@ -76,6 +76,8 @@ impl DjotExtractor {
         let mut footnote_text = String::new();
         let mut table_rows: Vec<Vec<String>> = Vec::new();
         let mut table_row: Vec<String> = Vec::new();
+        let mut table_width: usize = 0;
+        let mut table_row_count: usize = 0;
         let mut table_cell = String::new();
         let mut in_table_cell = false;
         let mut table_caption = String::new();
@@ -615,10 +617,19 @@ impl DjotExtractor {
                         footnote_text.push_str(std::mem::take(&mut table_caption).trim());
                     }
                 }
+                Event::Start(Container::Table, _) => {
+                    table_width = 0;
+                    table_row_count = 0;
+                }
                 Event::Start(Container::TableRow { .. }, _) => {
                     table_row.clear();
                 }
                 Event::Start(Container::TableCell { .. }, _) => {
+                    let width = table_row.len().saturating_add(1);
+                    let extra_columns = width.saturating_sub(table_width);
+                    // A wider row also widens every preceding row in the table grid.
+                    budget.add_cells(1usize.saturating_add(extra_columns.saturating_mul(table_row_count)))?;
+                    table_width = table_width.max(width);
                     table_cell.clear();
                     in_table_cell = true;
                 }
@@ -627,7 +638,10 @@ impl DjotExtractor {
                     table_row.push(std::mem::take(&mut table_cell).trim().to_string());
                 }
                 Event::End(Container::TableRow { .. }) if !table_row.is_empty() => {
+                    // Charge the empty columns of a short row before retaining it.
+                    budget.add_cells(table_width.saturating_sub(table_row.len()))?;
                     table_rows.push(std::mem::take(&mut table_row));
+                    table_row_count = table_row_count.saturating_add(1);
                 }
                 Event::End(Container::Table) if !table_rows.is_empty() => {
                     let table_idx = b.push_table_from_cells(&std::mem::take(&mut table_rows), None, None);
@@ -733,7 +747,7 @@ impl DjotExtractor {
         }
         pending_footnote_refs.flush_all(&mut b);
 
-        b.build()
+        Ok(b.build())
     }
 }
 
@@ -849,7 +863,7 @@ impl InternalDocumentExtractor for DjotExtractor {
             .map(|event| budget.step().map(|()| event))
             .collect::<std::result::Result<Vec<Event>, _>>()?;
 
-        let mut doc = Self::build_internal_document(&events);
+        let mut doc = Self::build_internal_document(&events, &mut budget)?;
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
         doc.processing_warnings.extend(frontmatter_warning);

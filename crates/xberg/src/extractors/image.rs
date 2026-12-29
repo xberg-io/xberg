@@ -1914,15 +1914,20 @@ pub(crate) fn optional_read_failed(
         "ocr",
         format!("Optional OCR retry ({what}) failed ({category}); kept the first read."),
     );
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     if !refused_by_security_limit(error) {
-        crate::core::extractor::cacheability::invalidate_current();
+        use crate::core::extractor::cacheability;
+
+        #[cfg(feature = "tokio-runtime")]
+        cacheability::invalidate_current();
+        #[cfg(not(feature = "tokio-runtime"))]
+        cacheability::invalidate_after_optional_ocr_failure();
     }
 }
 
 /// Whether a read ended because the picture does not fit a security limit. The same request ends the
 /// same way every time, so the result it left can be cached. ~keep
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn refused_by_security_limit(error: &crate::XbergError) -> bool {
     error.to_string().contains("exceeds security_limits.")
 }
@@ -10558,7 +10563,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn an_optional_read_that_a_security_limit_refuses_keeps_the_result_cacheable() {
         use crate::core::extractor::cacheability;
@@ -10579,6 +10584,39 @@ mod tests {
             .await;
             assert_eq!(kept, cacheable, "{message}");
         }
+    }
+
+    #[cfg(all(not(feature = "tokio-runtime"), not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn an_optional_read_failure_does_not_block_a_sequential_batch_sibling() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            cacheability::scope_batch_item(async {
+                let mut warnings = Vec::new();
+                super::optional_read_failed(
+                    &mut warnings,
+                    "value column",
+                    &crate::XbergError::ocr("the engine stopped"),
+                );
+                assert_eq!(warnings.len(), 1);
+                assert!(!cacheability::can_publish_outer_result());
+            })
+            .await;
+
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "the batch contains the failed item"
+            );
+            cacheability::scope_batch_item(async {
+                assert!(
+                    cacheability::can_publish_outer_result(),
+                    "the sibling can publish independently"
+                );
+            })
+            .await;
+        })
+        .await;
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]

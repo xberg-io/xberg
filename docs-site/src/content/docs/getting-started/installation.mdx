@@ -227,6 +227,12 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
   composer require xberg-io/xberg
   ```
 
+  On glibc Linux, download the PHP archive from the matching [Xberg release](https://github.com/xberg-io/xberg/releases). Choose the archive for your PHP minor version and CPU architecture. The published Linux builds require non-thread-safe (NTS) PHP.
+
+  1. Find `extension_dir` in the startup configuration of the PHP environment that will run Xberg. For the CLI, run `php -r 'echo ini_get("extension_dir"), PHP_EOL;'`. For PHP-FPM, use the service's configuration because it can differ from the CLI.
+  2. Extract the archive and place both `xberg.so` and `libonnxruntime.so.1` in that directory. The extension loads the runtime from the same directory. PIE copies only the extension binary.
+  3. Add `extension=xberg.so` to the same environment's INI configuration and verify that it loads. For the CLI, locate the configuration with `php --ini` and verify with `php --ri xberg`.
+
   The Apple Silicon (macOS 15 and later) PHP extension is one self-contained
   file: PIE installs only the extension binary. HEIC, HEIF and AVIF are decoded
   inside it by the pure-Rust heifer crate, so no Homebrew library is needed.
@@ -594,7 +600,7 @@ The Wasm binding does not support:
 - **LLM/VLM features** (liter-llm is not part of the `wasm-target` feature set)
 - **Hardware acceleration config** (single-threaded WASM, no GPU access)
 - **Native server features** (`api`, `mcp`, CLI binary)
-- **Tree-sitter code intelligence** (the 426-language grammar pack exceeds the 50 MB CDN per-file cap)
+- **Tree-sitter code intelligence** (the 461-language grammar pack exceeds the 50 MB CDN per-file cap)
 - **Browser filesystem paths** (use `kind = "bytes"` for browser file uploads; path APIs require Node/Deno/Bun filesystem access)
 - **Email codepage config** (EmailConfig not available)
 

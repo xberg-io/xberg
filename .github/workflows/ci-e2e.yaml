@@ -476,6 +476,31 @@ jobs:
               done ) &
             trap 'kill $!' EXIT
             timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+          elif [ "${{ matrix.lang }}" = "python" ]; then
+            # The generated E2E uv project syncs its own environment. Expose only
+            # the coverage tools already installed from the root dev lock, so the
+            # suite still imports the Xberg package built by its normal setup.
+            tools="$RUNNER_TEMP/python-binding-coverage-tools"
+            mkdir -p "$tools"
+            .venv/bin/python - "$tools" <<'PYCODE'
+          import importlib.util
+          from pathlib import Path
+          import sys
+
+          for package in ("coverage", "pytest_cov"):
+              spec = importlib.util.find_spec(package)
+              if spec is None or spec.origin is None:
+                  raise SystemExit(f"missing root coverage dependency: {package}")
+              (Path(sys.argv[1]) / package).symlink_to(Path(spec.origin).parent, target_is_directory=True)
+          PYCODE
+            export PYTHONPATH="$tools${PYTHONPATH:+:$PYTHONPATH}"
+            printf '[run]\n' > "$RUNNER_TEMP/python-binding.coveragerc"
+            export COVERAGE_FILE="$RUNNER_TEMP/python-binding.coverage"
+            PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p no:pytest_cov -p pytest_cov.plugin --cov=xberg --cov-append"
+            PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-config='$RUNNER_TEMP/python-binding.coveragerc'"
+            PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=json:'$RUNNER_TEMP/python-binding.json'"
+            export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=lcov:'$RUNNER_TEMP/python-binding.lcov'"
+            mise run python:e2e
           else
             mise run ${{ matrix.lang }}:e2e
           fi
@@ -504,6 +529,57 @@ jobs:
         with:
           name: ruby-binding-coverage
           path: ${{ runner.temp }}/ruby-binding.info
+          if-no-files-found: error
+
+      - name: Report Python binding E2E coverage
+        id: python-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'python' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        env:
+          PYTHON_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          report="$RUNNER_TEMP/python-binding.json"
+          profile="$RUNNER_TEMP/python-binding.lcov"
+          if [[ ! -s "$report" || ! -s "$profile" ]]; then
+            if [[ "$PYTHON_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Python E2E run did not produce both coverage reports"
+              exit 1
+            fi
+            exit 0
+          fi
+          python3 - "$report" <<'PYCODE'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          coverage = json.loads(Path(sys.argv[1]).read_text())
+          totals = coverage["totals"]
+          total = totals["num_statements"]
+          covered = totals["covered_lines"]
+          if not coverage["files"] or total <= 0 or covered <= 0:
+              raise SystemExit("Python coverage report contains no executed binding lines")
+
+          outcome = os.environ["PYTHON_E2E_OUTCOME"]
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+              summary.write(
+                  "### Python binding E2E coverage\n\n"
+                  f"Python wrapper line coverage: **{covered / total:.1%}** ({covered}/{total}).\n\n"
+                  f"E2E outcome: {outcome}. Scope: installed `xberg` Python modules exercised by the existing "
+                  "E2E invocation, including its callback regression. The native PyO3/Rust extension "
+                  "and the later binding-test step are outside this measurement.\n"
+              )
+          PYCODE
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Python binding E2E coverage
+        if: ${{ !cancelled() && matrix.lang == 'python' && steps.python-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-binding-coverage
+          path: ${{ runner.temp }}/python-binding.lcov
           if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
