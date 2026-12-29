@@ -3055,7 +3055,8 @@ KIND_PHRASE = {
     "removed": ("was removed", "were removed"),
     "repeated": ("prints text twice", "print text twice"),
 }
-EPIC_TITLE = "bug(ci): word regressions on main"
+EPIC_TITLE = "fix(ci): word regressions on main"
+LEGACY_EPIC_TITLE = "bug(ci): word regressions on main"
 # The labels of each issue kind, sent in the create call: the type and a severity (P1 wrong or degraded output,
 # P2 tests and metadata). ~keep
 FINDING_LABELS = ["bug", "testing", "P1"]
@@ -3099,7 +3100,7 @@ MONTHS = [
 ]
 # One summary issue for each day that files a regression. The reporter finds it by the day in its marker, never by
 # its title, so a person may retitle it. ~keep
-NIGHT_TITLE = "bug(ci): nightly corpus regressions of {day}"
+NIGHT_TITLE = "fix(ci): nightly corpus regressions of {day}"
 # The marker names the day, the commit of the run that made the summary, and the id of that run. A summary of an older
 # form has no run id. ~keep
 NIGHT_MARK = re.compile(r"<!-- corpus-regression-night: (\d{4}-\d\d-\d\d) (\w+)(?: (\d+))? -->")
@@ -3140,11 +3141,11 @@ def group_phrase(kinds: set[str], n: int) -> str:
 
 
 def group_title(mime: str, docs: dict[str, str]) -> str:
-    """`bug(pdf): 31 PDF documents lose words`: the format and the loss, never a commit. `docs` maps path to kind."""
+    """`fix(pdf): 31 PDF documents lose words`: the format and the loss, never a commit. `docs` maps path to kind."""
     n = len(docs)
     scope = title_scope(mime, list(docs))
     noun = "document" if n == 1 else "documents"
-    return f"bug({scope}): {n} {scope.upper()} {noun} {group_phrase(set(docs.values()), n)}"
+    return f"fix({scope}): {n} {scope.upper()} {noun} {group_phrase(set(docs.values()), n)}"
 
 
 def row_digest(r: Record) -> str:
@@ -3865,7 +3866,7 @@ class Reporter:
         text = "The word check run failed as a whole:\n\n" + "\n".join(f"- {f}" for f in failures)
         if not run_issues:
             mark = f"\n<!-- corpus-regression-run: {self.a.commit} {digest} -->\n"
-            title = f"bug(ci): the corpus word check failed on {short_day(self.day)}"
+            title = f"fix(ci): the corpus word check failed on {short_day(self.day)}"
             run = f"The run ({self.a.run_url}) read main at commit {commit_link(self.a.repo, self.a.commit)}."
             self.file(title, f"{text}\n\n{run}\n\nRun: {self.a.run_url}{mark}")
         elif f" {digest} -->" not in run_issues[0]["body"]:
@@ -4260,8 +4261,9 @@ class Reporter:
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
         run_issues = [i for i in listing if "<!-- corpus-regression-run: " in i["body"]]
         labelled = self.open_issues("epic")
-        epics = [i for i in labelled if i["title"] == EPIC_TITLE]
-        self.epic = epics[0] if epics else None
+        # Prefer the original umbrella even if a newer duplicate was updated more recently.
+        epics = (i for i in labelled if i["title"] in (EPIC_TITLE, LEGACY_EPIC_TITLE))
+        self.epic = min(epics, key=lambda issue: issue["number"], default=None)
         marker = re.search(r"<!-- corpus-regression-epic: last (\w+) -->", self.epic["body"]) if self.epic else None
         if marker and not self.descends_from(marker[1]):
             print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")

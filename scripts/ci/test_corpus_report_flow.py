@@ -25,8 +25,8 @@ FAKE = Path(__file__).with_name("test_corpus_fake_gh.py").resolve()
 ID_BASE = 7_000_000_000
 # The title rule of the issue template. A bot issue skips the validator, so `report` checks its own titles. ~keep
 TITLE = re.compile(r"^(bug|fix|feat|docs|chore|refactor|test|ci|perf|build)(\([a-z0-9._-]+\))?: .{8,}$")
-EPIC_TITLE = "bug(ci): word regressions on main"
-RUN_TITLE = "bug(ci): the corpus word check"
+EPIC_TITLE = "fix(ci): word regressions on main"
+RUN_TITLE = "fix(ci): the corpus word check"
 REF = "1a2b3c4" + "0" * 33
 NEWER_REF = "9f8e7d6" + "9" * 33
 H1, H2, H3, H4 = ("2b3c4d5" + "1" * 33, "3c4d5e6" + "2" * 33, "4d5e6f7" + "3" * 33, "5e6f708" + "4" * 33)
@@ -268,7 +268,7 @@ class FilingTests(Base):
         self.ok(part(docs(3)))
         creates = self.creates()
         titles = [c["input"]["title"] for c in creates]
-        assert sorted(titles) == sorted([EPIC_TITLE, NIGHT17, "bug(epub): 3 EPUB documents lose words"]), titles
+        assert sorted(titles) == sorted([EPIC_TITLE, NIGHT17, "fix(epub): 3 EPUB documents lose words"]), titles
         group = next(c for c in creates if c["input"]["title"] not in (EPIC_TITLE, NIGHT17))
         assert TITLE.match(group["input"]["title"])
         assert set(group["input"]["labels"]) == {"bug", "testing", "P1"}
@@ -419,7 +419,7 @@ class FilingTests(Base):
         assert self.comments(old, at) == []
         fresh = [n for n in self.groups() if n != old]
         assert len(fresh) == 1
-        assert self.issue(fresh[0])["title"] == "bug(epub): 1 EPUB document loses words"
+        assert self.issue(fresh[0])["title"] == "fix(epub): 1 EPUB document loses words"
 
     def test_should_close_a_recovered_group_with_the_range_of_the_fixing_commits(self) -> None:
         group = docs(3)
@@ -499,9 +499,9 @@ class FilingTests(Base):
 
         self.ok(part([*(large(k) for k in range(700)), row("epub/one.epub")]))
         titles = [i["title"] for i in self.state()["issues"].values()]
-        assert "bug(pdf): 700 PDF documents lose words" in titles, titles
-        assert "bug(epub): 1 EPUB document loses words" in titles, titles
-        pdf_issue = next(i for i in self.state()["issues"].values() if i["title"].startswith("bug(pdf):"))
+        assert "fix(pdf): 700 PDF documents lose words" in titles, titles
+        assert "fix(epub): 1 EPUB document loses words" in titles, titles
+        pdf_issue = next(i for i in self.state()["issues"].values() if i["title"].startswith("fix(pdf):"))
         assert len(pdf_issue["body"]) < 65_536
         assert "`corpus-findings-part-*` artifacts" in pdf_issue["body"]
 
@@ -1275,22 +1275,22 @@ class GroupingTests(Base):
         self.ok(part(rows))
         titles = sorted(self.issue(n)["title"] for n in self.groups())
         assert titles == [
-            "bug(docx): 2 DOCX documents lose words",
-            "bug(md): 1 MD document loses words",
-            "bug(pdf): 2 PDF documents lose words",
-            "bug(zzz): 1 ZZZ document loses words",
+            "fix(docx): 2 DOCX documents lose words",
+            "fix(md): 1 MD document loses words",
+            "fix(pdf): 2 PDF documents lose words",
+            "fix(zzz): 1 ZZZ document loses words",
         ]
         assert all(TITLE.match(t) for t in titles)
 
     def test_should_group_a_document_with_no_mime_type_under_a_dash_and_title_it_by_extension(self) -> None:
         self.ok(part([row("old/x.odt", None, kind="fails"), row("old/y.odt", None, kind="fails")]))
         title = self.issue(self.group_of("-"))["title"]
-        assert title == "bug(odt): 2 ODT documents now fail to read"
+        assert title == "fix(odt): 2 ODT documents now fail to read"
 
     def test_should_take_the_title_scope_from_the_subtype_for_a_name_with_no_extension(self) -> None:
         self.ok(part([row("Makefile", "text/x-makefile")]))
         title = self.issue(self.group_of("text/x-makefile"))["title"]
-        assert title == "bug(x-makefile): 1 X-MAKEFILE document loses words"
+        assert title == "fix(x-makefile): 1 X-MAKEFILE document loses words"
         assert TITLE.match(title)
 
     def test_should_word_each_kind_and_keep_a_group_of_mixed_kinds_valid(self) -> None:
@@ -1306,12 +1306,12 @@ class GroupingTests(Base):
                     self.ok(part([row(f"a/d{i}.pdf", PDF, kind=kind) for i in range(count)]))
                     noun = "document" if count == 1 else "documents"
                     title = self.issue(self.group_of(PDF))["title"]
-                    assert title == f"bug(pdf): {count} PDF {noun} {phrase}"
+                    assert title == f"fix(pdf): {count} PDF {noun} {phrase}"
         self.setUp()
         self.ok(part([row("a/x.pdf", PDF), row("a/y.pdf", PDF, kind="timeout")]))
         title = self.issue(self.group_of(PDF))["title"]
         assert TITLE.match(title)
-        assert title.startswith("bug(pdf): 2 PDF documents ")
+        assert title.startswith("fix(pdf): 2 PDF documents ")
 
     def test_should_join_the_documents_of_two_shards_into_one_group(self) -> None:
         a = part([row("x/a.epub")], shard="0/2")
@@ -1428,7 +1428,7 @@ class ReferenceTests(Base):
         assert self.issue(first)["state"] == "closed"
         assert len(open_groups) == 1
         assert open_groups[0] != first
-        assert self.issue(open_groups[0])["title"] == "bug(epub): 2 EPUB documents lose words"
+        assert self.issue(open_groups[0])["title"] == "fix(epub): 2 EPUB documents lose words"
 
 
 class ClosedDuringTheRunTests(Base):
@@ -1508,6 +1508,41 @@ class EpicTests(Base):
         self.ok(part(docs(2)))
         assert self.by_title(EPIC_TITLE) == [epic, epic + 1]
         assert set(self.state()["parents"].values()) == {epic, self.nights()[0]}, "the night joins the epic"
+
+    def test_should_prefer_the_older_renamed_epic_and_reuse_a_legacy_day(self) -> None:
+        canonical = self.add_issue(EPIC_TITLE, ["epic"])
+        duplicate = self.add_issue("bug(ci): word regressions on main", ["epic"])
+        night = self.add_issue(
+            "bug(ci): nightly corpus regressions of 17 Dec 2026",
+            ["epic"],
+            f"<!-- corpus-regression-night: 2026-12-17 {H1} 424242 -->",
+        )
+        self.seed(parents={str(night): duplicate}, run_created=DEC17)
+
+        self.ok(part(docs(2)))
+        assert self.nights() == [night]
+        assert [c["input"]["title"] for c in self.creates()] == ["fix(epub): 2 EPUB documents lose words"]
+        assert self.state()["parents"][str(self.group_of())] == night
+        assert self.state()["parents"][str(night)] == duplicate
+        assert self.patches(canonical)
+        assert not self.patches(duplicate)
+
+        self.seed(run_created=DEC18)
+        at = self.mark()
+        self.ok(part([*docs(2), row("p/new.pdf", mime=PDF)]), commit=H2)
+        assert [c["input"]["title"] for c in self.creates(at)] == [
+            "fix(ci): nightly corpus regressions of 18 Dec 2026",
+            "fix(pdf): 1 PDF document loses words",
+        ]
+        new_night = next(n for n in self.nights() if n != night)
+        assert self.state()["parents"][str(new_night)] == canonical
+
+    def test_should_reuse_an_epic_with_only_the_legacy_title(self) -> None:
+        epic = self.add_issue("bug(ci): word regressions on main", ["epic"])
+        self.ok(part(docs(2)))
+        (night,) = self.nights()
+        assert self.state()["parents"][str(night)] == epic
+        assert self.by_title(EPIC_TITLE) == []
 
     def test_should_adopt_an_issue_that_a_failed_attach_left_outside_the_night(self) -> None:
         self.seed(fail_next={"POST /issues/2/sub_issues": 1})  # the root is issue 1, the night issue 2
@@ -1886,13 +1921,13 @@ class FindingsTests(FIXTURE.CheckCase, Reporting):
     def test_should_go_from_a_lost_word_through_run_and_report_to_one_issue(self) -> None:
         _, data = self.findings({"XBERG_PLANT_LOSS": "a.txt", "XBERG_PLANT_LOSS_WORDS": "2"})
         self.ok(data)
-        assert [self.issue(n)["title"] for n in self.groups()] == ["bug(txt): 1 TXT document loses words"]
+        assert [self.issue(n)["title"] for n in self.groups()] == ["fix(txt): 1 TXT document loses words"]
 
 
 NIGHT_MARK = "<!-- corpus-regression-night: "
 DEC17, DEC18 = "2026-12-17T03:17:42Z", "2026-12-18T03:17:40Z"
-NIGHT17 = "bug(ci): nightly corpus regressions of 17 Dec 2026"
-NIGHT18 = "bug(ci): nightly corpus regressions of 18 Dec 2026"
+NIGHT17 = "fix(ci): nightly corpus regressions of 17 Dec 2026"
+NIGHT18 = "fix(ci): nightly corpus regressions of 18 Dec 2026"
 HASH = re.compile(r"\b[0-9a-f]{7,40}\b")
 
 
@@ -1929,7 +1964,7 @@ class NightTests(Base):
     def test_should_title_a_group_by_its_format_with_no_commit_hash(self) -> None:
         self.ok(part([*docs(3), *docs(1, PDF, "pdf")]))
         titles = sorted(self.issue(n)["title"] for n in self.groups())
-        assert titles == ["bug(epub): 3 EPUB documents lose words", "bug(pdf): 1 PDF document loses words"]
+        assert titles == ["fix(epub): 3 EPUB documents lose words", "fix(pdf): 1 PDF document loses words"]
 
     def test_should_put_no_commit_hash_in_any_title(self) -> None:
         self.ok(part(formats(3, (2, 1, 1))))
@@ -2101,12 +2136,12 @@ class NightTests(Base):
     ) -> None:
         self.night("2026-11-02T03:00:00Z")  # a day that is not today, so a fallback to today would show
         self.ok(part(docs(1)))
-        epic = self.night_of("bug(ci): nightly corpus regressions of 2 Nov 2026")
+        epic = self.night_of("fix(ci): nightly corpus regressions of 2 Nov 2026")
         # a second open summary, of another day and another run, comes first in the list: only the run id picks the right one
         self.night("2026-11-01T03:00:00Z")
         other = "https://github.com/o/r/actions/runs/777"
         self.ok(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H2, extra=("--run-url", other))
-        decoy = self.night_of("bug(ci): nightly corpus regressions of 1 Nov 2026")
+        decoy = self.night_of("fix(ci): nightly corpus regressions of 1 Nov 2026")
         self.seed(fail_next={"GET /actions/runs/424242": 1})
         at = self.mark()
         done = self.ok(part([*docs(1), *docs(1, PDF, "pdf"), *docs(1, DOCX, "docx")]), commit=H3)
@@ -2263,7 +2298,7 @@ class MigrationTests(Base):
         at = self.mark()
         epic = self.gh("-X", "POST", "repos/o/r/issues", "--input", "-", stdin=json.dumps(MIGRATION_EPIC))
         self.gh("-X", "POST", f"repos/o/r/issues/{root}/sub_issues", "-F", f"sub_issue_id={epic['id']}")
-        titles = ["bug(epub): 2 EPUB documents lose words", "bug(pdf): 1 PDF document loses words"]
+        titles = ["fix(epub): 2 EPUB documents lose words", "fix(pdf): 1 PDF document loses words"]
         for n, title in zip(groups, titles, strict=True):
             kid = ID_BASE + n * 13
             self.gh(
@@ -2313,7 +2348,7 @@ class ReadableTests(Base):
         n = self.group_of()
         self.ok(part(group[:2], ok=[group[2]["path"]]), commit=H2)
         assert "The trend is better: 1 document recovered at " in self.issue(n)["body"]
-        assert self.issue(n)["title"] == "bug(epub): 2 EPUB documents lose words"
+        assert self.issue(n)["title"] == "fix(epub): 2 EPUB documents lose words"
         worse = [row("books/b0.epub", words=(("alpha", 5),)), group[1]]
         self.ok(part(worse), commit=H3)
         assert "The trend is worse: 1 got worse at " in self.issue(n)["body"]
@@ -2396,7 +2431,7 @@ class ReadableTests(Base):
         self.ok(part([row("books/b0.epub", words=(("alpha", 2), ("omega", 3)))]), commit=H2)
         assert self.comments(n, at) == []
         issue = self.issue(n)
-        assert issue["title"] == "bug(epub): 1 EPUB document loses words"
+        assert issue["title"] == "fix(epub): 1 EPUB document loses words"
         assert issue["body"].startswith(f"**1 EPUB document loses words since [{H1[:7]}]")
         assert "(16 Dec).** 5 real words are lost." in issue["body"]
         assert CORPUS.decode_state(issue["body"])["oracle"] == 1, "the group is now graded"
