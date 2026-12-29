@@ -770,7 +770,7 @@ fn reflow_holds_first_words(place: &Place, first: &[Line], reflowed: &HashMap<[u
         .first
         .iter()
         .map(|&id| &first[id])
-        .filter(|line| !is_detached_marker_line(line))
+        .filter(|line| !(is_detached_marker_line(line) && is_list_marker_token(line.text.trim())))
         .flat_map(|line| word_keys(&line.text))
         .all(|word| reflowed_words.by_ref().any(|candidate| candidate == word))
 }
@@ -1169,6 +1169,32 @@ mod tests {
             !replacements.contains_key(&first[1].key),
             "the detached marker line receives no word and leaves the page"
         );
+    }
+
+    #[test]
+    fn a_single_letter_body_word_cannot_move_past_its_item() {
+        let first = vec![
+            line_of([10, 10, 20, 40], &[("I", [10, 10, 20, 40])]),
+            line_of(
+                [30, 10, 200, 40],
+                &[("am", [30, 10, 70, 40]), ("ready", [80, 10, 150, 40])],
+            ),
+        ];
+        let place = Place {
+            first: vec![0, 1],
+            second: vec![0],
+        };
+        let reflowed = line_of(
+            [10, 10, 250, 40],
+            &[
+                ("am", [30, 10, 70, 40]),
+                ("ready", [80, 10, 150, 40]),
+                ("I", [10, 10, 20, 40]),
+                ("today", [160, 10, 220, 40]),
+            ],
+        );
+        let replacements = [(first[0].key, reflowed.words)].into_iter().collect();
+        assert!(!reflow_holds_first_words(&place, &first, &replacements));
     }
 
     #[test]
