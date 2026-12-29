@@ -137,10 +137,8 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "ocr")]
-    use crate::types::internal::InternalDocument;
+    use crate::types::Table;
     use crate::types::internal_builder::InternalDocumentBuilder;
-    use crate::types::{ArchiveEntry, ExtractedDocument, ExtractedImage};
 
     fn inline_math_cell(text: &str, range: Range<usize>) -> (Vec<Vec<String>>, Vec<TableCellAnnotation>) {
         split_cell_grid(vec![vec![(text.to_string(), vec![(range, false)], Vec::new())]])
