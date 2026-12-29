@@ -141,6 +141,15 @@ impl QuarterTurn {
         )
     }
 
+    /// Project the centre of a word in the flattened run frame into page space.
+    fn page_centre(self, span: &TextSpan, bbox: &Rect) -> (f32, f32) {
+        let centre = bbox.center();
+        (
+            span.bbox.x - self.sign() * (centre.y - span.bbox.y),
+            span.bbox.y + self.sign() * (centre.x - span.bbox.x),
+        )
+    }
+
     fn place(self, span: &TextSpan, glyph: &TextChar) -> QuarterTurnPlace {
         let sign = self.sign();
         // The span origin is in page space. to_chars places its advances on a
@@ -381,11 +390,32 @@ fn mixed_quarter_turn_ranges(spans: &[TextSpan]) -> MixedQuarterTurns {
     ranges
 }
 
-/// Whether the centre of `bbox` lies on `page`.
-fn centre_is_on(bbox: &Rect, page: &Rect) -> bool {
-    let x = bbox.x + bbox.width / 2.0;
-    let y = bbox.y + bbox.height / 2.0;
+/// Whether a word centre in page coordinates lies on the visible page.
+fn centre_is_on((x, y): (f32, f32), page: &Rect) -> bool {
     x >= page.x && x <= page.x + page.width && y >= page.y && y <= page.y + page.height
+}
+
+/// Only project a quarter-turn run when its glyph advances are available. Otherwise
+/// `to_chars` can synthesize uniform widths, which do not establish page positions.
+fn has_run_advances(span: &TextSpan, glyphs: &[TextChar]) -> bool {
+    let count = glyphs.len();
+    let widths = span.char_widths.len() == count && span.char_widths.iter().all(|width| width.is_finite());
+    // Match the offset acceptance used by TextSpan::to_chars.
+    let offsets = span.char_x_offsets.len() == count
+        && span.char_x_offsets.iter().all(|&x| {
+            x.is_finite() && x >= span.bbox.x - 0.5 && x <= span.bbox.x + span.bbox.width + 0.5
+        });
+    span.bbox.x.is_finite()
+        && span.bbox.y.is_finite()
+        && span.bbox.width.is_finite()
+        && span.bbox.height.is_finite()
+        && (widths || offsets)
+        && glyphs.iter().all(|glyph| {
+            glyph.bbox.x.is_finite()
+                && glyph.bbox.y.is_finite()
+                && glyph.bbox.width.is_finite()
+                && glyph.bbox.height.is_finite()
+        })
 }
 
 /// The spans of `spans` cut to their words on `page` of which most glyphs are not in `held`. A span that
@@ -400,6 +430,7 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], pa
         let large_upright = large_upright_span(span);
         let quarter_turn = QuarterTurn::of(span).filter(|_| !crate::text::bidi::looks_rtl(&span.text));
         let baseline = span.text.is_ascii().then(|| Baseline::of(span)).flatten();
+        let page_turn = quarter_turn.filter(|_| has_run_advances(span, &glyphs));
         // The glyph ranges of the words, and whether each is kept. ~keep
         let mut words: Vec<(usize, usize, bool)> = Vec::new();
         let mut start = None;
@@ -424,7 +455,17 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], pa
                         .iter()
                         .map(|glyph| glyph.bbox)
                         .reduce(|one, other| one.union(&other));
-                    let on_page = bbox.is_some_and(|bbox| centre_is_on(&bbox, page));
+                    let on_page = bbox.is_some_and(|bbox| {
+                        let centre = if let Some(turn) = page_turn {
+                            turn.page_centre(span, &bbox)
+                        } else if let Some(baseline) = &baseline {
+                            baseline.page_centre(&bbox)
+                        } else {
+                            let centre = bbox.center();
+                            (centre.x, centre.y)
+                        };
+                        centre_is_on(centre, page)
+                    });
                     words.push((
                         from,
                         index,
@@ -657,5 +698,63 @@ mod tests {
             let held = Glyphs::of(&[below]);
             assert!(held.holds('H', &above, large));
         }
+    }
+}
+
+#[cfg(test)]
+mod page_membership_tests {
+    use super::*;
+
+    fn span(text: &str, x: f32, y: f32, angle: f32, advance: f32) -> TextSpan {
+        let count = text.chars().count();
+        TextSpan {
+            text: text.into(),
+            bbox: Rect::new(x, y, count as f32 * advance, 10.0),
+            char_widths: vec![advance; count],
+            font_size: 10.0,
+            rotation_degrees: angle,
+            ..Default::default()
+        }
+    }
+
+    fn additions(shown: TextSpan) -> Vec<TextSpan> {
+        spans_not_held(&[shown], &Glyphs::default(), &[], &Rect::new(0.0, 0.0, 100.0, 100.0))
+    }
+
+    #[test]
+    fn quarter_turn_word_centres_follow_the_page_axis() {
+        for (y, angle) in [(80.0, 90.0), (20.0, -90.0)] {
+            let kept = additions(span("WORD WORD", 30.0, y, angle, 8.0));
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].text, "WORD");
+        }
+
+        // A flattened box is outside the right edge, but the turned word is on-page.
+        let kept = additions(span("WORD", 102.0, 30.0, 90.0, 8.0));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, "WORD");
+        // Conversely, the flattened box overlaps the page at the left edge.
+        assert!(additions(span("WORD", -12.0, 50.0, -90.0, 8.0)).is_empty());
+    }
+
+    #[test]
+    fn eligible_angled_word_centres_follow_the_baseline() {
+        for (y, angle) in [(92.0, 6.0), (-2.0, -6.0)] {
+            assert!(additions(span("WORD", 20.0, y, angle, 20.0)).is_empty());
+        }
+        let kept = additions(span("WORD", 20.0, 50.0, 6.0, 20.0));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, "WORD");
+    }
+
+    #[test]
+    fn missing_advances_and_vertical_writing_keep_the_existing_membership_rule() {
+        let mut unknown = span("WORD", 102.0, 30.0, 90.0, 8.0);
+        unknown.char_widths.clear();
+        assert!(additions(unknown).is_empty());
+
+        let mut vertical = span("WORD", 102.0, 30.0, 90.0, 8.0);
+        vertical.wmode = 1;
+        assert!(additions(vertical).is_empty());
     }
 }
