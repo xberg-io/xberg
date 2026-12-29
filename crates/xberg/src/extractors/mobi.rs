@@ -432,6 +432,52 @@ mod tests {
     }
 
     #[test]
+    fn mobi6_file_detection_reads_marker_past_the_sniff_prefix() {
+        use crate::core::{
+            config::MimeDetectionPolicy,
+            mime::{detect_mime_type_from_bytes, detect_or_validate_file},
+        };
+
+        let mut records = vec![b"x".as_slice(); 500];
+        records[0] = b"hello";
+        let data = fixture(&records, 1, 5, 1, &[]);
+        assert_eq!(u32::from_be_bytes(data[78..82].try_into().unwrap()), 4088);
+        assert_eq!(detect_mime_type_from_bytes(&data).unwrap(), MOBI_MIME_TYPE);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.bin");
+        std::fs::write(&path, &data).unwrap();
+        for policy in [MimeDetectionPolicy::PreferContent, MimeDetectionPolicy::ContentOnly] {
+            let mut file = std::fs::File::open(&path).unwrap();
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, None, policy, &SecurityLimits::default()).unwrap(),
+                MOBI_MIME_TYPE
+            );
+        }
+
+        // A claimed first record outside the file must never trigger a large read.
+        let mut truncated = data;
+        set32(&mut truncated, 78, u32::MAX);
+        assert_ne!(
+            detect_mime_type_from_bytes(&truncated).ok().as_deref(),
+            Some(MOBI_MIME_TYPE)
+        );
+        std::fs::write(&path, &truncated).unwrap();
+        let mut file = std::fs::File::open(&path).unwrap();
+        assert_ne!(
+            detect_or_validate_file(
+                &path,
+                &mut file,
+                None,
+                MimeDetectionPolicy::ContentOnly,
+                &SecurityLimits::default()
+            )
+            .ok()
+            .as_deref(),
+            Some(MOBI_MIME_TYPE)
+        );
+    }
+
+    #[test]
     fn mobi6_decodes_text_records_in_order_and_ignores_resources() {
         let config = ExtractionConfig::default();
         let data = fixture(&[b"<p>first ", b"second</p>", b"unused resource"], 1, 19, 2, &[]);
