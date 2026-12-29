@@ -19,7 +19,7 @@ use super::*;
 /// Fails on unfixed code: `structured_ocr_pages` contains only `Paragraph`
 /// elements (from `assemble_internal_document` over unclassified paragraphs), no
 /// `Heading`.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn mixed_ocr_single_backend_route_promotes_document_global_headings() {
     use crate::core::config::OcrConfig;
@@ -165,7 +165,7 @@ async fn mixed_ocr_single_backend_route_promotes_document_global_headings() {
 /// ordering gate -- placing the repair beside the flat-string one, before the document-global
 /// heading block, leaves the `numeric_repair: true` assertion failing, because that block
 /// rebuilds every page's elements from `ocr_page_paragraphs`.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repair_is_enabled() {
     use crate::core::config::OcrConfig;
@@ -327,7 +327,7 @@ async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repai
 /// `skip_document_global_heuristic` together are what let this route feed the
 /// same document-global pass every page's bare paragraphs at once, exactly like
 /// the single-backend route above.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
@@ -483,7 +483,7 @@ async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn xobject_recovery_reports_a_page_once_across_its_image_retries() {
     #[derive(Default)]
@@ -530,7 +530,7 @@ async fn xobject_recovery_reports_a_page_once_across_its_image_retries() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn xobject_recovery_preserves_payload_and_renumbers_document_page() {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -564,7 +564,7 @@ async fn xobject_recovery_preserves_payload_and_renumbers_document_page() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn xobject_recovery_rejects_nonempty_output_over_content_budget() {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -596,7 +596,7 @@ async fn xobject_recovery_rejects_nonempty_output_over_content_budget() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn xobject_recovery_rejects_oversized_structured_text() {
     use crate::types::{ExtractedDocument, Formula, ImagePreprocessingMetadata, LlmUsage, Metadata, Table};
@@ -700,7 +700,7 @@ async fn xobject_recovery_rejects_oversized_structured_text() {
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn xobject_recovery_rejects_tables_over_cell_budget() {
     let backend: std::sync::Arc<dyn crate::plugins::OcrBackend> = std::sync::Arc::new(XObjectPayloadBackend {
@@ -733,7 +733,7 @@ async fn xobject_recovery_rejects_tables_over_cell_budget() {
     assert!(matches!(error, crate::XbergError::Security { .. }));
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn xobject_recovery_bounds_backend_attempts_by_iteration_budget() {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -772,7 +772,7 @@ async fn xobject_recovery_bounds_backend_attempts_by_iteration_budget() {
 /// content" while the recovery that would have saved the page sat unreachable.
 ///
 /// The page must now degrade into that fallback, and the failure must still be visible.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_recover_page_from_image_xobjects_when_the_backend_errors_on_the_page_raster() {
     use crate::core::config::OcrConfig;
@@ -883,7 +883,7 @@ async fn should_recover_page_from_image_xobjects_when_the_backend_errors_on_the_
 /// A table is recovered content even when it has no prose outside the table. The failed
 /// page-raster pass must not make the all-pages-failed guard discard that structured retry
 /// payload. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_raster() {
     use crate::core::config::OcrConfig;
@@ -981,7 +981,7 @@ async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_r
 /// produces nothing (`tracing::warn!("... output is empty")` and returns `Ok`, not an
 /// `Err`) -- the page's failure warning must name the retry's own empty outcome rather
 /// than just repeating the first (page-raster) failure as though nothing else happened.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_report_retry_outcome_when_xobject_retry_runs_but_recovers_nothing() {
     use crate::core::config::OcrConfig;
@@ -1083,7 +1083,7 @@ async fn should_report_retry_outcome_when_xobject_retry_runs_but_recovers_nothin
 /// recovers nothing, while a *different* page succeeds, must still name the failed
 /// page's own retry outcome in its warning -- and must NOT be treated as the wholesale
 /// "every page failed" defect, because another page produced real text.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_report_retry_outcome_on_one_page_without_wholesale_failure_when_another_page_succeeds() {
     use crate::core::config::OcrConfig;
@@ -1213,7 +1213,7 @@ async fn should_report_retry_outcome_on_one_page_without_wholesale_failure_when_
 /// Here the supplied page raster is pure white -- there is no ink on it at all -- so the
 /// backend's answer is a description, not a transcription, and the page's embedded image
 /// XObject is what actually carries the text.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_recover_blank_inked_page_when_backend_describes_blankness_over_prerendered_images() {
     use crate::core::config::OcrConfig;
@@ -1309,7 +1309,7 @@ async fn should_recover_blank_inked_page_when_backend_describes_blankness_over_p
 /// one image XObject inside the stage -- so the stage genuinely produces nothing and the
 /// pipeline exhausts its only stage. The third call is the pipeline's own last-resort
 /// recovery, which must run and must succeed.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage};
@@ -1437,7 +1437,7 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
 /// into a silently empty document. This PDF has no content stream and no image XObjects,
 /// so there is nothing to recover and the error must still be reported -- but as one
 /// aggregate failure naming the page count, not as the raw first backend error.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
     use crate::core::config::OcrConfig;
@@ -1587,7 +1587,7 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
 /// A page after the first needs its true page number in the backend options and must keep the
 /// backend's own processing warnings (here the table-detection `time_limit` warning) instead of
 /// dropping them with the OCR result.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn embedded_image_recovery_on_page_two_stamps_page_and_forwards_warnings() {
     use crate::core::config::{ExtractionConfig, OcrConfig};
@@ -1720,7 +1720,7 @@ async fn embedded_image_recovery_on_page_two_stamps_page_and_forwards_warnings()
 }
 
 /// One 144x72 page holding two stored JPEG images side by side.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 fn two_jpeg_page_fixture_bytes() -> Vec<u8> {
     use lopdf::{Document, Object, Stream, dictionary};
 
@@ -1769,7 +1769,7 @@ fn two_jpeg_page_fixture_bytes() -> Vec<u8> {
 
 /// The warnings about unread embedded images after OCR of the two-image page, when the page raster
 /// reads as empty and the first `failing` image reads fail.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 async fn unread_image_warnings(backend_name: &'static str, failing: usize) -> Vec<String> {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -1863,7 +1863,7 @@ async fn unread_image_warnings(backend_name: &'static str, failing: usize) -> Ve
         .collect()
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_warn_when_one_embedded_image_fails_and_another_reads() {
     assert_eq!(
@@ -1872,7 +1872,7 @@ async fn should_warn_when_one_embedded_image_fails_and_another_reads() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn should_not_warn_about_left_out_images_when_every_embedded_image_fails() {
     assert!(
@@ -1884,7 +1884,7 @@ async fn should_not_warn_about_left_out_images_when_every_embedded_image_fails()
 
 /// An adopted embedded-image read replaces the render read in the structured document too, not
 /// only in the flat text.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[tokio::test]
 async fn an_adopted_embedded_image_read_replaces_the_structured_render_read() {
     use crate::core::config::{ExtractionConfig, OcrConfig};

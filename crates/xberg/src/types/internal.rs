@@ -67,7 +67,7 @@ pub(crate) const VERBATIM_HTML_ATTRIBUTE: &str = "xberg:internal:verbatim-html";
 /// The text the heading map counts for an OCR element of a merged page, one line for each line of the
 /// element: the first read's text where the second read reworded it, empty where only the second read
 /// holds the element. An element without it counts its own text.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 pub(crate) const OCR_HEADING_TEXT_ATTRIBUTE: &str = "xberg:internal:ocr-heading-text";
 
 const SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE: &str = "xberg:internal:suppress-image-ocr-render";
@@ -988,7 +988,7 @@ impl InternalElement {
         // Native OCR backends enable `ocr-pipeline` without `ocr` or `pdf`; their
         // image unbinarized retry calls `with_index`. `ocr-wasm` on wasm32 has no caller. ~keep
         all(not(target_arch = "wasm32"), feature = "ocr-pipeline"),
-        all(feature = "pdf", feature = "ocr-pipeline"),
+        pdf_ocr,
         feature = "liter-llm",
         feature = "candle-trocr",
         feature = "candle-paddleocr-vl",
@@ -1007,7 +1007,7 @@ impl InternalElement {
     ///
     /// Only called by the PDF OCR merge planner (`extractors::pdf::ocr`); dead in
     /// builds that enable `ocr`/`ocr-pipeline` without `pdf`. ~keep
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn suppress_image_ocr_rendering(&mut self) {
         self.attributes
             .get_or_insert_with(AHashMap::new)
@@ -1154,7 +1154,7 @@ impl InternalElement {
 
     /// Remove and return the literal source list-marker text, for an item that stops being a
     /// list item.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn take_list_item_source_label(&mut self) -> Option<String> {
         self.attributes.as_mut()?.remove(LIST_ITEM_SOURCE_LABEL_ATTRIBUTE)
     }

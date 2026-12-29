@@ -54,7 +54,7 @@ fn explicit_deskew_option(options: Option<&serde_json::Value>) -> Option<bool> {
 
 /// The pipeline the extraction route actually runs: the synthesized one when PDF OCR routing
 /// builds it, else only an explicit pipeline when no OCR routing feature is compiled.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 fn route_pipeline(config: &OcrConfig) -> Option<crate::core::config::OcrPipelineConfig> {
     config.effective_pipeline()
 }

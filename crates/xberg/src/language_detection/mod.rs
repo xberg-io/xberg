@@ -33,7 +33,7 @@ pub(crate) const CHUNK_SIZE: usize = 200;
 // ~keep: the only consumer is `extractors::pdf::ocr::plausibility`, whose module is gated on
 // `pdf` + (`ocr` | `ocr-pipeline`); under CI's `ocr,auto-rotate-tract` leg `language-detection`
 // is on but `pdf` is off, so an ungated seam is dead code and fails `-D warnings`.
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ChunkReliability {
     /// Total chunks evaluated.
@@ -47,7 +47,7 @@ pub(crate) struct ChunkReliability {
     pub(crate) confidence_sum: f64,
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 impl ChunkReliability {
     /// Fraction of chunks whatlang classified as reliable, in `[0.0, 1.0]`. `0.0` when no
     /// chunks were evaluated.
@@ -83,7 +83,7 @@ impl ChunkReliability {
 /// classified reliable, returning `None`: the reliable count only grows, so a caller whose
 /// verdict is settled by that count need not pay whatlang for the rest. `usize::MAX` reads
 /// every chunk. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 pub(crate) fn chunk_reliability(chunks: &[&str], stop_at_reliable: usize) -> Option<ChunkReliability> {
     if stop_at_reliable == 0 {
         return None;

@@ -1409,7 +1409,7 @@ fn build_sub_doc(elem_indices: &[usize], doc: &InternalDocument) -> InternalDocu
     sub_doc
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 pub(crate) fn render_plain_page_elements(
     doc: &InternalDocument,
     page: u32,

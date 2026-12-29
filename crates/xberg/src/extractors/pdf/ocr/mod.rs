@@ -40,7 +40,7 @@ mod column_selection;
 mod document;
 #[cfg(all(feature = "ocr", feature = "quality", not(target_arch = "wasm32")))]
 pub(crate) use document::restored_row_budget;
-#[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(pdf_ocr)]
 mod half_turn;
 #[cfg(feature = "ocr-pipeline")]
 pub(super) use document::join_run_pages;
@@ -93,7 +93,7 @@ pub(super) use pipeline::render_mixed_plain_pages;
     any(paddle_ocr, all(feature = "ocr", not(target_arch = "wasm32")))
 ))]
 pub(super) use pipeline::uses_default_ocr_pipeline;
-#[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(in crate::extractors::pdf) use pipeline::{TIME_LIMIT_UNREAD_PAGE_ERROR, report_native_page_recovery};
 mod plausibility;
 mod rendering;
@@ -148,7 +148,7 @@ pub(in crate::extractors::pdf) use pipeline::{PreparedLayoutInputs, prepare_layo
     feature = "formula-recognition"
 ))]
 pub(super) use pipeline::MixedFormulaLayout;
-#[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) use pipeline::MixedOcrRun;
 #[cfg(feature = "ocr-pipeline")]
 pub(crate) use plausibility::{PlausibilityScan, scan_text_plausibility};
@@ -214,7 +214,7 @@ pub(crate) use pipeline::extract_full_document_ocr_pipeline_per_page;
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]
 #[allow(unused_imports)]
 pub(crate) use pipeline::extract_mixed_ocr_native_with_single_block_pages;
-#[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(crate) use pipeline::{
     NativeKeptPages, extract_mixed_ocr_native_with_band_pages, extract_mixed_ocr_native_with_layout_pages,
     failed_run_page_failures, layers_without_refused, route_level_ocr_page_failures,

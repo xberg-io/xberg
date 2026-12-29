@@ -27,17 +27,14 @@ pub struct VlmEscalationBudget {
 ///
 /// A multi-frame image reads frame `k` through a view whose page 0 is frame `k`, so the frames of one image
 /// take slots from one allowance, as the pages of a PDF do.
-#[cfg_attr(
-    not(all(feature = "pdf", feature = "ocr-pipeline")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(pdf_ocr), allow(dead_code))]
 #[derive(Debug)]
 struct SharedAllowance {
     limit: usize,
     admitted: parking_lot::Mutex<std::collections::HashSet<usize>>,
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(pdf_ocr)]
 impl VlmEscalationBudget {
     pub(crate) fn new(limit: usize) -> Self {
         Self {
