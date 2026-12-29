@@ -261,18 +261,25 @@ pub(super) fn read_zip_member<R: Read + Seek>(
     read_limited_member(&mut member, size, limit)
 }
 
+/// Calamine indexes raw ZIP names after folding ASCII case and separators. Later
+/// entries with the same normalized name replace earlier ones in that index.
+fn visibility_member_names<R: Read + Seek>(package: &mut Package<R>) -> HashMap<String, String> {
+    package
+        .archive_mut()
+        .file_names_raw()
+        .filter_map(|name| std::str::from_utf8(name).ok())
+        .map(|name| (name.replace('\\', "/").to_ascii_lowercase(), name.to_owned()))
+        .collect()
+}
+
 /// Resolve a spreadsheet part as Calamine does, then read it under the package budget.
-fn read_visibility_member<R: Read + Seek>(package: &mut Package<R>, path: &str) -> Option<Vec<u8>> {
-    let archive = package.archive_mut();
-    let name = if archive.index_for_name(path).is_some() {
-        path.to_owned()
-    } else {
-        archive.file_names().find_map(|name| {
-            let name = name.ok()?;
-            part_names_match(name.as_ref(), path).then(|| name.into_owned())
-        })?
-    };
-    package.read_member(&name).ok().flatten()
+fn read_visibility_member<R: Read + Seek>(
+    package: &mut Package<R>,
+    names: &HashMap<String, String>,
+    path: &str,
+) -> Option<Vec<u8>> {
+    let name = names.get(&path.replace('\\', "/").to_ascii_lowercase())?;
+    package.read_member(name).ok().flatten()
 }
 
 fn read_limited_member<R: Read>(member: &mut R, size: u64, limit: usize) -> Option<Vec<u8>> {
@@ -346,7 +353,8 @@ pub(crate) fn read_xlsx_visibility<R: Read + Seek>(
     package: &mut Package<R>,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> XlsxVisibilityHints {
-    let Some(workbook_part) = read_visibility_member(package, "_rels/.rels")
+    let names = visibility_member_names(package);
+    let Some(workbook_part) = read_visibility_member(package, &names, "_rels/.rels")
         .as_deref()
         .and_then(workbook_part_from_relationships)
     else {
@@ -355,11 +363,11 @@ pub(crate) fn read_xlsx_visibility<R: Read + Seek>(
     };
     let (workbook_dir, workbook_name) = split_part_path(&workbook_part);
     let relationships_part = format!("{workbook_dir}_rels/{workbook_name}.rels");
-    let Some(workbook) = read_visibility_member(package, &workbook_part) else {
+    let Some(workbook) = read_visibility_member(package, &names, &workbook_part) else {
         warn_unreadable_worksheet_visibility(warnings, format!("{workbook_part} could not be read"));
         return XlsxVisibilityHints::default();
     };
-    let Some(relationships) = read_visibility_member(package, &relationships_part) else {
+    let Some(relationships) = read_visibility_member(package, &names, &relationships_part) else {
         warn_unreadable_worksheet_visibility(warnings, format!("{relationships_part} could not be read"));
         return XlsxVisibilityHints::default();
     };
@@ -371,7 +379,7 @@ pub(crate) fn read_xlsx_visibility<R: Read + Seek>(
     let mut sheets = HashMap::with_capacity(paths.len());
     let mut unreadable = 0usize;
     for (name, path) in paths {
-        let Some(xml) = read_visibility_member(package, &path) else {
+        let Some(xml) = read_visibility_member(package, &names, &path) else {
             unreadable += 1;
             continue;
         };
@@ -1491,6 +1499,36 @@ mod tests {
                 assert_eq!(warnings[0].source, "excel_final_view");
                 assert!(warnings[0].message.contains("worksheet(s) could not be parsed"));
             }
+        }
+    }
+
+    #[test]
+    fn visibility_uses_the_last_normalized_zip_name_like_calamine() {
+        let visible = r#"<worksheet><sheetData><row r="1"/></sheetData></worksheet>"#;
+        let hidden = r#"<worksheet><sheetData><row r="1" hidden="1"/></sheetData></worksheet>"#;
+        for (first, last, expected_hidden) in [(visible, hidden, true), (hidden, visible, false)] {
+            let bytes = zip_with(&[
+                (
+                    "_rels/.rels",
+                    r#"<Relationships><Relationship Id="rId1" Type="urn:/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/workbook.xml",
+                    r#"<workbook><sheets><sheet name="Sheet1" id="rId1"/></sheets></workbook>"#,
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<Relationships><Relationship Id="rId1" Type="urn:/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                ),
+                ("xl/worksheets/sheet1.xml", first),
+                ("XL\\WORKSHEETS\\SHEET1.XML", last),
+            ]);
+            let mut package = Package::open(Cursor::new(bytes.as_slice()), &SecurityLimits::default())
+                .expect("valid package");
+            let mut warnings = Vec::new();
+            let hints = read_xlsx_visibility(&mut package, &mut warnings);
+            assert_eq!(hints.get("Sheet1").expect("sheet hints").row_is_hidden(0), expected_hidden);
+            assert!(warnings.is_empty());
         }
     }
 
