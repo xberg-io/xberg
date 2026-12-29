@@ -57,11 +57,11 @@ mod pdfium_engine;
 pub(crate) use pdfium_engine::probe_binding as probe_pdfium_binding;
 mod policy;
 #[cfg(feature = "layout-detection")]
-pub(crate) mod reading_order;
+pub(crate) use crate::pdf::reading_order;
 mod reconcile;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 mod region_vlm;
-pub(crate) mod rotation;
+pub(crate) use crate::pdf::rotation;
 mod unmapped_glyphs;
 
 use crate::Result;
