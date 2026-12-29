@@ -388,9 +388,8 @@ pub(super) fn select_half_turned_optional(
     config: &OcrConfig,
     witness: &[String],
 ) -> Option<ExtractedDocument> {
-    let frame = processed_size
-        .filter(|&(width, height)| width > 0 && height > 0)
-        .or_else(|| processed_ocr_layout_dimensions(&candidate.metadata))?;
+    let typed_frame = processed_size.filter(|&(width, height)| width > 0 && height > 0);
+    let frame = typed_frame.or_else(|| processed_ocr_layout_dimensions(&candidate.metadata))?;
     let text = half_turned_text(
         original,
         &candidate,
@@ -402,6 +401,9 @@ pub(super) fn select_half_turned_optional(
     let (width, height) = frame;
     if !corroborates(witness, &text) || mirror_half_turn(&mut candidate, width, height).is_none() {
         return None;
+    }
+    if typed_frame.is_some() && processed_ocr_layout_dimensions(&candidate.metadata) != Some(frame) {
+        crate::ocr_receipt::set_processed_size(&mut candidate.metadata.additional, width, height);
     }
     crate::core::diagnostics::dedup_extend_warnings(
         &mut candidate.processing_warnings,
@@ -1302,7 +1304,7 @@ mod tests {
         assert!(select(None).is_none());
         let selected = select(Some((200, 200))).expect("the typed frame certifies the mirrored table");
         assert_eq!(selected.tables[0].bounding_box, expected.tables[0].bounding_box);
-        assert_eq!(processed_ocr_layout_dimensions(&selected.metadata), Some((20, 20)));
+        assert_eq!(processed_ocr_layout_dimensions(&selected.metadata), Some((200, 200)));
     }
 
     #[test]
