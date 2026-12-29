@@ -5183,6 +5183,134 @@ fn narrow_gutter_with_terminal_label_keeps_columns_across_paragraph_gap() {
 }
 
 #[test]
+fn staggered_columns_with_outer_crossers_keep_the_full_left_column_first() {
+    let strategy = XYCutStrategy::new();
+    for paragraph_gap in [0.0, 30.0] {
+        let mut spans = Vec::new();
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        for row in 0..20 {
+            let y = 700.0 - 12.0 * row as f32 - if row >= 10 { paragraph_gap } else { 0.0 };
+            left.push(spans.len());
+            spans.push(make_span_text(
+                72.0,
+                y,
+                225.0,
+                10.0,
+                "Several words in the left column",
+                10.0,
+            ));
+            if row < 16 {
+                right.push(spans.len());
+                spans.push(make_span_text(
+                    315.0,
+                    y - 6.0,
+                    225.0,
+                    10.0,
+                    "Several words in the right column",
+                    10.0,
+                ));
+            }
+        }
+        let footer = spans.len();
+        for row in 0..4 {
+            spans.push(make_span_text(
+                72.0,
+                410.0 - 12.0 * row as f32,
+                260.0,
+                10.0,
+                "Outer line crossing the corridor",
+                10.0,
+            ));
+        }
+        for (x, y) in [(150.0, 350.0), (150.0, 338.0), (210.0, 326.0), (210.0, 314.0)] {
+            spans.push(make_span_text(x, y, 12.0, 10.0, "Note", 10.0));
+        }
+        let indices: Vec<_> = (0..spans.len()).collect();
+        let kind = strategy.classify_region_kind(&spans, &indices);
+        assert!(strategy.detect_two_column_prose(&spans, &indices, kind).is_none());
+        assert!(
+            strategy
+                .detect_supported_columns_with_outer_bands(&spans, &indices, kind)
+                .is_some()
+        );
+        let order: Vec<_> = strategy
+            .partition_indexed(&spans, &indices)
+            .into_iter()
+            .flatten()
+            .collect();
+        let position = |i| order.iter().position(|&n| n == i).unwrap();
+        let last_left = left.iter().map(|&i| position(i)).max().unwrap();
+        let first_right = right.iter().map(|&i| position(i)).min().unwrap();
+        let last_right = right.iter().map(|&i| position(i)).max().unwrap();
+        assert!(last_left < first_right);
+        assert!(last_right < position(footer));
+        assert_eq!(order.len(), spans.len());
+    }
+}
+
+#[test]
+fn supported_column_fallback_rejects_three_text_columns_and_interior_crossers() {
+    let strategy = XYCutStrategy::new();
+    let mut table = Vec::new();
+    for row in 0..16 {
+        for x in [72.0, 230.0, 390.0] {
+            table.push(make_span_text(
+                x,
+                700.0 - 12.0 * row as f32,
+                130.0,
+                10.0,
+                "Several words in a table cell",
+                10.0,
+            ));
+        }
+    }
+    let indices: Vec<_> = (0..table.len()).collect();
+    let kind = strategy.classify_region_kind(&table, &indices);
+    assert!(
+        strategy
+            .detect_supported_columns_with_outer_bands(&table, &indices, kind)
+            .is_none()
+    );
+
+    let mut prose = Vec::new();
+    for row in 0..20 {
+        let y = 700.0 - 12.0 * row as f32;
+        prose.push(make_span_text(
+            72.0,
+            y,
+            225.0,
+            10.0,
+            "Several words in the left column",
+            10.0,
+        ));
+        prose.push(make_span_text(
+            315.0,
+            y - 6.0,
+            225.0,
+            10.0,
+            "Several words in the right column",
+            10.0,
+        ));
+    }
+    prose.push(make_span_text(
+        72.0,
+        580.0,
+        468.0,
+        10.0,
+        "An interior full width heading",
+        10.0,
+    ));
+    let indices: Vec<_> = (0..prose.len()).collect();
+    let kind = strategy.classify_region_kind(&prose, &indices);
+    assert!(
+        strategy
+            .detect_supported_columns_with_outer_bands(&prose, &indices, kind)
+            .is_none()
+    );
+}
+
+#[test]
 fn terminal_label_does_not_peel_a_left_column_tail_as_full_width() {
     let strategy = XYCutStrategy::new();
     for with_full_width_bands in [false, true] {
