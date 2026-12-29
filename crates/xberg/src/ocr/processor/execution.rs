@@ -1193,6 +1193,24 @@ struct OcrRequest<'a> {
     source_raster: std::sync::OnceLock<Option<image::RgbImage>>,
 }
 
+/// The default scan policy is eligible only when no preprocessing was requested.
+fn automatic_faint_scan(
+    config: &TesseractConfig,
+    options: &crate::types::ImagePreprocessingConfig,
+    source_dpi: i32,
+) -> bool {
+    config.known_full_page_scan
+        && config.preprocessing.is_none()
+        && config.tessdata_model == crate::core::config::TessdataModel::Fast
+        && config.language == "eng"
+        && options.binarization_method.eq_ignore_ascii_case("otsu")
+        && !options.invert_colors
+        && !options.denoise
+        && !options.contrast_enhance
+        && !options.normalize_shaded_rows
+        && (75..=600).contains(&source_dpi)
+}
+
 impl OcrRequest<'_> {
     /// Prepare the raster Tesseract will recognize, under the request's security limits.
     fn prepare_page(&self) -> Result<PreparedOcrImage, OcrError> {
@@ -1345,6 +1363,26 @@ impl OcrRequest<'_> {
         orientation
     }
 
+    /// Admit optional work only alongside the already admitted default scan raster.
+    fn admit_faint_strokes(&self, image: &PreparedOcrImage, options: &crate::types::ImagePreprocessingConfig) -> bool {
+        if !automatic_faint_scan(self.config, options, image.source_dpi) {
+            return false;
+        }
+        let baseline =
+            native_image_budget::known_phase_peak(image.width, image.height, self.source.retained_len(), Some(options))
+                .ok()
+                .flatten();
+        let spare_capacity = image.data.capacity().saturating_sub(image.data.len()) as u64;
+        let limit = self.security_limits.max_content_size as u64;
+        let extra = crate::ocr::preprocessing::faint_strokes::extra_bytes(image.width, image.height);
+        baseline
+            .and_then(|peak| peak.checked_add(spare_capacity))
+            .and_then(|peak| limit.checked_sub(peak))
+            .zip(extra)
+            .is_some_and(|(available, required)| required <= available)
+            && self.models.is_pinned_fast_english()
+    }
+
     /// Preprocess the page into the Leptonica image Tesseract reads, falling back to the raw
     /// raster whenever preprocessing fails.
     fn process_pix(&self, image: &mut PreparedOcrImage) -> Option<xberg_tesseract::Pix> {
@@ -1354,6 +1392,28 @@ impl OcrRequest<'_> {
         }
         let _span =
             tracing::trace_span!(target: "xberg::ocr", "xberg.ocr.preprocess", width = image.width, height = image.height).entered();
+        if self.admit_faint_strokes(image, preprocessing) {
+            let result = crate::ocr::preprocessing::preprocess_rgb_with_faint_strokes(
+                &image.data,
+                image.width,
+                image.height,
+                preprocessing,
+                image.source_dpi as u32,
+            );
+            return match result {
+                Ok((processed, failed)) => {
+                    if failed {
+                        self.models.invalidate_preprocessing();
+                    }
+                    Some(processed)
+                }
+                Err(error) => {
+                    self.models.invalidate_preprocessing();
+                    tracing::debug!(%error, "Leptonica preprocessing failed; using raw image");
+                    None
+                }
+            };
+        }
         // A gray raster on the contrast policy takes the 8-bit route, which frees the RGB (the
         // workspace model's `known_gray_phase_peak`); anything else keeps the colour path. ~keep
         if native_image_budget::releases_source_rgb(preprocessing)
