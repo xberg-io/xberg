@@ -488,7 +488,9 @@ jobs:
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
 
       - name: Upload Java managed binding coverage
-        if: ${{ always() && matrix.lang == 'java' && hashFiles('coverage/java-binding.exec') != '' }}
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'java' &&
+              hashFiles('coverage/java-binding.exec') != '' && hashFiles('coverage/java-binding.xml') != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: java-binding-coverage

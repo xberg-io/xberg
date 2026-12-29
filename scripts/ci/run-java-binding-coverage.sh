@@ -3,6 +3,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+rm -f -- coverage/java-binding.exec coverage/java-binding.xml
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
@@ -42,20 +43,18 @@ if [[ ! -s "$scratch/java.exec" ]]; then
   fi
   exit 1
 fi
-mkdir -p coverage
-cp "$scratch/java.exec" coverage/java-binding.exec
-
 # Report against the exact package classes built by the E2E before hook.
 mvn -B -ntp -Dstyle.color=never -f packages/java/pom.xml "${plugin}:report" \
   "-Djacoco.dataFile=$scratch/java.exec"
 report=packages/java/target/site/jacoco/jacoco.xml
 test -s "$report"
-cp "$report" coverage/java-binding.xml
-python3 - <<'PY'
+report_status=0
+python3 - "$report" <<'PY' || report_status=$?
 import os
+import sys
 import xml.etree.ElementTree as ET
 
-root = ET.parse("coverage/java-binding.xml").getroot()
+root = ET.parse(sys.argv[1]).getroot()
 packages = root.findall("package")
 line = root.find("./counter[@type='LINE']")
 if not packages or any(p.get("name") != "io/xberg" for p in packages) or line is None:
@@ -74,4 +73,11 @@ if path := os.environ.get("GITHUB_STEP_SUMMARY"):
     with open(path, "a", encoding="utf-8") as output:
         output.write(summary)
 PY
+if ((report_status == 0)); then
+  mkdir -p coverage
+  cp "$scratch/java.exec" coverage/java-binding.exec
+  cp "$report" coverage/java-binding.xml
+elif ((test_status == 0)); then
+  exit "$report_status"
+fi
 exit "$test_status"
