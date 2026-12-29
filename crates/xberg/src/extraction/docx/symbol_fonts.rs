@@ -1,0 +1,222 @@
+//! Unicode characters for the symbol fonts of Word documents: Symbol, Wingdings, Wingdings 2,
+//! Wingdings 3 and Webdings.
+//!
+//! These fonts have glyphs of their own at the codes 0x20 to 0xFF, so a code means something
+//! only together with its font: 0x6D is `μ` in Symbol and `❍` in Wingdings. Word writes such
+//! a code as it is or in the Private Use Area (`U+F06D`), both in a `w:sym` and in the text of
+//! a run set in the font. ~keep
+
+use std::borrow::Cow;
+
+use quick_xml::events::BytesStart;
+
+/// A code chart: rows of 16 characters from code 0x20 on. A space other than the first is a
+/// code without a glyph.
+type Chart = [&'static str; 14];
+
+/// The Symbol set of ISO 32000-1, Annex D.5.
+const SYMBOL: Chart = [
+    " !∀#∃%&∋()∗+,−./",
+    "0123456789:;<=>?",
+    "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ",
+    "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
+    "‾αβχδεφγηιϕκλμνο",
+    "πθρστυϖωξψζ{|}∼ ",
+    "                ",
+    "                ",
+    "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
+    "°±″≥×∝∂•÷≠≡≈…⏐⎯↵",
+    "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
+    "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
+    "◊〈®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪",
+    " 〉∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭ ",
+];
+
+/// The charts of the other four fonts are the ones Unicode added the missing characters for
+/// (ISO/IEC JTC1/SC2/WG2 N4384).
+const WINGDINGS: Chart = [
+    " 🖉✂✁👓🕭🕮🕯🕿✆🖂🖃📪📫📬📭",
+    "🗀🗁🗎🗏🗐🗄⏳🖮🖰🖲🖳🖴🖫🖬✇✍",
+    "🖎✌🖏👍👎☜☞☝🖗🖐☺😐☹💣🕱🏳",
+    "🏱✈☼🌢❄🕆✞🕈✠✡☪☯🕉☸♈♉",
+    "♊♋♌♍♎♏♐♑♒♓🙰🙵⚫🔾◼🞏",
+    "🞐❑❒🞟⧫◆❖🞙⌧⮹⌘🏵🏶🙶🙷 ",
+    "🄋➀➁➂➃➄➅➆➇➈➉🄌➊➋➌➍",
+    "➎➏➐➑➒➓🙢🙠🙡🙣🙞🙜🙝🙟∙•",
+    "⬝⭘🞆🞈🞊🞋🔿▪🞎🟁🟅★🟋🟏🟓🟑",
+    "⯐⌖⯎⯏⯑✪✰🕐🕑🕒🕓🕔🕕🕖🕗🕘",
+    "🕙🕚🕛⮰⮱⮲⮳⮴⮵⮶⮷🙪🙫🙕🙔🙗",
+    "🙖🙐🙑🙒🙓⌫⌦⮘⮚⮙⮛⮈⮊⮉⮋🡨",
+    "🡪🡩🡫🡬🡭🡯🡮🡸🡺🡹🡻🡼🡽🡿🡾⇦",
+    "⇨⇧⇩⬄⇳⬁⬀⬃⬂🢬🢭🗶✓🗷🗹 ",
+];
+
+const WINGDINGS_2: Chart = [
+    " 🖊🖋🖌🖍✄✀🕾🕽🗅🗆🗇🗈🗉🗊🗋",
+    "🗌🗍📋🗑🗔🖵🖶🖷🖸🖭🖯🖱🖒🖓🖘🖙",
+    "🖚🖛👈👉🖜🖝🖞🖟🖠🖡👆👇🖢🖣🖑🗴",
+    "🗸🗵☑⮽☒⮾⮿🛇⦸🙱🙴🙲🙳‽🙹🙺",
+    "🙻🙦🙤🙥🙧🙚🙘🙙🙛⓪①②③④⑤⑥",
+    "⑦⑧⑨⑩⓿❶❷❸❹❺❻❼❽❾❿ ",
+    "☉🌕☽☾⸿✝🕇🕜🕝🕞🕟🕠🕡🕢🕣🕤",
+    "🕥🕦🕧🙨🙩⋅🞄⦁●○🞅🞇🞉⊙⦿🞌",
+    "🞍◾■□🞑🞒🞓🞔▣🞕🞖🞗🞘⬩⬥◇",
+    "🞚◈🞛🞜🞝🞞⬪⬧◊🞠◖◗⯊⯋⯀⯁",
+    "⬟⯂⬣⬢⯃⯄🞡🞢🞣🞤🞥🞦🞧🞨🞩🞪",
+    "🞫🞬🞭🞮🞯🞰🞱🞲🞳🞴🞵🞶🞷🞸🞹🞺",
+    "🞻🞼🞽🞾🞿🟀🟂🟄🟆🟉🟊✶🟌🟎🟐🟒",
+    "✹🟃🟇✯🟍🟔⯌⯍※⁂      ",
+];
+
+const WINGDINGS_3: Chart = [
+    " ⭠⭢⭡⭣⭦⭧⭩⭨⭰⭲⭱⭳⭶⭸⭻",
+    "⭽⭤⭥⭪⭬⭫⭭⭍⮠⮡⮢⮣⮤⮥⮦⮧",
+    "⮐⮑⮒⮓⮀⮃⭾⭿⮄⮆⮅⮇⮏⮍⮎⮌",
+    "⭮⭯⎋⌤⌃⌥␣⍽⇪⮸🢠🢡🢢🢣🢤🢥",
+    "🢦🢧🢨🢩🢪🢫🡐🡒🡑🡓🡔🡕🡗🡖🡘🡙",
+    "▲▼△▽◀▶◁▷◣◢◤◥🞀🞂🞁 ",
+    "🞃⯅⯆⯇⯈⮜⮞⮝⮟🠐🠒🠑🠓🠔🠖🠕",
+    "🠗🠘🠚🠙🠛🠜🠞🠝🠟🠀🠂🠁🠃🠄🠆🠅",
+    "🠇🠈🠊🠉🠋🠠🠢🠤🠦🠨🠪🠬🢜🢝🢞🢟",
+    "🠮🠰🠲🠴🠶🠸🠺🠹🠻🢘🢚🢙🢛🠼🠾🠽",
+    "🠿🡀🡂🡁🡃🡄🡆🡅🡇⮨⮩⮪⮫⮬⮭⮮",
+    "⮯🡠🡢🡡🡣🡤🡥🡧🡦🡰🡲🡱🡳🡴🡵🡷",
+    "🡶🢀🢂🢁🢃🢄🢅🢇🢆🢐🢒🢑🢓🢔🢖🢕",
+    "🢗               ",
+];
+
+const WEBDINGS: Chart = [
+    " 🕷🕸🕲🕶🏆🎖🖇🗨🗩🗰🗱🌶🎗🙾🙼",
+    "🗕🗖🗗⏴⏵⏶⏷⏪⏩⏮⏭⏸⏹⏺🗚🗳",
+    "🛠🏗🏘🏙🏚🏜🏭🏛🏠🏖🏝🛣🔍🏔👁👂",
+    "🏞🏕🛤🏟🛳🕬🕫🕨🔈🎔🎕🗬🙽🗭🗪🗫",
+    "⮔✔🚲⬜🛡📦🛱⬛🚑🛈🛩🛰🟈🕴⬤🛥",
+    "🚔🗘🗙❓🛲🚇🚍⛳⦸⊖🚭🗮⏐🗯🗲 ",
+    "🚹🚺🛉🛊🚼👽🏋⛷🏂🏌🏊🏄🏍🏎🚘🗠",
+    "🛢💰🏷💳👪🗡🗢🗣✯🖄🖅🖃🖆🖹🖺🖻",
+    "🕵🕰🖽🖾📋🗒🗓🕮📚🗞🗟🗃🗂🖼🎭🎜",
+    "🎘🎙🎧💿🎞📷🎟🎬📽📹📾📻🎚🎛📺💻",
+    "🖥🖦🖧🕹🎮🕻🕼📟🖁🖀🖨🖩🖿🖪🗜🔒",
+    "🔓🗝📥📤🕳🌣🌤🌥🌦☁🌨🌧🌩🌪🌬🌫",
+    "🌜🌡🛋🛏🍽🍸🛎🛍Ⓟ♿🛆🖈🎓🗤🗥🗦",
+    "🗧🛪🐿🐦🐟🐕🐈🙬🙮🙭🙯🗺🌍🌏🌎🕊",
+];
+
+fn chart(font: &str) -> Option<&'static Chart> {
+    const CHARTS: [(&str, &Chart); 5] = [
+        ("Symbol", &SYMBOL),
+        ("Wingdings", &WINGDINGS),
+        ("Wingdings 2", &WINGDINGS_2),
+        ("Wingdings 3", &WINGDINGS_3),
+        ("Webdings", &WEBDINGS),
+    ];
+    CHARTS
+        .iter()
+        .find_map(|(name, chart)| name.eq_ignore_ascii_case(font).then_some(*chart))
+}
+
+/// The Unicode character `chart` has at `code`, or `None` when there is no glyph.
+fn chart_character(chart: &Chart, code: char) -> Option<char> {
+    let code = match u32::from(code) {
+        code @ 0x20..=0xFF => code as usize,
+        code @ 0xF020..=0xF0FF => (code - 0xF000) as usize,
+        _ => return None,
+    };
+    chart
+        .get((code - 0x20) / 16)?
+        .chars()
+        .nth(code % 16)
+        .filter(|&character| character != ' ' || code == 0x20)
+}
+
+/// The character of a `w:sym` with this `w:font` and `w:char` (#224), or `None` when `w:char`
+/// is not a character code.
+///
+/// The code of a font without a chart is taken as the character itself.
+pub(super) fn symbol_character(font: Option<&str>, code: Option<&str>) -> Option<char> {
+    let code = code?.trim_start_matches("0x").trim_start_matches("0X");
+    let code = u32::from_str_radix(code, 16).ok().and_then(char::from_u32)?;
+    font.and_then(chart)
+        .and_then(|chart| chart_character(chart, code))
+        .or(Some(code))
+}
+
+/// The symbol fonts a run is set in.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct RunSymbolFonts {
+    /// The font of the ASCII characters.
+    ascii: Option<&'static Chart>,
+    /// The font of the characters above them.
+    high_ansi: Option<&'static Chart>,
+}
+
+impl RunSymbolFonts {
+    /// Record the `w:rFonts` of the run's own `w:rPr`. A theme font takes the place of a named one.
+    pub(super) fn apply(&mut self, e: &BytesStart) {
+        let named = |name: &str, theme: &str| {
+            let value = |key: &str| e.attributes().flatten().find(|attr| attr.key.as_ref() == key);
+            match value(theme) {
+                Some(_) => None,
+                None => value(name).and_then(|attr| chart(&attr.value)),
+            }
+        };
+        self.ascii = named("w:ascii", "w:asciiTheme");
+        self.high_ansi = named("w:hAnsi", "w:hAnsiTheme");
+    }
+
+    /// Replace the codes of the run's symbol fonts in `text` by their characters.
+    pub(super) fn decode<'t>(self, text: impl Into<Cow<'t, str>>) -> Cow<'t, str> {
+        let text = text.into();
+        if self.ascii.is_none() && self.high_ansi.is_none() {
+            return text;
+        }
+        let decode = |character: char| {
+            let chart = match character {
+                // A no-break space stays one in every font.
+                '\u{A0}' => None,
+                '\u{F020}'..='\u{F0FF}' => self.high_ansi.or(self.ascii),
+                _ if character.is_ascii() => self.ascii,
+                _ => self.high_ansi,
+            };
+            chart
+                .and_then(|chart| chart_character(chart, character))
+                .unwrap_or(character)
+        };
+        Cow::Owned(text.chars().map(decode).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_chart_row_covers_sixteen_codes() {
+        for chart in [&SYMBOL, &WINGDINGS, &WINGDINGS_2, &WINGDINGS_3, &WEBDINGS] {
+            for row in chart {
+                assert_eq!(row.chars().count(), 16, "{row}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_symbol_is_read_through_the_chart_of_its_font() {
+        for (font, code, expected) in [
+            ("Symbol", "F0B4", '×'),
+            ("Wingdings", "F0FE", '🗹'),
+            ("Wingdings 2", "F052", '☑'),
+            ("Wingdings 3", "F075", '▶'),
+            ("Webdings", "F061", '✔'),
+            ("wingdings", "00fe", '🗹'),
+            // No glyph at that code, and a font whose codes are Unicode already.
+            ("Symbol", "F0F0", '\u{F0F0}'),
+            ("Segoe UI Symbol", "2611", '☑'),
+        ] {
+            assert_eq!(
+                symbol_character(Some(font), Some(code)),
+                Some(expected),
+                "{font} {code}"
+            );
+        }
+    }
+}

@@ -3307,11 +3307,9 @@ fn apply_last_rendered_page_break(
 
 /// Handle a `<w:sym w:font="…" w:char="…"/>` element (#224).
 ///
-/// `w:char` is a hex code point, interpreted against the named symbol font's own
-/// glyph mapping (commonly the U+F0xx Private Use Area for fonts like Wingdings or
-/// Symbol). Without per-font glyph tables, the hex value is mapped directly to a
-/// Unicode scalar; when that's not a valid scalar, a placeholder is inserted and a
-/// `ProcessingWarning` records the degradation (#171).
+/// `w:char` is a hex code of the named font, which `symbol_character` maps to Unicode. When
+/// it isn't a character code, a placeholder is inserted and a `ProcessingWarning` records the
+/// degradation (#171).
 fn apply_symbol(e: &BytesStart, current_run: &mut Option<Run>, warnings: &mut Vec<crate::types::ProcessingWarning>) {
     let mut font: Option<String> = None;
     let mut code: Option<String> = None;
@@ -3323,16 +3321,11 @@ fn apply_symbol(e: &BytesStart, current_run: &mut Option<Run>, warnings: &mut Ve
         }
     }
 
-    let mapped = code
-        .as_deref()
-        .and_then(|c| u32::from_str_radix(c.trim_start_matches("0x").trim_start_matches("0X"), 16).ok())
-        .and_then(char::from_u32);
-
     let Some(run) = current_run else {
         return;
     };
 
-    match mapped {
+    match super::symbol_fonts::symbol_character(font.as_deref(), code.as_deref()) {
         Some(ch) => run.text.push(ch),
         None => {
             run.text.push('\u{FFFD}');
@@ -3883,6 +3876,7 @@ impl<R: Read + Seek> DocxParser<R> {
         let hidden_text =
             (!self.options.include_hidden_text).then(|| super::hidden_text::HiddenText::new(self.styles.as_ref()));
         let mut run_visibility = super::hidden_text::RunVisibility::default();
+        let mut run_symbol_fonts = super::symbol_fonts::RunSymbolFonts::default();
         let mut run_hidden = false;
         // The open paragraph lost a run to hidden text. Left with no text or equation, it is
         // dropped whole, so it adds no empty paragraph and takes no list number.
@@ -3917,6 +3911,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             if let Some(ref url) = current_hyperlink_url {
                                 run.hyperlink_url = Some(url.clone());
                             }
+                            run_symbol_fonts = super::symbol_fonts::RunSymbolFonts::default();
                             current_run = Some(run);
                             run_visibility = super::hidden_text::RunVisibility::default();
                             run_hidden =
@@ -4124,6 +4119,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_hidden =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
+                        "w:rFonts" if current_run.is_some() && !in_run_property_change => run_symbol_fonts.apply(e),
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
                         | "w:highlight" => {
                             if in_run_property_change {
@@ -4303,6 +4299,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_hidden =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
+                        "w:rFonts" if current_run.is_some() && !in_run_property_change => run_symbol_fonts.apply(e),
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
                         | "w:highlight" => {
                             if in_run_property_change {
@@ -4473,7 +4470,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         budget.account_text(text.len())?;
                         field_instruction.push_str(&text);
                     } else if in_text && let Some(ref mut run) = current_run {
-                        let text = e.xml10_content();
+                        let text = run_symbol_fonts.decode(e.xml10_content());
                         budget.check_entity(&text)?;
                         budget.account_text(text.len())?;
                         content_read += usize::from(!text.is_empty());
@@ -4486,7 +4483,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                     } else if in_del_text {
                         content_read += 1;
-                        let text = e.xml10_content();
+                        let text = run_symbol_fonts.decode(e.xml10_content());
                         budget.check_entity(&text)?;
                         budget.account_text(text.len())?;
                         revision_text.push_str(&text);
@@ -4494,7 +4491,7 @@ impl<R: Read + Seek> DocxParser<R> {
                 }
                 Ok(Event::GeneralRef(e)) => {
                     if in_text && let Some(ref mut run) = current_run {
-                        let text = crate::utils::xml_utils::resolve_general_ref(&e);
+                        let text = run_symbol_fonts.decode(crate::utils::xml_utils::resolve_general_ref(&e));
                         budget.account_text(text.len())?;
                         content_read += usize::from(!text.is_empty());
                         run.text.push_str(&text);
@@ -4505,7 +4502,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             revision_text.push_str(&text);
                         }
                     } else if in_del_text {
-                        let text = crate::utils::xml_utils::resolve_general_ref(&e);
+                        let text = run_symbol_fonts.decode(crate::utils::xml_utils::resolve_general_ref(&e));
                         budget.account_text(text.len())?;
                         revision_text.push_str(&text);
                     }

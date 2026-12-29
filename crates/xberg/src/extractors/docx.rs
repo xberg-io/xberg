@@ -6534,10 +6534,10 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        let expected = "Value:\u{F0E0}\u{2011}after";
+        let expected = "Value:\u{1F86A}\u{2011}after";
         assert!(
             result.content.contains(expected),
-            "w:sym should map to its Unicode scalar and w:noBreakHyphen to U+2011: {}",
+            "w:sym should map to the arrow it shows and w:noBreakHyphen to U+2011: {}",
             result.content
         );
         assert!(
@@ -6545,6 +6545,54 @@ mod tests {
             "a non-page w:br (column/textWrapping) should insert a newline: {}",
             result.content
         );
+    }
+
+    #[tokio::test]
+    async fn a_run_in_a_symbol_font_is_read_as_the_characters_it_shows() {
+        let run = |properties: &str, text: &str| format!("<w:r><w:rPr>{properties}</w:rPr>{text}</w:r>");
+        let font = |name: &str| format!(r#"<w:rFonts w:ascii="{name}" w:hAnsi="{name}"/>"#);
+        let cases = [
+            (run(&font("Symbol"), "<w:t>m</w:t>"), "μ"),
+            (run(&font("Symbol"), "<w:t>\u{F06D}</w:t>"), "μ"),
+            (run(&font("Symbol"), "<w:t>&#xF06D;</w:t>"), "μ"),
+            (run("", r#"<w:sym w:font="Symbol" w:char="F06D"/>"#), "μ"),
+            (run(&font("Wingdings 2"), "<w:t>R</w:t>"), "☑"),
+            (run(&font("Wingdings"), "<w:t>\u{FE}</w:t>"), "🗹"),
+            (run(&font("Symbol"), "<w:t>\u{A0}</w:t>"), "\u{A0}"),
+            (run(&font("Arial"), "<w:t>m</w:t>"), "m"),
+            (
+                run(
+                    r#"<w:rFonts w:ascii="Symbol" w:asciiTheme="minorHAnsi"/>"#,
+                    "<w:t>m</w:t>",
+                ),
+                "m",
+            ),
+            // The font before a tracked change of the formatting.
+            (
+                run(
+                    &format!(
+                        r#"<w:rPrChange w:id="1" w:author="A"><w:rPr>{}</w:rPr></w:rPrChange>"#,
+                        font("Symbol")
+                    ),
+                    "<w:t>m</w:t>",
+                ),
+                "m",
+            ),
+        ];
+        for (run, expected) in cases {
+            let document_xml = format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>5</w:t></w:r>{run}<w:r><w:t>g</w:t></w:r></w:p></w:body></w:document>"#
+            );
+            let internal = DocxExtractor::new()
+                .extract_content(&build_test_docx(&document_xml), DOCX_MIME, &ExtractionConfig::default())
+                .await
+                .unwrap();
+            assert_eq!(
+                crate::rendering::render_plain(&internal).trim(),
+                format!("5{expected}g"),
+                "{run}"
+            );
+        }
     }
 
     #[tokio::test]
