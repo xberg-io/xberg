@@ -256,9 +256,10 @@ fn line_of(inks: &[Ink], y: f32) -> &[Ink] {
 /// Drop each inferred space between a number and a point of its baseline that fills the space later:
 /// ink drawn after the space, that starts where the space does and ends before the next ink starts.
 /// A point after anything else, such as a white point after a colon, leaves the space. Longer ink,
-/// such as a line of underscores under two words, runs through the gap and does not fill it. A pen that steps back
-/// over ink already drawn leaves its space too, and so does a line with right-to-left letters, whose
-/// spaces the reading order needs. ~keep
+/// such as a line of underscores under two words, runs through the gap and does not fill it. The number
+/// before the space must end there: a pen that steps back into that number leaves its space. A longer
+/// string that starts before the number can run over the space, as operators drawn around the digits
+/// do. A line with right-to-left letters keeps its spaces too, which the reading order needs. ~keep
 fn drop_filled_spaces(spans: &mut Vec<TextSpan>, right_to_left: &[f32]) {
     if !spans.iter().any(|span| span.offset_semantic) {
         return;
@@ -282,12 +283,8 @@ fn drop_filled_spaces(spans: &mut Vec<TextSpan>, right_to_left: &[f32]) {
             .iter()
             .filter(|ink| ink.left < space.bbox.x - fit)
             .max_by(|a, b| a.left.total_cmp(&b.left))
-            .is_some_and(|ink| ink.last.is_ascii_digit());
-        let overlaps_ink = line
-            .iter()
-            .any(|ink| ink.left < space.bbox.x - fit && ink.right > space.bbox.x + fit);
+            .is_some_and(|ink| ink.last.is_ascii_digit() && ink.right <= space.bbox.x + fit);
         let filled = after_digit
-            && !overlaps_ink
             && line.iter().any(|ink| {
                 ink.first == '.'
                     && (ink.left - space.bbox.x).abs() <= fit
@@ -858,6 +855,15 @@ mod tests {
     fn cut_around_ink_keeps_inferred_space_inside_a_digit_span() {
         let spans = cut_around(vec![filler(0.0, 20.0), inferred_space(5.0), point(5.0)]);
         assert_eq!(texts(&spans), ["1", " ", "."]);
+    }
+
+    /// Operators drawn as one string around the digits, before them, run over the space.
+    #[test]
+    fn cut_around_ink_drops_the_inferred_space_a_longer_string_runs_over() {
+        let mut operators = filler(0.0, 40.0);
+        operators.text = "=+".to_string();
+        let spans = cut_around(vec![operators, filler(2.0, 3.0), inferred_space(5.0), point(5.0)]);
+        assert_eq!(texts(&spans), ["=+", "1", "."]);
     }
 
     #[test]
