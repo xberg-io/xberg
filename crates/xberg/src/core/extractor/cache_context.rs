@@ -722,6 +722,10 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     if handles(crate::extractors::HwpExtractor::new().supported_mime_types()) {
         return true;
     }
+    #[cfg(feature = "hwpx")]
+    if handles(crate::extractors::HwpxExtractor::new().supported_mime_types()) {
+        return true;
+    }
     #[cfg(feature = "email")]
     {
         use crate::extractors::{EmailExtractor, PstExtractor};
