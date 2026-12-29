@@ -1075,18 +1075,18 @@ fn drop_picture_records(table: &mut Table) {
     table.cell_annotations.retain(|record| !is_picture_record(record));
 }
 
-fn render_json_without_picture_records(doc: &mut InternalDocument) -> String {
+fn render_json_without_picture_records(doc: &mut InternalDocument) -> crate::Result<String> {
     let has_records = doc
         .tables
         .iter()
         .any(|table| table.cell_annotations.iter().any(is_picture_record));
     if !has_records {
-        return crate::rendering::render_json(doc);
+        return crate::plugins::registry::RendererRegistry::render_builtin("json", doc);
     }
     // The page renderings that follow still need the records. ~keep
     let tables = doc.tables.clone();
     doc.tables.iter_mut().for_each(drop_picture_records);
-    let json = crate::rendering::render_json(doc);
+    let json = crate::plugins::registry::RendererRegistry::render_builtin("json", doc);
     doc.tables = tables;
     json
 }
@@ -1120,6 +1120,8 @@ fn compute_formatted_content_observed(
     let (formatted_content, formatted_pages) = match output_format {
         crate::core::config::OutputFormat::Plain => (None, None),
         // A registered renderer that has taken a built-in name serves that format too.
+        // Otherwise use the immutable built-ins so removal or concurrent replacement cannot
+        // change the selected rendering path halfway through the call.
         format if format.uses_replaced_renderer(plugins) => (
             compute_registry_formatted_content(plugins, doc, format, observer, plain),
             None,
@@ -1161,7 +1163,8 @@ fn compute_formatted_content_observed(
             let content = if doc.supplied_content.is_some() && doc.metadata.output_format.as_deref() == Some("json") {
                 doc.supplied_content.take()
             } else {
-                Some(render_json_without_picture_records(doc))
+                let rendered = render_json_without_picture_records(doc);
+                rendered_document_or_warn(doc, "json", rendered)
             };
             (content, None)
         }
@@ -1170,7 +1173,8 @@ fn compute_formatted_content_observed(
             {
                 doc.supplied_content.take()
             } else {
-                Some(crate::rendering::render_doctags(doc))
+                let rendered = crate::plugins::registry::RendererRegistry::render_builtin("doctags", doc);
+                rendered_document_or_warn(doc, "doctags", rendered)
             };
             (content, None)
         }
@@ -1190,6 +1194,32 @@ fn compute_formatted_content_observed(
         }
     }
     (formatted_content, formatted_pages)
+}
+
+/// Report a built-in rendering failure using the same warning as a registered renderer.
+fn rendered_document_or_warn(
+    doc: &mut InternalDocument,
+    name: &str,
+    rendered: crate::Result<String>,
+) -> Option<String> {
+    match rendered {
+        Ok(text) => Some(text),
+        Err(error) => {
+            report_renderer_failure(doc, name, error);
+            None
+        }
+    }
+}
+
+/// Record a renderer failure for callers that cannot see tracing output.
+fn report_renderer_failure(doc: &mut InternalDocument, name: &str, error: crate::XbergError) {
+    tracing::warn!(renderer = %name, error = %error, "Renderer failed, falling back to plain");
+    // API and binding consumers observe processing warnings rather than tracing output. ~keep
+    crate::core::diagnostics::push_warning(
+        &mut doc.processing_warnings,
+        "output-format",
+        format!("requested output format '{name}' was not rendered ({error}); returned plain text instead"),
+    );
 }
 
 /// Render `doc` with the renderer of `plugins` registered under the name of `output_format`.
@@ -1238,19 +1268,7 @@ fn compute_registry_formatted_content(
             Some(rendered)
         }
         Err(e) => {
-            tracing::warn!(renderer = %name, error = %e, "Renderer failed, falling back to plain");
-            // #208: `tracing::warn!` is invisible to API/binding consumers — the
-            // only channel they can observe is `processing_warnings`. Without
-            // this, a failing or unregistered renderer silently produces plain
-            // text with no way for the caller to detect the fallback. ~keep
-            crate::core::diagnostics::push_warning(
-                &mut doc.processing_warnings,
-                "output-format",
-                format!(
-                    "requested output format '{name}' was not rendered ({e}); \
-                     returned plain text instead"
-                ),
-            );
+            report_renderer_failure(doc, name, e);
             None
         }
     }
