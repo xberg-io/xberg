@@ -5,7 +5,7 @@
 	"docs": {
 		"topic": "format_specific",
 		"title": "MOBI6 e-book extraction",
-		"description": "Extract a synthetic chapter from an unencrypted UTF-8 MOBI6 book.",
+		"description": "Extract a synthetic chapter from an unencrypted UTF-8 MOBI6 book. Rust applications enable the `mobi` feature.",
 		"side_effects": "safe"
 	},
 	"tags": [
