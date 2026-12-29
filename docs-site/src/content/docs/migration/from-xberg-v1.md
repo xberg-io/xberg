@@ -1485,6 +1485,19 @@ fn capabilities(&self) -> OcrCapabilities {
 The five methods still compile and feed the default `capabilities()`. They are how a backend written in another
 language declares its capabilities. On a built-in backend they return the defaults, so read `capabilities()`.
 
+Rust backends can also opt into two routing capabilities, both of which default to `false`:
+
+- Set `stock_tesseract_profile` if Xberg should choose Tesseract's page segmentation mode when the caller
+  leaves it unset and apply the corresponding recovery reads.
+- Set `deskews_raster` if the backend itself levels images when deskew is requested. PDF extraction then
+  rejects a deskew request, including inherited `preprocessing.deskew`, because the leveled boxes cannot
+  be mapped back to the original page. An explicit `backend_options.deskew = false` overrides that
+  preprocessing setting.
+
+The names `tesseract`, `paddle-ocr` (including `paddleocr`) and `sceptre` carry their legacy routing
+defaults when used by a replacement. A replacement that declares `deskews_raster` follows the custom
+backend deskew rule even under a built-in name.
+
 `process_image_owned` takes `bytes::Bytes`; add the `bytes` crate to your dependencies:
 
 ```rust
