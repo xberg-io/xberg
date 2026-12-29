@@ -1,0 +1,80 @@
+"""Make the files of this directory. The words are invented.
+
+Usage: generate.py <DejaVuSans.ttf>
+Run it in an empty directory. It needs Pillow.
+"""
+
+import pathlib
+import sys
+import zlib
+
+from PIL import Image, ImageDraw, ImageFont
+
+FAMILIES = "Lindqvist Okafor Tanaka Beaumont Castillo Novak Haugen Moreau Petrov Vasquez".split()
+BRIDGES = "Granite Willow Falcon Juniper Copper Heron Marble Cedar Osprey Garnet".split()
+HEAD = ["Family", "Bridge", "Start", "Finish", "Hours"]
+ROWS = [[f, b, f"{6 + i}:0{i}", f"{14 + i}:1{i}", f"{21 + i}.{i}"] for i, (f, b) in enumerate(zip(FAMILIES, BRIDGES))]
+VESSELS = "Marigold Sandpiper Thornbury Wexford Kittiwake Halcyon".split()
+CARGOES = "timber barley copper gravel linen salt".split()
+LOADS = [["Vessel", "Cargo", "Berth", "Tonnes"]]
+LOADS += [[v, c, f"{31 + i}", f"{407 + 13 * i}"] for i, (v, c) in enumerate(zip(VESSELS, CARGOES))]
+TITLE = (58, 768, 12, "Quarterly overview")
+NOTE = (58, 28, 10, "Posted at the lock house door")
+SIDE = ["The keeper opens", "the lower gate at", "dawn and closes it", "after the last boat", "has left the basin"]
+PIXELS = 300 / 72
+
+
+def table(rows, top, step=14, left=58, width=100):
+    """The words of a table: its first row stands at `top` points."""
+    return [(left + width * x, top - step * y, 10, cell) for y, row in enumerate(rows) for x, cell in enumerate(row)]
+
+
+def write(name, drawn, typed, turned=False):
+    """A picture of the `drawn` words at 300 dpi, and the `typed` lines (x, y, text), all in points on the page as it
+    is shown. A turned page has its content on its side and a `/Rotate` that puts it upright."""
+    image = Image.new("L", (2550, 3300), 255)
+    draw = ImageDraw.Draw(image)
+    for x, y, size, text in drawn:
+        font = ImageFont.truetype(sys.argv[1], round(size * PIXELS))
+        draw.text((x * PIXELS, (792 - y) * PIXELS), text, 0, font, anchor="ls")
+    picture = zlib.compress(image.tobytes(), 9)
+    ops = "q 0 612 -792 0 792 0 cm /S Do Q" if turned else "q 612 0 0 792 0 0 cm /S Do Q"
+    for x, y, text in typed:
+        place = f"0 1 -1 0 {792 - y} {x}" if turned else f"1 0 0 1 {x} {y}"
+        ops += f"\nBT /F1 10 Tf {place} Tm ({text}) Tj ET"
+    box = b"/MediaBox [0 0 792 612] /Rotate 90" if turned else b"/MediaBox [0 0 612 792]"
+    bodies = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R %s /Contents 4 0 R"
+        b" /Resources << /Font << /F1 5 0 R >> /XObject << /S 6 0 R >> >> >>" % box,
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(ops), ops.encode()),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /XObject /Subtype /Image /Width 2550 /Height 3300 /ColorSpace /DeviceGray /BitsPerComponent 8"
+        b" /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream" % (len(picture), picture),
+    ]
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for number, body in enumerate(bodies, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref = len(out)
+    out += b"xref\n0 7\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    out += b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % xref
+    pathlib.Path(name).write_bytes(out)
+
+
+FAMILY = table([HEAD, *ROWS], 700)
+UPPER, LOWER = "Zephyr bulletin", "Harbour ledger"
+
+write("title_above.pdf", [TITLE, *FAMILY], [(58, 735, UPPER)])
+write("line_below.pdf", [NOTE, *FAMILY], [(58, 290, UPPER)])
+write("text_on_both_sides.pdf", [TITLE, *FAMILY, NOTE], [(58, 735, UPPER), (58, 290, LOWER)])
+write("table_alone.pdf", FAMILY, [(58, 735, UPPER), (58, 290, LOWER)])
+write("two_tables.pdf", [TITLE, *FAMILY, *table(LOADS, 380), NOTE], [(58, 470, UPPER), (58, 180, LOWER)])
+narrow = table([row[:3] for row in [HEAD, *ROWS]], 700, width=90)
+side = [(400, 700 - 14 * row, 10, line) for row, line in enumerate(SIDE)]
+write("text_column_beside.pdf", [TITLE, *narrow, *side], [(58, 735, UPPER), (58, 290, LOWER)])
+write("turned.pdf", [TITLE, *FAMILY, NOTE], [(58, 735, UPPER), (58, 290, LOWER)], turned=True)
+# The typed line stands in the free band between the two halves of the table.
+halves = [*table([HEAD, *ROWS[:5]], 700), *table(ROWS[5:], 600)]
+write("line_inside.pdf", [TITLE, *halves, NOTE], [(58, 615, UPPER)])
