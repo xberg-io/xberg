@@ -3,6 +3,8 @@
 //! A range formatted as an Excel table names its columns in the table part and, unless
 //! `headerRowCount="0"`, shows those names as the first row of its `ref`.
 
+use crate::extraction::package::Package;
+use crate::extractors::security::SecurityLimits;
 use roxmltree::Document;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Read, Seek};
@@ -14,8 +16,6 @@ use super::final_view::{
 
 /// Table parts read per workbook; a package naming more keeps the first ones.
 const MAX_TABLE_PARTS: usize = 256;
-/// Bytes read per table part, which holds only the table's range, column names and options.
-const MAX_TABLE_PART_SIZE: usize = 4 * 1024 * 1024;
 /// Excel's last column, 0-based (`XFD`).
 const MAX_COLUMN_INDEX: u32 = 16_383;
 
@@ -61,20 +61,23 @@ impl DeclaredTableHeaders {
     }
 }
 
-/// Read the declared header rows of an XLSX package; each member read is bounded by `limit`.
-/// Anything that is not a readable XLSX package (XLS, ODS, a damaged part) declares none.
-pub(crate) fn read_xlsx_table_headers<R: Read + Seek>(reader: R, limit: usize) -> DeclaredTableHeaders {
-    let Ok(mut archive) = zip::ZipArchive::new(reader) else {
+/// Read declared header rows under the caller's package limits. Anything that is not a readable
+/// XLSX package (XLS, ODS, a damaged part) declares none.
+pub(crate) fn read_xlsx_table_headers<R: Read + Seek>(reader: R, limits: &SecurityLimits) -> DeclaredTableHeaders {
+    // The workbook has already been validated by the spreadsheet reader. Validate this separate
+    // archive too, then share one Package budget across table-part reads.
+    let Ok(mut package) = Package::open(reader, limits) else {
         return DeclaredTableHeaders::default();
     };
-    let Some(workbook_part) = workbook_part_path(&mut archive, limit) else {
+    let limit = limits.max_archive_size;
+    let Some(workbook_part) = workbook_part_path(package.archive_mut(), limit) else {
         return DeclaredTableHeaders::default();
     };
     let (workbook_dir, workbook_name) = split_part_path(&workbook_part);
     let relationships_part = format!("{workbook_dir}_rels/{workbook_name}.rels");
     let (Some(workbook), Some(relationships)) = (
-        read_zip_member(&mut archive, &workbook_part, limit),
-        read_zip_member(&mut archive, &relationships_part, limit),
+        read_zip_member(package.archive_mut(), &workbook_part, limit),
+        read_zip_member(package.archive_mut(), &relationships_part, limit),
     ) else {
         return DeclaredTableHeaders::default();
     };
@@ -82,14 +85,15 @@ pub(crate) fn read_xlsx_table_headers<R: Read + Seek>(reader: R, limit: usize) -
         return DeclaredTableHeaders::default();
     };
 
-    let part_limit = limit.min(MAX_TABLE_PART_SIZE);
     let mut seen_parts: HashSet<String> = HashSet::new();
     let mut sheets = HashMap::new();
     for (name, sheet_path) in paths {
         let (sheet_dir, sheet_name) = split_part_path(&sheet_path);
-        let Some(sheet_relationships) =
-            read_zip_member(&mut archive, &format!("{sheet_dir}_rels/{sheet_name}.rels"), limit)
-        else {
+        let Some(sheet_relationships) = read_zip_member(
+            package.archive_mut(),
+            &format!("{sheet_dir}_rels/{sheet_name}.rels"),
+            limit,
+        ) else {
             continue;
         };
         let mut tables = Vec::new();
@@ -100,16 +104,31 @@ pub(crate) fn read_xlsx_table_headers<R: Read + Seek>(reader: R, limit: usize) -
             if !seen_parts.insert(part.clone()) {
                 continue;
             }
-            if let Some(table) = read_zip_member(&mut archive, &part, part_limit).and_then(|xml| declared_table(&xml)) {
+            if let Some(table) = read_table_part(&mut package, &part).and_then(|xml| declared_table(&xml)) {
                 tables.push(table);
             }
         }
         if !tables.is_empty() {
-            let origin = value_origin(&mut archive, &sheet_path, limit);
+            let origin = value_origin(package.archive_mut(), &sheet_path, limit);
             sheets.insert(name, SheetTables { origin, tables });
         }
     }
     DeclaredTableHeaders { sheets }
+}
+
+/// Resolve names the same way as other spreadsheet parts, then charge the actual expanded
+/// bytes to the package. The metadata and worksheet-origin scans retain their existing bounds.
+fn read_table_part<R: Read + Seek>(package: &mut Package<R>, path: &str) -> Option<Vec<u8>> {
+    let archive = package.archive_mut();
+    let name = if archive.index_for_name(path).is_some() {
+        path.to_owned()
+    } else {
+        archive.file_names().find_map(|name| {
+            let name = name.ok()?;
+            part_names_match(name.as_ref(), path).then(|| name.into_owned())
+        })?
+    };
+    package.read_member(&name).ok().flatten()
 }
 
 /// The table parts a worksheet's relationships name, resolved against the worksheet's directory.
@@ -278,13 +297,21 @@ mod tests {
     /// One worksheet whose relationships name `table1.xml` `repeats` times and `distinct` other
     /// table parts once each.
     fn package_with_table_relationships(repeats: usize, distinct: usize) -> Vec<u8> {
+        package_with_table_padding(repeats, distinct, 0)
+    }
+
+    fn package_with_table_padding(repeats: usize, distinct: usize, padding: usize) -> Vec<u8> {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
 
         let table = |index: usize| {
-            format!(
+            let mut xml = format!(
                 r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ref="A1:A2"><tableColumns count="1"><tableColumn id="1" name="T{index}"/></tableColumns></table>"#
-            )
+            );
+            if index == 1 {
+                xml.extend(std::iter::repeat_n(' ', padding));
+            }
+            xml
         };
         let relationship = |id: usize, part: usize| {
             format!(
@@ -323,7 +350,11 @@ mod tests {
         {
             let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buffer));
             for (name, data) in &parts {
-                zip.start_file(name.as_str(), SimpleFileOptions::default()).unwrap();
+                zip.start_file(
+                    name.as_str(),
+                    SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+                )
+                .unwrap();
                 zip.write_all(data.as_bytes()).unwrap();
             }
             zip.finish().unwrap();
@@ -334,7 +365,7 @@ mod tests {
     #[test]
     fn repeated_table_relationships_are_read_once() {
         let package = package_with_table_relationships(1000, 0);
-        let headers = read_xlsx_table_headers(std::io::Cursor::new(package), usize::MAX);
+        let headers = read_xlsx_table_headers(std::io::Cursor::new(package), &SecurityLimits::default());
         let sheet = &headers.sheets["S"];
         assert_eq!(sheet.tables.len(), 1);
         assert_eq!(sheet.origin, Some((0, 0)));
@@ -342,9 +373,29 @@ mod tests {
     }
 
     #[test]
+    fn table_parts_follow_the_configured_member_limit() {
+        // Whitespace after the document element keeps the XML valid while crossing the old cap.
+        let package = package_with_table_padding(1, 0, 4 * 1024 * 1024 + 1);
+        let roomy = SecurityLimits {
+            max_content_size: 5 * 1024 * 1024,
+            ..Default::default()
+        };
+        let headers = read_xlsx_table_headers(std::io::Cursor::new(&package), &roomy);
+        assert!(headers.declares("S", &["T1".to_owned()]));
+        assert!(!headers.declares("S", &["different".to_owned()]));
+
+        let tight = SecurityLimits {
+            max_content_size: 4 * 1024 * 1024,
+            ..Default::default()
+        };
+        let headers = read_xlsx_table_headers(std::io::Cursor::new(&package), &tight);
+        assert!(!headers.declares("S", &["T1".to_owned()]));
+    }
+
+    #[test]
     fn table_parts_beyond_the_workbook_cap_are_not_read() {
         let package = package_with_table_relationships(3, MAX_TABLE_PARTS + 10);
-        let headers = read_xlsx_table_headers(std::io::Cursor::new(package), usize::MAX);
+        let headers = read_xlsx_table_headers(std::io::Cursor::new(package), &SecurityLimits::default());
         assert_eq!(headers.sheets["S"].tables.len(), MAX_TABLE_PARTS);
     }
 }
