@@ -13,7 +13,7 @@ use crate::geometry::Rect;
 use crate::layout::{TextChar, TextSpan};
 use crate::optional_content::ExcludedLayers;
 
-use super::{PdfDocument, ReadingOrder};
+use super::{MutexExt, PdfDocument, ReadingOrder};
 
 mod angled;
 mod single_space;
@@ -32,13 +32,38 @@ impl PdfDocument {
     /// The spans of placed text that page `page_index` shows, cut to the words that the text of the
     /// page does not hold, in the order of the read from top to bottom.
     pub fn shown_placed_spans(&self, page_index: usize) -> Result<Vec<TextSpan>> {
-        if !self.page_holds_placed_tag(page_index)? {
+        // Never hold the snapshot lock while parsing or calling an interrupt callback.
+        let (generation, cached) = {
+            let state = self.shown_reader_state.lock_or_recover();
+            (state.generation, state.reader.clone())
+        };
+        // Do not construct a reader with an unauthenticated handler.
+        if self.is_encrypted_unreadable() || !self.page_holds_placed_tag(page_index)? {
             return Ok(Vec::new());
         }
         let hidden_layers = crate::optional_content::compute_default_off_layers(self);
         let (held, held_spans) = self.glyphs_of_the_page(page_index, hidden_layers.clone())?;
-        let Some(reader) = self.shown_reader.get_or_init(|| self.new_shown_reader()) else {
-            return Ok(Vec::new());
+        let reader = match cached {
+            Some(reader) => reader,
+            None => {
+                let Some(reader) = self.new_shown_reader() else {
+                    return Ok(Vec::new());
+                };
+                let reader: std::sync::Arc<PdfDocument> = reader.into();
+                let mut state = self.shown_reader_state.lock_or_recover();
+                if state.generation != generation {
+                    return Ok(Vec::new());
+                }
+                if let Some(existing) = &state.reader {
+                    let existing = std::sync::Arc::clone(existing);
+                    drop(state);
+                    drop(reader);
+                    existing
+                } else {
+                    state.reader = Some(std::sync::Arc::clone(&reader));
+                    reader
+                }
+            }
         };
         let shown = reader.extract_spans_filtered_with_reading_order_with_layers(
             page_index,
@@ -55,7 +80,23 @@ impl PdfDocument {
         );
         // The read of the page can print placed text that the judged read rejects. What it prints is
         // never added, whatever layer drew it.
-        Ok(spans_not_held(&shown, &held, &held_spans, &page))
+        let additions = spans_not_held(&shown, &held, &held_spans, &page);
+        // A state change during either read makes this pair inconsistent. Do not publish it.
+        if self.shown_reader_state.lock_or_recover().generation != generation {
+            return Ok(Vec::new());
+        }
+        Ok(additions)
+    }
+
+    /// Drop the cached snapshot after a change to the state it copies. Readers already in use
+    /// retain their own snapshot and reject its results if this generation has changed.
+    pub(super) fn invalidate_shown_reader(&self) {
+        let old = {
+            let mut state = self.shown_reader_state.lock_or_recover();
+            state.generation = state.generation.wrapping_add(1);
+            state.reader.take()
+        };
+        drop(old);
     }
 
     /// The places of the glyphs that the read of the page gives. A glyph at one of them is not added.
@@ -86,6 +127,7 @@ impl PdfDocument {
         *crate::cache::MutexExt::lock_or_recover(&reader.encryption_handler) =
             crate::cache::MutexExt::lock_or_recover(&self.encryption_handler).clone();
         reader.set_keep_white_text(self.keep_white_text.load(Ordering::Relaxed));
+        *reader.erase_regions.lock_or_recover() = self.erase_regions.lock_or_recover().clone();
         reader.placed_text_by_visibility.store(true, Ordering::Relaxed);
         Some(Box::new(reader))
     }
