@@ -13,7 +13,10 @@
 /// Internal state, not configuration: never serialized and not part of the bindings.
 #[doc(hidden)]
 #[cfg_attr(alef, alef(skip))]
-#[cfg_attr(not(all(feature = "pdf", feature = "ocr-pipeline")), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "pdf", feature = "ocr-pipeline")),
+    allow(dead_code)
+)]
 #[derive(Debug)]
 pub struct VlmEscalationBudget {
     shared: std::sync::Arc<SharedAllowance>,
