@@ -107,6 +107,14 @@ impl Observer {
             return;
         }
         if self.visited == self.max_objects {
+            push_warning(
+                &mut self.warnings,
+                super::RTF_WARNING_SOURCE,
+                format!(
+                    "Skipped additional RTF embedded objects after the limit of {}",
+                    self.max_objects
+                ),
+            );
             return;
         }
         self.visited += 1;
@@ -280,8 +288,7 @@ mod tests {
     use crate::plugins::InternalDocumentExtractor;
     use std::io::Write;
 
-    #[tokio::test]
-    async fn rtf_extracts_only_a_live_embedded_package_and_keeps_its_preview() {
+    fn synthetic_object_data() -> String {
         let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
         compound
             .create_stream("Package")
@@ -302,7 +309,12 @@ mod tests {
         }
         native.extend_from_slice(&wrapper);
         let hex = hex::encode(native);
-        let data = format!(r"{{\*\objdata {hex}}}");
+        format!(r"{{\*\objdata {hex}}}")
+    }
+
+    #[tokio::test]
+    async fn rtf_extracts_only_a_live_embedded_package_and_keeps_its_preview() {
+        let data = synthetic_object_data();
         let mut rtf = String::from(r"{\rtf1 Before ");
         rtf.push_str(&format!(r"{{\object\objemb {data}{{\result Preview}}}}"));
         rtf.push_str(&format!(r"{{\object\objlink {data}}}"));
@@ -340,5 +352,32 @@ mod tests {
             assert!(text.contains("Before") && text.contains("Preview") && text.contains("After"));
             assert_eq!(baseline.get_or_insert_with(|| text.clone()).as_str(), text.as_str());
         }
+    }
+
+    #[tokio::test]
+    async fn rtf_warns_once_when_the_object_limit_skips_multiple_children() {
+        let data = synthetic_object_data();
+        let object = format!(r"{{\object\objemb {data}}}");
+        let rtf = format!(r"{{\rtf1 Before {object}{object}{object} After}}");
+        let config = ExtractionConfig {
+            max_archive_depth: 1,
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_files_in_archive: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let doc = super::super::RtfExtractor::new()
+            .extract_content(rtf.as_bytes(), "application/rtf", &config)
+            .await
+            .expect("extract RTF with partial children");
+        assert_eq!(doc.children.as_deref().unwrap_or_default().len(), 1);
+        assert_eq!(
+            doc.processing_warnings
+                .iter()
+                .filter(|warning| warning.message.contains("Skipped additional RTF embedded objects"))
+                .count(),
+            1
+        );
     }
 }
