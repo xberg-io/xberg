@@ -163,14 +163,17 @@ jobs:
           SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes,interactive=no,symbolicate=full,threads=all,registers=all,images=all,demangle=yes"
         run: |
           umask 077
-          log=$(mktemp "$RUNNER_TEMP/swift-native-hook.XXXXXX")
-          trap 'rm -f -- "$log"' EXIT
+          diagnostics=$(mktemp -d "$RUNNER_TEMP/swift-native-hook.XXXXXX")
+          trap 'rm -rf -- "$diagnostics"' EXIT
+          log="$diagnostics/stderr"
+          messages="$diagnostics/cargo.jsonl"
           start=$SECONDS
           status=0
-          RUST_LOG=info sh -c 'printf "%s\n" swift-native-shell-entered; exec cargo build --release -p xberg-swift' >"$log" 2>&1 || status=$?
+          RUST_LOG=info sh -c 'printf "%s\n" swift-native-shell-entered >&2; exec cargo build --release -p xberg-swift --message-format=json' >"$messages" 2>"$log" || status=$?
           echo "Swift native preflight exit status: $status; elapsed seconds: $((SECONDS - start))"
-          python3 - "$log" <<'PYTHON' || echo "Swift native preflight classification unavailable"
+          python3 - "$log" "$messages" <<'PYTHON' || echo "Swift native preflight classification unavailable"
           import collections
+          import json
           import re
           import sys
 
@@ -185,20 +188,56 @@ jobs:
               "pkg-config": r"(?i)could not (?:run|find) pkg-config|pkg-config exited|system library .* was not found",
               "process-killed": r"(?i)signal: [0-9]+|sigkill|killed: 9|out of memory",
               "mise-startup": r"(?i)\bmise\b.*\b(?:error|failed)\b|error loading config|not trusted",
+              "compiler-panic": r"(?i)internal compiler error|thread .* panicked at",
+              "filesystem": r"(?i)failed to (?:write|create|remove|rename|copy|build archive)|permission denied|read-only file system",
+              "text-error": r"(?im)^\s*error(?:\[E\d{4}\])?:",
           }
           categories = {key: re.compile(pattern) for key, pattern in patterns.items()}
           rustc_error = re.compile(r"^\s*error\[(E\d{4})\]:")
           counts = collections.Counter()
           codes = collections.Counter()
+
+          def classify(text, count_codes=True):
+              text = ansi.sub("", text)
+              for label, pattern in categories.items():
+                  if pattern.search(text):
+                      counts[label] += 1
+              match = rustc_error.match(text)
+              if match and count_codes:
+                  codes[match[1]] += 1
+
           with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
               for line in log:
-                  line = ansi.sub("", line)
-                  for label, pattern in categories.items():
-                      if pattern.search(line):
-                          counts[label] += 1
-                  match = rustc_error.match(line)
-                  if match:
-                      codes[match[1]] += 1
+                  classify(line)
+
+          with open(sys.argv[2], encoding="utf-8", errors="replace") as messages:
+              for line in messages:
+                  try:
+                      record = json.loads(line)
+                  except ValueError:
+                      classify(line)
+                      continue
+                  if not isinstance(record, dict):
+                      continue
+                  reason = record.get("reason")
+                  if reason == "compiler-message":
+                      message = record.get("message")
+                      if not isinstance(message, dict) or message.get("level") != "error":
+                          continue
+                      counts["compiler-error"] += 1
+                      code = message.get("code")
+                      code_id = code.get("code") if isinstance(code, dict) else None
+                      if isinstance(code_id, str) and re.fullmatch(r"E[0-9]{4}", code_id):
+                          codes[code_id] += 1
+                      rendered = message.get("rendered")
+                      if isinstance(rendered, str):
+                          classify(rendered, count_codes=False)
+                  elif reason == "compiler-artifact":
+                      counts["compiler-artifact"] += 1
+                  elif reason == "build-script-executed":
+                      counts["build-script-executed"] += 1
+                  elif reason == "build-finished":
+                      counts["build-finished-success" if record.get("success") is True else "build-finished-failed"] += 1
           for label, count in sorted(counts.items()):
               print(f"Swift native preflight {label}: {count}")
           for code, count in sorted(codes.items()):
