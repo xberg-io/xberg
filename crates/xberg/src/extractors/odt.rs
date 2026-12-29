@@ -12,7 +12,7 @@ use crate::extraction::odf::{
 use crate::extraction::office_metadata;
 use crate::extraction::package::{Package, optional};
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::Metadata;
@@ -2302,7 +2302,7 @@ mod tests {
     #[test]
     fn test_line_nested_past_the_depth_cap_fails_fast() {
         // A small cap keeps the walk within a test thread's stack.
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 16,
             max_xml_depth: 16,
             ..Default::default()
@@ -2940,7 +2940,7 @@ mod tests {
     #[test]
     fn a_member_over_the_configured_limit_is_a_security_error() {
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 64,
                 ..Default::default()
             }),
@@ -3248,7 +3248,7 @@ mod tests {
                </text:list-item></text:list></text:list-item></text:list></office:text></office:body></office:document-content>"#
         );
         let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_nesting_depth: 1,
             ..Default::default()
         };
@@ -3314,7 +3314,7 @@ mod tests {
             </table:table-cell></table:table-row></table:table>
             </office:text></office:body></office:document-content>"#
         );
-        let extract = |limits: &crate::extractors::security::SecurityLimits| {
+        let extract = |limits: &crate::security::SecurityLimits| {
             let mut package = build_odt_zip(&[("content.xml", &content)]);
             build_internal_document(&mut package, &mut SecurityBudget::from_limits(limits), true, true)
         };
@@ -3322,9 +3322,9 @@ mod tests {
         assert_eq!(doc.tables[0].cells[0][0], "x | x\nx | x");
         assert_eq!(doc.tables[0].cells[0][1], "x | x\nx | x");
         for limits in [
-            crate::extractors::security::SecurityLimits { max_table_cells: 4, ..Default::default() },
-            crate::extractors::security::SecurityLimits { max_table_cells: 9, ..Default::default() },
-            crate::extractors::security::SecurityLimits { max_content_size: 2, ..Default::default() },
+            crate::security::SecurityLimits { max_table_cells: 4, ..Default::default() },
+            crate::security::SecurityLimits { max_table_cells: 9, ..Default::default() },
+            crate::security::SecurityLimits { max_content_size: 2, ..Default::default() },
         ] {
             assert!(matches!(extract(&limits), Err(crate::XbergError::Security { .. })));
         }

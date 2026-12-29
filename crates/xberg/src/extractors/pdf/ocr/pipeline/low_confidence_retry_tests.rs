@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrQualityThresholds};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin};
 use std::sync::Arc;

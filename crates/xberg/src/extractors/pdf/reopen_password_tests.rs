@@ -101,7 +101,7 @@ async fn the_ink_probe_opens_a_user_password_pdf_with_the_configured_password() 
     let mut results = Vec::new();
     for (name, content, passwords) in variants(ONE_PAGE) {
         let mut config = config(passwords);
-        config.security_limits = Some(crate::extractors::security::SecurityLimits {
+        config.security_limits = Some(crate::security::SecurityLimits {
             max_content_size: 1,
             ..Default::default()
         });

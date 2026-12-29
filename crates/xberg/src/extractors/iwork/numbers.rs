@@ -7,7 +7,7 @@ use crate::extractors::iwork::{
     IwaExpansionBudget, collect_iwa_paths, extract_metadata_from_zip, open_iwork_zip, push_member_parse_warning,
     read_iwa_file, validate_iwork_zip,
 };
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;

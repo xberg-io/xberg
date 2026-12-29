@@ -19,7 +19,7 @@
 //! 3.11.3), so an untrusted `colspan`/`rowspan` can reach here unclamped from
 //! upstream even though our own parser is fixed. Clamping here catches both.
 
-use crate::extractors::security::{SecurityBudget, SecurityError};
+use crate::security::{SecurityBudget, SecurityError};
 use crate::types::{GridCell, TableGrid};
 
 /// Upper bound on `colspan` accepted by [`resolve_span_grid`].
@@ -283,7 +283,7 @@ pub(crate) fn flatten_positioned_cells_with_roles(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     fn budget(max_table_cells: usize) -> SecurityBudget {
         SecurityBudget::from_limits(&SecurityLimits {

@@ -18,7 +18,7 @@ impl MixedOcrContext<'_> {
     pub(super) async fn batch_images(
         &self,
         batch: &[usize],
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> crate::Result<BatchImages> {
         let work = self.config.runtime.added_page_work.as_deref();
         let pages = work.map_or_else(|| batch.to_vec(), |work| work.start_batch(batch));
@@ -86,7 +86,7 @@ impl MixedOcrContext<'_> {
     async fn render_batch_pages(
         &self,
         render_pages: &[usize],
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> crate::Result<(BatchImages, PageWarnings)> {
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
         {

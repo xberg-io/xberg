@@ -4,7 +4,7 @@ use xberg_native_pdf::ResourceLimits;
 
 use crate::cancellation::CancellationToken;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 /// Native limits under `security`. A value the caller left at its default keeps the engine's own:
 /// the default `max_content_size` is below the engine's decode bound, so applying it would drop

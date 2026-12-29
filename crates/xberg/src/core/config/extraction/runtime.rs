@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicUsize;
 use super::super::render_admission::RenderAdmissionHook;
 use crate::cancellation::CancellationToken;
 use crate::core::diagnostics::RenderWarnings;
-use crate::extractors::security::{ArchiveBudget, OcrCallBudget, VlmEscalationBudget};
+use crate::security::{ArchiveBudget, OcrCallBudget, VlmEscalationBudget};
 use crate::plugins::set::PluginSet;
 
 /// Runtime state of one extraction, carried in [`ExtractionConfig::runtime`](super::ExtractionConfig::runtime).

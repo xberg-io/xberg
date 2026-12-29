@@ -5,7 +5,7 @@ use super::stack_management::check_wasm_size_limit;
 use super::stack_management::{html_requires_large_stack, run_on_dedicated_stack};
 use crate::core::config::OutputFormat as XbergOutputFormat;
 use crate::error::{Result, XbergError};
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::types::{HtmlMetadata, ProcessingWarning};
 use html_to_markdown_rs::options::NewlineStyle;
 use html_to_markdown_rs::types::TableData;

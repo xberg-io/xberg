@@ -51,7 +51,7 @@ pub(crate) use odt_properties::parse_odt_properties;
 
 use crate::error::{Result, XbergError};
 use crate::extraction::package::Package;
-use crate::extractors::security::{SecurityError, SecurityLimits};
+use crate::security::{SecurityError, SecurityLimits};
 use crate::utils::xml_utils::package_xml_to_utf8;
 use roxmltree::Node;
 use std::io::Read;

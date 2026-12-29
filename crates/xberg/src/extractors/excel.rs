@@ -8,7 +8,7 @@ use crate::extraction::excel::{
     read_excel_bytes_with_options, read_excel_file_with_options, read_xlsx_family_file_with_options,
     read_xlsx_table_headers, utf16_file_parts_to_utf8, utf16_parts_to_utf8,
 };
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -2125,7 +2125,7 @@ mod tests {
         let data = build_test_xlsx(&[]);
         let extractor = ExcelExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 3,
                 ..Default::default()
             }),
@@ -2160,7 +2160,7 @@ mod tests {
         let data = build_test_xlsx(&[]);
         let extractor = ExcelExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 50,
                 ..Default::default()
             }),
@@ -2245,7 +2245,7 @@ mod tests {
         let data = build_test_xlsx(&[("xl/media/bomb.bin", &bomb_payload)]);
         let extractor = ExcelExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_compression_ratio: 5,
                 ..Default::default()
             }),
@@ -2289,7 +2289,7 @@ mod tests {
         let data = build_test_xlsx(&[("xl/media/big.bin", &payload)]);
         let extractor = ExcelExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_archive_size: 1024,
                 max_compression_ratio: usize::MAX,
                 ..Default::default()
@@ -2350,7 +2350,7 @@ mod tests {
     #[cfg(feature = "excel")]
     #[tokio::test]
     async fn test_xlsx_extract_content_rejects_archive_over_default_entry_limit() {
-        let default_limit = crate::extractors::security::SecurityLimits::default().max_files_in_archive;
+        let default_limit = crate::security::SecurityLimits::default().max_files_in_archive;
         // `build_test_xlsx` writes five fixed parts of its own, so this alone already
         // exceeds the ceiling. Rebased onto the current helper, which takes the extra
         // parts as a slice rather than a count.

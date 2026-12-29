@@ -6,7 +6,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::Metadata;
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};

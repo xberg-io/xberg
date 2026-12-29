@@ -75,7 +75,7 @@ impl RegisteredDocumentExtractor {
         let document = result?;
         if self.enforces_table_cell_limit() {
             let limits = config.security_limits.clone().unwrap_or_default();
-            crate::extractors::security::enforce_table_cell_limit(&document, &limits)?;
+            crate::security::enforce_table_cell_limit(&document, &limits)?;
         }
         Ok(document)
     }

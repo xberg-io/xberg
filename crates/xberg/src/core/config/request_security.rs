@@ -711,8 +711,8 @@ fn stricter_timeout(caller: u64, operator: u64) -> u64 {
 }
 
 fn tighten_security_limits(
-    limits: &mut Option<crate::extractors::security::SecurityLimits>,
-    operator: Option<&crate::extractors::security::SecurityLimits>,
+    limits: &mut Option<crate::security::SecurityLimits>,
+    operator: Option<&crate::security::SecurityLimits>,
 ) {
     let Some(caller) = limits.as_mut() else {
         *limits = operator.cloned();

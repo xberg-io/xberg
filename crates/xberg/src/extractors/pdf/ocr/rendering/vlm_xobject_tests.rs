@@ -58,7 +58,7 @@ async fn xobject_recovery_keeps_the_tables_of_a_parsed_vlm_page() {
         output_format: Some(OutputFormat::Markdown),
         ..Default::default()
     };
-    let mut budget = crate::extractors::security::SecurityBudget::from_config(&ExtractionConfig::default());
+    let mut budget = crate::security::SecurityBudget::from_config(&ExtractionConfig::default());
     let outcome = recover_image_xobjects(
         &backend,
         &[fallback],

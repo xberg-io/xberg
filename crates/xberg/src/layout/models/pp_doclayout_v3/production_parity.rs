@@ -9,7 +9,7 @@ use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderTyp
 use crate::extraction::image_decode::{
     decode_standard_image_with_security_limits, decode_standard_rgb8_with_security_limits,
 };
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::inference::InferenceTensor;
 use crate::inference::recording::{Captures, record_session, with_profile};
 

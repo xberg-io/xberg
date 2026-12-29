@@ -4,7 +4,7 @@
 
 use super::{ArchiveEntry, ArchiveMetadata, DecompressedBudget, MemberContents};
 use crate::error::{Result, XbergError};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 #[cfg(test)]
 use ahash::AHashMap;
 use sevenz_rust2::{ArchiveReader, EntryDecision, Password};

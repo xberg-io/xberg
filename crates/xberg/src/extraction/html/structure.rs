@@ -9,7 +9,7 @@ use ahash::AHashMap;
 
 use super::{decode_attribute, is_void_element, named_entity_char};
 use crate::cancellation::CancellationToken;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::TableCellAnnotation;
 use crate::types::builder::{self, DocumentStructureBuilder};
 use crate::types::document_structure::{AnnotationKind, DocumentStructure, NodeIndex, TextAnnotation};
@@ -1043,7 +1043,7 @@ fn convert_math_subtree_to_latex(
     limits: &SecurityLimits,
     cancel: Option<&CancellationToken>,
 ) -> Option<String> {
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits).with_cancel(cancel);
+    let mut budget = crate::security::SecurityBudget::from_limits(limits).with_cancel(cancel);
     // XML knows none of the HTML entity names that XHTML equations use.
     let raw_xml = crate::extractors::epub::expand_named_entities(raw_xml);
     crate::extraction::mathml::convert_mathml_str_to_latex(&raw_xml, &mut budget)

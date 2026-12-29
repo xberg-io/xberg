@@ -310,13 +310,13 @@ impl LayoutEngine {
     /// Returns a [`DetectionResult`] with bounding boxes, classes, and confidence scores.
     /// If `apply_heuristics` is enabled in config, postprocessing is applied automatically.
     pub fn detect(&mut self, img: &RgbImage) -> Result<DetectionResult, LayoutError> {
-        self.detect_with_security_limits(img, &crate::extractors::security::SecurityLimits::default())
+        self.detect_with_security_limits(img, &crate::security::SecurityLimits::default())
     }
 
     pub(crate) fn detect_with_security_limits(
         &mut self,
         img: &RgbImage,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> Result<DetectionResult, LayoutError> {
         validate_layout_peak(img, security_limits)
             .map_err(|error| LayoutError::Image(image::ImageError::IoError(std::io::Error::other(error))))?;
@@ -479,7 +479,7 @@ fn validate_thread_budget(thread_budget: usize) -> Result<usize, LayoutError> {
 
 fn validate_layout_peak(
     image: &RgbImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<()> {
     validate_layout_batch_peak(&[image], security_limits)
 }
@@ -593,7 +593,7 @@ pub(crate) fn validate_layout_inference_peak(
     height: u32,
     current_live_bytes: u64,
     inference_page_count: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<()> {
     let workspace = layout_model_workspace_bytes()?
         .checked_mul(u64::try_from(inference_page_count).unwrap_or(u64::MAX))
@@ -656,7 +656,7 @@ pub(crate) fn layout_inference_memory_capacity(
     height: u32,
     current_live_bytes: u64,
     candidate_count: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<usize> {
     if candidate_count == 0 {
         return Ok(0);
@@ -689,7 +689,7 @@ pub(crate) fn live_raster_bytes<'a>(
 
 pub(crate) fn validate_layout_batch_peak(
     images: &[&RgbImage],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<()> {
     let (width, height) = images.first().map_or((1, 1), |image| image.dimensions());
     let current = live_raster_bytes(images.iter().copied(), width, height)?;
@@ -708,7 +708,7 @@ mod layout_peak_tests {
         let page_bytes = crate::extraction::image_decode::decoded_byte_count(PAGE_WIDTH, PAGE_HEIGHT, 3)
             .expect("letter raster size");
         let current_live_bytes = page_bytes.checked_mul(PAGE_COUNT as u64).expect("eight page rasters");
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
 
         let capacity =
             layout_inference_memory_capacity(PAGE_WIDTH, PAGE_HEIGHT, current_live_bytes, PAGE_COUNT, &limits)

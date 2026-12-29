@@ -8,7 +8,7 @@ use crate::core::config::ExtractionConfig;
 use crate::core::diagnostics::push_warning;
 use crate::extraction::hwp::error::HwpError;
 use crate::extraction::hwp::model::{CharShape, HwpDocument, HwpImage, HwpTable, Paragraph, SummaryInfo};
-use crate::extractors::security::{charge_child_output, is_cancelled};
+use crate::security::{charge_child_output, is_cancelled};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
@@ -791,7 +791,7 @@ mod tests {
     #[cfg(feature = "tokio-runtime")]
     #[test]
     fn hwp_package_wrapper_is_charged_once_and_non_packages_do_not_count() {
-        use crate::extractors::security::{ArchiveBudget, SecurityLimits};
+        use crate::security::{ArchiveBudget, SecurityLimits};
         use std::io::{Cursor, Write};
         use std::sync::Arc;
 

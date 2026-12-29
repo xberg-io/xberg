@@ -5193,7 +5193,7 @@ mod tests {
     /// gate reads natively. `key` sets the counter of this test apart.
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
     fn ocr_reads_of(pdf: Vec<u8>, key: usize, thresholds: Option<crate::core::config::OcrQualityThresholds>) -> usize {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_archive_size: key,
             ..Default::default()
         };

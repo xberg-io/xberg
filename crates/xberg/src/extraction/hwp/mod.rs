@@ -24,7 +24,7 @@ pub mod reader;
 mod summary;
 
 use crate::extraction::hwp::model::HwpDocument;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use error::{HwpError, Result};
 use parser::{FileHeader, parse_body_text, parse_doc_info};
 use reader::CfbReader;

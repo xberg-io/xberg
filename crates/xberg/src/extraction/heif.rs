@@ -13,7 +13,7 @@ use crate::error::{Result, XbergError};
 ))]
 use crate::extraction::image_decode::{ImageDecodeBudget, decoded_byte_count, image_dimension_error};
 #[cfg(feature = "heic")]
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 #[cfg(feature = "heic")]
 const HEIF_TO_PNG_BUFFER_COUNT: u64 = 3;

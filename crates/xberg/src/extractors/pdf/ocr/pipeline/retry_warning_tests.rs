@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrQualityThresholds};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin};
 use crate::types::ImagePreprocessingMetadata;
@@ -107,7 +107,7 @@ async fn the_whole_document_collection_keeps_the_retained_warning_of_the_read_it
         clamped: true,
         table: false,
     });
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&Default::default());
+    let mut budget = crate::security::SecurityBudget::from_limits(&Default::default());
     let thresholds = OcrQualityThresholds::default();
     let mut context = XObjectRecoveryContext::with_budget(crate::plugins::set::default_plugin_set(), &mut budget, None);
     context.proven_read = Some(ProvenReadPolicy {

@@ -121,7 +121,7 @@ impl RedactionProcessor {
             .security_limits
             .as_ref()
             .map(Cow::Borrowed)
-            .unwrap_or_else(|| Cow::Owned(crate::extractors::security::SecurityLimits::default()));
+            .unwrap_or_else(|| Cow::Owned(crate::security::SecurityLimits::default()));
 
         let cancel = config.runtime.cancel_token.as_ref();
         let outcome = match external.as_ref() {

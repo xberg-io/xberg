@@ -720,7 +720,7 @@ impl PdfDocument {
     /// encoded bytes on as if they were the content. A member that resolves to an integer,
     /// dictionary or stream is left for the decoder to read as no filter, as a direct member and
     /// the top level are; only a member that resolves to an array refuses the stream.
-    fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
+    pub(super) fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
         let Object::Stream { dict, data } = stream_obj else {
             return Ok(None);
         };

@@ -222,7 +222,7 @@ impl Engine {
         options: &ExtractOptions,
     ) -> Result<LayoutRegionTextExtraction> {
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
-        let pending: layout_region_text::RegionTextCollector = Default::default();
+        let pending: crate::core::layout_pages::RegionTextCollector = Default::default();
         selection.region_text = Some(Arc::clone(&pending));
         let extraction =
             Box::pin(self.extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection))
@@ -315,7 +315,7 @@ impl Engine {
         #[cfg(feature = "tokio-runtime")]
         {
             let max_findings = max_findings.unwrap_or(crate::text::redaction::external::DEFAULT_MAX_FINDINGS);
-            let default_limits = crate::extractors::security::SecurityLimits::default();
+            let default_limits = crate::security::SecurityLimits::default();
             let security_max = crate::text::redaction::external::security_finding_limit(
                 config.security_limits.as_ref().unwrap_or(&default_limits),
             );

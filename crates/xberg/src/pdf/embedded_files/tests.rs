@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use lopdf::{Document, dictionary};
 
 /// Open `pdf_bytes` as extraction does, then list and process its attachments.
@@ -832,7 +832,7 @@ async fn should_stop_at_the_first_attachment_over_the_shared_output_budget() {
     };
     let config = ExtractionConfig {
         runtime: crate::core::config::extraction::ExtractionRuntime {
-            archive_budget: Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+            archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(
                 &limits,
             ))),
             ..Default::default()

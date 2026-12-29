@@ -1,7 +1,7 @@
 //! The optional-read allowance on the forced PDF and image OCR routes.
 
 use crate::core::config::{ExtractionConfig, OcrConfig};
-use crate::extractors::security::TEST_OPTIONAL_READS;
+use crate::security::TEST_OPTIONAL_READS;
 use serial_test::serial;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -5,7 +5,7 @@ use crate::extractors::pdf::ocr::document::{
     processed_ocr_layout_dimensions, resolved_ocr_correction_degrees, undo_auto_rotate_point,
 };
 use crate::extractors::pdf::ocr::scoring::word_count_of;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::table_core::{HocrWord, table_to_markdown};
 use crate::types::internal::{ElementKind, InternalElement};
 use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel, Table};

@@ -12,7 +12,7 @@
 //! `roxmltree` already. So the converter operates directly on a `roxmltree::Node`,
 //! with a `&str`-in convenience wrapper for callers that only have raw XML text.
 
-use crate::extractors::security::{SecurityBudget, SecurityError};
+use crate::security::{SecurityBudget, SecurityError};
 use roxmltree::Node;
 
 /// Names of MathML elements that hold no rendered content and whose text (an

@@ -12,7 +12,7 @@ use crate::extraction::image_decode::{
     ImageDecodeBudget, decode_standard_image_with_security_limits, decode_standard_rgb8_with_security_limits,
     decoded_byte_count,
 };
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use std::collections::HashMap;
 
 #[cfg(feature = "ocr")]

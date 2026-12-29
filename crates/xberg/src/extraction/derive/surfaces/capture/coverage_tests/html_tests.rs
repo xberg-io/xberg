@@ -300,7 +300,7 @@ async fn apply_limited_html(
     let configuration = ExtractionConfig {
         output_format: OutputFormat::Html,
         redaction: Some(redaction),
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_iterations,
             ..Default::default()
         }),

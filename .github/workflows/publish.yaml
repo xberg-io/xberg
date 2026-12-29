@@ -202,11 +202,12 @@ jobs:
               exit 0
             fi
           done
-          at_commit="a branch or tag at $COMMIT"
+          at_commit="<a branch or tag at $COMMIT>"
           if [[ "$(git rev-parse --quiet --verify "refs/tags/$TAG^{commit}")" == "$COMMIT" ]]; then
-            at_commit="$TAG"
+            printf -v at_commit '%q' "$TAG"
           fi
-          echo "::error::no successful dry run of $COMMIT. Run: gh workflow run publish.yaml --ref <$at_commit> -f tag=$TAG -f ref=$COMMIT -f dry_run=true, wait for it to succeed, then publish again"
+          printf -v tag_arg '%q' "tag=$TAG"
+          echo "::error::no successful dry run of $COMMIT. Run: gh workflow run publish.yaml --ref $at_commit -f $tag_arg -f ref=$COMMIT -f dry_run=true, wait for it to succeed, then publish again"
           exit 1
 
       # A republish deletes and recreates the tag, so the manifests are checked against it first. ~keep

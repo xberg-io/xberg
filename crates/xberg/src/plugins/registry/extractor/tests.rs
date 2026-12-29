@@ -1185,7 +1185,7 @@ mod cancelled_builtin {
 
 mod table_cell_limit {
     use super::*;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use crate::types::internal::InternalDocument;
 
     async fn extract(mime_type: &str, content: &[u8], max_table_cells: usize) -> crate::Result<InternalDocument> {

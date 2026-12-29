@@ -230,7 +230,7 @@ fn prepared_layout_inputs_keep_formula_recognition_on_a_retained_band_read() {
         }
 
         let plugins = PluginSet::with_ocr_backends([Arc::new(FormulaRead)]);
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 1024 * 1024,
             ..Default::default()
         };

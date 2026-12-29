@@ -91,7 +91,7 @@ fn preserves_requested_projection(config: &ExtractionConfig) -> bool {
 }
 
 pub(in crate::extractors::pdf) fn preview_byte_limit(config: &ExtractionConfig) -> usize {
-    let default_limits = crate::extractors::security::SecurityLimits::default();
+    let default_limits = crate::security::SecurityLimits::default();
     let limit = config
         .security_limits
         .as_ref()
@@ -105,7 +105,7 @@ pub(in crate::extractors::pdf) fn preview_byte_limit(config: &ExtractionConfig) 
 }
 
 pub(super) fn preview_page_limit(config: &ExtractionConfig) -> usize {
-    let default_limits = crate::extractors::security::SecurityLimits::default();
+    let default_limits = crate::security::SecurityLimits::default();
     let limit = config
         .security_limits
         .as_ref()

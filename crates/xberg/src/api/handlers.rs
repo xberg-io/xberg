@@ -2792,7 +2792,7 @@ mod tests {
             b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"package\"\r\n\r\n".to_vec();
         request.extend_from_slice(&package);
         request.extend_from_slice(b"\r\n--b--\r\n");
-        let one_file = crate::extractors::security::SecurityLimits {
+        let one_file = crate::security::SecurityLimits {
             max_files_in_archive: 1,
             ..Default::default()
         };

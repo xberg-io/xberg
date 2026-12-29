@@ -398,6 +398,23 @@ fn table_stage_failure_warning(stage: &str, error: &impl std::fmt::Display) -> c
     }
 }
 
+/// The warning for pages whose content could not be read in full, naming them (1-indexed).
+#[cfg(feature = "pdf")]
+fn unreadable_pages_warning(pages: &[usize]) -> Option<crate::types::ProcessingWarning> {
+    if pages.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = pages.iter().map(|page| (page + 1).to_string()).collect();
+    Some(crate::core::diagnostics::warning(
+        "pdf_unreadable_pages",
+        format!(
+            "Could not read all the content of page(s) {}; their text may be missing or incomplete",
+            crate::core::diagnostics::format_entry_list(&names)
+        ),
+    ))
+}
+
+#[cfg(feature = "pdf")]
 /// The warning for white text dropped where no painted content lies under it, naming each page
 /// (1-indexed) with the spans it lost. `None` when nothing was dropped.
 fn dropped_white_text_warning(dropped: &[(usize, usize)]) -> Option<crate::types::ProcessingWarning> {
@@ -846,7 +863,7 @@ pub(super) struct NativeLayoutInput<'a> {
     pub(super) images: Option<&'a [std::sync::Arc<image::RgbImage>]>,
     pub(super) results: Option<&'a [crate::pdf::structure::types::PageLayoutResult]>,
     pub(super) acceleration: Option<&'a crate::core::config::acceleration::AccelerationConfig>,
-    pub(super) region_text: Option<&'a crate::engine::layout_region_text::RegionTextLayout>,
+    pub(super) region_text: Option<&'a crate::core::layout_pages::RegionTextLayout>,
 }
 
 /// Extract text, metadata, tables, and annotations from a PDF document using the xberg_native_pdf backend.
@@ -1702,6 +1719,14 @@ pub(crate) fn extract_all_from_native_document(
     }
 
     extraction_warnings.extend(dropped_white_text_warning(&doc.doc.dropped_white_text_spans()));
+    extraction_warnings.extend(unreadable_pages_warning(&doc.doc.unreadable_content_pages()));
+    if doc.doc.looks_cut_off() {
+        crate::core::diagnostics::push_warning(
+            &mut extraction_warnings,
+            "pdf_truncated",
+            "The PDF ends early and looks incomplete; pages may be missing",
+        );
+    }
 
     if !skipped_stages.is_empty() {
         extraction_warnings.push(crate::types::ProcessingWarning {
@@ -1754,7 +1779,7 @@ fn apply_reading_order_reordering(
     layout_hints_per_page: &[Vec<crate::pdf::structure::types::LayoutHint>],
     page_config: Option<&crate::core::config::PageConfig>,
     margins: crate::pdf::native::text::PageMarginFractions,
-    region_text_layout: Option<&crate::engine::layout_region_text::RegionTextLayout>,
+    region_text_layout: Option<&crate::core::layout_pages::RegionTextLayout>,
     config: Option<&ExtractionConfig>,
 ) -> Result<(String, Vec<crate::types::PageBoundary>, Vec<String>)> {
     use crate::extractors::pdf::{reading_order, rotation::page_has_rotated_spans};
@@ -3084,9 +3109,9 @@ mod tests {
         let hints = [page_hints.clone(), page_hints];
         let legacy = super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None, None).unwrap();
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(vec![2]);
-        let collector = crate::engine::layout_region_text::RegionTextCollector::default();
+        let collector = crate::core::layout_pages::RegionTextCollector::default();
         selection.region_text = Some(collector.clone());
-        let layout = crate::engine::layout_region_text::RegionTextLayout {
+        let layout = crate::core::layout_pages::RegionTextLayout {
             selection,
             detector_classes: vec![
                 Vec::new(),

@@ -3672,7 +3672,7 @@ mod output_format_pass_tests {
             output_format: ImageOutputFormat::Jpeg { quality: 85 },
             ..Default::default()
         };
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 100,
             ..Default::default()
         };

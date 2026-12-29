@@ -125,7 +125,7 @@ fn is_camera_type(mime_type: &str) -> bool {
 /// A camera photo: a lossy camera format whose pixels match no standard page size at a scan
 /// resolution (`resolve_known_source_dpi`, the signal the OCR route uses to spot page scans).
 /// The size comes from the audited header probe, under the request's security limits.
-fn is_camera_photo(content: &[u8], mime_type: &str, limits: &crate::extractors::security::SecurityLimits) -> bool {
+fn is_camera_photo(content: &[u8], mime_type: &str, limits: &crate::security::SecurityLimits) -> bool {
     if !is_camera_type(mime_type) {
         return false;
     }

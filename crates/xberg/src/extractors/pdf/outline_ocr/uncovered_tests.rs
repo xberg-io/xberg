@@ -759,7 +759,7 @@ fn uncovered_scan_pages(pdf: &[u8], page_count: usize, max_iterations: usize) ->
 
 fn config_with_iterations(max_iterations: usize) -> ExtractionConfig {
     ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_iterations,
             ..Default::default()
         }),
@@ -1333,7 +1333,7 @@ fn a_page_that_renders_past_the_byte_limit_is_not_measured() {
     let page = text_at(600, BODY_LINE) + &short_rows();
     let added = |max_content_size| {
         let mut config = ocr_config();
-        config.security_limits = Some(crate::extractors::security::SecurityLimits {
+        config.security_limits = Some(crate::security::SecurityLimits {
             max_content_size,
             ..Default::default()
         });

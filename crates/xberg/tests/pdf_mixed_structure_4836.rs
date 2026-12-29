@@ -175,7 +175,6 @@ async fn the_tables_of_unread_pages_keep_the_page_order_around_a_page_that_is_re
     }
 }
 
-/// Typed lines that later paint covers do not print, also when the check for unread text adds another page.
 /// OCR reads the page without its native glyphs, so the read cannot hold the label.
 #[tokio::test]
 async fn placed_text_prints_once_on_a_page_that_is_read_without_its_glyphs() {
@@ -197,6 +196,7 @@ async fn placed_text_prints_once_on_a_page_that_is_read_without_its_glyphs() {
     }
 }
 
+/// Typed lines that later paint covers do not print, also when the check for unread text adds another page.
 #[tokio::test]
 async fn a_covered_line_does_not_print_when_another_page_is_added() {
     for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {

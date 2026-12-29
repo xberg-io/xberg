@@ -14,7 +14,7 @@ use crate::core::config::ExtractionConfig;
 use crate::core::diagnostics;
 use crate::core::mime::{GEOPACKAGE_MIME_TYPE, SQLITE_MIME_TYPE};
 use crate::error::XbergError;
-use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::Table;
 use crate::types::internal::InternalDocument;
