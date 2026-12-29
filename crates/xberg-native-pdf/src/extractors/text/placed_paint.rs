@@ -43,6 +43,15 @@ impl ClipShape {
         }
         if self.even_odd { winding % 2 != 0 } else { winding != 0 }
     }
+
+    /// Whether all clips in force at a draw hold this point.
+    fn chain_holds(shapes: &[Self], last: Option<usize>, point: Point) -> bool {
+        let Some(last) = last else {
+            return true;
+        };
+        shapes[last].points <= MAX_CLIP_POINTS
+            && std::iter::successors(Some(last), |&index| shapes[index].outer).all(|index| shapes[index].holds(point))
+    }
 }
 
 /// What a paint covers inside its box.
@@ -137,13 +146,22 @@ const CELL_SIZES: [f32; 3] = [8.0, 64.0, 512.0];
 /// A cell: the size of each axis, as a place in [`CELL_SIZES`], and the column and row of the cell.
 type Cell = (u8, u8, i32, i32);
 
+/// A paint and the clip in force when it was drawn.
+#[derive(Clone, Copy, Debug)]
+struct Cover {
+    order: usize,
+    bounds: ClipBox,
+    outline: Option<u32>,
+    clip: Option<usize>,
+}
+
 /// The boxes of the paints that cover, by the cells of the page that they reach. Each axis of a cover takes the
 /// smallest cell size that holds its extent, so a cover stands in two cells of an axis at most, and a glyph
 /// reads one cell for each pair of sizes in use. Each cover has the number of glyph runs before it, and a
 /// cell holds its covers in paint order. ~keep
 #[derive(Debug, Default)]
 struct Covers {
-    cells: HashMap<Cell, Vec<(usize, ClipBox, Option<u32>)>>,
+    cells: HashMap<Cell, Vec<Cover>>,
     /// The outlines of the covers that have one.
     outlines: Vec<Outline>,
     /// The pairs of sizes that hold a cover.
@@ -171,7 +189,7 @@ impl Covers {
 
     /// Add a cover that paints its box, or only the part of it that `outline` holds. The caller adds the
     /// covers in paint order.
-    fn push(&mut self, order: usize, cover: ClipBox, outline: Option<Outline>) {
+    fn push(&mut self, order: usize, cover: ClipBox, outline: Option<Outline>, clip: Option<usize>) {
         // A box without an area paints nothing. ~keep
         if !cover.has_area() {
             return;
@@ -188,23 +206,25 @@ impl Covers {
                 self.cells
                     .entry((wide, high, column, row))
                     .or_default()
-                    .push((order, cover, outline));
+                    .push(Cover { order, bounds: cover, outline, clip });
             }
         }
     }
 
     /// Whether a cover painted after the run `order` holds the centre of `glyph`. Covers that together
     /// hide a glyph hold its centre with one of them.
-    fn hide(&self, glyph: ClipBox, order: usize) -> bool {
+    fn hide(&self, glyph: ClipBox, order: usize, shapes: &[ClipShape]) -> bool {
         let x = (glyph.min_x + glyph.max_x) / 2.0;
         let y = (glyph.min_y + glyph.max_y) / 2.0;
         self.sizes.iter().any(|&(wide, high)| {
             let cell = (wide, high, Self::index(wide, x), Self::index(high, y));
             self.cells.get(&cell).is_some_and(|covers| {
-                let later = covers.partition_point(|&(cover_order, _, _)| cover_order <= order);
-                covers[later..].iter().any(|&(_, cover, outline)| {
-                    cover.holds_exactly(x, y)
-                        && outline.is_none_or(|index| self.outlines[index as usize].holds(Point { x, y }))
+                let later = covers.partition_point(|cover| cover.order <= order);
+                covers[later..].iter().any(|cover| {
+                    let point = Point { x, y };
+                    cover.bounds.holds_exactly(x, y)
+                        && ClipShape::chain_holds(shapes, cover.clip, point)
+                        && cover.outline.is_none_or(|index| self.outlines[index as usize].holds(point))
                 })
             })
         })
@@ -383,7 +403,7 @@ impl PlacedPaint {
         for clip in self.state.clip.iter().chain(&self.state.frame) {
             cover = cover.within(*clip);
         }
-        self.covers.push(order, cover, outline);
+        self.covers.push(order, cover, outline, self.state.shape);
     }
 
     /// The path in hand as the outline of a fill, if it is within the bound on points.
@@ -479,12 +499,7 @@ impl PlacedPaint {
 
     /// Whether the clip path `last` and the ones around it all hold `point`.
     fn shapes_hold(&self, last: Option<usize>, point: Point) -> bool {
-        let Some(last) = last else {
-            return true;
-        };
-        self.shapes[last].points <= MAX_CLIP_POINTS
-            && std::iter::successors(Some(last), |&index| self.shapes[index].outer)
-                .all(|index| self.shapes[index].holds(point))
+        ClipShape::chain_holds(&self.shapes, last, point)
     }
 
     pub(super) fn note_span(&mut self, sequence: usize, rendering: &Matrix) {
@@ -555,7 +570,9 @@ impl<'doc> TextExtractor<'doc> {
         let reach = self.state_stack.current().line_width / 2.0 * ctm.a.hypot(ctm.b).max(ctm.c.hypot(ctm.d));
         // Text still in the `TJ` buffer was painted before this operator. ~keep
         let order = self.cover_order();
-        let (fill_hides, stroke_hides) = (self.paint_hides(false), self.paint_hides(true));
+        // A hidden marked-content scope still changes graphics state, but its paints show nothing.
+        let visible = !self.inside_excluded_layer;
+        let (fill_hides, stroke_hides) = (visible && self.paint_hides(false), visible && self.paint_hides(true));
         let paint = &mut self.placed_paint;
         match op {
             Operator::InlineImage { .. } if fill_hides => paint.cover(order, unit_square(&ctm)),
@@ -662,7 +679,7 @@ impl<'doc> TextExtractor<'doc> {
     pub(super) fn cover_with_image(&mut self) {
         let square = unit_square(&self.state_stack.current().ctm);
         let order = self.cover_order();
-        if self.paint_hides(false) {
+        if !self.inside_excluded_layer && self.paint_hides(false) {
             self.placed_paint.cover(order, square);
         }
     }
@@ -862,7 +879,7 @@ impl<'doc> TextExtractor<'doc> {
                     && !self
                         .placed_paint
                         .covers
-                        .hide(run_box(origin, rendering, from, to, size), sequence)
+                        .hide(run_box(origin, rendering, from, to, size), sequence, &self.placed_paint.shapes)
             });
             self.spans.extend(pieces);
         }
@@ -1017,8 +1034,8 @@ mod tests {
             let inner = paint.enter_isolated();
             paint.enter_form(Some([0.0, 0.0, 100.0, 100.0]), &Matrix::identity());
             paint.cover(1, ClipBox { min_x: 0.0, min_y: 0.0, max_x: 100.0, max_y: 100.0 });
-            assert_eq!(paint.covers.hide(glyph(10.0, 10.0), 0), !hidden);
-            assert!(!paint.covers.hide(glyph(75.0, 75.0), 0));
+            assert_eq!(paint.covers.hide(glyph(10.0, 10.0), 0, &paint.shapes), !hidden);
+            assert!(!paint.covers.hide(glyph(75.0, 75.0), 0, &paint.shapes));
             paint.leave_isolated(inner);
             paint.track = false;
             paint.leave_isolated(outer);
@@ -1058,8 +1075,8 @@ mod tests {
             max_y,
         };
         let mut covers = Covers::default();
-        covers.push(1, boxed(8.0, 8.0, 15.0, 15.0), None);
-        assert!(covers.hide(boxed(7.8, 7.8, 14.8, 14.8), 0));
+        covers.push(1, boxed(8.0, 8.0, 15.0, 15.0), None, None);
+        assert!(covers.hide(boxed(7.8, 7.8, 14.8, 14.8), 0, &[]));
     }
 
     /// The index answers as a search through every cover does, for boxes of every cell size, for boxes past
@@ -1072,7 +1089,7 @@ mod tests {
         let mut all = Vec::new();
         for order in 0..3000 {
             let cover = boxed(&mut state, &extents);
-            covers.push(order / 3, cover, None);
+            covers.push(order / 3, cover, None, None);
             all.push((order / 3, cover));
         }
         let mut hidden = 0;
@@ -1095,7 +1112,7 @@ mod tests {
             let expected = all
                 .iter()
                 .any(|&(later, cover)| later > order && cover.has_area() && cover.holds_exactly(x, y));
-            assert_eq!(covers.hide(glyph, order), expected, "{glyph:?} after {order}");
+            assert_eq!(covers.hide(glyph, order, &[]), expected, "{glyph:?} after {order}");
             hidden += usize::from(expected);
         }
         assert!((600..5400).contains(&hidden), "{hidden}");
