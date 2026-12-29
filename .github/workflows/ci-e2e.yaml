@@ -104,8 +104,11 @@ jobs:
           import sys
 
           labels = {
+              "cargo-error": r"^\s*error(?:\[[A-Z0-9]+\])?:",
+              "cargo-compile-failed": r"^\s*error: could not compile ",
+              "cargo-resolution": r"failed to (?:select a version|resolve|download|get |load |parse )|no matching package named",
               "native-build-script": r"failed to run custom build command|failed to execute build script",
-              "native-linker": r"linking with .* failed|linker command failed|unable to find library",
+              "native-linker": r"linking with .* failed|linker command failed|unable to find library|^\s*ld: (?:error|warning:.*not found)",
               "native-undefined-symbol": r"undefined symbols?|symbol\(s\) not found|unresolved external symbol",
               "native-missing-library": r"library not found|framework not found",
               "swift-compiler": r"swiftc.*failed|swift frontend.*failed|compile command failed",
@@ -114,24 +117,40 @@ jobs:
               "deployment-mismatch": r"built for newer macOS|built for .* newer|incompatible architecture",
               "missing-tool": r"command not found|executable file not found|unable to find utility",
               "warnings-denied": r"requested on the command line|warnings (?:treated as|turned into) errors",
-              "terminated-process": r"signal: [0-9]+|SIGKILL|segmentation fault",
+              "terminated-process": r"signal: [0-9]+|SIGKILL|segmentation fault|abort trap",
               "resource-or-io": r"no space left on device|cannot allocate memory|permission denied",
+              "file-operation": r"failed to (?:write|create|open|read|copy|build archive)|could not (?:write|create|open|read)",
+              "compiler-panic": r"panicked at|internal compiler error|compiler unexpectedly panicked|rustc interrupted",
+              "codesign": r"codesign.*(?:failed|error)|code signature.*(?:invalid|not valid)",
+              "rust-uncoded": r"^\s*error:(?! could not compile )",
+              "cargo-compiling": r"^\s*Compiling [A-Za-z0-9_-]+ v",
+              "cargo-checking": r"^\s*Checking [A-Za-z0-9_-]+ v",
+              "cargo-finished": r"^\s*Finished .*(?:profile|target)",
           }
           patterns = {label: re.compile(pattern, re.IGNORECASE) for label, pattern in labels.items()}
           ansi = re.compile(r"\x1b\[[0-9;]*m")
           rust_code = re.compile(r"\berror\[(E[0-9]{4})\]")
+          failed_crate = re.compile(r"^\s*error: could not compile `([A-Za-z0-9_-]+)`")
           counts = collections.Counter()
           codes = collections.Counter()
+          crates = collections.Counter()
           with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
               for line in log:
                   line = ansi.sub("", line)
                   codes.update(rust_code.findall(line))
                   counts.update(label for label, pattern in patterns.items() if pattern.search(line))
+                  match = failed_crate.search(line)
+                  if match:
+                      name = match.group(1)
+                      crates[name if name.startswith("xberg-") or name == "xberg" else "other-dependency"] += 1
           for code, count in sorted(codes.items()):
               print(f"Rust diagnostic {code}: {count}")
+          for crate, count in sorted(crates.items()):
+              print(f"Failed crate {crate}: {count}")
           for label, count in sorted(counts.items()):
               print(f"{label}: {count}")
-          if not codes and not counts:
+          progress = {"cargo-compiling", "cargo-checking", "cargo-finished"}
+          if not codes and not crates and not (set(counts) - progress):
               print("Native failure had no recognized sanitized classification")
           PYTHON
           fi
