@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 187f90868777499f84db5ebee45455fbe3261385
+          ref: a5f6068f5f662baaf69e1e462d4fb6326a4f8dda
           submodules: recursive
           persist-credentials: false
       - name: Fetch test_documents fixtures
