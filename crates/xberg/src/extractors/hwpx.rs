@@ -3,6 +3,8 @@
 //! Extracts text, headings, tables, and images from HWPX documents using the `unhwp` crate.
 
 use crate::types::metadata_keys;
+mod embedded;
+
 use std::borrow::Cow;
 use std::io::{Cursor, Read, Seek};
 
@@ -805,6 +807,68 @@ fn push_table(builder: &mut InternalDocumentBuilder, cells: Vec<Vec<String>>, ha
     builder.push_table(table, None, None)
 }
 
+fn prepare_hwpx(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+    child_config: &ExtractionConfig,
+) -> Result<(InternalDocument, Vec<embedded::Object>)> {
+    let limits = config.security_limits.clone().unwrap_or_default();
+
+    if content.len() as u64 > limits.max_archive_size as u64 {
+        return Err(crate::XbergError::validation(format!(
+            "HWPX file exceeds size limit ({} > {} bytes)",
+            content.len(),
+            limits.max_archive_size
+        )));
+    }
+
+    let cursor = Cursor::new(content);
+    let archive =
+        zip::ZipArchive::new(cursor).map_err(|e| crate::XbergError::parsing(format!("invalid HWPX zip: {e}")))?;
+    let mut package = Package::new(archive, &limits)?;
+
+    let section_formulas = collect_section_formulas(&mut package)?;
+    let furniture = collect_section_furniture(&mut package)?;
+
+    let doc =
+        unhwp::parse_bytes(content).map_err(|e| crate::XbergError::parsing(format!("Failed to parse HWPX: {e}")))?;
+    let mut internal = build_hwpx_internal_document_with_furniture(
+        doc,
+        mime_type,
+        &section_formulas,
+        &furniture,
+        config.content_filter.as_ref(),
+    );
+    if let Some(filter) = &config.content_filter {
+        internal.apply_furniture_filter(filter);
+    }
+    let objects = embedded::read(&mut package, config, child_config, &mut internal.processing_warnings)?;
+    Ok((internal, objects))
+}
+
+async fn extract_hwpx(
+    content: &[u8],
+    shared: Option<Bytes>,
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let child_config = config.child_for_container();
+    let (doc, objects) = crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let bytes = crate::core::io::owned_or_copy(shared, content);
+            let mime_type = mime_type.to_owned();
+            let config = config.clone();
+            let child_config = child_config.clone();
+            move || prepare_hwpx(&bytes, &mime_type, &config, &child_config)
+        },
+        || prepare_hwpx(content, mime_type, config, &child_config),
+    )
+    .await?;
+    embedded::extract(doc, objects, &child_config).await
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for HwpxExtractor {
@@ -814,41 +878,16 @@ impl InternalDocumentExtractor for HwpxExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let limits = config.security_limits.clone().unwrap_or_default();
-
-        if content.len() as u64 > limits.max_archive_size as u64 {
-            return Err(crate::XbergError::validation(format!(
-                "HWPX file exceeds size limit ({} > {} bytes)",
-                content.len(),
-                limits.max_archive_size
-            )));
-        }
-
-        let cursor = Cursor::new(content);
-        let archive =
-            zip::ZipArchive::new(cursor).map_err(|e| crate::XbergError::parsing(format!("invalid HWPX zip: {e}")))?;
-        let mut package = Package::new(archive, &limits)?;
-
-        let section_formulas = collect_section_formulas(&mut package)?;
-        let furniture = collect_section_furniture(&mut package)?;
-
-        let doc = unhwp::parse_bytes(content)
-            .map_err(|e| crate::XbergError::parsing(format!("Failed to parse HWPX: {e}")))?;
-        let mut internal = build_hwpx_internal_document_with_furniture(
-            doc,
-            mime_type,
-            &section_formulas,
-            &furniture,
-            config.content_filter.as_ref(),
-        );
-        if let Some(filter) = &config.content_filter {
-            internal.apply_furniture_filter(filter);
-        }
-        Ok(internal)
+        extract_hwpx(content, None, mime_type, config).await
     }
 
-    fn is_cpu_bound(&self) -> bool {
-        true
+    async fn extract_shared(
+        &self,
+        content: Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        extract_hwpx(&content, Some(content.clone()), mime_type, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

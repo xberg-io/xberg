@@ -51,7 +51,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Apple Keynote            | `.key`                                                                      | `application/x-iwork-keynote-sffkey`                                        | Native Rust             | No                        | Slide and speaker notes extraction                          |
 | WordPerfect              | `.wpd`, `.wp`, `.wp5`, `.wp6`                                               | `application/vnd.wordperfect`                                               | Native libwpd binding   | No                        | WP 4.2–X-series document extraction                          |
 
-HWP can return recognized compound-file `Package` streams from `BinData` as child documents. The archive depth and per-object limits apply to these children.
+HWP can return recognized compound-file `Package` streams from `BinData` as child documents. HWPX can return the same kind of child when an explicit OLE reference names a local BinData member in the manifest. The archive depth and per-object limits apply to these children.
 
 ### Text & Markup
 

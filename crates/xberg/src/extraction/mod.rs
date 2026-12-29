@@ -124,7 +124,7 @@ pub(crate) mod math_symbols;
 #[cfg(feature = "office")]
 pub(crate) mod office_art;
 
-#[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
+#[cfg(any(feature = "office", feature = "hwp", feature = "hwpx", feature = "email"))]
 pub(crate) mod ole;
 
 #[cfg(feature = "office")]

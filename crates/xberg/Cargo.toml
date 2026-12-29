@@ -192,7 +192,7 @@ office = [
 # can be built standalone; `office` re-includes it for backward compatibility.
 notebook = ["html", "dep:unicode-width"]
 hwp = ["dep:cfb", "dep:flate2"]
-hwpx = ["dep:unhwp", "dep:zip", "dep:quick-xml"]
+hwpx = ["dep:unhwp", "dep:zip", "dep:quick-xml", "dep:cfb"]
 iwork = ["dep:zip", "dep:snap"]
 email = [
     "dep:mail-parser",
