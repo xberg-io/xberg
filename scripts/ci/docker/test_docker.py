@@ -327,8 +327,8 @@ ADMIN_AUTH_CURL_ARGS = ["-H", f"Authorization: Bearer {ADMIN_TEST_TOKEN}"]
 HEALTHCHECK_COMMAND = ["curl", "-fsS", "--noproxy", "*", "http://127.0.0.1:8000/health"]
 
 
-def _wait_for_healthy(name: str, retries: int = 45) -> str:
-    """Return the container's health status, waiting until it is `healthy` or the retries run out."""
+def _wait_for_health_status(name: str, expected: str, retries: int = 45, interval: float = 2) -> str:
+    """Return the observed health status after it reaches the expected value or polling ends."""
     status = ""
     for _ in range(retries):
         r = subprocess.run(
@@ -339,9 +339,9 @@ def _wait_for_healthy(name: str, retries: int = 45) -> str:
             timeout=30,
         )
         status = r.stdout.strip()
-        if status == "healthy":
+        if status == expected:
             break
-        time.sleep(2)
+        time.sleep(interval)
     return status
 
 
@@ -710,7 +710,7 @@ def test_api_health(t: TestRunner) -> None:
         t.fail_test("API health check", "No response from /health")
 
     t.start("Container health check reports the server healthy")
-    status = _wait_for_healthy(name)
+    status = _wait_for_health_status(name, "healthy")
     if status == "healthy":
         t.pass_test()
     else:

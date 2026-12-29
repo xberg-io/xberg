@@ -61,3 +61,47 @@ impl Pix {
         }
     }
 }
+
+impl Pix {
+    /// Adds ink where a packed, least-significant-bit-first row-major mask is set.
+    ///
+    /// The image must be an uncolormapped 1 bpp Pix, and the mask must contain
+    /// exactly `ceil(width * height / 8)` bytes. Existing ink and resolution are retained.
+    pub fn add_binary_ink_mask(&mut self, mask: &[u8]) -> Result<()> {
+        self.require_binary()?;
+        let width = usize::try_from(self.width()).map_err(|_| TesseractError::InvalidImageData)?;
+        let height = usize::try_from(self.height()).map_err(|_| TesseractError::InvalidImageData)?;
+        let count = width.checked_mul(height).ok_or(TesseractError::InvalidImageData)?;
+        if width == 0 || height == 0 || mask.len() != count.div_ceil(8) {
+            return Err(TesseractError::InvalidImageData);
+        }
+        // SAFETY: this Pix owns its allocation exclusively. The native stride is
+        // in 32-bit words, with the leftmost 1 bpp pixel in the most significant bit.
+        let stride = unsafe { super::pixGetWpl(self.ptr) };
+        let data = unsafe { super::pixGetData(self.ptr) };
+        if stride <= 0 || (stride as usize) < width.div_ceil(32) || data.is_null() {
+            return Err(TesseractError::OcrError);
+        }
+        let stride = stride as usize;
+        let words = stride.checked_mul(height).ok_or(TesseractError::InvalidImageData)?;
+        // SAFETY: the live Pix owns at least stride * height words, and no
+        // other reference to its pixel storage is exposed.
+        let raster = unsafe { std::slice::from_raw_parts_mut(data, words) };
+        for (byte_index, &byte) in mask.iter().enumerate() {
+            if byte == 0 {
+                continue;
+            }
+            for bit in 0..8 {
+                let index = byte_index * 8 + bit;
+                if index >= count {
+                    break;
+                }
+                if byte & (1 << bit) != 0 {
+                    let (x, y) = (index % width, index / width);
+                    raster[y * stride + x / 32] |= 1 << (31 - x % 32);
+                }
+            }
+        }
+        Ok(())
+    }
+}
