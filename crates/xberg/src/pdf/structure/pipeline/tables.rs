@@ -945,8 +945,8 @@ pub(super) struct TableCoverage {
     pub(super) row_cell_tokens: Vec<Vec<Vec<String>>>,
     /// Every whitespace-separated word of every cell, normalized.
     pub(super) words: ahash::AHashSet<String>,
-    /// How many times the cells print each normalized word, so the copies a page prints where the
-    /// grid holds them can be set against the cells that hold the word.
+    /// How many times the cells print each normalized word, so the copies a page prints can be set
+    /// against the cells that hold the word.
     pub(super) word_counts: ahash::AHashMap<String, usize>,
     /// Each cell's alphanumeric runs, kept apart per cell, so a piece is tested against one cell
     /// and never across the seam of two.
@@ -974,6 +974,14 @@ pub(super) struct TableCoverage {
 /// a sentence can occur somewhere in a table that does not hold the sentence (IRS Form 8829,
 /// lines 43 and 44). ~keep
 pub(super) const MIN_CROSS_CELL_RUN_GLYPHS: usize = 8;
+
+/// What a printed run is to a table: words that a row holds, with how many words of the run's line that
+/// row holds; a piece of a longer word; or neither.
+enum Print {
+    Words(usize),
+    Piece,
+    Unplaced,
+}
 
 type RowCells<'a> = (&'a [Vec<ahash::AHashSet<String>>], &'a [Vec<Vec<String>>]);
 
@@ -1315,42 +1323,113 @@ impl TableCoverage {
         })
     }
 
-    /// Whether a row that holds a word printed `beside` a short run also holds the run: as whole
-    /// words, or as whole glyph runs inside one cell of that row, as a row holds `π1` for a `π`
-    /// whose subscript is printed apart. A digit inside a number (`0` in `44,050`) or glyphs across
-    /// the seam of two cells do not place it. `None` when that cannot place the run: nothing is
-    /// printed beside it, or no row holds all of its words.
-    pub(super) fn row_places(
+    /// What a run of these `words` is a print of, on a line that prints the words `printed`; `shown`
+    /// counts for each row how many of those it holds.
+    fn print_of(
         &self,
         words: &[String],
-        piece: &[TextRun],
-        beside: &ahash::AHashSet<String>,
-    ) -> Option<bool> {
-        if beside.is_empty() {
-            return None;
-        }
-        let holds_words = |row: usize| words.iter().all(|word| self.row_words[row].contains(word));
-        let rows = words
+        printed: &ahash::AHashSet<String>,
+        shown: &ahash::AHashMap<u32, usize>,
+    ) -> Print {
+        let holding = words
             .iter()
             .filter_map(|word| self.word_rows.get(word))
-            .min_by_key(|rows| rows.len())?;
-        if !rows.iter().any(|&row| holds_words(row as usize)) {
+            .min_by_key(|rows| rows.len());
+        let agreement = holding
+            .into_iter()
+            .flatten()
+            .filter(|&&row| words.iter().all(|word| self.row_words[row as usize].contains(word)))
+            .filter_map(|row| shown.get(row).copied())
+            .max();
+        // Whether a row prints the word only inside a longer one, which the line does not print whole. A
+        // number is a piece of a word with letters, as the `1` of `π1`, or of a product `854×480`, and
+        // never of another number.
+        let is_piece_in = |word: &String, row: usize| {
+            let is_number = word.contains(char::is_numeric);
+            self.row_words[row].iter().any(|whole| {
+                whole != word
+                    && whole.contains(word.as_str())
+                    && (!is_number || whole.contains(|c: char| c.is_alphabetic() || c == '\u{d7}'))
+                    && !printed.contains(whole)
+                    && alphanumeric_runs(whole).iter().any(|part| part.run == *word)
+            })
+        };
+        let prints_the_line = |row: usize| {
+            printed
+                .iter()
+                .all(|word| self.row_words[row].contains(word) || is_piece_in(word, row))
+        };
+        let rows_with = |word: &String| {
+            let places = self.run_index.get(word).into_iter().flatten();
+            places.map(|&(cell, _)| self.row_cells.partition_point(|cells| cells.end <= cell as usize))
+        };
+        match agreement {
+            None if words.is_empty() => Print::Piece,
+            None if words.iter().take(1).flat_map(rows_with).any(prints_the_line) => Print::Piece,
+            _ if shown.iter().any(|(&row, &count)| {
+                count > agreement.unwrap_or(0) && words.iter().all(|word| is_piece_in(word, row as usize))
+            }) =>
+            {
+                Print::Piece
+            }
+            Some(agreement) => Print::Words(agreement),
+            None => Print::Unplaced,
+        }
+    }
+
+    /// The words of one row's cells that a long run prints one after the other with other spaces, as a line of
+    /// figures set without any. Each number is a whole one with its sign; a word without digits may be parted at
+    /// either end, where the page hyphenates it. A script stands after the other words of its cell. ~keep
+    fn cells_joined(&self, words: &[String], glyphs: &str) -> Option<Vec<String>> {
+        const MAX_SCRIPT_GLYPHS: usize = 2;
+        let is_one_number = |word: &String| word.char_indices().all(|(index, c)| index == 0 || c != '-');
+        if glyphs.chars().count() < MIN_CROSS_CELL_RUN_GLYPHS || words.len() == 1 && is_one_number(&words[0]) {
             return None;
         }
-        let cell_spells = |row: usize| {
-            !piece.is_empty()
-                && self.cell_runs[self.row_cells[row].clone()].iter().any(|cell| {
-                    cell.windows(piece.len())
-                        .any(|window| window.iter().zip(piece).all(|(cell_run, run)| cell_run.run == run.run))
-                })
+        let key = |word: &String| -> String {
+            let word = word.replace(['\u{2212}', '\u{2013}'], "-");
+            word.chars()
+                .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '.'))
+                .collect()
         };
-        Some(
-            beside
-                .iter()
-                .filter_map(|word| self.word_rows.get(word))
-                .flatten()
-                .any(|&row| holds_words(row as usize) || cell_spells(row as usize)),
-        )
+        let printed: String = words.iter().map(key).collect();
+        let first = words.first().map(key).filter(|word| !word.is_empty())?;
+        let has_digit = |text: &str| text.contains(char::is_numeric);
+        let rows = self.rows.iter().zip(&self.row_cell_tokens);
+        rows.filter(|(row, _)| row.contains(glyphs)).find_map(|(_, cells)| {
+            let tokens: Vec<(&String, String)> = cells.iter().flatten().map(|word| (word, key(word))).collect();
+            (0..tokens.len()).find_map(|start| {
+                let mut rest = printed.as_str();
+                let mut held = Vec::new();
+                for (word, token) in &tokens[start..] {
+                    let is_first = rest.len() == printed.len();
+                    if let Some(after) = rest.strip_prefix(token.as_str()) {
+                        rest = after;
+                        held.push((*word).clone());
+                    } else if is_first && !has_digit(token) && token.ends_with(first.as_str()) {
+                        rest = &rest[first.len()..];
+                    } else if !has_digit(rest) && token.starts_with(rest) {
+                        rest = "";
+                    } else if is_first || token.chars().count() > MAX_SCRIPT_GLYPHS {
+                        return None;
+                    }
+                    if rest.is_empty() {
+                        return Some(held);
+                    }
+                }
+                None
+            })
+        })
+    }
+
+    /// How many copies of `word` the cells print; of glyphs that are no word, the rows that hold them. A
+    /// number counts only where a cell prints it whole.
+    fn copies_of(&self, word: &str) -> usize {
+        match self.word_counts.get(word) {
+            Some(count) => *count,
+            None if word.contains(char::is_numeric) => 0,
+            None => self.rows.iter().filter(|row| row.contains(word)).count(),
+        }
     }
 }
 
@@ -1540,22 +1619,38 @@ pub(super) fn normalize_for_table_coverage(text: &str) -> String {
 /// A whitespace-separated word as the cells and the page are compared word by word: its
 /// [`normalize_for_table_coverage`] glyphs, with whatever is printed between two digits kept. A
 /// cell `2:42` does not hold the number `242`: on an MTA timetable the body's `2:42` and the `St`
-/// of another heading stood in for the heading `242 St`, which was then printed nowhere. ~keep
+/// of another heading stood in for the heading `242 St`, which was then printed nowhere. So is a minus
+/// before a number: `-45.00` is no copy of `45.00`. ~keep
 pub(super) fn table_coverage_word(word: &str) -> String {
     let mut normalized = String::with_capacity(word.len());
     let mut between = String::new();
+    let mut is_negative = false;
     for character in word.chars() {
         if !character.is_alphanumeric() {
             between.push(character);
             continue;
         }
+        is_negative |=
+            normalized.is_empty() && character.is_numeric() && between.contains(['-', '\u{2212}', '\u{2013}']);
         if character.is_numeric() && normalized.ends_with(char::is_numeric) {
             normalized.push_str(&between);
         }
         between.clear();
         normalized.extend(character.to_lowercase());
     }
+    // A fraction is held by its numbers, whatever its sign. ~keep
+    if is_negative && !normalized.contains('/') {
+        normalized.insert(0, '-');
+    }
     normalized
+}
+
+/// The words of `text` as [`table_coverage_word`] writes them.
+fn coverage_words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(table_coverage_word)
+        .filter(|word| !word.is_empty())
+        .collect()
 }
 
 pub(super) fn table_bboxes_by_page(tables: &[crate::types::Table]) -> ahash::AHashMap<usize, Vec<TableCoverage>> {
@@ -1645,90 +1740,186 @@ pub(super) fn filter_segments_by_table_bboxes(
     }
     let split_numbers = carried_split_numbers(&segments, tables);
     let split_words = carried_split_words(&segments, tables);
-    let carried = carried_where_printed(&segments, tables);
+    let split: Vec<bool> = split_numbers.iter().zip(&split_words).map(|(a, b)| *a || *b).collect();
+    let carried = carried_where_printed(&segments, &split, tables);
     segments
         .into_iter()
         .enumerate()
-        .filter(|(index, _)| !split_numbers[*index] && !split_words[*index] && !carried[*index])
+        .filter(|(index, _)| !carried[*index])
         .map(|(_, seg)| seg)
         .collect()
 }
 
-/// [`segment_is_carried`] for each segment, with a short run that is whole cell words placed
-/// where it is printed. Those words can occur in any cell, so a copy is placed when a row that
-/// holds them also holds a word printed beside it on its line. A copy no such row places is
-/// carried only while the copies placed in their rows leave a cell holding its words unused: a
-/// column head `0` above a grid whose body cells hold `0`, printed beside heads `1 2 3` that no
-/// row holds, is kept once every body `0` has its cell (#3983). A turned run has no line to place
-/// it by, so it too is carried only while such a cell is left: a turned axis tick `4` below a grid
-/// whose cells all hold their upright `4` is kept (#5156). Any other run with nothing beside it,
-/// or whose words no single row holds, is judged as before and takes no cell. ~keep
-pub(super) fn carried_where_printed(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
-    const SAME_LINE_EM: f32 = 0.3;
-    let mut by_baseline: Vec<usize> = (0..segments.len()).collect();
-    by_baseline.sort_by(|&a, &b| segments[a].baseline_y.total_cmp(&segments[b].baseline_y));
-    let reach = segments.iter().map(|seg| seg.font_size).fold(1.0_f32, f32::max) * SAME_LINE_EM;
-    let beside = |index: usize, table: &TableCoverage, own: &[String]| -> ahash::AHashSet<String> {
-        let seg = &segments[index];
-        let start = by_baseline.partition_point(|&other| segments[other].baseline_y < seg.baseline_y - reach);
-        by_baseline[start..]
-            .iter()
-            .take_while(|&&other| segments[other].baseline_y <= seg.baseline_y + reach)
-            .filter(|&&other| other != index)
-            .map(|&other| &segments[other])
-            .filter(|other| {
-                other.is_unrotated()
-                    && (other.baseline_y - seg.baseline_y).abs()
-                        <= other.font_size.max(seg.font_size).max(1.0) * SAME_LINE_EM
-                    && covers(other, table)
-            })
-            .flat_map(|other| other.text.split_whitespace())
-            .map(table_coverage_word)
-            .filter(|word| !word.is_empty() && !own.contains(word))
-            .collect()
+/// Segments that print one text together, and that text.
+type PrintedRun = (std::ops::Range<usize>, SegmentData);
+
+/// The segments as the cells spell them: those that touch are one run where together they spell cell
+/// words, as `Total` and its note mark `6` do a `Total6`, `2` and its power `9` a `29`, or where `split`
+/// marks them. ~keep
+fn printed_runs(segments: &[SegmentData], split: &[bool], tables: &[TableCoverage]) -> Vec<PrintedRun> {
+    const MAX_PARTS: usize = 12;
+    const TOUCH_EM: f32 = 0.15;
+    const MAX_KERN_EM: f32 = 0.3;
+    const SCRIPT_SIZE: f32 = 0.9;
+    const SCRIPT_SHIFT_EM: f32 = 0.6;
+    let touch = |left: &SegmentData, right: &SegmentData| {
+        let em = left.font_size.max(right.font_size).max(1.0);
+        left.is_unrotated()
+            && right.is_unrotated()
+            && (-MAX_KERN_EM * em..=TOUCH_EM * em).contains(&(right.x - left.x - left.width))
+            && (left.baseline_y - right.baseline_y).abs() <= em * SCRIPT_SHIFT_EM
     };
+    let digits_meet = |left: &SegmentData, right: &SegmentData| {
+        let em = left.font_size.max(right.font_size).max(1.0);
+        let mut right_chars = right.text.chars();
+        let right_starts_number = match right_chars.next() {
+            Some('.' | ',') => right_chars.next().is_some_and(char::is_numeric),
+            Some(first) => first.is_numeric(),
+            None => false,
+        };
+        left.font_size.min(right.font_size) >= em * SCRIPT_SIZE
+            && left.text.ends_with(char::is_numeric)
+            && right_starts_number
+    };
+    let mut runs: Vec<PrintedRun> = Vec::new();
+    let mut start = 0;
+    while start < segments.len() {
+        let (mut end, mut text, mut has_split_number) = (start + 1, segments[start].text.clone(), false);
+        runs.push((start..end, segments[start].clone()));
+        while end < segments.len().min(start + MAX_PARTS) && touch(&segments[end - 1], &segments[end]) {
+            has_split_number |= digits_meet(&segments[end - 1], &segments[end]);
+            text.push_str(&segments[end].text);
+            end += 1;
+            let words = coverage_words(&text);
+            // Digits that meet may be the numbers of two columns, unless letters hold them together.
+            let is_safe = |word: &String| !has_split_number || word.contains(char::is_alphabetic);
+            let spells_words =
+                |table: &TableCoverage| words.iter().all(|word| is_safe(word) && table.words.contains(word));
+            if split[start..end].iter().all(|split| *split) || !words.is_empty() && tables.iter().any(spells_words) {
+                let last = &segments[end - 1];
+                let width = last.x + last.width - segments[start].x;
+                runs.pop();
+                runs.push((
+                    start..end,
+                    SegmentData {
+                        text: text.clone(),
+                        width,
+                        ..segments[start].clone()
+                    },
+                ));
+            }
+        }
+        start = runs.last().map_or(end, |(range, _)| range.end);
+    }
+    runs
+}
+
+/// [`segment_is_carried`] for each segment, limited to as many copies of a word as the table
+/// prints. A table's box and an equal value in one of its cells do not show that a run is that
+/// cell's print: a date or an amount of a row the grid missed equals the one a row it holds
+/// prints, and dropping both lost it from the document.
+///
+/// The runs take the table's copies of their words in turn, those first whose line agrees best with a
+/// row that holds them, and a lone word or a turned run, which has no line to place it by, last. A
+/// run that finds its words used up is kept: a value of a missed row, a column head `0` above a
+/// grid whose body cells hold `0` (#3983), a turned axis tick `4` below a grid whose cells hold
+/// their upright `4` (#5156). A formula, a piece of a word of the line's own row and a run drawn a second
+/// time in one place, as for a bold face, take no copy and are dropped. ~keep
+pub(super) fn carried_where_printed(segments: &[SegmentData], split: &[bool], tables: &[TableCoverage]) -> Vec<bool> {
+    const SAME_LINE_EM: f32 = 0.3;
+    let runs = printed_runs(segments, split, tables);
     let mut carried = vec![false; segments.len()];
     for table in tables {
-        let mut unplaced: Vec<(usize, Vec<String>)> = Vec::new();
-        let mut taken: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
-        for (index, seg) in segments.iter().enumerate() {
-            if carried[index] || !covers_and_carries(seg, table) {
-                continue;
+        let mut covered: Vec<&PrintedRun> = runs
+            .iter()
+            .filter(|(range, run)| !carried[range.start] && covers(run, table))
+            .collect();
+        covered.sort_by(|(_, a), (_, b)| a.baseline_y.total_cmp(&b.baseline_y));
+        let (upright, turned): (Vec<_>, Vec<_>) = covered.into_iter().partition(|(_, run)| run.is_unrotated());
+        // Each run that takes a copy, with the share of its line that a row holding it prints.
+        let mut takers: Vec<(usize, &PrintedRun, Vec<String>)> = Vec::new();
+        for run in turned {
+            if covers_and_carries(&run.1, table) {
+                takers.push((0, run, coverage_words(&run.1.text)));
             }
-            let text = seg.text.trim();
-            let words: Vec<String> = text
-                .split_whitespace()
-                .map(table_coverage_word)
-                .filter(|word| !word.is_empty())
-                .collect();
-            let short_cell_words = normalize_for_table_coverage(text).chars().count() < MIN_CROSS_CELL_RUN_GLYPHS
-                && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text)
-                && !words.is_empty()
-                && words.iter().all(|word| table.words.contains(word));
-            let placed = if !short_cell_words {
-                None
-            } else if seg.is_unrotated() {
-                table.row_places(&words, &alphanumeric_runs(text), &beside(index, table, &words))
-            } else {
-                Some(false)
-            };
-            if placed == Some(false) {
-                unplaced.push((index, words));
-                continue;
+        }
+        for line in upright.chunk_by(|(_, a), (_, b)| {
+            b.baseline_y - a.baseline_y <= a.font_size.max(b.font_size).max(1.0) * SAME_LINE_EM
+        }) {
+            let printed: ahash::AHashSet<String> = line.iter().flat_map(|(_, run)| coverage_words(&run.text)).collect();
+            let mut shown: ahash::AHashMap<u32, usize> = ahash::AHashMap::new();
+            for &row in printed.iter().filter_map(|word| table.word_rows.get(word)).flatten() {
+                *shown.entry(row).or_default() += 1;
             }
-            // Only a copy printed in its row is known to be a cell's print; a lone one may be
-            // a stray, which must not use up the cell a misplaced copy of the body stands for.
-            if placed == Some(true) {
-                for word in &words {
-                    *taken.entry(word.clone()).or_default() += 1;
+            for &run in line {
+                let (range, SegmentData { text, .. }) = run;
+                if !split[range.start] && !covers_and_carries(&run.1, table) {
+                    continue;
+                }
+                let words = coverage_words(text);
+                match table.print_of(&words, &printed, &shown) {
+                    _ if crate::pdf::native::math_latex::sentinels::contains_sentinel(text) => {
+                        carried[range.clone()].fill(true);
+                    }
+                    // A single character alone on its line is a mark. ~keep
+                    Print::Words(_) if line.len() == 1 && text.trim().chars().count() == 1 => {
+                        carried[range.clone()].fill(true);
+                    }
+                    Print::Piece => carried[range.clone()].fill(true),
+                    Print::Words(_) if line.len() == 1 => takers.push((0, run, words)),
+                    // In thousandths: a short row printed whole goes before a longer likeness.
+                    Print::Words(agreement) => takers.push((agreement * 1000 / printed.len(), run, words)),
+                    Print::Unplaced => {
+                        if split[range.start] || !words.iter().any(|word| word.contains(char::is_numeric)) {
+                            carried[range.clone()].fill(true);
+                        } else if let Some(words) = table.cells_joined(&words, &normalize_for_table_coverage(text)) {
+                            takers.push((0, run, words));
+                        }
+                    }
                 }
             }
-            carried[index] = true;
         }
-        for (index, words) in unplaced {
-            carried[index] = words
-                .iter()
-                .all(|word| taken.get(word).copied().unwrap_or(0) < table.word_counts.get(word).copied().unwrap_or(0));
+        takers.sort_by_key(|(share, (range, _), words)| (std::cmp::Reverse((*share, words.len())), range.start));
+        let mut used: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
+        let mut drawn: ahash::AHashSet<(&str, i32, i32, i32)> = ahash::AHashSet::new();
+        for (_, (range, run), words) in takers {
+            let place = |x: f32, y: f32| {
+                (
+                    run.text.trim(),
+                    run.rotation_degrees as i32,
+                    x.round() as i32,
+                    y.round() as i32,
+                )
+            };
+            let beside = [-1.0, 0.0, 1.0];
+            let drawn_again = beside.iter().any(|x| {
+                beside
+                    .iter()
+                    .any(|y| drawn.contains(&place(run.x + x, run.baseline_y + y)))
+            });
+            if !drawn_again {
+                let mut wanted: ahash::AHashMap<&String, usize> = ahash::AHashMap::new();
+                for word in &words {
+                    *wanted.entry(word).or_default() += 1;
+                }
+                let (mut gone, mut lacks_a_number) = (0, false);
+                for (word, count) in wanted {
+                    let left = table
+                        .copies_of(word)
+                        .saturating_sub(used.get(word).copied().unwrap_or(0));
+                    gone += count.saturating_sub(left);
+                    // A number is never one of the few words a cell may spell in another way.
+                    lacks_a_number |= count > left && word.contains(char::is_numeric);
+                }
+                if lacks_a_number || gone * 2 >= words.len().max(1) {
+                    continue;
+                }
+                for word in words {
+                    *used.entry(word).or_default() += 1;
+                }
+                drawn.insert(place(run.x, run.baseline_y));
+            }
+            carried[range.clone()].fill(true);
         }
     }
     carried
