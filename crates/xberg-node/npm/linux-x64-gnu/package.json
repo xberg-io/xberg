@@ -12,6 +12,10 @@
   "name": "@xberg-io/xberg-linux-x64-gnu",
   "version": "2.0.0-rc.1",
   "license": "MIT",
+  "homepage": "https://xberg.io",
+  "bugs": {
+    "url": "https://github.com/xberg-io/xberg/issues"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/xberg-io/xberg.git"

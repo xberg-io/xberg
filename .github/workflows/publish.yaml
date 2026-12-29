@@ -6956,6 +6956,15 @@ jobs:
           python3 .release-tools/scripts/ci/elixir_nif_assets.py checksums \
             packages/elixir/checksum-Elixir.Xberg.Native.exs "${names[@]/#/$archives/}"
 
+      # The alef-generated `files` list omits LICENSE, so extend it until alef emits it. ~keep
+      - name: Add the license to the Hex package file list
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp LICENSE packages/elixir/LICENSE
+          sed -i 's/README\* checksum-/README* LICENSE checksum-/' packages/elixir/mix.exs
+          grep -q 'README\* LICENSE checksum-' packages/elixir/mix.exs
+
       - name: Build Elixir Hex tarball with dependency rewrite
         id: build-hex
         uses: xberg-io/actions/build-elixir-hex@v1
@@ -8291,7 +8300,9 @@ jobs:
           config-directory: .ai-rulez
           version-sync-script: scripts/sync_integration_versions.py
       - name: Build Hermes wheel
-        run: uv build --wheel --out-dir dist-hermes plugin/.hermes/package
+        run: |
+          cp LICENSE plugin/.hermes/package/LICENSE
+          uv build --wheel --out-dir dist-hermes plugin/.hermes/package
       - name: Read the Hermes version
         id: package
         shell: bash
@@ -8513,7 +8524,9 @@ jobs:
               output.write(f"version={package['version']}\n")
           PYTHON
       - name: Build verified Hermes wheel
-        run: uv build --wheel --out-dir dist-hermes plugin/.hermes/package
+        run: |
+          cp LICENSE plugin/.hermes/package/LICENSE
+          uv build --wheel --out-dir dist-hermes plugin/.hermes/package
       - name: Publish missing Hermes version with trusted publishing
         uses: xberg-io/actions/publish-pypi@v1
         with:

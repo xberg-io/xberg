@@ -13,9 +13,13 @@
     <InformationalVersion>2.0.0-rc.1</InformationalVersion>
     <Description>High-performance document intelligence library — native runtime assets for $(PublishedRID).</Description>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://xberg.io</PackageProjectUrl>
+    <PackageTags>document;extraction;pdf;ocr;text</PackageTags>
     <RepositoryUrl>https://github.com/xberg-io/xberg</RepositoryUrl>
     <Authors>Na&apos;aman Hirschfeld &lt;naaman@xberg.io&gt;;Tobias Perlstein &lt;tobias@xberg.io&gt;</Authors>
-    <Company>Alef Team</Company>
+    <Company>Kreuzberg, Inc.</Company>
+    <Copyright>Copyright (c) 2025-2026 Kreuzberg, Inc.</Copyright>
     <Product>Xberg</Product>
     <!-- No managed assembly ships: this package carries only the RID's native
          payload under runtimes/<rid>/native/. Suppress the build output, its
@@ -31,6 +35,7 @@
 
   <ItemGroup>
     <None Include="../../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../README.md" Pack="true" PackagePath="/" />
     <None Include="../Xberg/runtimes/$(PublishedRID)/native/**" Pack="true" PackagePath="runtimes/$(PublishedRID)/native/" />
   </ItemGroup>
 
