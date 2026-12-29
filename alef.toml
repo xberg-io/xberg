@@ -3125,7 +3125,7 @@ e2e = "cd e2e/go && go test ./... -count=1"
 [crates.test.ruby]
 precondition = "export PATH=\"$HOME/.rbenv/shims:$HOME/.asdf/shims:$PATH\" && command -v ruby >/dev/null 2>&1 && BUNDLE_PATH=vendor/bundle ruby -S bundle --version >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && export PATH=\"$HOME/.rbenv/shims:$HOME/.asdf/shims:$PATH\" && cd packages/ruby && BUNDLE_PATH=vendor/bundle ruby -S bundle install && BUNDLE_PATH=vendor/bundle ruby -S bundle exec ruby -S rake compile && cd ../../e2e/ruby && BUNDLE_PATH=vendor/bundle ruby -S bundle install"
-e2e = "export PATH=\"$HOME/.rbenv/shims:$HOME/.asdf/shims:$PATH\" && cd e2e/ruby && BUNDLE_PATH=vendor/bundle ruby -S bundle exec ruby -S rspec"
+e2e = "export PATH=\"$HOME/.rbenv/shims:$HOME/.asdf/shims:$PATH\" && cd e2e/ruby && BUNDLE_PATH=vendor/bundle ruby -S bundle exec ruby -S rspec --require ../../scripts/ci/ruby-binding-coverage.rb"
 
 [crates.test.php]
 precondition = "command -v composer >/dev/null 2>&1"
