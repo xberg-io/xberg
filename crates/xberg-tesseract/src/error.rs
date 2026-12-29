@@ -47,6 +47,10 @@ pub enum TesseractError {
     NullByteInString,
     #[error("Iterator is stale: the engine recognized or reset after it was created")]
     StaleIterator,
+    #[error("Failed to allocate memory for bundled English tessdata")]
+    BundledTessdataAllocation(#[source] std::collections::TryReserveError),
+    #[error("Failed to decode bundled English tessdata")]
+    BundledTessdataDecode,
 }
 
 /// Result type for Tesseract operations.
