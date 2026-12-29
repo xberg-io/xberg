@@ -246,12 +246,9 @@ fn should_publish_ocr_page_failures_in_the_typed_field_only() {
     assert!(!result.metadata.additional.contains_key("ocr_page_failures"));
 }
 
-/// `OutputFormat::DocTags` must produce the same output as the always-registered
-/// built-in "doctags" renderer (`plugins::registry::renderer::DocTagsRenderer`),
-/// via its own first-class match arm rather than falling through to the
-/// `Custom(_)` renderer-registry lookup path (and its warning-on-miss behavior).
+/// The built-in DocTags format produces the registered renderer's output.
 #[test]
-fn should_render_doctags_output_format_without_going_through_custom_fallback() {
+fn should_render_doctags_output_format_through_the_registry() {
     let mut doc = make_doc("markdown");
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "Hello world.", 0));
     let expected = crate::rendering::render_doctags(&doc);
@@ -264,6 +261,61 @@ fn should_render_doctags_output_format_without_going_through_custom_fallback() {
         "DocTags is a first-class, always-registered format and must never warn: {:?}",
         result.processing_warnings
     );
+}
+
+#[test]
+fn json_and_doctags_keep_matching_supplied_content() {
+    use crate::core::config::OutputFormat;
+
+    for (format, name) in [(OutputFormat::Json, "json"), (OutputFormat::DocTags, "doctags")] {
+        let mut doc = make_doc("markdown");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "Hello world.", 0));
+        doc.metadata.output_format = Some(name.to_string());
+        doc.supplied_content = Some("already rendered".to_string());
+
+        let result = derive_extraction_result(doc, false, format);
+
+        assert_eq!(result.formatted_content.as_deref(), Some("already rendered"));
+        assert!(result.processing_warnings.is_empty());
+    }
+}
+
+#[test]
+fn should_render_json_output_format_through_the_registry() {
+    let mut doc = make_doc("markdown");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "Hello world.", 0));
+    let expected = crate::rendering::render_json(&doc);
+
+    let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Json);
+
+    assert_eq!(result.formatted_content.as_deref(), Some(expected.as_str()));
+    assert!(result.processing_warnings.is_empty());
+}
+
+#[test]
+fn built_in_json_and_doctags_survive_removal_from_the_registry() {
+    use crate::core::config::OutputFormat;
+    use crate::plugins::set::PluginSet;
+
+    let plugins = PluginSet::new().unwrap();
+    plugins.renderers().write().clear_all().unwrap();
+    for (format, render) in [
+        (
+            OutputFormat::Json,
+            crate::rendering::render_json as fn(&InternalDocument) -> String,
+        ),
+        (
+            OutputFormat::DocTags,
+            crate::rendering::render_doctags as fn(&InternalDocument) -> String,
+        ),
+    ] {
+        let mut doc = make_doc("markdown");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "Hello world.", 0));
+        let expected = render(&doc);
+        let result = derive_extraction_result_in(&plugins, doc, false, format);
+        assert_eq!(result.formatted_content.as_deref(), Some(expected.as_str()));
+        assert!(result.processing_warnings.is_empty());
+    }
 }
 
 /// #208: requesting a custom output format with no matching renderer must

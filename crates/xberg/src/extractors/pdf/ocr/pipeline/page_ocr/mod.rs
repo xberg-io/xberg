@@ -143,6 +143,8 @@ pub(super) struct PageOcrContext<'a> {
     page_ocr_scales: Vec<Option<(f32, f32)>>,
     detached_page_scales: Vec<Option<(f32, f32)>>,
     paragraph_rasters: Vec<Option<(u32, u32)>>,
+    #[cfg(feature = "pdf")]
+    sideways_table_page_boxes: Vec<Option<rendering::PageBoxPt>>,
     /// Per page, the turn in degrees (0, 90, 180 or 270) that brings the text of its raster upright
     /// (see `half_turn::read_turn`).
     page_turns: Vec<u16>,

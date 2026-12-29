@@ -3,6 +3,9 @@ use crate::ocr::shaded_rows::normalize_shaded_rows;
 use crate::types::ImagePreprocessingConfig;
 use xberg_tesseract::Pix;
 
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) mod faint_strokes;
+
 pub(crate) const ADAPTIVE_TILE_SIZE: i32 = 32;
 const CONTRAST_GAMMA: f32 = 0.5;
 const CONTRAST_INPUT_MIN: i32 = 40;
@@ -85,6 +88,43 @@ pub(crate) fn preprocess_rgb(
     }
     let gray = Pix::gray_from_raw_rgb(rgb, width, height).map_err(preprocessing_error("convert to grayscale"))?;
     preprocess_from_gray(gray, None, config, binarization_enabled)
+}
+
+/// Apply optional pale ink before deskew, retaining the ordinary Otsu raster
+/// when the evidence is insufficient or optional work fails. The boolean
+/// records a transient failure so the caller can suppress cache publication.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn preprocess_rgb_with_faint_strokes(
+    rgb: &[u8],
+    width: u32,
+    height: u32,
+    config: &ImagePreprocessingConfig,
+    dpi: u32,
+) -> Result<(Pix, bool), OcrError> {
+    let binarization_enabled = validated_binarization(config)?;
+    let gray = Pix::gray_from_raw_rgb(rgb, width, height).map_err(preprocessing_error("convert to grayscale"))?;
+    let mask = match gray.grayscale_stats(LIGHT_PIXEL_VALUE_THRESHOLD, POLARITY_SAMPLE_STRIDE) {
+        Ok((mean, light_fraction)) if !should_invert_for_polarity(mean, light_fraction, config.invert_colors) => {
+            faint_strokes::mask(&gray, dpi)
+        }
+        Ok(_) => Ok(None),
+        Err(_) => Err(()),
+    };
+    let (mask, mut failed) = match mask {
+        Ok(mask) => (mask, false),
+        Err(()) => (None, true),
+    };
+    let Some(mask) = mask else {
+        return preprocess_from_gray(gray, None, config, binarization_enabled).map(|pix| (pix, failed));
+    };
+    let mut before_deskew = config.clone();
+    before_deskew.deskew = false;
+    let mut binary = preprocess_from_gray(gray, None, &before_deskew, binarization_enabled)?;
+    if binary.add_binary_ink_mask(&mask).is_err() {
+        failed = true;
+    }
+    drop(mask);
+    Ok((deskew_if_enabled(binary, config.deskew), failed))
 }
 
 fn preprocess_from_gray(

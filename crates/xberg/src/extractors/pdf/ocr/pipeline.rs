@@ -1142,6 +1142,12 @@ type MixedLayoutOutcome = (
     Vec<crate::types::ProcessingWarning>,
 );
 
+#[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+struct NativeLayerSelection {
+    text: std::sync::Arc<ahash::AHashMap<u32, String>>,
+    visible_margins: Vec<u32>,
+}
+
 #[cfg(pdf_ocr)]
 struct MixedOcrPageSelection<'a> {
     #[cfg(ocr_native)]
@@ -1159,7 +1165,7 @@ struct MixedOcrPageSelection<'a> {
     refused_layer: &'a [u32],
     /// Readable text layers a whole-document caller computed; `None` lets a selected-page run
     /// read them from its own native text.
-    native_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
+    native_layers: Option<NativeLayerSelection>,
     hidden_layer_backend: Option<std::sync::Arc<dyn crate::plugins::OcrBackend>>,
     #[cfg(ocr_native)]
     single_native_type0_page: Option<&'a str>,
@@ -1218,6 +1224,7 @@ pub(crate) struct NativeKeptPages<'a> {
     pub(crate) preserve_native: &'a [u32],
     pub(crate) native_script: &'a [u32],
     pub(crate) band_kept: &'a [u32],
+    pub(crate) visible_margin_layers: Option<&'a ahash::AHashMap<u32, String>>,
     pub(crate) refused_layer: &'a [u32],
 }
 
@@ -1241,11 +1248,40 @@ pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
         NativeKeptPages {
             preserve_native: preserved.0,
             native_script: preserved.1,
-            band_kept: &[],
-            refused_layer: &[],
+            ..Default::default()
         },
     )
     .await
+}
+
+/// Keep original fallback text and boundaries intact. Only the OCR merge
+/// receives a filtered native layer for a mixed-visibility margin page.
+#[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
+fn selected_native_layers(
+    native_text: &str,
+    boundaries: &[crate::types::PageBoundary],
+    config: &ExtractionConfig,
+    selected: &[u32],
+    band_kept: &[u32],
+    visible_margin_layers: Option<&ahash::AHashMap<u32, String>>,
+) -> Option<NativeLayerSelection> {
+    let overrides = visible_margin_layers?
+        .iter()
+        .filter(|(page, _)| selected.contains(page) && band_kept.contains(page));
+    overrides.clone().next()?;
+    let pages = selected.iter().copied().collect();
+    let mut layers = super::document::clean_native_page_layers(
+        native_text,
+        boundaries,
+        Some(&pages),
+        &route_noise_thresholds(config),
+    );
+    let visible_margins = overrides.clone().map(|(page, _)| *page).collect();
+    layers.extend(overrides.map(|(page, text)| (*page, text.clone())));
+    Some(NativeLayerSelection {
+        text: std::sync::Arc::new(layers),
+        visible_margins,
+    })
 }
 
 /// The selected-page read, with the margin-only pages (`band_kept`) whose native band lines stay.
@@ -1264,8 +1300,17 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
         preserve_native,
         native_script,
         band_kept,
+        visible_margin_layers,
         refused_layer,
     } = kept;
+    let native_layers = selected_native_layers(
+        native_text,
+        boundaries,
+        config,
+        selected_pages.0,
+        band_kept,
+        visible_margin_layers,
+    );
     let _ = &layout_pages;
     extract_mixed_ocr_native_with_layout_inputs(
         native_text,
@@ -1280,7 +1325,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
             native_script,
             band_kept,
             refused_layer,
-            native_layers: None,
+            native_layers,
             hidden_layer_backend: None,
             #[cfg(ocr_native)]
             single_native_type0_page: None,
@@ -1318,8 +1363,17 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
         preserve_native,
         native_script,
         band_kept,
+        visible_margin_layers,
         refused_layer,
     } = kept;
+    let native_layers = selected_native_layers(
+        native_text,
+        boundaries,
+        config,
+        selected_pages.0,
+        band_kept,
+        visible_margin_layers,
+    );
     let _release_reads = probe_reads.as_ref().and_then(|reads| reads.release_after_final_read());
     let _ = &layout_pages;
     #[cfg(feature = "layout-detection")]
@@ -1338,7 +1392,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
             native_script,
             band_kept,
             refused_layer,
-            native_layers: None,
+            native_layers,
             hidden_layer_backend: None,
             single_native_type0_page: None,
             probe_reads,
@@ -1827,7 +1881,11 @@ impl<'a> MixedOcrContext<'a> {
         .await;
 
         let ocr_output_thresholds = route_noise_thresholds(config);
-        let page_layers = match pages.native_layers.clone() {
+        let page_layers = match pages
+            .native_layers
+            .as_ref()
+            .map(|layers| std::sync::Arc::clone(&layers.text))
+        {
             Some(layers) => Some(layers),
             None if !selected.probing_hidden_layer
                 && all_pages_failed_policy == AllPagesFailedPolicy::PreserveNative =>
@@ -1884,7 +1942,10 @@ impl<'a> MixedOcrContext<'a> {
             all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")),
             all(paddle_ocr, feature = "ocr")
         ))]
-        let number_layers = pages.native_layers.clone();
+        let number_layers = pages
+            .native_layers
+            .as_ref()
+            .map(|layers| std::sync::Arc::clone(&layers.text));
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
         let implicit_sparse_glyph_pages = sparse_glyph_read::without_number_recovery_pages(
             sparse_glyph_read::implicit_pipeline_pages(
@@ -4541,8 +4602,8 @@ impl MixedOcrContext<'_> {
             && !self.alternative_raster_pages.contains(&((page_idx + 1) as u32))
             && let Some(raster) = encoded.iter().find(|(index, ..)| *index == page_idx)
         {
-            super::tall_source::probe_anchored_occurrences(
-                &mut extraction_result,
+            let plan = super::tall_source::plan_anchored_occurrences(
+                &extraction_result,
                 backend,
                 self.config,
                 &self.config.ocr_for_page(&self.ocr_config_resolved, page_idx),
@@ -4550,6 +4611,7 @@ impl MixedOcrContext<'_> {
                 raster,
             )
             .await?;
+            plan.apply(&mut extraction_result);
         }
         self.record_single_backend_read(
             page_idx,
@@ -4847,7 +4909,7 @@ impl MixedOcrContext<'_> {
             && !self.khmer_supplements.contains_key(&page_number)
             && is_tesseract
         {
-            recover_automatic_latin_rows(
+            if let Some(edits) = plan_automatic_latin_rows(
                 &self.render_doc,
                 (page_idx, page_number),
                 extraction_result,
@@ -4857,7 +4919,10 @@ impl MixedOcrContext<'_> {
                     .map(String::as_str),
                 self.config,
                 &self.ocr_output_thresholds,
-            );
+            ) {
+                use crate::extractors::pdf::reconcile::span_edit;
+                span_edit::apply(span_edit::ReadSurfaces::of(extraction_result), edits);
+            }
         }
         if correction_degrees != 0
             || self.alternative_raster_pages.contains(&page_number)
@@ -4898,7 +4963,7 @@ impl MixedOcrContext<'_> {
             && !self.native_words_covered_pages.contains(&page_number)
             && !self.native_ink_owned_pages.contains(&page_number)
         {
-            super::layer_token_recovery::recover_page(
+            if let Some(plan) = super::layer_token_recovery::plan_page(
                 &self.render_doc,
                 page_idx,
                 extraction_result,
@@ -4907,7 +4972,9 @@ impl MixedOcrContext<'_> {
                     .and_then(|layers| layers.get(&page_number))
                     .map(String::as_str),
                 super::native_word_coverage::InkProofLimits { ..limits },
-            );
+            ) {
+                plan.apply(extraction_result, limits.cancelled);
+            }
         }
         if let Some((additions, leading)) = khmer
             && let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
@@ -5301,6 +5368,10 @@ impl MixedOcrContext<'_> {
 
         let mut accepted_replacements = self.decide_replacements();
         self.prune_noise_lines(&mut accepted_replacements);
+        // The restored footer cannot turn a discarded body read into a replacement.
+        accepted_replacements.retain(|page, text| {
+            self.visible_margin_layer(*page).is_none() || !crate::extraction::blank_detection::is_page_text_blank(text)
+        });
 
         #[cfg_attr(not(ocr_native), allow(unused_mut, unused_variables))]
         let LayerPrepend {
@@ -5351,6 +5422,7 @@ impl MixedOcrContext<'_> {
         #[cfg(ocr_native)]
         self.emit_type0_retention_warnings(&type0_loss_pages, &accepted_replacements);
         self.finish_layer_prepend(&mut accepted_replacements, page_layers_first);
+        self.validate_visible_margin_replacements(&mut accepted_replacements);
         self.emit_empty_text_warnings();
         self.apply_caption_rewrites(&mut accepted_replacements);
         self.apply_khmer_supplements(&mut accepted_replacements);
@@ -5501,6 +5573,52 @@ impl MixedOcrContext<'_> {
         }
     }
 
+    fn visible_margin_layer(&self, page: u32) -> Option<&str> {
+        let layers = self.pages.native_layers.as_ref()?;
+        if layers.visible_margins.contains(&page)
+            && self.pages.band_kept.contains(&page)
+            && !self.pages.refused_layer.contains(&page)
+        {
+            return layers.text.get(&page).map(String::as_str);
+        }
+        None
+    }
+
+    /// The band merge now contains exactly the footer it actually retained.
+    /// Compare against that page's visible layer, without counting covered text
+    /// or adding estimated footer characters to an otherwise short OCR read.
+    fn validate_visible_margin_replacements(&mut self, replacements: &mut ahash::AHashMap<u32, String>) {
+        if self
+            .pages
+            .native_layers
+            .as_ref()
+            .is_none_or(|layers| layers.visible_margins.is_empty())
+        {
+            return;
+        }
+        let mut rejected = Vec::new();
+        replacements.retain(|page, text| {
+            let Some(visible) = self.visible_margin_layer(*page) else {
+                return true;
+            };
+            let keep = !crate::extraction::blank_detection::is_page_text_blank(text)
+                && super::document::destructive_ocr_information_loss(visible, text, &self.ocr_output_thresholds, false)
+                    .is_none();
+            if !keep {
+                rejected.push(*page);
+            }
+            keep
+        });
+        if !rejected.is_empty() {
+            for page in rejected {
+                self.structured_ocr_pages.remove(&page);
+                self.preprocessing_by_page.remove(&page);
+                self.ocr_confidence_by_page.remove(&page);
+            }
+            retain_ocr_formulas_for_accepted_pages(&mut self.accumulated_formulas, replacements);
+        }
+    }
+
     /// Decide which pages the OCR reads replace, including the native-script and preserve-native
     /// vetoes.
     fn decide_replacements(&mut self) -> ahash::AHashMap<u32, String> {
@@ -5527,6 +5645,7 @@ impl MixedOcrContext<'_> {
                 )
             },
             |page| self.native_page_layer_covered(page),
+            |page| self.visible_margin_layer(page).is_some(),
         );
         #[cfg(ocr_native)]
         for boundary in self.boundaries {
@@ -5799,11 +5918,13 @@ impl MixedOcrContext<'_> {
                 let boxes = match layers.get(page_number) {
                     Some(layer)
                         if !self.noise_verdict_pages.contains(page_number)
-                            && super::document::ocr_confirms_layer(
-                                layer,
-                                confirmation_text,
-                                &self.ocr_output_thresholds,
-                            ) =>
+                            && ((self.pages.band_kept.contains(page_number)
+                                && super::document::may_have_confusable_band_identifier(layer, confirmation_text))
+                                || super::document::ocr_confirms_layer(
+                                    layer,
+                                    confirmation_text,
+                                    &self.ocr_output_thresholds,
+                                )) =>
                     {
                         geometry.page_boxes(*page_number, self.ocr_page_paragraphs.get(page_number), ocr_scale)?
                     }
@@ -5871,11 +5992,14 @@ impl MixedOcrContext<'_> {
                     && let Some((source, independent_read)) = remaining.inputs(layer, confirmation_text)
                     && let Some((_, read)) = remaining.inputs(layer, text)
                     && let Some(first) = (if self.pages.band_kept.contains(page_number) {
-                        super::document::band_lines_to_put_first(
+                        super::document::band_lines_to_put_first_with_boxes(
                             source,
                             read,
                             super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
                             self.band_redrawn_rows.get(page_number).unwrap_or(&no_redrawn_rows),
+                            boxes
+                                .as_ref()
+                                .filter(|_| matches!(remaining, super::document::NativePrepend::Original)),
                         )
                     } else {
                         mixed_layer_lines_to_put_first(
@@ -6360,6 +6484,10 @@ impl MixedOcrContext<'_> {
         #[cfg(ocr_native)] lost_glyph_ink_pages: &ahash::AHashMap<u32, usize>,
     ) -> OcrRunResult<()> {
         for page in complete_native_pages {
+            // The original page would restore the covered margin and omit the drawn body.
+            if self.visible_margin_layer(page).is_some() {
+                continue;
+            }
             #[cfg(ocr_native)]
             let plain = self
                 .structured_ocr_pages
@@ -6808,7 +6936,10 @@ pub(crate) async fn accepted_single_page_first_pass(
 
 /// Whether a first read clears the pipeline quality gate. The read is scored before symbol-noise
 /// pruning, so pruning cannot lift a noisy page over the gate and change the route (#2312).
-#[cfg(all(feature = "ocr-pipeline", any(paddle_ocr, all(test, feature = "ocr"))))]
+#[cfg(all(
+    feature = "ocr-pipeline",
+    any(paddle_ocr, all(test, feature = "ocr"))
+))]
 pub(super) fn first_pass_clears_quality_gate(
     text: &str,
     unpruned_text: Option<&str>,
@@ -6915,9 +7046,12 @@ async fn extract_pages_with_per_page_pipeline(
     }
     let (_, page_count, _) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config))?;
     let page_numbers = (1..=page_count as u32).collect::<Vec<_>>();
-    let native_layers = page_ocr_hints
-        .as_ref()
-        .and_then(|hints| hints.native_page_layers.clone());
+    let native_layers = page_ocr_hints.as_ref().and_then(|hints| {
+        Some(NativeLayerSelection {
+            text: hints.native_page_layers.clone()?,
+            visible_margins: hints.visible_margin_pages.clone(),
+        })
+    });
     let raster_dpis = page_ocr_hints.as_ref().and_then(|hints| hints.raster_dpis.clone());
     #[cfg(feature = "layout-detection")]
     let layout_page_frames = page_ocr_hints
@@ -7413,6 +7547,8 @@ pub(crate) struct PageOcrHints {
     /// The margin-only pages: the OCR read of each keeps its native band lines, and a page read records
     /// which of its rows redraw the text layer.
     pub(crate) band_kept: Vec<u32>,
+    /// Pages whose layer above includes only ink-proven visible margin rows.
+    pub(crate) visible_margin_pages: Vec<u32>,
     /// The layers the mixed route's page decision compares each page's OCR text with, for the
     /// per-page calls that carry no `native_page_layers`.
     #[cfg(ocr_native)]
@@ -7546,7 +7682,11 @@ fn type0_ocr_rejection() -> FailedOcrRun {
     .into()
 }
 
-#[cfg(all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(
+    feature = "ocr-pipeline",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
 struct PageRead<OrderedProof, CaptionProof> {
     page_idx: usize,
     correction_degrees: u32,
@@ -7570,7 +7710,11 @@ struct PageRead<OrderedProof, CaptionProof> {
     background: Option<super::symbol_noise_background::Evidence>,
 }
 
-#[cfg(all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(
+    feature = "ocr-pipeline",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
 impl<OrderedProof, CaptionProof> PageRead<OrderedProof, CaptionProof> {
     fn failed(page_idx: usize, correction_degrees: u32, dimensions: (u32, u32), error: crate::XbergError) -> Self {
         Self {
@@ -9144,7 +9288,9 @@ fn run_merge_geometry(
         else {
             continue;
         };
-        if !super::document::ocr_confirms_layer(layer, read, &thresholds) {
+        let confusable_band =
+            run.band_kept.contains(&page_number) && super::document::may_have_confusable_band_identifier(layer, read);
+        if !confusable_band && !super::document::ocr_confirms_layer(layer, read, &thresholds) {
             continue;
         }
         // Per-page OCR frames are optional; unknown frames cannot authorize removal. ~keep
@@ -10391,14 +10537,14 @@ async fn run_ocr_pipeline_stages(
     }
 }
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-fn recover_automatic_latin_rows(
+fn plan_automatic_latin_rows(
     pdf: &xberg_native_pdf::PdfDocument,
     page: (usize, u32),
-    read: &mut crate::types::ExtractedDocument,
+    read: &crate::types::ExtractedDocument,
     decision_layer: Option<&str>,
     config: &ExtractionConfig,
     thresholds: &crate::core::config::OcrQualityThresholds,
-) {
+) -> Option<Vec<crate::extractors::pdf::reconcile::span_edit::SpanEdit>> {
     let (page_index, page_number) = page;
     if config.requests_scanned_pages()
         || !super::document::automatic_tesseract_page(config, page_number)
@@ -10408,9 +10554,9 @@ fn recover_automatic_latin_rows(
             .as_ref()
             .is_some_and(|pdf| pdf.has_nonzero_raw_margins())
     {
-        return;
+        return None;
     }
-    let edits = super::layer_token_recovery::recover_latin_rows(
+    super::layer_token_recovery::recover_latin_rows(
         pdf,
         page_index,
         read,
@@ -10426,11 +10572,7 @@ fn recover_automatic_latin_rows(
                     .is_some_and(|token| token.is_cancelled())
             },
         },
-    );
-    if let Some(edits) = edits {
-        use crate::extractors::pdf::reconcile::span_edit;
-        span_edit::apply(span_edit::ReadSurfaces::of(read), edits);
-    }
+    )
 }
 
 /// Clone an OCR config with word-level elements forced on for structure consumers.
@@ -11017,8 +11159,20 @@ pub(super) fn inject_layout_config_to_backend(
     config: &crate::core::config::ocr::OcrConfig,
     extraction_config: &ExtractionConfig,
 ) -> crate::core::config::ocr::OcrConfig {
+    use crate::plugins::registry::{CANDLE_DEEPSEEK_OCR, CANDLE_PADDLEOCR_VL, CANDLE_TROCR, canonical_builtin_name};
+
     let mut config = config.clone();
     if let Some(layout_cfg) = &extraction_config.layout {
+        // Only GLM's Candle option schema accepts this flag. Keep the existing
+        // hook for a custom backend, including one registered under a built-in name.
+        if matches!(
+            canonical_builtin_name(&config.backend),
+            Some(CANDLE_TROCR | CANDLE_PADDLEOCR_VL | CANDLE_DEEPSEEK_OCR)
+        ) && extraction_config.plugins().ocr().read().reaches_builtin(&config.backend)
+        {
+            return config;
+        }
+
         let mut opts = config.backend_options.take().unwrap_or_else(|| serde_json::json!({}));
 
         if !opts.is_object() {

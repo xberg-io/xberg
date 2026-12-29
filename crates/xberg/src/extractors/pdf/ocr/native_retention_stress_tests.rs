@@ -1151,7 +1151,7 @@ fn an_unplaced_marker_row_takes_the_ocr_row_that_holds_it_after_the_marker() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_claimed_ocr_row_is_released_before_a_misread_is_chosen() {
     let base = forty_rows();
@@ -1185,7 +1185,7 @@ fn a_claimed_ocr_row_is_released_before_a_misread_is_chosen() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marker_row_does_not_take_a_longer_prose_row_with_its_first_word() {
     let filler = "The archive keeps the records in order.\n".repeat(8);
@@ -3248,7 +3248,7 @@ mod reopen_password_route_tests;
 
 /// A marked table row whose clean code OCR reads as letters (`B12` as `Bl2`) is the OCR row's row:
 /// restoring the native row with its marker stripped would replace the value with a broken one. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_marked_row_whose_clean_code_ocr_misreads_as_letters_keeps_the_ocr_read() {
     let mut native = forty_rows();

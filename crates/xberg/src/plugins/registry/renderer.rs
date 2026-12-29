@@ -346,6 +346,13 @@ pub struct RendererRegistry {
 }
 
 impl RendererRegistry {
+    /// Render with the original built-in, independent of changes to a plugin set's registry.
+    ///
+    /// Callers that support replacements must select the replacement separately before using this.
+    pub(crate) fn render_builtin(name: &str, doc: &mut InternalDocument) -> Result<String> {
+        BUILTINS.render(name, doc)
+    }
+
     /// Create a new renderer registry with built-in renderers.
     ///
     /// Registers the following built-in renderers:

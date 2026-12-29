@@ -1798,6 +1798,7 @@ fn is_citation_context(
 #[derive(Debug)]
 struct TjBuffer {
     cmsy_v_slot: bool,
+    form_glyph_source: Option<placed_paint::FormGlyphSource>,
     /// Accumulated Unicode text
     unicode: String,
     /// Byte offsets in `unicode` of spaces synthesized from positioning rather than decoded.
@@ -1839,6 +1840,8 @@ struct TjBuffer {
     is_monospace: bool,
     /// Per-character advance widths in text-space units (before user_h_scale).
     char_widths: Vec<f32>,
+    /// The `TJ` offsets folded into the last of `char_widths`, and the count of widths then.
+    trailing_offset: (usize, f32),
     /// Per-character glyph widths without `Tc`, `Tw` or `TJ` adjustments, in the same units.
     glyph_widths: Vec<f32>,
     /// Pre-computed user-space position (CTM applied to text matrix origin).
@@ -1848,6 +1851,8 @@ struct TjBuffer {
     /// Pre-computed horizontal scale factor (T_m × CTM).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
+    /// `Tm × CTM` at the start of the run, for where its glyphs lie on the page.
+    rendering: Matrix,
     /// Page-space image of the text-space y unit vector under `Tm × CTM`.
     /// A vertical-writing run advances along this axis with `accumulated_width`
     /// (ISO 32000-1 §9.4.4), so its bbox must be built from this image instead
@@ -2023,13 +2028,12 @@ fn tracking_em(char_space: f32, font_size: f32) -> Option<f32> {
     em.is_finite().then_some(em)
 }
 
+const SNAP_RUN_ROTATION_TOL_DEG: f32 = 5.0;
+
 /// Snap a run's display rotation (from the composed `T_m × CTM` rotation block,
-/// `θ = atan2(b, a)`) to the nearest of `0 / 90 / 180 / -90` when it is within
-/// `SNAP_TOL_DEG` of one, and treat everything within tolerance of `0` as exactly
-/// horizontal (`0.0`). Mirrored text (negative matrix determinant) is reported as
-/// its raw angle, not snapped, so it is never confused with a clean rotation.
+/// `θ = atan2(b, a)`) to the nearest quadrant within the snap tolerance.
+/// Mirrored text retains its raw angle except near horizontal.
 fn snap_run_rotation(combined: &Matrix) -> f32 {
-    const SNAP_TOL_DEG: f32 = 5.0;
     let (a, b, c, d) = (combined.a, combined.b, combined.c, combined.d);
     // Pure horizontal/180° fast path: b and c ~ 0 covers both 0° (a,d > 0)
     // and 180° (a,d < 0) — sin(0°) and sin(180°) are both 0, so the
@@ -2050,10 +2054,15 @@ fn snap_run_rotation(combined: &Matrix) -> f32 {
     // a quadrant would misrepresent it. ~keep
     let det = a * d - b * c;
     if det < 0.0 {
-        return if deg.abs() < SNAP_TOL_DEG { 0.0 } else { deg };
+        return if deg.abs() < SNAP_RUN_ROTATION_TOL_DEG { 0.0 } else { deg };
     }
+    snap_run_angle(deg)
+}
+
+/// Snap an unmirrored text angle using the same tolerance as span extraction.
+pub(crate) fn snap_run_angle(deg: f32) -> f32 {
     for &q in &[0.0_f32, 90.0, 180.0, -90.0] {
-        if (deg - q).abs() <= SNAP_TOL_DEG {
+        if (deg - q).abs() <= SNAP_RUN_ROTATION_TOL_DEG {
             return q;
         }
     }
@@ -2124,6 +2133,7 @@ impl TjBuffer {
         let user_pos = state.ctm.transform_point(text_pos.x, text_pos.y);
         Self {
             cmsy_v_slot: false,
+            form_glyph_source: None,
             unicode: String::new(),
             inferred_space_offsets: Vec::new(),
             start_matrix: state.text_matrix,
@@ -2143,10 +2153,12 @@ impl TjBuffer {
             is_italic,
             is_monospace,
             char_widths: Vec::new(),
+            trailing_offset: (0, 0.0),
             glyph_widths: Vec::new(),
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
+            rendering: state.text_matrix.multiply(&state.ctm),
             user_v_axis,
             user_across,
             sheared: Matrix::shears_upright_run(&state.text_matrix, &state.ctm),
@@ -2390,6 +2402,12 @@ impl TjBuffer {
             text_len,
             width_before: before,
         });
+    }
+
+    /// The part of the last width that a `TJ` offset after its glyph added, in text space.
+    fn offset_after_last_glyph(&self) -> f32 {
+        let (count, offset) = self.trailing_offset;
+        if count == self.char_widths.len() { offset } else { 0.0 }
     }
 
     /// Adds the width of a show to the run and, when the show moved the pen, ends the record a
@@ -2716,6 +2734,8 @@ pub struct TextExtractor<'doc> {
     pub(crate) invisible_text_page: Option<usize>,
     /// Sequence number and bounds of each emitted white span.
     invisible_spans: Vec<(usize, Rect)>,
+    /// The paths, clips and fills that decide which `/PlacedPDF` text the page shows.
+    placed_paint: PlacedPaint,
     /// Painted regions of `invisible_text_page`, read at the first white glyph of a char run
     /// (`None` until then).
     char_painted_regions: Option<Option<Arc<Vec<Rect>>>>,
@@ -2735,6 +2755,10 @@ pub struct TextExtractor<'doc> {
     /// matrices (e.g., the same XObject stamped at different positions on a page),
     /// while still preventing infinite recursion (same ref + same CTM).
     processed_xobjects: HashSet<crate::document::XObjectPlacement>,
+    // Only Forms whose tracked operator walk cannot emit text or invoke another Form.
+    paint_only_forms: HashSet<ObjectRef>,
+    /// Certified direct leaf Forms whose shown source spans can be reused on a replay.
+    mixed_form_replays: HashMap<crate::document::XObjectPlacement, form_replay::MixedFormReplay>,
     /// Placements visited below the current top-level invocation, in walk order.
     nested_xobject_placements: Vec<crate::document::XObjectPlacement>,
     /// Cached XObject name → ObjectRef mapping for current resources context.
@@ -3169,7 +3193,10 @@ mod marked_content;
 mod ocr_layer_rows;
 mod operators;
 pub(crate) use operators::ext_g_state_font;
+mod form_replay;
 mod ordering_snap;
+mod placed_paint;
+use placed_paint::PlacedPaint;
 mod redraw;
 mod run;
 mod script_stack;

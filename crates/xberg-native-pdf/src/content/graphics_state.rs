@@ -812,6 +812,12 @@ impl GraphicsStateStack {
     pub fn depth(&self) -> usize {
         self.stack.len()
     }
+
+    /// Whether this many nested saves can be made without using the overflow state.
+    pub(crate) fn has_save_capacity(&self, additional: usize) -> bool {
+        self.overflow == 0
+            && self.stack.len().checked_add(additional).is_some_and(|depth| depth <= MAX_GRAPHICS_STATE_DEPTH)
+    }
 }
 
 impl Default for GraphicsStateStack {
@@ -823,6 +829,23 @@ impl Default for GraphicsStateStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_capacity_accounts_for_the_implicit_frame_and_overflow() {
+        let mut stack = GraphicsStateStack::new();
+        for _ in 1..MAX_GRAPHICS_STATE_DEPTH - 17 {
+            stack.save();
+        }
+        assert!(stack.has_save_capacity(17));
+        stack.save();
+        assert!(!stack.has_save_capacity(17));
+        for _ in 0..18 {
+            stack.save();
+        }
+        assert!(!stack.has_save_capacity(1));
+        stack.restore();
+        assert!(!stack.has_save_capacity(1));
+    }
 
     #[test]
     fn advance_scale_is_the_length_of_the_x_image() {

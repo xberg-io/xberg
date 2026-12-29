@@ -2399,17 +2399,31 @@ fn holds_native_run(read: &str, native: &str) -> bool {
 /// every character of it as Markdown text. `redrawn` holds the keys of the OCR rows of the page that read
 /// only glyph ink of the layer over a flat ground (see `RowPairing::Redrawn`). ~keep
 #[cfg(feature = "ocr-pipeline")]
+#[cfg(test)]
 pub(crate) fn band_lines_to_put_first(
+    layer: &str,
+    ocr_text: &str,
+    plain_rows: PlainOcrRows,
+    redrawn: &ahash::AHashSet<String>,
+) -> Option<LayerFirst> {
+    band_lines_to_put_first_with_boxes(layer, ocr_text, plain_rows, redrawn, None)
+}
+#[cfg(feature = "ocr-pipeline")]
+pub(crate) fn band_lines_to_put_first_with_boxes(
     layer: &str,
     ocr_text: &str,
     mut plain_rows: PlainOcrRows,
     redrawn: &ahash::AHashSet<String>,
+    boxes: Option<&PageLineBoxes>,
 ) -> Option<LayerFirst> {
     let band = BandPage {
         structured: plain_rows.rows.is_some(),
         redrawn,
     };
-    let paired = pair_layer_rows(layer, ocr_text, Some(band));
+    let mut paired = pair_layer_rows(layer, ocr_text, Some(band));
+    if let Some(boxes) = boxes.filter(|_| may_have_confusable_band_identifier(layer, ocr_text)) {
+        pair_confusable_band_rows(&mut paired, ocr_text, boxes);
+    }
     let mut restore = RowsToRestore::default();
     for (row, pair) in paired.rows.iter().zip(&paired.pairs) {
         let Some((at, pairing)) = *pair else {
@@ -2442,6 +2456,86 @@ pub(crate) fn band_lines_to_put_first(
         band_rule: true,
         ..first
     })
+}
+/// Avoid computing fresh line geometry for band pages with no candidate ambiguity. ~keep
+#[cfg(feature = "ocr-pipeline")]
+pub(super) fn may_have_confusable_band_identifier(layer: &str, read: &str) -> bool {
+    (layer.contains("-B") || layer.contains("-b")) && read.contains("-8")
+}
+
+/// A single B/8 in a numbered identifier is a common OCR ambiguity. Other differences,
+/// particularly different numeric values, remain content. ~keep
+#[cfg(feature = "ocr-pipeline")]
+fn confusable_band_identifier(native: &str, read: &str) -> bool {
+    let mut native = native.split_whitespace();
+    let mut read = read.split_whitespace();
+    let mut changed = false;
+    loop {
+        match (native.next(), read.next()) {
+            (None, None) => return changed,
+            (Some(a), Some(b)) if a == b => {}
+            (Some(a), Some(b)) if !changed => {
+                let Some(prefix) = a.strip_suffix("-b") else {
+                    return false;
+                };
+                if prefix.is_empty()
+                    || !prefix.bytes().all(|c| c.is_ascii_digit())
+                    || b.strip_suffix("-8") != Some(prefix)
+                {
+                    return false;
+                }
+                changed = true;
+            }
+            _ => return false,
+        }
+    }
+}
+/// Pair a confusable identifier only when the native and OCR boxes uniquely own the same
+/// line. Exact and existing textual pairs have already spent their occurrences. ~keep
+#[cfg(feature = "ocr-pipeline")]
+fn pair_confusable_band_rows(paired: &mut PairedRows<'_>, ocr_text: &str, boxes: &PageLineBoxes) {
+    let boxed_lines = boxed_row_lines(ocr_text, boxes);
+    let read_at: ahash::AHashMap<usize, usize> =
+        paired.lines.iter().enumerate().map(|(at, &line)| (line, at)).collect();
+    let mut used = vec![false; paired.ocr.len()];
+    for (at, _) in paired.pairs.iter().flatten() {
+        used[*at] = true;
+    }
+    for (row, source) in paired.rows.iter().enumerate() {
+        let key = line_key(source);
+        if paired.pairs[row].is_some() || !key.contains("-b") {
+            continue;
+        }
+        let mut matching_native = boxes.layer.iter().filter(|line| line.key == key);
+        let Some(native) = matching_native.next() else { continue };
+        if matching_native.next().is_some() {
+            continue;
+        }
+        let mut owned = boxes
+            .ocr
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| native.bbox.owns(&line.bbox))
+            .map(|(at, _)| at);
+        let Some(at) = owned.next() else { continue };
+        if owned.next().is_some()
+            || boxes
+                .layer
+                .iter()
+                .filter(|line| line.bbox.owns(&boxes.ocr[at].bbox))
+                .count()
+                != 1
+        {
+            continue;
+        }
+        let Some(read) = boxed_lines[at].and_then(|line| read_at.get(&line)).copied() else {
+            continue;
+        };
+        if !used[read] && confusable_band_identifier(&key, &paired.ocr[read]) {
+            used[read] = true;
+            paired.pairs[row] = Some((read, RowPairing::Misread));
+        }
+    }
 }
 /// The rows to put first as `LayerFirst`, with the misread OCR rows that plain OCR text holds. ~keep
 #[cfg(feature = "ocr-pipeline")]
@@ -3175,7 +3269,16 @@ pub(super) fn put_layers_first_in_run_with_recovered_rows(
         let plain_rows = PlainOcrRows::of_page(doc.as_deref(), Some(page));
         let first = if layers.band_kept.contains(&page) {
             let none = ahash::AHashSet::new();
-            band_lines_to_put_first(source, read, plain_rows, band_redrawn.get(&page).unwrap_or(&none))
+            band_lines_to_put_first_with_boxes(
+                source,
+                read,
+                plain_rows,
+                band_redrawn.get(&page).unwrap_or(&none),
+                layers
+                    .boxes
+                    .get(&page)
+                    .filter(|_| matches!(recovered, NativePrepend::Original)),
+            )
         } else {
             layer_lines_to_put_first(
                 source,
@@ -4157,13 +4260,14 @@ pub(super) fn accepted_ocr_page_replacements(
         thresholds,
         judge_marked_page,
         |_| false,
+        |_| false,
     )
 }
 
 /// The accepted OCR page replacements, with `covered_native_page` naming pages whose painted
 /// native text is mostly hidden by later paint: the visible OCR read replaces such a layer
 /// regardless of how much covered text it would drop. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn accepted_ocr_page_replacements_with_covered(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
@@ -4171,6 +4275,7 @@ pub(super) fn accepted_ocr_page_replacements_with_covered(
     thresholds: &OcrQualityThresholds,
     judge_marked_page: impl Fn(u32) -> bool,
     mut covered_native_page: impl FnMut(u32) -> bool,
+    defer_visible_margin_retention: impl Fn(u32) -> bool,
 ) -> ahash::AHashMap<u32, String> {
     let mut page_counts = std::collections::HashMap::new();
     for boundary in boundaries {
@@ -4233,6 +4338,9 @@ pub(super) fn accepted_ocr_page_replacements_with_covered(
                     "rejecting mixed OCR page whose OCR output is blank; keeping native text for this page"
                 );
                 return false;
+            }
+            if defer_visible_margin_retention(**page) {
+                return true;
             }
             let native_page = &native_text[byte_start..byte_end];
             let loss = destructive_ocr_information_loss(native_page, text, thresholds, judge_marked_page(**page));

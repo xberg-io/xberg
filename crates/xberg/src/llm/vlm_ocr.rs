@@ -262,26 +262,8 @@ pub(crate) fn build_vlm_result(
     limits: Option<&crate::extractors::security::SecurityLimits>,
 ) -> crate::Result<crate::ExtractedDocument> {
     let formulas = extract_formulas(&text);
-    let mut ocr_internal_document = structure
-        .then(|| crate::extraction::ocr_markdown::markdown_ocr_document(&text, limits))
-        .transpose()?
-        .flatten();
-    // A response is one page, so every table it parsed sits on page 1. ~keep
-    for table in ocr_internal_document
-        .iter_mut()
-        .flat_map(|document| document.tables.iter_mut())
-    {
-        table.page_number = 1;
-    }
-    let tables = if ocr_internal_document.is_some() {
-        Vec::new()
-    } else {
-        crate::extraction::ocr_markdown::extract_gfm_tables(&text)
-    };
-    let table_count = ocr_internal_document
-        .as_ref()
-        .map_or(tables.len(), |document| document.tables.len());
-    let metadata = crate::ocr_metadata_keys::ocr_page_metadata(image_bytes, table_count as u32);
+    let page = crate::extraction::ocr_markdown::project_ocr_markdown_page(&text, structure, limits)?;
+    let metadata = crate::ocr_metadata_keys::ocr_page_metadata(image_bytes, page.table_count());
 
     let processing_warnings = usage
         .as_ref()
@@ -297,9 +279,9 @@ pub(crate) fn build_vlm_result(
         llm_usage: usage.into_iter().collect(),
         formulas,
         metadata,
-        tables: tables.into_iter().map(std::sync::Arc::new).collect(),
+        tables: page.tables.into_iter().map(std::sync::Arc::new).collect(),
         detected_languages: crate::text::language_codes::to_iso639_3(&languages),
-        ocr_internal_document,
+        ocr_internal_document: page.document,
         ..Default::default()
     })
 }

@@ -1340,6 +1340,25 @@ fn segments_to_paragraphs(
     segments_to_paragraphs_with_folio(segments, heading_map, paragraph_gap_ys, witnesses, None, &mut None)
 }
 
+/// The paragraphs that the page reader builds from `segments` alone, each as plain text: its lines,
+/// its spaces and its text repair, without headings and without the page's other text.
+pub(crate) fn added_text_paragraphs(segments: Vec<SegmentData>, hyphens: &mut HyphenWitnesses) -> Vec<String> {
+    for segment in &segments {
+        record_hyphen_witnesses(&segment.text, hyphens);
+    }
+    let witnesses = TextRepairWitnesses {
+        hyphens: std::mem::take(hyphens),
+        ..TextRepairWitnesses::default()
+    };
+    let paragraphs = segments_to_paragraphs_with_folio(segments, &[], &[], &witnesses, None, &mut None)
+        .iter()
+        .map(|paragraph| super::assembly::plain_paragraph_text(paragraph, &witnesses.hyphens))
+        .filter(|text| !text.trim().is_empty())
+        .collect();
+    *hyphens = witnesses.hyphens;
+    paragraphs
+}
+
 fn segments_to_paragraphs_with_folio(
     segments: Vec<SegmentData>,
     heading_map: &[(f32, Option<u8>)],

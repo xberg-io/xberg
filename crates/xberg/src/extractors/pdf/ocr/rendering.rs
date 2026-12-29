@@ -1578,7 +1578,7 @@ pub(super) fn render_full_pdf_ocr_batch_with_dpi(
         crate::core::diagnostics::dedup_extend_warnings(warnings, batch_warnings);
         Ok(partition_raster_dpis(rendered))
     }
-    #[cfg(not(async_native))]
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
     {
         let mut batch_warnings = Vec::new();
         let rendered = page_range
@@ -1825,7 +1825,7 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
         crate::core::diagnostics::dedup_extend_warnings(warnings, page_warnings);
         partition_page_render_outcomes(outcomes)
     }
-    #[cfg(not(async_native))]
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
     {
         let outcomes = page_indices
             .iter()

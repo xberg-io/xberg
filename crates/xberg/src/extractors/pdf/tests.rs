@@ -9729,6 +9729,12 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
             mime_type: std::borrow::Cow::Borrowed("text/plain"),
             ocr_elements: vec![crate::types::OcrElement {
                 text: "backend element".to_string(),
+                geometry: crate::types::OcrBoundingGeometry::Rectangle {
+                    left: 17,
+                    top: 29,
+                    width: 43,
+                    height: 11,
+                },
                 page_number: 1,
                 ..Default::default()
             }],
@@ -9741,6 +9747,7 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
 #[tokio::test]
 async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     use crate::core::config::{OcrConfig, PdfConfig};
+    use crate::types::{OcrBoundingGeometry, OcrElementConfig};
     use std::sync::{Arc, Mutex};
 
     const BACKEND_NAME: &str = "mock-pdf-page-frame";
@@ -9759,6 +9766,10 @@ async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
             backend: BACKEND_NAME.to_string(),
             tesseract_config: Some(crate::types::TesseractConfig::default()),
             preprocessing: Some(crate::types::ImagePreprocessingConfig::default()),
+            element_config: Some(OcrElementConfig {
+                include_elements: true,
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         ocr_embedded_images: Some(false),
@@ -9773,7 +9784,7 @@ async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     }
     .with_plugin_set(plugins.clone());
 
-    PdfExtractor::new()
+    let result = PdfExtractor::new()
         .extract_content(content, "application/pdf", &config)
         .await
         .expect("PDF extraction must succeed");
@@ -9781,6 +9792,24 @@ async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     let received = received_config.lock().unwrap().take().expect("the backend was called");
     assert!(received.call_context.page_frame_fixed);
     assert!(!crate::core::config::ocr::deskew_request::requested(&received));
+
+    let inline_read = result
+        .images
+        .iter()
+        .filter_map(|image| image.ocr_result.as_deref())
+        .find(|read| read.content == "page frame read")
+        .expect("inline OCR must return the mock backend's result");
+    assert_eq!(inline_read.ocr_elements.len(), 1);
+    assert_eq!(
+        inline_read.ocr_elements[0].geometry,
+        OcrBoundingGeometry::Rectangle {
+            left: 17,
+            top: 29,
+            width: 43,
+            height: 11,
+        },
+        "inline OCR geometry must stay in the PDF source image's pixel frame"
+    );
 }
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]

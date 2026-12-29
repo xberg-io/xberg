@@ -130,6 +130,8 @@ impl PageOcrContext<'_> {
             mut page_ocr_scales,
             mut detached_page_scales,
             mut paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            sideways_table_page_boxes,
             mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
@@ -1063,6 +1065,8 @@ impl PageOcrContext<'_> {
                 page_ocr_scales,
                 detached_page_scales,
                 paragraph_rasters,
+                #[cfg(feature = "pdf")]
+                sideways_table_page_boxes,
                 page_turns,
                 public_ocr_pages,
                 ocr_page_heights,

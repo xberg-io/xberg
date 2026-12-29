@@ -92,6 +92,8 @@ impl PageOcrContext<'_> {
             mut page_ocr_scales,
             mut detached_page_scales,
             mut paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            sideways_table_page_boxes,
             mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
@@ -857,6 +859,15 @@ impl PageOcrContext<'_> {
             // frame comes from whichever source this route has: the render state it opened, the
             // pre-rendered page geometry read from `content`, or the detached page's document. ~keep
             if !skip_document_global_heuristic && let Some(doc) = ocr_doc.as_mut() {
+                half_turn::order_sideways_tables(doc, |page| {
+                    let index = usize::try_from(page.checked_sub(1)?).ok()?;
+                    if public_ocr_pages.contains_key(&page) {
+                        return None;
+                    }
+                    sideways_pages.get(index).copied().flatten().zip(
+                        sideways_table_page_boxes.get(index).copied().flatten(),
+                    )
+                });
                 let page_size_pt = |index: usize| -> Option<(f32, f32)> {
                     if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
                         return Some(page_dimensions_pt(pdf, index));
