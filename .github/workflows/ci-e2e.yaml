@@ -100,6 +100,10 @@ jobs:
           timeout --signal=TERM --kill-after=60 100m cargo build --release -p xberg-ffi >/dev/null 2>&1
           status=$?
           echo "Native FFI preflight exit=$status"
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          timeout --signal=TERM --kill-after=60 25m bash scripts/e2e/build-mock-server.sh >/dev/null 2>&1
+          status=$?
+          echo "Mock server preflight exit=$status"
           exit "$status"
 
       - name: Run e2e tests
@@ -125,13 +129,23 @@ jobs:
               }
               if (test.name == 'testDebugUnitTest') {
                 test.beforeSuite { ignored -> gradle.rootProject.logger.lifecycle('XBERG_KOTLIN_DIAG suite-start') }
-                test.afterSuite { ignored, result -> gradle.rootProject.logger.lifecycle('XBERG_KOTLIN_DIAG suite-finish') }
+                test.afterSuite { suite, result ->
+                  gradle.rootProject.logger.lifecycle('XBERG_KOTLIN_DIAG suite-finish')
+                  if (suite.parent == null) {
+                    gradle.rootProject.logger.lifecycle("XBERG_KOTLIN_DIAG tests=${result.testCount} passed=${result.successfulTestCount} failed=${result.failedTestCount} skipped=${result.skippedTestCount}")
+                  }
+                }
               }
             }
           }
           GRADLE
-          XBERG_KOTLIN_BINDING_COVERAGE="$RUNNER_TEMP/kotlin-binding.xml" \
-            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e >"$RUNNER_TEMP/kotlin-e2e.log" 2>&1
+          # Run the same Gradle task and coverage init script directly so the log keeps the task diagnostics.
+          (
+            cd e2e/kotlin_android || exit 1
+            export XBERG_KOTLIN_BINDING_COVERAGE="$RUNNER_TEMP/kotlin-binding.xml"
+            timeout --signal=TERM --kill-after=60 100m gradle test --no-daemon --console=plain --stacktrace \
+              --init-script ../../scripts/ci/kotlin-binding-coverage.init.gradle
+          ) >"$RUNNER_TEMP/kotlin-e2e.log" 2>&1
           status=$?
           echo "Kotlin E2E exit=$status"
           python3 - "$RUNNER_TEMP/kotlin-e2e.log" <<'PYTHON'
@@ -184,12 +198,17 @@ jobs:
           cause_counts = dict.fromkeys(allowed_causes, 0)
           other_causes = 0
           counts = dict.fromkeys(patterns, 0)
+          totals_pattern = re.compile(r"XBERG_KOTLIN_DIAG tests=(\d+) passed=(\d+) failed=(\d+) skipped=(\d+)\s*$")
+          suite_totals = None
           with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
               for line in log:
                   line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
                   for label, pattern in patterns.items():
                       if re.search(pattern, line):
                           counts[label] += 1
+                  totals = totals_pattern.search(line)
+                  if totals:
+                      suite_totals = tuple(map(int, totals.groups()))
                   cause = cause_pattern.search(line)
                   if cause:
                       name = cause.group(1)
@@ -202,6 +221,9 @@ jobs:
           for name, count in cause_counts.items():
               print(f"allowlisted cause {name}: {count}")
           print(f"other cause types: {other_causes}")
+          if suite_totals is not None:
+              for name, count in zip(("tests", "passed", "failed", "skipped"), suite_totals):
+                  print(f"debug unit tests {name}: {count}")
           results = Path("e2e/kotlin_android/build/test-results/testDebugUnitTest")
           print(f"test XML files: {sum(1 for path in results.glob('TEST-*.xml') if path.is_file())}")
           temp = Path(os.environ["RUNNER_TEMP"])
