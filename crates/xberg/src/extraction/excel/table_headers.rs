@@ -5,7 +5,7 @@
 
 use crate::extraction::package::Package;
 use crate::extractors::security::SecurityLimits;
-use roxmltree::Document;
+use roxmltree::{Document, ParsingOptions};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Read, Seek};
 
@@ -104,7 +104,9 @@ pub(crate) fn read_xlsx_table_headers<R: Read + Seek>(reader: R, limits: &Securi
             if !seen_parts.insert(part.clone()) {
                 continue;
             }
-            if let Some(table) = read_table_part(&mut package, &part).and_then(|xml| declared_table(&xml)) {
+            if let Some(table) = read_table_part(&mut package, &part)
+                .and_then(|xml| declared_table(&xml, limits.max_iterations))
+            {
                 tables.push(table);
             }
         }
@@ -145,9 +147,16 @@ fn table_parts(relationships: &[u8], sheet_dir: &str) -> Vec<String> {
 
 /// A table part's top-left cell and column names, when the table shows them as a header row.
 /// `headerRowCount` defaults to 1 (ECMA-376 Part 1, §18.5.1.2).
-fn declared_table(table: &[u8]) -> Option<DeclaredTable> {
+fn declared_table(table: &[u8], max_iterations: usize) -> Option<DeclaredTable> {
     let table = std::str::from_utf8(table).ok()?;
-    let table = Document::parse(table).ok()?;
+    let table = Document::parse_with_options(
+        table,
+        ParsingOptions {
+            nodes_limit: u32::try_from(max_iterations).unwrap_or(u32::MAX),
+            ..Default::default()
+        },
+    )
+    .ok()?;
     let root = table.root_element();
     if root.tag_name().name() != "table" {
         return None;
@@ -284,14 +293,14 @@ mod tests {
                 r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ref="B3:C4"{attributes}><tableColumns count="2"><tableColumn id="1" name="Name"/><tableColumn id="2" name="Ort"/></tableColumns></table>"#
             )
         };
-        let declared = declared_table(table("").as_bytes()).expect("header row by default");
+        let declared = declared_table(table("").as_bytes(), 32).expect("header row by default");
         assert_eq!(declared.top_left, (2, 1));
         assert_eq!(declared.names, ["Name", "Ort"]);
         assert_eq!(
-            declared_table(table(r#" headerRowCount="1""#).as_bytes()).map(|table| table.names),
+            declared_table(table(r#" headerRowCount="1""#).as_bytes(), 32).map(|table| table.names),
             Some(vec!["Name".to_owned(), "Ort".to_owned()])
         );
-        assert!(declared_table(table(r#" headerRowCount="0""#).as_bytes()).is_none());
+        assert!(declared_table(table(r#" headerRowCount="0""#).as_bytes(), 32).is_none());
     }
 
     /// One worksheet whose relationships name `table1.xml` `repeats` times and `distinct` other
@@ -370,6 +379,20 @@ mod tests {
         assert_eq!(sheet.tables.len(), 1);
         assert_eq!(sheet.origin, Some((0, 0)));
         assert!(headers.declares("S", &["T1".to_owned()]));
+    }
+
+    #[test]
+    fn table_parts_follow_the_configured_xml_node_limit() {
+        let package = package_with_table_relationships(1, 0);
+        // The synthetic root, table, column container, and column cost four nodes.
+        for (max_iterations, expected) in [(4, true), (3, false)] {
+            let limits = SecurityLimits {
+                max_iterations,
+                ..Default::default()
+            };
+            let headers = read_xlsx_table_headers(std::io::Cursor::new(&package), &limits);
+            assert_eq!(headers.declares("S", &["T1".to_owned()]), expected);
+        }
     }
 
     #[test]
