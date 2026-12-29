@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from scripts.sync_supported_counts import (
+    CATALOGUE_TEST_PATH,
     Counts,
     TextFile,
     parse_registry,
@@ -392,3 +393,25 @@ def test_tracked_text_files_skips_known_binary_content(tmp_path: Path) -> None:
     (tmp_path / "image.png").write_bytes(b"\x89PNG\r\n\xff")
     files = _tracked_files(tmp_path, "image.png")
     assert files == []
+
+
+def test_synchronize_updates_catalogue_expectations(tmp_path: Path) -> None:
+    publication = TextFile(Path("README.md"), "Xberg supports 135 formats.")
+    content = (
+        "const EXPECTED_FORMAT_COUNT: usize = 134;\n"
+        "const EXPECTED_EXTENSION_COUNT: usize = 165;\n"
+        "const EXPECTED_ALIAS_COUNT: usize = 66;\n"
+    )
+    test_file = TextFile(CATALOGUE_TEST_PATH, content)
+    destination = tmp_path / test_file.path
+    destination.parent.mkdir(parents=True)
+    destination.write_text(content, encoding="utf-8")
+    counts = Counts(135, 166, 67)
+
+    errors, _ = verify_files(counts, [publication, test_file])
+    assert len(errors) == 3
+    assert all(str(test_file.path) in error for error in errors)
+    changed, _ = synchronize_files(counts, [publication, test_file], tmp_path)
+    assert changed == [test_file.path]
+    updated = TextFile(test_file.path, destination.read_text(encoding="utf-8"))
+    assert verify_files(counts, [publication, updated])[0] == []
