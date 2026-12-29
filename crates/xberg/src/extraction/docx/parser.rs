@@ -49,11 +49,6 @@ pub(crate) struct Document {
     /// The note references of each top-level table, in reading order, by index into `tables`.
     pub(crate) note_refs_by_table: AHashMap<usize, Vec<NoteRef>>,
     pub(crate) note_numbers: NoteNumbers,
-    /// Notes referenced from a tracked-deleted table row, cell or run. A definition left with no
-    /// live reference is dropped with it instead of written as an unreferenced note.
-    pub(crate) notes_in_deleted_rows: ahash::AHashSet<(NoteType, String)>,
-    /// Comment ids referenced from tracked-deleted content; handled like the notes above.
-    pub(crate) comments_in_deleted_rows: ahash::AHashSet<String>,
     pub tables: Vec<Table>,
     pub headers: Vec<HeaderFooter>,
     pub footers: Vec<HeaderFooter>,
@@ -367,7 +362,7 @@ pub(crate) struct PartImage {
 pub(crate) enum PartOrigin {
     Header,
     Footer,
-    Note(NoteType, String),
+    Note,
 }
 
 /// A header or footer block from a DOCX section.
@@ -2355,8 +2350,10 @@ struct BodyParseOutputs {
     note_refs_by_paragraph: AHashMap<usize, Vec<NoteRef>>,
     note_refs_by_table: AHashMap<usize, Vec<NoteRef>>,
     note_numbers: NoteNumbers,
-    notes_in_deleted_rows: ahash::AHashSet<(NoteType, String)>,
-    comments_in_deleted_rows: ahash::AHashSet<String>,
+    /// Notes and comments referenced from a tracked-deleted table row, cell or run, see
+    /// [`StoryReferences`].
+    deleted_note_refs: ahash::AHashSet<(NoteType, String)>,
+    deleted_comment_refs: ahash::AHashSet<String>,
     tables: Vec<Table>,
     drawings: Vec<super::drawing::Drawing>,
     elements: Vec<DocumentElement>,
@@ -2367,6 +2364,46 @@ struct BodyParseOutputs {
     /// `w:id` values from `w:commentReference` markers encountered in this content,
     /// for validation against `word/comments.xml` (#82).
     comment_ref_ids: Vec<String>,
+}
+
+/// The notes and comments the stories of a document (its body, headers, footers and notes) refer
+/// to. One referenced only from tracked-deleted content is dropped with it instead of written as
+/// an unreferenced note or comment.
+#[derive(Debug, Default)]
+struct StoryReferences {
+    live_notes: ahash::AHashSet<(NoteType, String)>,
+    deleted_notes: ahash::AHashSet<(NoteType, String)>,
+    live_comments: ahash::AHashSet<String>,
+    deleted_comments: ahash::AHashSet<String>,
+}
+
+impl StoryReferences {
+    /// Add the references of a story. Those of a `dropped` one, a note that is not kept, are all
+    /// deleted with it.
+    fn add(&mut self, story: &BodyParseOutputs, dropped: bool) {
+        let live_notes = if dropped {
+            &mut self.deleted_notes
+        } else {
+            &mut self.live_notes
+        };
+        live_notes.extend(story.note_numbers.by_note.keys().cloned());
+        let live_comments = if dropped {
+            &mut self.deleted_comments
+        } else {
+            &mut self.live_comments
+        };
+        live_comments.extend(story.comment_ref_ids.iter().cloned());
+        self.deleted_notes.extend(story.deleted_note_refs.iter().cloned());
+        self.deleted_comments.extend(story.deleted_comment_refs.iter().cloned());
+    }
+
+    fn drops_note(&self, note: &(NoteType, String)) -> bool {
+        self.deleted_notes.contains(note) && !self.live_notes.contains(note)
+    }
+
+    fn drops_comment(&self, id: &str) -> bool {
+        self.deleted_comments.contains(id) && !self.live_comments.contains(id)
+    }
 }
 
 /// Section properties plus the exclusive end of the element range they govern.
@@ -2801,6 +2838,27 @@ fn apply_fld_char(
                 _ => {}
             }
         }
+    }
+}
+
+/// The open complex fields (`w:fldChar`), innermost last: `true` for one that began in content that
+/// is read but not kept, such as a tracked deletion. Such a field must not act on the text around it.
+#[derive(Debug, Default)]
+struct OpenFields(Vec<bool>);
+
+impl OpenFields {
+    /// Follow a `w:fldChar`, and return whether it belongs to a field that is not kept.
+    fn is_dropped(&mut self, e: &BytesStart, in_dropped_content: bool) -> bool {
+        let field_char = e
+            .attributes()
+            .flatten()
+            .find(|attr| attr.key.as_ref() == "w:fldCharType");
+        match field_char.as_ref().map(|attr| attr.value.as_ref()) {
+            Some("begin") => self.0.push(in_dropped_content),
+            Some("end") => return self.0.pop().unwrap_or(in_dropped_content),
+            _ => {}
+        }
+        self.0.last().copied().unwrap_or(in_dropped_content)
     }
 }
 
@@ -3526,7 +3584,8 @@ impl<R: Read + Seek> DocxParser<R> {
         self.relationships = PartRelationships::new(&document_rels);
 
         let document_xml = self.read_file("word/document.xml")?;
-        let (comment_ref_ids, hyperlinks) = self.parse_document_xml(&document_xml, &mut document, budget)?;
+        let (mut references, comment_ref_ids, hyperlinks) =
+            self.parse_document_xml(&document_xml, &mut document, budget)?;
 
         if self.options.include_comments
             && let Some(comments_xml) = self.read_optional_part("word/comments.xml", &mut document.warnings)?
@@ -3535,12 +3594,6 @@ impl<R: Read + Seek> DocxParser<R> {
             let parsed = self.parse_comments(&comments_xml, &mut document.comments, budget, &mut document.warnings);
             self.relationships = document_relationships;
             parsed?;
-        }
-        if !document.comments_in_deleted_rows.is_empty() {
-            let live_refs: ahash::AHashSet<&str> = comment_ref_ids.iter().map(String::as_str).collect();
-            document
-                .comments
-                .retain(|c| !document.comments_in_deleted_rows.contains(&c.id) || live_refs.contains(c.id.as_str()));
         }
         if !comment_ref_ids.is_empty() {
             let known_ids: ahash::AHashSet<&str> = document.comments.iter().map(|c| c.id.as_str()).collect();
@@ -3563,7 +3616,7 @@ impl<R: Read + Seek> DocxParser<R> {
             document.numbering_levels = numbering.levels;
         }
 
-        self.parse_headers_footers(&document_rels, &mut document, budget)?;
+        self.parse_headers_footers(&document_rels, &mut document, &mut references, budget)?;
 
         if let Some(footnotes_xml) = self.read_optional_part("word/footnotes.xml", &mut document.warnings)? {
             self.parse_note_part(
@@ -3571,6 +3624,7 @@ impl<R: Read + Seek> DocxParser<R> {
                 &footnotes_xml,
                 NoteType::Footnote,
                 &mut document,
+                &mut references,
                 budget,
             )?;
         }
@@ -3581,24 +3635,14 @@ impl<R: Read + Seek> DocxParser<R> {
                 &endnotes_xml,
                 NoteType::Endnote,
                 &mut document,
+                &mut references,
                 budget,
             )?;
         }
 
-        let referenced = &document.note_numbers;
-        let only_in_deleted_rows = |key: &(NoteType, String)| {
-            !referenced.by_note.contains_key(key) && document.notes_in_deleted_rows.contains(key)
-        };
         document
-            .footnotes
-            .retain(|note| !only_in_deleted_rows(&(note.note_type, note.id.clone())));
-        document
-            .endnotes
-            .retain(|note| !only_in_deleted_rows(&(note.note_type, note.id.clone())));
-        document.part_images.retain(|image| match &image.origin {
-            PartOrigin::Note(note_type, id) => !only_in_deleted_rows(&(*note_type, id.clone())),
-            PartOrigin::Header | PartOrigin::Footer => true,
-        });
+            .comments
+            .retain(|comment| !references.drops_comment(&comment.id));
 
         document.style_catalog = self.styles.take();
         if let Some(catalog) = document.style_catalog.take() {
@@ -3717,6 +3761,7 @@ impl<R: Read + Seek> DocxParser<R> {
         xml: &str,
         note_type: NoteType,
         document: &mut Document,
+        references: &mut StoryReferences,
         budget: &mut SecurityBudget,
     ) -> Result<(), DocxParseError> {
         let document_relationships = self.enter_part(path, &mut document.warnings)?;
@@ -3724,11 +3769,9 @@ impl<R: Read + Seek> DocxParser<R> {
             NoteType::Footnote => &mut document.footnotes,
             NoteType::Endnote => &mut document.endnotes,
         };
-        let parsed = self.parse_notes(xml, notes, note_type, budget, &mut document.warnings);
+        let parsed = self.parse_notes(xml, notes, note_type, references, budget, &mut document.warnings);
         if let Ok(drawings) = &parsed {
-            let drawings = drawings
-                .iter()
-                .map(|(id, drawing)| (PartOrigin::Note(note_type, id.clone()), drawing.clone()));
+            let drawings = drawings.iter().map(|drawing| (PartOrigin::Note, drawing.clone()));
             let (directory, _) = part_location(path);
             self.relationships
                 .part_images(directory, drawings, &mut document.part_images, &mut document.warnings);
@@ -3761,13 +3804,14 @@ impl<R: Read + Seek> DocxParser<R> {
     /// DOCX body-like content, then additionally keeps the page-break/section/
     /// revision output that's only meaningful at the main-body level.
     ///
-    /// Returns the comment ids for validation and proven explicit hyperlink run ranges.
+    /// Returns what the body refers to, the comment ids for validation and proven explicit
+    /// hyperlink run ranges.
     fn parse_document_xml(
         &self,
         xml: &str,
         document: &mut Document,
         budget: &mut SecurityBudget,
-    ) -> Result<(Vec<String>, BodyHyperlinks), DocxParseError> {
+    ) -> Result<(StoryReferences, Vec<String>, BodyHyperlinks), DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
         let mut out = self.parse_body_elements(&mut reader, None, budget, &mut document.warnings, true, true)?;
@@ -3777,18 +3821,18 @@ impl<R: Read + Seek> DocxParser<R> {
             &out.sections,
             out.ambiguous_sections,
         );
+        let mut references = StoryReferences::default();
+        references.add(&out, false);
         document.paragraphs = out.paragraphs;
         document.note_refs_by_paragraph = out.note_refs_by_paragraph;
         document.note_refs_by_table = out.note_refs_by_table;
         document.note_numbers = out.note_numbers;
-        document.notes_in_deleted_rows = out.notes_in_deleted_rows;
-        document.comments_in_deleted_rows = out.comments_in_deleted_rows;
         document.tables = out.tables;
         document.drawings = out.drawings;
         document.elements = out.elements;
         document.sections = out.sections.into_iter().map(|section| section.properties).collect();
         document.revisions = out.revisions;
-        Ok((out.comment_ref_ids, out.hyperlinks))
+        Ok((references, out.comment_ref_ids, out.hyperlinks))
     }
 
     /// Shared element-dispatch loop for DOCX body-like content (#85): paragraphs,
@@ -3832,6 +3876,7 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut in_field_instruction = false;
         let mut in_instr_text = false;
         let mut field_instruction = String::new();
+        let mut open_fields = OpenFields::default();
         let mut field_hyperlink_stack: Vec<Option<String>> = Vec::new();
         let mut current_hyperlink_url: Option<String> = None;
         let mut hyperlink_scope = ExplicitHyperlink::default();
@@ -3940,16 +3985,18 @@ impl<R: Read + Seek> DocxParser<R> {
                             move_from_depth += 1;
                         }
                         "w:fldChar" => {
-                            apply_fld_char(
-                                e,
-                                &mut in_field_instruction,
-                                &mut field_instruction,
-                                &mut current_hyperlink_url,
-                                &mut field_hyperlink_stack,
-                                &mut toc,
-                            );
-                            if toc.active() {
-                                mark_paragraph_in_toc(&mut table_stack, &mut current_paragraph);
+                            if !open_fields.is_dropped(e, move_from_depth > 0) {
+                                apply_fld_char(
+                                    e,
+                                    &mut in_field_instruction,
+                                    &mut field_instruction,
+                                    &mut current_hyperlink_url,
+                                    &mut field_hyperlink_stack,
+                                    &mut toc,
+                                );
+                                if toc.active() {
+                                    mark_paragraph_in_toc(&mut table_stack, &mut current_paragraph);
+                                }
                             }
                         }
                         "w:sdt" => {
@@ -3965,7 +4012,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         "w:docPartGallery" => {
                             toc.apply_doc_part_gallery(e);
                         }
-                        "w:bookmarkStart" => {
+                        "w:bookmarkStart" if move_from_depth == 0 => {
                             apply_bookmark_start(e, &mut table_stack, &mut current_paragraph);
                         }
                         "w:instrText" => {
@@ -3979,6 +4026,8 @@ impl<R: Read + Seek> DocxParser<R> {
                                 .attributes()
                                 .flatten()
                                 .find(|a| a.key.as_ref() == "w:instr")
+                                // In content that is not kept there is nothing for it to act on.
+                                .filter(|_| move_from_depth == 0)
                                 .and_then(|a| {
                                     a.normalized_value(quick_xml::XmlVersion::Explicit1_0)
                                         .ok()
@@ -4289,16 +4338,18 @@ impl<R: Read + Seek> DocxParser<R> {
                     hyperlink_scope.reject_unsupported(name.as_ref());
                     match name.as_ref() {
                         "w:fldChar" => {
-                            apply_fld_char(
-                                e,
-                                &mut in_field_instruction,
-                                &mut field_instruction,
-                                &mut current_hyperlink_url,
-                                &mut field_hyperlink_stack,
-                                &mut toc,
-                            );
-                            if toc.active() {
-                                mark_paragraph_in_toc(&mut table_stack, &mut current_paragraph);
+                            if !open_fields.is_dropped(e, move_from_depth > 0) {
+                                apply_fld_char(
+                                    e,
+                                    &mut in_field_instruction,
+                                    &mut field_instruction,
+                                    &mut current_hyperlink_url,
+                                    &mut field_hyperlink_stack,
+                                    &mut toc,
+                                );
+                                if toc.active() {
+                                    mark_paragraph_in_toc(&mut table_stack, &mut current_paragraph);
+                                }
                             }
                         }
                         "w:docPartGallery" => {
@@ -4307,7 +4358,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         "w:showingPlcHdr" => {
                             placeholder.apply_showing_placeholder(e);
                         }
-                        "w:bookmarkStart" => {
+                        "w:bookmarkStart" if move_from_depth == 0 => {
                             apply_bookmark_start(e, &mut table_stack, &mut current_paragraph);
                         }
                         "w:rStyle" | "w:vanish"
@@ -4390,7 +4441,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                             if deletion_depth > 0
                                                 || table_stack.iter().any(TableContext::in_deleted_content)
                                             {
-                                                out.notes_in_deleted_rows.insert((note_type, id.to_string()));
+                                                out.deleted_note_refs.insert((note_type, id.to_string()));
                                             }
                                             let marker_start = run.text.len();
                                             run.text.push_str(&format!("[^{label}]"));
@@ -4421,7 +4472,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                 if attr.key.as_ref() == "w:id" {
                                     let id = attr.value.as_ref();
                                     if deletion_depth > 0 || table_stack.iter().any(TableContext::in_deleted_content) {
-                                        out.comments_in_deleted_rows.insert(id.to_string());
+                                        out.deleted_comment_refs.insert(id.to_string());
                                         continue;
                                     }
                                     out.comment_ref_ids.push(id.to_string());
@@ -4487,7 +4538,9 @@ impl<R: Read + Seek> DocxParser<R> {
                         let text = e.xml10_content();
                         budget.check_entity(&text)?;
                         budget.account_text(text.len())?;
-                        field_instruction.push_str(&text);
+                        if move_from_depth == 0 {
+                            field_instruction.push_str(&text);
+                        }
                     } else if in_text && let Some(ref mut run) = current_run {
                         let text = e.xml10_content();
                         budget.check_entity(&text)?;
@@ -4887,6 +4940,7 @@ impl<R: Read + Seek> DocxParser<R> {
         &mut self,
         document_rels: &Relationships,
         document: &mut Document,
+        references: &mut StoryReferences,
         budget: &mut SecurityBudget,
     ) -> Result<(), DocxParseError> {
         let targets = Self::header_footer_relationship_targets(document_rels);
@@ -4944,6 +4998,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         let drawings = self.parse_header_footer_content(
                             &key.2,
                             &mut header_footer,
+                            references,
                             budget,
                             &mut document.warnings,
                         );
@@ -5057,12 +5112,14 @@ impl<R: Read + Seek> DocxParser<R> {
         &self,
         xml: &str,
         header_footer: &mut HeaderFooter,
+        references: &mut StoryReferences,
         budget: &mut SecurityBudget,
         warnings: &mut Vec<crate::types::ProcessingWarning>,
     ) -> Result<Vec<super::drawing::Drawing>, DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
         let out = self.parse_body_elements(&mut reader, None, budget, warnings, false, true)?;
+        references.add(&out, false);
         header_footer.paragraphs = out.paragraphs;
         header_footer.tables = out.tables;
         Ok(out.drawings)
@@ -5076,15 +5133,18 @@ impl<R: Read + Seek> DocxParser<R> {
     /// flattened into the note's paragraph list, the same way a table nested inside
     /// a table cell is flattened by the shared loop itself.
     ///
-    /// Returns each kept note's drawings with the note's id.
+    /// A note that only deleted content refers to is left out (see [`StoryReferences`]).
+    ///
+    /// Returns the drawings of the kept notes.
     fn parse_notes(
         &self,
         xml: &str,
         notes: &mut Vec<Note>,
         note_type: NoteType,
+        references: &mut StoryReferences,
         budget: &mut SecurityBudget,
         warnings: &mut Vec<crate::types::ProcessingWarning>,
-    ) -> Result<Vec<(String, super::drawing::Drawing)>, DocxParseError> {
+    ) -> Result<Vec<super::drawing::Drawing>, DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
         let mut buf = Vec::new();
@@ -5111,7 +5171,10 @@ impl<R: Read + Seek> DocxParser<R> {
                     let stop_tag = e.name().as_ref().to_string();
                     let out = self.parse_body_elements(&mut reader, Some(stop_tag), budget, warnings, false, false)?;
 
-                    if !is_separator && id != "-1" && id != "0" {
+                    let dropped = references.drops_note(&(note_type, id.clone()));
+                    references.add(&out, dropped);
+
+                    if !is_separator && !dropped && id != "-1" && id != "0" {
                         let mut paragraphs = out.paragraphs;
                         for table in out.tables {
                             for row in table.rows {
@@ -5120,7 +5183,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                 }
                             }
                         }
-                        drawings.extend(out.drawings.into_iter().map(|drawing| (id.clone(), drawing)));
+                        drawings.extend(out.drawings);
                         notes.push(Note {
                             id,
                             note_type,
@@ -6444,7 +6507,14 @@ mod tests {
         let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
         let mut warnings = Vec::new();
         parser_struct
-            .parse_notes(xml, &mut notes, NoteType::Footnote, &mut budget, &mut warnings)
+            .parse_notes(
+                xml,
+                &mut notes,
+                NoteType::Footnote,
+                &mut StoryReferences::default(),
+                &mut budget,
+                &mut warnings,
+            )
             .unwrap();
         notes
     }
@@ -7495,6 +7565,85 @@ mod tests {
         }
     }
 
+    const FIELD_BEGIN: &str = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#;
+    const FIELD_SEPARATE: &str = r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
+    const FIELD_END: &str = r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+
+    /// The first paragraph of a document whose body is one paragraph of `runs`.
+    fn parse_paragraph(runs: &str) -> Paragraph {
+        let xml = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>{runs}</w:p></w:body></w:document>"#
+        );
+        let mut budget = SecurityBudget::with_defaults();
+        let mut doc =
+            parse_document(&create_test_docx(&xml), &mut budget, &default_limits()).expect("test body parses");
+        doc.paragraphs.remove(0)
+    }
+
+    #[test]
+    fn a_deleted_field_or_bookmark_does_not_act_on_the_text_after_it() {
+        const LINK: &str = r#"<w:r><w:instrText>HYPERLINK "https://old.example"</w:instrText></w:r>"#;
+        const TOC: &str = r#"<w:r><w:instrText>TOC \o "1-3"</w:instrText></w:r>"#;
+        const RESULT: &str = "<w:r><w:delText>old</w:delText></w:r>";
+        for deleted in [
+            format!("{FIELD_BEGIN}{LINK}{FIELD_SEPARATE}{RESULT}{FIELD_END}"),
+            // The rest of the field is missing, as when a file was cut or merged by a tool.
+            format!("{FIELD_BEGIN}{LINK}{FIELD_SEPARATE}{RESULT}"),
+            format!("{FIELD_BEGIN}{LINK}"),
+            FIELD_BEGIN.to_string(),
+            FIELD_END.to_string(),
+            format!("{FIELD_BEGIN}{TOC}{FIELD_SEPARATE}{RESULT}"),
+            format!(r#"<w:fldSimple w:instr="TOC \o">{RESULT}</w:fldSimple>"#),
+            format!(r#"<w:fldSimple w:instr="HYPERLINK &quot;https://old.example&quot;">{RESULT}</w:fldSimple>"#),
+            r#"<w:bookmarkStart w:id="7" w:name="old"/><w:bookmarkEnd w:id="7"/>"#.to_string(),
+        ] {
+            let paragraph = parse_paragraph(&format!(
+                r#"<w:r><w:t>Kept</w:t></w:r><w:del w:id="1" w:author="A">{deleted}</w:del><w:r><w:t> text</w:t></w:r>"#
+            ));
+            assert_eq!(paragraph.to_text(), "Kept text", "{deleted}");
+            assert!(
+                paragraph.runs.iter().all(|run| run.hyperlink_url.is_none()),
+                "{deleted}"
+            );
+            assert!(!paragraph.in_table_of_contents, "{deleted}");
+            assert!(paragraph.bookmarks.is_empty(), "{deleted}");
+        }
+    }
+
+    #[test]
+    fn a_live_field_keeps_its_link_around_a_deleted_one_and_closes_at_its_own_end() {
+        let instruction = |url: &str| format!(r#"<w:r><w:instrText>HYPERLINK "{url}"</w:instrText></w:r>"#);
+        let live = instruction("https://live.example");
+        let old = instruction("https://old.example");
+        let old_field = format!("{FIELD_BEGIN}{old}{FIELD_SEPARATE}<w:r><w:delText>old</w:delText></w:r>{FIELD_END}");
+        let old_code = format!(r#"<w:del w:id="1" w:author="A">{old}</w:del>"#);
+        for (code, end) in [
+            (live.clone(), FIELD_END.to_string()),
+            // The deletion holds the old code of the live field, or its last character.
+            (format!("{old_code}{live}"), FIELD_END.to_string()),
+            (live, format!(r#"<w:del w:id="2" w:author="A">{FIELD_END}</w:del>"#)),
+        ] {
+            let paragraph = parse_paragraph(&format!(
+                r#"{FIELD_BEGIN}{code}{FIELD_SEPARATE}<w:r><w:t>link</w:t></w:r><w:del w:id="3" w:author="A">{old_field}</w:del><w:r><w:t> goes on</w:t></w:r>{end}<w:r><w:t>, then ends</w:t></w:r>"#
+            ));
+            let links: Vec<(&str, Option<&str>)> = paragraph
+                .runs
+                .iter()
+                .filter(|run| !run.text.is_empty())
+                .map(|run| (run.text.as_str(), run.hyperlink_url.as_deref()))
+                .collect();
+            assert_eq!(
+                links,
+                [
+                    ("link", Some("https://live.example")),
+                    (" goes on", Some("https://live.example")),
+                    (", then ends", None),
+                ],
+                "{code} {end}"
+            );
+        }
+    }
+
     #[test]
     fn test_deleted_row_text_does_not_make_the_next_live_hint_look_new() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -7885,7 +8034,14 @@ mod tests {
         });
         let mut warnings = Vec::new();
 
-        let parsed = parser_struct.parse_notes(xml, &mut notes, NoteType::Footnote, &mut budget, &mut warnings);
+        let parsed = parser_struct.parse_notes(
+            xml,
+            &mut notes,
+            NoteType::Footnote,
+            &mut StoryReferences::default(),
+            &mut budget,
+            &mut warnings,
+        );
 
         assert!(parsed.is_ok(), "{parsed:?}");
     }

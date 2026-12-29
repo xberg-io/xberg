@@ -1659,7 +1659,7 @@ impl DocxExtractor {
             let filtered_out = config.content_filter.as_ref().is_some_and(|filter| match image.origin {
                 PartOrigin::Header => !filter.include_headers,
                 PartOrigin::Footer => !filter.include_footers,
-                PartOrigin::Note(..) => false,
+                PartOrigin::Note => false,
             });
             if filtered_out || !listed_members.insert(image.path.clone()) {
                 continue;
@@ -4237,6 +4237,64 @@ mod tests {
         assert!(plain.contains("Second[^1]"), "later note is numbered 1: {plain}");
         assert!(plain.contains("Kept note text."), "{plain}");
         assert!(plain.contains("Kept comment text."), "{plain}");
+    }
+
+    /// Headers, footers and notes count for what a deletion takes with it, both ways: a comment
+    /// deleted there goes, and one that is still referenced there stays.
+    #[tokio::test]
+    async fn deletions_in_headers_and_notes_take_their_comments_with_them() {
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let comment_mark = |id: u32| format!(r#"<w:r><w:commentReference w:id="{id}"/></w:r>"#);
+        let note_mark = |id: u32| format!(r#"<w:r><w:footnoteReference w:id="{id}"/></w:r>"#);
+        let deleted = |runs: &str| format!(r#"<w:del w:id="9" w:author="A">{runs}</w:del>"#);
+
+        let document_xml = with_default_hf_sect(&format!(
+            r#"<w:document {NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r>{}{}{}</w:p></w:body></w:document>"#,
+            note_mark(2),
+            deleted(&note_mark(1)),
+            deleted(&comment_mark(1)),
+        ));
+        // Comment 0 is deleted in the header and comment 1 only in the body.
+        let header_xml = format!(
+            r#"<w:hdr {NS}><w:p><w:r><w:t>Head</w:t></w:r>{}{}</w:p></w:hdr>"#,
+            deleted(&comment_mark(0)),
+            comment_mark(1),
+        );
+        // Note 1 goes with its reference and takes comment 2 along. Note 2 stays and deletes comment 3.
+        let footnotes_xml = format!(
+            r#"<w:footnotes {NS}><w:footnote w:id="1"><w:p><w:r><w:t>Removed note</w:t></w:r>{}</w:p></w:footnote><w:footnote w:id="2"><w:p><w:r><w:t>Kept note</w:t></w:r>{}{}</w:p></w:footnote></w:footnotes>"#,
+            comment_mark(2),
+            deleted(&comment_mark(3)),
+            comment_mark(4),
+        );
+        let comments: String = ["Removed", "Kept", "Removed", "Removed", "Kept"]
+            .iter()
+            .enumerate()
+            .map(|(id, text)| {
+                format!(r#"<w:comment w:id="{id}" w:author="A"><w:p><w:r><w:t>{text} comment {id}</w:t></w:r></w:p></w:comment>"#)
+            })
+            .collect();
+        let comments_xml = format!("<w:comments {NS}>{comments}</w:comments>");
+        let rels = hf_rels(&[("word/header1.xml", ""), ("word/footer1.xml", "")]);
+        let data = build_test_docx_with_files(
+            &document_xml,
+            &[
+                ("word/header1.xml", &header_xml),
+                ("word/footer1.xml", &format!("<w:ftr {NS}><w:p/></w:ftr>")),
+                ("word/footnotes.xml", &footnotes_xml),
+                ("word/comments.xml", &comments_xml),
+                ("word/_rels/document.xml.rels", &rels),
+            ],
+        );
+        let internal = DocxExtractor::new()
+            .extract_content(&data, DOCX_MIME, &ExtractionConfig::default())
+            .await
+            .unwrap();
+        let plain = crate::rendering::render_plain(&internal);
+        assert!(!plain.contains("Removed"), "{plain}");
+        for kept in ["Kept note", "Kept comment 1", "Kept comment 4"] {
+            assert!(plain.contains(kept), "{kept}: {plain}");
+        }
     }
 
     #[tokio::test]
