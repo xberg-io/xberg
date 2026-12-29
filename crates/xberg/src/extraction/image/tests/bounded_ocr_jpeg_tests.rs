@@ -1,7 +1,7 @@
 use crate::XbergError;
 use crate::extraction::image::load_image_for_ocr;
 use crate::extraction::image_decode::decode_standard_rgb8_with_security_limits;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 const WIDTH: u32 = 512;
 const HEIGHT: u32 = 256;

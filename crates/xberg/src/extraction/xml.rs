@@ -29,7 +29,7 @@
 //! # }
 //! ```
 use crate::error::{Result, XbergError};
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::types::XmlExtractionResult;
 use crate::utils::xml_utils::EntityReader;
 use ahash::AHashSet;

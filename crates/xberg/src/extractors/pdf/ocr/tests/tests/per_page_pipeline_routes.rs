@@ -11,7 +11,7 @@ fn full_pdf_ocr_reuses_open_document_across_bounded_batches() {
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
     .unwrap();
@@ -23,7 +23,7 @@ fn full_pdf_ocr_reuses_open_document_across_bounded_batches() {
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
     .unwrap();

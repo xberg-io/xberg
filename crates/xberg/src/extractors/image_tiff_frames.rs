@@ -48,7 +48,7 @@ pub(super) struct FrameImageSpec<'a> {
     pub dimensions: (u32, u32),
     pub image_kind: Option<crate::types::ImageKind>,
     pub kind_confidence: Option<f32>,
-    pub limits: &'a crate::extractors::security::SecurityLimits,
+    pub limits: &'a crate::security::SecurityLimits,
 }
 
 /// One compact image per frame of a multi-frame TIFF (#3669).
@@ -99,7 +99,7 @@ pub(super) fn frame_images(content: &[u8], walk: &TiffIfdWalk, spec: &FrameImage
 fn compact_frame(
     frame: &[u8],
     index: usize,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> (bytes::Bytes, Option<&'static str>) {
     match crate::core::image_encode::transcode(
         frame,

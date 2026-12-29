@@ -13,7 +13,7 @@ use crate::core::diagnostics::push_warning;
 use crate::error::{Result, XbergError};
 use crate::extraction::ooxml_constants::{DRAWINGML_NAMESPACE, PRESENTATIONML_NAMESPACE, normalize_strict_namespaces};
 use crate::extraction::package::optional;
-use crate::extractors::security::resolve_container_entry;
+use crate::security::resolve_container_entry;
 use crate::types::ProcessingWarning;
 use crate::types::revisions::{DiffLine, DocumentRevision, RevisionAnchor, RevisionDelta, RevisionKind};
 

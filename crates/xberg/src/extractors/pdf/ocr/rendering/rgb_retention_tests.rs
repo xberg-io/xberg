@@ -3,7 +3,7 @@ use image::ImageEncoder;
 
 fn clone_rgb_for_png_encode(
     image: &image::DynamicImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<image::RgbImage> {
     rgb_for_png_encode(image, security_limits).map(std::borrow::Cow::into_owned)
 }
@@ -14,7 +14,7 @@ fn selected_page_retains_only_the_rgb_pixels_consumed_by_ocr() {
         include_bytes!("../../../../../tests/fixtures/ocr/rotated_financial_table.pdf").to_vec(),
     )
     .unwrap();
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let rotations = crate::pdf::render::get_page_rotations(&document, 1);
     let (rendered, _) =
         crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, None, &limits, &mut Vec::new()).unwrap();
@@ -42,7 +42,7 @@ fn selected_page_retains_only_the_rgb_pixels_consumed_by_ocr() {
     );
 }
 
-fn encode_for_backend(image: &image::DynamicImage, limits: &crate::extractors::security::SecurityLimits) -> Vec<u8> {
+fn encode_for_backend(image: &image::DynamicImage, limits: &crate::security::SecurityLimits) -> Vec<u8> {
     let rgb = clone_rgb_for_png_encode(image, limits).unwrap();
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png)
@@ -56,7 +56,7 @@ fn png_encode_borrows_rgb8_pixels_and_admits_exactly_what_the_clone_admits() {
     let rgb = image::RgbImage::from_fn(31, 17, |x, y| image::Rgb([x as u8, y as u8, (x * y) as u8]));
     let rgb_page = image::DynamicImage::ImageRgb8(rgb.clone());
     let rgba_page = image::DynamicImage::ImageRgba8(image::DynamicImage::ImageRgb8(rgb.clone()).to_rgba8());
-    let unlimited = crate::extractors::security::SecurityLimits::default();
+    let unlimited = crate::security::SecurityLimits::default();
 
     let borrowed = rgb_for_png_encode(&rgb_page, &unlimited).unwrap();
     assert!(matches!(borrowed, std::borrow::Cow::Borrowed(_)));
@@ -69,7 +69,7 @@ fn png_encode_borrows_rgb8_pixels_and_admits_exactly_what_the_clone_admits() {
         // Spans both pages' peaks: pixels plus the 256 KiB encode allowance. ~keep
         (266_000..269_000)
             .map(|max_content_size| {
-                let limits = crate::extractors::security::SecurityLimits {
+                let limits = crate::security::SecurityLimits {
                     max_content_size,
                     ..Default::default()
                 };
@@ -116,7 +116,7 @@ fn full_route_page_is_an_unencoded_raster_equal_to_the_png_route_page() {
         include_bytes!("../../../../../tests/fixtures/ocr/rotated_financial_table.pdf").to_vec(),
     )
     .unwrap();
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let rotations = crate::pdf::render::get_page_rotations(&document, 1);
     let (_, page, width, height) = render_one_full_pdf_ocr_page(&document, &rotations, 0, &limits, None).unwrap();
     let PageSource::Raster(raster) = &page else {
@@ -147,7 +147,7 @@ fn full_route_page_is_an_unencoded_raster_equal_to_the_png_route_page() {
 
 #[test]
 fn raster_blank_probe_agrees_with_the_png_probe() {
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let white = image::RgbImage::from_pixel(64, 64, image::Rgb([255; 3]));
     let mut inked = white.clone();
     for y in 8..40 {
@@ -171,7 +171,7 @@ fn raster_blank_probe_agrees_with_the_png_probe() {
 /// decodes. Same pixels either way, but the user-facing PNG must be the smaller one.
 #[test]
 fn output_png_uses_the_default_encoding_not_the_transient_one() {
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let rgb = image::RgbImage::from_fn(256, 256, |x, y| image::Rgb([x as u8, y as u8, (x / 2 + y / 2) as u8]));
     let expected = encode_for_backend(&image::DynamicImage::ImageRgb8(rgb.clone()), &limits);
     let source = PageSource::from_rgb8(rgb.clone().into_raw(), 256, 256).unwrap();
@@ -219,12 +219,12 @@ fn a_turn_is_charged_as_the_raster_and_its_copy_only() {
     // Rotation 90 needs a quarter turn back.
     assert_ne!(crate::pdf::render::ocr_page_correction_degrees(90), 0);
 
-    let tight = crate::extractors::security::SecurityLimits {
+    let tight = crate::security::SecurityLimits {
         max_content_size: 600 * 800 * 3 * 2,
         ..Default::default()
     };
     upright_rgb8_page(raster(600, 800), 90, &tight, 0).expect("the raster beside its copy fits exactly");
-    let too_tight = crate::extractors::security::SecurityLimits {
+    let too_tight = crate::security::SecurityLimits {
         max_content_size: 600 * 800 * 3 * 2 - 1,
         ..Default::default()
     };
@@ -234,7 +234,7 @@ fn a_turn_is_charged_as_the_raster_and_its_copy_only() {
     );
 
     // A letter page at the default 300 DPI under the default 100 MiB limit.
-    let defaults = crate::extractors::security::SecurityLimits::default();
+    let defaults = crate::security::SecurityLimits::default();
     let turned = upright_rgb8_page(raster(2550, 3300), 90, &defaults, 0)
         .expect("a default-DPI letter page must turn under the default limit");
     assert_eq!((turned.width(), turned.height()), (3300, 2550));

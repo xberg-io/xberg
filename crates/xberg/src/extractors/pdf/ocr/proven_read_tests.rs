@@ -700,7 +700,7 @@ mod collected_reads {
             reads,
             next: AtomicUsize::new(0),
         });
-        let mut budget = crate::extractors::security::SecurityBudget::from_limits(&Default::default());
+        let mut budget = crate::security::SecurityBudget::from_limits(&Default::default());
         let mut context = super::super::pipeline::XObjectRecoveryContext::with_budget(
             crate::plugins::set::default_plugin_set(),
             &mut budget,

@@ -716,7 +716,7 @@ fn recognized_number_matches(read: &str, number: &str) -> bool {
 }
 
 struct CropBudget<'a> {
-    limits: &'a crate::extractors::security::SecurityLimits,
+    limits: &'a crate::security::SecurityLimits,
     retained: usize,
     cancel_token: Option<&'a crate::cancellation::CancellationToken>,
 }
@@ -770,7 +770,7 @@ fn recognize_crop(
         .map_err(proof_error)
 }
 
-fn proof_limits(config: &ExtractionConfig) -> crate::extractors::security::SecurityLimits {
+fn proof_limits(config: &ExtractionConfig) -> crate::security::SecurityLimits {
     let mut limits = config.security_limits.clone().unwrap_or_default();
     if let Some(nested) = config.ocr.as_ref().and_then(|ocr| ocr.security_limits.as_ref()) {
         limits.max_content_size = limits.max_content_size.min(nested.max_content_size);

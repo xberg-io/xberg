@@ -23,7 +23,7 @@ fn admit_caller_rasters(
     batch_start: usize,
     config: &ExtractionConfig,
 ) -> crate::Result<Vec<EncodedPage>> {
-    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let default_security_limits = crate::security::SecurityLimits::default();
     let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
     // One page at a time. `max_content_size` bounds what a single page may cost to
     // render and encode; summing a whole batch against it made that per-image ceiling a
@@ -89,7 +89,7 @@ async fn render_native_batch(
     #[cfg(async_native)] page_permits: &mut crate::extractors::pdf::ocr::page_permits::PageHold,
 ) -> crate::Result<NativeBatchRender> {
     let (doc, _, page_rotations) = state;
-    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let default_security_limits = crate::security::SecurityLimits::default();
     let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
     let render_doc = std::sync::Arc::clone(doc);
     let page_rotations = page_rotations.clone();

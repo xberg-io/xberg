@@ -19,7 +19,7 @@ use crate::Result;
 #[cfg(feature = "office")]
 use crate::core::config::ExtractionConfig;
 #[cfg(feature = "office")]
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 #[cfg(feature = "office")]
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 #[cfg(feature = "office")]
@@ -1731,7 +1731,7 @@ mod tests {
         let n = 1000;
         let org_text = format!("{}{}|", "| a |\n".repeat(n), "|a".repeat(n));
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_table_cells: 100_000,
                 ..Default::default()
             }),
@@ -1772,7 +1772,7 @@ mod tests {
     async fn should_charge_empty_org_cells_to_max_table_cells() {
         for (max_table_cells, tables, warnings) in [(4, 1, 0), (3, 0, 1)] {
             let config = ExtractionConfig {
-                security_limits: Some(crate::extractors::security::SecurityLimits {
+                security_limits: Some(crate::security::SecurityLimits {
                     max_table_cells,
                     ..Default::default()
                 }),
@@ -1798,7 +1798,7 @@ mod tests {
     async fn should_preserve_a_normal_org_table_within_max_table_cells() {
         let org_text = b"| Name | Age |\n|------+-----|\n| Alice | 30 |\n";
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_table_cells: 4,
                 ..Default::default()
             }),

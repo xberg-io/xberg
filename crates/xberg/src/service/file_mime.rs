@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::core::config::MimeDetectionPolicy;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 /// The MIME type of the file at `path`, judged by its content and refined by its extension, as
 /// extraction judges it under the default detection policy. `limits` bounds what reading the content

@@ -57,7 +57,7 @@ fn probe_remaining_depth(budget: &mut SecurityBudget, max_depth: usize) -> usize
 }
 
 fn budget_with_max_depth(max_depth: usize) -> SecurityBudget {
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_nesting_depth: max_depth,
         max_xml_depth: max_depth,
         ..Default::default()
@@ -626,7 +626,7 @@ fn test_omath_para_display() {
         }
         buf.clear();
     }
-    let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
+    let mut budget = crate::security::SecurityBudget::with_defaults();
     let latex = collect_and_convert_omath_para(&mut reader, &mut budget).expect("conversion ok");
     assert!(latex.contains("E=mc"));
     assert!(latex.contains("^{2}"));
@@ -689,7 +689,7 @@ fn should_reject_group_chr_properties_exceeding_xml_depth() {
 
 #[test]
 fn should_reject_group_character_exceeding_entity_limit() {
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_entity_length: 3,
         ..Default::default()
     };
@@ -704,7 +704,7 @@ fn should_reject_group_character_exceeding_entity_limit() {
 
 #[test]
 fn should_account_group_character_in_content_limit() {
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 3,
         ..Default::default()
     };
@@ -954,7 +954,7 @@ fn should_charge_the_iteration_budget_for_events_inside_a_dropped_container() {
     xml.push_str(&"<m:r><m:t>x</m:t></m:r>".repeat(2_000));
     xml.push_str(&"</m:e></m:sSup>".repeat(MAX_MATH_NESTING));
     xml.push_str("</m:oMath>");
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_iterations: 1_000,
         ..Default::default()
     };

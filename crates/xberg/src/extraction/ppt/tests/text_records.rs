@@ -767,8 +767,8 @@ fn should_keep_one_slide_entry_when_slide_text_contains_internal_blank_line() {
     );
 }
 
-fn budget() -> crate::extractors::security::SecurityBudget {
-    crate::extractors::security::SecurityBudget::from_limits(&Default::default())
+fn budget() -> crate::security::SecurityBudget {
+    crate::security::SecurityBudget::from_limits(&Default::default())
 }
 
 #[test]
@@ -783,7 +783,7 @@ fn should_stop_walking_records_at_the_iteration_limit() {
         document_payload: (0, 0),
     };
     let mut limited =
-        crate::extractors::security::SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+        crate::security::SecurityBudget::from_limits(&crate::security::SecurityLimits {
             max_iterations: 150,
             ..Default::default()
         });

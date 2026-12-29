@@ -296,8 +296,8 @@ async fn a_hidden_list_item_leaves_no_empty_item_and_no_gap_in_the_numbering() {
 /// The page breaks a parse of `bytes` records, with hidden text left out.
 fn page_breaks_without_hidden_text(bytes: &[u8]) -> usize {
     use crate::extraction::docx::parser::{DocumentElement, ParseOptions, parse_document_with_options};
-    let limits = crate::extractors::security::SecurityLimits::default();
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let limits = crate::security::SecurityLimits::default();
+    let mut budget = crate::security::SecurityBudget::from_limits(&limits);
     let options = ParseOptions {
         include_hidden_text: false,
         include_comments: true,

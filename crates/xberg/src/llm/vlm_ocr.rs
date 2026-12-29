@@ -259,7 +259,7 @@ pub(crate) fn build_vlm_result(
     image_bytes: &[u8],
     languages: Vec<String>,
     structure: bool,
-    limits: Option<&crate::extractors::security::SecurityLimits>,
+    limits: Option<&crate::security::SecurityLimits>,
 ) -> crate::Result<crate::ExtractedDocument> {
     let formulas = extract_formulas(&text);
     let page = crate::extraction::ocr_markdown::project_ocr_markdown_page(&text, structure, limits)?;

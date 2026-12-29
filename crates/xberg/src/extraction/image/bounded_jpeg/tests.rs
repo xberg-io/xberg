@@ -4,7 +4,7 @@ use super::{
     Frame, Process, ReducedScale, decode_reduced_jpeg, load_image_for_ocr_with_scale, read_frame, reduced_decode_bound,
     reduced_peak, reduced_scale,
 };
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 const WIDTH: u32 = 512;
 const HEIGHT: u32 = 256;

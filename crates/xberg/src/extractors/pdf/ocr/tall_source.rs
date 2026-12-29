@@ -113,7 +113,7 @@ impl<'a> Attempt<'a> {
         config: &'a ExtractionConfig,
         ocr: &OcrConfig,
     ) -> Self {
-        let defaults = crate::extractors::security::SecurityLimits::default();
+        let defaults = crate::security::SecurityLimits::default();
         let limits = config.security_limits.as_ref().unwrap_or(&defaults);
         let ocr_limits = ocr.security_limits.as_ref();
         let byte_limit = ocr_limits.map_or(limits.max_content_size, |ocr| {
@@ -2040,7 +2040,7 @@ mod tests {
         let byte_limit = FIXED_WORK_BYTES + render_work + decoded_peak;
         let config = ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: byte_limit,
                 ..Default::default()
             }),

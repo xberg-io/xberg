@@ -5,7 +5,7 @@
 
 use super::{ArchiveEntry, ArchiveMetadata, DecompressedBudget, MemberContents};
 use crate::error::{Result, XbergError};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 #[cfg(test)]
 use ahash::AHashMap;
 use std::io::{Cursor, Read};
@@ -194,7 +194,7 @@ fn charge_sparse_expansion(budget: &mut DecompressedBudget<'_>, stored: u64, exp
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extractors::security::ArchiveBudget;
+    use crate::security::ArchiveBudget;
 
     #[test]
     fn sparse_expansion_charges_only_bytes_absent_from_the_inflated_tar() {

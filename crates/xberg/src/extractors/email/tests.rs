@@ -176,7 +176,7 @@ async fn test_async_email_does_not_extract_undecoded_base64_as_attachment_text()
 async fn test_async_email_skips_attachment_inline_when_combined_content_exceeds_limit() {
     let config = ExtractionConfig {
         max_archive_depth: 1,
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: 100,
             ..Default::default()
         }),
@@ -298,7 +298,7 @@ async fn test_async_email_rejects_nested_payload_before_copying_over_cap() {
         "message/rfc822",
         None,
         config.max_embedded_file_bytes,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
     .unwrap();
@@ -555,7 +555,7 @@ fn test_html_head_boundaries_in_raw_content_do_not_duplicate_subject() {
 
 #[test]
 fn test_content_size_guard_fires_when_limit_exceeded() {
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     let long_body = "x".repeat(1000);
     let eml = format!("From: sender@example.com\r\nSubject: Big\r\n\r\n{}", long_body);
@@ -785,7 +785,7 @@ async fn should_charge_every_attachment_to_one_output_budget() {
     };
     let config = ExtractionConfig {
         runtime: crate::core::config::extraction::ExtractionRuntime {
-            archive_budget: Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+            archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(
                 &limits,
             ))),
             ..Default::default()

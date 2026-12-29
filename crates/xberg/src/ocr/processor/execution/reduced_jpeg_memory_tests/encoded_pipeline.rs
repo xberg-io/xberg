@@ -28,12 +28,12 @@ fn config(extraction_mib: usize, ocr_mib: usize) -> (ExtractionConfig, model::Mo
         }
     }))
     .unwrap();
-    config.security_limits = Some(crate::extractors::security::SecurityLimits {
+    config.security_limits = Some(crate::security::SecurityLimits {
         max_content_size: extraction_mib * MIB,
         ..Default::default()
     });
     let ocr = config.ocr.as_mut().unwrap();
-    ocr.security_limits = Some(crate::extractors::security::SecurityLimits {
+    ocr.security_limits = Some(crate::security::SecurityLimits {
         max_content_size: ocr_mib * MIB,
         ..Default::default()
     });

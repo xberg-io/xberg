@@ -1,6 +1,6 @@
 //! `security_limits.max_html_elements`, checked before an HTML DOM is built (#3918).
 
-use crate::extractors::security::{SecurityError, SecurityLimits};
+use crate::security::{SecurityError, SecurityLimits};
 
 /// Count the markup tags in `html`: each `<` immediately followed by an ASCII letter, `!`, `?`
 /// or `/`, so start tags, end tags, comments, declarations and processing instructions all count.

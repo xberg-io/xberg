@@ -309,7 +309,7 @@ async fn run_layout_for_pdf_pages_async(
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
     gated_handling: GatedPageHandling,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     run_layout_for_pdf_pages_async_with_pages(
@@ -618,7 +618,7 @@ fn gate_selects_page(gate_decisions: Option<&[PageGateDecision]>, page_index: us
 #[cfg(feature = "layout-detection")]
 #[derive(Clone, Copy)]
 struct RenderBudget<'a> {
-    security_limits: &'a crate::extractors::security::SecurityLimits,
+    security_limits: &'a crate::security::SecurityLimits,
     images_config: Option<&'a crate::core::config::ImageExtractionConfig>,
     /// Receives the warnings of the renders, in page order.
     render_warnings: Option<&'a crate::core::diagnostics::RenderWarnings>,
@@ -770,7 +770,7 @@ impl ChunkFootprint {
     /// Whether [`detect_layout_chunk`] admits a chunk of this footprint. It fails exactly when a
     /// one-page batch holding the largest crop does not fit beside the chunk's rasters, since a
     /// smaller batch is what it falls back to; a chunk with no inference page charges nothing.
-    fn fits(self, security_limits: &crate::extractors::security::SecurityLimits) -> bool {
+    fn fits(self, security_limits: &crate::security::SecurityLimits) -> bool {
         !self.infers
             || self
                 .raster_bytes
@@ -895,7 +895,7 @@ impl ChunkedLayout {
         &mut self,
         engine: &mut crate::layout::LayoutEngine,
         pages: Vec<RenderedLayoutPage>,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> Result<()> {
         tracing::debug!(
             chunk_start = pages.first().map(|page| page.page_index),
@@ -1247,7 +1247,7 @@ fn inference_memory_capacity(
     rendered_positions: &[usize],
     current_live_bytes: u64,
     (width, height): (u32, u32),
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<usize> {
     let capacity = crate::layout::engine::layout_inference_memory_capacity(
         width,
@@ -1285,7 +1285,7 @@ fn inference_batch_capacity(
     current_live_bytes: u64,
     dimensions: (u32, u32),
     max_batch: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<usize> {
     let memory = inference_memory_capacity(
         pages,
@@ -1427,7 +1427,7 @@ fn enters_inference_batch(page: &RenderedLayoutPage) -> bool {
 fn detect_layout_chunk(
     engine: &mut crate::layout::LayoutEngine,
     pages: &[RenderedLayoutPage],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<Vec<Option<crate::layout::DetectionResult>>> {
     let rendered_positions: Vec<usize> = pages
         .iter()
@@ -1603,7 +1603,7 @@ pub(super) fn run_layout_for_pdf_pages(
         layout_config,
         thread_budget,
         gated_handling,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
 }
@@ -1614,7 +1614,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
     gated_handling: GatedPageHandling,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
     run_layout_for_pdf_pages_with_security_limits_and_pages(
@@ -1853,7 +1853,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         );
     }
     let thread_budget = config.thread_budget();
-    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let default_security_limits = crate::security::SecurityLimits::default();
     let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
     let outcome = run_layout_for_pdf_pages_async_with_pages(
         content,
@@ -1990,7 +1990,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     content: &bytes::Bytes,
     layout_config: &LayoutDetectionConfig,
     thread_budget: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     reopen: crate::pdf::native::PdfReopen,
@@ -2237,7 +2237,7 @@ mod tests {
             1,
             GatedPageHandling::SkipRender,
             RenderBudget {
-                security_limits: &crate::extractors::security::SecurityLimits::default(),
+                security_limits: &crate::security::SecurityLimits::default(),
                 images_config: None,
                 render_warnings: None,
             },
@@ -3049,7 +3049,7 @@ mod tests {
                 None,
                 gated_handling,
                 RenderBudget {
-                    security_limits: &crate::extractors::security::SecurityLimits::default(),
+                    security_limits: &crate::security::SecurityLimits::default(),
                     images_config: None,
                     render_warnings: None,
                 },
@@ -3085,7 +3085,7 @@ mod tests {
             Some(&decisions),
             GatedPageHandling::SkipRender,
             RenderBudget {
-                security_limits: &crate::extractors::security::SecurityLimits::default(),
+                security_limits: &crate::security::SecurityLimits::default(),
                 images_config: None,
                 render_warnings: None,
             },
@@ -3101,7 +3101,7 @@ mod tests {
             Some(&decisions),
             GatedPageHandling::RenderWithoutInference,
             RenderBudget {
-                security_limits: &crate::extractors::security::SecurityLimits::default(),
+                security_limits: &crate::security::SecurityLimits::default(),
                 images_config: None,
                 render_warnings: None,
             },
@@ -3116,7 +3116,7 @@ mod tests {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must open");
         let decisions = vec![gate_decision(false)];
         let budget = RenderBudget {
-            security_limits: &crate::extractors::security::SecurityLimits::default(),
+            security_limits: &crate::security::SecurityLimits::default(),
             images_config: None,
             render_warnings: None,
         };
@@ -3175,7 +3175,7 @@ mod tests {
                 None,
                 GatedPageHandling::RenderWithoutInference,
                 RenderBudget {
-                    security_limits: &crate::extractors::security::SecurityLimits::default(),
+                    security_limits: &crate::security::SecurityLimits::default(),
                     images_config: None,
                     render_warnings: None,
                 },
@@ -3348,7 +3348,7 @@ mod tests {
         const PAGE_COUNT: usize = 4;
         // `landscape_layout_render_fits_default_budget_and_keeps_pdf_points` pins this render.
         const LANDSCAPE_RASTER_AT_DEFAULT_LIMITS: (u32, u32) = (3_921, 2_205);
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let (width, height) = LANDSCAPE_RASTER_AT_DEFAULT_LIMITS;
         let page_bytes = crate::extraction::image_decode::decoded_byte_count(width, height, 3).expect("raster size");
         assert!(
@@ -3401,7 +3401,7 @@ mod tests {
 
         // A 1275x1650 Letter raster (6,311,250 B) renders within this budget, but with the
         // 24,576,000 B model workspace it needs 30,887,250 B.
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 30_000_000,
             ..Default::default()
         };
@@ -3553,7 +3553,7 @@ mod tests {
             &config,
             1,
             GatedPageHandling::SkipRender,
-            &crate::extractors::security::SecurityLimits::default(),
+            &crate::security::SecurityLimits::default(),
             None,
         )
         .await
@@ -3592,7 +3592,7 @@ mod tests {
     fn layout_hints_of_a_page_whose_media_box_starts_off_the_origin_are_in_user_space() {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 100, 612, 892]))
             .expect("offset fixture must open");
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let mut pages = render_layout_chunk(
             &doc,
             &[0],
@@ -3634,7 +3634,7 @@ mod tests {
     fn landscape_layout_render_fits_default_budget_and_keeps_pdf_points() {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 1920, 1080]))
             .expect("landscape fixture must open");
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let mut pages = render_layout_chunk(
             &doc,
             &[0],
@@ -3713,7 +3713,7 @@ mod tests {
 
     #[test]
     fn layout_render_rejects_over_budget_raster_at_final_dpi() {
-        let security_limits = crate::extractors::security::SecurityLimits {
+        let security_limits = crate::security::SecurityLimits {
             max_content_size: 1 << 20,
             ..Default::default()
         };
@@ -3739,7 +3739,7 @@ mod tests {
 
     #[test]
     fn layout_render_uses_native_dimensions_for_malformed_media_box_budget() {
-        let security_limits = crate::extractors::security::SecurityLimits {
+        let security_limits = crate::security::SecurityLimits {
             max_content_size: 27 << 20,
             ..Default::default()
         };
@@ -3770,7 +3770,7 @@ mod tests {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf).expect("malformed coordinate fixture must open");
         assert_eq!(crate::pdf::render::get_page_dimensions_pt(&doc, 0), (100.0, 1080.0));
         assert_eq!(doc.get_page_info(0).unwrap().media_box.width, 512.0);
-        let security_limits = crate::extractors::security::SecurityLimits {
+        let security_limits = crate::security::SecurityLimits {
             max_content_size: 27 << 20,
             ..Default::default()
         };
@@ -3797,7 +3797,7 @@ mod tests {
 
     #[test]
     fn layout_ocr_uses_native_dpi_budget_with_malformed_media_box() {
-        let security_limits = crate::extractors::security::SecurityLimits {
+        let security_limits = crate::security::SecurityLimits {
             max_content_size: 27 << 20,
             ..Default::default()
         };
@@ -3837,7 +3837,7 @@ mod tests {
         let scan_bytes = crate::pdf::render::build_full_page_raster_pdf((100.0, 100.0), (400, 400), 1.0, 0);
         let doc = xberg_native_pdf::PdfDocument::from_bytes(scan_bytes).expect("fixture must open");
         let page_rotations = vec![0u32];
-        let security_limits = crate::extractors::security::SecurityLimits::default();
+        let security_limits = crate::security::SecurityLimits::default();
         let budget = RenderBudget {
             security_limits: &security_limits,
             images_config: None,
@@ -3877,7 +3877,7 @@ mod tests {
     fn structure_render_size_is_independent_of_the_images_config_gh4300() {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 612, 792]))
             .expect("Letter fixture must open");
-        let security_limits = crate::extractors::security::SecurityLimits::default();
+        let security_limits = crate::security::SecurityLimits::default();
         let render = |images_config: Option<&crate::core::config::ImageExtractionConfig>| {
             let budget = RenderBudget {
                 security_limits: &security_limits,
@@ -3906,7 +3906,7 @@ mod tests {
     fn ocr_layout_render_retains_exact_budget_dpi_with_its_image() {
         let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(720.0, 720.0);
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf).unwrap();
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 1024 * 1024,
             ..Default::default()
         };
@@ -3942,7 +3942,7 @@ mod tests {
     fn layout_budget_refuses_to_render_below_point_dpi() {
         let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(720.0, 720.0);
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf).unwrap();
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 1024 * 1024,
             ..Default::default()
         };
@@ -4054,7 +4054,7 @@ mod tests {
     /// Only one batch's crops are live at a time; charging the whole chunk's crops refused this chunk.
     #[test]
     fn default_limits_split_eight_cropped_letter_pages_into_valid_subbatches() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let letter_pages = |inference_crop| -> Vec<RenderedLayoutPage> {
             (0..8)
                 .map(|page_index| RenderedLayoutPage {
@@ -4094,7 +4094,7 @@ mod tests {
 
     #[test]
     fn batch_cap_lowers_memory_capacity_and_never_raises_it() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let pages: Vec<RenderedLayoutPage> = (0..8)
             .map(|page_index| RenderedLayoutPage {
                 page_height_pts: 792.0,
@@ -4115,7 +4115,7 @@ mod tests {
         assert_eq!(capacity(crate::layout::engine::LAYOUT_INFERENCE_MAX_BATCH), 1);
         assert_eq!(capacity(usize::MAX), 2, "an uncapped model keeps the memory capacity");
 
-        let huge = crate::extractors::security::SecurityLimits {
+        let huge = crate::security::SecurityLimits {
             max_content_size: usize::MAX,
             ..Default::default()
         };
@@ -4135,7 +4135,7 @@ mod tests {
     /// model workspace fit the default budget; a fourth is what tipped every such chunk over.
     #[test]
     fn chunk_footprint_admits_three_scan_rasters_but_not_four() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let scan = super::ChunkFootprint::of_page(&RenderedLayoutPage {
             image: Some(image::RgbImage::new(2_586, 3_346)),
             ..rendered_page(0, 1, 612.0)
@@ -4223,8 +4223,8 @@ mod tests {
         sizes
     }
 
-    fn chunking_limits() -> crate::extractors::security::SecurityLimits {
-        crate::extractors::security::SecurityLimits {
+    fn chunking_limits() -> crate::security::SecurityLimits {
+        crate::security::SecurityLimits {
             max_content_size: 44_000_000,
             ..Default::default()
         }

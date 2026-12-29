@@ -114,7 +114,7 @@ pub(super) fn omml_node_to_run(container: &Node) -> Option<Run> {
     }
 
     let mut budget =
-        crate::extractors::security::SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+        crate::security::SecurityBudget::from_limits(&crate::security::SecurityLimits {
             max_xml_depth: MAX_MATH_DEPTH,
             ..Default::default()
         });

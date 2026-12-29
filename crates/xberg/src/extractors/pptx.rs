@@ -4,7 +4,7 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::diagnostics::push_warning;
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -2171,7 +2171,7 @@ mod tests {
         let extractor = PptxExtractor::new();
         let mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 3,
                 ..Default::default()
             }),
@@ -2211,7 +2211,7 @@ mod tests {
         let extractor = PptxExtractor::new();
         let mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 50,
                 ..Default::default()
             }),
@@ -2309,7 +2309,7 @@ mod tests {
         let extractor = PptxExtractor::new();
         let mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_compression_ratio: 5,
                 ..Default::default()
             }),
@@ -2355,7 +2355,7 @@ mod tests {
         let extractor = PptxExtractor::new();
         let mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_archive_size: 1024,
                 max_compression_ratio: usize::MAX,
                 ..Default::default()
@@ -2416,7 +2416,7 @@ mod tests {
         let extractor = PptxExtractor::new();
         let mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_pages: Some(2),
                 ..Default::default()
             }),
@@ -2443,7 +2443,7 @@ mod tests {
         let extractor = PptxExtractor::new();
         let mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_pages: Some(3),
                 ..Default::default()
             }),
@@ -2486,7 +2486,7 @@ mod tests {
     async fn test_pptx_extract_content_rejects_archive_over_default_entry_limit() {
         use crate::core::config::ExtractionConfig;
 
-        let default_limit = crate::extractors::security::SecurityLimits::default().max_files_in_archive;
+        let default_limit = crate::security::SecurityLimits::default().max_files_in_archive;
         let slide_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
        xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
@@ -2600,7 +2600,7 @@ mod tests {
             ],
         }];
         let budget_of = |max_iterations: usize| {
-            SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            SecurityBudget::from_limits(&crate::security::SecurityLimits {
                 max_iterations,
                 ..Default::default()
             })

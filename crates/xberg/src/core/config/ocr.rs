@@ -1489,7 +1489,7 @@ pub struct OcrConfig {
     /// to `SecurityLimits::default()` only when this field is unset. `None` means "use `SecurityLimits::default()`", never
     /// "disable the check". ~keep
     #[serde(skip)]
-    pub security_limits: Option<crate::extractors::security::SecurityLimits>,
+    pub security_limits: Option<crate::security::SecurityLimits>,
 
     /// Caller-supplied Tesseract `traineddata` bytes per language code.
     ///
@@ -1612,7 +1612,7 @@ pub struct OcrReadRuntime {
         not(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")),
         allow(dead_code)
     )]
-    pub(crate) call_allowance: Option<crate::extractors::security::OcrCallAllowance>,
+    pub(crate) call_allowance: Option<crate::security::OcrCallAllowance>,
     /// A mixed PDF page whose script retry may add Khmer words from a second model.
     #[cfg(feature = "ocr")]
     pub(crate) khmer_retry: bool,
@@ -1678,7 +1678,7 @@ impl OcrConfig {
         self.read_runtime
             .call_allowance
             .as_ref()
-            .is_none_or(crate::extractors::security::OcrCallAllowance::admit)
+            .is_none_or(crate::security::OcrCallAllowance::admit)
     }
 
     /// The model set this section resolves: its own, else `fast`. An `OcrConfig` taken from an

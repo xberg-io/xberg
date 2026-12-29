@@ -47,7 +47,7 @@ pub(super) fn hash_config_in(config: &TesseractConfig, canonical_tessdata_dir: &
 /// permissive request and the limit never applies. That is both a silent policy bypass and the
 /// cause of a flaky `issue_1651_ocr_security_limits`: which of its sibling tests populated the
 /// entry first decided whether the limit was enforced. ~keep
-fn hash_security_limits(hasher: &mut blake3::Hasher, limits: Option<&crate::extractors::security::SecurityLimits>) {
+fn hash_security_limits(hasher: &mut blake3::Hasher, limits: Option<&crate::security::SecurityLimits>) {
     let Some(limits) = limits else {
         hasher.update(&[0]);
         return;
@@ -498,7 +498,7 @@ mod tests {
     fn should_distinguish_cache_keys_by_security_limits() {
         let permissive = create_test_config();
         let mut strict = permissive.clone();
-        strict.security_limits = Some(crate::extractors::security::SecurityLimits {
+        strict.security_limits = Some(crate::security::SecurityLimits {
             max_content_size: 1,
             ..Default::default()
         });
@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn identical_limits_and_preprocessing_still_share_a_cache_key() {
         let mut config = create_test_config();
-        config.security_limits = Some(crate::extractors::security::SecurityLimits {
+        config.security_limits = Some(crate::security::SecurityLimits {
             max_content_size: 4096,
             ..Default::default()
         });

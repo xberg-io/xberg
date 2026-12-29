@@ -6,7 +6,7 @@ use crate::extraction::annotation_utils::adjust_annotations_for_trim;
 use super::super::markdown_utils::{FootnoteRefHolder, PendingFootnoteRefs};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;

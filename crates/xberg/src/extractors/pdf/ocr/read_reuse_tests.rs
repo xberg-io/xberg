@@ -335,7 +335,7 @@ async fn identity_changes_miss_without_consuming_the_matching_read() {
     };
     assert_miss(&fixture, &reuse, call, "a changed original config").await;
     let mut limited = fixture.effective.clone();
-    limited.security_limits = Some(crate::extractors::security::SecurityLimits {
+    limited.security_limits = Some(crate::security::SecurityLimits {
         max_iterations: 7,
         ..Default::default()
     });
@@ -670,7 +670,7 @@ async fn stock_builtin_does_not_reuse_a_different_decode_budget() {
     stock_read(&fixture, &reuse, &fixture.config, &calls).await.unwrap();
     assert!(reuse.finish(&[1]));
     let mut restricted = fixture.config.clone();
-    let mut limits = crate::extractors::security::SecurityLimits::default();
+    let mut limits = crate::security::SecurityLimits::default();
     limits.max_content_size -= 1;
     restricted.security_limits = Some(limits);
     stock_read(&fixture, &reuse, &restricted, &calls).await.unwrap();

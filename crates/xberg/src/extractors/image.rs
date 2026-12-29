@@ -1354,7 +1354,7 @@ async fn detect_image_layout(
     content: &[u8],
     layout_config: crate::core::config::LayoutDetectionConfig,
     thread_budget: usize,
-    security_limits: crate::extractors::security::SecurityLimits,
+    security_limits: crate::security::SecurityLimits,
 ) -> Result<(image::RgbImage, crate::layout::DetectionResult)> {
     #[cfg(test)]
     if let Ok(message) = STUB_LAYOUT_FAILURE.try_with(Clone::clone) {
@@ -2763,7 +2763,7 @@ fn build_rtl_recovery_crops_blocking(
     suspects: Vec<(usize, String, crate::types::OcrBoundingGeometry)>,
     processed_width: Option<u32>,
     processed_height: Option<u32>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<Vec<(usize, String, Vec<u8>)>> {
     let image = crate::extraction::image::decode_image_to_rgb8_with_security_limits(image_bytes, security_limits)?;
     let scale_x = image.width() as f64 / f64::from(processed_width.unwrap_or(image.width()));
@@ -2812,7 +2812,7 @@ async fn build_rtl_recovery_crops(
     suspects: Vec<(usize, String, crate::types::OcrBoundingGeometry)>,
     processed_width: Option<u32>,
     processed_height: Option<u32>,
-    security_limits: crate::extractors::security::SecurityLimits,
+    security_limits: crate::security::SecurityLimits,
 ) -> crate::Result<Vec<(usize, String, Vec<u8>)>> {
     #[cfg(feature = "tokio-runtime")]
     {
@@ -3623,7 +3623,7 @@ fn unchanged_ocr_image() -> NormalizedOcrImage {
 async fn normalize_image_bytes_for_ocr_offloaded(
     shared_content: &std::sync::Arc<Vec<u8>>,
     images_config: &crate::core::config::ImageExtractionConfig,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     ocr_config: &crate::core::config::OcrConfig,
 ) -> Result<NormalizedOcrImage> {
     crate::core::runtime::offload_cpu(
@@ -3647,7 +3647,7 @@ async fn normalize_image_bytes_for_ocr_offloaded(
 fn normalize_image_bytes_for_ocr(
     content: &[u8],
     images_config: &crate::core::config::ImageExtractionConfig,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     ocr_config: &crate::core::config::OcrConfig,
 ) -> Result<NormalizedOcrImage> {
     let rgb = match crate::extraction::image::decode_image_to_rgb8_with_security_limits(content, security_limits) {
@@ -4436,7 +4436,7 @@ impl ImageExtractor {
         // `ImageExtractionConfig` has to happen here, once, before any backend
         // ever sees the bytes (issue #209). ~keep
         #[cfg(feature = "ocr-pipeline")]
-        let default_security_limits = crate::extractors::security::SecurityLimits::default();
+        let default_security_limits = crate::security::SecurityLimits::default();
         #[cfg(feature = "ocr-pipeline")]
         let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
         #[cfg(feature = "ocr-pipeline")]
@@ -4876,7 +4876,7 @@ impl ImageExtractor {
         config: &ExtractionConfig,
         pipeline: &crate::core::config::OcrPipelineConfig,
     ) -> Result<InternalDocument> {
-        let default_security_limits = crate::extractors::security::SecurityLimits::default();
+        let default_security_limits = crate::security::SecurityLimits::default();
         let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
         let (image, original_width, original_height, scale) = decode_pipeline_image(content, security_limits)?;
         let source_dpi = crate::extraction::image::resolve_known_source_dpi(
@@ -5422,7 +5422,7 @@ fn push_image_placeholder(builder: &mut InternalDocumentBuilder) {
 async fn metadata_from_a_later_tiff_frame(
     content: &[u8],
     walk: Option<&FrameWalk>,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Result<Option<crate::extraction::image::ExtractedImageMetadata>> {
     let Some(walk) = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk)) else {
         return Ok(None);
@@ -5448,7 +5448,7 @@ async fn metadata_from_a_later_tiff_frame(
 fn first_readable_later_frame(
     content: &[u8],
     offsets: &[u64],
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Option<crate::extraction::image::ExtractedImageMetadata> {
     let mut scratch = crate::extraction::image_tiff::SingleFrameScratch::new(content)?;
     offsets.iter().skip(1).find_map(|offset| {
@@ -5460,7 +5460,7 @@ fn first_readable_later_frame(
 /// Metadata read from the header, for a route on which OCR decodes the pixels afterwards.
 fn metadata_for_ocr_route(
     content: &[u8],
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     config: &ExtractionConfig,
 ) -> Result<crate::extraction::image::ExtractedImageMetadata> {
     #[cfg(pdf_ocr)]
@@ -5480,7 +5480,7 @@ fn metadata_for_ocr_route(
 /// Metadata read with a validating pixel decode, on the blocking pool when the input is large.
 async fn validated_image_metadata_offloaded(
     content: &[u8],
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Result<crate::extraction::image::ExtractedImageMetadata> {
     crate::core::runtime::offload_cpu(
         content.len(),
@@ -5500,7 +5500,7 @@ async fn classify_image_offloaded(
     format: &str,
     width: u32,
     height: u32,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Result<(crate::types::ImageKind, f32)> {
     use crate::extraction::image_kind::classify_extracted;
 
@@ -5526,7 +5526,7 @@ async fn classify_image_offloaded(
 }
 
 #[cfg(pdf_ocr)]
-fn pipeline_encode_fits(width: u32, height: u32, limits: &crate::extractors::security::SecurityLimits) -> bool {
+fn pipeline_encode_fits(width: u32, height: u32, limits: &crate::security::SecurityLimits) -> bool {
     crate::extractors::pdf::ocr::estimate_png_encode_page_peak_bytes(width, height)
         .is_ok_and(|peak| peak <= limits.max_content_size as u64)
 }
@@ -5537,7 +5537,7 @@ fn pipeline_encode_fits(width: u32, height: u32, limits: &crate::extractors::sec
 #[cfg(pdf_ocr)]
 fn decode_pipeline_image(
     content: &[u8],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<(image::RgbImage, u32, u32, u8)> {
     #[cfg(feature = "ocr")]
     {
@@ -5702,7 +5702,7 @@ fn tiff_frame_walk(content: &[u8], mime_type: &str, config: &ExtractionConfig) -
         return Ok(None);
     };
     if walk.end == TiffWalkEnd::CapReached {
-        crate::extractors::security::enforce_page_count(ceiling.saturating_add(1), Some(ceiling))?;
+        crate::security::enforce_page_count(ceiling.saturating_add(1), Some(ceiling))?;
     }
     Ok(Some(walk))
 }
@@ -5780,7 +5780,7 @@ fn enforce_image_page_limit_stub_with_guard(
 #[cfg(feature = "heic")]
 async fn decode_heic_to_png_offloaded(
     content: &[u8],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<Vec<u8>> {
     crate::core::runtime::offload_cpu(
         content.len(),
@@ -5841,7 +5841,7 @@ impl InternalDocumentExtractor for ImageExtractor {
             enforce_image_page_limit(content, mime_type, config)?;
             None
         };
-        let default_security_limits = crate::extractors::security::SecurityLimits::default();
+        let default_security_limits = crate::security::SecurityLimits::default();
         let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
         // A later OCR decode validates the pixels. Without OCR nothing else does, and a
         // multi-frame TIFF needs to know here whether its first frame decodes. ~keep
@@ -6205,7 +6205,7 @@ mod tests {
     async fn only_the_route_without_ocr_decodes_pixels_to_read_metadata() {
         // The header declares 10x10 pixels, but the data holds one. ~keep
         let content = crate::extraction::image_decode::bmp_with_declared_dimensions(10, 10);
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
 
         let header = metadata_for_ocr_route(&content, &limits, &ExtractionConfig::default())
             .expect("the OCR route reads the header only");
@@ -6308,7 +6308,7 @@ mod tests {
         let content = crate::extraction::image_decode::bmp_with_declared_dimensions(100, 100);
         let config = ExtractionConfig {
             ocr_mode: crate::OcrMode::Disabled,
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 1024,
                 ..Default::default()
             }),
@@ -6343,7 +6343,7 @@ mod tests {
         let normalized = normalize_image_bytes_for_ocr(
             b"not an image",
             &crate::core::config::ImageExtractionConfig::default(),
-            &crate::extractors::security::SecurityLimits::default(),
+            &crate::security::SecurityLimits::default(),
             &crate::core::config::OcrConfig::default(),
         )
         .expect("an undecodable image falls back to the original bytes");
@@ -6368,7 +6368,7 @@ mod tests {
             auto_adjust_dpi: Some(false),
             ..Default::default()
         };
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let ocr_config = crate::core::config::OcrConfig::default();
 
         let expected = normalize_image_bytes_for_ocr(&png, &images_config, &limits, &ocr_config).expect("inline");
@@ -6400,7 +6400,7 @@ mod tests {
             return;
         };
         assert!(heic.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         let expected = crate::extraction::heif::decode_heic_to_png(&heic, &limits).expect("inline decode");
 
         let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(async {
@@ -6428,7 +6428,7 @@ mod tests {
         let normalized = normalize_image_bytes_for_ocr(
             &png,
             &images_config,
-            &crate::extractors::security::SecurityLimits::default(),
+            &crate::security::SecurityLimits::default(),
             &crate::core::config::OcrConfig::default(),
         )
         .expect("normal image should remain within the default decode budget");
@@ -6541,7 +6541,7 @@ mod tests {
         fn skip_upscale_preprocessing_keeps_a_low_density_standalone_image_unresampled() {
             let png = png_with_phys_density(100, 100, 3780);
             let images_config = images_config_targeting(300);
-            let limits = crate::extractors::security::SecurityLimits::default();
+            let limits = crate::security::SecurityLimits::default();
             let skip = crate::core::config::OcrConfig {
                 tesseract_config: Some(crate::types::TesseractConfig::default()),
                 preprocessing: Some(crate::types::ImagePreprocessingConfig {
@@ -6673,7 +6673,7 @@ mod tests {
             let normalized = normalize_image_bytes_for_ocr(
                 &png,
                 &images_config,
-                &crate::extractors::security::SecurityLimits::default(),
+                &crate::security::SecurityLimits::default(),
                 &crate::core::config::OcrConfig::default(),
             )
             .expect("normalization must succeed");
@@ -6706,7 +6706,7 @@ mod tests {
             let normalized = normalize_image_bytes_for_ocr(
                 &png,
                 &images_config,
-                &crate::extractors::security::SecurityLimits::default(),
+                &crate::security::SecurityLimits::default(),
                 &crate::core::config::OcrConfig::default(),
             )
             .expect("normalization must succeed");
@@ -7196,7 +7196,7 @@ mod tests {
                 ..Default::default()
             }
             .with_plugin_set(plugins);
-            config.runtime.ocr_call_budget = Some(crate::extractors::security::OcrCallBudget::new(limit));
+            config.runtime.ocr_call_budget = Some(crate::security::OcrCallBudget::new(limit));
 
             let document = ImageExtractor::new()
                 .reread_standalone_table(
@@ -10232,7 +10232,7 @@ mod tests {
             .find(|at| u16::from_le_bytes([tiff[*at], tiff[*at + 1]]) == 259)
             .expect("compression tag");
         tiff[compression + 8..compression + 10].copy_from_slice(&9999_u16.to_le_bytes());
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert!(extract_image_metadata_with_security_limits(&tiff, &limits).is_err());
 
         let (caller, found) = crate::core::runtime::block_on_shared_runtime(async {
@@ -10454,7 +10454,7 @@ mod tests {
     fn should_reject_tiff_exceeding_max_pages() {
         let tiff_bytes = build_multiframe_tiff(3);
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_pages: Some(2),
                 ..Default::default()
             }),
@@ -10477,7 +10477,7 @@ mod tests {
     fn should_accept_tiff_at_max_pages_boundary() {
         let tiff_bytes = build_multiframe_tiff(3);
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_pages: Some(3),
                 ..Default::default()
             }),
@@ -12292,7 +12292,7 @@ mod tests {
         use tracing_subscriber::{EnvFilter, Layer};
 
         use super::super::{ExtractionConfig, enforce_image_page_limit, enforce_image_page_limit_stub_with_guard};
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
 
         /// A tracing `Layer` that records the level of every emitted event.
         #[derive(Clone, Default)]

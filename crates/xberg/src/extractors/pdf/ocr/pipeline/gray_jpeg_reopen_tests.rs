@@ -3,7 +3,7 @@
 use super::{FailedOcrRun, try_gray_jpeg_render_recovery};
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat, PageConfig, PdfConfig};
 use crate::extractors::pdf::ocr::rendering::render_selected_pages_with_dpi;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 const TALL_JPEG: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),

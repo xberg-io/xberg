@@ -3,7 +3,7 @@
 //! This module provides heuristic classification of extracted images and
 //! spatial clustering to identify raster tile fragments that compose a single figure.
 
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::{BoundingBox, ExtractedImage, ImageKind};
 use std::collections::{BTreeMap, HashMap};
 

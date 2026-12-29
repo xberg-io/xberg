@@ -364,7 +364,7 @@ async fn should_warn_for_floating_doc_pictures_in_table_cells_and_lists() {
 #[tokio::test]
 async fn should_count_only_floating_doc_shapes_that_are_pictures_towards_the_file_limit() {
     let mut config = image_config();
-    config.security_limits = Some(crate::extractors::security::SecurityLimits {
+    config.security_limits = Some(crate::security::SecurityLimits {
         max_files_in_archive: 1,
         ..Default::default()
     });
@@ -498,7 +498,7 @@ async fn should_reject_floating_doc_picture_when_content_budget_is_exceeded() {
     for delayed in [true, false] {
         let (bytes, _) = floating_png_doc("\x08\r", delayed, Some(1));
         let mut config = image_config();
-        config.security_limits = Some(crate::extractors::security::SecurityLimits {
+        config.security_limits = Some(crate::security::SecurityLimits {
             max_content_size: 16,
             ..Default::default()
         });
@@ -517,7 +517,7 @@ async fn should_count_every_floating_doc_picture_copy_against_the_content_budget
     let picture = png(WHITE);
     let mut config = image_config();
     // Room for one copy of the picture, not for two. ~keep
-    config.security_limits = Some(crate::extractors::security::SecurityLimits {
+    config.security_limits = Some(crate::security::SecurityLimits {
         max_content_size: picture.len() * 3 / 2,
         ..Default::default()
     });

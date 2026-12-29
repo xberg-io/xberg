@@ -35,8 +35,8 @@ fn create_test_image(width: u32, height: u32, format: ImageFormat) -> Vec<u8> {
     bytes
 }
 
-fn image_decode_limits(max_content_size: usize) -> crate::extractors::security::SecurityLimits {
-    crate::extractors::security::SecurityLimits {
+fn image_decode_limits(max_content_size: usize) -> crate::security::SecurityLimits {
+    crate::security::SecurityLimits {
         max_content_size,
         ..Default::default()
     }

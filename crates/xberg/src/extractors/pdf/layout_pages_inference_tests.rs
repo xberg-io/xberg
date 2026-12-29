@@ -14,7 +14,7 @@ use crate::core::config::{
     AccelerationConfig, ExecutionProviderType, ExtractionConfig, LayoutDetectionConfig, TableModel,
 };
 use crate::core::layout_pages::LayoutPageSelection;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 #[derive(Clone, Default)]
 struct InferenceCapture(Arc<Mutex<Vec<u64>>>);

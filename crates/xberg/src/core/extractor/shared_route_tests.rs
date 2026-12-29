@@ -415,7 +415,7 @@ async fn bytes_and_paths_are_sniffed_under_the_configured_limits() {
     use super::mime_resolution::{MimeSource, resolve_mime};
     use crate::core::config::MimeDetectionPolicy;
     use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     let docx = docx_only_package_inspection_recognises();
     let directory = tempfile::tempdir().unwrap();

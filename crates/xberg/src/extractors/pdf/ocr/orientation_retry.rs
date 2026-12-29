@@ -12,9 +12,9 @@ use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrQualityThresholds};
 #[cfg(auto_rotate)]
 use crate::doc_orientation::detector::tesseract_detector;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 #[cfg(any(auto_rotate, test))]
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::ocr_metadata_keys::{OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY, OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY};
 use crate::plugins::{ConfidenceSemantics, OcrBackend};
 use crate::table_core::{HocrWord, detect_rows, find_row_index};
@@ -709,7 +709,7 @@ pub(super) async fn wait_for_cancel(cancel: Option<&CancellationToken>) {
     }
 }
 
-fn half_turn(raster: &[u8], limits: &crate::extractors::security::SecurityLimits) -> Option<Vec<u8>> {
+fn half_turn(raster: &[u8], limits: &crate::security::SecurityLimits) -> Option<Vec<u8>> {
     let live_bytes = u64::try_from(raster.len()).ok()?;
     let mut rgb = crate::extraction::image_decode::decode_standard_rgb8_with_additional_live_bytes_and_security_limits(
         raster, limits, live_bytes,

@@ -20,7 +20,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::core::config::ocr::options::{SceptreOptions, parse_backend_options};
 use crate::core::config::{ExecutionProviderType, OcrConfig};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::sceptre_languages::{language_group, language_group_name, supported_language_aliases};
 use crate::text::language_codes::to_iso639_3;

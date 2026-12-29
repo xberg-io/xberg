@@ -1,6 +1,6 @@
 use super::{capture_retained_hocr_read, flatten_hocr_elements_to_text, fragmented_tables::fragmented_hocr_budget};
 use crate::core::config::{ExtractionConfig, OutputFormat};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::ocr::error::OcrError;
 use crate::ocr::hocr_parser::{
     DictionaryLineFilter, RetainedWordConfidenceStats, parse_hocr_to_internal_document_with_page_offset_and_stats,

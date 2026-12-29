@@ -199,7 +199,7 @@ pub(crate) fn table_row_nodes<'a, 'input>(table_node: roxmltree::Node<'a, 'input
 pub(crate) fn extract_row_cells(
     row_node: roxmltree::Node,
     depth: usize,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::error::Result<Vec<OdfCell>> {
     let mut cells = Vec::new();
     for cell_node in row_node.children() {
@@ -244,7 +244,7 @@ pub(crate) fn extract_row_cells(
 /// * `Option<String>` - The extracted text with formatting preserved
 pub(crate) fn extract_node_text(
     node: roxmltree::Node,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::error::Result<Option<String>> {
     node_text_at(node, 0, budget)
 }
@@ -255,7 +255,7 @@ pub(crate) const MAX_NODE_TEXT_NESTING: usize = 128;
 /// Every descendant text node of `node`, one line per paragraph or heading, without recursing.
 pub(crate) fn descendant_text(
     node: roxmltree::Node,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::error::Result<Option<String>> {
     let mut text = String::new();
     let mut current = Some(node);
@@ -309,7 +309,7 @@ pub(crate) fn descendant_text(
 #[cfg(test)]
 mod descendant_text_tests {
     use super::{MAX_NODE_TEXT_NESTING, extract_node_text, extract_row_cells};
-    use crate::extractors::security::{SecurityBudget, SecurityLimits};
+    use crate::security::{SecurityBudget, SecurityLimits};
 
     #[test]
     fn a_single_unrepeated_cell_is_charged_before_materializing_text() {
@@ -356,7 +356,7 @@ mod descendant_text_tests {
         );
         for xml in [&shallow, &deep] {
             let doc = roxmltree::Document::parse(xml).expect("valid synthetic XML");
-            assert_eq!(extract_node_text(doc.root_element(), &mut crate::extractors::security::SecurityBudget::with_defaults()).unwrap().as_deref(), Some("beforeafter"));
+            assert_eq!(extract_node_text(doc.root_element(), &mut crate::security::SecurityBudget::with_defaults()).unwrap().as_deref(), Some("beforeafter"));
         }
     }
 }
@@ -364,7 +364,7 @@ mod descendant_text_tests {
 fn node_text_at(
     node: roxmltree::Node,
     depth: usize,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::error::Result<Option<String>> {
     if depth >= MAX_NODE_TEXT_NESTING {
         return descendant_text(node, budget);
@@ -429,7 +429,7 @@ fn node_text_at(
 fn push_block_text(
     text_parts: &mut Vec<String>,
     text: String,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::error::Result<()> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -451,7 +451,7 @@ fn push_block_text(
 fn extract_note_inline(
     note: roxmltree::Node,
     depth: usize,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::error::Result<Option<String>> {
     let label = odt_note_label(note);
     let mut part = |name| -> crate::error::Result<Option<String>> {
@@ -495,7 +495,7 @@ pub(crate) fn odt_note_label(note: roxmltree::Node) -> &'static str {
 pub(crate) fn extract_table_grid(
     table_node: roxmltree::Node,
     depth: usize,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::error::Result<(Vec<Vec<String>>, bool)> {
     struct Row {
         cells: Vec<OdfCell>,
@@ -569,7 +569,7 @@ pub(crate) fn extract_table_grid(
 fn extract_table_inline(
     table_node: roxmltree::Node,
     depth: usize,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::error::Result<Option<String>> {
     let (grid, _) = extract_table_grid(table_node, depth, budget)?;
     if grid.is_empty() {

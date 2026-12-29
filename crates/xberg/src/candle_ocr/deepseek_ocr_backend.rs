@@ -486,7 +486,7 @@ mod tests {
         let model_path = temp.path().join("missing-model").to_string_lossy().into_owned();
         let config = OcrConfig {
             backend_options: Some(serde_json::json!({ "model_path": model_path, "device": "cpu" })),
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: limit,
                 ..Default::default()
             }),
@@ -505,7 +505,7 @@ mod tests {
         );
 
         let admitted_config = OcrConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 1 << 20,
                 ..Default::default()
             }),
@@ -528,7 +528,7 @@ mod tests {
         image::DynamicImage::new_luma8(641, 480)
             .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 1 << 20,
             ..Default::default()
         };
@@ -566,7 +566,7 @@ mod tests {
                 "model_path": temp.path().join("missing-model"),
                 "device": "cpu",
             })),
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 64 * 64 * 3,
                 ..Default::default()
             }),
@@ -590,7 +590,7 @@ mod tests {
             .set_len((limit + 1) as u64)
             .unwrap();
         let config = OcrConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: limit,
                 ..Default::default()
             }),

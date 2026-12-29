@@ -7,7 +7,7 @@ use crate::extraction::office_art::{
     ArtRecord, Blip, BlipFormat, BlipStore, MSOFBT_DG_CONTAINER, MSOFBT_DGG_CONTAINER, Shape, drawing_shapes,
     find_blip, record_at,
 };
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::types::{ExtractedImage, ProcessingWarning};
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -194,7 +194,7 @@ fn dword(data: &[u8], offset: usize) -> Option<u32> {
     ))
 }
 
-fn validation(error: crate::extractors::security::SecurityError) -> XbergError {
+fn validation(error: crate::security::SecurityError) -> XbergError {
     XbergError::validation(error.to_string())
 }
 

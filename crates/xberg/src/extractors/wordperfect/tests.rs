@@ -869,7 +869,7 @@ fn covered_rows_document(text: &str, col_span: u32, rows: usize) -> WpdDocument 
 
 fn limited_to(max_content_size: usize) -> ExtractionConfig {
     ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size,
             ..Default::default()
         }),
