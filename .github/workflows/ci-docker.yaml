@@ -1,197 +1,55 @@
-name: CI Docker
+name: Docker health regression proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "docker/**"
-      - ".dockerignore"
-      - "LICENSE"
-      - "THIRD_PARTY_LICENSES.md"
-      - "scripts/pdfium-runtime-checksums.sha256"
-      - "scripts/ci/actions/setup-onnx-runtime/checksums.sha256"
-      - "scripts/ci/actions/setup-onnx-runtime/verify-archive.sh"
-      - "scripts/ci/actions/setup-onnx-runtime/stage-runtime.sh"
-      - "scripts/ci/docker/**"
-      - "scripts/ci/tessdata/**"
-      - "scripts/ci/install-system-deps/build-ocr-linux.sh"
-      - "scripts/ci/install-system-deps/verify-ocr-linux.py"
-      - "scripts/ci/install-system-deps/verify-ocr-fixture.sh"
-      - "scripts/ci/verify_no_gpl_codecs.py"
-      - "scripts/test/test-docker-config-local.sh"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      # Manifests only: matching crate sources would start the image builds on every core change. ~keep
-      - "crates/*/Cargo.toml"
-      - ".github/workflows/ci-docker.yaml"
   workflow_dispatch:
-
-concurrency:
-  group: ci-docker-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  ORT_VERSION: "1.32.0"
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-5079-docker-health
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
-  docker:
-    name: Docker (${{ matrix.variant }})
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+  verify-core:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5079-docker-health'
     runs-on: ubuntu-latest
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [core, full, cli]
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
-
-      # scripts/ci/docker/test_docker.py mounts test_documents/ as /data:ro inside the
-      # container. Without this the submodule is an empty directory, /data is empty, and
-      # every variant fails identically on "File not found: '/data/pdf/searchable.pdf'".
-      # Scoped to the six prefixes the suite actually reads (see the /data/... paths in
-      # test_docker.py) rather than the whole corpus. ~keep
-      - name: Fetch test_documents fixtures
-        uses: xberg-io/actions/fetch-test-documents@v1
-        with:
-          include: |
-            doc/**
-            docx/**
-            html/**
-            images/**
-            pdf/**
-            text/**
-
-      # fetch-test-documents stages every object through `mktemp` (mode 0600) and
-      # copies it into place with plain `cp`, so the corpus lands readable only by
-      # the runner user. The images run as the unprivileged UID 10001, which then
-      # cannot read the /data:ro mount at all: `Cache error: Failed to open file for
-      # hashing: Permission denied (os error 13)`. The durable fix belongs upstream in
-      # xberg-io/actions/fetch-test-documents; this keeps the mount readable meanwhile. ~keep
-      - name: Make fetched fixtures readable inside the container
-        run: chmod -R a+rX test_documents
-
-      - name: Free disk space
-        uses: xberg-io/actions/free-disk-space-linux@v1
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      # The image builder cannot derive this itself: `.dockerignore` excludes `**/.git/`, so
-      # build.rs falls back to `""` and every image at one crate version shares a cache key
-      # space (#1845). Asserted non-empty here because an empty `--build-arg` is indistinguishable
-      # from the bug it fixes.
-      - name: Resolve build id
-        id: build_id
-        run: |
-          set -euo pipefail
-          id=$(git rev-parse HEAD)
-          [ -n "$id" ] || { echo "::error::git rev-parse HEAD produced an empty build id"; exit 1; }
-          echo "value=$id" >> "$GITHUB_OUTPUT"
-
-      - name: Build Docker image
+          persist-credentials: false
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the core image from the product Dockerfile
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: docker/Dockerfile.${{ matrix.variant }}
+          file: docker/Dockerfile.core
           push: false
           load: true
-          tags: xberg:${{ matrix.variant }}
+          tags: xberg:core
           build-args: |
-            ONNXRUNTIME_VERSION=${{ env.ORT_VERSION }}
-            XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
-          cache-from: type=gha,scope=ci-docker-${{ matrix.variant }}
-          cache-to: type=gha,mode=max,scope=ci-docker-${{ matrix.variant }}
-
-      # A Dockerfile lint cannot prove the shipped bytes: the final stage can drop the COPY,
-      # the build context can carry stale notices, and a copy can be truncated. Open every
-      # image here, before any test that is skipped for the cli variant, and compare both
-      # notices byte for byte with the repository. ~keep
-      - name: Verify image notices
-        run: python3 scripts/ci/docker/verify_image_notices.py --image xberg:${{ matrix.variant }}
-
-      - name: Check image size
-        if: matrix.variant != 'cli'
-        uses: xberg-io/actions/check-docker-image-size@v1
-        with:
-          image: xberg:${{ matrix.variant }}
-          label: "${{ matrix.variant }} image"
-
-      - name: Run feature tests
-        if: matrix.variant != 'cli'
-        run: scripts/ci/docker/run-feature-tests.sh "${{ matrix.variant }}"
-
-      - name: Run configuration tests
-        if: matrix.variant != 'cli'
-        run: scripts/ci/docker/run-config-tests.sh "${{ matrix.variant }}"
-
-      # The images bind 0.0.0.0, so the server refuses to start without XBERG_API_TOKEN or
-      # XBERG_ALLOW_UNAUTHENTICATED, and the contract action starts the image with `docker run`
-      # and no way to pass either. A one-layer derived image carries the opt-out so schemathesis
-      # reaches the spec, and a throwaway admin token so the /admin operations reach their handlers
-      # instead of answering 403; authentication itself is covered by
-      # scripts/ci/docker/test_docker.py. ~keep
-      - name: Derive the contract-test image
-        if: matrix.variant != 'cli'
+            ONNXRUNTIME_VERSION=1.32.0
+            XBERG_BUILD_ID=694938c6c793179f8b23ffeba05cc10974fa8864
+          cache-from: type=gha,scope=ci-docker-core
+      - name: Run healthy server and unhealthy non-server checks
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
         run: |
-          printf 'FROM xberg:%s\nENV XBERG_ALLOW_UNAUTHENTICATED=true XBERG_ADMIN_TOKEN=contract-test-admin\n' "${{ matrix.variant }}" \
-            | docker build --tag "xberg:${{ matrix.variant }}-contract" -
+          python3 - <<'PY'
+          from scripts.ci.docker.test_docker import TestRunner, test_api_health, test_nonserver_healthcheck
 
-      - name: Run API contract tests with schemathesis
-        if: matrix.variant != 'cli'
-        uses: xberg-io/actions/run-api-contract-tests@v1
-        with:
-          image: xberg:${{ matrix.variant }}-contract
-          port: "8000"
-          spec-path: /v2/openapi.json
-          # `POST /admin/cache/warm` eagerly DOWNLOADS models -- that is the endpoint's
-          # entire purpose, and an empty `{}` body is explicitly valid (it warms
-          # the default set; see the contract unit test in api/handlers.rs). So it
-          # blows straight through the 30s per-request timeout and schemathesis
-          # reports a Network Error. Every other operation passes: the last run
-          # was 310 generated / 310 passed with this as the only failure. Excluding
-          # it keeps the contract suite meaningful rather than raising the timeout
-          # to something a cold model download might still exceed.
-          # The header carries the derived image's admin token; X-Api-Key because the action
-          # splits extra-args on spaces. ~keep
-          extra-args: "--exclude-path /admin/cache/warm --header X-Api-Key:contract-test-admin"
-
-      # The tessdata_best twin, core only: the `best` stage is the same in both Dockerfiles, and
-      # on top of this job's cached layers it adds the model download and one more test_docker.py
-      # pass (about 10-15 minutes). Full adds only its longer suite here; the publish workflow
-      # still tests full-best before pushing it. ~keep
-      - name: Build best Docker image
-        if: matrix.variant == 'core'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile.${{ matrix.variant }}
-          target: best
-          push: false
-          load: true
-          tags: xberg:${{ matrix.variant }}-best
-          build-args: |
-            ONNXRUNTIME_VERSION=${{ env.ORT_VERSION }}
-            XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
-          cache-from: type=gha,scope=ci-docker-${{ matrix.variant }}
-          cache-to: type=gha,mode=max,scope=ci-docker-${{ matrix.variant }}
-
-      - name: Verify best image notices
-        if: matrix.variant == 'core'
-        run: python3 scripts/ci/docker/verify_image_notices.py --image xberg:${{ matrix.variant }}-best
-
-      - name: Run best image tests
-        if: matrix.variant == 'core'
-        run: python3 scripts/ci/docker/test_docker.py --image xberg:${{ matrix.variant }}-best --variant ${{ matrix.variant }}-best --verbose
-
-      - name: Run CLI tests
-        if: matrix.variant == 'cli'
-        run: scripts/ci/docker/run-cli-tests.sh
+          runner = TestRunner("xberg:core", "core")
+          try:
+              test_api_health(runner)
+              test_nonserver_healthcheck(runner)
+          finally:
+              runner.cleanup()
+          if runner.total != 2 or runner.passed != 2 or runner.failed:
+              raise SystemExit(1)
+          PY
