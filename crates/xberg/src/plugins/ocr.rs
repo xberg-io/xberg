@@ -40,6 +40,9 @@ pub(crate) fn shared_image_bytes(data: &Arc<Vec<u8>>) -> Bytes {
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug)]
 pub struct OcrRaster {
+    #[cfg(paddle_ocr)]
+    rgb: Arc<image::RgbImage>,
+    #[cfg(not(paddle_ocr))]
     rgb: Arc<Vec<u8>>,
     width: u32,
     height: u32,
@@ -75,6 +78,10 @@ impl OcrRaster {
                 rgb.len()
             )));
         }
+        #[cfg(paddle_ocr)]
+        let rgb = image::RgbImage::from_raw(width, height, rgb)
+            .ok_or_else(|| crate::XbergError::validation("RGB8 raster does not match its dimensions"))?;
+
         Ok(Self {
             rgb: Arc::new(rgb),
             width,
@@ -106,7 +113,13 @@ impl OcrRaster {
 
     /// Tightly packed RGB8 pixels.
     pub fn rgb(&self) -> &[u8] {
-        self.rgb.as_slice()
+        &self.rgb
+    }
+
+    /// Shares the same pixels with the PaddleOCR worker.
+    #[cfg(paddle_ocr)]
+    pub(crate) fn shared_rgb_image(&self) -> Arc<image::RgbImage> {
+        Arc::clone(&self.rgb)
     }
 
     /// Raster width in pixels.
@@ -139,7 +152,7 @@ impl OcrRaster {
             return Ok(Arc::clone(png));
         }
         // A failed encode is not stored, so it cannot poison the raster for later consumers. ~keep
-        let png = encode_rgb8_png(&self.rgb, self.width, self.height).map_err(crate::XbergError::Other)?;
+        let png = encode_rgb8_png(self.rgb(), self.width, self.height).map_err(crate::XbergError::Other)?;
         Ok(Arc::clone(self.png.get_or_init(|| png)))
     }
 
@@ -155,7 +168,7 @@ impl OcrRaster {
     ///
     /// `XbergError::Other` when encoding fails or PNG encoding is not compiled in.
     pub fn encoded_png_for_output(&self) -> Result<Arc<Vec<u8>>> {
-        encode_rgb8_png_for_output(&self.rgb, self.width, self.height).map_err(crate::XbergError::Other)
+        encode_rgb8_png_for_output(self.rgb(), self.width, self.height).map_err(crate::XbergError::Other)
     }
 
     /// [`Self::encoded_png_for_output`] without stalling an async executor.
@@ -165,7 +178,7 @@ impl OcrRaster {
     /// As [`Self::encoded_png_for_output`], plus `XbergError::Other` if the blocking task fails.
     pub async fn encoded_png_for_output_async(self: &Arc<Self>) -> Result<Arc<Vec<u8>>> {
         #[cfg(async_native)]
-        if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
+        if self.rgb().len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png_for_output())
                 .await
@@ -185,7 +198,7 @@ impl OcrRaster {
             return Ok(Arc::clone(png));
         }
         #[cfg(async_native)]
-        if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
+        if self.rgb().len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png())
                 .await

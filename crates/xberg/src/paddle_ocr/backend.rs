@@ -116,6 +116,7 @@ use crate::Result;
 use crate::core::config::OcrConfig;
 use crate::core::config::ocr::options::{PaddleOptions, parse_backend_options};
 use crate::error::{ClassifiedFailure, FailureKind};
+use crate::image::deskew::PaddleDeskewFailure;
 use crate::models::download::VerifiedSnapshot;
 use crate::ocr::conversion::{detailed_text_block_to_elements, elements_to_hocr_words};
 use crate::ocr::table::drop_document_elements_claimed_by_tables;
@@ -694,7 +695,10 @@ const TABLE_COLUMN_ALIGNMENT_THRESHOLD_PX: u32 = 20;
 /// still to decode. Cloning a source shares its bytes.
 #[derive(Clone)]
 enum PageInput {
-    Decoded(image::RgbImage),
+    Decoded {
+        image: Arc<image::RgbImage>,
+        retained_source_bytes: u64,
+    },
     Encoded(bytes::Bytes),
     Raster(Arc<crate::plugins::OcrRaster>),
 }
@@ -704,30 +708,68 @@ impl PageInput {
     fn encoded_bytes(&self) -> &[u8] {
         match self {
             PageInput::Encoded(bytes) => bytes,
-            PageInput::Decoded(_) | PageInput::Raster(_) => &[],
+            PageInput::Decoded { .. } | PageInput::Raster(_) => &[],
         }
     }
 
-    /// The page as RGB pixels under `security_limits`. Decoding and copying a large page is slow,
-    /// so call this on a blocking thread.
-    fn decode(self, security_limits: &crate::security::SecurityLimits) -> Result<image::RgbImage> {
-        match self {
-            PageInput::Decoded(image) => Ok(image),
-            PageInput::Encoded(bytes) => {
-                Ok(crate::extraction::image::load_image_for_ocr(&bytes, security_limits)?.into_rgb8())
+    /// Preserve the raster route when orientation did not produce distinct pixels.
+    fn after_orientation(
+        image: Arc<image::RgbImage>,
+        retained_source_bytes: u64,
+        raster: Option<Arc<crate::plugins::OcrRaster>>,
+        rotated: bool,
+    ) -> Self {
+        if let Some(raster) = raster {
+            if !rotated || Arc::ptr_eq(&raster.shared_rgb_image(), &image) {
+                return Self::Raster(raster);
             }
+            return Self::Decoded {
+                image,
+                retained_source_bytes: retained_source_bytes
+                    .saturating_add(u64::try_from(raster.rgb().len()).unwrap_or(u64::MAX)),
+            };
+        }
+        Self::Decoded {
+            image,
+            retained_source_bytes,
+        }
+    }
+
+    /// Keep externally shared pixels owned through deskew, independently of caller timing.
+    fn raster_holder(&self) -> Option<Arc<crate::plugins::OcrRaster>> {
+        match self {
+            Self::Raster(raster) => Some(Arc::clone(raster)),
+            _ => None,
+        }
+    }
+
+    fn retained_source_bytes(&self) -> u64 {
+        match self {
+            Self::Decoded {
+                retained_source_bytes, ..
+            } => *retained_source_bytes,
+            Self::Raster(_) | Self::Encoded(_) => 0,
+        }
+    }
+
+    /// The page as shared RGB pixels under `security_limits`. Encoded input is decoded on a
+    /// blocking thread.
+    fn decode(self, security_limits: &crate::security::SecurityLimits) -> Result<Arc<image::RgbImage>> {
+        match self {
+            PageInput::Decoded { image, .. } => Ok(image),
+            PageInput::Encoded(bytes) => Ok(Arc::new(
+                crate::extraction::image::load_image_for_ocr(&bytes, security_limits)?.into_rgb8(),
+            )),
             PageInput::Raster(raster) => {
-                // The engine reads an owned image, so the copy is admitted as a decode would be.
-                let copy = u64::try_from(raster.rgb().len()).unwrap_or(u64::MAX);
+                let live_bytes = u64::try_from(raster.rgb().len()).unwrap_or(u64::MAX);
                 crate::extraction::image_decode::validate_image_live_bytes(
                     raster.width(),
                     raster.height(),
+                    live_bytes,
                     0,
-                    copy,
                     security_limits,
                 )?;
-                image::RgbImage::from_raw(raster.width(), raster.height(), raster.rgb().to_vec())
-                    .ok_or_else(|| crate::XbergError::parsing("RGB8 raster does not match its dimensions".to_string()))
+                Ok(raster.shared_rgb_image())
             }
         }
     }
@@ -736,6 +778,7 @@ impl PageInput {
 #[derive(Debug)]
 struct RotationOutcome {
     rotated: bool,
+    downsampled: bool,
     processed_width: u32,
     processed_height: u32,
     orientation: Option<crate::doc_orientation::OrientationResult>,
@@ -782,6 +825,7 @@ struct PaddleRasterOcr {
     height: u32,
     repair: PaddleRuledRepair,
     omitted_regions: usize,
+    deskew_failure: Option<PaddleDeskewFailure>,
 }
 
 #[derive(Default)]
@@ -812,12 +856,14 @@ struct PaddlePageOcr {
     processed_height: u32,
     row_recovery: Option<ruled_punctuation::split_rows::RowRecovery>,
     omitted_regions: usize,
+    deskew_failure: Option<PaddleDeskewFailure>,
 }
 
 impl RotationOutcome {
     fn unrotated(width: u32, height: u32) -> Self {
         Self {
             rotated: false,
+            downsampled: false,
             processed_width: width,
             processed_height: height,
             orientation: None,
@@ -829,33 +875,322 @@ impl RotationOutcome {
     }
 }
 
-/// Corrects `image` for the detected orientation and returns it with the outcome, so the caller
-/// recognizes the pixels it already holds instead of encoding and decoding them again.
-fn rotate_for_detected_orientation(
-    image: image::RgbImage,
-    orientation: crate::doc_orientation::OrientationResult,
-) -> (RotationOutcome, image::RgbImage) {
-    let rotated = if orientation.confidence < crate::doc_orientation::MIN_CONFIDENCE {
-        None
-    } else {
-        match orientation.degrees {
-            90 => Some(image::imageops::rotate270(&image)),
-            180 => Some(image::imageops::rotate180(&image)),
-            270 => Some(image::imageops::rotate90(&image)),
-            _ => None,
+#[derive(Debug)]
+enum OrientationFailure {
+    Detection(crate::XbergError),
+    Budget(crate::XbergError),
+    Allocation(crate::XbergError),
+}
+
+impl OrientationFailure {
+    fn report_unrotated_read(self, warnings: &mut Vec<crate::types::ProcessingWarning>) {
+        use crate::ocr_metadata_keys::{
+            OCR_ORIENTATION_FAILED_WARNING, OCR_ROTATION_ALLOCATION_WARNING, OCR_ROTATION_BUDGET_WARNING,
+        };
+
+        let (error, warning) = match self {
+            Self::Detection(error) => {
+                // A detector that failed on this read may work on the next one. ~keep
+                crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+                (error, OCR_ORIENTATION_FAILED_WARNING)
+            }
+            // The cache key includes the caller's image limits. ~keep
+            Self::Budget(error) => (error, OCR_ROTATION_BUDGET_WARNING),
+            Self::Allocation(error) => {
+                crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+                (error, OCR_ROTATION_ALLOCATION_WARNING)
+            }
+        };
+        tracing::warn!("Proceeding without document orientation correction: {error}");
+        crate::core::diagnostics::push_warning(warnings, "paddle-ocr", warning);
+    }
+}
+
+fn report_deskew_failure(failure: PaddleDeskewFailure, warnings: &mut Vec<crate::types::ProcessingWarning>) {
+    use crate::ocr_metadata_keys::{OCR_DESKEW_ALLOCATION_WARNING, OCR_DESKEW_BUDGET_WARNING};
+
+    let warning = match failure {
+        PaddleDeskewFailure::Budget => {
+            tracing::warn!("Proceeding without PaddleOCR deskew: the image memory limit would be exceeded");
+            OCR_DESKEW_BUDGET_WARNING
+        }
+        PaddleDeskewFailure::Allocation(error) => {
+            crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+            tracing::warn!("Proceeding without PaddleOCR deskew: {error}");
+            OCR_DESKEW_ALLOCATION_WARNING
         }
     };
-    let rotated_page = rotated.is_some();
-    let page = rotated.unwrap_or(image);
-    (
-        RotationOutcome {
-            rotated: rotated_page,
-            processed_width: page.width(),
-            processed_height: page.height(),
-            orientation: Some(orientation),
-        },
-        page,
+    crate::core::diagnostics::push_warning(warnings, "paddle-ocr", warning);
+}
+
+/// Rotate tightly packed RGB pixels without a second raster when the image is unique.
+/// Quarter turns follow permutation cycles, using one bit per pixel to mark visits.
+fn rotate_for_detected_orientation(
+    image: &mut Arc<image::RgbImage>,
+    orientation: crate::doc_orientation::OrientationResult,
+    retained_source_bytes: u64,
+    limits: &crate::security::SecurityLimits,
+) -> std::result::Result<RotationOutcome, OrientationFailure> {
+    let degrees = if orientation.confidence < crate::doc_orientation::MIN_CONFIDENCE {
+        0
+    } else {
+        match orientation.degrees {
+            90 => 270,
+            180 => 180,
+            270 => 90,
+            _ => 0,
+        }
+    };
+    let source_pixels = image.as_raw().len();
+    if degrees != 0 {
+        rotate_rgb_bounded(image, degrees, retained_source_bytes, limits)?;
+    }
+    Ok(RotationOutcome {
+        rotated: degrees != 0,
+        downsampled: image.as_raw().len() < source_pixels,
+        processed_width: image.width(),
+        processed_height: image.height(),
+        orientation: Some(orientation),
+    })
+}
+
+fn rotation_scratch_len(pixels: usize, degrees: u32, unique: bool) -> Option<usize> {
+    if !unique {
+        pixels.checked_mul(3)
+    } else if degrees == 180 {
+        Some(0)
+    } else {
+        pixels.checked_add(7).map(|rounded| rounded / 8)
+    }
+}
+
+async fn detect_and_rotate_on_worker<F>(
+    image: Arc<image::RgbImage>,
+    retained_source_bytes: u64,
+    limits: crate::security::SecurityLimits,
+    detect: F,
+) -> (
+    Arc<image::RgbImage>,
+    std::result::Result<RotationOutcome, OrientationFailure>,
+)
+where
+    F: FnOnce(
+            &image::RgbImage,
+            &crate::security::SecurityLimits,
+        ) -> std::result::Result<crate::doc_orientation::OrientationResult, OrientationFailure>
+        + Send
+        + 'static,
+{
+    // Share the slot, not the pixels, so the worker can rotate uniquely owned pixels.
+    // The slot also retains the image if joining the worker fails.
+    let slot = Arc::new(Mutex::new(image));
+    let worker_slot = Arc::clone(&slot);
+    let result = run_orientation_blocking(move || {
+        let mut image = worker_slot.lock().unwrap_or_else(|error| error.into_inner());
+        let orientation = match detect(&image, &limits) {
+            Ok(orientation) => orientation,
+            Err(error) => return Ok(Err(error)),
+        };
+        Ok(rotate_for_detected_orientation(
+            &mut image,
+            orientation,
+            retained_source_bytes,
+            &limits,
+        ))
+    })
+    .await
+    .unwrap_or_else(|error| Err(OrientationFailure::Detection(error)));
+    let image = Arc::clone(&slot.lock().unwrap_or_else(|error| error.into_inner()));
+    (image, result)
+}
+
+fn rotate_rgb_bounded(
+    image: &mut Arc<image::RgbImage>,
+    degrees: u32,
+    retained_source_bytes: u64,
+    limits: &crate::security::SecurityLimits,
+) -> std::result::Result<(), OrientationFailure> {
+    let (width, height) = image.dimensions();
+    let bytes = u64::try_from(image.as_raw().len()).unwrap_or(u64::MAX);
+    let invalid_dimensions = || {
+        OrientationFailure::Budget(crate::extraction::image_decode::image_dimension_error(
+            width,
+            height,
+            u64::MAX,
+            u64::MAX,
+        ))
+    };
+    let width_usize = usize::try_from(width).map_err(|_| invalid_dimensions())?;
+    let height_usize = usize::try_from(height).map_err(|_| invalid_dimensions())?;
+    let pixels = width_usize.checked_mul(height_usize).ok_or_else(invalid_dimensions)?;
+    let pixel_bytes = pixels.checked_mul(3).ok_or_else(invalid_dimensions)?;
+    if pixel_bytes > image.as_raw().len() {
+        return Err(invalid_dimensions());
+    }
+    let quarter_turn = degrees != 180;
+    let unique_image = Arc::get_mut(image);
+    let scratch_len = rotation_scratch_len(pixels, degrees, unique_image.is_some()).ok_or_else(invalid_dimensions)?;
+    let current_bytes = bytes
+        .checked_add(retained_source_bytes)
+        .ok_or_else(invalid_dimensions)?;
+    if let Err(error) = crate::extraction::image_decode::validate_image_live_bytes(
+        width,
+        height,
+        current_bytes,
+        u64::try_from(scratch_len).unwrap_or(u64::MAX),
+        limits,
+    ) {
+        if unique_image.is_some() {
+            return Err(OrientationFailure::Budget(error));
+        }
+        *image = Arc::new(rotate_downsampled(image, degrees, current_bytes, limits, error)?);
+        return Ok(());
+    }
+    let mut scratch = rotation_buffer(scratch_len)?;
+    let destination = |index: usize| {
+        let x = index % width_usize;
+        let y = index / width_usize;
+        match degrees {
+            90 => x * height_usize + (height_usize - 1 - y),
+            180 => pixels - 1 - index,
+            270 => (width_usize - 1 - x) * height_usize + y,
+            _ => unreachable!("only right-angle rotations are admitted"),
+        }
+    };
+    if let Some(unique_image) = unique_image {
+        let raw: &mut [u8] = unique_image;
+        if degrees == 180 {
+            for index in 0..pixels / 2 {
+                let other = pixels - 1 - index;
+                for channel in 0..3 {
+                    raw.swap(index * 3 + channel, other * 3 + channel);
+                }
+            }
+        } else {
+            for start in 0..pixels {
+                if scratch[start / 8] & (1 << (start % 8)) != 0 {
+                    continue;
+                }
+                let mut carry = [raw[start * 3], raw[start * 3 + 1], raw[start * 3 + 2]];
+                let mut index = start;
+                loop {
+                    scratch[index / 8] |= 1 << (index % 8);
+                    let next = destination(index);
+                    for channel in 0..3 {
+                        std::mem::swap(&mut carry[channel], &mut raw[next * 3 + channel]);
+                    }
+                    index = next;
+                    if index == start {
+                        break;
+                    }
+                }
+            }
+        }
+        let raw = std::mem::replace(unique_image, image::RgbImage::new(0, 0)).into_raw();
+        let (new_width, new_height) = if quarter_turn { (height, width) } else { (width, height) };
+        *unique_image =
+            image::RgbImage::from_raw(new_width, new_height, raw).expect("rotation preserves the number of RGB bytes");
+    } else {
+        let raw = image.as_raw();
+        for index in 0..pixels {
+            let next = destination(index);
+            scratch[next * 3..next * 3 + 3].copy_from_slice(&raw[index * 3..index * 3 + 3]);
+        }
+        let (new_width, new_height) = if quarter_turn { (height, width) } else { (width, height) };
+        *image = Arc::new(
+            image::RgbImage::from_raw(new_width, new_height, scratch)
+                .expect("rotation preserves the number of RGB bytes"),
+        );
+    }
+    Ok(())
+}
+
+fn rotation_buffer(length: usize) -> std::result::Result<Vec<u8>, OrientationFailure> {
+    let mut scratch = Vec::new();
+    scratch.try_reserve_exact(length).map_err(|error| {
+        OrientationFailure::Allocation(crate::XbergError::Ocr {
+            message: format!("Failed to allocate orientation rotation scratch: {error}"),
+            source: None,
+        })
+    })?;
+    scratch.resize(length, 0);
+    Ok(scratch)
+}
+
+/// Sample the immutable source directly into a smaller upright image. A separate resize and
+/// rotation would hold two output buffers while the original raster is still live.
+fn rotate_downsampled(
+    image: &image::RgbImage,
+    degrees: u32,
+    current_bytes: u64,
+    limits: &crate::security::SecurityLimits,
+    full_rotation_error: crate::XbergError,
+) -> std::result::Result<image::RgbImage, OrientationFailure> {
+    let (width, height) = image.dimensions();
+    let (rotated_width, rotated_height) = if degrees == 180 {
+        (width, height)
+    } else {
+        (height, width)
+    };
+    let limit = u64::try_from(limits.max_content_size).unwrap_or(u64::MAX);
+    let pixel_budget = u128::from(limit.saturating_sub(current_bytes) / 3);
+    let source_pixels = u128::from(width) * u128::from(height);
+    if source_pixels == 0 {
+        return Err(OrientationFailure::Budget(full_rotation_error));
+    }
+    // Keep an exactly fitting side even when the fractional scale cannot be represented.
+    // Two u32 sides and a u64 pixel budget fit in the u128 intermediate. ~keep
+    let scaled_side = |side: u32| {
+        let side = u128::from(side);
+        (side * side * pixel_budget / source_pixels).isqrt().min(side) as u32
+    };
+    let output_width = scaled_side(rotated_width);
+    let output_height = scaled_side(rotated_height);
+    let minimum_side = width.min(height).min(super::config::MIN_DETECTION_LIMIT_SIDE_LEN);
+    if output_width.min(output_height) < minimum_side {
+        return Err(OrientationFailure::Budget(full_rotation_error));
+    }
+    let length = usize::try_from(u64::from(output_width) * u64::from(output_height))
+        .ok()
+        .and_then(|pixels| pixels.checked_mul(3))
+        .ok_or_else(|| {
+            OrientationFailure::Budget(crate::extraction::image_decode::image_dimension_error(
+                width,
+                height,
+                u64::MAX,
+                limit,
+            ))
+        })?;
+    crate::extraction::image_decode::validate_image_live_bytes(
+        output_width,
+        output_height,
+        current_bytes,
+        u64::try_from(length).unwrap_or(u64::MAX),
+        limits,
     )
+    .map_err(OrientationFailure::Budget)?;
+    let mut pixels = rotation_buffer(length)?;
+    let step_x = rotated_width as f32 / output_width as f32;
+    let step_y = rotated_height as f32 / output_height as f32;
+    let right = (width - 1) as f32;
+    let bottom = (height - 1) as f32;
+    for (row, pixels) in pixels.chunks_exact_mut(output_width as usize * 3).enumerate() {
+        let y = (row as f32 + 0.5) * step_y - 0.5;
+        for (column, pixel) in pixels.chunks_exact_mut(3).enumerate() {
+            let x = (column as f32 + 0.5) * step_x - 0.5;
+            let (source_x, source_y) = match degrees {
+                90 => (y, bottom - x),
+                180 => (right - x, bottom - y),
+                270 => (right - y, x),
+                _ => unreachable!("only right-angle rotations are admitted"),
+            };
+            let sampled =
+                image::imageops::interpolate_bilinear(image, source_x.clamp(0.0, right), source_y.clamp(0.0, bottom))
+                    .expect("clamped coordinates are inside the source image");
+            pixel.copy_from_slice(&sampled.0);
+        }
+    }
+    Ok(image::RgbImage::from_raw(output_width, output_height, pixels).expect("buffer matches output dimensions"))
 }
 
 fn image_metadata(outcome: &RotationOutcome) -> AHashMap<Cow<'static, str>, serde_json::Value> {
@@ -1451,7 +1786,7 @@ impl PaddleOcrBackend {
     async fn decode_for_orientation(
         input: PageInput,
         security_limits: crate::security::SecurityLimits,
-    ) -> Result<image::RgbImage> {
+    ) -> Result<Arc<image::RgbImage>> {
         run_orientation_blocking(move || {
             input.decode(&security_limits).map_err(|error| crate::XbergError::Ocr {
                 message: format!("Failed to decode PaddleOCR image for orientation detection: {error}"),
@@ -1461,46 +1796,56 @@ impl PaddleOcrBackend {
         .await
     }
 
-    /// Detect document orientation and rotate if needed.
-    ///
-    async fn detect_and_rotate(
-        image: image::RgbImage,
-        context: Arc<PaddleModelContext>,
+    /// Detect document orientation on the blocking orientation worker.
+    fn detect_orientation(
+        image: &image::RgbImage,
+        context: &PaddleModelContext,
         acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
-    ) -> Result<(RotationOutcome, image::RgbImage)> {
-        run_orientation_blocking(move || {
-            let detector_cell = context
-                .doc_ori_detectors
-                .cell(&acceleration_pool_key(acceleration.as_ref()))
-                .map_err(|error| {
-                    crate::XbergError::inference(
-                        "paddle-ocr",
-                        format!("Failed to acquire PaddleOCR orientation detector cache: {error}"),
-                    )
-                })?
-                .ok_or_else(|| crate::XbergError::Ocr {
-                    message: format!(
-                        "PaddleOCR document orientation cache capacity ({DOCUMENT_ORIENTATION_CACHE_CAPACITY} active \
-                         acceleration configurations) is exhausted; retry after an active request completes"
-                    ),
-                    source: None,
-                })?;
-            let detector = detector_cell.get_or_try_init(|| {
+        security_limits: &crate::security::SecurityLimits,
+    ) -> std::result::Result<crate::doc_orientation::OrientationResult, OrientationFailure> {
+        let detector_cell = context
+            .doc_ori_detectors
+            .cell(&acceleration_pool_key(acceleration.as_ref()))
+            .map_err(|error| {
+                crate::XbergError::inference(
+                    "paddle-ocr",
+                    format!("Failed to acquire PaddleOCR orientation detector cache: {error}"),
+                )
+            })
+            .map_err(OrientationFailure::Detection)?
+            .ok_or_else(|| crate::XbergError::Ocr {
+                message: format!(
+                    "PaddleOCR document orientation cache capacity ({DOCUMENT_ORIENTATION_CACHE_CAPACITY} active \
+                     acceleration configurations) is exhausted; retry after an active request completes"
+                ),
+                source: None,
+            })
+            .map_err(OrientationFailure::Detection)?;
+        let detector = detector_cell
+            .get_or_try_init(|| {
                 Ok::<_, crate::XbergError>(crate::doc_orientation::DocOrientationDetector::with_acceleration(
                     context.cache_dir.clone(),
                     acceleration,
                 ))
-            })?;
+            })
+            .map_err(OrientationFailure::Detection)?;
 
-            let orientation = detector.detect(&image)?;
+        use crate::doc_orientation::detector::OrientationDetectionError;
+
+        let orientation = detector
+            .detect_with_security_limits(image, security_limits)
+            .map_err(|error| match error {
+                OrientationDetectionError::Budget(error) => OrientationFailure::Budget(error),
+                OrientationDetectionError::Backend(error) => OrientationFailure::Detection(error),
+            });
+        if let Ok(orientation) = &orientation {
             tracing::debug!(
                 degrees = orientation.degrees,
                 confidence = orientation.confidence,
                 "Document orientation detected for PaddleOCR"
             );
-            Ok(rotate_for_detected_orientation(image, orientation))
-        })
-        .await
+        }
+        orientation
     }
 
     /// Perform OCR on image bytes using the appropriate script family engine.
@@ -1531,12 +1876,13 @@ impl PaddleOcrBackend {
                 crate::XbergError::inference("paddle-ocr", "PaddleOCR inference panicked (ONNX Runtime error)")
             })?
         });
-        let raster = tokio::task::spawn_blocking(worker)
+        let mut raster = tokio::task::spawn_blocking(worker)
             .await
             .map_err(crate::core::runtime::join_error)??;
 
         let (processed_width, processed_height) = (raster.width, raster.height);
         let omitted_regions = raster.omitted_regions;
+        let deskew_failure = raster.deskew_failure.take();
         let (mut text_blocks, row_recovery) = raster.adopt_ruled_repair();
 
         let vertical_cjk = Self::sort_vertical_cjk_blocks(&mut text_blocks, language);
@@ -1569,6 +1915,7 @@ impl PaddleOcrBackend {
             processed_height,
             row_recovery,
             omitted_regions,
+            deskew_failure,
         })
     }
 
@@ -1898,11 +2245,15 @@ impl PaddleOcrBackend {
         deskew: bool,
         ruled_repairs: RuledRepairs,
     ) -> Result<PaddleRasterOcr> {
+        let retained_source_bytes = if deskew { page.retained_source_bytes() } else { 0 };
+        let raster_holder = if deskew { page.raster_holder() } else { None };
         let img = page.decode(security_limits).map_err(|e| crate::XbergError::Ocr {
             message: e.to_string(),
             source: Some(Box::new(e)),
         })?;
-        let img = crate::image::deskew::deskew_if(deskew, img);
+        let (img, deskew_failure) =
+            crate::image::deskew::deskew_paddle_page(deskew, img, retained_source_bytes, security_limits);
+        drop(raster_holder);
         let processed_width = img.width();
         let processed_height = img.height();
 
@@ -2024,6 +2375,7 @@ impl PaddleOcrBackend {
             height: processed_height,
             repair,
             omitted_regions,
+            deskew_failure,
         })
     }
 
@@ -2345,34 +2697,58 @@ impl PaddleOcrBackend {
         let languages = config.effective_languages();
         let (paddle_lang, mut processing_warnings) = super::select_paddle_language(&languages)?;
 
-        let mut rotation_outcome = None;
-        let mut page = None;
-        if config.auto_rotate == Some(true) {
-            let decoded_image = Self::decode_for_orientation(input.clone(), security_limits.clone()).await?;
-            let decoded_width = decoded_image.width();
-            let decoded_height = decoded_image.height();
-            match Self::detect_and_rotate(decoded_image, Arc::clone(&model_context), effective_accel.clone()).await {
-                Ok((outcome, corrected)) => {
-                    rotation_outcome = Some(outcome);
-                    page = Some(PageInput::Decoded(corrected));
-                }
-                Err(e) => {
-                    tracing::warn!("Doc orientation detection failed, proceeding without rotation: {e}");
-                    crate::core::diagnostics::push_warning(
-                        &mut processing_warnings,
-                        "paddle-ocr",
-                        crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING,
-                    );
-                    // The model may load on the next run, so this read is not cached. ~keep
-                    crate::core::extractor::cacheability::block_outer_result_publication();
-                    rotation_outcome = Some(RotationOutcome::unrotated(decoded_width, decoded_height));
-                }
-            }
-        }
-
         let ruled_repairs =
             RuledRepairs::for_request(input.encoded_bytes(), config, &options, &effective_config, paddle_lang);
-        let page = page.unwrap_or(input);
+        let mut rotation_outcome = None;
+        let page = if config.auto_rotate == Some(true) {
+            let decoded_image = Self::decode_for_orientation(input.clone(), security_limits.clone()).await?;
+            let retained_source_bytes = input.retained_source_bytes();
+            // The input owns another reference on the decoded route. Release it before
+            // rotation. Keep raster ownership alive for the shared-source copy path.
+            let raster = match input {
+                PageInput::Raster(raster) => Some(raster),
+                PageInput::Decoded { image, .. } => {
+                    drop(image);
+                    None
+                }
+                PageInput::Encoded(_) => None,
+            };
+            let orientation_context = Arc::clone(&model_context);
+            let orientation_acceleration = effective_accel.clone();
+            let (decoded_image, orientation) = detect_and_rotate_on_worker(
+                decoded_image,
+                retained_source_bytes,
+                security_limits.clone(),
+                move |image, limits| {
+                    Self::detect_orientation(image, &orientation_context, orientation_acceleration, limits)
+                },
+            )
+            .await;
+            match orientation {
+                Ok(outcome) => {
+                    let rotated = outcome.rotated;
+                    if outcome.downsampled {
+                        crate::core::diagnostics::push_warning(
+                            &mut processing_warnings,
+                            "paddle-ocr",
+                            crate::ocr_metadata_keys::OCR_ROTATION_DOWNSAMPLED_WARNING,
+                        );
+                    }
+                    rotation_outcome = Some(outcome);
+                    PageInput::after_orientation(decoded_image, retained_source_bytes, raster, rotated)
+                }
+                Err(failure) => {
+                    failure.report_unrotated_read(&mut processing_warnings);
+                    rotation_outcome = Some(RotationOutcome::unrotated(
+                        decoded_image.width(),
+                        decoded_image.height(),
+                    ));
+                    PageInput::after_orientation(decoded_image, retained_source_bytes, raster, false)
+                }
+            }
+        } else {
+            input
+        };
 
         let PaddlePageOcr {
             text,
@@ -2382,6 +2758,7 @@ impl PaddleOcrBackend {
             processed_height,
             row_recovery,
             omitted_regions,
+            deskew_failure,
         } = Self::do_ocr(
             page,
             paddle_lang,
@@ -2395,6 +2772,9 @@ impl PaddleOcrBackend {
             ruled_repairs,
         )
         .await?;
+        if let Some(failure) = deskew_failure {
+            report_deskew_failure(failure, &mut processing_warnings);
+        }
         let rotation_outcome =
             rotation_outcome.unwrap_or_else(|| RotationOutcome::unrotated(processed_width, processed_height));
 
@@ -2665,6 +3045,16 @@ impl RequiredModelSet {
             )
             .is_ok_and(|artifacts| artifacts.iter().all(|(_, cached)| *cached))
     }
+}
+
+#[cfg(test)]
+fn rotate_for_test(
+    mut image: Arc<image::RgbImage>,
+    orientation: crate::doc_orientation::OrientationResult,
+    limits: &crate::security::SecurityLimits,
+) -> std::result::Result<(RotationOutcome, Arc<image::RgbImage>), OrientationFailure> {
+    let outcome = rotate_for_detected_orientation(&mut image, orientation, 0, limits)?;
+    Ok((outcome, image))
 }
 
 #[cfg(test)]
@@ -3946,9 +4336,62 @@ mod tests {
         let from_raster = PageInput::Raster(Arc::clone(&raster)).decode(&limits).unwrap();
         let from_png = PageInput::Encoded(bytes::Bytes::from(png)).decode(&limits).unwrap();
 
-        assert_eq!(from_raster, pixels);
-        assert_eq!(from_png, pixels);
+        assert_eq!(*from_raster, pixels);
+        assert_eq!(*from_png, pixels);
+        assert_eq!(from_raster.as_raw().as_ptr(), raster.rgb().as_ptr());
+        let undeskewed = crate::image::deskew::deskew_if(false, from_raster);
+        assert_eq!(undeskewed.as_raw().as_ptr(), raster.rgb().as_ptr());
         assert!(!raster.is_encoded());
+    }
+
+    #[cfg(feature = "pdf")]
+    #[tokio::test]
+    async fn paddle_raster_dispatch_reaches_decode_without_encoding_png() {
+        use crate::extractors::image::OcrPage;
+        use crate::security::SecurityLimits;
+        use crate::plugins::OcrRaster;
+
+        let cache_dir = tempfile::tempdir().unwrap();
+        let backend = PaddleOcrBackend::with_config(PaddleOcrConfig {
+            cache_dir: Some(cache_dir.path().to_path_buf()),
+            ..Default::default()
+        })
+        .unwrap();
+        let pixels = gradient_rgb(64, 48);
+        let max_content_size = (64 * 48 * 3) - 1;
+        let raster = Arc::new(OcrRaster::from_rgb8(pixels.into_raw(), 64, 48).unwrap());
+        let config = OcrConfig {
+            language: vec!["eng".into()],
+            auto_rotate: Some(true),
+            security_limits: Some(SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        // Orientation decodes the page before initializing either model.
+        let error = OcrPage::Raster(Arc::clone(&raster))
+            .read(&backend, &config)
+            .await
+            .expect_err("the RGB raster exceeds the image-processing budget");
+        let crate::XbergError::Ocr { message, source } = error else {
+            panic!("expected an orientation decode error, got {error}");
+        };
+        let source = source.expect("the decode error must include the security limit failure");
+        assert_eq!(
+            message,
+            format!("Failed to decode PaddleOCR image for orientation detection: {source}")
+        );
+        assert!(
+            source.to_string().contains("security_limits.max_content_size"),
+            "{source}"
+        );
+        assert!(
+            !raster.is_encoded(),
+            "the Paddle raster read must leave the PNG cache empty"
+        );
+        assert!(cache_dir.path().read_dir().unwrap().next().is_none());
     }
 
     #[test]
@@ -4376,17 +4819,22 @@ mod tests {
 
     #[test]
     fn test_unrotated_image_metadata_uses_original_dimensions() {
-        let image = image::RgbImage::new(3, 2);
-        let (outcome, page) = rotate_for_detected_orientation(
-            image.clone(),
+        let image = Arc::new(image::RgbImage::new(3, 2));
+        let (outcome, page) = rotate_for_test(
+            Arc::clone(&image),
             crate::doc_orientation::OrientationResult {
                 degrees: 0,
                 confidence: 1.0,
             },
-        );
+            &crate::security::SecurityLimits {
+                max_content_size: 18,
+                ..Default::default()
+            },
+        )
+        .unwrap();
 
         assert!(!outcome.rotated);
-        assert_eq!(page, image);
+        assert!(Arc::ptr_eq(&page, &image));
         assert_eq!((outcome.processed_width, outcome.processed_height), (3, 2));
 
         let metadata = image_metadata(&outcome);
@@ -4411,13 +4859,18 @@ mod tests {
         let marker = image::Rgb([17, 31, 47]);
         image.put_pixel(0, 0, marker);
 
-        let (outcome, rotated) = rotate_for_detected_orientation(
-            image,
+        let (outcome, rotated) = rotate_for_test(
+            Arc::new(image),
             crate::doc_orientation::OrientationResult {
                 degrees: 90,
                 confidence: 1.0,
             },
-        );
+            &crate::security::SecurityLimits {
+                max_content_size: 36,
+                ..Default::default()
+            },
+        )
+        .unwrap();
 
         assert!(outcome.rotated);
         assert_eq!((outcome.processed_width, outcome.processed_height), (2, 3));
@@ -4441,6 +4894,301 @@ mod tests {
             metadata.get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY),
             Some(&serde_json::json!(true))
         );
+    }
+
+    #[test]
+    fn paddle_rotation_requires_room_for_both_buffers_only_when_it_turns() {
+        let image = Arc::new(image::RgbImage::new(3, 2));
+        let limits = crate::security::SecurityLimits {
+            max_content_size: 35,
+            ..Default::default()
+        };
+        let orientation = crate::doc_orientation::OrientationResult {
+            degrees: 90,
+            confidence: 1.0,
+        };
+        let rejected = rotate_for_test(Arc::clone(&image), orientation, &limits);
+        assert!(matches!(
+            rejected,
+            Err(OrientationFailure::Budget(crate::XbergError::Validation { .. }))
+        ));
+
+        let (outcome, page) = rotate_for_test(
+            Arc::clone(&image),
+            crate::doc_orientation::OrientationResult {
+                degrees: 90,
+                confidence: 0.0,
+            },
+            &limits,
+        )
+        .unwrap();
+        assert!(!outcome.rotated);
+        assert!(Arc::ptr_eq(&page, &image));
+    }
+
+    #[tokio::test]
+    async fn paddle_rotation_budget_fallback_remains_cacheable() {
+        use crate::core::extractor::cacheability::{can_publish_outer_result, scope, scope_batch_item};
+        use crate::ocr_metadata_keys::{
+            OCR_ORIENTATION_FAILED_WARNING, OCR_ROTATION_ALLOCATION_WARNING, OCR_ROTATION_BUDGET_WARNING, is_clean_read,
+        };
+
+        let error = || crate::XbergError::Validation {
+            message: "orientation unavailable".to_owned(),
+            source: None,
+        };
+        for (failure, message, cacheable) in [
+            (OrientationFailure::Budget(error()), OCR_ROTATION_BUDGET_WARNING, true),
+            (
+                OrientationFailure::Detection(error()),
+                OCR_ORIENTATION_FAILED_WARNING,
+                false,
+            ),
+            (
+                OrientationFailure::Allocation(error()),
+                OCR_ROTATION_ALLOCATION_WARNING,
+                false,
+            ),
+        ] {
+            scope(async move {
+                scope_batch_item(async {
+                    let mut warnings = Vec::new();
+                    failure.report_unrotated_read(&mut warnings);
+                    assert_eq!(warnings.len(), 1);
+                    assert_eq!(warnings[0].message, message);
+                    assert!(is_clean_read(&warnings));
+                    assert_eq!(can_publish_outer_result(), cacheable);
+                })
+                .await;
+                assert!(scope_batch_item(async { can_publish_outer_result() }).await);
+                assert_eq!(can_publish_outer_result(), cacheable);
+            })
+            .await;
+        }
+    }
+
+    #[test]
+    fn bounded_rotation_matches_imageops_for_unique_and_shared_pixels() {
+        let original = image::RgbImage::from_fn(5, 3, |x, y| image::Rgb([x as u8, y as u8, (x + 5 * y) as u8]));
+        for (detected, expected) in [
+            (90, image::imageops::rotate270(&original)),
+            (180, image::imageops::rotate180(&original)),
+            (270, image::imageops::rotate90(&original)),
+        ] {
+            let orientation = || crate::doc_orientation::OrientationResult {
+                degrees: detected,
+                confidence: 1.0,
+            };
+            let limits = crate::security::SecurityLimits::default();
+            let (outcome, unique) = rotate_for_test(Arc::new(original.clone()), orientation(), &limits).unwrap();
+            assert!(outcome.rotated);
+            assert_eq!(unique.as_ref(), &expected);
+            let shared = Arc::new(original.clone());
+            let (outcome, rotated) = rotate_for_test(Arc::clone(&shared), orientation(), &limits).unwrap();
+            assert!(outcome.rotated);
+            assert_eq!(rotated.as_ref(), &expected);
+            assert_eq!(shared.as_ref(), &original);
+        }
+    }
+
+    #[test]
+    fn shared_rotation_uses_one_smaller_upright_buffer_when_full_copy_cannot_fit() {
+        let coarse = image::RgbImage::from_fn(96, 64, |x, y| image::Rgb([x as u8, y as u8, (x + 3 * y) as u8]));
+        let original = image::RgbImage::from_fn(192, 128, |x, y| *coarse.get_pixel(x / 2, y / 2));
+        let shared = Arc::new(original.clone());
+        let limits = crate::security::SecurityLimits {
+            max_content_size: original.as_raw().len() + coarse.as_raw().len(),
+            ..Default::default()
+        };
+        for (detected, expected) in [
+            (90, image::imageops::rotate270(&coarse)),
+            (180, image::imageops::rotate180(&coarse)),
+            (270, image::imageops::rotate90(&coarse)),
+        ] {
+            let orientation = crate::doc_orientation::OrientationResult {
+                degrees: detected,
+                confidence: 1.0,
+            };
+            let (outcome, rotated) = rotate_for_test(Arc::clone(&shared), orientation, &limits).unwrap();
+            assert!(outcome.rotated && outcome.downsampled);
+            assert_eq!(
+                (outcome.processed_width, outcome.processed_height),
+                expected.dimensions()
+            );
+            assert_eq!(rotated.as_ref(), &expected);
+            assert_eq!(shared.as_ref(), &original);
+        }
+        let tighter = crate::security::SecurityLimits {
+            max_content_size: limits.max_content_size - 1,
+            ..limits
+        };
+        let mut unchanged = Arc::clone(&shared);
+        assert!(matches!(
+            rotate_rgb_bounded(&mut unchanged, 90, 0, &tighter),
+            Err(OrientationFailure::Budget(_))
+        ));
+        assert!(Arc::ptr_eq(&unchanged, &shared));
+    }
+
+    #[test]
+    fn shared_rotation_keeps_an_exactly_fitting_minimum_size() {
+        let shared = Arc::new(image::RgbImage::new(65, 65));
+        let limits = crate::security::SecurityLimits {
+            max_content_size: shared.as_raw().len() + 64 * 64 * 3,
+            ..Default::default()
+        };
+        let mut rotated = Arc::clone(&shared);
+        rotate_rgb_bounded(&mut rotated, 90, 0, &limits).unwrap();
+        assert_eq!(rotated.dimensions(), (64, 64));
+        assert_eq!(shared.dimensions(), (65, 65));
+        assert_eq!(shared.as_raw().len() + rotated.as_raw().len(), limits.max_content_size);
+    }
+
+    #[tokio::test]
+    async fn rotation_worker_transfers_unique_pixels_and_preserves_refused_input() {
+        let original = image::RgbImage::from_fn(5, 3, |x, y| image::Rgb([x as u8, y as u8, (x + 5 * y) as u8]));
+        let expected = image::imageops::rotate270(&original);
+        let orientation = || crate::doc_orientation::OrientationResult {
+            degrees: 90,
+            confidence: 1.0,
+        };
+        let limits = crate::security::SecurityLimits {
+            max_content_size: 47, // 45 RGB bytes plus a two-byte bitmap
+            ..Default::default()
+        };
+        let unique = Arc::new(original.clone());
+        let initial_pixels = unique.as_raw().as_ptr();
+        let (rotated, result) =
+            detect_and_rotate_on_worker(unique, 0, limits.clone(), move |_, _| Ok(orientation())).await;
+        assert!(result.unwrap().rotated);
+        assert_eq!(rotated.as_raw().as_ptr(), initial_pixels);
+        assert_eq!(rotated.as_ref(), &expected);
+
+        let tighter = crate::security::SecurityLimits {
+            max_content_size: limits.max_content_size - 1,
+            ..limits.clone()
+        };
+        let (unchanged, result) =
+            detect_and_rotate_on_worker(Arc::new(original.clone()), 0, tighter, move |_, _| Ok(orientation())).await;
+        assert!(matches!(result, Err(OrientationFailure::Budget(_))));
+        assert_eq!(unchanged.as_ref(), &original);
+
+        let shared = Arc::new(original.clone());
+        let (unchanged, result) =
+            detect_and_rotate_on_worker(Arc::clone(&shared), 0, limits, move |_, _| Ok(orientation())).await;
+        assert!(matches!(result, Err(OrientationFailure::Budget(_))));
+        assert!(Arc::ptr_eq(&unchanged, &shared));
+        assert_eq!(unchanged.as_ref(), &original);
+    }
+
+    #[test]
+    fn oriented_page_preserves_raster_route_and_charges_distinct_pixels() {
+        let raster = Arc::new(crate::plugins::OcrRaster::from_rgb8(vec![0; 24], 4, 2).unwrap());
+        let original = raster.shared_rgb_image();
+        for rotated in [false, true] {
+            let page = PageInput::after_orientation(Arc::clone(&original), 0, Some(Arc::clone(&raster)), rotated);
+            assert!(matches!(&page, PageInput::Raster(holder) if Arc::ptr_eq(holder, &raster)));
+            assert_eq!(page.retained_source_bytes(), 0);
+        }
+
+        let corrected = Arc::new(image::RgbImage::new(2, 4));
+        let page = PageInput::after_orientation(corrected, 0, Some(raster), true);
+        assert!(matches!(&page, PageInput::Decoded { .. }));
+        assert_eq!(page.retained_source_bytes(), 24);
+
+        let page = PageInput::after_orientation(original, 12, None, true);
+        assert!(matches!(&page, PageInput::Decoded { .. }));
+        assert_eq!(page.retained_source_bytes(), 12);
+    }
+
+    #[test]
+    fn raster_holder_keeps_deskew_shared_after_external_owner_drops() {
+        let raster = Arc::new(crate::plugins::OcrRaster::from_rgb8(vec![0; 24], 4, 2).unwrap());
+        let page = PageInput::Raster(Arc::clone(&raster));
+        let holder = page.raster_holder().unwrap();
+        drop(raster);
+        let mut pixels = page.decode(&Default::default()).unwrap();
+        assert!(Arc::get_mut(&mut pixels).is_none());
+        drop(holder);
+        assert!(Arc::get_mut(&mut pixels).is_some());
+
+        let owned = PageInput::after_orientation(pixels, 0, None, true);
+        assert!(owned.raster_holder().is_none());
+        let mut pixels = owned.decode(&Default::default()).unwrap();
+        assert!(Arc::get_mut(&mut pixels).is_some());
+    }
+
+    #[tokio::test]
+    async fn rotation_accounts_for_already_retained_source_bytes() {
+        let original = image::RgbImage::from_fn(5, 3, |x, y| image::Rgb([x as u8, y as u8, 0]));
+        let limits = crate::security::SecurityLimits {
+            max_content_size: 47,
+            ..Default::default()
+        };
+        let (unchanged, result) = detect_and_rotate_on_worker(Arc::new(original.clone()), 1, limits, |_, _| {
+            Ok(crate::doc_orientation::OrientationResult {
+                degrees: 90,
+                confidence: 1.0,
+            })
+        })
+        .await;
+        assert!(matches!(result, Err(OrientationFailure::Budget(_))));
+        assert_eq!(unchanged.as_ref(), &original);
+    }
+
+    #[test]
+    fn large_unique_rotation_fits_default_but_obeys_tighter_limits() {
+        let pixels = 5500usize * 4250;
+        let bytes = u64::try_from(pixels * 3).unwrap();
+        let scratch = u64::try_from(rotation_scratch_len(pixels, 270, true).unwrap()).unwrap();
+        let default_limits = crate::security::SecurityLimits::default();
+        assert!(
+            crate::extraction::image_decode::validate_image_live_bytes(5500, 4250, bytes, scratch, &default_limits,)
+                .is_ok()
+        );
+        let tight = crate::security::SecurityLimits {
+            max_content_size: usize::try_from(bytes + scratch - 1).unwrap(),
+            ..Default::default()
+        };
+        assert!(
+            crate::extraction::image_decode::validate_image_live_bytes(5500, 4250, bytes, scratch, &tight,).is_err()
+        );
+        assert!(
+            crate::extraction::image_decode::validate_image_live_bytes(5500, 4250, bytes, bytes, &default_limits,)
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn paddle_deskew_fallback_warns_and_only_budget_refusal_remains_cacheable() {
+        use crate::core::extractor::cacheability::{can_publish_outer_result, scope, scope_batch_item};
+        use crate::ocr_metadata_keys::{OCR_DESKEW_ALLOCATION_WARNING, OCR_DESKEW_BUDGET_WARNING, is_clean_read};
+
+        let error = Vec::<u32>::new().try_reserve_exact(usize::MAX).unwrap_err();
+        for (failure, message, cacheable) in [
+            (PaddleDeskewFailure::Budget, OCR_DESKEW_BUDGET_WARNING, true),
+            (
+                PaddleDeskewFailure::Allocation(error),
+                OCR_DESKEW_ALLOCATION_WARNING,
+                false,
+            ),
+        ] {
+            scope(async move {
+                scope_batch_item(async {
+                    let mut warnings = Vec::new();
+                    assert!(can_publish_outer_result());
+                    report_deskew_failure(failure, &mut warnings);
+                    assert_eq!(warnings.len(), 1);
+                    assert_eq!(warnings[0].message, message);
+                    assert!(is_clean_read(&warnings));
+                    assert_eq!(can_publish_outer_result(), cacheable);
+                })
+                .await;
+                assert!(scope_batch_item(async { can_publish_outer_result() }).await);
+                assert_eq!(can_publish_outer_result(), cacheable);
+            })
+            .await;
+        }
     }
 
     #[test]
