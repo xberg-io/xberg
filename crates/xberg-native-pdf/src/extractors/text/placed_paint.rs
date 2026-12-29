@@ -7,8 +7,9 @@
 //! only where such a region exists. ~keep
 
 use super::*;
-use crate::cache::MutexExt;
 use crate::geometry::Point;
+
+mod discovery;
 
 /// The chords that stand for one curve of a clip path.
 const CHORDS: u8 = 8;
@@ -850,103 +851,12 @@ impl<'doc> TextExtractor<'doc> {
         }
     }
 
-    /// Whether a form of the page holds the `/PlacedPDF` tag that the page itself lacks: the paint must
-    /// then be read from the start of the page. ~keep
+    /// If only a Form holds the tag, visibility still needs paint from the start of the page.
     pub(super) fn a_form_holds_the_tag(&self, content: &[u8]) -> bool {
         let (Some(doc), Some(resources)) = (self.document, self.resources.as_ref()) else {
             return false;
         };
-        Self::forms_hold_the_tag(doc, content, resources)
-    }
-
-    /// Whether a form that `content` draws, or a form drawn below it, holds the `/PlacedPDF` tag.
-    /// `resources` gives the names. A form that nothing draws is not decoded. ~keep
-    pub(crate) fn forms_hold_the_tag(doc: &crate::document::PdfDocument, content: &[u8], resources: &Object) -> bool {
-        // Shared objects are borrowed: a copy of a resource dictionary costs as much as its entries. ~keep
-        let load = |object: &Object| {
-            object
-                .as_reference()
-                .and_then(|reference| doc.load_object_shared(reference).ok())
-        };
-        let named = |content: &[u8], resources: &Object| -> Vec<ObjectRef> {
-            let loaded = load(resources);
-            let Some(entry) = loaded
-                .as_deref()
-                .unwrap_or(resources)
-                .as_dict()
-                .and_then(|d| d.get("XObject"))
-            else {
-                return Vec::new();
-            };
-            let loaded = load(entry);
-            let forms = loaded.as_deref().unwrap_or(entry).as_dict();
-            forms.map_or_else(Vec::new, |forms| {
-                let drawn = drawn_names(content);
-                forms
-                    .iter()
-                    .filter(|(name, _)| drawn.contains(name.as_str()))
-                    .filter_map(|(_, form)| form.as_reference())
-                    .collect()
-            })
-        };
-        // A form can name itself or a form above it, so each one is visited once. ~keep
-        let mut seen = HashSet::new();
-        let mut pending = named(content, resources);
-        while let Some(reference) = pending.pop() {
-            if !seen.insert(reference) {
-                continue;
-            }
-            let known = doc.placed_tag_forms.lock_or_recover().get(&reference).cloned();
-            let (holds_tag, inner) = match known {
-                Some(known) => known,
-                None => {
-                    let Some(found) = Self::search_for_tag(doc, reference, &named) else {
-                        continue;
-                    };
-                    doc.placed_tag_forms.lock_or_recover().insert(reference, found.clone());
-                    found
-                }
-            };
-            if holds_tag {
-                return true;
-            }
-            pending.extend(inner.iter().copied());
-        }
-        false
-    }
-
-    /// Whether the XObject is a form that holds the `/PlacedPDF` tag, and the XObjects that it names;
-    /// `None` when the object cannot be loaded. The decoded stream goes to the shared form cache, so
-    /// that drawing the form does not decode it again. ~keep
-    fn search_for_tag(
-        doc: &crate::document::PdfDocument,
-        reference: ObjectRef,
-        named: &dyn Fn(&[u8], &Object) -> Vec<ObjectRef>,
-    ) -> Option<crate::document::PlacedTagSearch> {
-        #[cfg(test)]
-        doc.placed_tag_searches
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let form = doc.load_object_shared(reference).ok()?;
-        let nothing = || (false, std::sync::Arc::from([]));
-        let Some(dict) = form.as_dict() else {
-            return Some(nothing());
-        };
-        if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
-            return Some(nothing());
-        }
-        let cached = doc.xobject_stream_cache.lock_or_recover().get(&reference).cloned();
-        let data = cached.or_else(|| {
-            let data = doc.decode_stream_with_encryption(&form, reference).ok()?;
-            Some(doc.share_decoded_form_stream(reference, data))
-        });
-        let holds_tag = data
-            .as_ref()
-            .is_some_and(|data| Self::has_placed_tag(data, doc.limits().max_operators, doc.limits().interrupt()));
-        let inner = data
-            .zip(dict.get("Resources"))
-            .map(|(data, resources)| named(&data, resources))
-            .unwrap_or_default();
-        Some((holds_tag, inner.into()))
+        Self::forms_hold_the_tag(doc, content, resources).unwrap_or(false)
     }
 
     /// Whether text emitted now is judged: placed text. Vertical text is not: a glyph box here runs
@@ -1055,21 +965,6 @@ impl<'doc> TextExtractor<'doc> {
             span.set_ink_and_glyph_widths(ink, glyphs);
         }
     }
-}
-
-/// The names that the `Do` operators of a content stream draw.
-fn drawn_names(content: &[u8]) -> HashSet<String> {
-    if !content.windows(2).any(|pair| pair == b"Do") {
-        return HashSet::new();
-    }
-    let operators = crate::content::parser::parse_content_stream_images_only(content).unwrap_or_default();
-    operators
-        .into_iter()
-        .filter_map(|operator| match operator {
-            Operator::Do { name } => Some(name),
-            _ => None,
-        })
-        .collect()
 }
 
 /// The parts of `span` whose glyphs show. `shows` reads where a glyph starts and ends on the advance.

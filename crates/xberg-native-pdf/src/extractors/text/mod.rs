@@ -2028,13 +2028,12 @@ fn tracking_em(char_space: f32, font_size: f32) -> Option<f32> {
     em.is_finite().then_some(em)
 }
 
+const SNAP_RUN_ROTATION_TOL_DEG: f32 = 5.0;
+
 /// Snap a run's display rotation (from the composed `T_m × CTM` rotation block,
-/// `θ = atan2(b, a)`) to the nearest of `0 / 90 / 180 / -90` when it is within
-/// `SNAP_TOL_DEG` of one, and treat everything within tolerance of `0` as exactly
-/// horizontal (`0.0`). Mirrored text (negative matrix determinant) is reported as
-/// its raw angle, not snapped, so it is never confused with a clean rotation.
+/// `θ = atan2(b, a)`) to the nearest quadrant within the snap tolerance.
+/// Mirrored text retains its raw angle except near horizontal.
 fn snap_run_rotation(combined: &Matrix) -> f32 {
-    const SNAP_TOL_DEG: f32 = 5.0;
     let (a, b, c, d) = (combined.a, combined.b, combined.c, combined.d);
     // Pure horizontal/180° fast path: b and c ~ 0 covers both 0° (a,d > 0)
     // and 180° (a,d < 0) — sin(0°) and sin(180°) are both 0, so the
@@ -2055,10 +2054,15 @@ fn snap_run_rotation(combined: &Matrix) -> f32 {
     // a quadrant would misrepresent it. ~keep
     let det = a * d - b * c;
     if det < 0.0 {
-        return if deg.abs() < SNAP_TOL_DEG { 0.0 } else { deg };
+        return if deg.abs() < SNAP_RUN_ROTATION_TOL_DEG { 0.0 } else { deg };
     }
+    snap_run_angle(deg)
+}
+
+/// Snap an unmirrored text angle using the same tolerance as span extraction.
+pub(crate) fn snap_run_angle(deg: f32) -> f32 {
     for &q in &[0.0_f32, 90.0, 180.0, -90.0] {
-        if (deg - q).abs() <= SNAP_TOL_DEG {
+        if (deg - q).abs() <= SNAP_RUN_ROTATION_TOL_DEG {
             return q;
         }
     }
