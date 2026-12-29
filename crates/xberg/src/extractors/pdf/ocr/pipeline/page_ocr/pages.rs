@@ -1586,18 +1586,22 @@ impl PageOcrContext<'_> {
             ))]
             {
                 let original = detached_number_source.is_some().then(|| page_texts[page_idx].clone());
-                number_recovered_pages[page_idx] = number_page
-                    .apply(
+                let plan = number_page
+                    .plan(
                         super::number_recovery::AcceptedRead {
                             accepted: !acceptance.discarded && acceptance.verdict.is_none(),
-                            paragraphs: all_page_paragraphs[page_idx].as_deref_mut(),
-                            text: &mut page_texts[page_idx],
+                            paragraphs: all_page_paragraphs[page_idx].as_deref(),
+                            text: &page_texts[page_idx],
                             warnings: &mut backend_page_warnings,
                         },
                         &collected_tables,
                         &accumulated_formulas,
                     )
                     .await;
+                number_recovered_pages[page_idx] = match (plan, all_page_paragraphs[page_idx].as_deref_mut()) {
+                    (Some(plan), Some(paragraphs)) => plan.apply(paragraphs, &mut page_texts[page_idx]),
+                    _ => false,
+                };
                 if number_recovered_pages[page_idx] && original.is_some() {
                     number_primary_text = original;
                 }
@@ -1929,18 +1933,22 @@ impl PageOcrContext<'_> {
         ))]
         {
             let original = detached_number_source.is_some().then(|| page_texts[page_idx].clone());
-            number_recovered_pages[page_idx] = number_page
-                .apply(
+            let plan = number_page
+                .plan(
                     super::number_recovery::AcceptedRead {
                         accepted: !acceptance.discarded && acceptance.verdict.is_none(),
-                        paragraphs: all_page_paragraphs[page_idx].as_deref_mut(),
-                        text: &mut page_texts[page_idx],
+                        paragraphs: all_page_paragraphs[page_idx].as_deref(),
+                        text: &page_texts[page_idx],
                         warnings: &mut backend_page_warnings,
                     },
                     &collected_tables,
                     &accumulated_formulas,
                 )
                 .await;
+            number_recovered_pages[page_idx] = match (plan, all_page_paragraphs[page_idx].as_deref_mut()) {
+                (Some(plan), Some(paragraphs)) => plan.apply(paragraphs, &mut page_texts[page_idx]),
+                _ => false,
+            };
             if number_recovered_pages[page_idx] && original.is_some() {
                 number_primary_text = original;
             }
