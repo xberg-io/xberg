@@ -200,6 +200,27 @@ struct PreparedChm {
     cacheable: bool,
 }
 
+impl PreparedChm {
+    fn read_topic(&mut self, path: &str, len: u64, reader: io::Result<impl Read>) -> Result<()> {
+        let mut bytes = Vec::new();
+        let read = reader.and_then(|reader| reader.take(len).read_to_end(&mut bytes));
+        let warning = match read {
+            Ok(_) if bytes.len() as u64 == len => {
+                self.topics.push((path.to_owned(), bytes));
+                return Ok(());
+            }
+            Ok(_) => format!("CHM topic '{path}' ended early"),
+            Err(error) => match read_error(error) {
+                error @ (XbergError::Cancelled | XbergError::Security { .. }) => return Err(error),
+                error => format!("Skipped CHM topic '{path}': {error}"),
+            },
+        };
+        self.cacheable = false;
+        push_warning(&mut self.warnings, SOURCE, warning);
+        Ok(())
+    }
+}
+
 /// CHM has no packed lengths per topic, so validate the aggregate against the entire file.
 fn check_archive_ratio(packed: u64, unpacked: u64, limit: usize) -> Result<()> {
     if unpacked >= ARCHIVE_RATIO_FLOOR && u128::from(unpacked) > u128::from(packed) * limit as u128 {
@@ -317,32 +338,7 @@ fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &Extraction
     }
     check_archive_ratio(content.len() as u64, declared_topic_bytes, limits.max_compression_ratio)?;
 
-    let mut topics = Vec::new();
-    let mut cacheable = true;
-    for (path, entry) in admitted_topics {
-        work.step().map_err(read_error)?;
-        // Reserve before starting the read, so concurrent siblings cannot
-        // both spend the same remaining bytes. Failed reads keep the charge.
-        if let Err(error) = shared.charge_decompressed(entry.len() as usize) {
-            cacheable = false;
-            push_warning(&mut warnings, SOURCE, format!("Skipped CHM topic '{path}': {error}"));
-            continue;
-        }
-        let mut bytes = Vec::new();
-        let read = archive
-            .open_entry(entry)
-            .and_then(|reader| reader.take(entry.len()).read_to_end(&mut bytes));
-        match read {
-            Ok(_) if bytes.len() as u64 == entry.len() => topics.push((path.clone(), bytes)),
-            Ok(_) => push_warning(&mut warnings, SOURCE, format!("CHM topic '{path}' ended early")),
-            Err(error) => match read_error(error) {
-                error @ (XbergError::Cancelled | XbergError::Security { .. }) => return Err(error),
-                error => push_warning(&mut warnings, SOURCE, format!("Skipped CHM topic '{path}': {error}")),
-            },
-        }
-    }
-
-    Ok(PreparedChm {
+    let mut prepared = PreparedChm {
         metadata: ArchiveMetadata {
             format: Cow::Borrowed("CHM"),
             file_count: u32::try_from(file_list.len()).unwrap_or(u32::MAX),
@@ -350,11 +346,23 @@ fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &Extraction
             total_size,
             compressed_size: Some(content.len() as u64),
         },
-        topics,
+        topics: Vec::new(),
         html_count,
         warnings,
-        cacheable,
-    })
+        cacheable: true,
+    };
+    for (path, entry) in admitted_topics {
+        work.step().map_err(read_error)?;
+        // Reserve before starting the read, so concurrent siblings cannot
+        // both spend the same remaining bytes. Failed reads keep the charge.
+        if let Err(error) = shared.charge_decompressed(entry.len() as usize) {
+            prepared.cacheable = false;
+            push_warning(&mut prepared.warnings, SOURCE, format!("Skipped CHM topic '{path}': {error}"));
+            continue;
+        }
+        prepared.read_topic(path, entry.len(), archive.open_entry(entry))?;
+    }
+    Ok(prepared)
 }
 
 fn warn_failed_topic(warnings: &mut Vec<ProcessingWarning>, path: &str, error: &XbergError) {
@@ -514,6 +522,10 @@ mod tests {
 
     // One ITSF v3 archive directory with one PMGL page and static HTML pages.
     fn synthetic_chm() -> Vec<u8> {
+        synthetic_chm_with_lzx_version(2)
+    }
+
+    fn synthetic_chm_with_lzx_version(version: u32) -> Vec<u8> {
         const ITSF: usize = 0x60;
         const ITSP: usize = 0x54;
         const PMGL: usize = 0x1000;
@@ -535,7 +547,7 @@ mod tests {
         let mut control = [0; 24];
         word(&mut control, 0, 6);
         control[4..8].copy_from_slice(b"LZXC");
-        word(&mut control, 8, 2);
+        word(&mut control, 8, version);
         word(&mut control, 12, 1);
         word(&mut control, 16, 1);
         word(&mut control, 20, 1);
@@ -734,6 +746,45 @@ mod tests {
             warn_failed_topic(&mut warnings, "failed.html", &XbergError::parsing("synthetic failure"));
             assert_eq!(warnings.len(), 1);
             assert!(warnings[0].message.contains("failed.html"));
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn chm_short_topic_read_keeps_partial_results_out_of_cache() {
+        use crate::core::extractor::cacheability;
+
+        let config = ExtractionConfig::default();
+        let child_config = config.child_for_container();
+        let bytes = synthetic_chm();
+        let mut prepared = read_chm(&bytes, &config, &child_config).unwrap();
+        assert!(prepared.cacheable);
+        // The pinned stored reader normally turns premature EOF into an I/O
+        // error. Exercise the clean-short fallback with a bounded reader.
+        prepared.read_topic("short.html", 10, Ok(Cursor::new(b"short"))).unwrap();
+        cacheability::scope(async {
+            let doc = finish_chm(prepared, &child_config).await.unwrap();
+            assert!(doc.processing_warnings.iter().any(|warning| warning.message.contains("short.html' ended early")));
+            assert!(doc.children.is_some_and(|children| children.len() == 2));
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn chm_lzx_read_failure_keeps_stored_sibling_without_caching() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            let bytes = synthetic_chm_with_lzx_version(3);
+            let doc = ChmExtractor.extract_content(&bytes, MIME, &ExtractionConfig::default()).await.unwrap();
+            assert!(doc.processing_warnings.iter().any(|warning| warning.message.contains("unsupported LZXC control version")));
+            let children = doc.children.unwrap();
+            assert_eq!(children.len(), 1);
+            assert_eq!(children[0].path, "z.html");
             assert!(!cacheability::can_publish_outer_result());
         })
         .await;
