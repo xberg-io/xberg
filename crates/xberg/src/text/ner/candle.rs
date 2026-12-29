@@ -171,10 +171,10 @@ impl NerBackend for CandleBackend {
         // Gated on tokio's presence, not the target: `ner-candle-wasm` omits `tokio-runtime`
         // and builds natively too, so a `target_arch` gate alone would reach `block_in_place`
         // with no tokio in the graph. The arms are exact complements. ~keep
-        #[cfg(all(not(target_arch = "wasm32"), feature = "tokio-runtime"))]
+        #[cfg(async_native)]
         let entities = tokio::task::block_in_place(|| detect_until_stopped(text, cancel.as_ref(), &mut infer))?;
 
-        #[cfg(not(all(not(target_arch = "wasm32"), feature = "tokio-runtime")))]
+        #[cfg(not(async_native))]
         let entities = detect_until_stopped(text, cancel.as_ref(), &mut infer)?;
 
         Ok(entities)

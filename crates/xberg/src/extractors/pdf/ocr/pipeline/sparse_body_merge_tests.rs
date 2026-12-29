@@ -114,7 +114,7 @@ async fn page_with(native: &str, read: &'static str, preserve: &[u32], probe: bo
         native,
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -124,7 +124,7 @@ async fn page_with(native: &str, read: &'static str, preserve: &[u32], probe: bo
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: probe.then(|| Arc::new(FixedRead(read)) as Arc<dyn OcrBackend>),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },
@@ -335,7 +335,7 @@ async fn a_merged_page_keeps_its_table_and_carries_the_native_line_into_the_stru
         native,
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -345,7 +345,7 @@ async fn a_merged_page_keeps_its_table_and_carries_the_native_line_into_the_stru
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },

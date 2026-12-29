@@ -52,10 +52,10 @@ pub(crate) fn get_metrics() -> &'static ExtractionMetrics {
 
 /// Holds `concurrent_extractions` one higher while alive. A dropped extraction future lowers the
 /// gauge too.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) struct InFlightExtraction;
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 impl InFlightExtraction {
     pub(crate) fn enter() -> Self {
         get_metrics().concurrent_extractions.add(1, &[]);
@@ -63,7 +63,7 @@ impl InFlightExtraction {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 impl Drop for InFlightExtraction {
     fn drop(&mut self) {
         get_metrics().concurrent_extractions.add(-1, &[]);

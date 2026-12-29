@@ -23,6 +23,43 @@ pub(super) fn has_semantic_ocr_table_content(words: &[HocrWord]) -> bool {
         == 2
 }
 
+/// A four-word grid can be a small table even though it falls below the usual
+/// candidate minimum. Require two independently aligned columns and a numeric
+/// value in the second row to distinguish it from adjacent short prose lines.
+pub(super) fn is_small_aligned_value_grid(words: &[HocrWord], row_threshold_ratio: f64) -> bool {
+    if words.len() != 4 {
+        return false;
+    }
+    let rows = detect_rows(words, row_threshold_ratio);
+    if rows.len() != 2 {
+        return false;
+    }
+    let mut bands = [Vec::new(), Vec::new()];
+    for word in words {
+        let Some(row) = find_row_index(&rows, word) else {
+            return false;
+        };
+        bands[row].push(word);
+    }
+    if bands.iter().any(|row| row.len() != 2) {
+        return false;
+    }
+    for row in &mut bands {
+        row.sort_by_key(|word| word.left);
+    }
+    let height = median_word_height(words).max(1);
+    let aligned = (0..2).all(|column| {
+        let (top, bottom) = (bands[0][column], bands[1][column]);
+        top.left.abs_diff(bottom.left) <= height / 2
+            || top.right().abs_diff(bottom.right()) <= height / 2
+    });
+    let separated = bands.iter().all(|row| row[1].left.saturating_sub(row[0].right()) >= height);
+    let labels = bands[0].iter().all(|word| word.text.chars().any(char::is_alphabetic));
+    let values = bands[1].iter().all(|word| word.text.chars().any(char::is_alphanumeric))
+        && bands[1].iter().any(|word| crate::table_core::text_is_value(&word.text));
+    aligned && separated && labels && values
+}
+
 impl TableRegion {
     pub(super) fn push(&mut self, word: HocrWord) {
         self.read_boxes.push(word.clone());

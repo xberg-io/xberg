@@ -343,7 +343,7 @@ fn image_no_flags_emits_image_without_figcaption() {
     );
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[test]
 fn image_internal_suppression_preserves_image_without_nested_ocr() {
     let mut doc = make_image_doc(false, true);

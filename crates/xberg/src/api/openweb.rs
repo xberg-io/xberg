@@ -162,6 +162,23 @@ struct PreparedDoclingRequest {
     config: crate::core::config::ExtractionConfig,
 }
 
+/// Multipart form shared by the synchronous and asynchronous Docling routes.
+/// Additional named extraction settings are also accepted as form fields.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub(crate) struct DoclingMultipartForm {
+    /// Document to convert, also accepted as `files`.
+    #[schema(value_type = Option<String>, format = Binary, nullable = false)]
+    file: Option<Vec<u8>>,
+    /// Document to convert, also accepted as `file`.
+    #[schema(value_type = Option<String>, format = Binary, nullable = false)]
+    files: Option<Vec<u8>>,
+    /// JSON extraction settings.
+    config: Option<String>,
+    /// Alternative name for the JSON extraction settings.
+    parameters: Option<String>,
+}
+
 /// Parse a Docling multipart request, resolve the file MIME type and merge its config.
 async fn prepare_docling_request(
     state: &ApiState,
@@ -223,7 +240,7 @@ fn docling_failure(message: String) -> DoclingCompatResponse {
     post,
     path = "/v1/convert/file",
     tag = "openweb",
-    request_body(content_type = "multipart/form-data"),
+    request_body(content = DoclingMultipartForm, content_type = "multipart/form-data"),
     responses(
         (status = 200, description = "Document converted", body = DoclingCompatResponse),
         (status = 400, description = "Bad request", body = crate::api::types::ErrorResponse),
@@ -271,7 +288,7 @@ pub(crate) async fn openweb_docling_handler(
     post,
     path = "/v1/convert/file/async",
     tag = "openweb",
-    request_body(content_type = "multipart/form-data"),
+    request_body(content = DoclingMultipartForm, content_type = "multipart/form-data"),
     responses(
         (status = 200, description = "Conversion task accepted", body = DoclingTaskStatusResponse),
         (status = 400, description = "Bad request", body = crate::api::types::ErrorResponse),
@@ -915,11 +932,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn openweb_docling_refuses_a_config_that_extract_refuses() {
+        let app = test_router();
+        let expected = extract_refusal(&app).await;
+        let request = multipart_request(
+            "/v1/convert/file",
+            docling_json_body("b", "application/json", Some(REFUSED_AT_EXTRACTION)),
+        );
+
+        let (status, mut body) = send(&app, request).await;
+
+        assert_eq!((status, body["message"].take()), expected);
+    }
+
+    #[tokio::test]
     async fn a_docling_job_fails_with_the_message_extract_gives_for_its_config() {
         let app = test_router();
         let (_, message) = extract_refusal(&app).await;
 
-        let (_, snapshot) = run_docling_job(&app, docling_body("b", Some(REFUSED_AT_EXTRACTION))).await;
+        let (_, snapshot) = run_docling_job(
+            &app,
+            docling_json_body("b", "application/json", Some(REFUSED_AT_EXTRACTION)),
+        )
+        .await;
 
         assert_eq!(snapshot.task_status, "failure");
         assert_eq!(snapshot.error_message.as_deref(), message.as_str());
@@ -1521,8 +1556,9 @@ mod tests {
         assert!(docling_config(&switch_field).await.ocr_mode.forces_all());
     }
 
+    #[cfg(feature = "redaction")]
     #[tokio::test]
-    async fn openweb_docling_applies_settings_that_are_unset_by_default() {
+    async fn openweb_docling_applies_redaction_when_unset_by_default() {
         let fields = [("redaction", r#"{"categories":["email"]}"#)];
         let redaction = docling_config(&fields).await.redaction.expect("redaction is set");
         assert_eq!(
@@ -1532,6 +1568,22 @@ mod tests {
 
         let beside_a_blob = [fields[0], ("config", r#"{"output_format":"markdown"}"#)];
         assert!(docling_config(&beside_a_blob).await.redaction.is_some());
+    }
+
+    #[cfg(not(feature = "redaction"))]
+    #[tokio::test]
+    async fn openweb_docling_rejects_redaction_when_feature_is_disabled() {
+        let body = docling_body_with_fields("b", &[("redaction", r#"{"categories":["email"]}"#)]);
+        let request = multipart_request("/v1/convert/file", body);
+
+        let (status, error) = send(&test_router(), request).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+        let message = error["message"].as_str().expect("error message");
+        assert!(
+            message.contains("requires a build with the `redaction` feature"),
+            "{message}"
+        );
     }
 
     #[cfg(feature = "redaction")]
