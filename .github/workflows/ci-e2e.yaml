@@ -17,6 +17,7 @@ on:
       - "scripts/ci/wasm/**"
       - "scripts/ci/ruby-binding-coverage.rb"
       - "scripts/ci/php/**"
+      - "scripts/e2e/**"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -469,6 +470,9 @@ jobs:
         id: run-e2e
         if: matrix.lang != 'swift'
         run: |
+          if [ "${{ matrix.lang }}" = "go" ]; then
+            export GO_BINDING_COVERPROFILE="$RUNNER_TEMP/go-binding.coverprofile"
+          fi
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
             # The runner is killed at ~69m before the post steps run, so the artifact never
             # uploads; a heartbeat in the step's own stdout is the only evidence that survives. ~keep
@@ -592,6 +596,44 @@ jobs:
           name: php-facade-coverage
           path: e2e/php/coverage/clover.xml
           if-no-files-found: warn
+
+      - name: Report Go binding coverage
+        id: go-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'go' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        working-directory: e2e/go
+        env:
+          GO_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          profile="$RUNNER_TEMP/go-binding.coverprofile"
+          if [[ ! -s "$profile" ]]; then
+            if [[ "$GO_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Go E2E run did not produce a coverage profile"
+              exit 1
+            fi
+            exit 0
+          fi
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
+          if ! grep -q '^github[.]com/xberg-io/xberg/packages/go/v2/' "$profile"; then
+            echo "::error::Go coverage profile contains no binding statements"
+            exit 1
+          fi
+          coverage="$(mise exec go -- go tool cover -func="$profile" | awk '$1 == "total:" {print $NF}')"
+          if [[ -z "$coverage" ]]; then
+            echo "::error::Go coverage report has no statement total"
+            exit 1
+          fi
+          printf '### Go binding E2E coverage\n\nStatement coverage for %s is **%s**\n' 'packages/go' "$coverage" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Go binding coverage profile
+        if: ${{ !cancelled() && matrix.lang == 'go' && steps.go-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-binding-coverage
+          path: ${{ runner.temp }}/go-binding.coverprofile
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests
