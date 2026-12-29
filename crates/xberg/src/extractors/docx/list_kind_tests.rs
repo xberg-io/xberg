@@ -1,6 +1,6 @@
 use super::build_internal_document;
 use crate::extraction::docx::parser::parse_document_with_hyperlinks;
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::types::internal::{ElementKind, InternalDocument};
 use std::io::{Cursor, Write};
 use zip::write::{SimpleFileOptions, ZipWriter};

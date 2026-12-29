@@ -5622,7 +5622,7 @@ fn admit_extracted_table(
     convert_extracted_table(table, admission.config)
         .map_err(|error| {
             // A cancelled extraction reports itself; it says nothing about this table. ~keep
-            if matches!(error, crate::extractors::security::SecurityError::Cancelled) {
+            if matches!(error, crate::security::SecurityError::Cancelled) {
                 return;
             }
             tracing::warn!(page = page_number, %error, "skipped a PDF table that exceeds the table cell limit");
@@ -5648,11 +5648,11 @@ fn admit_extracted_table(
 fn convert_extracted_table(
     table: &xberg_native_pdf::structure::table_extractor::Table,
     config: &ExtractionConfig,
-) -> std::result::Result<ConvertedTable, crate::extractors::security::SecurityError> {
+) -> std::result::Result<ConvertedTable, crate::security::SecurityError> {
     use crate::extraction::grid_flatten::{
         MAX_COL_SPAN, MAX_ROW_SPAN, SpanCell, flatten_spanned_rows, resolve_span_grid,
     };
-    use crate::extractors::security::SecurityBudget;
+    use crate::security::SecurityBudget;
     use crate::types::{GridCell, TableGrid};
 
     let has_header_roles = table
@@ -9475,13 +9475,13 @@ mod tests {
     }
 
     fn cell_limit_warning(page: u32, cells: usize, max: usize) -> String {
-        let error = crate::extractors::security::SecurityError::TooManyCells { cells, max };
+        let error = crate::security::SecurityError::TooManyCells { cells, max };
         format!("skipped a table on page {page}: {error}")
     }
 
     fn config_with_cell_limit(max_table_cells: usize) -> ExtractionConfig {
         ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_table_cells,
                 ..Default::default()
             }),
@@ -9532,7 +9532,7 @@ mod tests {
 
     #[test]
     fn extracted_tables_follow_the_configured_limits_and_token() {
-        use crate::extractors::security::{SecurityError, SecurityLimits};
+        use crate::security::{SecurityError, SecurityLimits};
         use xberg_native_pdf::structure::table_extractor::{Table, TableCell, TableRow};
 
         let cell = || TableCell {

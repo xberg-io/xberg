@@ -57,11 +57,12 @@ mod pdfium_engine;
 pub(crate) use pdfium_engine::probe_binding as probe_pdfium_binding;
 mod policy;
 #[cfg(feature = "layout-detection")]
-pub(crate) mod reading_order;
+pub(crate) use crate::pdf::reading_order;
 mod reconcile;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 mod region_vlm;
-pub(crate) mod rotation;
+#[cfg(feature = "layout-detection")]
+pub(crate) use crate::pdf::rotation;
 mod unmapped_glyphs;
 
 use crate::Result;
@@ -313,7 +314,7 @@ fn enforce_page_limit_with(
         )));
     };
 
-    Ok(crate::extractors::security::enforce_page_count(
+    Ok(crate::security::enforce_page_count(
         page_count,
         Some(max_pages),
     )?)
@@ -839,7 +840,7 @@ struct NativeBlockingInput {
     #[cfg(feature = "layout-detection")]
     layout_acceleration_override: Option<crate::core::config::acceleration::AccelerationConfig>,
     #[cfg(feature = "layout-detection")]
-    region_text_layout: Option<crate::engine::layout_region_text::RegionTextLayout>,
+    region_text_layout: Option<crate::core::layout_pages::RegionTextLayout>,
     preopened_native: Option<PreopenedNativeDocument>,
 }
 
@@ -1002,17 +1003,15 @@ async fn run_native_pass(
     let blocking_config = Box::new(config.clone());
     #[cfg(feature = "layout-detection")]
     let region_text_layout = layout_pages
-        .filter(|pages| pages.region_text.is_some() && crate::engine::layout_region_text::capture_allowed(config))
+        .filter(|pages| pages.region_text.is_some() && crate::core::layout_pages::capture_allowed(config))
         .zip(markdown_layout_detections.as_deref())
-        .map(
-            |(selection, detections)| crate::engine::layout_region_text::RegionTextLayout {
-                selection: selection.clone(),
-                detector_classes: detections
-                    .iter()
-                    .map(|page| page.detections.iter().map(|detection| detection.class_name).collect())
-                    .collect(),
-            },
-        );
+        .map(|(selection, detections)| crate::core::layout_pages::RegionTextLayout {
+            selection: selection.clone(),
+            detector_classes: detections
+                .iter()
+                .map(|page| page.detections.iter().map(|detection| detection.class_name).collect())
+                .collect(),
+        });
     #[cfg_attr(not(feature = "layout-detection"), allow(unused_mut))]
     let mut native_output = spawn_pdf_blocking(move || {
         extract_native_blocking(NativeBlockingInput {
@@ -1749,7 +1748,7 @@ async fn run_layout_pass_for_ocr(
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> OcrLayoutPass {
     let thread_budget = config.thread_budget();
-    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let default_security_limits = crate::security::SecurityLimits::default();
     let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
     match layout_runner::run_layout_for_ocr_with_pages(
         content,
@@ -3579,7 +3578,7 @@ fn inline_image_ocr_enabled(config: &ExtractionConfig) -> bool {
 async fn read_inline_image(
     backend: &dyn crate::plugins::OcrBackend,
     (data, page): (&bytes::Bytes, Option<u32>),
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     ocr_config: &crate::core::config::OcrConfig,
 ) -> Result<crate::types::ExtractedDocument> {
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -4397,7 +4396,7 @@ fn a_reopen_of_the_source_keeps_the_limits_of_the_extraction() {
             cancel_token: Some(token),
             ..Default::default()
         },
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: 1024,
             ..Default::default()
         }),

@@ -83,10 +83,10 @@ pub(super) fn extract_text_word97(
     table_stream: &[u8],
     data: Option<DataStream<'_>>,
     warnings: &mut Vec<ProcessingWarning>,
-    picture_limits: Option<&crate::extractors::security::SecurityLimits>,
+    picture_limits: Option<&crate::security::SecurityLimits>,
     include_hidden_text: bool,
     collect_package_ids: bool,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> Result<MainText> {
     let fib = Word97Layout::read(word_doc)?;
 
@@ -335,7 +335,7 @@ fn process_piece(
     ctx: &PieceTableContext,
     warnings: &mut Vec<ProcessingWarning>,
     text: &mut SubdocumentText,
-    raw_text: &mut crate::extractors::security::StringGrowthValidator,
+    raw_text: &mut crate::security::StringGrowthValidator,
 ) -> Result<bool> {
     let cp_start_off = i * 4;
     let cp_end_off = (i + 1) * 4;
@@ -500,7 +500,7 @@ fn extract_text_from_piece_table(
     warnings: &mut Vec<ProcessingWarning>,
     tables: &DocTables<'_>,
     package_table: Option<&[u8]>,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> Result<MainText> {
     let ranges = tables.ranges;
     let plc_size = plc_pcd.len();
@@ -571,7 +571,7 @@ fn assemble_main_text(
     text: &SubdocumentText,
     tables: &DocTables<'_>,
     warnings: &mut Vec<ProcessingWarning>,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> Result<MainText> {
     let content = joined_subdocument_text(text);
     let paragraph_context = ParagraphContext {
@@ -623,7 +623,7 @@ fn joined_subdocument_text(text: &SubdocumentText) -> String {
 
 /// Table-stream structures the piece-table walk resolves text against.
 struct DocTables<'a> {
-    picture_limits: Option<&'a crate::extractors::security::SecurityLimits>,
+    picture_limits: Option<&'a crate::security::SecurityLimits>,
     lists: papx::ListTables,
     stories: StoryTables,
     scripts: chpx::ScriptIndex,
@@ -731,7 +731,7 @@ fn split_stories(cps: &[u32], start_cp: usize, bounds: &[usize]) -> Vec<std::ops
 fn normalize_story(
     raw: &str,
     scripts: &[chpx::Script],
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
     kind: DocSubdocumentKind,
 ) -> Result<DocSubdocument> {
     if raw.chars().count() != scripts.len() {
@@ -762,7 +762,7 @@ fn collect_subdocuments(
     text: &SubdocumentText,
     tables: &DocTables<'_>,
     warnings: &mut Vec<ProcessingWarning>,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> Result<Vec<DocSubdocument>> {
     let mut subdocuments = collect_story_subdocuments(text, tables, warnings, budget)?;
     let textbox = normalize_story(
@@ -781,7 +781,7 @@ fn collect_story_subdocuments(
     text: &SubdocumentText,
     tables: &DocTables<'_>,
     warnings: &mut Vec<ProcessingWarning>,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> Result<Vec<DocSubdocument>> {
     let ranges = tables.ranges;
     let mut subdocuments = Vec::new();

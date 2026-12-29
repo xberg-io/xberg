@@ -6,7 +6,7 @@
 
 use super::hidden_text::{HiddenText, RunVisibility};
 use super::parser::AlternateContent;
-use crate::extractors::security::{SecurityBudget, SecurityError};
+use crate::security::{SecurityBudget, SecurityError};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use serde::{Deserialize, Serialize};

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::core::config::ExtractionConfig;
-pub(crate) use crate::extractors::security::VlmEscalationBudget;
+pub(crate) use crate::security::VlmEscalationBudget;
 
 /// Name a test registers its counting provider stand-in under, so it never replaces the built-in
 /// `vlm` backend that other tests run against.

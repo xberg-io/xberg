@@ -15,7 +15,7 @@ use bytes::Bytes;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::package::{Package, optional};
-use crate::extractors::security::{SecurityLimits, TableValidator};
+use crate::security::{SecurityLimits, TableValidator};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::builder::trim_text_and_annotations;
@@ -1026,7 +1026,7 @@ mod tests {
     fn test_scan_rejects_a_section_over_the_configured_limit() {
         let xml = format!("<hs:sec><!--{}--></hs:sec>", "x".repeat(64));
         let bytes = hwpx_package(&[("Contents/section0.xml", &xml)]);
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 64,
             ..Default::default()
         };
@@ -2280,7 +2280,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_hwpx_rejects_zip_bomb() {
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
         let zip_bytes = make_zip_with_ratio(32 * 1024 * 1024);
         let config = ExtractionConfig {
             security_limits: Some(SecurityLimits {
@@ -2303,7 +2303,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_hwpx_rejects_oversized_file() {
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
         let limits = SecurityLimits {
             max_archive_size: 10,
             ..SecurityLimits::default()
@@ -2327,7 +2327,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_hwpx_rejects_too_many_files() {
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
         let zip_bytes = make_zip_with_n_files(3);
         let config = ExtractionConfig {
             security_limits: Some(SecurityLimits {
@@ -2350,7 +2350,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_hwpx_valid_zip_passes_security_check() {
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
         let zip_bytes = make_zip_with_ratio(1024);
         let config = ExtractionConfig {
             security_limits: Some(SecurityLimits {

@@ -1,14 +1,14 @@
 //! Main-story OLE Package references in the Word binary format.
 
 use super::{SubdocumentText, images};
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::{Result, XbergError};
 use std::collections::BTreeSet;
 
 /// Only an exhausted optional scan can be discarded. Cancellation and other
 /// errors must still reach the caller.
 pub(super) fn iteration_limit(error: &XbergError) -> bool {
-    use crate::extractors::security::SecurityError;
+    use crate::security::SecurityError;
     matches!(
         error,
         XbergError::Security { source: Some(source), .. }
@@ -173,7 +173,7 @@ pub(super) fn read_packages(
     compound: &mut cfb::CompoundFile<std::io::Cursor<&[u8]>>,
     ids: Vec<i32>,
     config: &crate::core::config::ExtractionConfig,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> Result<Vec<(String, Vec<u8>, String)>> {
     use crate::core::diagnostics::push_warning;
@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(full.children.as_ref().unwrap().len(), 2);
 
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_archive_size: 20,
                 ..Default::default()
             }),
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn only_nonempty_package_streams_count_toward_the_file_limit() {
         use super::read_packages;
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
 
         let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
         compound.create_storage("/ObjectPool").unwrap();
@@ -494,7 +494,7 @@ mod tests {
 
     #[test]
     fn retains_parent_when_only_the_optional_package_scan_exhausts_iterations() {
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
 
         let bytes = document(0, Fields::Distinct);
         let config = ExtractionConfig::default();

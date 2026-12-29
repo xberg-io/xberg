@@ -17,7 +17,7 @@ use super::ner_terms::holds_boundaries;
 
 pub(crate) const DEFAULT_MAX_FINDINGS: u32 = 10_000;
 
-pub(crate) fn security_finding_limit(limits: &crate::extractors::security::SecurityLimits) -> usize {
+pub(crate) fn security_finding_limit(limits: &crate::security::SecurityLimits) -> usize {
     limits.max_iterations.min(DEFAULT_MAX_FINDINGS as usize)
 }
 
@@ -194,7 +194,7 @@ pub(super) struct CompiledConfiguredFindings {
 pub(super) fn compile_configured_findings(
     content: &str,
     config: &crate::core::config::redaction::RedactionConfig,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Result<CompiledConfiguredFindings> {
     let inline_count = config.findings.len();
     let remaining = configured_finding_capacity(inline_count, limits)?;
@@ -209,7 +209,7 @@ pub(super) fn compile_configured_findings(
 pub(super) async fn compile_configured_findings_async(
     content: &str,
     config: &crate::core::config::redaction::RedactionConfig,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Result<CompiledConfiguredFindings> {
     let inline_count = config.findings.len();
     let remaining = configured_finding_capacity(inline_count, limits)?;
@@ -222,7 +222,7 @@ pub(super) async fn compile_configured_findings_async(
 
 fn configured_finding_capacity(
     inline_count: usize,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Result<usize> {
     let limit = security_finding_limit(limits);
     limit.checked_sub(inline_count).ok_or_else(|| {
@@ -235,7 +235,7 @@ fn configured_finding_capacity(
 fn compile_configured_with_loaded(
     content: &str,
     config: &crate::core::config::redaction::RedactionConfig,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     loaded: Vec<ExternalRedactionFinding>,
 ) -> Result<CompiledConfiguredFindings> {
     let inline_count = config.findings.len();
@@ -403,7 +403,7 @@ fn byte_offsets(content: &str, encoding: RedactionOffsetEncoding, wanted: &mut V
 #[cfg(not(target_arch = "wasm32"))]
 fn load_findings(
     path: &std::path::Path,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     max_findings: usize,
 ) -> Result<Vec<ExternalRedactionFinding>> {
     use std::io::Read;
@@ -429,7 +429,7 @@ fn load_findings(
 #[cfg(async_native)]
 async fn load_findings_async(
     path: &std::path::Path,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     max_findings: usize,
 ) -> Result<Vec<ExternalRedactionFinding>> {
     use tokio::io::AsyncReadExt;
@@ -455,7 +455,7 @@ async fn load_findings_async(
 #[cfg(all(target_arch = "wasm32", feature = "tokio-runtime"))]
 async fn load_findings_async(
     _path: &std::path::Path,
-    _limits: &crate::extractors::security::SecurityLimits,
+    _limits: &crate::security::SecurityLimits,
     _max_findings: usize,
 ) -> Result<Vec<ExternalRedactionFinding>> {
     Err(XbergError::validation(
@@ -466,7 +466,7 @@ async fn load_findings_async(
 #[cfg(target_arch = "wasm32")]
 fn load_findings(
     _path: &std::path::Path,
-    _limits: &crate::extractors::security::SecurityLimits,
+    _limits: &crate::security::SecurityLimits,
     _max_findings: usize,
 ) -> Result<Vec<ExternalRedactionFinding>> {
     Err(XbergError::validation(
@@ -493,19 +493,19 @@ mod tests {
 
     #[test]
     fn default_security_limit_caps_findings_at_the_fixed_maximum() {
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
         assert_eq!(security_finding_limit(&limits), DEFAULT_MAX_FINDINGS as usize);
     }
 
     #[test]
     fn max_iterations_can_lower_but_not_raise_the_finding_limit() {
-        let lower = crate::extractors::security::SecurityLimits {
+        let lower = crate::security::SecurityLimits {
             max_iterations: 2,
             ..Default::default()
         };
         assert_eq!(security_finding_limit(&lower), 2);
 
-        let higher = crate::extractors::security::SecurityLimits {
+        let higher = crate::security::SecurityLimits {
             max_iterations: DEFAULT_MAX_FINDINGS as usize + 1,
             ..Default::default()
         };

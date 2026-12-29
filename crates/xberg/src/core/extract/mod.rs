@@ -106,7 +106,7 @@ pub async fn extract_with_external_redaction_with_options(
 ) -> Result<ExtractionResult> {
     let offset_encoding = offset_encoding.unwrap_or("unicode_code_points").parse()?;
     let requested_limit = max_findings.unwrap_or(crate::text::redaction::external::DEFAULT_MAX_FINDINGS);
-    let default_limits = crate::extractors::security::SecurityLimits::default();
+    let default_limits = crate::security::SecurityLimits::default();
     let security_limit = crate::text::redaction::external::security_finding_limit(
         config.security_limits.as_ref().unwrap_or(&default_limits),
     );

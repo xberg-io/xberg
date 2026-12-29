@@ -382,7 +382,7 @@ async fn test_embedded_objects_exceeding_max_files_in_archive_are_rejected() {
     let zip_bytes = make_zip_with_files(&entry_refs);
 
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_files_in_archive: 2,
             ..Default::default()
         }),
@@ -438,7 +438,7 @@ async fn test_embedded_objects_just_under_max_files_in_archive_all_process() {
     let zip_bytes = make_zip_with_files(&entry_refs);
 
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_files_in_archive: 5,
             ..Default::default()
         }),
@@ -477,7 +477,7 @@ async fn test_legitimate_document_under_max_files_in_archive_extracts_successful
     let zip_bytes = make_zip_with_file("word/embeddings/note.txt", b"Hello, world!");
 
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_files_in_archive: 10,
             ..Default::default()
         }),
@@ -522,7 +522,7 @@ async fn test_nested_container_enforces_max_files_in_archive_independently() {
     let inner_zip_bytes = make_zip_with_files(&inner_refs);
 
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_files_in_archive: 2,
             ..Default::default()
         }),
@@ -708,7 +708,7 @@ async fn test_embedded_objects_fall_back_to_default_max_files_in_archive_when_un
     // One entry past the default ceiling must be skipped and reported. The entries are
     // empty so the loop skips each processed one before extraction; the test costs one
     // ZIP central directory, not ten thousand extractions.
-    let default_limit = crate::extractors::security::SecurityLimits::default().max_files_in_archive;
+    let default_limit = crate::security::SecurityLimits::default().max_files_in_archive;
     let entries: Vec<String> = (0..=default_limit)
         .map(|i| format!("word/embeddings/blob{i}"))
         .collect();
@@ -747,7 +747,7 @@ async fn test_embedded_objects_fall_back_to_default_max_files_in_archive_when_un
 #[test]
 fn embedded_objects_are_sniffed_under_the_configured_limits() {
     use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     let package = docx_only_package_inspection_recognises();
     let ole = make_ole_with_stream("Package", &package);
@@ -776,13 +776,13 @@ async fn should_charge_every_embedded_object_to_one_output_budget() {
         ("word/embeddings/one.txt", b"First payload"),
         ("word/embeddings/two.txt", b"Second payload"),
     ]);
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 20,
         ..Default::default()
     };
     let config = ExtractionConfig {
         runtime: crate::core::config::extraction::ExtractionRuntime {
-            archive_budget: Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+            archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(
                 &limits,
             ))),
             ..Default::default()

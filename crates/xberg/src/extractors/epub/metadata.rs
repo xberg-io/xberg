@@ -4,7 +4,7 @@
 //! Dublin Core metadata following EPUB2 and EPUB3 standards.
 
 use crate::Result;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::types::ProcessingWarning;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -447,7 +447,7 @@ pub(super) fn build_additional_metadata(epub_metadata: &OepbMetadata) -> BTreeMa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     #[test]
     fn opf_tree_limit_matches_the_iteration_budget_at_the_boundary() {

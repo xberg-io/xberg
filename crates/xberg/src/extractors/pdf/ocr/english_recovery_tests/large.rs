@@ -30,7 +30,7 @@ fn config(mib: usize, model: &std::path::Path) -> ExtractionConfig {
         }
     }))
     .unwrap();
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: mib * MIB,
         ..Default::default()
     };

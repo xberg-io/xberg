@@ -14,7 +14,7 @@ use crate::core::config::layout::{FormulaModel, VlmRegionConfig};
 use crate::core::config::llm::CredentialProviderConfig;
 use crate::core::config::redaction::{ExternalRedactionFinding, RedactionPattern, RedactionTerm};
 use crate::core::config::*;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 
 /// A directory, model or similar string that is only ever serialized here.
 fn text() -> String {

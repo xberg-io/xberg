@@ -9,7 +9,7 @@ use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderTyp
 use crate::extraction::image_decode::{
     decode_standard_image_with_security_limits, decode_standard_rgb8_with_security_limits,
 };
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::inference::InferenceTensor;
 use crate::inference::recording::{Captures, record_session, with_profile};
 
@@ -398,8 +398,8 @@ const COMPILED_PRODUCER_SOURCES: &[(&str, &[u8])] = &[
         include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/extraction/image_decode.rs")),
     ),
     (
-        "src/extractors/security.rs",
-        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/extractors/security.rs")),
+        "src/security/mod.rs",
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/security/mod.rs")),
     ),
     (
         "src/inference/mod.rs",

@@ -1695,7 +1695,7 @@ struct MixedOcrContext<'a> {
     failed_page_errors: ahash::AHashMap<usize, crate::XbergError>,
     captured_rasters: Vec<crate::types::ExtractedImage>,
     preprocessing_by_page: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
-    xobject_recovery_budget: crate::extractors::security::SecurityBudget,
+    xobject_recovery_budget: crate::security::SecurityBudget,
 }
 
 #[cfg(pdf_ocr)]
@@ -2098,7 +2098,7 @@ impl<'a> MixedOcrContext<'a> {
             failed_page_errors: ahash::AHashMap::new(),
             captured_rasters: Vec::new(),
             preprocessing_by_page: ahash::AHashMap::new(),
-            xobject_recovery_budget: crate::extractors::security::SecurityBudget::from_config(config),
+            xobject_recovery_budget: crate::security::SecurityBudget::from_config(config),
         }))
     }
 
@@ -2348,7 +2348,7 @@ async fn resolve_mixed_ocr_layout(
             (None, None, Vec::new())
         } else if let Some(layout_config) = config.resolved_layout_config() {
             let layout_thread_budget = config.thread_budget();
-            let default_security_limits = crate::extractors::security::SecurityLimits::default();
+            let default_security_limits = crate::security::SecurityLimits::default();
             let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
             let selected_layout_pages = match layout_inputs {
                 MixedLayoutInputs::Resolve(pages) => pages,
@@ -2935,7 +2935,7 @@ impl MixedOcrContext<'_> {
     async fn render_batch_pages(
         &self,
         render_pages: &[usize],
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> crate::Result<(
         Vec<(usize, image::DynamicImage)>,
         Vec<(usize, crate::XbergError)>,
@@ -3043,7 +3043,7 @@ impl MixedOcrContext<'_> {
         }
         let batch_end = (batch_start + self.batch_size).min(self.total);
         let batch_pages: Vec<usize> = self.page_indices[batch_start..batch_end].to_vec();
-        let default_security_limits = crate::extractors::security::SecurityLimits::default();
+        let default_security_limits = crate::security::SecurityLimits::default();
         let security_limits = self
             .config
             .security_limits
@@ -3165,7 +3165,7 @@ impl MixedOcrContext<'_> {
         budget_refused: Vec<(usize, crate::XbergError)>,
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         trial_pages: Vec<usize>,
-        #[cfg(async_native)] security_limits: &crate::extractors::security::SecurityLimits,
+        #[cfg(async_native)] security_limits: &crate::security::SecurityLimits,
     ) -> OcrRunResult<()> {
         self.recover_pipeline_budget_refused(budget_refused).await?;
         let pipeline = self.effective_pipeline.clone().ok_or_else(|| crate::XbergError::Ocr {
@@ -3342,7 +3342,7 @@ impl MixedOcrContext<'_> {
         page_images: Vec<(usize, std::sync::Arc<image::DynamicImage>)>,
         pipeline: crate::core::config::OcrPipelineConfig,
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))] trial_pages: Vec<usize>,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> OcrRunResult<()> {
         let render_doc = std::sync::Arc::clone(&self.render_doc);
         let stage_config = self.pipeline_stage_config.clone();
@@ -3529,7 +3529,7 @@ impl MixedOcrContext<'_> {
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
         panicked_trials: &sparse_glyph_read::PanickedTrials,
         spawn_page: F,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> OcrRunResult<()>
     where
         F: Fn(
@@ -3999,7 +3999,7 @@ impl MixedOcrContext<'_> {
         &mut self,
         page_images: Vec<(usize, image::DynamicImage)>,
         budget_refused: Vec<(usize, crate::XbergError)>,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> OcrRunResult<()> {
         // Reached only when `effective_pipeline` is `None`, so `backend` was resolved above.
         let backend = self.direct_backend()?;
@@ -4072,7 +4072,7 @@ impl MixedOcrContext<'_> {
         &mut self,
         encoded: &[EncodedPage],
         backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
         failed_pages: &mut ahash::AHashMap<usize, crate::XbergError>,
         abandoned_pages: &mut ahash::AHashSet<usize>,
     ) -> OcrRunResult<()> {
@@ -5054,7 +5054,7 @@ impl MixedOcrContext<'_> {
         budget_refused_pages: &[usize],
         abandoned_pages: &ahash::AHashSet<usize>,
         failed_pages: &mut ahash::AHashMap<usize, crate::XbergError>,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> OcrRunResult<()> {
         let probing_hidden_layer = self.probing_hidden_layer;
         let retry_pages = encoded
@@ -5294,7 +5294,7 @@ struct SingleBackendRead {
 #[cfg(pdf_ocr)]
 fn encode_selected_pages(
     page_images: Vec<(usize, image::DynamicImage)>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<Vec<EncodedPage>> {
     #[cfg(async_native)]
     {
@@ -6349,6 +6349,19 @@ impl MixedOcrContext<'_> {
                     new_page_doc
                 }
             };
+            // The detached route may have turned a PDF /Rotate page upright for OCR
+            // and then returned its boxes to the MediaBox raster. This is separate
+            // from backend auto-rotation, and the whole-document finalizer does not
+            // run for detached pages. At this boundary both tables and text have
+            // been published in points, so compare them in the verified reading frame.
+            if !self.preserve_ordered_layout.contains(page_number)
+                && let Some(&raster) = self.ocr_raster_by_page.get(page_number)
+                && let Some(paragraphs) = self.ocr_page_paragraphs.get(page_number)
+                && let Some(turn) = super::half_turn::detached_route_turn(&existing.metadata, raster, paragraphs)
+            {
+                let page_box = PageBoxPt::from_pdf(&self.render_doc, page_number.saturating_sub(1) as usize);
+                super::half_turn::order_sideways_tables_in_points(&mut new_page_doc, *page_number, turn, page_box);
+            }
             super::document::recertify_scan_html_paragraph(existing, &mut new_page_doc);
             self.structured_ocr_pages.insert(*page_number, new_page_doc);
         }
@@ -6876,7 +6889,7 @@ fn full_document_page_seed(page_count: usize, config: &ExtractionConfig) -> (Str
 /// decided before any OCR runs; a page the plan misses only loses the recovery. ~keep
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn render_budget_bounds_first_page(document: &xberg_native_pdf::PdfDocument, config: &ExtractionConfig) -> bool {
-    let default_limits = crate::extractors::security::SecurityLimits::default();
+    let default_limits = crate::security::SecurityLimits::default();
     let limits = config.security_limits.as_ref().unwrap_or(&default_limits);
     let ocr = super::resolve_ocr_config(config);
     let target = registered_preprocessing_render_dpi(config, &ocr);
@@ -6936,10 +6949,7 @@ pub(crate) async fn accepted_single_page_first_pass(
 
 /// Whether a first read clears the pipeline quality gate. The read is scored before symbol-noise
 /// pruning, so pruning cannot lift a noisy page over the gate and change the route (#2312).
-#[cfg(all(
-    feature = "ocr-pipeline",
-    any(paddle_ocr, all(test, feature = "ocr"))
-))]
+#[cfg(all(feature = "ocr-pipeline", any(paddle_ocr, all(test, feature = "ocr"))))]
 pub(super) fn first_pass_clears_quality_gate(
     text: &str,
     unpruned_text: Option<&str>,
@@ -7682,11 +7692,7 @@ fn type0_ocr_rejection() -> FailedOcrRun {
     .into()
 }
 
-#[cfg(all(
-    feature = "ocr-pipeline",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 struct PageRead<OrderedProof, CaptionProof> {
     page_idx: usize,
     correction_degrees: u32,
@@ -7710,11 +7716,7 @@ struct PageRead<OrderedProof, CaptionProof> {
     background: Option<super::symbol_noise_background::Evidence>,
 }
 
-#[cfg(all(
-    feature = "ocr-pipeline",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 impl<OrderedProof, CaptionProof> PageRead<OrderedProof, CaptionProof> {
     fn failed(page_idx: usize, correction_degrees: u32, dimensions: (u32, u32), error: crate::XbergError) -> Self {
         Self {
@@ -8580,7 +8582,7 @@ mod recovered_document_tests;
 pub(super) struct XObjectRecoveryContext<'a> {
     /// Where the recovery reads find their OCR backend's registration.
     pub(super) plugins: &'a crate::plugins::set::PluginSet,
-    pub(super) budget: &'a mut crate::extractors::security::SecurityBudget,
+    pub(super) budget: &'a mut crate::security::SecurityBudget,
     pub(super) blank_raster_warnings: Option<&'a mut Vec<crate::types::ProcessingWarning>>,
     pub(super) no_admitted_images: Option<&'a mut bool>,
     pub(super) stored_jpegs: Option<&'a mut crate::pdf::native::images::StoredJpegRecoveryBudget>,
@@ -8632,7 +8634,7 @@ pub(super) struct ProvenReadPolicy<'a> {
 impl<'a> XObjectRecoveryContext<'a> {
     pub(super) fn with_budget(
         plugins: &'a crate::plugins::set::PluginSet,
-        budget: &'a mut crate::extractors::security::SecurityBudget,
+        budget: &'a mut crate::security::SecurityBudget,
         cancel_token: Option<&'a crate::cancellation::CancellationToken>,
     ) -> Self {
         Self {
@@ -8789,7 +8791,7 @@ fn append_pipeline_xobject_page(
 pub(super) fn join_pipeline_xobject_text(
     page_texts: &[String],
     config: &ExtractionConfig,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::Result<String> {
     join_pipeline_xobject_text_at_offset(page_texts, config, budget, 0)
 }
@@ -8797,7 +8799,7 @@ pub(super) fn join_pipeline_xobject_text(
 fn join_pipeline_xobject_text_at_offset(
     page_texts: &[String],
     config: &ExtractionConfig,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
     page_offset: usize,
 ) -> crate::Result<String> {
     let marker_format = super::super::ocr_page_marker_format(config);
@@ -8816,7 +8818,7 @@ fn pipeline_xobject_content_limit(config: &ExtractionConfig, ocr_config: &crate:
         (Some(outer), Some(ocr)) => outer.max_content_size.min(ocr.max_content_size),
         (Some(outer), None) => outer.max_content_size,
         (None, Some(ocr)) => ocr.max_content_size,
-        (None, None) => crate::extractors::security::SecurityLimits::default().max_content_size,
+        (None, None) => crate::security::SecurityLimits::default().max_content_size,
     }
 }
 /// The OCR config both image-XObject retries hand the backend. The limits follow the OCR precedence (the OCR
@@ -8870,7 +8872,7 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
         return Ok(None);
     };
 
-    let mut budget = crate::extractors::security::SecurityBudget::from_config(config);
+    let mut budget = crate::security::SecurityBudget::from_config(config);
     let recovery_ocr_config = pipeline_xobject_recovery_ocr_config(config, ocr_config);
     let thresholds = route_noise_thresholds(config);
     let context =
@@ -8947,7 +8949,7 @@ async fn recover_pipeline_page_from_image_xobjects(
     if page_idx >= page_count {
         return Ok(None);
     }
-    let mut budget = crate::extractors::security::SecurityBudget::from_config(config);
+    let mut budget = crate::security::SecurityBudget::from_config(config);
     let recovery_ocr_config = pipeline_xobject_recovery_ocr_config(config, ocr_config);
     let recovery = recover_page_text_from_bounded_image_xobjects(
         &backend,
@@ -9648,7 +9650,7 @@ async fn diagnose_djot_budget_refusal(
     config: &ExtractionConfig,
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     ocr: &crate::core::config::OcrConfig,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::Result<crate::XbergError> {
     use crate::core::config::OutputFormat;
     if config.output_format != OutputFormat::Djot
@@ -10886,14 +10888,14 @@ pub(super) fn upright_raster_for_backend(
     height: u32,
     page_rotation_degrees: u32,
     orientation_handling: crate::plugins::PageOrientationHandling,
-    security_limits: Option<&crate::extractors::security::SecurityLimits>,
+    security_limits: Option<&crate::security::SecurityLimits>,
 ) -> crate::Result<(super::rendering::PageSource, u32, u32, u32)> {
     use super::rendering::PageSource;
     if page_rotation_degrees == 0 || orientation_handling != crate::plugins::PageOrientationHandling::RequiresUpright {
         return Ok((data.clone(), width, height, 0));
     }
     let correction_degrees = page_rotation_degrees % 360;
-    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let default_security_limits = crate::security::SecurityLimits::default();
     let security_limits = security_limits.unwrap_or(&default_security_limits);
     match data {
         PageSource::Png(png) => {
@@ -10931,7 +10933,7 @@ pub(super) fn upright_raster_for_backend(
 fn rotate_raster_page(
     raster: &crate::plugins::OcrRaster,
     degrees: u32,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<(Vec<u8>, u32, u32)> {
     let (width, height) = (raster.width(), raster.height());
     super::rendering::validate_page_turn(
@@ -11168,7 +11170,11 @@ pub(super) fn inject_layout_config_to_backend(
         if matches!(
             canonical_builtin_name(&config.backend),
             Some(CANDLE_TROCR | CANDLE_PADDLEOCR_VL | CANDLE_DEEPSEEK_OCR)
-        ) && extraction_config.plugins().ocr().read().reaches_builtin(&config.backend)
+        ) && extraction_config
+            .plugins()
+            .ocr()
+            .read()
+            .reaches_builtin(&config.backend)
         {
             return config;
         }
@@ -11252,10 +11258,13 @@ fn append_recognized_tables(
     outcome: &crate::ocr::layout_assembly::RecognizedTablesOutcome,
     page_number: u32,
     frame: RecognizedTableFrame,
+    engine_twin_candidate: Option<usize>,
     tables: &mut Vec<crate::types::Table>,
     grids: &mut Vec<crate::types::internal::table_grid::TableGridSidecar>,
 ) {
     let mut page_index = tables.iter().filter(|table| table.page_number == page_number).count();
+    // A one-to-one pairing keeps other tables, including same-origin repeats, out of arbitration.
+    let engine_twin_candidate = engine_twin_candidate.filter(|_| outcome.tables.len() == 1);
     for (index, recognized) in outcome.tables.iter().enumerate() {
         if recognized.markdown.is_empty() {
             continue;
@@ -11266,8 +11275,25 @@ fn append_recognized_tables(
             .map(|sidecar| sidecar.table.clone())
             .unwrap_or_else(|| recognized_table_to_public_table(recognized, page_number, page_index));
         table.table_id = Some(format!("table-{}", page_index + 1));
-        page_index += 1;
         frame.place(&mut table, sidecar.as_mut().map(|sidecar| &mut sidecar.grid));
+        // Refs #4825. Drop only the layout copy of an exact positioned table. Its grid, if
+        // present, may carry additional structure. Keep the engine's read and all paragraph text.
+        if sidecar.is_none()
+            && let Some(engine) = engine_twin_candidate.and_then(|index| tables.get(index))
+            && table.bounding_box.is_some_and(|bbox| {
+                [bbox.x0, bbox.y0, bbox.x1, bbox.y1].into_iter().all(f64::is_finite)
+                    && bbox.x0 < bbox.x1
+                    && bbox.y0 < bbox.y1
+            })
+            && table.cells.iter().flatten().any(|cell| !cell.trim().is_empty())
+        {
+            let layout_id = std::mem::replace(&mut table.table_id, engine.table_id.clone());
+            if table == *engine {
+                continue;
+            }
+            table.table_id = layout_id;
+        }
+        page_index += 1;
         if let Some(mut sidecar) = sidecar {
             sidecar.table = table.clone();
             grids.push(sidecar);

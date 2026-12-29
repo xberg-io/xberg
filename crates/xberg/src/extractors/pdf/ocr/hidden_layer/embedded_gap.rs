@@ -3,7 +3,7 @@ use super::{
     page_frame_and_contents, simple_font_resources, stream_filters, visit_complete_content_stream,
 };
 use crate::extraction::image_ocr::pdf_gap::Placement;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::ExtractedImage;
 
 const MAX_SOURCE_PIXELS: u64 = 1024 * 1024;

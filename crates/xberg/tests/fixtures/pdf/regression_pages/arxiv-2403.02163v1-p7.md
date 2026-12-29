@@ -2,13 +2,15 @@
 | --- | --- | --- |
 | 2415614 334047 7098 835 129 Number of Frames (log scale) | 25 20 15 10 5 0 | Number of Polyps |
 
-6
+10<sup>6</sup>
 
-4
+10
 
-3
+10<sup>4</sup>
 
-2 0 1 2 3 4 10<sup>2</sup> 10<sup>3</sup> 10<sup>4</sup> 10<sup>5</sup>
+10 3
+
+10<sup>2</sup> 0 1 2 3 4 10<sup>2</sup> 10<sup>3</sup> 10<sup>4</sup> 10<sup>5</sup>
 
 Number of Boxes per Frame Number of Boxes per Polyp (log scale)
 

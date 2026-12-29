@@ -1,7 +1,7 @@
 [plugin]
 name = "xberg"
 version = "2.0.0-rc.1"
-opencode_dependency = "^2.2.3"
+opencode_dependency = "^2.6.7"
 runtimes = [
   "claude",
   "cursor",

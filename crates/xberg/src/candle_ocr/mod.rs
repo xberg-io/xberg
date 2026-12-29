@@ -14,7 +14,7 @@
 ))]
 async fn read_image_file(
     path: &std::path::Path,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> crate::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt as _;
 

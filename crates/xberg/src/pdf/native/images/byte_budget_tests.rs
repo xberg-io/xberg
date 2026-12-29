@@ -2,7 +2,7 @@ use super::{
     DEFAULT_IMAGE_BYTE_BUDGET, ImageByteBudget, PageImageRequest, TextLayerImageAction, TextLayerImageActions,
     extract_images_with_data_and_text_layer_actions, extract_page_images, image_byte_budget,
 };
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::pdf::native::NativeDocument;
 
 /// A PDF with one 8 x 8 gray image per entry of `shades`; page `n` paints the images `pages[n]`

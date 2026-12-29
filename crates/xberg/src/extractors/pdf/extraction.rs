@@ -105,7 +105,7 @@ impl NativeTableMetadata {
             && self
                 .grid
                 .as_ref()
-                .is_some_and(|grid| crate::extraction::derive::native_grid_matches_table(table, grid))
+                .is_some_and(|grid| crate::types::tables::native_grid_matches_table(table, grid))
             && let Some(labels) = table.cells.first()
             && labels.iter().all(|label| !label.trim().is_empty())
         {
@@ -835,7 +835,7 @@ pub(super) struct NativeLayoutInput<'a> {
     pub(super) images: Option<&'a [std::sync::Arc<image::RgbImage>]>,
     pub(super) results: Option<&'a [crate::pdf::structure::types::PageLayoutResult]>,
     pub(super) acceleration: Option<&'a crate::core::config::acceleration::AccelerationConfig>,
-    pub(super) region_text: Option<&'a crate::engine::layout_region_text::RegionTextLayout>,
+    pub(super) region_text: Option<&'a crate::core::layout_pages::RegionTextLayout>,
 }
 
 /// Extract text, metadata, tables, and annotations from a PDF document using the xberg_native_pdf backend.
@@ -1734,7 +1734,7 @@ fn apply_reading_order_reordering(
     layout_hints_per_page: &[Vec<crate::pdf::structure::types::LayoutHint>],
     page_config: Option<&crate::core::config::PageConfig>,
     margins: crate::pdf::native::text::PageMarginFractions,
-    region_text_layout: Option<&crate::engine::layout_region_text::RegionTextLayout>,
+    region_text_layout: Option<&crate::core::layout_pages::RegionTextLayout>,
     config: Option<&ExtractionConfig>,
 ) -> Result<(String, Vec<crate::types::PageBoundary>, Vec<String>)> {
     use crate::extractors::pdf::{reading_order, rotation::page_has_rotated_spans};
@@ -3064,9 +3064,9 @@ mod tests {
         let hints = [page_hints.clone(), page_hints];
         let legacy = super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None, None).unwrap();
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(vec![2]);
-        let collector = crate::engine::layout_region_text::RegionTextCollector::default();
+        let collector = crate::core::layout_pages::RegionTextCollector::default();
         selection.region_text = Some(collector.clone());
-        let layout = crate::engine::layout_region_text::RegionTextLayout {
+        let layout = crate::core::layout_pages::RegionTextLayout {
             selection,
             detector_classes: vec![
                 Vec::new(),

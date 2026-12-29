@@ -20,7 +20,7 @@ use crate::extraction::image_decode::{
 };
 #[cfg(feature = "heic")]
 use crate::extraction::image_decode::{ImageDecodeBudget, decoded_byte_count, image_dimension_error};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::ExtractedImage;
 
 /// Describes why a re-encode attempt was skipped or failed.

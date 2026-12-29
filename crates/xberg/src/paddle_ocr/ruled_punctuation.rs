@@ -486,6 +486,7 @@ mod tests {
                             rows: Some(plan),
                         },
                         omitted_regions: 0,
+                        deskew_failure: None,
                     };
                     assert!(!ocr_stop_requested());
                     (raster, table)

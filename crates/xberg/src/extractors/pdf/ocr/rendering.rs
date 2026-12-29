@@ -139,7 +139,7 @@ pub(crate) fn render_selected_pages_for_ocr(
         &doc,
         &page_rotations,
         &valid_indices,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     );
     if let Some((_, error)) = failures.into_iter().next() {
@@ -409,7 +409,7 @@ pub(super) use crate::image::dpi::{OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCOD
 pub(super) fn validate_png_encode_batch_peak<'a>(
     images: impl IntoIterator<Item = &'a image::DynamicImage>,
     parallel: bool,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<()> {
     let mut dimensions = (1, 1);
     let mut source_bytes = 0_u64;
@@ -472,7 +472,7 @@ pub(super) fn validate_png_encode_batch_peak<'a>(
 #[cfg(pdf_ocr)]
 pub(super) fn validate_png_encode_pages_individually<'a>(
     images: impl IntoIterator<Item = &'a image::DynamicImage>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<()> {
     for image in images {
         validate_png_encode_batch_peak(std::iter::once(image), false, security_limits)?;
@@ -498,7 +498,7 @@ mod rgb_retention_tests;
 #[cfg(pdf_ocr)]
 pub(super) fn rgb_for_png_encode<'a>(
     image: &'a image::DynamicImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<std::borrow::Cow<'a, image::RgbImage>> {
     crate::extraction::image_decode::validate_dynamic_image_additional_live_bytes(
         image,
@@ -522,7 +522,7 @@ pub(super) fn rgb_for_png_encode<'a>(
 pub(super) fn raster_page_from_image(
     page_idx: usize,
     image: &image::DynamicImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<EncodedPage> {
     let rgb = rgb_for_png_encode(image, security_limits)?;
     let (width, height) = rgb.dimensions();
@@ -539,7 +539,7 @@ pub(super) fn raster_page_from_image(
 pub(super) fn raster_page_from_owned_image(
     page_idx: usize,
     image: image::DynamicImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<EncodedPage> {
     drop(rgb_for_png_encode(&image, security_limits)?);
     let rgb = image.into_rgb8();
@@ -567,7 +567,7 @@ pub(super) fn raster_page_from_owned_image(
 #[cfg(pdf_ocr)]
 pub(super) fn page_raster_is_blank(
     png_bytes: &[u8],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> bool {
     let Ok(luma) =
         crate::extraction::image_decode::decode_standard_luma8_with_security_limits(png_bytes, security_limits)
@@ -636,7 +636,7 @@ pub(super) struct XObjectFallbackTrigger {
 pub(super) fn page_needs_xobject_fallback(
     ocr_text: &str,
     page_png: &[u8],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> XObjectFallbackTrigger {
     xobject_fallback_trigger(ocr_text, || page_raster_is_blank(page_png, security_limits))
 }
@@ -647,7 +647,7 @@ pub(super) fn page_needs_xobject_fallback(
 pub(super) fn page_source_needs_xobject_fallback(
     ocr_text: &str,
     page: &PageSource,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> XObjectFallbackTrigger {
     xobject_fallback_trigger(ocr_text, || match page {
         PageSource::Png(png) => page_raster_is_blank(png, security_limits),
@@ -990,7 +990,7 @@ fn reject_pooled_noise(
 #[cfg(pdf_ocr)]
 fn account_xobject_structured_output(
     result: &crate::types::ExtractedDocument,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::Result<()> {
     for table in &result.tables {
         budget.account_text(crate::table_to_markdown(table).len())?;
@@ -1023,7 +1023,7 @@ fn account_xobject_structured_output(
 #[cfg(pdf_ocr)]
 fn account_xobject_preprocessing(
     metadata: Option<&crate::types::ImagePreprocessingMetadata>,
-    growth: &mut crate::extractors::security::StringGrowthValidator,
+    growth: &mut crate::security::StringGrowthValidator,
 ) -> crate::Result<()> {
     if let Some(metadata) = metadata {
         growth.check_append(metadata.resample_method.len())?;
@@ -1197,7 +1197,7 @@ pub(super) fn read_is_from_an_illegible_render(metadata: &crate::types::ImagePre
 fn append_xobject_text(
     page_text: &mut String,
     image_text: &str,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::Result<()> {
     if image_text.trim().is_empty() {
         return Ok(());
@@ -1446,7 +1446,7 @@ fn render_one_full_pdf_ocr_page(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_idx: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::Result<EncodedPage> {
     render_one_full_pdf_ocr_page_with_dpi(
@@ -1475,7 +1475,7 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_idx: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -1530,7 +1530,7 @@ pub(super) fn render_full_pdf_ocr_batch(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_range: std::ops::Range<usize>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::Result<Vec<EncodedPage>> {
     render_full_pdf_ocr_batch_with_dpi(
@@ -1552,7 +1552,7 @@ pub(super) fn render_full_pdf_ocr_batch_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_range: std::ops::Range<usize>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -1628,7 +1628,7 @@ pub(super) fn render_one_selected_page(
     doc: &xberg_native_pdf::PdfDocument,
     rotation: u32,
     idx: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -1670,7 +1670,7 @@ pub(super) fn validate_page_turn(
     width: u32,
     height: u32,
     held: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<()> {
     let live = u64::try_from(held).unwrap_or(u64::MAX);
     let turned = u64::from(width).saturating_mul(u64::from(height)).saturating_mul(3);
@@ -1683,7 +1683,7 @@ pub(super) fn validate_page_turn(
 fn upright_rgb8_page(
     rendered: xberg_native_pdf::rendering::Rgb8Raster,
     rotation: u32,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     idx: usize,
 ) -> crate::Result<image::DynamicImage> {
     let (width, height) = (rendered.width, rendered.height);
@@ -1718,7 +1718,7 @@ pub(super) fn render_selected_pages_from_document(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_indices: &[usize],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> (RenderedPages, PageRenderFailures) {
     let (pages, failures, _) =
@@ -1732,7 +1732,7 @@ pub(super) fn render_selected_pages_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_indices: &[usize],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
 ) -> (RenderedPages, PageRenderFailures, PageRasterDpis) {
@@ -1753,7 +1753,7 @@ pub(super) fn render_selected_pages_with_dpi(
 pub(super) fn admit_render_pages<'a>(
     doc: &xberg_native_pdf::PdfDocument,
     page_indices: &[usize],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: impl Fn(usize) -> Option<&'a crate::core::config::ImageExtractionConfig> + Sync,
     preprocessing_dpi: Option<i32>,
     admission_hook: Option<&crate::core::config::RenderAdmissionHook>,
@@ -1800,7 +1800,7 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_indices: &[usize],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: impl Fn(usize) -> Option<&'a crate::core::config::ImageExtractionConfig> + Sync,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
