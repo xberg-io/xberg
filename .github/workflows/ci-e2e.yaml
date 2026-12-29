@@ -150,6 +150,17 @@ jobs:
               ("oom", r"^\s*FATAL ERROR: .*?(?:heap out of memory|allocation failed)"),
           )
           categories = collections.Counter()
+          link_reasons = collections.Counter()
+          # V8 includes module and function names in LinkError messages.
+          # Report fixed reason classes only, never the message or its names.
+          link_patterns = (
+              ("module-not-object", r"module is not an object or function"),
+              ("function-not-callable", r"function import requires a callable"),
+              ("memory-mismatch", r"(?:memory import|imported memory|memory size)"),
+              ("table-mismatch", r"(?:table import|imported table|table size)"),
+              ("global-mismatch", r"(?:global import|imported global|global value)"),
+              ("signature-mismatch", r"(?:signature mismatch|incompatible type|type mismatch)"),
+          )
           totals = {}
           with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
               for line in log:
@@ -161,12 +172,20 @@ jobs:
                   for key, pattern in patterns:
                       if re.search(pattern, line, re.IGNORECASE):
                           categories[key] += 1
+                  if re.search(r"(?:LinkError: |init skipped: )WebAssembly\.", line, re.IGNORECASE):
+                      reason = next(
+                          (key for key, pattern in link_patterns if re.search(pattern, line, re.IGNORECASE)),
+                          "other",
+                      )
+                      link_reasons[reason] += 1
           for label, values in sorted(totals.items()):
               for number, kind in values:
                   print(f"[wasm diagnostic] {label} {kind}={number}")
           for key, number in sorted(categories.items()):
               print(f"[wasm diagnostic] {key}={number}")
-          if not totals and not categories:
+          for reason, number in sorted(link_reasons.items()):
+              print(f"[wasm diagnostic] link-reason-{reason}={number}")
+          if not totals and not categories and not link_reasons:
               print("[wasm diagnostic] no recognized summaries or failure categories")
           PY
 
