@@ -434,7 +434,7 @@ impl PdfDocument {
             dropped_white_text: Mutex::new(HashMap::new()),
             placed_text_by_visibility: AtomicBool::new(false),
             saw_placed_text: AtomicBool::new(false),
-            shown_reader: std::sync::OnceLock::new(),
+            shown_reader_state: Mutex::new(ShownReaderState::default()),
             small_painted_text: std::sync::OnceLock::new(),
             page_chars_cache: Mutex::new(BoundedEntryCache::new(PAGE_CHARS_CACHE_ENTRIES)),
             running_artifact_signatures: Mutex::new(None),
@@ -1031,6 +1031,7 @@ impl PdfDocument {
             self.page_spans_cache.lock_or_recover().clear();
             self.page_chars_cache.lock_or_recover().clear();
             self.page_annotations_cache.lock_or_recover().clear();
+            self.invalidate_shown_reader();
             tracing::debug!(target: LOG_TARGET,
                 "authenticate(): object cache cleared after successful authentication \
                      to force re-decryption of any pre-auth cached objects"

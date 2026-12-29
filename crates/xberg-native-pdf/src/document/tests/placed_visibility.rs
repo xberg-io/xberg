@@ -1290,7 +1290,7 @@ fn the_second_reader_takes_the_size_limits() {
     };
     let doc = PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf");
     doc.shown_placed_spans(0).unwrap();
-    let reader = doc.shown_reader.get().and_then(Option::as_ref).expect("second reader");
+    let reader = doc.shown_reader_state.lock_or_recover().reader.clone().expect("second reader");
     assert_eq!(reader.limits().max_operators, 123_456);
 }
 
@@ -1304,7 +1304,7 @@ fn the_second_reader_takes_the_interrupt() {
     let doc = PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf");
     doc.shown_placed_spans(0).unwrap();
     flag.store(true, Ordering::Relaxed);
-    let reader = doc.shown_reader.get().and_then(Option::as_ref).expect("second reader");
+    let reader = doc.shown_reader_state.lock_or_recover().reader.clone().expect("second reader");
     assert!(reader.limits().check_interrupt().is_err());
 }
 
@@ -1439,4 +1439,75 @@ fn a_form_box_cuts_spaced_placed_text_by_glyph() {
     // the run, and then nothing is left to trim.
     assert_eq!(cut("[(01) -150] TJ", 112), "01");
     assert_eq!(cut("[(01) -150] TJ", 107), "0");
+}
+
+/// Erasure applies to both reads, whether set before or after the second reader exists.
+#[test]
+fn placed_reader_obeys_current_erasure_regions() {
+    let stream = format!("{}{}", body(), placed(&target_at(300)));
+    let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
+    let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
+    let region = crate::geometry::Rect::new(0.0, 285.0, 600.0, 35.0);
+    doc.erase_region(0, region).unwrap();
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
+    doc.clear_erase_regions(0).unwrap();
+    assert!(doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN)));
+    doc.erase_region(0, region).unwrap();
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
+    doc.clear_erase_regions(0).unwrap();
+    assert!(doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN)));
+}
+
+/// Changing the white-text policy also changes an already initialized second reader.
+#[test]
+fn placed_reader_obeys_current_white_text_policy() {
+    let white = format!("1 g\n{}0 g\n", target_at(300));
+    let stream = format!("{}{}", body(), placed(&white));
+    let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
+    let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
+    let contains_target = || doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN));
+    assert!(!contains_target());
+    doc.set_keep_white_text(true);
+    assert!(contains_target());
+    doc.set_keep_white_text(false);
+    assert!(!contains_target());
+}
+
+/// A read before authentication must not cache an unusable second reader.
+#[test]
+fn placed_reader_is_created_only_after_authentication() {
+    let content = placed("BT /F1 12 Tf 10 30 Td (placed behind a password) Tj ET\n");
+    let doc = PdfDocument::from_bytes(super::open::rc4_encrypted_page(content.as_bytes())).expect("parse pdf");
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
+    assert!(doc.shown_reader_state.lock_or_recover().reader.is_none());
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+    let spans = doc.shown_placed_spans(0).unwrap();
+    assert_eq!(spans.first().map(|span| span.text.as_str()), Some("placed behind a password"));
+}
+
+/// An interrupt callback may change the snapshot while a read is in progress.
+#[test]
+fn placed_reader_discards_a_snapshot_invalidated_by_an_interrupt_callback() {
+    use std::sync::{Arc, OnceLock, Weak};
+    use std::sync::atomic::AtomicBool;
+
+    let document = Arc::new(OnceLock::<Weak<PdfDocument>>::new());
+    let fired = Arc::new(AtomicBool::new(false));
+    let callback_document = Arc::clone(&document);
+    let callback_fired = Arc::clone(&fired);
+    let limits = ResourceLimits::default().with_interrupt(move || {
+        if let Some(doc) = callback_document.get().and_then(Weak::upgrade)
+            && !callback_fired.swap(true, Ordering::SeqCst)
+        {
+            doc.invalidate_shown_reader();
+        }
+        false
+    });
+    let stream = format!("{}{}", body(), placed(&target_at(300)));
+    let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
+    let doc = Arc::new(PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf"));
+    assert!(document.set(Arc::downgrade(&doc)).is_ok());
+    assert!(doc.shown_placed_spans(0).unwrap().is_empty());
+    assert!(fired.load(Ordering::SeqCst));
+    assert!(doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN)));
 }
