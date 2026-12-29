@@ -86,6 +86,75 @@ fn normalize_document_result(
     ))
 }
 
+/// Backend selection and the route-specific capabilities derived from that same registry entry.
+struct ResolvedPageBackend {
+    backend: std::sync::Arc<dyn crate::plugins::OcrBackend>,
+    #[cfg(ocr_native)]
+    builtin_tesseract: bool,
+    #[cfg(ocr_native)]
+    can_retry_orientation: bool,
+    can_prove_no_admitted_images: bool,
+}
+
+/// Resolve under the registry read lock, then release it before any backend work.
+#[allow(clippy::too_many_arguments)]
+fn resolve_page_backend(
+    config: &ExtractionConfig,
+    base_ocr_config: &crate::core::config::OcrConfig,
+    #[allow(unused_variables)] has_stored_scan: bool,
+    #[allow(unused_variables)] has_detached_page: bool,
+    #[allow(unused_variables)] has_single_image: bool,
+    #[allow(unused_variables)] has_layout_detections: bool,
+    #[allow(unused_variables)] page_ocr_hints: Option<&PageOcrHints>,
+) -> OcrRunResult<ResolvedPageBackend> {
+    #[cfg(ocr_native)]
+    let can_retry_orientation;
+    #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
+    let can_prove_no_admitted_images = false;
+    #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+    let can_prove_no_admitted_images;
+    #[cfg(ocr_native)]
+    let builtin_tesseract;
+    let backend = {
+        let registry = config.plugins().ocr();
+        let registry = registry.read();
+        let backend = registry.get(&base_ocr_config.backend)?;
+        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+        if has_stored_scan && !registry.is_builtin_tesseract(&backend) {
+            return Err(
+                crate::XbergError::validation("Stored JPEG OCR requires the built-in Tesseract backend").into(),
+            );
+        }
+        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+        {
+            can_prove_no_admitted_images = has_detached_page
+                && has_single_image
+                && registry.is_builtin_tesseract(&backend);
+        }
+        #[cfg(ocr_native)]
+        {
+            builtin_tesseract = registry.is_builtin_tesseract(&backend);
+            can_retry_orientation = !has_layout_detections && builtin_tesseract;
+        }
+        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+        if !builtin_tesseract
+            && page_ocr_hints
+                .is_some_and(|hints| hints.sparse_glyph_trial.is_some())
+        {
+            return Err(sparse_glyph_read::declined());
+        }
+        backend
+    };
+    Ok(ResolvedPageBackend {
+        backend,
+        #[cfg(ocr_native)]
+        builtin_tesseract,
+        #[cfg(ocr_native)]
+        can_retry_orientation,
+        can_prove_no_admitted_images,
+    })
+}
+
 /// Resolve the backend, the render plan and every accumulator the page batches write, or hand
 /// back the document-level answer when the backend read the whole document itself.
 #[allow(clippy::too_many_arguments)]
@@ -129,52 +198,29 @@ pub(super) async fn prepare<'a>(
     let base_ocr_config = resolved_ocr_config.as_ref();
 
     #[cfg(ocr_native)]
-    let can_retry_orientation;
-    let no_admitted_images = false;
-    #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
-    let can_prove_no_admitted_images = false;
-    #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-    let can_prove_no_admitted_images;
-    #[cfg(ocr_native)]
     let forced_layout_frames: Option<&[bool]> = {
         page_ocr_hints
             .as_ref()
             .filter(|_| config.ocr_mode.forces_all() && has_layout_detections && base_ocr_config.auto_rotate.is_none())
             .and_then(|hints| hints.layout_rasters_in_page_frame.as_deref())
     };
-    #[cfg(ocr_native)]
-    let builtin_tesseract;
-    let backend = {
-        let registry = config.plugins().ocr();
-        let registry = registry.read();
-        let backend = registry.get(&base_ocr_config.backend)?;
-        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        if has_stored_scan && !registry.is_builtin_tesseract(&backend) {
-            return Err(
-                crate::XbergError::validation("Stored JPEG OCR requires the built-in Tesseract backend").into(),
-            );
-        }
-        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        {
-            can_prove_no_admitted_images = detached_page.is_some()
-                && images.is_some_and(|images| images.len() == 1)
-                && registry.is_builtin_tesseract(&backend);
-        }
+    let ResolvedPageBackend {
+        backend,
         #[cfg(ocr_native)]
-        {
-            builtin_tesseract = registry.is_builtin_tesseract(&backend);
-            can_retry_orientation = !has_layout_detections && builtin_tesseract;
-        }
-        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        if !builtin_tesseract
-            && page_ocr_hints
-                .as_ref()
-                .is_some_and(|hints| hints.sparse_glyph_trial.is_some())
-        {
-            return Err(sparse_glyph_read::declined());
-        }
-        backend
-    };
+        builtin_tesseract,
+        #[cfg(ocr_native)]
+        can_retry_orientation,
+        can_prove_no_admitted_images,
+    } = resolve_page_backend(
+        config,
+        base_ocr_config,
+        has_stored_scan,
+        detached_page.is_some(),
+        images.is_some_and(|images| images.len() == 1),
+        has_layout_detections,
+        page_ocr_hints.as_ref(),
+    )?;
+    let no_admitted_images = false;
     // Only `ConfidenceSemantics::Legibility` backends report a `mean_text_conf` whose scale
     // means legibility; anything else (`Uncalibrated`, `None`) must never be turned into a
     // normalized confidence, or a page-rejection gate downstream would compare it against an
