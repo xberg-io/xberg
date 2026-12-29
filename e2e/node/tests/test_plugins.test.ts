@@ -19,6 +19,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import { ExtractInputKind, extract, listDocumentExtractors, listRenderers } from "@xberg-io/xberg";
 import type { ExtractedDocument, ExtractInput, ExtractionConfig } from "@xberg-io/xberg";
@@ -59,6 +60,7 @@ function checkIsolatedClear(kind: "renderers" | "extractors"): void {
     assert.deepEqual(list(), []);
   `;
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
     encoding: "utf8",
     timeout: 10_000,
   });
