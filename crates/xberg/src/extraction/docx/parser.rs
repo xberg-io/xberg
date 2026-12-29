@@ -10,6 +10,7 @@
 //! - Added markdown rendering and formatting support (fixes #376)
 
 use crate::error::XbergError;
+use crate::extraction::field_code::hyperlink_field_target;
 use crate::extraction::math_symbols::needs_space_after_latex;
 use crate::extraction::ooxml::rels::{Relationships, parse_relationships};
 use crate::extraction::package::Package;
@@ -863,26 +864,6 @@ fn paint_list_label(
     }
     let label = label.trim();
     Ok((!label.is_empty()).then(|| label.to_string()))
-}
-
-/// Extract the target URL from a `HYPERLINK` field instruction (#88, #239).
-///
-/// Matches instruction text such as `HYPERLINK "https://example.com"` or
-/// `HYPERLINK "https://example.com" \o "tooltip"` (from a `w:fldSimple/@w:instr`
-/// attribute or accumulated `w:instrText` run text), returning the first quoted
-/// argument. Returns `None` for other field types (PAGE, REF, TOC, ...) or
-/// malformed instructions.
-fn extract_hyperlink_field_url(instr: &str) -> Option<String> {
-    let trimmed = instr.trim();
-    let head = trimmed.get(..9)?;
-    if !head.eq_ignore_ascii_case("HYPERLINK") {
-        return None;
-    }
-    let rest = trimmed.get(9..)?.trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    let url = rest[..end].trim();
-    if url.is_empty() { None } else { Some(url.to_string()) }
 }
 
 /// Collect the standard revision-mark attributes from a `w:ins`, `w:del`, or
@@ -2788,7 +2769,7 @@ fn apply_fld_char(
                 "separate" => {
                     *in_field_instruction = false;
                     toc.field_separate(field_instruction);
-                    let url = extract_hyperlink_field_url(field_instruction);
+                    let url = hyperlink_field_target(field_instruction);
                     field_hyperlink_stack.push(current_hyperlink_url.clone());
                     if url.is_some() {
                         *current_hyperlink_url = url;
@@ -4102,7 +4083,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                         .ok()
                                         .map(|v| v.into_owned())
                                 });
-                            let url = instr.as_deref().and_then(extract_hyperlink_field_url);
+                            let url = instr.as_deref().and_then(hyperlink_field_target);
                             field_hyperlink_stack.push(current_hyperlink_url.clone());
                             if url.is_some() {
                                 current_hyperlink_url = url;
@@ -4645,6 +4626,12 @@ impl<R: Read + Seek> DocxParser<R> {
                         let text = crate::utils::xml_utils::resolve_general_ref(&e);
                         budget.account_text(text.len())?;
                         revision_text.push_str(&text);
+                    } else if in_instr_text {
+                        let text = crate::utils::xml_utils::resolve_general_ref(&e);
+                        budget.account_text(text.len())?;
+                        if move_from_depth == 0 {
+                            field_instruction.push_str(&text);
+                        }
                     }
                 }
                 Ok(Event::End(ref e)) => {
@@ -10427,6 +10414,33 @@ mod tests {
         assert!(!text.contains("[^0]"), "Separator id 0 should be filtered");
         assert!(text.contains("[^1]"), "Word's first footnote is id 1: {}", text);
         assert!(text.contains("[^2]"), "Real footnote 2 should be present");
+    }
+
+    /// LibreOffice writes the quotes as `&quot;`, and a link to a part of a page as such a field.
+    #[test]
+    fn a_hyperlink_field_keeps_its_whole_target() {
+        for (instruction, target) in [
+            (
+                r#" HYPERLINK &quot;https://example.com/page&quot; \l &quot;part&quot;"#,
+                "https://example.com/page#part",
+            ),
+            (
+                r#"HYPERLINK "https://example.com/?a=1&amp;b=2&#38;c=3""#,
+                "https://example.com/?a=1&b=2&c=3",
+            ),
+            (r#"HYPERLINK \l "_Toc1""#, "#_Toc1"),
+        ] {
+            let doc = parse_xml(&wrap_body(&format!(
+                r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>{instruction}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>link</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t> after</w:t></w:r></w:p>"#
+            )));
+            let runs: Vec<_> = doc.paragraphs[0]
+                .runs
+                .iter()
+                .filter(|run| !run.text.is_empty())
+                .map(|run| (run.text.as_str(), run.hyperlink_url.as_deref()))
+                .collect();
+            assert_eq!(runs, [("link", Some(target)), (" after", None)], "{instruction}");
+        }
     }
 
     #[test]

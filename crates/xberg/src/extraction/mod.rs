@@ -121,6 +121,10 @@ pub(crate) mod asciimath;
 #[cfg(any(feature = "office", feature = "xml"))]
 pub(crate) mod math_symbols;
 
+/// Field codes of Word shared by the DOCX and RTF extractors.
+#[cfg(feature = "office")]
+pub(crate) mod field_code;
+
 /// OfficeArt (MS-ODRAW) records shared by the DOC and PPT extractors.
 #[cfg(feature = "office")]
 pub(crate) mod office_art;
