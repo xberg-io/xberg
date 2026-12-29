@@ -292,6 +292,101 @@ fn a_large_upright_placed_shadow_is_not_added() {
     }
 }
 
+#[test]
+fn a_split_near_level_placed_copy_uses_its_drawn_baseline() {
+    use std::fmt::Write as _;
+
+    const COS: f32 = 0.9962;
+    const SIN: f32 = 0.0872;
+    let ordinary = "BT /F1 10 Tf 0.9962 0.0872 -0.0872 0.9962 20 400 Tm (LIGHTHOUSE KEEPERS) Tj ET\n";
+    // Helvetica advances for the two words, including the space that has no separate draw.
+    let advances = [
+        5.56, 2.78, 7.78, 7.22, 6.11, 7.22, 7.78, 7.22, 6.67, 6.67, 2.78, 6.67, 6.67, 6.67, 6.67, 6.67, 7.22, 6.67,
+    ];
+    for (across, expected) in [(0.0, 0), (3.0, 1)] {
+        let mut line = "BT /F1 10 Tf\n".to_string();
+        let mut along = 0.0;
+        for (c, width) in "LIGHTHOUSE KEEPERS".chars().zip(advances) {
+            if c != ' ' {
+                let x = 20.0 + along * COS - across * SIN;
+                let y = 400.0 + along * SIN + across * COS;
+                writeln!(line, "0.9962 0.0872 -0.0872 0.9962 {x:.4} {y:.4} Tm ({c}) Tj").unwrap();
+            }
+            along += width;
+        }
+        line.push_str("ET\n");
+        assert_count(&added_after(ordinary, &line), "KEEPERS", expected);
+    }
+}
+
+#[test]
+fn quarter_turn_shadows_use_signed_along_and_across_distances() {
+    fn word(text: &str, sign: i32, x: f32, y: f32) -> String {
+        format!("BT /F1 10 Tf 0 {sign} {} 0 {x} {y} Tm ({text}) Tj ET\n", -sign)
+    }
+
+    for sign in [1, -1] {
+        for (text, along, across, additions) in [
+            ("Ho", 0.8, 0.0, 0),
+            ("Ho", 1.5, 0.0, 0),
+            ("Ho", 4.25, 0.0, 1),
+            // Both rows must survive the ordinary shown reader first.
+            ("Ho", 0.0, 3.0, 1),
+            ("HARBOUR", 1.5, 0.0, 0),
+        ] {
+            let stream = format!(
+                "{}{}{}",
+                body(),
+                word(text, sign, 500.0, 300.0),
+                placed(&word(text, sign, 500.0 + across, 300.0 + sign as f32 * along))
+            );
+            let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
+            let output = added(pdf);
+            assert_eq!(
+                output.matches(text).count(),
+                additions,
+                "sign={sign} text={text} along={along} across={across}: {output:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_quarter_turn_latin_copy_can_match_a_mixed_script_line() {
+    let cmap = concat!(
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n",
+        "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n",
+        "3 beginbfrange\n<0020> <0020> <0020>\n<0041> <005A> <0041>\n<05D0> <05D2> <05D0>\n",
+        "endbfrange\nendcmap end end"
+    );
+    let latin = "0041004C005000480041";
+    for (x, y, sign, expected) in [(500.0, 301.5, 1, 0), (503.0, 300.0, 1, 1), (500.0, 300.0, -1, 1)] {
+        let original = format!("BT /F2 10 Tf 0 1 -1 0 500 300 Tm <{latin}002005D005D105D2> Tj ET\n");
+        let copy = placed(&format!(
+            "BT /F2 10 Tf 0 {sign} {} 0 {x} {y} Tm <{latin}> Tj ET\n",
+            -sign
+        ));
+        let content = format!("{}{original}{copy}", body());
+        let pdf = pdf_from_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources \
+             << /Font << /F1 5 0 R /F2 6 0 R >> /Properties << /MC0 << >> >> >> >>"
+                .to_owned(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
+            "<< /Type /Font /Subtype /Type0 /BaseFont /Mixed /Encoding /Identity-H \
+             /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Mixed /DW 600 /CIDSystemInfo \
+             << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>"
+                .to_owned(),
+            format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
+        ]);
+        assert_count(&added(pdf), "ALPHA", expected);
+    }
+}
+
 /// A form loses the characters outside its `/BBox`. The characters after it keep their own clip. ~keep
 #[test]
 fn placed_text_after_a_clipped_form_is_printed() {
