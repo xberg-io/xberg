@@ -4106,7 +4106,9 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_hidden =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
-                        "w:rFonts" | "w:cs" | "w:rtl" if current_run.is_some() && !in_run_property_change => {
+                        "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
+                            if current_run.is_some() && !in_run_property_change =>
+                        {
                             run_symbol_fonts.apply(e);
                         }
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
@@ -4307,7 +4309,9 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_hidden =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
-                        "w:rFonts" | "w:cs" | "w:rtl" if current_run.is_some() && !in_run_property_change => {
+                        "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
+                            if current_run.is_some() && !in_run_property_change =>
+                        {
                             run_symbol_fonts.apply(e);
                         }
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
@@ -9290,6 +9294,52 @@ mod tests {
         }
     }
 
+    /// The deletion of a row or cell is marked in its properties, before its content.
+    #[test]
+    fn a_deleted_row_or_cell_in_a_text_box_is_left_out() {
+        const SYMBOL: &str = r#"<w:sym w:font="Symbol" w:char="F06D"/>"#;
+        let cell = |properties: &str, content: &str| {
+            format!("<w:tc><w:tcPr>{properties}</w:tcPr><w:p><w:r>{content}</w:r></w:p></w:tc>")
+        };
+        let row = |properties: &str, cells: &str| format!("<w:tr><w:trPr>{properties}</w:trPr>{cells}</w:tr>");
+        for end in ["/>", "></w:del>"] {
+            let deleted_row = format!(r#"<w:del w:id="1" w:author="A"{end}"#);
+            let deleted_cell = format!(r#"<w:cellDel w:id="2" w:author="A"{}"#, end.replace("del", "cellDel"));
+            let gone = cell("", &format!("<w:t>gone</w:t>{SYMBOL}"));
+            // The old properties of a tracked change delete nothing.
+            let changed_row =
+                format!(r#"<w:trPrChange w:id="3" w:author="A"><w:trPr>{deleted_row}</w:trPr></w:trPrChange>"#);
+            let changed_cell =
+                format!(r#"<w:tcPrChange w:id="4" w:author="A"><w:tcPr>{deleted_cell}</w:tcPr></w:tcPrChange>"#);
+            let nested = format!(
+                "<w:tc><w:tcPr>{changed_cell}</w:tcPr><w:tbl>{}</w:tbl><w:p><w:r><w:t>last</w:t></w:r></w:p></w:tc>",
+                row(&deleted_row, &gone)
+            );
+            let content = format!(
+                "<w:txbxContent><w:tbl>{}{}{}</w:tbl><w:p><w:r><w:t>below</w:t></w:r></w:p></w:txbxContent>",
+                row(&deleted_row, &gone),
+                row(
+                    "<w:cantSplit/>",
+                    &format!(
+                        "{}{}",
+                        cell(&deleted_cell, &format!("<w:t>gone</w:t>{SYMBOL}")),
+                        cell("", &format!("<w:t>5 </w:t>{SYMBOL}"))
+                    )
+                ),
+                row(&changed_row, &nested),
+            );
+            let doc = parse_xml(&wrap_body(&format!(
+                "<w:p><w:r><w:drawing><wps:txbx>{content}</wps:txbx></w:drawing></w:r><w:r><w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict></w:r></w:p>"
+            )));
+            let text_boxes: Vec<_> = doc
+                .drawings
+                .iter()
+                .filter_map(|drawing| drawing.text_box_content.as_deref())
+                .collect();
+            assert_eq!(text_boxes, ["5 μ\nlast\nbelow"; 2], "{deleted_row}");
+        }
+    }
+
     #[test]
     fn a_run_is_decoded_with_the_font_its_text_is_shown_in() {
         const SYMBOL: &str = r#"w:ascii="Symbol" w:hAnsi="Symbol""#;
@@ -9347,6 +9397,44 @@ mod tests {
                 "",
                 "\u{F06D}",
                 "\u{F06D}",
+            ),
+            // Times New Roman as the East Asian font gives way when the other two are the same.
+            (
+                r#"w:ascii="Symbol" w:hAnsi="Symbol" w:eastAsia="Times New Roman" w:hint="eastAsia""#,
+                "",
+                "\u{F06D}\u{B4}",
+                "μ×",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Times New Roman" w:hint="eastAsia""#,
+                "",
+                "\u{F06D}\u{B4}\u{C9}",
+                "\u{F06D}\u{B4}⊃",
+            ),
+            // In Chinese text the hint also moves the accented letters of Pinyin.
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial" w:hint="eastAsia""#,
+                r#"<w:lang w:val="zh-CN" w:eastAsia="zh-CN"/>"#,
+                "\u{E0}\u{C9}",
+                "\u{E0}⊃",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial" w:hint="eastAsia""#,
+                r#"<w:lang w:val="en-US" w:eastAsia="zh-TW"></w:lang>"#,
+                "\u{FC}",
+                "\u{FC}",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial" w:hint="eastAsia""#,
+                r#"<w:lang w:val="en-US" w:eastAsia="ja-JP"/>"#,
+                "\u{E0}",
+                "◊",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial""#,
+                r#"<w:lang w:val="zh-CN" w:eastAsia="zh-CN"/>"#,
+                "\u{E0}",
+                "◊",
             ),
             // Without an East Asian font the hint changes nothing, and complex script comes first.
             (r#"w:hAnsi="Symbol" w:hint="eastAsia""#, "", "\u{F06D}", "μ"),

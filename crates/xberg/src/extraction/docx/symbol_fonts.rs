@@ -169,6 +169,8 @@ pub(super) struct RunSymbolFonts {
     /// The font of the characters in [`follows_east_asian_hint`] when `w:hint` is `eastAsia`.
     east_asian: RunFont,
     has_east_asian_hint: bool,
+    /// Whether the run's own `w:lang` is Chinese.
+    is_chinese: bool,
     /// The font of every character when the run is complex script or right to left text.
     complex_script: RunFont,
     is_complex_script: bool,
@@ -177,20 +179,30 @@ pub(super) struct RunSymbolFonts {
 
 /// Whether Word shows `character` in the East Asian font of a run with `w:hint="eastAsia"`, by the
 /// table of \[MS-OI29500\] 2.1.88. Only characters that a chart can have a code for are listed.
-fn follows_east_asian_hint(character: char) -> bool {
-    matches!(
-        u32::from(character),
-        0xA1 | 0xA4 | 0xA7 | 0xA8 | 0xAA | 0xAD | 0xAF..=0xB4 | 0xB6..=0xBA | 0xBC..=0xBF | 0xD7 | 0xF7 | 0xF020..=0xF0FF
-    )
+fn follows_east_asian_hint(character: char, is_chinese: bool) -> bool {
+    match u32::from(character) {
+        0xA1 | 0xA4 | 0xA7 | 0xA8 | 0xAA | 0xAD | 0xAF..=0xB4 | 0xB6..=0xBA | 0xBC..=0xBF | 0xD7 | 0xF7 => true,
+        0xF020..=0xF0FF => true,
+        // The accented letters of Pinyin.
+        0xE0 | 0xE1 | 0xE8..=0xEA | 0xEC | 0xED | 0xF2 | 0xF3 | 0xF9 | 0xFA | 0xFC => is_chinese,
+        _ => false,
+    }
 }
 
 impl RunSymbolFonts {
-    /// Record the `w:rFonts`, `w:cs` or `w:rtl` of the run's own `w:rPr`. A theme font takes the
-    /// place of a named one.
+    /// Record the `w:rFonts`, `w:cs`, `w:rtl` or `w:lang` of the run's own `w:rPr`. A theme font
+    /// takes the place of a named one.
     pub(super) fn apply(&mut self, e: &BytesStart) {
         match e.name().as_ref() {
             "w:cs" => self.is_complex_script = super::parser::is_format_enabled(e),
             "w:rtl" => self.is_right_to_left = super::parser::is_format_enabled(e),
+            "w:lang" => {
+                self.is_chinese = ["w:val", "w:eastAsia"].into_iter().any(|key| {
+                    attribute_value(e, key)
+                        .and_then(|language| language.get(..2).map(|code| code.eq_ignore_ascii_case("zh")))
+                        .unwrap_or_default()
+                });
+            }
             _ => {
                 let named = |name: &str, theme: &str| {
                     if e.attributes().flatten().any(|attr| attr.key.as_ref() == theme) {
@@ -201,7 +213,13 @@ impl RunSymbolFonts {
                 self.ascii = named("w:ascii", "w:asciiTheme");
                 self.high_ansi = named("w:hAnsi", "w:hAnsiTheme");
                 self.east_asian = named("w:eastAsia", "w:eastAsiaTheme");
-                self.has_east_asian_hint = attribute_value(e, "w:hint").as_deref() == Some("eastAsia");
+                // An East Asian Times New Roman gives way to a font that both other attributes name.
+                let named_or_theme =
+                    |name: &str, theme: &str| attribute_value(e, theme).or_else(|| attribute_value(e, name));
+                let gives_way = named_or_theme("w:eastAsia", "w:eastAsiaTheme")
+                    .is_some_and(|font| font.eq_ignore_ascii_case("Times New Roman"))
+                    && named_or_theme("w:ascii", "w:asciiTheme") == named_or_theme("w:hAnsi", "w:hAnsiTheme");
+                self.has_east_asian_hint = !gives_way && attribute_value(e, "w:hint").as_deref() == Some("eastAsia");
                 self.complex_script = named("w:cs", "w:cstheme");
             }
         }
@@ -226,7 +244,7 @@ impl RunSymbolFonts {
             let chart = match (character, hinted) {
                 // A no-break space stays one in every font.
                 ('\u{A0}', _) => None,
-                (_, Some(east_asian)) if follows_east_asian_hint(character) => east_asian,
+                (_, Some(east_asian)) if follows_east_asian_hint(character, self.is_chinese) => east_asian,
                 ('\u{F020}'..='\u{F0FF}', _) => private_use,
                 _ if character.is_ascii() => ascii,
                 _ => high_ansi,

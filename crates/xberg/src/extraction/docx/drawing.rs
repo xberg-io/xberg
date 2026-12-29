@@ -398,14 +398,67 @@ struct TxbxRun {
     hidden: bool,
 }
 
+/// The table rows and cells that are open in a text box. A tracked deletion of one is a mark in its
+/// properties (`w:trPr/w:del` or `w:tcPr/w:cellDel`), which come before its content.
+#[derive(Debug, Default)]
+struct TxbxRowsAndCells {
+    /// Whether each of them is deleted, innermost last.
+    deleted: Vec<bool>,
+    in_row_properties: bool,
+    /// Inside `w:trPrChange` or `w:tcPrChange`, which hold the properties before a tracked change.
+    in_property_change: bool,
+}
+
+impl TxbxRowsAndCells {
+    fn any_deleted(&self) -> bool {
+        self.deleted.contains(&true)
+    }
+
+    /// Track an opening (`paired`) or self-closing tag. Returns whether it is one of these tags.
+    fn open(&mut self, local_name: &str, paired: bool) -> bool {
+        match local_name {
+            "tr" | "tc" if paired => self.deleted.push(false),
+            "trPr" if paired => self.in_row_properties = true,
+            "trPrChange" | "tcPrChange" if paired => self.in_property_change = true,
+            // Outside of row properties `w:del` holds deleted content.
+            "del" if !self.in_row_properties => return false,
+            "del" | "cellDel" => {
+                if !self.in_property_change
+                    && let Some(is_deleted) = self.deleted.last_mut()
+                {
+                    *is_deleted = true;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn close(&mut self, local_name: &str) -> bool {
+        match local_name {
+            "tr" | "tc" => {
+                self.deleted.pop();
+            }
+            "trPrChange" | "tcPrChange" => self.in_property_change = false,
+            // The old properties in a `w:trPrChange` are a `w:trPr` too.
+            "trPr" => self.in_row_properties = self.in_property_change,
+            "del" => return self.in_row_properties,
+            _ => return false,
+        }
+        true
+    }
+}
+
 /// What a text box reads but does not keep. As in the body loop, that is a `w:moveFrom`
-/// source, a tracked deletion (`w:del`), the prompt of a content control that shows its
-/// placeholder, and, when `hidden_text` is set, a run hidden with `w:vanish` (#3440). A run's
+/// source, a tracked deletion (`w:del`), a deleted table row or cell, the prompt of a content
+/// control that shows its placeholder, and, when `hidden_text` is set, a run hidden with
+/// `w:vanish` (#3440). A run's
 /// `w:rPr` comes before its content, so the run is known to be hidden before any of its text
 /// is read.
 #[derive(Debug, Default)]
 struct TxbxHiddenContent<'a> {
     move_from_depth: usize,
+    rows_and_cells: TxbxRowsAndCells,
     placeholder: super::parser::PlaceholderState,
     hidden_text: Option<HiddenText<'a>>,
     /// Open runs, innermost last; a text box nested in a run opens its own.
@@ -427,12 +480,18 @@ impl<'a> TxbxHiddenContent<'a> {
     }
 
     fn visible(&self) -> bool {
-        self.move_from_depth == 0 && !self.placeholder.active() && !self.runs.iter().any(|run| run.hidden)
+        self.move_from_depth == 0
+            && !self.rows_and_cells.any_deleted()
+            && !self.placeholder.active()
+            && !self.runs.iter().any(|run| run.hidden)
     }
 
     /// Track an opening (`paired`) or self-closing tag, and return the tab or line break
     /// it stands for when it is neither a tracked tag nor inside hidden content.
     fn track(&mut self, local_name: &str, e: &BytesStart, paired: bool, in_tab_stops: bool) -> Option<char> {
+        if self.rows_and_cells.open(local_name, paired) {
+            return None;
+        }
         match local_name {
             "showingPlcHdr" => self.placeholder.apply_showing_placeholder(e),
             "moveFrom" | "del" if paired => self.move_from_depth += 1,
@@ -458,7 +517,7 @@ impl<'a> TxbxHiddenContent<'a> {
                 }
             }
             // DrawingML has an `a:cs` of its own.
-            "rFonts" | "cs" | "rtl"
+            "rFonts" | "cs" | "rtl" | "lang"
                 if e.name().as_ref().starts_with("w:")
                     && self.paragraph_properties_depth == 0
                     && self.run_property_change_depth == 0 =>
@@ -484,6 +543,9 @@ impl<'a> TxbxHiddenContent<'a> {
     }
 
     fn close(&mut self, local_name: &str) {
+        if self.rows_and_cells.close(local_name) {
+            return;
+        }
         match local_name {
             "moveFrom" | "del" => self.move_from_depth = self.move_from_depth.saturating_sub(1),
             "sdt" => self.placeholder.close_sdt(),
