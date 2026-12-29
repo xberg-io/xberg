@@ -9,6 +9,8 @@ minimumReleaseAgeExclude:
   - "@astrojs/telemetry@3.4.0"
   - astro@7.4.0 || 7.4.1
 overrides:
+  # Starlight 0.43 uses markdown-satteri 0.4; newer MDX requires 0.5. ~keep
+  "@astrojs/starlight>@astrojs/mdx": "8.1.2"
   # The plugin uses only isMatch, which picomatch provides without vulnerable braces. ~keep
   "starlight-llms-txt>micromatch": "npm:picomatch@4.0.7"
   "postcss-nested>postcss-selector-parser": "^7.1.8"

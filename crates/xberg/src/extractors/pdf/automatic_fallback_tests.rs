@@ -1,7 +1,7 @@
 use super::{ocr::OcrGateOutcome, with_native_page_acceptance};
 use crate::types::PageBoundary;
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 #[serial_test::serial]
 fn vlm_fallback_keeps_document_scope_even_with_the_default_backend() {
@@ -142,7 +142,7 @@ fn existing_skips_and_partial_page_selection_are_unchanged() {
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 #[serial_test::serial]
 fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
@@ -187,7 +187,7 @@ fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 #[serial_test::serial]
 fn automatic_page_acceptance_does_not_depend_on_the_output_format() {
@@ -208,7 +208,7 @@ fn automatic_page_acceptance_does_not_depend_on_the_output_format() {
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 #[serial_test::serial]
 fn automatic_page_acceptance_requires_page_uniform_native_preservation() {
@@ -469,7 +469,7 @@ fn fabricated_native_mappings_keep_the_whole_document_outcome() {
     );
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 #[serial_test::serial]
 fn a_registered_tesseract_replacement_does_not_gain_builtin_page_acceptance() {
@@ -502,7 +502,7 @@ fn a_registered_tesseract_replacement_does_not_gain_builtin_page_acceptance() {
     );
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn assert_registered_backend_identity() {
     struct RestoreBackend(std::sync::Arc<dyn crate::plugins::OcrBackend>);
     impl Drop for RestoreBackend {
@@ -533,7 +533,7 @@ fn assert_registered_backend_identity() {
     assert!(super::automatic_page_acceptance_supported(&config));
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 #[serial_test::serial]
 fn automatic_page_acceptance_handles_all_auto_rotate_states() {

@@ -232,6 +232,7 @@ fn validate_input_config_values(inputs: &serde_json::Value) -> Result<(), ApiErr
 #[serde(deny_unknown_fields)]
 pub(crate) struct JsonUnifiedExtractRequest {
     /// The documents to extract.
+    #[schema(min_items = 1)]
     inputs: Vec<JsonExtractInput>,
     /// Extraction settings merged over the server's.
     #[serde(default)]
@@ -312,20 +313,23 @@ pub(crate) struct JsonExtractInputObject {
     pdf_page_limit: Option<i64>,
 }
 
-/// The `multipart/form-data` body of the extract endpoints. It only describes the form, whose
-/// fields are read one by one.
+/// The `multipart/form-data` body of the extract endpoints. The decoded fields must supply at
+/// least one extraction input across `file`, `files`, `urls` and `inputs`.
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub(crate) struct ExtractMultipartForm {
     /// A document to extract; the field may repeat.
-    #[schema(value_type = Option<String>, format = Binary)]
+    #[schema(value_type = Option<String>, format = Binary, nullable = false)]
     file: Option<Vec<u8>>,
     /// Documents to extract; the field may repeat.
-    #[schema(value_type = Option<Vec<String>>, format = Binary)]
+    #[schema(value_type = Option<Vec<String>>, format = Binary, nullable = false, min_items = 1)]
     files: Option<Vec<u8>>,
-    /// A JSON string or array of strings.
+    /// A JSON URL string or array of URL strings. An empty array contributes no inputs.
+    #[schema(nullable = false)]
     urls: Option<String>,
-    /// JSON inputs, shaped as `inputs` of the JSON body.
+    /// A JSON input or array using the entries of the JSON body's `inputs` field.
+    /// An empty array contributes no inputs.
+    #[schema(nullable = false)]
     inputs: Option<String>,
     /// JSON extraction settings merged over the server's.
     config: Option<String>,

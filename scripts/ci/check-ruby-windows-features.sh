@@ -33,8 +33,9 @@ awk '/^windows-gnu-target = \[/,/^\]/' "$core_manifest" |
   grep -oE '"[a-z0-9-]+"' | tr -d '"' | sort -u >"$work/bundle"
 awk '/^\[features\]/,/^\[(dependencies|target)/' "$binding_manifest" |
   grep -oE '^[a-z0-9-]+ = \[' | sed 's/ = \[//' | sort -u >"$work/binding"
-grep "ruby_cargo_args" "$workflow" | sed 's/.*--features //' |
-  tr ',' '\n' | tr -d ' ' | grep -E '^[a-z0-9-]+$' | sort -u >"$work/selected"
+required="$(sed -nE 's/^[[:space:]]*ruby_required_features:[[:space:]]+([a-z0-9,-]+)$/\1/p' "$workflow")"
+selected="$(python3 "$repo_root/scripts/ci/select-ruby-windows-features.py" "$binding_manifest" "$required")"
+printf '%s\n' "$selected" | tr ',' '\n' | sort -u >"$work/selected"
 
 # Each set must be non-empty. An extraction that silently matched nothing would make every
 # comparison below trivially pass -- the same shape of vacuous green this check exists to catch.
@@ -50,9 +51,9 @@ done
 comm -12 "$work/bundle" "$work/binding" | comm -23 - "$work/selected" >"$work/missing"
 if [ -s "$work/missing" ]; then
   echo "error: windows-gnu-target enables these core features whose xberg-rb counterparts are NOT" >&2
-  echo "       in ruby_cargo_args, so the generated conversions will not compile:" >&2
+  echo "       selected for the release, so the generated conversions will not compile:" >&2
   sed 's/^/  - /' "$work/missing" >&2
-  echo "Add them to the Windows leg's ruby_cargo_args in .github/workflows/publish.yaml." >&2
+  echo "Add them to the Windows leg's ruby_required_features in .github/workflows/publish.yaml." >&2
   exit 1
 fi
 

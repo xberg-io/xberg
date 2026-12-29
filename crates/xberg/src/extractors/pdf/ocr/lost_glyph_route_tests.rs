@@ -164,6 +164,74 @@ fn should_keep_a_long_readable_page_with_unreadable_picture_words() {
     assert!(!decision.fallback, "picture labels over long prose keep native text");
 }
 
+/// Lost whole words inside prose route to OCR even when they are a small share of a long page. ~keep
+#[test]
+fn should_send_a_long_readable_page_with_lost_words_inside_prose_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(20);
+    let mut text = String::new();
+    for _ in 0..6 {
+        text.push_str(&format!(
+            "The {} team checks the valves near the gate before the meeting.\n",
+            "\u{FFFD}".repeat(7)
+        ));
+    }
+    text.push_str(&prose);
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.whole_word_garbage_char_count, 42);
+    assert_eq!(stats.prose_whole_word_garbage_char_count, 42);
+    assert!(
+        stats.garbage_char_count * 100 < stats.non_whitespace * 5,
+        "under five percent"
+    );
+    assert!(
+        stats.garbage_char_count * 100 >= stats.non_whitespace,
+        "at least one percent"
+    );
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "lost prose words must reach OCR");
+}
+
+/// A marker-only line that holds several lost words is a lost prose line, not a picture label. ~keep
+#[test]
+fn should_send_a_long_readable_page_with_a_lost_sentence_line_to_ocr() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(20);
+    let lost = vec!["\u{FFFD}".repeat(5); 6].join(" ");
+    let text = format!("{prose}\n{lost}");
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.prose_whole_word_garbage_char_count, 30);
+    assert!(
+        stats.garbage_char_count * 100 < stats.non_whitespace * 5,
+        "under five percent"
+    );
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(decision.fallback, "a lost sentence line must reach OCR");
+}
+
+/// Standalone and line-edge picture labels in the one-to-five percent band stay native. ~keep
+#[test]
+fn should_keep_a_long_readable_page_with_picture_labels_native() {
+    let thresholds = OcrQualityThresholds::default();
+    let prose = "The committee reviewed the plan for the new library and the budget. ".repeat(20);
+    let label = "\u{FFFD}".repeat(12);
+    let edge = format!("The committee reviewed the plan for the new library and the budget. {label}");
+    let text = format!("{prose}\n{label}\n{label}\n{edge}");
+    let stats = NativeTextStats::compute(&text, &thresholds);
+    assert_eq!(stats.whole_word_garbage_char_count, 36);
+    assert_eq!(stats.prose_whole_word_garbage_char_count, 0);
+    assert!(
+        stats.garbage_char_count * 100 < stats.non_whitespace * 5,
+        "under five percent"
+    );
+    assert!(
+        stats.garbage_char_count * 100 >= stats.non_whitespace,
+        "at least one percent"
+    );
+    let decision = evaluate_native_text_for_ocr(&text, Some(1), &thresholds);
+    assert!(!decision.fallback, "picture labels in the band keep native text");
+}
+
 /// Six standalone unreadable bullets on a readable page are markers, not a broken text layer. ~keep
 #[test]
 fn should_keep_a_readable_page_with_six_unreadable_bullets_native() {

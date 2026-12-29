@@ -94,6 +94,12 @@ impl OrgModeExtractor {
         }
     }
 
+    /// Uppercase is only a convention for Org keywords.
+    fn keyword_value<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
+        let (key, value) = line.strip_prefix("#+")?.split_once(':')?;
+        key.eq_ignore_ascii_case(keyword).then_some(value)
+    }
+
     /// Extract the document metadata from the directives at the top of an Org document.
     ///
     /// Looks for:
@@ -111,13 +117,13 @@ impl OrgModeExtractor {
         for line in org_text.lines().take(100) {
             let trimmed = line.trim();
 
-            if let Some(rest) = trimmed.strip_prefix("#+TITLE:") {
+            if let Some(rest) = Self::keyword_value(trimmed, "TITLE") {
                 let value = rest.trim().to_string();
                 additional.insert(
                     Cow::Borrowed(crate::types::metadata_keys::TITLE),
                     serde_json::json!(value),
                 );
-            } else if let Some(rest) = trimmed.strip_prefix("#+AUTHOR:") {
+            } else if let Some(rest) = Self::keyword_value(trimmed, "AUTHOR") {
                 let value = rest.trim().to_string();
                 additional.insert(
                     Cow::Borrowed(crate::types::metadata_keys::AUTHOR),
@@ -127,10 +133,10 @@ impl OrgModeExtractor {
                     Cow::Borrowed(crate::types::metadata_keys::AUTHORS),
                     serde_json::json!(vec![value]),
                 );
-            } else if let Some(rest) = trimmed.strip_prefix("#+DATE:") {
+            } else if let Some(rest) = Self::keyword_value(trimmed, "DATE") {
                 let value = rest.trim().to_string();
                 date = Some(value);
-            } else if let Some(rest) = trimmed.strip_prefix("#+KEYWORDS:") {
+            } else if let Some(rest) = Self::keyword_value(trimmed, "KEYWORDS") {
                 let value = rest.trim();
                 let keywords: Vec<&str> = value.split(',').map(|s| s.trim()).collect();
                 additional.insert(
@@ -1522,6 +1528,35 @@ mod tests {
         let metadata = OrgModeExtractor::extract_metadata(org_text);
 
         assert!(metadata.keywords.is_some());
+    }
+
+    #[test]
+    fn should_read_metadata_keywords_in_any_case() {
+        for org_text in [
+            "#+title: Notes\n#+author: Jane Roe\n#+date: 2026-01-05\n#+keywords: rust, org\n",
+            "#+Title: Notes\n#+Author: Jane Roe\n#+Date: 2026-01-05\n#+Keywords: rust, org\n",
+            "#+TITLE: Notes\n#+AUTHOR: Jane Roe\n#+DATE: 2026-01-05\n#+KEYWORDS: rust, org\n",
+        ] {
+            let metadata = OrgModeExtractor::extract_metadata(org_text);
+
+            assert_eq!(metadata.title.as_deref(), Some("Notes"), "{org_text:?}");
+            assert_eq!(metadata.authors, Some(vec!["Jane Roe".to_string()]), "{org_text:?}");
+            assert_eq!(
+                metadata.created_at.as_deref(),
+                Some("2026-01-05T00:00:00Z"),
+                "{org_text:?}"
+            );
+            assert_eq!(
+                metadata.keywords,
+                Some(vec!["rust".to_string(), "org".to_string()]),
+                "{org_text:?}"
+            );
+            assert!(
+                metadata.additional.is_empty(),
+                "{org_text:?}: {:?}",
+                metadata.additional
+            );
+        }
     }
 
     #[test]

@@ -493,6 +493,11 @@ Configuration is written with `ocr_mode`, so a file saved by 2.0 cannot be read 
 `--force-ocr` and `--disable-ocr` and the `XBERG_DISABLE_OCR` variable still exist. `extract` and `batch` also accept
 `--ocr-mode auto|scanned-pages|force|disabled`.
 
+## Tesseract region replay limit
+
+Move `source_region_max_calls` from a Tesseract stage's `backend_options` to `ocr.backend_options`. The limit applies
+to the entire document. An explicit Tesseract stage rejects a non-null value for this key.
+
 ## PaddleOCR settings
 
 `paddle_ocr_config` on `OcrConfig` and `OcrPipelineStage` is removed. Move its keys to `paddle_ocr_settings`, which is
@@ -941,6 +946,12 @@ that field. To get content offsets only, keep the entries without it. Rust struc
 `surface`. Redacted values in structured fields are returned as strings.
 
 ## LLM calls
+
+The default LLM client uses liter-llm 3.3. Named provider prefixes that previously fell back to
+OpenAI can now direct requests and credentials to the named provider. Set `llm.base_url` and
+supply the intended key if your requests must continue to reach a specific endpoint. Check the
+upstream release notes for removed routes, provider aliases, and the changed default ports for
+Docker Model Runner, Lemonade, and llama.cpp. [liter-llm 3.3.0 release notes](https://github.com/xberg-io/liter-llm/releases/tag/v3.3.0)
 
 - A reply that does not match the requested JSON schema is an error, and so is a schema that does not compile.
 - A reply cut off at the token limit is an error for translation, structured extraction, classification, LLM NER and

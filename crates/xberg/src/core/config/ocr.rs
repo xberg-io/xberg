@@ -11,7 +11,7 @@ use super::formats::OutputFormat;
 use crate::core::config_validation::validate_ocr_backend_in;
 use crate::error::XbergError;
 use crate::plugins::registry::TESSERACT;
-#[cfg(all(paddle_ocr, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(paddle_ocr, feature = "ocr-pipeline", feature = "pdf"))]
 use crate::plugins::registry::backend_is;
 use crate::plugins::set::{PluginSet, default_plugin_set};
 use crate::types::OcrElementConfig;
@@ -579,12 +579,16 @@ pub struct OcrPipelineStage {
     /// A built-in backend accepts a closed set of keys: an unknown or wrongly
     /// typed key is a validation error. Every built-in accepts `use_cache` and
     /// `source_dpi`; `tesseract` adds `source_region_reconciliation`,
-    /// `source_region_recovery` and `source_region_max_calls`; `paddle-ocr` adds
+    /// `source_region_recovery`; `paddle-ocr` adds
     /// `deskew`, `paddle_ruled_punctuation`, `paddle_ruled_row_recovery` and
     /// `paddle_ruled_word_recovery`; `sceptre` adds `deskew`, `detection`,
     /// `recognition`, `concurrency` and `model`; the candle backends have their
     /// own typed options. A registered custom backend receives the object
     /// unchanged.
+    ///
+    /// Set the `source_region_max_calls` key in the document-level OCR backend
+    /// options to limit source-region calls across the document. An explicit
+    /// Tesseract stage rejects a non-null value for this key.
     ///
     /// Example (custom backend):
     /// ```json
@@ -621,10 +625,7 @@ pub(crate) const PAGE_NUMBER_BACKEND_OPTION: &str = "page_number";
 ///
 /// Both routes that read a picture the PDF places on a page use it: the page-render route for a
 /// page-covering scan, and the embedded-picture route for every placed picture.
-#[cfg(any(
-    all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-))]
+#[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
 pub(crate) fn with_source_dpi<'a>(
     plugins: &crate::plugins::set::PluginSet,
     config: &'a OcrConfig,
@@ -653,10 +654,7 @@ pub(crate) fn with_source_dpi<'a>(
 /// Record the true document page number on `config`, for the routes that know which page of a
 /// multi-page document they are reading. Page 1 stays unset because it is the default
 /// `TesseractConfig::page_number`.
-#[cfg(any(
-    all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-))]
+#[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
 pub(crate) fn stamp_page_number_hint(
     plugins: &crate::plugins::set::PluginSet,
     config: &mut OcrConfig,
@@ -671,7 +669,7 @@ pub(crate) fn stamp_page_number_hint(
 
 /// `config` carrying `page_number` as its per-call page-number hint, or borrowed unchanged when
 /// the page has nothing beyond the default to report.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) fn with_page_number_hint<'a>(
     plugins: &crate::plugins::set::PluginSet,
     config: &'a OcrConfig,
@@ -737,7 +735,7 @@ impl Default for OcrPipelineStage {
 /// from the [`OcrConfig`] that produced the pipeline (see [`OcrConfig::pipeline_selection`]),
 /// so keeping it off the binding-facing config avoids a public API break and a full
 /// binding regeneration for a behavior-only fix (#1341).
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum OcrPipelineSelection {
     /// Return the highest-scoring stage result (default).
@@ -1710,7 +1708,7 @@ impl OcrConfig {
         }
     }
 
-    #[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+    #[cfg(any(feature = "ocr", pdf_ocr))]
     pub(crate) fn apply_public_element_policy(&self, document: &mut crate::types::ExtractedDocument) {
         document.ocr_elements = self.select_public_elements(std::mem::take(&mut document.ocr_elements));
     }
@@ -1841,7 +1839,7 @@ impl OcrConfig {
                 )?;
                 validate_tesseract_tuning(stage.tesseract_config.as_ref())?;
                 validate_preprocessing(stage.preprocessing.as_ref())?;
-                validate_backend_owned_options(&stage.backend, stage.backend_options.as_ref(), self.call_context)?;
+                validate_stage_backend_options(stage, self.call_context)?;
             }
         } else if self.vlm_fallback != VlmFallbackPolicy::Disabled && self.vlm_config.is_none() {
             return Err(XbergError::validation(
@@ -1896,10 +1894,7 @@ impl OcrConfig {
     /// one is not built in. Options that are not a JSON object are the caller's to keep.
     ///
     /// Reads the OCR backend registry, so the caller must not hold its lock.
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     pub(crate) fn publish_call_hint(
         &mut self,
         plugins: &crate::plugins::set::PluginSet,
@@ -1920,7 +1915,7 @@ impl OcrConfig {
 
     /// Publish the recorded hints again, after [`Self::backend_options`] has been replaced. A
     /// `source_dpi` that the new options state is kept.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn republish_call_hints(&mut self, plugins: &crate::plugins::set::PluginSet) {
         let context = self.call_context;
         let states_source_dpi = self
@@ -1968,7 +1963,7 @@ impl OcrConfig {
     ///
     /// The native Tesseract backend reads the noise threshold of the script retry from it, so
     /// the method exists under `ocr` alone as well as on the PDF route.
-    #[cfg(any(feature = "ocr", all(feature = "ocr-pipeline", feature = "pdf")))]
+    #[cfg(any(feature = "ocr", pdf_ocr))]
     pub(crate) fn effective_thresholds(&self) -> OcrQualityThresholds {
         self.quality_thresholds.clone().unwrap_or_default()
     }
@@ -1991,7 +1986,7 @@ impl OcrConfig {
     ///
     /// Explicit non-default backend selections are honored as-is — a silent
     /// paddleocr fallback would mask errors from the chosen backend.
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn effective_pipeline(&self) -> Option<OcrPipelineConfig> {
         if self.pipeline.is_some() {
             return self.pipeline.clone();
@@ -2071,7 +2066,7 @@ impl OcrConfig {
     ///
     /// Extracted so the vlm_fallback paths can fall through cleanly without
     /// duplicating the paddle-ocr conditional compilation block.
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(pdf_ocr)]
     fn effective_pipeline_classical(&self) -> Option<OcrPipelineConfig> {
         #[cfg(paddle_ocr)]
         {
@@ -2128,7 +2123,7 @@ impl OcrConfig {
     /// result should be the last non-empty stage rather than the highest-scoring one
     /// (#1341). Explicit pipelines and the classical paddle auto-fallback keep the
     /// score-based selection. Mirrors the branch structure of [`Self::effective_pipeline`].
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn pipeline_selection(&self) -> OcrPipelineSelection {
         // Explicit pipelines keep score-based selection regardless of vlm_fallback
         // (they take precedence in `effective_pipeline`).
@@ -2187,6 +2182,23 @@ fn validate_preprocessing(preprocessing: Option<&crate::types::ImagePreprocessin
     )
 }
 
+/// Reject a stage-level document budget before validating the backend's own options.
+fn validate_stage_backend_options(stage: &OcrPipelineStage, call_context: OcrCallContext) -> Result<(), XbergError> {
+    if stage.backend.eq_ignore_ascii_case(TESSERACT)
+        && stage
+            .backend_options
+            .as_ref()
+            .and_then(|options| options.get("source_region_max_calls"))
+            .is_some_and(|value| !value.is_null())
+    {
+        return Err(XbergError::validation(
+            "ocr.pipeline.stages[].backend_options.source_region_max_calls is a document-wide setting. \
+             Set ocr.backend_options.source_region_max_calls instead.",
+        ));
+    }
+    validate_backend_owned_options(&stage.backend, stage.backend_options.as_ref(), call_context)
+}
+
 /// Check the options of a built-in backend against the closed set it reads. A backend that is not
 /// built in receives its options as they are.
 fn validate_backend_owned_options(
@@ -2205,7 +2217,12 @@ fn validate_backend_owned_options(
             parse_caller_options::<options::PaddleOptions>(PADDLE_OCR, backend_options, call_context).map(drop)
         }
         Some(SCEPTRE) => {
-            parse_caller_options::<options::SceptreOptions>(SCEPTRE, backend_options, call_context).map(drop)
+            let options = parse_caller_options::<options::SceptreOptions>(SCEPTRE, backend_options, call_context)?;
+            #[cfg(all(sceptre_ocr, not(target_arch = "wasm32")))]
+            crate::sceptre_ocr::parse_sceptre_sections(&options).map_err(XbergError::validation)?;
+            #[cfg(not(all(sceptre_ocr, not(target_arch = "wasm32"))))]
+            drop(options);
+            Ok(())
         }
         Some(VLM) => parse_caller_options::<options::VlmOptions>(VLM, backend_options, call_context).map(drop),
         // The candle backends own their option types, which exist only in builds that compile them.
@@ -2301,10 +2318,7 @@ fn default_eng() -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     fn config_with_options(options: Option<serde_json::Value>) -> OcrConfig {
         OcrConfig {
             backend_options: options,
@@ -2313,10 +2327,7 @@ mod tests {
     }
 
     // The set holds no backend: other tests hold public backends named `tesseract` in the default one. ~keep
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     #[test]
     fn a_proven_resolution_reaches_a_built_in_backend_through_the_call_context() {
         let plugins = crate::plugins::set::PluginSet::without_ocr_backends();
@@ -2330,10 +2341,7 @@ mod tests {
         assert_eq!(from_none.backend_options, None);
     }
 
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     #[test]
     fn a_custom_backend_also_receives_the_proven_resolution_in_its_options() {
         let base = OcrConfig {
@@ -2350,10 +2358,10 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     struct StandInBackend;
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     impl crate::plugins::Plugin for StandInBackend {
         fn name(&self) -> &str {
             "paddle-ocr"
@@ -2369,7 +2377,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[async_trait::async_trait]
     impl crate::plugins::OcrBackend for StandInBackend {
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::types::ExtractedDocument> {
@@ -2383,7 +2391,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[test]
     fn a_backend_standing_in_for_a_built_in_one_receives_the_hints_in_its_options() {
         let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(std::sync::Arc::new(StandInBackend));
@@ -2402,7 +2410,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[test]
     fn replaced_options_get_the_recorded_hints_and_keep_a_stated_resolution() {
         let mut config = OcrConfig {
@@ -2428,10 +2436,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     #[test]
     fn a_caller_set_resolution_or_no_proof_leaves_the_config_alone() {
         use std::borrow::Cow;
@@ -2456,10 +2461,7 @@ mod tests {
         ));
     }
 
-    #[cfg(any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    ))]
+    #[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
     #[test]
     fn options_that_are_not_an_object_are_kept() {
         let base = config_with_options(Some(serde_json::json!("opaque")));
@@ -2814,7 +2816,7 @@ mod tests {
         assert_eq!(french.tesseract_languages(), ["fra"]);
     }
 
-    #[cfg(all(paddle_ocr, feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(all(paddle_ocr, feature = "pdf", feature = "ocr-pipeline"))]
     #[test]
     fn should_not_add_a_paddle_fallback_stage_for_a_language_paddle_cannot_read() {
         let pipeline = from_json(serde_json::json!({"language": "cat"}))
@@ -3384,7 +3386,7 @@ model_tier = "server"
         );
     }
 
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(pdf_ocr)]
     #[test]
     fn should_leave_the_stage_language_unset_for_an_english_alias() {
         let config = OcrConfig {
@@ -4222,6 +4224,50 @@ model_tier = "server"
     }
 
     #[test]
+    fn validate_rejects_a_document_budget_on_an_explicit_tesseract_stage() {
+        for value in [serde_json::json!(0), serde_json::json!(2), serde_json::json!("2")] {
+            let config: OcrConfig = serde_json::from_value(serde_json::json!({
+                "pipeline": { "stages": [{
+                    "backend": "TESSERACT",
+                    "backend_options": { "source_region_max_calls": value }
+                }] }
+            }))
+            .unwrap();
+            let error = config.validate().expect_err("stage cannot set the document budget");
+            assert!(
+                error
+                    .to_string()
+                    .contains("ocr.backend_options.source_region_max_calls"),
+                "{error}"
+            );
+        }
+
+        for options in [
+            serde_json::json!({}),
+            serde_json::json!({ "source_region_max_calls": null }),
+        ] {
+            let config: OcrConfig = serde_json::from_value(serde_json::json!({
+                "pipeline": { "stages": [{ "backend": "tesseract", "backend_options": options }] }
+            }))
+            .unwrap();
+            config.validate().expect("an unset stage budget is accepted");
+        }
+
+        let custom: OcrPipelineStage = serde_json::from_value(serde_json::json!({
+            "backend": "custom", "backend_options": { "source_region_max_calls": 2 }
+        }))
+        .unwrap();
+        validate_stage_backend_options(&custom, OcrCallContext::default())
+            .expect("custom backend options remain untouched");
+
+        let document: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "tesseract", "backend_options": { "source_region_max_calls": 2 }
+        }))
+        .unwrap();
+        document.validate().expect("document-level budget remains accepted");
+    }
+
+    #[test]
     fn validate_accepts_document_level_backend_options_next_to_a_pipeline() {
         let pipeline: OcrPipelineConfig =
             serde_json::from_value(serde_json::json!({"stages": [{"backend": "tesseract"}]})).unwrap();
@@ -4571,6 +4617,48 @@ model_tier = "server"
             let error = config.validate().expect_err("an unknown option must not be ignored");
             assert!(error.to_string().contains("use_cahce"), "{error}");
         }
+    }
+
+    #[cfg(all(sceptre_ocr, not(target_arch = "wasm32")))]
+    #[test]
+    fn validate_checks_nested_sceptre_options_at_the_top_level_and_on_a_stage() {
+        for (section, value, invalid_field) in [
+            ("detection", serde_json::json!({"canvas_size": "large"}), None),
+            ("recognition", serde_json::json!({"typo": true}), Some("typo")),
+            ("concurrency", serde_json::json!({"max_threads": -1}), None),
+            ("model", serde_json::json!({"backend": "unknown"}), Some("unknown")),
+        ] {
+            let backend = serde_json::json!({
+                "backend": "sceptre",
+                "backend_options": { (section): value },
+            });
+            for input in [
+                backend.clone(),
+                serde_json::json!({ "pipeline": { "stages": [backend] } }),
+            ] {
+                let config: OcrConfig = serde_json::from_value(input).expect("options parse from JSON");
+                let error = config.validate().expect_err("invalid nested Sceptre options");
+                let XbergError::Validation { message, .. } = error else {
+                    panic!("expected a validation error, got {error}");
+                };
+                assert!(message.contains(&format!("backend_options.{section}")), "{message}");
+                if let Some(invalid_field) = invalid_field {
+                    assert!(message.contains(invalid_field), "{message}");
+                }
+            }
+        }
+
+        let config: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "sceptre",
+            "backend_options": {
+                "detection": {"canvas_size": 1024},
+                "recognition": null,
+                "concurrency": {},
+                "model": {"detector_path": "detector.onnx", "recognizer_path": "recognizer.onnx"}
+            }
+        }))
+        .expect("options parse from JSON");
+        config.validate().expect("valid nested Sceptre options");
     }
 
     #[test]
