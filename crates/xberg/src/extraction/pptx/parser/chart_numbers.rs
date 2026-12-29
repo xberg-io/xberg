@@ -19,8 +19,8 @@ pub(super) fn is_cache(node: Node<'_, '_>) -> bool {
 }
 
 /// Texts of one cached series in point number order, with an empty entry for each blank point up to
-/// the point count, so that every value keeps its position. A series with an unnumbered point is read
-/// in file order without empty entries.
+/// the point count or the last point, so that every value keeps its position. A series with an
+/// unnumbered point is read in file order without empty entries.
 pub(super) fn cache_entries(
     cache: Node<'_, '_>,
     blank_budget: &mut usize,
@@ -48,6 +48,7 @@ pub(super) fn cache_entries(
         }
     }
 
+    let last_slot = numbered.keys().next_back().map_or(0, |index| index.saturating_add(1));
     let mut entries = Vec::new();
     for (index, text) in numbered {
         if let Some(text) = text {
@@ -59,7 +60,8 @@ pub(super) fn cache_entries(
         .children()
         .find(|node| is_chart_element(node, "ptCount"))
         .and_then(|node| number_attribute(node, "val"));
-    add_blanks(&mut entries, count.unwrap_or(0), blank_budget, unpositioned);
+    let slots = count.unwrap_or(0).max(last_slot);
+    add_blanks(&mut entries, slots, blank_budget, unpositioned);
     entries
 }
 

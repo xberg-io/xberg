@@ -1,10 +1,14 @@
 use super::parse_chart_text;
 
 fn chart_text(body: &str) -> Option<String> {
+    chart_text_and_flag(body).0
+}
+
+fn chart_text_and_flag(body: &str) -> (Option<String>, bool) {
     let xml = format!(
         r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>{body}</c:chart></c:chartSpace>"#
     );
-    parse_chart_text(xml.as_bytes()).expect("valid chart XML").0
+    parse_chart_text(xml.as_bytes()).expect("valid chart XML")
 }
 
 fn cache(values: &[&str], kind: &str) -> String {
@@ -148,7 +152,7 @@ fn should_leave_charts_without_blank_points_unchanged() {
 fn should_ignore_a_point_index_that_is_out_of_range() {
     for (xml, expected) in [
         (
-            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:val><c:numRef><c:numCache><c:ptCount val="1"/><c:pt idx="18446744073709551615"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:chart></c:chartSpace>"#,
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:val><c:numRef><c:numCache><c:ptCount val="1"/><c:pt idx="4294967295"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:chart></c:chartSpace>"#,
             "(remaining entries unpositioned), 1",
         ),
         (
@@ -301,14 +305,18 @@ fn spare_rows(point_count: &str, series: usize) -> String {
 #[test]
 fn should_not_mark_spare_rows_that_nothing_follows() {
     for (point_count, series) in [("600", 1), ("300", 2)] {
-        let text = chart_text(&spare_rows(point_count, series)).expect("text");
+        let (text, unpositioned) = chart_text_and_flag(&spare_rows(point_count, series));
+        let text = text.expect("text");
         assert!(!text.contains("unpositioned"), "{point_count} x {series}: {text}");
+        assert!(!unpositioned, "{point_count} x {series}");
     }
 }
 
 #[test]
 fn should_mark_spare_rows_that_an_entry_follows() {
-    let text = chart_text(&spare_rows("600", 2)).expect("text");
+    let (text, unpositioned) = chart_text_and_flag(&spare_rows("600", 2));
+    let text = text.expect("text");
+    assert!(unpositioned);
     assert_eq!(text.matches("(remaining entries unpositioned)").count(), 1, "{text}");
     assert!(text.contains("(remaining entries unpositioned), S24, North"), "{text}");
 }
@@ -326,4 +334,39 @@ fn should_keep_the_text_of_a_repeated_point_number_over_a_blank_repeat() {
 fn should_keep_a_label_that_reads_like_the_unpositioned_mark() {
     let label = "(remaining entries unpositioned)";
     assert_eq!(chart_text(&cache(&[label], "strCache")), Some(label.to_string()));
+}
+
+fn points_without_count(points: &[(&str, &str)], kind: &str) -> String {
+    let points = points
+        .iter()
+        .map(|(index, value)| format!(r#"<c:pt idx="{index}"><c:v>{value}</c:v></c:pt>"#))
+        .collect::<String>();
+    format!("<c:{kind}>{points}</c:{kind}>")
+}
+
+#[test]
+fn should_keep_explicit_blank_points_at_the_end_without_a_point_count() {
+    let values = points_without_count(&[("0", "1"), ("1", "2"), ("2", "3")], "numCache");
+    for (labels, expected) in [
+        (vec![("0", "North"), ("1", "")], "S24, North, , 1, 2, 3"),
+        (vec![("0", "North"), ("1", ""), ("2", "")], "S24, North, , , 1, 2, 3"),
+        (vec![("0", ""), ("1", ""), ("2", "")], "S24, , , , 1, 2, 3"),
+    ] {
+        let categories = points_without_count(&labels, "strCache");
+        assert_eq!(
+            chart_text_and_flag(&sales_series(&categories, &values)),
+            (Some(expected.to_string()), false)
+        );
+    }
+}
+
+#[test]
+fn should_limit_explicit_blank_points_without_a_point_count() {
+    let far = points_without_count(&[("0", "North"), ("4294967295", "")], "strCache");
+    assert_eq!(chart_text_and_flag(&far), (Some("North".to_string()), false));
+    let (text, unpositioned) = chart_text_and_flag(&sales_series(&far, &cache(&["1"], "numCache")));
+    assert_eq!(text.as_deref(), Some("S24, North, (remaining entries unpositioned), 1"));
+    assert!(unpositioned);
+    let blank = points_without_count(&[("0", ""), ("1", "")], "strCache");
+    assert_eq!(chart_text_and_flag(&blank), (None, false));
 }
