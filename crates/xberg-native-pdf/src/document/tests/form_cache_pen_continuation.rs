@@ -105,3 +105,18 @@ fn a_form_between_two_runs_ends_the_run_the_pen_sets_back_into() {
         "the space sits at the pen, not at an end read across the form: {texts:?}"
     );
 }
+
+#[test]
+fn a_replayed_form_keeps_stretched_glyphs_in_one_run() {
+    // At 10 points Courier advances six points per digit. The stretched advance of 24
+    // exceeds the unstretched gap threshold of 20 points without separating cells.
+    let bytes = super::common::build_forms_pdf(
+        "/Form Do",
+        &[("Form", "[0 0 600 800]", "BT /F2 10 Tf 4 0 0 1 72 500 Tm (4821) Tj ET")],
+    );
+    let document = PdfDocument::from_bytes(bytes).expect("open the form page");
+    assert_eq!(runs(&document), "4821");
+    assert_eq!(document.xobject_spans_cache.lock().unwrap().len(), 1);
+    document.clear_completed_span_caches();
+    assert_eq!(runs(&document), "4821");
+}
