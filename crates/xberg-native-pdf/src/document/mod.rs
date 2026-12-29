@@ -183,6 +183,9 @@ pub(crate) use crate::cache::BoundedEntryCache;
 
 pub(crate) type ExtractorFonts = HashMap<String, Arc<crate::fonts::FontInfo>>;
 
+/// Whether a form holds the `/PlacedPDF` tag, and the XObjects that it names. ~keep
+pub(crate) type PlacedTagSearch = (bool, Arc<[ObjectRef]>);
+
 /// Key prefix for a form-local font, so spans of two forms that reuse one
 /// resource name keep their own font after the form scope closes. ~keep
 pub(crate) const FORM_FONT_KEY_PREFIX: &str = "\u{1}form:";
@@ -1059,6 +1062,12 @@ pub struct PdfDocument {
     /// shared graphics-only XObjects (watermarks, logos, chart elements) are
     /// decompressed and scanned at most once across the entire document.
     pub(crate) xobject_text_free_cache: Mutex<HashSet<ObjectRef>>,
+    /// What the search for a `/PlacedPDF` tag found in each XObject that it read, so that a page
+    /// does not read again what an earlier page did. ~keep
+    pub(crate) placed_tag_forms: Mutex<HashMap<ObjectRef, PlacedTagSearch>>,
+    /// The XObjects that the search read, for the test of the line above. ~keep
+    #[cfg(test)]
+    pub(crate) placed_tag_searches: AtomicUsize,
     /// Cache of decompressed Form XObject streams. Bounded at 50MB total.
     /// Avoids repeated FlateDecode decompression of shared Form XObjects.
     pub(crate) xobject_stream_cache: Mutex<HashMap<ObjectRef, std::sync::Arc<Vec<u8>>>>,
@@ -1120,6 +1129,13 @@ pub struct PdfDocument {
     /// White text spans dropped over unpainted page area, by page index: the most any one read of
     /// the page dropped (`PdfDocument::dropped_white_text_spans`).
     dropped_white_text: Mutex<HashMap<usize, usize>>,
+    /// Judge `/PlacedPDF` text by what the page shows, as the reader of the added text does.
+    pub(crate) placed_text_by_visibility: AtomicBool,
+    /// Set by a read that met a `/PlacedPDF` tag.
+    pub(crate) saw_placed_text: AtomicBool,
+    /// A second reader of these bytes that judges placed text by what the page shows, made on first
+    /// use (`PdfDocument::shown_placed_spans`).
+    pub(crate) shown_reader: std::sync::OnceLock<Option<Box<PdfDocument>>>,
     /// Small-text density evidence for a single-page document.
     small_painted_text: std::sync::OnceLock<bool>,
     /// Per-page character cache for the unfiltered (`extract_chars`) result.
@@ -2203,6 +2219,7 @@ mod pagination_separators;
 pub(crate) mod painted;
 mod paths;
 mod picture_text;
+mod placed_added;
 mod reading_order;
 mod rect_api;
 mod redaction;
