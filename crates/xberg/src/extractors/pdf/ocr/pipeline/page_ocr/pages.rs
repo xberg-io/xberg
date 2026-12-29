@@ -154,6 +154,8 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
             #[cfg(feature = "pdf")]
+            mut sideways_table_page_boxes,
+            #[cfg(feature = "pdf")]
             mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
@@ -800,6 +802,13 @@ impl PageOcrContext<'_> {
         }
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
         let page_tables_from = collected_tables.len();
+        #[cfg(feature = "pdf")]
+        let primary_tables_have_page_boxes = !backend_tables.is_empty()
+            && table_page_box.is_some()
+            && page_index_offset == 0
+            && detached_page.is_none()
+            && xobject_document.is_none()
+            && lazy_pdf_render_state.is_some();
         collected_tables.append(&mut backend_tables);
 
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1289,6 +1298,8 @@ impl PageOcrContext<'_> {
             } else {
                 RecognizedTableFrame::ImagePixels
             };
+            #[cfg(feature = "pdf")]
+            let tables_before_recognition = collected_tables.len();
             append_recognized_tables(
                 &recognized_tables,
                 document_page_number,
@@ -1296,6 +1307,9 @@ impl PageOcrContext<'_> {
                 &mut collected_tables,
                 &mut collected_table_grids,
             );
+            // Read the count here: a table that leaves below must not hide a table that recognition added.
+            #[cfg(feature = "pdf")]
+            let recognition_added_no_table = collected_tables.len() == tables_before_recognition;
             // The engine and the layout model can both build a table from the same words of the read.
             super::table_words::drop_tables_held_by_another(
                 &mut collected_tables,
@@ -1515,6 +1529,14 @@ impl PageOcrContext<'_> {
                     paragraph_rasters[page_idx] = layout_paragraph_scale
                         .is_none()
                         .then_some((ocr_layout_width, ocr_layout_height));
+                    if primary_tables_have_page_boxes
+                        && !xobject_trigger.needs_fallback
+                        && ocr_scaled_detection.is_none()
+                        && layout_paragraph_scale.is_none()
+                        && recognition_added_no_table
+                    {
+                        sideways_table_page_boxes[page_idx] = table_page_box;
+                    }
                 }
                 all_page_paragraphs[page_idx] = Some(paragraphs);
                 detached_page_scales[page_idx] = detached_paragraph_scale;
@@ -1714,6 +1736,8 @@ impl PageOcrContext<'_> {
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
                 #[cfg(feature = "pdf")]
+                sideways_table_page_boxes,
+                #[cfg(feature = "pdf")]
                 page_turns,
                 public_ocr_pages,
                 ocr_page_heights,
@@ -1852,6 +1876,11 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             {
                 paragraph_rasters[page_idx] = Some(raster_px);
+                // Both boxes come from this read at the same processed resolution.
+                // Detached pages and pages with a secondary image read have other frames.
+                if primary_tables_have_page_boxes && !xobject_trigger.needs_fallback {
+                    sideways_table_page_boxes[page_idx] = table_page_box;
+                }
             }
             all_page_paragraphs[page_idx] = Some(paragraphs);
             detached_page_scales[page_idx] = detached_paragraph_scale;
@@ -2050,6 +2079,8 @@ impl PageOcrContext<'_> {
             detached_page_scales,
             #[cfg(feature = "pdf")]
             paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            sideways_table_page_boxes,
             #[cfg(feature = "pdf")]
             page_turns,
             public_ocr_pages,

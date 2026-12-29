@@ -13,6 +13,7 @@ pub(crate) mod images;
 pub(crate) mod limits;
 pub(crate) mod math_latex;
 pub(crate) mod metadata;
+pub(crate) mod placed_additions;
 #[cfg(feature = "pdf")]
 pub(crate) mod proven_dpi;
 pub(crate) mod span_geometry;
