@@ -83,6 +83,13 @@ impl Baseline {
         }
     }
 
+    /// Map a word centre from the flattened run frame into page coordinates.
+    pub(super) fn page_centre(&self, bbox: &Rect) -> (f32, f32) {
+        let centre = bbox.center();
+        let (dx, dy) = (centre.x - self.x, centre.y - self.y);
+        (self.x + dx * self.cos - dy * self.sin, self.y + dx * self.sin + dy * self.cos)
+    }
+
     pub(super) fn anchor_piece(&self, bbox: Rect) -> Rect {
         let advance = bbox.x - self.x;
         Rect::new(

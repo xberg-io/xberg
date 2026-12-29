@@ -42,9 +42,9 @@ crate-type = ["lib"]
 [features]
 default = ["static-linking"]
 build-tesseract = ["cc", "cmake", "reqwest", "zip"]
-build-tesseract-wasm = ["cc", "cmake", "reqwest", "zip"]
+build-tesseract-wasm = ["cc", "cmake", "dep:miniz_oxide", "reqwest", "zip"]
 # Bundle eng.traineddata into the compiled crate so WASM builds can run OCR
-# without runtime tessdata loading. Uses ~4 MB of binary size (tessdata_fast).
+# without runtime tessdata loading. The WASI build embeds it compressed.
 bundle-tessdata-eng = []
 static-linking = ["build-tesseract"]
 dynamic-linking = ["build-tesseract", "dep:pkg-config", "dep:vcpkg"]
@@ -58,10 +58,14 @@ system-linking = ["dynamic-linking"]
 [dependencies]
 thiserror = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+miniz_oxide = { version = "0.9.1", default-features = false, optional = true }
+
 [build-dependencies]
 cc = { version = "^1.16.0", optional = true }
 cmake = { version = "0.1.58", optional = true }
 libc = { workspace = true }
+miniz_oxide = { version = "0.9.1", optional = true }
 pkg-config = { version = "0.3.34", optional = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }

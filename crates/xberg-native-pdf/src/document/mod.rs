@@ -19,6 +19,13 @@ use std::sync::{Mutex, Weak};
 
 pub(crate) use crate::cache::MutexExt;
 
+/// A snapshot of the second reader and the parent state it was built for.
+#[derive(Default)]
+struct ShownReaderState {
+    generation: u64,
+    reader: Option<Arc<PdfDocument>>,
+}
+
 /// Reading order mode for span extraction.
 ///
 /// Controls how text spans are sorted after extraction from a PDF page.
@@ -183,8 +190,13 @@ pub(crate) use crate::cache::BoundedEntryCache;
 
 pub(crate) type ExtractorFonts = HashMap<String, Arc<crate::fonts::FontInfo>>;
 
-/// Whether a form holds the `/PlacedPDF` tag, and the XObjects that it names. ~keep
-pub(crate) type PlacedTagSearch = (bool, Arc<[ObjectRef]>);
+/// The resource-independent result of a placed-tag scan of one Form.
+#[derive(Clone)]
+pub(crate) struct PlacedTagSearch {
+    pub(crate) holds_tag: bool,
+    pub(crate) drawn_names: Arc<[Arc<str>]>,
+    pub(crate) decoded_len: usize,
+}
 
 /// Key prefix for a form-local font, so spans of two forms that reuse one
 /// resource name keep their own font after the form scope closes. ~keep
@@ -1133,9 +1145,8 @@ pub struct PdfDocument {
     pub(crate) placed_text_by_visibility: AtomicBool,
     /// Set by a read that met a `/PlacedPDF` tag.
     pub(crate) saw_placed_text: AtomicBool,
-    /// A second reader of these bytes that judges placed text by what the page shows, made on first
-    /// use (`PdfDocument::shown_placed_spans`).
-    pub(crate) shown_reader: std::sync::OnceLock<Option<Box<PdfDocument>>>,
+    /// The second reader of these bytes, invalidated when its copied state changes.
+    shown_reader_state: Mutex<ShownReaderState>,
     /// Small-text density evidence for a single-page document.
     small_painted_text: std::sync::OnceLock<bool>,
     /// Per-page character cache for the unfiltered (`extract_chars`) result.

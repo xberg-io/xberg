@@ -112,6 +112,13 @@ impl PageRenderer {
         // CharProcs content stream painted under FontMatrix ×
         // text-space × CTM (ISO 32000-1 §9.6.5). It is handled
         // here because it re-enters the content-stream renderer. ~keep
+        // A margin proof removes Type 3 glyph programs as well as outline ink.
+        // Type 3 rendering uses this same measurement to advance the text matrix.
+        if self.text_ink_suppressed && self.suppress_type3_ink && self.current_font_is_type3(st.gs_stack.current()) {
+            let advance = self.measure_text_run(run, st.gs_stack.current());
+            st.gs_stack.current_mut().advance_text_matrix(advance);
+            return Ok(());
+        }
         if self.try_show_type3_run(pixmap, st, env, run)? {
             return Ok(());
         }
