@@ -1877,65 +1877,13 @@ impl FontInfo {
             let (mut parsed_enc, mut multi_map, glyph_names) =
                 Self::parse_encoding(&resolved_enc_obj, doc, font_program_enc_cache.as_ref(), is_type3)?;
 
-            // When /Encoding is a named encoding (e.g., /WinAnsiEncoding) AND the font
-            // has an embedded program, merge the font program's encoding. Per ISO 32000-1
-            // §9.6.6.1 the named encoding is the base, so the program's built-in encoding
-            // only fills the codes the named encoding leaves undefined. ~keep
-            if matches!(parsed_enc, Encoding::Standard(_))
+            // The named encoding wins; the program can fill only its undefined codes. ~keep
+            if let Encoding::Standard(std_name) = &parsed_enc
                 && let Some(prog_enc) = &font_program_enc_cache
+                && let Some(merged) =
+                    Self::merge_named_font_program_encoding(std_name, prog_enc, &mut multi_map, base_font)
             {
-                let std_name = match &parsed_enc {
-                    Encoding::Standard(n) => n.clone(),
-                    _ => "StandardEncoding".to_string(),
-                };
-
-                // Decide whether the embedded program's built-in encoding is a
-                // meaningful text encoding (a few non-standard slots to overlay,
-                // e.g. space at 0xCA) or a re-indexed *cipher* — a subset font's
-                // own glyph ordering that bears no relation to the producer's
-                // declared named base encoding. Overlaying a cipher rewrites every
-                // mapped code into mojibake. Discriminate by agreement: count how
-                // many program codes resolve to the SAME character the named base
-                // already gives. A real encoding agrees on most; a cipher on
-                // almost none. ~keep
-                let looks_like_cipher = builtin_encoding_looks_like_cipher(prog_enc, &std_name);
-
-                if looks_like_cipher {
-                    tracing::debug!(
-                        "Font '{base_font}': built-in encoding disagrees with {std_name} on most overlapping codes — treating as a subset cipher and keeping the named encoding"
-                    );
-                } else {
-                    tracing::debug!(
-                        "Font '{}': merging {} font program encoding entries with {}",
-                        base_font,
-                        prog_enc.len(),
-                        std_name,
-                    );
-                    let mut custom_map: HashMap<u8, char> = HashMap::new();
-                    for code in 0u8..=255 {
-                        let Some(unicode_str) = standard_encoding_lookup(&std_name, code) else {
-                            continue;
-                        };
-                        let Some(ch) = unicode_str.chars().next() else {
-                            continue;
-                        };
-                        custom_map.insert(code, ch);
-                    }
-                    for (&code, &ch) in prog_enc {
-                        if custom_map.contains_key(&code) {
-                            continue;
-                        }
-                        custom_map.insert(code, ch);
-                        if !is_ligature_char(ch) {
-                            continue;
-                        }
-                        let Some(expanded) = expand_ligature_char(ch) else {
-                            continue;
-                        };
-                        multi_map.insert(code, expanded.to_string());
-                    }
-                    parsed_enc = Encoding::Custom(custom_map);
-                }
+                parsed_enc = merged;
             }
 
             (parsed_enc, multi_map, glyph_names)
@@ -1986,6 +1934,61 @@ impl FontInfo {
             diff_glyph_names,
             embedded_cid_map,
         ))
+    }
+
+    /// Fill gaps in a named encoding from the embedded program when it is not a subset cipher.
+    fn merge_named_font_program_encoding(
+        std_name: &str,
+        prog_enc: &HashMap<u8, char>,
+        multi_map: &mut HashMap<u8, String>,
+        base_font: &str,
+    ) -> Option<Encoding> {
+        // Decide whether the embedded program's built-in encoding is a
+        // meaningful text encoding (a few non-standard slots to overlay,
+        // e.g. space at 0xCA) or a re-indexed *cipher* — a subset font's
+        // own glyph ordering that bears no relation to the producer's
+        // declared named base encoding. Overlaying a cipher rewrites every
+        // mapped code into mojibake. Discriminate by agreement: count how
+        // many program codes resolve to the SAME character the named base
+        // already gives. A real encoding agrees on most; a cipher on
+        // almost none. ~keep
+        if builtin_encoding_looks_like_cipher(prog_enc, std_name) {
+            tracing::debug!(
+                "Font '{base_font}': built-in encoding disagrees with {std_name} on most overlapping codes — treating as a subset cipher and keeping the named encoding"
+            );
+            return None;
+        }
+
+        tracing::debug!(
+            "Font '{}': merging {} font program encoding entries with {}",
+            base_font,
+            prog_enc.len(),
+            std_name,
+        );
+        let mut custom_map: HashMap<u8, char> = HashMap::new();
+        for code in 0u8..=255 {
+            let Some(unicode_str) = standard_encoding_lookup(std_name, code) else {
+                continue;
+            };
+            let Some(ch) = unicode_str.chars().next() else {
+                continue;
+            };
+            custom_map.insert(code, ch);
+        }
+        for (&code, &ch) in prog_enc {
+            if custom_map.contains_key(&code) {
+                continue;
+            }
+            custom_map.insert(code, ch);
+            if !is_ligature_char(ch) {
+                continue;
+            }
+            let Some(expanded) = expand_ligature_char(ch) else {
+                continue;
+            };
+            multi_map.insert(code, expanded.to_string());
+        }
+        Some(Encoding::Custom(custom_map))
     }
 
     /// Parse encoding from an encoding object.
