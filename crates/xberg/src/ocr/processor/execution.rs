@@ -57,7 +57,7 @@ pub(crate) use preprocessing_decision::{light_page_foreground_mode, lower_mode_m
 pub(crate) use preprocessing_decision::{ocr_dpi_config, ocr_preprocessing_decision};
 
 mod table_region;
-use table_region::{TableRegion, has_semantic_ocr_table_content, table_regions};
+use table_region::{TableRegion, has_semantic_ocr_table_content, is_small_aligned_value_grid, table_regions};
 
 mod quantity_retry;
 #[cfg(all(test, feature = "bundle-tessdata-eng"))]
@@ -1844,17 +1844,26 @@ impl OcrRequest<'_> {
         #[cfg(not(feature = "pdf"))]
         let _ = single_region;
         let mut outcome = RegionOutcome::default();
+        let small_candidate = region.words.len() < MIN_TABLE_CANDIDATE_WORDS;
         let Some(mark_words) = self.keep_region_candidate(region_index, &mut region) else {
             return outcome;
         };
         let Some(table) = self.reconstruct_region_table(region_index, &mut region, detection) else {
             return outcome;
         };
+        // A below-minimum candidate must retain its two-by-two proof after reconstruction.
+        if small_candidate
+            && (table.len() != 2
+                || table.iter().any(|row| row.len() != 2)
+                || !is_small_aligned_value_grid(&region.words, self.config.table_row_threshold_ratio))
+        {
+            return outcome;
+        }
 
         let mut claims_page = false;
         let verdict = accept_region_cells(table, |table| {
             #[cfg(feature = "pdf")]
-            let grid = self.prove_region_grid(table, &region, detection, single_region);
+            let grid = self.prove_region_grid(table, &region, detection, single_region, small_candidate);
             #[cfg(not(feature = "pdf"))]
             let grid = RegionGrid {
                 cells: Some(table),
@@ -1949,7 +1958,9 @@ impl OcrRequest<'_> {
     /// kept region returns the words dropped from it as marks.
     fn keep_region_candidate(&self, region_index: usize, region: &mut TableRegion) -> Option<Vec<HocrWord>> {
         let config = self.config;
-        if region.words.len() < MIN_TABLE_CANDIDATE_WORDS {
+        if region.words.len() < MIN_TABLE_CANDIDATE_WORDS
+            && !is_small_aligned_value_grid(&region.words, config.table_row_threshold_ratio)
+        {
             tracing::debug!(
                 target: "xberg::ocr::tables",
                 region_index,
@@ -2038,9 +2049,16 @@ impl OcrRequest<'_> {
         region: &TableRegion,
         detection: &TableDetection<'_>,
         single_region: bool,
+        small_candidate: bool,
     ) -> RegionGrid {
+        let cleaned = post_process_table(table, false, small_candidate);
+        if small_candidate {
+            return RegionGrid {
+                cells: cleaned.filter(|cells| cells.len() == 2 && cells.iter().all(|row| row.len() == 2)),
+                claims_page: false,
+            };
+        }
         let bbox = region.bounding_box();
-        let cleaned = post_process_table(table, false, false);
         #[cfg(not(target_arch = "wasm32"))]
         let sparse = self.prove_sparse_region_grid(cleaned, &bbox, detection, single_region);
         #[cfg(target_arch = "wasm32")]

@@ -1175,6 +1175,34 @@ fn cluster_words_into_table_regions_separates_two_distant_tables() {
 }
 
 #[test]
+fn a_small_aligned_value_table_survives_as_a_second_region() {
+    let mut words = table_grid_words(0, 0, 3, 3);
+    let small = vec![
+        word_at(100, 500, 60, 20, "Item"),
+        word_at(300, 500, 50, 20, "Qty"),
+        word_at(100, 540, 60, 20, "Bolt"),
+        word_at(300, 540, 20, 20, "4"),
+    ];
+    words.extend(small.clone());
+    let regions = cluster_words_into_table_regions(&words);
+    assert_eq!(regions.len(), 2);
+    assert_eq!(regions[1].len(), 4);
+    assert!(is_small_aligned_value_grid(&regions[1], 0.5));
+
+    let (grid, _) = reconstruct_cleaned_table(&regions[1], &TesseractConfig::default());
+    assert_eq!(grid, [vec!["Item", "Qty"], vec!["Bolt", "4"]]);
+    #[cfg(feature = "pdf")]
+    assert_eq!(post_process_table(grid, false, true).unwrap(), [vec!["Item", "Qty"], vec!["Bolt", "4"]]);
+
+    let mut prose = small.clone();
+    prose[3].text = "word".to_string();
+    assert!(!is_small_aligned_value_grid(&prose, 0.5));
+    let mut staggered = small;
+    staggered[3].left += 80;
+    assert!(!is_small_aligned_value_grid(&staggered, 0.5));
+}
+
+#[test]
 fn cluster_words_into_table_regions_does_not_merge_a_distant_small_fragment() {
     let mut words = table_grid_words(0, 0, 2, 3);
     words.extend(table_grid_words(0, 10_000, 1, 2));
@@ -1516,6 +1544,56 @@ fn test_ocr_request<'a>(
         ci_debug_enabled: false,
         security_limits: SecurityLimits::default(),
         source_raster: std::sync::OnceLock::new(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn table_detection_keeps_a_small_second_value_table() {
+    let api = TesseractAPI::new().expect("Tesseract API must initialize without models");
+    let config = TesseractConfig::default();
+    let pool = Arc::new(TesseractApiPool::new());
+    let models = ModelContext::for_path(String::new(), 6).expect("model context");
+    let request = test_ocr_request(&pool, &models, &config);
+    let full_tsv = two_separated_table_tsv();
+    for (last_word, expected_count) in [("4", 2), ("words", 1)] {
+        let mut tsv = TSV_HEADER.to_string();
+        for line in full_tsv.lines().filter(|line| line.starts_with("5\t1\t1\t")) {
+            tsv.push_str(line);
+            tsv.push('\n');
+        }
+        tsv.push_str(&format!(
+            "5\t1\t2\t1\t5\t1\t100\t500\t60\t20\t90\tItem\n\
+             5\t1\t2\t1\t5\t2\t300\t500\t50\t20\t90\tQty\n\
+             5\t1\t2\t1\t6\t1\t100\t540\t60\t20\t90\tBolt\n\
+             5\t1\t2\t1\t6\t2\t300\t540\t35\t20\t90\t{last_word}\n"
+        ));
+        let mut metadata = HashMap::new();
+        let detected = request
+            .detect_tables(
+                TableDetection {
+                    api: &api,
+                    tsv_data: &tsv,
+                    table_mark_symbols: &[],
+                    dimensions: (800, 800),
+                    apply_pix_preprocessing: false,
+                    #[cfg(feature = "pdf")]
+                    content: "",
+                    hocr_for_tables: None,
+                    #[cfg(feature = "pdf")]
+                    hocr_document: None,
+                    dictionary_filtered_line_count: 0,
+                    merged_first_filtered: false,
+                    #[cfg(feature = "pdf")]
+                    leader_raster: None,
+                },
+                &mut metadata,
+            )
+            .expect("synthetic table detection");
+        assert_eq!(detected.tables.len(), expected_count, "{last_word}");
+        if expected_count == 2 {
+            assert_eq!(detected.tables[1].cells, [vec!["Item", "Qty"], vec!["Bolt", "4"]]);
+        }
     }
 }
 
