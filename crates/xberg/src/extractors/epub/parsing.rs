@@ -8,11 +8,6 @@ use crate::extraction::package::Package;
 use roxmltree;
 use std::io::Cursor;
 
-/// The largest EPUB member that is read, when tighter than the configured
-/// `SecurityLimits::max_content_size`. Members are parsed into a tree, and no real chapter or
-/// cover image approaches this size.
-pub(super) const MAX_EPUB_MEMBER_SIZE: u64 = 16 * 1024 * 1024;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CanonicalHref {
     pub(super) path: String,
@@ -72,7 +67,7 @@ pub(super) fn read_file_from_zip(package: &mut Package<Cursor<&[u8]>>, path: &st
         }
     };
     let path: &str = &path;
-    match package.read_member_within(path, MAX_EPUB_MEMBER_SIZE)? {
+    match package.read_member(path)? {
         Some(bytes) => decode_member_text(bytes),
         None => Err(crate::XbergError::Parsing {
             message: format!("File not found in EPUB: {path}"),
@@ -251,6 +246,40 @@ mod tests {
         let error = parse_container_xml(xml).expect_err("entity amplification must be rejected in packaging XML");
 
         assert!(error.to_string().contains("entity reference loop"));
+    }
+
+    #[test]
+    fn member_reads_follow_configured_limits_above_the_old_epub_cap() {
+        use crate::extractors::security::SecurityLimits;
+        use std::io::Write;
+
+        // Stored bytes keep this fixture independent of compression-ratio limits.
+        let size = 16 * 1024 * 1024 + 1;
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            writer.start_file("chapter.xhtml", options).unwrap();
+            writer.write_all(&vec![b'x'; size]).unwrap();
+            writer.finish().unwrap();
+        }
+        let bytes = buffer.into_inner();
+        let roomy = SecurityLimits {
+            max_content_size: size,
+            ..Default::default()
+        };
+        let mut package = Package::open(Cursor::new(bytes.as_slice()), &roomy).unwrap();
+        assert_eq!(read_file_from_zip(&mut package, "chapter.xhtml").unwrap().len(), size);
+
+        let tight = SecurityLimits {
+            max_content_size: 1024,
+            ..Default::default()
+        };
+        let mut package = Package::open(Cursor::new(bytes.as_slice()), &tight).unwrap();
+        assert!(matches!(
+            read_file_from_zip(&mut package, "chapter.xhtml"),
+            Err(crate::XbergError::Security { .. })
+        ));
     }
 
     /// A package whose entry name holds a literal `%` is read by the name as

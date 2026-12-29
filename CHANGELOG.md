@@ -500,6 +500,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Changed
 
+- EPUB members now follow `security_limits.max_content_size` instead of an additional 16 MiB ceiling. The package archive limits and XML parsing safeguards still apply.
+
 #### PDF
 
 - **pdf:** PDF parsing, decoding, rendering and table extraction apply resource bounds throughout and honour cancellation and the time limit.
