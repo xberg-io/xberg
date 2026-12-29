@@ -182,13 +182,41 @@ fn recover_line(run: &[TextSpan]) -> Option<TextSpan> {
 /// Flattening creates a horizontal footprint that includes empty space below
 /// the arc. Leave the source glyphs alone when that footprint could place
 /// unrelated straight ink on the same line or in its table cells.
-fn overlaps_straight_text(line: &TextSpan, other: &TextSpan) -> bool {
+fn overlaps_straight_text(line: &TextSpan, other: &TextSpan, has_text: bool) -> bool {
     other.rotation_degrees.abs() <= 0.5
         && other.wmode == 0
         && other.bbox.x < line.bbox.x + line.bbox.width
         && other.bbox.x + other.bbox.width > line.bbox.x
         && (other.bbox.y - line.bbox.y).abs() <= PdfDocument::same_line_threshold(line, other)
-        && !other.text.trim().is_empty()
+        && has_text
+}
+
+/// Whether each span can contribute straight text to the overlap check.
+fn straight_text_flags(spans: &[TextSpan]) -> Vec<bool> {
+    spans
+        .iter()
+        .map(|span| span.rotation_degrees.abs() <= 0.5 && span.wmode == 0 && !span.text.trim().is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn straight_text_flags_distinguish_whitespace_and_turned_spans() {
+        let span = |text: &str, rotation_degrees| TextSpan {
+            text: text.to_owned(),
+            rotation_degrees,
+            ..Default::default()
+        };
+        let spans = [
+            span(" \u{2003}\t", 0.0),
+            span("label", 0.0),
+            span("label", 15.0),
+        ];
+        assert_eq!(straight_text_flags(&spans), [false, true, false]);
+    }
 }
 
 impl<'doc> TextExtractor<'doc> {
@@ -207,6 +235,9 @@ impl<'doc> TextExtractor<'doc> {
                 && self.offpage_bounds.is_none_or(|bounds| span.piece_is_on_page(bounds))
                 && !self.ocr_layer_spans.contains(&SpanKey::of(span))
         };
+        // Scan each straight span's text at most once. In particular, a long
+        // whitespace-only span must not be trimmed again for every candidate arc.
+        let straight_has_text = straight_text_flags(spans);
         let mut plans = Vec::new();
         let mut remaining_checks = MAX_STRAIGHT_NEIGHBOR_CHECKS;
         let mut i = 0;
@@ -228,10 +259,9 @@ impl<'doc> TextExtractor<'doc> {
                     break;
                 };
                 remaining_checks = budget;
-                if !spans[..i]
-                    .iter()
-                    .chain(&spans[end..])
-                    .any(|span| overlaps_straight_text(&line, span))
+                if !(0..i)
+                    .chain(end..spans.len())
+                    .any(|index| overlaps_straight_text(&line, &spans[index], straight_has_text[index]))
                 {
                     plans.push((i, end, line));
                 }

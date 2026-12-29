@@ -155,7 +155,10 @@ impl<'doc> TextExtractor<'doc> {
             .iter_mut()
             .zip(snapped_script_baselines(&snapshot, SnapReach::EXTRACTOR))
         {
-            if let Some(base_y) = base_y.filter(|_| span.rotation_degrees == 0.0) {
+            // Recovered arcs have a representative baseline for ordering, not
+            // a superscript baseline. Moving it would detach ordering from the
+            // source glyph frames even though those frames remain unchanged.
+            if let Some(base_y) = base_y.filter(|_| span.rotation_degrees == 0.0 && span.glyph_geometry.is_none()) {
                 if moves_marks {
                     self.raw_script_baselines
                         .push((span.bbox.x, span.font_size, base_y, span.bbox.y));
@@ -1135,6 +1138,34 @@ mod script_geometry_tests {
                 .collect::<Vec<_>>(),
             ["base", "2", "figure label", "caption"]
         );
+    }
+
+    #[test]
+    fn should_keep_a_recovered_arc_baseline_when_snapping_scripts() {
+        let base = TextSpan {
+            text: "straight".to_string(),
+            bbox: crate::geometry::Rect::new(100.0, 180.0, 70.0, 64.0),
+            font_size: 64.0,
+            ..Default::default()
+        };
+        let arc = TextSpan {
+            text: "north gate".to_string(),
+            bbox: crate::geometry::Rect::new(193.03, 211.62, 70.0, 12.0),
+            font_size: 12.0,
+            glyph_geometry: Some(vec![(crate::geometry::Rect::new(193.03, 210.0, 6.0, 12.0), 15.0)]),
+            ..Default::default()
+        };
+        let mut extractor = TextExtractor::new();
+        extractor.spans = vec![base.clone(), arc.clone()];
+        extractor.snap_superscript_baselines();
+        assert_eq!(extractor.spans[1].bbox.y, arc.bbox.y);
+        assert!(extractor.spans[1].glyph_geometry.is_some());
+
+        let mut ordinary = arc;
+        ordinary.glyph_geometry = None;
+        extractor.spans = vec![base, ordinary];
+        extractor.snap_superscript_baselines();
+        assert_eq!(extractor.spans[1].bbox.y, 180.0);
     }
 
     #[test]
