@@ -637,6 +637,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **odp:** speaker notes and master-page text are ordinary paragraphs with a `role` attribute instead of raw blocks.
 - **fictionbook:** a heading, quote, code block, note or table over a security limit fails the extraction with the security error. Before, the block disappeared from the output and the extraction succeeded.
 - **iwork:** a package without any `.iwa` member is a parsing error instead of an empty result.
+- **iwork:** metadata members now follow `security_limits.max_content_size` without a separate 16 MiB ceiling.
 
 #### Text output, chunking and language
 
