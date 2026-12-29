@@ -104,6 +104,7 @@ skip = [
   { crate = "cfb@0.14.0", reason = "via infer" },
   { crate = "cfb@0.16.0", reason = "via unhwp" },
   { crate = "compact_str@0.9.1", reason = "via tokenizers" },
+  { crate = "constant_time_eq@0.4.2", reason = "rars uses blake2s_simd 1.0, which requires constant_time_eq 0.4; blake3 and zip require 0.6" },
   { crate = "core-foundation@0.9.4", reason = "via system-configuration" },
   { crate = "crypto-common@0.1.7", reason = "via crypto-common, digest" },
   { crate = "darling@0.20.11", reason = "via derive_builder_core" },

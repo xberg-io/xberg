@@ -206,7 +206,7 @@ pub(crate) struct MemberContents {
 }
 
 impl MemberContents {
-    fn new(text_limit: Option<u64>) -> Self {
+    pub(crate) fn new(text_limit: Option<u64>) -> Self {
         Self {
             bytes: AHashMap::new(),
             text: AHashMap::new(),
@@ -241,7 +241,7 @@ impl MemberContents {
 
     /// A text member that is valid UTF-8 without a BOM is kept only as `text`: its bytes are
     /// `text.as_bytes()`, so holding both would copy the member. Every other member keeps its bytes.
-    fn insert(&mut self, path: String, bytes: Vec<u8>, format: &str) -> Result<()> {
+    pub(crate) fn insert(&mut self, path: String, bytes: Vec<u8>, format: &str) -> Result<()> {
         let Some(limit) = self.text_limit(&path) else {
             self.bytes.insert(path, bytes);
             return Ok(());

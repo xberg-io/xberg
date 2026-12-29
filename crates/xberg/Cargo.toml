@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 145 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 146 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -213,6 +213,7 @@ archives = [
     "dep:zip",
     "dep:tar",
     "dep:sevenz-rust2",
+    "dep:rars",
     "dep:flate2",
     "dep:bzip2",
     "dep:lzma-rust2",
@@ -1398,6 +1399,7 @@ prometheus = { version = "0.14", default-features = false, optional = true }
 pulldown-cmark = { version = "0.13" }
 quick-xml = { version = "0.43.0", features = ["serialize"], optional = true }
 rake = { version = "0.3.6", optional = true }
+rars = { version = "=0.13.6", default-features = false, optional = true }
 rayon = { workspace = true }
 realfft = { version = "3.5", optional = true }
 regex = "1.13.2"

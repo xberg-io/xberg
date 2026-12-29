@@ -359,7 +359,11 @@ fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &Extraction
 
 fn warn_failed_topic(warnings: &mut Vec<ProcessingWarning>, path: &str, error: &XbergError) {
     crate::core::extractor::cacheability::block_publication_after_stage_failure(error);
-    push_warning(warnings, SOURCE, format!("Failed to extract CHM topic '{path}': {error}"));
+    push_warning(
+        warnings,
+        SOURCE,
+        format!("Failed to extract CHM topic '{path}': {error}"),
+    );
 }
 
 async fn finish_chm(prepared: PreparedChm, config: &ExtractionConfig) -> Result<InternalDocument> {
