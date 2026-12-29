@@ -369,6 +369,60 @@ const ODF_OFFICE_NAMESPACE: &str = "urn:oasis:names:tc:opendocument:xmlns:office
 #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
 const ZIP_MIME_TYPE: &str = "application/zip";
 
+pub(crate) const MOBI_MIME_TYPE: &str = "application/x-mobipocket-ebook";
+pub(crate) const MOBI_PDB_SIGNATURE: &[u8] = b"BOOKMOBI";
+pub(crate) const MOBI_PDB_SIGNATURE_OFFSET: usize = 60;
+
+/// Locate the first PDB record using only the fixed header and the actual file length.
+fn mobi_first_record(header: &[u8], length: u64) -> Option<u64> {
+    if !header
+        .get(MOBI_PDB_SIGNATURE_OFFSET..)
+        .is_some_and(|header| header.starts_with(MOBI_PDB_SIGNATURE))
+    {
+        return None;
+    }
+    let directory = header.get(76..82)?;
+    let records = usize::from(u16::from_be_bytes([directory[0], directory[1]]));
+    let first = u64::from(u32::from_be_bytes([
+        directory[2],
+        directory[3],
+        directory[4],
+        directory[5],
+    ]));
+    (records > 1 && first >= (78 + records * 8) as u64 && first.checked_add(20)? <= length).then_some(first)
+}
+
+fn is_mobi_container(content: &[u8]) -> bool {
+    mobi_first_record(content, content.len() as u64)
+        .and_then(|first| usize::try_from(first).ok())
+        .and_then(|first| content.get(first..))
+        .and_then(|record| record.get(16..20))
+        == Some(b"MOBI")
+}
+
+/// A PDB directory may put the first record beyond the sniff prefix. Read only
+/// the four marker bytes at its validated offset, regardless of directory size.
+fn file_is_mobi(file: &mut std::fs::File, header: &[u8]) -> bool {
+    if !header
+        .get(MOBI_PDB_SIGNATURE_OFFSET..)
+        .is_some_and(|tail| tail.starts_with(MOBI_PDB_SIGNATURE))
+    {
+        return false;
+    }
+    let Some(length) = file.metadata().ok().map(|metadata| metadata.len()) else {
+        return false;
+    };
+    let Some(first) = mobi_first_record(header, length) else {
+        return false;
+    };
+    let mut marker = [0; 4];
+    let matched =
+        file.seek(SeekFrom::Start(first + 16)).is_ok() && file.read_exact(&mut marker).is_ok() && &marker == b"MOBI";
+    // The remaining prefix probes expect the cursor just after the header.
+    let _ = file.seek(SeekFrom::Start(header.len() as u64));
+    matched
+}
+
 pub(crate) const RAR_MIME_TYPE: &str = "application/vnd.rar";
 pub(crate) const RAR5_SIGNATURE: &[u8] = b"Rar!\x1a\x07\x01\x00";
 
@@ -957,6 +1011,11 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["tzst"],
         mime_type: TAR_ZSTD_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["mobi", "azw"],
+        mime_type: MOBI_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -1674,6 +1733,7 @@ fn detect_mime_type_from_file_content(
     }
 
     let header = &header[..bytes_read];
+    let file_has_mobi_marker = file_is_mobi(file, header);
     let content_continues = bytes_read == MIME_SNIFF_LENGTH
         && file
             .metadata()
@@ -1686,7 +1746,12 @@ fn detect_mime_type_from_file_content(
     } else {
         header
     };
-    let mut from_magic = match detect_mime_type_from_bytes_with_inspection(text_head, package_inspection, limits) {
+    let mut from_magic = match detect_mime_type_from_bytes_with_inspection(
+        text_head,
+        package_inspection,
+        limits,
+        file_has_mobi_marker,
+    ) {
         _ if iges_head => IGES_MIME_TYPE.to_string(),
         Ok(detected) => detected,
         Err(_) if json_candidate => JSON_MIME_TYPE.to_string(),
@@ -1850,7 +1915,7 @@ pub fn detect_mime_type_from_bytes(content: &[u8]) -> Result<String> {
 
 /// [`detect_mime_type_from_bytes`] with the caller's limits on what package inspection may open.
 pub(crate) fn detect_mime_type_from_bytes_with_limits(content: &[u8], limits: &SecurityLimits) -> Result<String> {
-    let detected = detect_mime_type_from_bytes_with_inspection(content, PackageInspection::FullArchive, limits)?;
+    let detected = detect_mime_type_from_bytes_with_inspection(content, PackageInspection::FullArchive, limits, false)?;
     Ok(canonical_mime_type(&detected).map_or(detected, str::to_string))
 }
 
@@ -2246,9 +2311,13 @@ fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
     package_inspection: PackageInspection,
     limits: &SecurityLimits,
+    file_has_mobi_marker: bool,
 ) -> Result<String> {
     if content.len() >= 18 && content.starts_with(b"ARROW1") && content.ends_with(b"ARROW1") {
         return Ok("application/vnd.apache.arrow.file".to_string());
+    }
+    if file_has_mobi_marker || is_mobi_container(content) {
+        return Ok(MOBI_MIME_TYPE.to_owned());
     }
     if content.starts_with(RAR5_SIGNATURE) {
         return Ok(RAR_MIME_TYPE.to_owned());
@@ -2289,7 +2358,8 @@ fn detect_mime_type_from_bytes_with_inspection(
         return sniffed.map(str::to_string);
     }
 
-    if let Some(kind) = infer::get(content) {
+    // The verified MOBI container signature above is stricter than infer's marker-only match.
+    if let Some(kind) = infer::get(content).filter(|kind| kind.mime_type() != MOBI_MIME_TYPE) {
         let mime_type = kind.mime_type();
 
         #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
