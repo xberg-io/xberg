@@ -33,12 +33,12 @@
 
 use crate::Result;
 use crate::core::config::{ContentFilterConfig, ExtractionConfig};
-use crate::extraction::odf::{OdtStyleProps, build_list_style_map, build_style_map};
+use crate::extraction::odf::{OdtStyleProps, build_list_style_map, build_style_map, descendant_text, extract_node_text};
 use crate::extraction::office_metadata;
 use crate::extraction::package::{Package, optional};
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
 use crate::extractors::odt::{
-    build_internal_elements, descendant_text, extract_table_rows, odf_link_uri,
+    build_internal_elements, extract_table_rows, odf_link_uri,
     pre_extract_formulas, pre_extract_images, push_odt_comment,
 };
 use crate::extractors::security::SecurityBudget;
@@ -520,7 +520,7 @@ fn odp_text_paragraphs(node: roxmltree::Node) -> Vec<(ContentLayer, String)> {
         match node.tag_name().name() {
             "annotation" | "title" | "desc" => {}
             "p" | "h" => {
-                if let Some(text) = crate::extractors::odt::extract_node_text(node) {
+                if let Some(text) = extract_node_text(node) {
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
                         paragraphs.push((layer, trimmed.to_string()));
