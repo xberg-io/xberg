@@ -1676,7 +1676,9 @@ mod tests {
             pages.visible_margin_layers.is_empty(),
             "ordinary native body text keeps its existing route"
         );
-        assert_eq!(pages.sparse_body, vec![1]);
+        let dark_default = candidates(&dark, &ocr_config(), &source, &boundaries);
+        assert_eq!(pages.margin_only, dark_default.margin_only);
+        assert_eq!(pages.sparse_body, dark_default.sparse_body);
     }
 
     #[test]
