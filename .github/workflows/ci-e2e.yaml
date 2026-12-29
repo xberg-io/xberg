@@ -28,7 +28,7 @@ jobs:
       UV_PYTHON_PREFERENCE: only-system
       # ~keep Gradle's nested JNI fat-LTO build exceeds the ARM runner's 16 GB (#2163). Swift's
       # and Dart's in-tree release builds are SIGTERMed about 40 minutes into the same fat-LTO link.
-      CARGO_PROFILE_RELEASE_LTO: ${{ (matrix.lang == 'kotlin-android' || matrix.lang == 'swift' || matrix.lang == 'dart') && 'thin' || 'fat' }}
+      CARGO_PROFILE_RELEASE_LTO: ${{ (matrix.lang == 'kotlin-android' || matrix.lang == 'swift' || matrix.lang == 'dart' || matrix.lang == 'wasm') && 'thin' || 'fat' }}
     strategy:
       fail-fast: false
       matrix:
@@ -127,6 +127,32 @@ jobs:
           echo "Pre-building mock-server for ${{ matrix.lang }} e2e tests..."
           cargo build --release --manifest-path e2e/rust/Cargo.toml --bin mock-server
 
+      - name: Build WASM Node bundle and prepare E2E
+        if: matrix.lang == 'wasm'
+        shell: bash
+        env:
+          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+        run: |
+          unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+          log=$(mktemp "$RUNNER_TEMP/wasm-build.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          run_stage() {
+            local stage=$1 start=$SECONDS status=0
+            shift
+            echo "[wasm] $stage started"
+            "$@" >"$log" 2>&1 || status=$?
+            echo "[wasm] $stage status=$status seconds=$((SECONDS - start))"
+            return "$status"
+          }
+          # Match the Alef before hook, reusing the mock server built above.
+          run_stage mock-server bash scripts/e2e/build-mock-server.sh
+          run_stage wasm-pack wasm-pack build crates/xberg-wasm --release --target nodejs --out-dir pkg/nodejs
+          run_stage wasi-patch node crates/xberg-wasm/scripts/fix-wasi-imports.mjs
+          run_stage dependencies bash -c 'cd e2e/wasm && pnpm --config.minimumReleaseAge=0 install --ignore-workspace'
+
       - name: Run e2e tests
         id: run-e2e
         if: matrix.lang != 'swift'
@@ -143,7 +169,23 @@ jobs:
           elif [ "${{ matrix.lang }}" = "wasm" ]; then
             coverage=$(mktemp -d "$RUNNER_TEMP/wasm-binding-v8.XXXXXX")
             echo "WASM_BINDING_V8_DIR=$coverage" >> "$GITHUB_ENV"
-            XBERG_WASM_BINDING_COVERAGE="$coverage" mise run wasm:e2e
+            log=$(mktemp "$RUNNER_TEMP/wasm-e2e.XXXXXX")
+            trap 'rm -f "$log"' EXIT
+            status=0
+            (cd e2e/wasm && NODE_V8_COVERAGE="$coverage" pnpm --config.minimumReleaseAge=0 test) >"$log" 2>&1 || status=$?
+            echo "[wasm] e2e status=$status"
+            python3 - "$log" <<'PY'
+          import re
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
+                  if re.match(r"^\s*Tests\s+\d+\s+(?:passed|failed|skipped)", line):
+                      for count, outcome in re.findall(r"(\d+)\s+(passed|failed|skipped)\b", line):
+                          print(f"[wasm] tests {outcome}={count}")
+          PY
+            exit "$status"
           else
             mise run ${{ matrix.lang }}:e2e
           fi
@@ -189,22 +231,3 @@ jobs:
           name: wasm-binding-coverage
           path: ${{ runner.temp }}/wasm-binding.json
           if-no-files-found: error
-
-      # Both use the binding the e2e task has just built. ~keep
-      - name: Upload e2e diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-diagnostics-${{ matrix.lang }}
-          path: |
-            e2e/**/*.log
-            e2e/**/*.trace
-            e2e/**/TestResults/**
-            e2e/**/test-results/**
-            e2e/**/build/reports/**
-            e2e/**/hs_err_pid*.log
-            test_documents/hs_err_pid*.log
-            e2e/java/target/surefire-reports/*.dump
-            e2e/java/target/surefire-reports/*.dumpstream
-          if-no-files-found: ignore
-          retention-days: 7
