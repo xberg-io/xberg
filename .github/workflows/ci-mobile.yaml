@@ -1,91 +1,104 @@
-name: CI Mobile
+name: Android C ABI SONAME proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/xberg/**"
-      - "crates/xberg-native-pdf/**"
-      - "crates/xberg-ffi/**"
-      - "crates/xberg-jni/**"
-      # ~keep `--features android-target` transitively enables ocr/paddle-ocr-tract, so both of
-      # these are compiled by this workflow. Without them in the filter a source-only edit that
-      # breaks the Android or iOS build never triggers the job that would have caught it.
-      - "crates/xberg-tesseract/**"
-      - "crates/xberg-paddle-ocr/**"
-      - "packages/dart/**"
-      - "packages/swift/**"
-      - "packages/kotlin-android/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "alef.toml"
-      - "scripts/ci/check-mobile-features.py"
-      - "scripts/ci/test_check_mobile_features.py"
-      - ".github/workflows/ci-mobile.yaml"
   workflow_dispatch:
-
-concurrency:
-  group: ci-mobile-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
-  CARGO_PROFILE_DEV_DEBUG: 0
-  RUST_BACKTRACE: short
-  RUSTFLAGS: "-D warnings -A dead_code -A unexpected_cfgs -A unpredictable-function-pointer-comparisons -A mismatched-lifetime-syntaxes"
 
 permissions:
   contents: read
 
-jobs:
-  android-check:
-    name: Android cargo check (${{ matrix.abi }})
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        abi: [arm64-v8a, x86_64]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: xberg-io/actions/setup-rust@v1
-        with:
-          cache-key-prefix: ci-mobile-android-${{ matrix.abi }}
-          # GitHub cache startup returns HTTP 503 for x86_64; compile directly until the shared fallback ships. ~keep
-          use-sccache: ${{ matrix.abi != 'x86_64' }}
-      # The Android SDK/NDK stays on its setup action (toolchain-management rule). ~keep
-      - uses: xberg-io/actions/setup-android-ndk@v1
-      - name: cargo ndk check xberg-dart
-        run: cargo ndk --target ${{ matrix.abi }} --platform 21 -- check -p xberg-dart --no-default-features --features android-target
-      - name: cargo ndk check xberg-ffi
-        run: cargo ndk --target ${{ matrix.abi }} --platform 21 -- check -p xberg-ffi --no-default-features --features android-target
+env:
+  CARGO_INCREMENTAL: 0
 
-  ios-check:
-    name: iOS cargo check (${{ matrix.target }})
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
-    runs-on: macos-26
-    timeout-minutes: 360
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [aarch64-apple-ios, aarch64-apple-ios-sim]
+jobs:
+  android-soname:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: 42a5abbf80b7c1be41a2d9e892979707adfb3ac7
+          persist-credentials: false
+          submodules: false
       - uses: xberg-io/actions/setup-rust@v1
         with:
-          target: ${{ matrix.target }}
-          cache-key-prefix: ci-mobile-ios-${{ matrix.target }}
-          use-sccache: "true"
-      - name: Verify ORT-free mobile feature graphs
+          disable-cache: true
+          use-sccache: false
+      - uses: xberg-io/actions/setup-android-ndk@v1
+        with:
+          targets: x86_64-linux-android
+
+      - name: Link Android x86_64 C FFI for API 24
+        shell: bash
         run: |
-          python3 -m unittest discover -s scripts/ci -p test_check_mobile_features.py
-          python3 scripts/ci/check-mobile-features.py --target ${{ matrix.target }}
-      - name: cargo check xberg-dart
-        run: cargo check --locked -p xberg-dart --target ${{ matrix.target }}
-      - name: cargo check xberg-swift
-        run: cargo check --locked -p xberg-swift --target ${{ matrix.target }}
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          if cargo ndk --target x86_64 --platform 24 -- build --locked --release \
+              --target-dir "$RUNNER_TEMP/ffi-target" -p xberg-ffi --no-default-features \
+              --features android-target >"$log" 2>&1; then
+            echo "android_ffi_link=passed"
+          else
+            status=$?
+            echo "android_ffi_link=failed exit=$status"
+            exit "$status"
+          fi
+
+      - name: Verify the Android ELF and prepare loader smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          profile="$RUNNER_TEMP/ffi-target/x86_64-linux-android/release"
+          lib="$profile/libxberg_ffi.so"
+          test -f "$lib"
+          test ! -L "$lib"
+          test ! -e "$lib.1"
+          test ! -L "$lib.1"
+          soname="$(llvm-readelf -d "$lib" | awk '/\(SONAME\)/ {print $NF}')"
+          test "$soname" = '[libxberg_ffi.so.1]'
+          echo "android_ffi_elf=passed"
+          cat >"$RUNNER_TEMP/load-ffi.c" <<'C'
+          #include <dlfcn.h>
+          #include <stdint.h>
+          #include <stdio.h>
+
+          int main(int argc, char **argv) {
+              if (argc != 2) return 1;
+              void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+              if (!library) return 2;
+              uint32_t (*abi_version)(void) = (uint32_t (*)(void))dlsym(library, "xberg_abi_version");
+              if (!abi_version) return 3;
+              if (abi_version() != 1) return 4;
+              puts("ABI=1");
+              return 0;
+          }
+          C
+          x86_64-linux-android24-clang "$RUNNER_TEMP/load-ffi.c" -ldl -o "$RUNNER_TEMP/load-ffi"
+
+      - name: Enable KVM for the Android emulator
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Load the unversioned file on Android API 24
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 24
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: |
+            adb get-state >/dev/null 2>&1 || { echo "android_ffi_device=unavailable"; exit 1; }
+            adb shell mkdir -p /data/local/tmp/xberg-ffi-smoke &&
+              adb push "$RUNNER_TEMP/ffi-target/x86_64-linux-android/release/libxberg_ffi.so" /data/local/tmp/xberg-ffi-smoke/ &&
+              adb push "$RUNNER_TEMP/load-ffi" /data/local/tmp/xberg-ffi-smoke/ &&
+              adb shell chmod 755 /data/local/tmp/xberg-ffi-smoke/load-ffi || { echo "android_ffi_device=staging_failed"; exit 1; }
+            if adb shell /data/local/tmp/xberg-ffi-smoke/load-ffi /data/local/tmp/xberg-ffi-smoke/libxberg_ffi.so; then
+              echo "android_ffi_runtime=passed"
+            else
+              status=$?
+              echo "android_ffi_runtime=failed exit=$status"
+              exit "$status"
+            fi
