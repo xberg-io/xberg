@@ -1608,6 +1608,7 @@ crawlberg = { workspace = true, default-features = false }
 html-to-markdown-rs = { workspace = true, default-features = false }
 
 [crates.python]
+readme = "README.md"
 kw_only_options = true
 module_name = "_xberg"
 extra_init_imports = { ".progress" = ["ProgressEvent", "ProgressCallback", "extract", "extract_batch"] }
