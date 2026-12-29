@@ -823,7 +823,10 @@ impl PartialEq for WithoutTableLines {
 
 /// Which read an element's text, or a table's cells, came from.
 #[cfg_attr(alef, alef(skip))]
-#[cfg_attr(not(all(feature = "pdf", feature = "ocr-pipeline")), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "pdf", feature = "ocr-pipeline")),
+    allow(dead_code)
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ElementSource {
     /// The document's own text layer or structure.

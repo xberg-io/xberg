@@ -563,7 +563,11 @@ pub(crate) fn decode_standard_rgb8_with_additional_live_bytes_and_security_limit
     decode_standard_rgb8(bytes, limits, additional_live_bytes)
 }
 
-#[cfg(any(feature = "qr-codes", all(feature = "pdf", feature = "ocr-pipeline"), test))]
+#[cfg(any(
+    feature = "qr-codes",
+    all(feature = "pdf", feature = "ocr-pipeline"),
+    test
+))]
 pub(crate) fn decode_standard_luma8_with_security_limits(
     bytes: &[u8],
     limits: &SecurityLimits,

@@ -255,3 +255,22 @@ fn a_line_that_the_paragraph_below_goes_on_with_does_not_stand_apart() {
         "one line below shows no pitch"
     );
 }
+
+#[test]
+fn a_mixed_size_formula_line_does_not_stand_apart() {
+    let mut line = at("Q(h) 1", 432.0, 48.0, 16.0, 342.0);
+    let mut script = line.lines[0].segments[0].clone();
+    line.lines[0].segments[0].text = "Q(h)".to_string();
+    line.lines[0].segments[0].width = 42.0;
+    script.text = "1".to_string();
+    script.x = 474.0;
+    script.width = 6.0;
+    script.height = 11.0;
+    script.font_size = 11.0;
+    line.lines[0].segments.push(script);
+    let next = paragraph_below("factorized uniform density over the signal", 315.0, 515.0, 325.0);
+    assert!(
+        !line_stands_apart(&line, &next),
+        "a formula line mixing base and script sizes does not stand apart"
+    );
+}

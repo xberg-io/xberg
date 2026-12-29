@@ -61,7 +61,9 @@ mod layer_token_recovery;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod native_word_coverage;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(in crate::extractors::pdf) use native_word_coverage::{native_page_layer_covered, native_regions_covered};
+pub(in crate::extractors::pdf) use native_word_coverage::{
+    native_margin_layer_covered, native_margin_row_visibility, native_page_layer_covered, native_regions_covered,
+};
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod number_recovery;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -140,7 +142,11 @@ pub(super) use pipeline::probe_incomplete_hidden_layers;
 #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use pipeline::{PreparedLayoutInputs, prepare_layout_inputs_for_pages};
 
-#[cfg(all(feature = "ocr-pipeline", feature = "pdf", feature = "formula-recognition"))]
+#[cfg(all(
+    feature = "ocr-pipeline",
+    feature = "pdf",
+    feature = "formula-recognition"
+))]
 pub(super) use pipeline::MixedFormulaLayout;
 #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
 pub(super) use pipeline::MixedOcrRun;

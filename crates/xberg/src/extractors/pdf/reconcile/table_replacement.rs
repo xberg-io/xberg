@@ -75,4 +75,32 @@ pub(super) fn merge_structured_pages_replacing_tables(
             *table_index = new_index;
         }
     }
+    order_tables_by_page(doc);
+}
+
+/// Put the tables in page order after the merge appended OCR tables to the native ones, remapping
+/// every element's table index to the moved table.
+fn order_tables_by_page(doc: &mut InternalDocument) {
+    let mut order: Vec<usize> = (0..doc.tables.len()).collect();
+    order.sort_by_key(|&index| doc.tables[index].page_number);
+    if order.iter().enumerate().all(|(position, &index)| position == index) {
+        return;
+    }
+    let mut moved_to = vec![0u32; doc.tables.len()];
+    for (new_index, &old_index) in order.iter().enumerate() {
+        moved_to[old_index] = new_index as u32;
+    }
+    let mut old_tables: Vec<Option<crate::types::Table>> =
+        std::mem::take(&mut doc.tables).into_iter().map(Some).collect();
+    doc.tables = order
+        .into_iter()
+        .map(|old_index| old_tables[old_index].take().expect("each table is placed once"))
+        .collect();
+    for element in &mut doc.elements {
+        if let ElementKind::Table { table_index } = &mut element.kind
+            && let Some(&new_index) = moved_to.get(*table_index as usize)
+        {
+            *table_index = new_index;
+        }
+    }
 }

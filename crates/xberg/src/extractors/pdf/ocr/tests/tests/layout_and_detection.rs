@@ -177,6 +177,109 @@ fn tesseract_reads_a_pdf_page_with_the_injected_layout_flag() {
         .expect("the Tesseract option parser accepts the config the route built");
 }
 
+#[cfg(all(
+    feature = "layout-detection",
+    feature = "ocr",
+    any(
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32"))
+    )
+))]
+#[test]
+fn layout_chart_flag_does_not_invalidate_other_candle_options() {
+    use crate::core::config::{LayoutDetectionConfig, OcrConfig};
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::plugins::set::PluginSet;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    struct ChartHookBackend(&'static str);
+
+    impl Plugin for ChartHookBackend {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn version(&self) -> String {
+            "1.0.0".into()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for ChartHookBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::types::ExtractedDocument> {
+            unreachable!("this test only exercises config preparation")
+        }
+    }
+
+    let backends = [
+        #[cfg(feature = "candle-trocr")]
+        "candle-trocr",
+        #[cfg(feature = "candle-paddleocr-vl")]
+        "candle-paddleocr-vl",
+        #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+        "candle-deepseek-ocr",
+    ];
+    let plugins = PluginSet::with_ocr_backends([]);
+    let custom_backend = backends[0];
+    let custom_plugins = PluginSet::with_only_ocr_backend(Arc::new(ChartHookBackend(custom_backend)));
+    for enabled in [false, true] {
+        let extraction_config = ExtractionConfig {
+            layout: Some(LayoutDetectionConfig {
+                enable_chart_understanding: enabled,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .with_plugin_set(plugins.clone());
+        for backend in backends {
+            let config = OcrConfig {
+                backend: backend.into(),
+                backend_options: Some(json!({"cache_dir": "local-model-cache"})),
+                ..Default::default()
+            };
+            let injected = inject_layout_config_to_backend(&config, &extraction_config);
+
+            crate::candle_ocr::validate_backend_options(backend, injected.backend_options.as_ref())
+                .unwrap_or_else(|error| panic!("{backend}, chart understanding {enabled}: {error}"));
+            assert_eq!(injected.backend_options, config.backend_options);
+        }
+
+        let custom_extraction = extraction_config.clone().with_plugin_set(custom_plugins.clone());
+        let custom_config = OcrConfig {
+            backend: custom_backend.into(),
+            ..Default::default()
+        };
+        let injected = inject_layout_config_to_backend(&custom_config, &custom_extraction);
+        assert_eq!(injected.backend_options, Some(json!({"enable_chart_understanding": enabled})));
+
+        for backend in ["candle-glm-ocr", "custom-chart-ocr"] {
+            let config = OcrConfig {
+                backend: backend.into(),
+                ..Default::default()
+            };
+            let injected = inject_layout_config_to_backend(&config, &extraction_config);
+            assert_eq!(injected.backend_options, Some(json!({"enable_chart_understanding": enabled})));
+            #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+            if backend == "candle-glm-ocr" {
+                crate::candle_ocr::validate_backend_options(backend, injected.backend_options.as_ref()).unwrap();
+            }
+        }
+    }
+}
+
 #[cfg(all(feature = "layout-detection", feature = "ocr"))]
 #[test]
 fn layout_ocr_config_should_force_word_elements_for_internal_consumers() {
@@ -464,7 +567,11 @@ fn detection_scaling_targets_ocr_coordinate_space() {
 /// per-page alignment regresses to an off-by-one (e.g. reading `page_idx + 1` or
 /// `page_idx - 1`), the middle assertion below fails because it would return page 0's or
 /// page 2's very different `page_width`/`page_height`/bbox values instead of page 1's.
-#[cfg(all(feature = "layout-detection", feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(
+    feature = "layout-detection",
+    feature = "ocr-pipeline",
+    feature = "pdf"
+))]
 #[test]
 fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_it() {
     let page0 = crate::layout::DetectionResult {
@@ -529,7 +636,11 @@ fn detection_for_mixed_route_page_selects_the_aligned_page_without_transforming_
 /// `language`, which the fix must copy from the real `OcrConfig` rather than defaulting)
 /// and the derived quality thresholds, since a wrong backend name here would silently
 /// route pages to the wrong OCR engine while still calling it "layout enabled".
-#[cfg(all(feature = "layout-detection", feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(
+    feature = "layout-detection",
+    feature = "ocr-pipeline",
+    feature = "pdf"
+))]
 #[test]
 fn single_stage_pipeline_for_layout_wraps_the_configured_backend() {
     let ocr_config = crate::core::config::OcrConfig {
@@ -556,7 +667,11 @@ fn single_stage_pipeline_for_layout_wraps_the_configured_backend() {
     );
 }
 
-#[cfg(all(feature = "layout-detection", feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(
+    feature = "layout-detection",
+    feature = "ocr-pipeline",
+    feature = "pdf"
+))]
 #[test]
 fn single_stage_pipeline_for_layout_leaves_an_english_alias_unset() {
     let ocr_config = crate::core::config::OcrConfig {
@@ -571,7 +686,11 @@ fn single_stage_pipeline_for_layout_leaves_an_english_alias_unset() {
 
 /// The pipeline runner replaces the OCR config's `vlm_config` with each stage's own, so a
 /// stage built without it fails every page with "VLM OCR requires vlm_config to be set".
-#[cfg(all(feature = "layout-detection", feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(
+    feature = "layout-detection",
+    feature = "ocr-pipeline",
+    feature = "pdf"
+))]
 #[test]
 fn single_stage_pipeline_for_layout_keeps_the_vlm_config() {
     let vlm_config = crate::core::config::LlmConfig {

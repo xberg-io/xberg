@@ -13,7 +13,10 @@
 /// Internal state, not configuration: never serialized and not part of the bindings.
 #[doc(hidden)]
 #[cfg_attr(alef, alef(skip))]
-#[cfg_attr(not(all(feature = "pdf", feature = "ocr-pipeline")), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "pdf", feature = "ocr-pipeline")),
+    allow(dead_code)
+)]
 #[derive(Debug)]
 pub struct VlmEscalationBudget {
     shared: std::sync::Arc<SharedAllowance>,
@@ -24,7 +27,10 @@ pub struct VlmEscalationBudget {
 ///
 /// A multi-frame image reads frame `k` through a view whose page 0 is frame `k`, so the frames of one image
 /// take slots from one allowance, as the pages of a PDF do.
-#[cfg_attr(not(all(feature = "pdf", feature = "ocr-pipeline")), allow(dead_code))]
+#[cfg_attr(
+    not(all(feature = "pdf", feature = "ocr-pipeline")),
+    allow(dead_code)
+)]
 #[derive(Debug)]
 struct SharedAllowance {
     limit: usize,

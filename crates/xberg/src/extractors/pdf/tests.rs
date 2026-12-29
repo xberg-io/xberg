@@ -790,7 +790,11 @@ fn gate_decision(run_layout: bool) -> crate::pdf::layout_gate::PageGateDecision 
 
 /// Gate-skipped pages carry placeholder rasters; any skip must refuse
 /// raster reuse so OCR never reads a blank square.
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr-pipeline"
+))]
 #[test]
 fn markdown_layout_rasters_are_reusable_only_when_ungated_and_unrotated() {
     assert!(markdown_layout_reusable_for_ocr(None, &[]));
@@ -807,7 +811,11 @@ fn markdown_layout_rasters_are_reusable_only_when_ungated_and_unrotated() {
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr-pipeline"
+))]
 #[test]
 fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
     let gated = [gate_decision(true), gate_decision(false)];
@@ -822,7 +830,11 @@ fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
 
 /// #4300: the structure render ignores the `images` block, while OCR renders at the DPI that
 /// block asks for (#1577), so OCR reuses the structure rasters only without one.
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr-pipeline"
+))]
 #[test]
 fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300() {
     let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
@@ -860,7 +872,11 @@ fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300()
 }
 
 /// A structure raster that left out an over-budget image is not OCR input: OCR renders its own.
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr-pipeline"
+))]
 #[test]
 fn degraded_markdown_layout_rasters_are_withheld_from_ocr() {
     let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
@@ -1225,7 +1241,11 @@ fn the_held_copy_of_the_markdown_inputs_keeps_the_provider_of_its_layout_run() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "ocr-pipeline"))]
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr-pipeline"
+))]
 #[test]
 fn cpu_layout_retry_override_controls_downstream_ocr_models() {
     use crate::core::config::{
@@ -9803,6 +9823,12 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
             mime_type: std::borrow::Cow::Borrowed("text/plain"),
             ocr_elements: vec![crate::types::OcrElement {
                 text: "backend element".to_string(),
+                geometry: crate::types::OcrBoundingGeometry::Rectangle {
+                    left: 17,
+                    top: 29,
+                    width: 43,
+                    height: 11,
+                },
                 page_number: 1,
                 ..Default::default()
             }],
@@ -9815,6 +9841,7 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
 #[tokio::test]
 async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     use crate::core::config::{OcrConfig, PdfConfig};
+    use crate::types::{OcrBoundingGeometry, OcrElementConfig};
     use std::sync::{Arc, Mutex};
 
     const BACKEND_NAME: &str = "mock-pdf-page-frame";
@@ -9833,6 +9860,10 @@ async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
             backend: BACKEND_NAME.to_string(),
             tesseract_config: Some(crate::types::TesseractConfig::default()),
             preprocessing: Some(crate::types::ImagePreprocessingConfig::default()),
+            element_config: Some(OcrElementConfig {
+                include_elements: true,
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         ocr_embedded_images: Some(false),
@@ -9847,7 +9878,7 @@ async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     }
     .with_plugin_set(plugins.clone());
 
-    PdfExtractor::new()
+    let result = PdfExtractor::new()
         .extract_content(content, "application/pdf", &config)
         .await
         .expect("PDF extraction must succeed");
@@ -9855,6 +9886,24 @@ async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     let received = received_config.lock().unwrap().take().expect("the backend was called");
     assert!(received.call_context.page_frame_fixed);
     assert!(!crate::core::config::ocr::deskew_request::requested(&received));
+
+    let inline_read = result
+        .images
+        .iter()
+        .filter_map(|image| image.ocr_result.as_deref())
+        .find(|read| read.content == "page frame read")
+        .expect("inline OCR must return the mock backend's result");
+    assert_eq!(inline_read.ocr_elements.len(), 1);
+    assert_eq!(
+        inline_read.ocr_elements[0].geometry,
+        OcrBoundingGeometry::Rectangle {
+            left: 17,
+            top: 29,
+            width: 43,
+            height: 11,
+        },
+        "inline OCR geometry must stay in the PDF source image's pixel frame"
+    );
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]

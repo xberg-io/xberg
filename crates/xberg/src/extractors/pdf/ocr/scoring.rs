@@ -1,5 +1,7 @@
 #[cfg(feature = "ocr-pipeline")]
 use crate::core::config::OcrQualityThresholds;
+#[cfg(feature = "ocr-pipeline")]
+use ahash::{AHashMap, AHashSet};
 
 /// Minimum average non-whitespace characters per page for extracted text to be treated as
 /// substantive. At or above this, prose-tuned quality checks (fragmentation, avg word length,
@@ -218,11 +220,34 @@ fn header_word(word: &str) -> String {
         .collect()
 }
 
+/// Record the sole line containing each normalized word, or `None` when it occurs on multiple
+/// lines. Repetitions within one line do not make a word non-unique. ~keep
+#[cfg(feature = "ocr-pipeline")]
+fn header_word_lines(lines: &[Vec<&str>]) -> AHashMap<String, Option<usize>> {
+    let mut owners: AHashMap<String, Option<usize>> = AHashMap::new();
+    for (index, words) in lines.iter().enumerate() {
+        for word in words {
+            let key = header_word(word);
+            if !key.is_empty() {
+                owners
+                    .entry(key)
+                    .and_modify(|owner| {
+                        if *owner != Some(index) {
+                            *owner = None;
+                        }
+                    })
+                    .or_insert(Some(index));
+            }
+        }
+    }
+    owners
+}
+
 /// Whether a clean line is a table header: every word holds a letter and no digit, and most of its
 /// words appear nowhere else on the page. A title row names its own columns whatever language or
 /// wording it uses, while a repeated prose line (`Alpha beta gamma`) is not a header. ~keep
 #[cfg(feature = "ocr-pipeline")]
-fn is_table_header(words: &[&str], index: usize, lines: &[Vec<&str>]) -> bool {
+fn is_table_header(words: &[&str], index: usize, owners: &AHashMap<String, Option<usize>>) -> bool {
     if words.len() < 2
         || !words
             .iter()
@@ -234,13 +259,74 @@ fn is_table_header(words: &[&str], index: usize, lines: &[Vec<&str>]) -> bool {
         .iter()
         .filter(|word| {
             let key = header_word(word);
-            !key.is_empty()
-                && !lines.iter().enumerate().any(|(other_index, other)| {
-                    other_index != index && other.iter().any(|other_word| header_word(other_word) == key)
-                })
+            !key.is_empty() && owners.get(&key) == Some(&Some(index))
         })
         .count();
     unique * 2 > words.len()
+}
+
+#[cfg(all(test, feature = "ocr-pipeline"))]
+mod header_word_tests {
+    use super::{EdgeColumns, header_word, header_word_lines, is_table_header, word_garbage_counts};
+
+    #[test]
+    fn indexed_header_matches_cross_line_word_scan() {
+        let cases = [
+            vec!["Alpha Alpha Beta", "Other words", "123"],
+            vec!["Alpha, BETA gamma", "alpha! delta", "GAMMA 2"],
+            vec!["Étage étage Straße", "ÉTAGE", "---", "数値 123"],
+            vec!["Alpha beta", "Alpha beta", "unshared heading"],
+            vec!["", "single", "... !", "lost \u{ffff} marker"],
+        ];
+        for case in cases {
+            let lines: Vec<Vec<&str>> = case.iter().map(|line| line.split_whitespace().collect()).collect();
+            let owners = header_word_lines(&lines);
+            for (index, words) in lines.iter().enumerate() {
+                let expected = words.len() >= 2
+                    && words
+                        .iter()
+                        .all(|word| !word.chars().any(char::is_numeric) && word.chars().any(char::is_alphabetic))
+                    && words
+                        .iter()
+                        .filter(|word| {
+                            let key = header_word(word);
+                            !key.is_empty()
+                                && !lines.iter().enumerate().any(|(other_index, other)| {
+                                    other_index != index
+                                        && other.iter().any(|other_word| header_word(other_word) == key)
+                                })
+                        })
+                        .count()
+                        * 2
+                        > words.len();
+                assert_eq!(
+                    is_table_header(words, index, &owners),
+                    expected,
+                    "line {index} in {case:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_header_lengths_match_header_rows() {
+        let rows = ["Alpha Beta", "Gamma Delta Epsilon", "Alpha Beta", "Other Label"];
+        let lines: Vec<Vec<&str>> = rows.iter().map(|line| line.split_whitespace().collect()).collect();
+        let owners = header_word_lines(&lines);
+        let columns = EdgeColumns::of(&lines);
+        for length in 0..=5 {
+            let expected = lines
+                .iter()
+                .enumerate()
+                .any(|(index, words)| words.len() == length && is_table_header(words, index, &owners));
+            assert_eq!(columns.header_matches(length), expected);
+        }
+    }
+
+    #[test]
+    fn readable_text_has_no_lost_glyph_counts() {
+        assert_eq!(word_garbage_counts("Heading\nPlain text 123"), (0, 0, 0, 0, 0, 0));
+    }
 }
 
 /// Evidence for the edge columns of a page where clean lines carry a value a lost marker at the
@@ -248,18 +334,19 @@ fn is_table_header(words: &[&str], index: usize, lines: &[Vec<&str>]) -> bool {
 /// do not change the edge column, so rows need not share a token count. A header row covers a
 /// table whose values are all lost, whatever the column is called. ~keep
 #[cfg(feature = "ocr-pipeline")]
-struct EdgeColumns<'a> {
+struct EdgeColumns {
     leading_numeric: bool,
     trailing_numeric: bool,
-    headers: Vec<Vec<&'a str>>,
+    header_lengths: AHashSet<usize>,
 }
 
 #[cfg(feature = "ocr-pipeline")]
-impl<'a> EdgeColumns<'a> {
-    fn of(lines: &[Vec<&'a str>]) -> Self {
+impl EdgeColumns {
+    fn of(lines: &[Vec<&str>]) -> Self {
+        let word_lines = header_word_lines(lines);
         let mut leading_numeric = false;
         let mut trailing_numeric = false;
-        let mut headers = Vec::new();
+        let mut header_lengths = AHashSet::new();
         for (index, words) in lines.iter().enumerate() {
             if words
                 .iter()
@@ -271,14 +358,14 @@ impl<'a> EdgeColumns<'a> {
                 leading_numeric |= is_digit_token(words[0]);
                 trailing_numeric |= is_digit_token(words[words.len() - 1]);
             }
-            if is_table_header(words, index, lines) {
-                headers.push(words.clone());
+            if is_table_header(words, index, &word_lines) {
+                header_lengths.insert(words.len());
             }
         }
         Self {
             leading_numeric,
             trailing_numeric,
-            headers,
+            header_lengths,
         }
     }
 
@@ -288,11 +375,11 @@ impl<'a> EdgeColumns<'a> {
         } else {
             self.trailing_numeric
         };
-        numeric || self.headers.iter().any(|header| header.len() == line.len())
+        numeric || self.header_lengths.contains(&line.len())
     }
 
     fn header_matches(&self, line_len: usize) -> bool {
-        self.headers.iter().any(|header| header.len() == line_len)
+        self.header_lengths.contains(&line_len)
     }
 }
 
@@ -349,6 +436,9 @@ fn whole_word_in_prose(words: &[&str], index: usize, line_readable: bool, whole_
 
 #[cfg(feature = "ocr-pipeline")]
 fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize, usize) {
+    if !text.chars().any(super::super::unmapped_glyphs::is_lost_glyph) {
+        return (0, 0, 0, 0, 0, 0);
+    }
     let lines: Vec<Vec<&str>> = text.lines().map(|line| line.split_whitespace().collect()).collect();
     let columns = EdgeColumns::of(&lines);
     let mut isolated = 0usize;
