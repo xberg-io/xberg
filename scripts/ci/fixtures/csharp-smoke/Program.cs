@@ -12,6 +12,7 @@
 // works end to end.
 //
 // Usage: dotnet exec Smoke.dll <fixture-path> <expected-substring>
+//        dotnet exec Smoke.dll --expect-abi-mismatch
 // Exit code is non-zero, with a message on stderr, on any failure: native
 // library load failure, ExtractAsync throwing, an empty result, or a content
 // mismatch.
@@ -25,7 +26,25 @@ internal static class Smoke {
         return 1;
     }
 
+    private static int ExpectAbiMismatch() {
+        const string expected = "native library ABI version 2, bindings expect 1";
+        try {
+            _ = XbergConverter.CanonicalMimeType("text/plain");
+        } catch (TypeInitializationException e)
+            when (e.InnerException is InvalidOperationException mismatch && mismatch.Message == expected) {
+            Console.WriteLine($"SMOKE TEST PASSED: {expected}");
+            return 0;
+        } catch (Exception e) {
+            return Fail($"Expected the ABI mismatch '{expected}'; got: {e}");
+        }
+
+        return Fail($"Expected the ABI mismatch '{expected}', but the binding call succeeded");
+    }
+
     private static async Task<int> Main(string[] args) {
+        if (args is ["--expect-abi-mismatch"]) {
+            return ExpectAbiMismatch();
+        }
         if (args.Length != 2) {
             return Fail("usage: Smoke <fixture-path> <expected-substring>");
         }
