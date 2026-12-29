@@ -222,13 +222,15 @@ fn a_ligature_of_the_encoding_is_found_in_the_program() {
     }
 }
 
-/// A Type 1 program can also change some codes of a copy of the standard encoding.
+/// A Type 1 program can also change some codes of a copy of the standard encoding. A new glyph with
+/// a name that says nothing is neither the standard one nor the one of the chart.
 #[test]
 fn a_changed_copy_of_the_standard_encoding_is_an_encoding_of_the_program() {
-    let copy =
-        "%!PS-AdobeFont-1.0: Foo 1.0\n/Encoding StandardEncoding 256 array copy\ndup 65 /Alpha put\nreadonly def\n";
-    let font = type1_font("/BaseFont /Symbol-Geometric", copy);
-    assert_codes(&font, &[(65, "Α"), (66, "B"), (0xAE, "fi")]);
+    let copy = "%!PS-AdobeFont-1.0: Foo 1.0\n/Encoding StandardEncoding 256 array copy\ndup 65 /Alpha put\ndup 67 /zzUnknown put\nreadonly def\n";
+    for encoding in ["", "/Encoding /StandardEncoding"] {
+        let font = type1_font(&format!("/BaseFont /Symbol-Geometric {encoding}"), copy);
+        assert_codes(&font, &[(65, "Α"), (66, "B"), (67, "\u{FFFD}"), (0xAE, "fi")]);
+    }
 }
 
 /// A text font can have such a name too. Where the PDF names its encoding and the program has the
@@ -248,5 +250,26 @@ fn an_encoding_of_the_pdf_counts_if_the_program_has_the_glyph() {
         assert_codes(&type1_font(&base, &vector), &[(e_acute.into(), expected)]);
         let standard = "%!PS-AdobeFont-1.0: Foo 1.0\n/Encoding StandardEncoding def\n";
         assert_codes(&type1_font(&base, standard), &[(e_acute.into(), expected)]);
+    }
+}
+
+/// A symbolic TrueType font with a symbol cmap ignores the `/Encoding`, except for the names in
+/// `/Differences`.
+#[test]
+fn a_symbol_cmap_comes_before_the_encoding_of_the_pdf() {
+    // Glyph 7 is `Alpha` and glyph 8 is `A`.
+    let unicode: &[(u16, u16)] = &[(0x41, 8), (0x391, 7)];
+    for (encoding, expected) in [
+        ("", "Α"),
+        (WIN_ANSI, "Α"),
+        ("/Encoding << /BaseEncoding /WinAnsiEncoding >>", "Α"),
+        (
+            "/Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /Beta] >>",
+            "Β",
+        ),
+    ] {
+        let base = format!("/BaseFont /Geosymbol {encoding}");
+        let font = truetype_font(&base, &[(3, 0, &[(0xF041, 7)]), (3, 1, unicode)]);
+        assert_codes(&font, &[(0x41, expected)]);
     }
 }

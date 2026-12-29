@@ -4843,6 +4843,10 @@ impl FontInfo {
     ///
     /// The embedded program decides. An encoding that the PDF names, the table and the default
     /// encoding count only with a character that the program has a glyph for.
+    ///
+    /// An encoding that the PDF names picks the glyph that is drawn, in a symbolic font too, so it
+    /// goes before the encoding of the program. The exception is a TrueType program with a symbol
+    /// cmap, which ignores it (§9.6.6.4).
     fn own_layout_mapping(&self, char_code: u32, from_table: Option<char>) -> Option<String> {
         if self.subtype == "Type0" {
             return None;
@@ -4852,7 +4856,8 @@ impl FontInfo {
             !text.is_empty() && (has_every_letter || ligatures_of(text).any(|glyph| self.program_has_glyph_for(glyph)))
         };
         let from_encoding = self.pdf_encoding_mapping(char_code).filter(confirmed);
-        if self.has_explicit_base_encoding && from_encoding.is_some() {
+        let ignores_encoding = self.truetype_cmap().is_some_and(TrueTypeCMap::has_symbol_subtable);
+        if self.has_explicit_base_encoding && !ignores_encoding && from_encoding.is_some() {
             return from_encoding;
         }
         if let Some(own) = self.embedded_program_mapping(char_code) {

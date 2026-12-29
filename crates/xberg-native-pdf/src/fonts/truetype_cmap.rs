@@ -57,6 +57,8 @@ pub struct TrueTypeCMap {
     /// Content-byte → GID, from a `(3,0)`/`(1,0)` subtable. Empty unless the
     /// font is symbolic-style; lets decode do byte→GID before GID→Unicode.
     symbol_code_to_gid: Arc<HashMap<u32, u16>>,
+    /// Whether `symbol_code_to_gid` comes from a `(3,0)` subtable.
+    has_symbol_subtable: bool,
 }
 
 impl TrueTypeCMap {
@@ -142,12 +144,15 @@ impl TrueTypeCMap {
         cursor.set_position(subtable_start);
         let gid_to_unicode = Self::parse_cmap_subtable(&mut cursor)?;
 
+        // Symbolic fonts index glyphs by content byte, not GID — build
+        // byte→GID from the (3,0)/(1,0) subtable so decode can do that hop. ~keep
+        let (symbol_code_to_gid, has_symbol_subtable) = Self::build_symbol_code_to_gid(data);
+
         Ok(TrueTypeCMap {
             gid_to_unicode: Arc::new(gid_to_unicode),
             is_unicode: platform_id == 0 || (platform_id == 3 && matches!(encoding_id, 1 | 10)),
-            // Symbolic fonts index glyphs by content byte, not GID — build
-            // byte→GID from the (3,0)/(1,0) subtable so decode can do that hop. ~keep
-            symbol_code_to_gid: Arc::new(Self::build_symbol_code_to_gid(data)),
+            symbol_code_to_gid: Arc::new(symbol_code_to_gid),
+            has_symbol_subtable,
         })
     }
 
@@ -155,15 +160,16 @@ impl TrueTypeCMap {
     /// Macintosh cmap subtable, resolving the `0xF000` symbol-PUA offset at build
     /// time. Reuses `ttf-parser` (already a dependency). Empty when the font has
     /// no such subtable or fails to parse — decode then treats the byte as a GID.
-    fn build_symbol_code_to_gid(data: &[u8]) -> HashMap<u32, u16> {
+    /// The flag says whether the map comes from the `(3,0)` subtable.
+    fn build_symbol_code_to_gid(data: &[u8]) -> (HashMap<u32, u16>, bool) {
         use skrifa::raw::{TableProvider, tables::cmap::PlatformId};
 
         let mut map = HashMap::new();
         let Ok(font) = skrifa::raw::FontRef::new(data) else {
-            return map;
+            return (map, false);
         };
         let Ok(cmap) = font.cmap() else {
-            return map;
+            return (map, false);
         };
 
         // (3,0) is the Windows symbol encoding and wins outright; (1,0) Mac
@@ -197,7 +203,8 @@ impl TrueTypeCMap {
                 }
             }
         }
-        map
+        let has_symbol_subtable = best == 2 && !map.is_empty();
+        (map, has_symbol_subtable)
     }
 
     /// Content-byte → GID via the font's symbol/Mac cmap. `None` when the font
@@ -219,6 +226,11 @@ impl TrueTypeCMap {
     /// Whether a symbol or Mac subtable says which glyphs the content bytes draw.
     pub(crate) fn maps_codes(&self) -> bool {
         !self.symbol_code_to_gid.is_empty()
+    }
+
+    /// Whether a symbol subtable, `(3,0)`, says which glyphs the content bytes draw.
+    pub(crate) fn has_symbol_subtable(&self) -> bool {
+        self.has_symbol_subtable
     }
 
     /// Whether a Unicode subtable of the font lists `character`. [`Self::get_unicode`] can't tell

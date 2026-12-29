@@ -33,11 +33,15 @@ pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
     let search_data = &font_data[..search_limit];
 
     let encoding_pos = find_bytes(search_data, b"/Encoding")?;
+    // What follows the declaration can have `dup` entries of its own. ~keep
+    let search_limit = encoding_pos + declaration(&search_data[encoding_pos..]).len();
+    let search_data = &search_data[..search_limit];
 
     // Check if it's "/Encoding StandardEncoding def" — if so, return None
     // to let the default StandardEncoding handling work. ~keep
     let mut encoding_map = HashMap::new();
-    match standard_encoding_use(&search_data[encoding_pos + 9..]) {
+    let standard_encoding = standard_encoding_use(&search_data[encoding_pos + 9..]);
+    match standard_encoding {
         Some(StandardEncodingUse::Unchanged) => {
             tracing::debug!("Type 1 font uses StandardEncoding (predefined)");
             return None;
@@ -67,8 +71,11 @@ pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
         if let Some((code, glyph_name, consumed)) = parse_dup_entry(remaining) {
             if let Some(unicode_char) = super::font_dict::glyph_name_to_unicode(&glyph_name) {
                 encoding_map.insert(code, unicode_char);
-            } else {
+            } else if glyph_name == ".notdef" {
                 encoding_map.remove(&code);
+            } else if standard_encoding == Some(StandardEncodingUse::Copied) {
+                // Some other glyph took the place of the standard one. ~keep
+                encoding_map.insert(code, char::REPLACEMENT_CHARACTER);
             }
             pos += consumed;
         }
@@ -108,6 +115,20 @@ fn standard_encoding_use(encoding: &[u8]) -> Option<StandardEncodingUse> {
     } else {
         StandardEncodingUse::Unchanged
     })
+}
+
+/// The start of `data` up to the `def` that ends a declaration, or all of it without one.
+fn declaration(data: &[u8]) -> &[u8] {
+    let mut rest = skip_whitespace(data);
+    while !rest.is_empty() {
+        let end_of_token = rest.iter().position(|&byte| is_whitespace(byte) || byte == b'%');
+        let (token, after) = rest.split_at(end_of_token.unwrap_or(rest.len()));
+        if token == b"def" {
+            return &data[..data.len() - rest.len()];
+        }
+        rest = skip_whitespace(after);
+    }
+    data
 }
 
 /// Whether a Type 1 font program names StandardEncoding as its encoding instead of listing glyphs.
@@ -175,10 +196,13 @@ fn find_bytes(data: &[u8], needle: &[u8]) -> Option<usize> {
     data.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Skip whitespace bytes, returning the remaining slice.
+/// Skip whitespace and comments, returning the remaining slice. A comment goes from `%` to the end
+/// of the line.
 fn skip_whitespace(data: &[u8]) -> &[u8] {
     let mut pos = 0;
-    while pos < data.len() && is_whitespace(data[pos]) {
+    let mut in_comment = false;
+    while pos < data.len() && (in_comment || is_whitespace(data[pos]) || data[pos] == b'%') {
+        in_comment = !matches!(data[pos], b'\n' | b'\r') && (in_comment || data[pos] == b'%');
         pos += 1;
     }
     &data[pos..]
@@ -234,12 +258,12 @@ mod tests {
 
     #[test]
     fn a_changed_copy_of_the_standard_encoding_is_read() {
-        let copy = b"/Encoding StandardEncoding 256 array copy\ndup 65 /Alpha put\ndup 67 /g123 put\nreadonly def\ndup 66 /Beta put\n";
+        let copy = b"/Encoding StandardEncoding 256 array copy\ndup 65 /Alpha put\ndup 67 /g123 put\ndup 68 /.notdef put\nreadonly def\n";
         let map = parse_type1_encoding(copy).unwrap();
         // Nothing is known about the glyph of code 67, but it isn't `C` anymore.
         assert_eq!(
-            [65, 66, 67, 0xAE, 0x80].map(|code| map.get(&code).copied()),
-            [Some('Α'), Some('B'), None, Some('ﬁ'), None]
+            [65, 66, 67, 68, 0xAE, 0x80].map(|code| map.get(&code).copied()),
+            [Some('Α'), Some('B'), Some('\u{FFFD}'), None, Some('ﬁ'), None]
         );
         assert!(!uses_standard_encoding(copy));
         for unchanged in [
@@ -249,6 +273,37 @@ mod tests {
             assert!(uses_standard_encoding(unchanged));
             assert!(parse_type1_encoding(unchanged).is_none());
         }
+    }
+
+    #[test]
+    fn a_comment_in_the_declaration_changes_nothing() {
+        let commented =
+            b"/Encoding % of the font\n StandardEncoding% def\r\n%\n256 array copy\ndup 65 /Alpha put\nreadonly def\n";
+        assert_eq!(parse_type1_encoding(commented).unwrap().get(&65), Some(&'Α'));
+        assert!(!uses_standard_encoding(commented));
+        assert!(uses_standard_encoding(b"/Encoding StandardEncoding def % 256\n"));
+    }
+
+    #[test]
+    fn another_declaration_does_not_change_the_encoding() {
+        let other = "/OtherArray 256 array\ndup 65 /Alpha put\ndup 66 /Beta put\nreadonly def\n";
+        for (encoding, expected) in [
+            ("StandardEncoding 256 array copy", [Some('A'), Some('B')]),
+            (
+                "StandardEncoding 256 array copy\ndup 66 /Gamma put",
+                [Some('A'), Some('Γ')],
+            ),
+            (
+                "256 array\n0 1 255 {1 index exch /.notdef put} for\ndup 66 /B put",
+                [None, Some('B')],
+            ),
+        ] {
+            let program = format!("/Encoding {encoding} noaccess def\n{other}");
+            let map = parse_type1_encoding(program.as_bytes()).unwrap();
+            assert_eq!([65, 66].map(|code| map.get(&code).copied()), expected, "{encoding}");
+        }
+        let empty = format!("/Encoding 256 array\n0 1 255 {{1 index exch /.notdef put}} for\nreadonly def\n{other}");
+        assert_eq!(parse_type1_encoding(empty.as_bytes()), None);
     }
 
     #[test]
