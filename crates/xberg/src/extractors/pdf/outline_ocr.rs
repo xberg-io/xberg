@@ -93,6 +93,20 @@ pub(super) fn candidates(
         if !automatic {
             continue;
         }
+        // An opted-in white heading can sit below the running margin on a
+        // page whose body is drawn. Keep only the proven visible native rows
+        // when OCR reads that drawing, just as for a margin-only layer.
+        if nonspace <= MAX_NATIVE_NONSPACE
+            && super::keeps_white_text(config)
+            && !text_only_in_margins
+            && drawn
+            && has_only_white_native_body(doc, index)
+            && let Some(visible) = visible_margin_lines(doc, index, config, page_text)
+        {
+            pages.margin_only.push(page);
+            pages.visible_margin_layers.insert(page, visible);
+            continue;
+        }
         // The visibility proof applies on both sides of the thin-layer limit.
         // Otherwise a short mixed header/footer can restore its covered rows.
         if text_only_in_margins
@@ -383,6 +397,24 @@ fn native_text_layout(doc: &PdfDocument, index: usize) -> Option<(usize, bool)> 
 #[cfg(test)]
 fn body_nonspace(doc: &PdfDocument, index: usize) -> Option<usize> {
     native_text_layout(doc, index).map(|(body, _)| body)
+}
+
+/// Whether the page's own text outside the running bands is entirely white.
+/// The row-visibility proof still decides which of those rows actually survive.
+fn has_only_white_native_body(doc: &PdfDocument, index: usize) -> bool {
+    let Ok((_, bottom, _, top)) = doc.get_page_media_box(index) else {
+        return false;
+    };
+    let Ok(spans) = doc.extract_spans_shared(index) else {
+        return false;
+    };
+    let band = (top - bottom) * RUNNING_MARGIN_BAND_FRACTION;
+    let mut body = own_spans(&spans)
+        .filter(|span| {
+            !span.text.trim().is_empty() && span.bbox.y < top - band && span.bbox.y + span.bbox.height > bottom + band
+        })
+        .peekable();
+    body.peek().is_some() && body.all(|span| span.color.is_white())
 }
 
 /// Spans that are not artifact-typed.
@@ -1601,6 +1633,52 @@ mod tests {
             assert_eq!(pages.margin_only, vec![1], "mixed layer at {total}");
             assert_eq!(pages.visible_margin_layers.get(&1).map(String::as_str), Some(footer));
         }
+    }
+
+    #[test]
+    fn opted_in_white_body_heading_survives_ocr_of_drawn_rows() {
+        let heading = "A short heading below the band";
+        let footer = "Page 7";
+        let content = format!(
+            "1 g {}0 g {}{}",
+            text_at(690, heading),
+            outlined_rows_ops(),
+            text_at(40, footer)
+        );
+        let doc = page_with_content(&content);
+        doc.set_keep_white_text(true);
+        let source = format!("{heading}\n{footer}");
+        let config = ExtractionConfig {
+            pdf_options: Some(crate::core::config::PdfConfig {
+                keep_white_text: true,
+                ..Default::default()
+            }),
+            ..ocr_config()
+        };
+        let boundaries = [PageBoundary {
+            byte_start: 0,
+            byte_end: source.len(),
+            page_number: 1,
+        }];
+        let pages = candidates(&doc, &config, &source, &boundaries);
+        assert_eq!(pages.margin_only, vec![1]);
+        assert_eq!(
+            pages.visible_margin_layers.get(&1).map(String::as_str),
+            Some(source.as_str())
+        );
+
+        let default = candidates(&doc, &ocr_config(), &source, &boundaries);
+        assert!(default.visible_margin_layers.is_empty(), "the opt-in must be respected");
+
+        let dark = page_with_content(&(text_at(690, heading) + &outlined_rows_ops() + &text_at(40, footer)));
+        let pages = candidates(&dark, &config, &source, &boundaries);
+        assert!(
+            pages.visible_margin_layers.is_empty(),
+            "ordinary native body text keeps its existing route"
+        );
+        let dark_default = candidates(&dark, &ocr_config(), &source, &boundaries);
+        assert_eq!(pages.margin_only, dark_default.margin_only);
+        assert_eq!(pages.sparse_body, dark_default.sparse_body);
     }
 
     #[test]
