@@ -112,7 +112,7 @@ impl QuarterTurn {
     }
 
     fn from_rotation(degrees: f32) -> Option<Self> {
-        match degrees {
+        match crate::extractors::text::snap_run_angle(degrees) {
             90.0 => Some(Self::Positive),
             -90.0 => Some(Self::Negative),
             _ => None,
@@ -229,7 +229,7 @@ impl Glyphs {
         let ranges = mixed_quarter_turn_ranges(spans);
         for glyph in chars {
             self.push(glyph, false);
-            if !glyph.char.is_ascii_alphanumeric() || ranges.is_empty() {
+            if !glyph.char.is_ascii_alphanumeric() || ranges.0.is_empty() {
                 continue;
             }
             let Some(turn) = QuarterTurn::from_rotation(glyph.rotation_degrees) else {
@@ -244,15 +244,12 @@ impl Glyphs {
             }
             if !glyph
                 .matrix
-                .is_some_and(|[_, b, c, ..]| b * sign > 0.0 && c * sign < 0.0)
+                .is_some_and(|[a, b, c, d, ..]| b * sign > 0.0 && c * sign < 0.0 && a * d - b * c > 0.0)
             {
                 continue;
             }
-            if let Some(intervals) = ranges.get(&(turn, across.floor() as i32)) {
-                let index = intervals.partition_point(|(start, _)| *start <= along);
-                if index > 0 && intervals[index - 1].1 >= along {
-                    self.push_quarter_turn(turn, glyph.char, QuarterTurnPlace { along, across, width });
-                }
+            if let Some(place) = ranges.place(turn, glyph, width) {
+                self.push_quarter_turn(turn, glyph.char, place);
             }
         }
         self
@@ -293,10 +290,70 @@ impl Glyphs {
     }
 }
 
-/// The held mixed-script spans along each quarter-turn baseline. Prefix maxima allow each
-/// raw glyph to find a containing interval without walking the spans on a crowded page.
-fn mixed_quarter_turn_ranges(spans: &[TextSpan]) -> HashMap<(QuarterTurn, i32), Vec<(f32, f32)>> {
-    let mut ranges: HashMap<_, Vec<_>> = HashMap::new();
+/// Index mixed-script spans by their signed page y. Raw glyphs can drift across
+/// the snapped baseline near a quadrant, so their x alone is not a stable key.
+#[derive(Default)]
+struct MixedQuarterTurns(HashMap<QuarterTurn, Vec<MixedQuarterTurnRange>>);
+
+struct MixedQuarterTurnRange {
+    along: f32,
+    across: f32,
+    end: f32,
+    max_end: f32,
+}
+
+impl MixedQuarterTurns {
+    fn place(&self, turn: QuarterTurn, glyph: &TextChar, width: f32) -> Option<QuarterTurnPlace> {
+        // Bound work on crowded or overlapping pages. If the search cannot be completed,
+        // abstain instead of guessing which span owns the glyph.
+        const MAX_CANDIDATES: usize = 64;
+        let ranges = self.0.get(&turn)?;
+        let sign = turn.sign();
+        let raw_along = sign * glyph.origin_y;
+        let (sin, cos) = glyph.rotation_degrees.to_radians().sin_cos();
+        let mut index = ranges.partition_point(|range| range.along <= raw_along + SAME_BASELINE);
+        let mut checked = 0;
+        let mut found: Option<QuarterTurnPlace> = None;
+        while index > 0 && ranges[index - 1].max_end >= raw_along - SAME_BASELINE {
+            if checked == MAX_CANDIDATES {
+                return None;
+            }
+            checked += 1;
+            index -= 1;
+            let range = &ranges[index];
+            if range.end < raw_along - SAME_BASELINE {
+                continue;
+            }
+            let dx = glyph.origin_x + sign * range.across;
+            let dy = glyph.origin_y - sign * range.along;
+            let along = dx * cos + dy * sin;
+            let across = -dx * sin + dy * cos;
+            if across.abs() > SAME_BASELINE || along < -SAME_BASELINE || along > range.end - range.along + SAME_BASELINE
+            {
+                continue;
+            }
+            let place = QuarterTurnPlace {
+                along: range.along + along,
+                across: range.across,
+                width,
+            };
+            if let Some(previous) = &found {
+                if (previous.along - place.along).abs() > SAME_BASELINE
+                    || (previous.across - place.across).abs() > SAME_BASELINE
+                {
+                    return None;
+                }
+            } else {
+                found = Some(place);
+            }
+        }
+        found
+    }
+}
+
+/// Prefix maxima let each raw glyph find possible spans without scanning the page.
+fn mixed_quarter_turn_ranges(spans: &[TextSpan]) -> MixedQuarterTurns {
+    let mut ranges = MixedQuarterTurns::default();
     for span in spans {
         let Some(turn) = QuarterTurn::of(span).filter(|_| crate::text::bidi::looks_rtl(&span.text)) else {
             continue;
@@ -305,18 +362,20 @@ fn mixed_quarter_turn_ranges(spans: &[TextSpan]) -> HashMap<(QuarterTurn, i32), 
         let across = -turn.sign() * span.bbox.x;
         let end = along + span.bbox.width;
         if along.is_finite() && across.is_finite() && end.is_finite() && end > along {
-            ranges
-                .entry((turn, across.floor() as i32))
-                .or_default()
-                .push((along, end));
+            ranges.0.entry(turn).or_default().push(MixedQuarterTurnRange {
+                along,
+                across,
+                end,
+                max_end: end,
+            });
         }
     }
-    for intervals in ranges.values_mut() {
-        intervals.sort_unstable_by(|left, right| left.0.total_cmp(&right.0));
+    for intervals in ranges.0.values_mut() {
+        intervals.sort_unstable_by(|left, right| left.along.total_cmp(&right.along));
         let mut max_end = f32::NEG_INFINITY;
-        for (_, end) in intervals {
-            max_end = max_end.max(*end);
-            *end = max_end;
+        for range in intervals {
+            max_end = max_end.max(range.end);
+            range.max_end = max_end;
         }
     }
     ranges
@@ -487,6 +546,74 @@ mod quarter_turn_tests {
             assert_eq!(kept[0].text, "BRAVO");
             assert_eq!(kept[0].bbox.y, 300.0 + sign * 24.0);
             assert_eq!(kept[0].to_chars()[3].bbox.x, 494.0);
+        }
+    }
+
+    #[test]
+    fn near_quarter_turn_raw_glyphs_follow_the_mixed_span_baseline() {
+        for angle in [88.0_f32, 92.0, -88.0, -92.0] {
+            let sign = angle.signum();
+            let held_spans = [TextSpan {
+                text: "ALPHA אבג".into(),
+                bbox: Rect::new(500.1, 300.0, 120.0, 10.0),
+                rotation_degrees: sign * 90.0,
+                ..Default::default()
+            }];
+            let (sin, cos) = angle.to_radians().sin_cos();
+            // The final glyph has drifted several page-x bins from the snapped origin.
+            let distance = 100.0;
+            let x = 500.1 + distance * cos;
+            let y = 300.0 + distance * sin;
+            let raw = TextChar {
+                char: 'A',
+                origin_x: x,
+                origin_y: y,
+                rotation_degrees: angle,
+                advance_width: 6.0,
+                matrix: Some([cos, sin, -sin, cos, x, y]),
+                ..Default::default()
+            };
+            let held = Glyphs::default().with_chars(&[raw], &held_spans);
+            for (x, turn, expected) in [
+                (500.1, sign * 90.0, true),
+                (503.1, sign * 90.0, false),
+                (500.1, -sign * 90.0, false),
+            ] {
+                let shown = TextSpan {
+                    text: "A".into(),
+                    bbox: Rect::new(x, 300.0 + sign * distance, 6.0, 10.0),
+                    char_widths: vec![6.0],
+                    rotation_degrees: turn,
+                    ..Default::default()
+                };
+                let quadrant = QuarterTurn::of(&shown).expect("quarter turn");
+                assert_eq!(
+                    held.holds_quarter_turn(quadrant, &shown, &shown.to_chars()[0]),
+                    expected,
+                    "angle={angle} x={x} turn={turn}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_quarter_turn_word_requires_a_majority_of_new_glyphs() {
+        let span = |text: &str| TextSpan {
+            text: text.into(),
+            bbox: Rect::new(500.0, 300.0, text.len() as f32 * 2.78, 10.0),
+            char_widths: vec![2.78; text.len()],
+            rotation_degrees: 90.0,
+            ..Default::default()
+        };
+        let held = [span("I")];
+        let glyphs = Glyphs::of(&held);
+        let page = Rect::new(0.0, 0.0, 600.0, 800.0);
+        for (text, expected) in [("I", 0), ("II", 0), ("III", 1)] {
+            assert_eq!(
+                spans_not_held(&[span(text)], &glyphs, &held, &page).len(),
+                expected,
+                "{text}"
+            );
         }
     }
 
