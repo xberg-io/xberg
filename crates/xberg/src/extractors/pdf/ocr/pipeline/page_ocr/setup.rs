@@ -8,6 +8,84 @@ pub(super) enum PageOcrStart<'a> {
     Pages(Box<PageOcrContext<'a>>),
 }
 
+/// Normalize a whole-document backend result into the page OCR output. Keep the output boxed
+/// here so the partially moved result and temporary elements are dropped after allocation.
+fn normalize_document_result(
+    result: crate::types::ExtractedDocument,
+    base_ocr_config: &crate::core::config::OcrConfig,
+    backend_confidence_scale: Option<f64>,
+) -> Box<PageOcrOutput> {
+    let preprocessing = result
+        .metadata
+        .image_preprocessing
+        .clone()
+        .map(|metadata| ahash::AHashMap::from([(1, metadata)]))
+        .unwrap_or_default();
+    let mean_conf = backend_confidence_scale.and_then(|scale_max| {
+        result
+            .metadata
+            .additional
+            .get("mean_text_conf")
+            .and_then(|v| v.as_f64())
+            .map(|v| v / scale_max)
+    });
+    let backend_elements = result.ocr_elements;
+    let ocr_elements = filter_public_ocr_elements(&backend_elements, base_ocr_config);
+    let llm_usage = result.llm_usage;
+    let formulas = result.formulas;
+    let page_texts = if result.pages.is_empty() {
+        vec![result.content.clone()]
+    } else {
+        result.pages.into_iter().map(|p| p.content).collect()
+    };
+    // #1575: this route returns `None` for the structured document, so a backend
+    // warning (e.g. a document-processing capability notice) had nowhere to land and
+    // was silently dropped. Only builds a document when there is a warning to carry --
+    // `None` otherwise, matching this branch's pre-#1575 output byte-for-byte. Restricted
+    // to the single-page case: `select_pdf_document`'s `ExtractionMethod::Ocr` arm uses
+    // `ocr_doc` verbatim as *the* document when it is `Some`, and for `page_texts.len() >
+    // 1` a document built from `result.content` alone would not reflect this route's own
+    // per-page split (`page_texts`, above) -- risking a content regression worse than the
+    // warning loss this fixes. `None` still falls through to the caller's own
+    // `flat_pdf_document(text, ..)`, built from the correctly page-joined `text`, so the
+    // warning is the only thing still missing for a multi-page document-level result.
+    let ocr_doc = if result.processing_warnings.is_empty() || page_texts.len() > 1 {
+        None
+    } else {
+        let mut doc = super::document::flat_ocr_page_document(&result.content);
+        doc.processing_warnings = result.processing_warnings.clone();
+        Some(doc)
+    };
+    let mut tables = crate::types::tables::into_owned_tables(result.tables);
+    // Page numbers are 1-based; a backend that sets none leaves its table on the first page. ~keep
+    for table in &mut tables {
+        table.page_number = table.page_number.max(1);
+    }
+    Box::new((
+        result.content,
+        mean_conf,
+        tables,
+        ocr_elements,
+        ocr_doc,
+        llm_usage,
+        page_texts,
+        None,
+        formulas,
+        // The document-level backend route returns whole-document content, not per-page
+        // paragraph geometry, so there is nothing for the document-global heuristic to
+        // cluster over here.
+        Vec::new(),
+        preprocessing,
+        // The backend judged the document as a whole, so there is no per-page confidence
+        // to report. An empty map keeps every page's `ocr_confidence` absent rather than
+        // pinning a document-wide number onto page 1 and leaving the rest bare (#1568). ~keep
+        ahash::AHashMap::new(),
+        // Same reasoning: this route never calls `accept_or_reject_ocr_page` per page.
+        Vec::new(),
+        OcrReadEvidence::default(),
+    ))
+}
+
 /// Resolve the backend, the render plan and every accumulator the page batches write, or hand
 /// back the document-level answer when the backend read the whole document itself.
 #[allow(clippy::too_many_arguments)]
@@ -153,75 +231,11 @@ pub(super) async fn prepare<'a>(
     {
         tracing::debug!(backend = %ocr_config.backend, "Using document-level OCR processing");
         let result = backend.process_document(doc_path, ocr_config).await?;
-        let preprocessing = result
-            .metadata
-            .image_preprocessing
-            .clone()
-            .map(|metadata| ahash::AHashMap::from([(1, metadata)]))
-            .unwrap_or_default();
-        let mean_conf = backend_confidence_scale.and_then(|scale_max| {
-            result
-                .metadata
-                .additional
-                .get("mean_text_conf")
-                .and_then(|v| v.as_f64())
-                .map(|v| v / scale_max)
-        });
-        let backend_elements = result.ocr_elements;
-        let ocr_elements = filter_public_ocr_elements(&backend_elements, base_ocr_config);
-        let llm_usage = result.llm_usage;
-        let formulas = result.formulas;
-        let page_texts = if result.pages.is_empty() {
-            vec![result.content.clone()]
-        } else {
-            result.pages.into_iter().map(|p| p.content).collect()
-        };
-        // #1575: this route returns `None` for the structured document, so a backend
-        // warning (e.g. a document-processing capability notice) had nowhere to land and
-        // was silently dropped. Only builds a document when there is a warning to carry --
-        // `None` otherwise, matching this branch's pre-#1575 output byte-for-byte. Restricted
-        // to the single-page case: `select_pdf_document`'s `ExtractionMethod::Ocr` arm uses
-        // `ocr_doc` verbatim as *the* document when it is `Some`, and for `page_texts.len() >
-        // 1` a document built from `result.content` alone would not reflect this route's own
-        // per-page split (`page_texts`, above) -- risking a content regression worse than the
-        // warning loss this fixes. `None` still falls through to the caller's own
-        // `flat_pdf_document(text, ..)`, built from the correctly page-joined `text`, so the
-        // warning is the only thing still missing for a multi-page document-level result.
-        let ocr_doc = if result.processing_warnings.is_empty() || page_texts.len() > 1 {
-            None
-        } else {
-            let mut doc = super::document::flat_ocr_page_document(&result.content);
-            doc.processing_warnings = result.processing_warnings.clone();
-            Some(doc)
-        };
-        let mut tables = crate::types::tables::into_owned_tables(result.tables);
-        // Page numbers are 1-based; a backend that sets none leaves its table on the first page. ~keep
-        for table in &mut tables {
-            table.page_number = table.page_number.max(1);
-        }
-        return Ok(PageOcrStart::DocumentLevel(Box::new((
-            result.content,
-            mean_conf,
-            tables,
-            ocr_elements,
-            ocr_doc,
-            llm_usage,
-            page_texts,
-            None,
-            formulas,
-            // The document-level backend route returns whole-document content, not per-page
-            // paragraph geometry, so there is nothing for the document-global heuristic to
-            // cluster over here.
-            Vec::new(),
-            preprocessing,
-            // The backend judged the document as a whole, so there is no per-page confidence
-            // to report. An empty map keeps every page's `ocr_confidence` absent rather than
-            // pinning a document-wide number onto page 1 and leaving the rest bare (#1568). ~keep
-            ahash::AHashMap::new(),
-            // Same reasoning: this route never calls `accept_or_reject_ocr_page` per page.
-            Vec::new(),
-            OcrReadEvidence::default(),
-        ))));
+        return Ok(PageOcrStart::DocumentLevel(normalize_document_result(
+            result,
+            base_ocr_config,
+            backend_confidence_scale,
+        )));
     }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let preprocessing_render_dpi = configured_preprocessing_render_dpi(
