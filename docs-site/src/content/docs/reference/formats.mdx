@@ -151,6 +151,8 @@ Audio/video formats use Whisper ONNX transcription when the `transcription` Carg
 
 ### Academic & Publishing (Native)
 
+EPUB extraction can return package-local documents referenced by XHTML `<object data>` as child results. Supported targets are manifest-declared text, HTML/XHTML, and PDF members. The parent keeps its fallback text. Set `max_archive_depth` to `0` to disable child extraction.
+
 | Format           | Extensions         | MIME Type                                        | Extraction Method                                                                             | OCR Support | Special Features                                                               |
 | ---------------- | ------------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------ |
 | LaTeX            | `.tex`, `.latex`   | `application/x-latex`, `text/x-tex`              | Native (manual parser)                                                                        | No          | Full LaTeX document support                                                    |

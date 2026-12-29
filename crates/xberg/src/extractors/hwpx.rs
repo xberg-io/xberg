@@ -15,6 +15,7 @@ use bytes::Bytes;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::package::{Package, optional};
+use crate::extractors::security::{SecurityLimits, TableValidator};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::builder::trim_text_and_annotations;
@@ -289,7 +290,8 @@ fn build_hwpx_internal_document(
     mime_type: &str,
     section_formulas: &AHashMap<usize, Vec<(usize, String)>>,
 ) -> InternalDocument {
-    build_hwpx_internal_document_with_furniture(doc, mime_type, section_formulas, &[], None)
+    build_hwpx_internal_document_with_furniture(doc, mime_type, section_formulas, &[], None, &SecurityLimits::default())
+        .expect("the test document fits the default table budget")
 }
 
 /// Whether the content filter lets the header or footer layer through. Without a
@@ -331,8 +333,10 @@ fn build_hwpx_internal_document_with_furniture(
     section_formulas: &AHashMap<usize, Vec<(usize, String)>>,
     scanned_furniture: &[(ContentLayer, Vec<String>)],
     filter: Option<&crate::core::config::ContentFilterConfig>,
-) -> InternalDocument {
+    limits: &SecurityLimits,
+) -> Result<InternalDocument> {
     let mut builder = InternalDocumentBuilder::new("hwpx");
+    let mut table_budget = TableValidator::new(limits.max_table_cells);
     builder.set_mime_type(Cow::Owned(mime_type.to_string()));
 
     let mut metadata = crate::types::metadata::Metadata::default();
@@ -482,7 +486,7 @@ fn build_hwpx_internal_document_with_furniture(
                         if table.rows.is_empty() {
                             continue;
                         }
-                        let cells = table_cell_grid(&mut builder, table, &mut footnote_counter);
+                        let cells = table_cell_grid(&mut builder, table, &mut footnote_counter, &mut table_budget)?;
                         push_table(&mut builder, cells, table.has_header);
                     }
                 }
@@ -535,7 +539,7 @@ fn build_hwpx_internal_document_with_furniture(
         }
     }
 
-    builder.build()
+    Ok(builder.build())
 }
 
 #[derive(Clone, Copy)]
@@ -748,9 +752,13 @@ fn table_cell_grid(
     builder: &mut InternalDocumentBuilder,
     table: &unhwp::model::Table,
     footnote_counter: &mut u32,
-) -> Vec<Vec<String>> {
+    budget: &mut TableValidator,
+) -> Result<Vec<Vec<String>>> {
     // `column_count` lays the whole table out, which costs memory in proportion to its
     // width, so the bound is checked first and the layout only runs within the budget.
+    let authored_width = table.rows.iter().map(|row| row.cells.len()).max().unwrap_or(0);
+    let authored_cells = table.rows.len().saturating_mul(authored_width);
+    budget.add_cells(authored_cells)?;
     let width_bound = grid_width_bound(table);
     let within_budget = table
         .rows
@@ -766,7 +774,7 @@ fn table_cell_grid(
                 table.rows.len()
             ),
         ));
-        return table
+        return Ok(table
             .rows
             .iter()
             .map(|row| {
@@ -775,9 +783,11 @@ fn table_cell_grid(
                     .map(|cell| cell_plain_text(builder, cell, footnote_counter))
                     .collect()
             })
-            .collect();
+            .collect());
     }
     let width = table.column_count();
+    let grid_cells = table.rows.len().saturating_mul(width);
+    budget.add_cells(grid_cells.saturating_sub(authored_cells))?;
     let columns = table.cell_columns();
     let mut grid = vec![vec![String::new(); width]; table.rows.len()];
     for ((row, row_columns), grid_row) in table.rows.iter().zip(&columns).zip(grid.iter_mut()) {
@@ -788,7 +798,7 @@ fn table_cell_grid(
             }
         }
     }
-    grid
+    Ok(grid)
 }
 
 /// Pushes a table, setting `Table::columns` from the first row when `unhwp` reports a
@@ -839,7 +849,8 @@ fn prepare_hwpx(
         &section_formulas,
         &furniture,
         config.content_filter.as_ref(),
-    );
+        &limits,
+    )?;
     if let Some(filter) = &config.content_filter {
         internal.apply_furniture_filter(filter);
     }
@@ -1305,7 +1316,9 @@ mod tests {
             &AHashMap::new(),
             &[],
             Some(&filter),
-        );
+            &SecurityLimits::default(),
+        )
+        .unwrap();
         assert!(
             internal.elements.iter().all(|e| !e.text.contains("Secret")),
             "{:?}",
@@ -1793,6 +1806,54 @@ mod tests {
             internal.tables[1].cells,
             vec![to_strings(&["항목", "금액"]), to_strings(&["인건비", "120"])]
         );
+    }
+
+    #[test]
+    fn hwpx_table_grids_share_the_configured_cell_budget() {
+        let document = || {
+            let mut outer = Table::new();
+            let mut first = TableRow::new();
+            let mut spanning = TableCell::text("A");
+            spanning.rowspan = 2;
+            first.cells.push(spanning);
+            let mut holder = TableCell::text("B");
+            let mut inner = Table::new();
+            let mut inner_row = TableRow::new();
+            inner_row.cells.push(TableCell::text("D"));
+            inner.rows.push(inner_row);
+            holder.nested_tables.push(inner);
+            first.cells.push(holder);
+            outer.rows.push(first);
+            let mut second = TableRow::new();
+            second.cells.push(TableCell::text("C"));
+            outer.rows.push(second);
+            let mut section = Section::new(0);
+            section.content.push(Block::Table(outer));
+            let mut doc = Document::new();
+            doc.sections.push(section);
+            doc
+        };
+        let extract = |max_table_cells| {
+            let limits = SecurityLimits {
+                max_table_cells,
+                ..SecurityLimits::default()
+            };
+            build_hwpx_internal_document_with_furniture(
+                document(),
+                "application/haansofthwpx",
+                &AHashMap::new(),
+                &[],
+                None,
+                &limits,
+            )
+        };
+        for limit in [3, 4] {
+            assert!(matches!(extract(limit), Err(crate::XbergError::Security { .. })));
+        }
+        let doc = extract(5).unwrap();
+        assert_eq!(doc.tables.len(), 2);
+        assert_eq!(doc.tables[0].cells, vec![vec!["A", "B"], vec!["", "C"]]);
+        assert_eq!(doc.tables[1].cells, vec![vec!["D"]]);
     }
 
     #[test]

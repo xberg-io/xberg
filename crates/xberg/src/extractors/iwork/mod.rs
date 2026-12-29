@@ -30,11 +30,6 @@ use std::io::Cursor;
 /// Maximum size for an individual IWA file to guard against decompression bombs.
 const MAX_IWA_DECOMPRESSED_SIZE: usize = 64 * 1024 * 1024;
 
-/// The largest `Metadata/` member that is read, when tighter than the configured
-/// `SecurityLimits::max_content_size`. These are read for every iWork document regardless of
-/// configuration and hold at most a few kilobytes in any real document.
-const MAX_METADATA_MEMBER_SIZE: u64 = 16 * 1024 * 1024;
-
 /// `ProcessingWarning::source` used for every degradation reported by the iWork extractors.
 pub(crate) const IWORK_WARNING_SOURCE: &str = "iwork";
 
@@ -398,7 +393,7 @@ pub(crate) fn extract_metadata_from_zip(
     };
     let mut package = Package::validated(archive, limits);
     let mut read = |name: &str| -> Result<Option<String>> {
-        let bytes = optional(package.read_member_within(name, MAX_METADATA_MEMBER_SIZE))?.flatten();
+        let bytes = optional(package.read_member(name))?.flatten();
         Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
     };
 
@@ -423,64 +418,59 @@ pub(crate) fn extract_metadata_from_zip(
 /// iWork plist metadata uses `<key>...</key><string>...</string>` pairs.
 /// We extract known keys: title, author, keywords, language.
 fn parse_plist_metadata(plist: &str, metadata: &mut crate::types::metadata::Metadata) {
-    let lines: Vec<&str> = plist.lines().map(|l| l.trim()).collect();
-    let mut i = 0;
-    while i < lines.len() {
-        if let Some(key) = extract_plist_tag(lines[i], "key") {
-            let mut j = i + 1;
-            while j < lines.len() && lines[j].is_empty() {
-                j += 1;
-            }
-            if j < lines.len()
-                && let Some(value) = extract_plist_tag(lines[j], "string")
-            {
-                apply_plist_metadata_field(&key, value, metadata);
-                i = j + 1;
-                continue;
-            }
+    let mut lines = plist.lines().map(str::trim).filter(|line| !line.is_empty()).peekable();
+    while let Some(line) = lines.next() {
+        let Some(key) = extract_plist_tag(line, "<key>", "</key>") else {
+            continue;
+        };
+        if let Some(value) = lines
+            .peek()
+            .and_then(|line| extract_plist_tag(line, "<string>", "</string>"))
+        {
+            apply_plist_metadata_field(key, value, metadata);
+            lines.next();
         }
-        i += 1;
     }
 }
 
 /// Apply a single `<key>...</key><string>...</string>` pair to `metadata`.
-fn apply_plist_metadata_field(key: &str, value: String, metadata: &mut crate::types::metadata::Metadata) {
+fn apply_plist_metadata_field(key: &str, value: &str, metadata: &mut crate::types::metadata::Metadata) {
     match key {
         "title" | "Title" if metadata.title.is_none() => {
-            metadata.title = Some(value);
+            metadata.title = Some(value.to_owned());
         }
         "author" | "Author" | "creator" | "Creator" => {
             let authors = metadata.authors.get_or_insert_with(Vec::new);
-            if !authors.contains(&value) {
-                authors.push(value);
+            if !authors.iter().any(|author| author == value) {
+                authors.push(value.to_owned());
             }
         }
         "keywords" | "Keywords" => {
             merge_plist_keywords(value, metadata);
         }
         "language" | "Language" if metadata.language.is_none() => {
-            metadata.language = Some(value);
+            metadata.language = Some(value.to_owned());
         }
         _ => {}
     }
 }
 
 /// Split a comma-separated `keywords` plist value and merge new entries into `metadata`.
-fn merge_plist_keywords(value: String, metadata: &mut crate::types::metadata::Metadata) {
+fn merge_plist_keywords(value: &str, metadata: &mut crate::types::metadata::Metadata) {
     let kw = metadata.keywords.get_or_insert_with(Vec::new);
     for word in value.split(',') {
-        let trimmed = word.trim().to_string();
-        if !trimmed.is_empty() && !kw.contains(&trimmed) {
-            kw.push(trimmed);
+        let trimmed = word.trim();
+        if !trimmed.is_empty() && !kw.iter().any(|existing| existing == trimmed) {
+            kw.push(trimmed.to_owned());
         }
     }
 }
 
 /// Extract the text content of a simple XML tag, e.g. `<string>value</string>`.
-fn extract_plist_tag(line: &str, tag: &str) -> Option<String> {
-    let (_, rest) = line.split_once(&format!("<{tag}>"))?;
-    let (content, _) = rest.split_once(&format!("</{tag}>"))?;
-    Some(content.to_string())
+fn extract_plist_tag<'a>(line: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let (_, rest) = line.split_once(open)?;
+    let (content, _) = rest.split_once(close)?;
+    Some(content)
 }
 
 /// Deduplicate a list of text strings while preserving order.
@@ -648,6 +638,22 @@ mod tests {
         let error = extract_metadata_from_zip(&zipped, &limits).unwrap_err();
 
         assert!(matches!(error, XbergError::Security { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn metadata_members_can_exceed_the_old_cap_when_the_limit_allows_it() {
+        let mut plist = TEST_PROPERTIES_PLIST.as_bytes().to_vec();
+        plist.resize(16 * 1024 * 1024 + 1, b'\n');
+        let zipped = build_zip_with_member("Metadata/Properties.plist", &plist);
+        let limits = SecurityLimits {
+            max_content_size: plist.len(),
+            ..SecurityLimits::default()
+        };
+
+        assert_eq!(
+            extract_metadata_from_zip(&zipped, &limits).unwrap().title.as_deref(),
+            Some("Forged Size Fixture")
+        );
     }
 
     #[test]
@@ -833,10 +839,21 @@ mod tests {
     #[test]
     fn should_read_a_plist_tag_only_when_it_closes_after_it_opens() {
         assert_eq!(
-            extract_plist_tag("</key><key>title</key>", "key"),
-            Some("title".to_string())
+            extract_plist_tag("</key><key>title</key>", "<key>", "</key>"),
+            Some("title")
         );
-        assert_eq!(extract_plist_tag("</string><string>", "string"), None);
+        assert_eq!(extract_plist_tag("</string><string>", "<string>", "</string>"), None);
+    }
+
+    #[test]
+    fn plist_values_can_follow_blank_lines_without_skipping_the_next_key() {
+        let mut metadata = crate::types::metadata::Metadata::default();
+        parse_plist_metadata(
+            "<key>title</key>\n\n<key>author</key>\n \n<string>Sample Author</string>",
+            &mut metadata,
+        );
+        assert_eq!(metadata.title, None);
+        assert_eq!(metadata.authors, Some(vec!["Sample Author".to_owned()]));
     }
 
     #[test]

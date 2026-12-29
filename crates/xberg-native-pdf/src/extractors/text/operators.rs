@@ -120,6 +120,11 @@ pub(super) fn walk_operator<'a, 'doc>(
     op: Operator,
     paint_restarts: Option<&mut Vec<usize>>,
 ) -> Result<()> {
+    // The walk applies Q before visiting it. Flush while the drawing state is still in force,
+    // before either a restore or an ExtGState can change the opacity of buffered text. ~keep
+    if walk.state.0.placed_paint.track && matches!(&op, Operator::RestoreState | Operator::SetExtGState { .. }) {
+        walk.state.0.flush_tj_span_buffer()?;
+    }
     let mut stream = TextStream {
         paint_restarts,
         result: Ok(()),

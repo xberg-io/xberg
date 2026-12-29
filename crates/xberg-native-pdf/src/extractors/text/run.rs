@@ -9,6 +9,49 @@ use super::operators::{Walked, walk_operator};
 use super::*;
 use crate::content::walk::ContentWalk;
 
+// Only operators with no text, marked-content emission or XObject invocation
+// qualify. In particular a fill followed by text must keep the original dedup
+// behavior, or a later fill would erase the first text without redrawing it.
+fn is_form_paint_operator(op: &Operator) -> bool {
+    matches!(
+        op,
+        Operator::SaveState
+            | Operator::RestoreState
+            | Operator::Cm { .. }
+            | Operator::SetFillRgb { .. }
+            | Operator::SetStrokeRgb { .. }
+            | Operator::SetFillGray { .. }
+            | Operator::SetStrokeGray { .. }
+            | Operator::SetFillCmyk { .. }
+            | Operator::SetStrokeCmyk { .. }
+            | Operator::MoveTo { .. }
+            | Operator::LineTo { .. }
+            | Operator::CurveTo { .. }
+            | Operator::CurveToV { .. }
+            | Operator::CurveToY { .. }
+            | Operator::ClosePath
+            | Operator::Rectangle { .. }
+            | Operator::Stroke
+            | Operator::CloseStroke
+            | Operator::Fill
+            | Operator::FillEvenOdd
+            | Operator::CloseFillStroke
+            | Operator::FillStroke
+            | Operator::FillStrokeEvenOdd
+            | Operator::CloseFillStrokeEvenOdd
+            | Operator::EndPath
+            | Operator::ClipNonZero
+            | Operator::ClipEvenOdd
+            | Operator::SetLineWidth { .. }
+            | Operator::SetDash { .. }
+            | Operator::SetLineCap { .. }
+            | Operator::SetLineJoin { .. }
+            | Operator::SetMiterLimit { .. }
+            | Operator::SetExtGState { .. }
+            | Operator::InlineImage { .. }
+    )
+}
+
 impl<'doc> TextExtractor<'doc> {
     /// Extract text from a content stream.
     ///
@@ -280,7 +323,7 @@ impl<'doc> TextExtractor<'doc> {
         }
     }
 
-    fn has_emission_filter(&self) -> bool {
+    pub(super) fn has_emission_filter(&self) -> bool {
         !self.excluded_inks.is_empty() || !self.excluded_layers.is_empty()
     }
 
@@ -297,6 +340,43 @@ impl<'doc> TextExtractor<'doc> {
     /// a 90°-rotated chart axis: char mode returned 2322 glyphs, all at
     /// rotation 0, where span mode saw 2590 glyphs, 122 at 90°.
     pub(super) fn run_content_stream(&mut self, content_stream: &[u8]) -> Result<()> {
+        self.walk_content_stream(content_stream, None).map(|_| ())
+    }
+
+    pub(super) fn walk_form_content_stream(&mut self, content_stream: &[u8], form: ObjectRef) -> Result<bool> {
+        self.walk_content_stream(content_stream, self.placed_paint.track.then_some(form))
+    }
+
+    /// Re-evaluate the paints of an already certified text-free Form. Recovery
+    /// of an incomplete stream must not publish the prefix of a replay.
+    pub(super) fn replay_form_covers(
+        &mut self,
+        content_stream: &[u8],
+        limits: &crate::limits::ResourceLimits,
+    ) -> Result<bool> {
+        self.placed_paint.begin_cover_replay();
+        let mut execution = Ok(());
+        let completed = {
+            let mut walk = ContentWalk::new(Walked(self));
+            crate::content::parser::visit_complete_content_stream_with_limit(
+                content_stream,
+                limits.operator_cap(),
+                limits,
+                |op| {
+                    if !is_form_paint_operator(&op) {
+                        return false;
+                    }
+                    execution = walk_operator(&mut walk, op, None);
+                    execution.is_ok()
+                },
+            )
+        };
+        self.placed_paint.finish_cover_replay(matches!(&completed, Ok(true)) && execution.is_ok());
+        execution?;
+        completed
+    }
+
+    fn walk_content_stream(&mut self, content_stream: &[u8], form: Option<ObjectRef>) -> Result<bool> {
         let interrupt = self.interrupt();
         check_interrupt_at(interrupt, 0)?;
         let mut executed = 0_usize;
@@ -314,21 +394,69 @@ impl<'doc> TextExtractor<'doc> {
                 executed += 1;
                 check_interrupt_at(interrupt, executed)?;
                 walk_operator(&mut walk, op, None)
-            })
+            })?;
+            Ok(false)
         } else {
             // Ink filtering needs the color operators (cs, rg, g, k) and layer
             // filtering needs BDC/EMC. The text-only parser does not guarantee
             // either — its >256KB prescan route parses only text regions — so
             // use the full parser. ~keep
-            let operators = parse_operators(content_stream, self.max_operators(), interrupt)?;
+            let max_operators = self.max_operators();
+            let operators = parse_operators(content_stream, max_operators, interrupt)?;
+            let under_cap = operators.len() < crate::limits::operator_cap(max_operators);
+            let form = form.filter(|_| under_cap);
+            let mut paint_only = form.is_some() && !operators.is_empty();
+            let direct_form = form.filter(|_| self.xobject_depth == 1);
+            let mut operators = operators.into_iter().peekable();
             let mut walk = ContentWalk::new(Walked(self));
-            for op in operators {
+            while let Some(op) = operators.next() {
                 executed += 1;
                 check_interrupt_at(interrupt, executed)?;
+                paint_only = paint_only && is_form_paint_operator(&op);
+                let source = direct_form.and_then(|form| {
+                    let Operator::Tj { text } = &op else {
+                        return None;
+                    };
+                    // Only a single, directly mapped show, immediately flushed by ET.
+                    // Multiple shows, text replacement, and decoded Unicode are untagged.
+                    if !matches!(operators.peek(), Some(Operator::EndText))
+                        || !walk.state.0.can_identify_form_glyphs(text)
+                    {
+                        return None;
+                    }
+                    Some(super::placed_paint::FormGlyphSource {
+                        form,
+                        operator: executed - 1,
+                        start: 0,
+                        len: text.len(),
+                    })
+                });
                 walk_operator(&mut walk, op, None)?;
+                if let Some(source) = source
+                    && let Some(buffer) = &mut walk.state.0.tj_span_buffer
+                {
+                    buffer.form_glyph_source = Some(source);
+                }
             }
-            Ok(())
+            Ok(paint_only)
         }
+    }
+
+    fn can_identify_form_glyphs(&self, bytes: &[u8]) -> bool {
+        self.extract_spans
+            && !bytes.is_empty()
+            && self.state_stack.current().text_wmode == 0
+            && self.tj_span_buffer.as_ref().is_none_or(|buffer| buffer.is_empty())
+            && self.marked_content_stack.iter().all(|scope| scope.actual_text.is_none())
+            && self.cached_current_font.as_ref().is_some_and(|font| {
+                if !matches!(font.subtype.as_str(), "Type1" | "TrueType") {
+                    return false;
+                }
+                let characters = font.get_byte_to_char_table();
+                bytes.iter().all(|&byte| {
+                    (byte.is_ascii_graphic() || byte == b' ') && characters[byte as usize] == char::from(byte)
+                })
+            })
     }
 
     /// Extract individual characters from a PDF content stream.
