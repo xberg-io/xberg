@@ -435,3 +435,27 @@ async fn inference_is_told_to_stop_at_the_transcription_deadline() {
         timeout_error(std::time::Duration::from_secs(1)).to_string()
     );
 }
+
+#[test]
+fn whisper_resolution_preserves_download_error_sources() {
+    use crate::models::download::ModelDownloadError;
+    use std::error::Error;
+
+    let download = ModelDownloadError::Io {
+        context: "synthetic cache read".to_string(),
+        source: std::io::Error::other("synthetic failure"),
+    };
+    let error = whisper_resolution_error(download.into());
+    assert_eq!(
+        error.to_string(),
+        "Transcription error: whisper model resolution failed: hf-hub download failed: synthetic cache read: synthetic failure"
+    );
+    let resolution = error.source().expect("resolution source");
+    let download = resolution.source().expect("typed download source");
+    assert!(download.downcast_ref::<ModelDownloadError>().is_some());
+    let io = download.source().expect("I/O source");
+    assert_eq!(
+        io.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::Other
+    );
+}

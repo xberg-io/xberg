@@ -113,7 +113,7 @@ skip = [
   { crate = "dirs@6.0.0", reason = "via shellexpand, xet-runtime" },
   { crate = "fancy-regex@0.17.0", reason = "via tokenizers" },
   { crate = "fancy-regex@0.19.2", reason = "via candle-transformers" },
-  { crate = "fancy-regex@0.20.2", reason = "via jsonschema" },
+  { crate = "fancy-regex@0.21.0", reason = "via jsonschema 0.68; crawlberg 2.2 requires 0.22" },
   { crate = "fax@0.2.7", reason = "via tiff" },
   { crate = "foldhash@0.1.5", reason = "via hashbrown" },
   { crate = "getrandom@0.2.17", reason = "via getrandom, hf-hub, redox_users, ring and others" },
