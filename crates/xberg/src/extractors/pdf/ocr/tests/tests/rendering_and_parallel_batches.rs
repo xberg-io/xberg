@@ -172,7 +172,7 @@ async fn test_llm_usage_propagated_through_extract_with_ocr() {
     assert_eq!(preprocessing[&2].target_dpi, 321);
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[tokio::test]
 async fn accepted_fallback_retains_prior_stage_diagnostics() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
@@ -382,7 +382,7 @@ fn test_build_page_raster_image_page_idx_to_page_number() {
 // the one reader in `core::config::concurrency`, and their coverage moved
 // with them. `get_available_memory` here is a thin delegation. ~keep
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn shared_rendered_pages_preserve_order_content_and_backing_buffers() {
     let first = image::DynamicImage::ImageRgb8(image::RgbImage::from_raw(2, 1, vec![1, 2, 3, 4, 5, 6]).unwrap());
@@ -410,7 +410,7 @@ fn shared_rendered_pages_preserve_order_content_and_backing_buffers() {
 /// render in extract_with_ocr).
 /// This proves the wide PDF no longer hard-fails through the OCR render path
 /// that was crashing in production.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn test_render_selected_pages_for_ocr_wide_pdf_does_not_fail() {
     let wide_pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(20000.0, 300.0);
@@ -422,7 +422,7 @@ fn test_render_selected_pages_for_ocr_wide_pdf_does_not_fail() {
     );
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[tokio::test]
 async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
@@ -683,7 +683,7 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
     assert_eq!(automatic_result.warnings.len(), 2);
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 #[serial_test::serial]
 fn parallel_render_dispatches_across_more_than_one_thread() {
@@ -725,7 +725,7 @@ fn parallel_render_dispatches_across_more_than_one_thread() {
 /// unscoped would let this foreign pool's activity paper over a sequential regression
 /// in the guard's own pool; scoping to `RENDER_POOL_PREFIX` must still fail and must
 /// name the foreign thread it correctly ignored.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 #[serial_test::serial]
 fn parallel_render_guard_ignores_a_foreign_pools_thread() {
@@ -774,7 +774,7 @@ fn parallel_render_guard_ignores_a_foreign_pools_thread() {
 /// #1747 control: the guard's own mechanism must fail, not merely pass vacuously, when
 /// the render pass genuinely runs on one thread. A pool of one is the same shape a
 /// sequential regression in `render_selected_pages_from_document` would produce.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 #[serial_test::serial]
 fn parallel_render_guard_fails_on_a_single_threaded_pool() {
@@ -818,7 +818,7 @@ fn parallel_render_guard_fails_on_a_single_threaded_pool() {
 /// a page rather than inferring parallelism from wall-clock duration. Fails against the
 /// unfixed sequential loop: every page renders on the single thread that called
 /// `pool.install`, so `observed.len() == 1`. ~keep
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 #[serial_test::serial]
 fn parallel_full_ocr_batch_render_dispatches_across_more_than_one_thread() {
@@ -865,7 +865,7 @@ fn parallel_full_ocr_batch_render_dispatches_across_more_than_one_thread() {
     );
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn estimate_png_encode_page_peak_bytes_matches_hand_computed_accounting() {
     // 100x50 px: source = conversion = 100*50*3 = 15,000; output = 100*50*4 + 262,144 = 282,144.
@@ -876,7 +876,7 @@ fn estimate_png_encode_page_peak_bytes_matches_hand_computed_accounting() {
 
 /// An `images` block that sets no render DPI field renders like no block (#4346), so it reserves
 /// the same working set; a set field still raises it.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn working_set_ignores_an_images_block_that_sets_no_render_dpi() {
     let unset = crate::core::config::ImageExtractionConfig {
@@ -895,7 +895,7 @@ fn working_set_ignores_an_images_block_that_sets_no_render_dpi() {
 /// #1666 review: the batch bound has to follow what a page actually costs. A fixed
 /// per-page figure under-reserves by several times on a high-DPI page, and the batch
 /// width is the only thing between a wide thread budget and that peak.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn batch_width_shrinks_for_pages_that_cost_more_to_render() {
     let images_config = crate::core::config::ImageExtractionConfig {
@@ -1083,7 +1083,7 @@ async fn captured_raster_geometry(
 /// and the sizer turns zero into the full configured width. `memory.current` counts page
 /// cache, so a container reporting no headroom is routine, and that host is exactly the one
 /// handed the widest batch: one byte of headroom gives one page, no bytes gives eight.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn batch_width_treats_a_measured_zero_as_one_page() {
     const PER_PAGE: usize = 21 * 1024 * 1024;
@@ -1102,7 +1102,7 @@ fn batch_width_treats_a_measured_zero_as_one_page() {
 
 /// The other half of the same distinction: a reading that failed says nothing about the
 /// host, so the configured width stands.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn batch_width_keeps_the_configured_width_when_free_memory_is_unknown() {
     const PER_PAGE: usize = 21 * 1024 * 1024;
@@ -1246,7 +1246,7 @@ async fn mixed_ocr_keeps_as_many_pages_in_flight_as_the_thread_budget() {
     );
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn pipeline_batch_is_bounded_only_when_every_stage_is_tesseract() {
     let stage = |backend: &str| crate::core::config::OcrPipelineStage {
@@ -1280,7 +1280,7 @@ fn pipeline_batch_is_bounded_only_when_every_stage_is_tesseract() {
     );
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn batch_width_follows_the_recognition_sessions_that_read_it() {
     assert_eq!(
@@ -1306,7 +1306,7 @@ fn batch_width_follows_the_recognition_sessions_that_read_it() {
 /// clone and the PNG buffer: 4 + 3 + 3 + 4 bytes a pixel plus the encoder's fixed buffer.
 /// Leaving the RGBA bitmap out read 87 MB for a 300 DPI A4 scan whose render wave measured
 /// about 115 MB a page.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn page_working_set_counts_the_rgba_render_bitmap() {
     let images_config = crate::core::config::ImageExtractionConfig {

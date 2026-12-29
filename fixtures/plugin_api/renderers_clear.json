@@ -11,6 +11,10 @@
       "c": {
         "reason": "The plugin registries take a host-language callback, so the C API exposes no registration call and therefore no clear/unregister call to pair with one. There is no C function to name, so this fixture is deliberately not documented for c. Every other language keeps it.",
         "documentation": "docs-site/src/content/docs/concepts/plugin-system.md"
+      },
+      "node": {
+        "reason": "The Node E2E suite shares a native renderer registry between test files. The destructive clear is checked in an isolated Node process by the curated registry tests instead.",
+        "documentation": "docs-site/src/content/docs/concepts/plugin-system.md"
       }
     }
   },
@@ -22,9 +26,10 @@
   ],
   "skip": {
     "languages": [
-      "c"
+      "c",
+      "node"
     ],
-    "reason": "The plugin registries take a host-language callback, so the C API does not expose registration or the clear and unregister calls that pair with it. With no C function to name, the built-in c snippet recipe has no function identity and the fixture cannot be documented for c. Every other language keeps this fixture."
+    "reason": "C does not expose the callback registry. Node tests the destructive clear in an isolated process so it cannot affect other E2E cases."
   },
   "call": "clear_renderers",
   "assertions": [

@@ -82,7 +82,7 @@ impl TesseractWasmBackend {
 
         require_bundled_model(config)?;
         if language == "eng"
-            && let Some(bundled) = bundled_eng_traineddata()
+            && let Some(bundled) = bundled_eng_traineddata()?
         {
             return Ok(Cow::Borrowed(bundled));
         }
@@ -208,10 +208,12 @@ fn require_bundled_model(config: &OcrConfig) -> Result<()> {
     )))
 }
 
-/// Returns the compile-time-bundled English tessdata when the
-/// `xberg-tesseract/bundle-tessdata-eng` feature is on, otherwise `None`.
-fn bundled_eng_traineddata() -> Option<&'static [u8]> {
-    xberg_tesseract::bundled_eng_traineddata()
+/// Resolves embedded English tessdata and preserves operational load errors.
+fn bundled_eng_traineddata() -> Result<Option<&'static [u8]>> {
+    xberg_tesseract::try_bundled_eng_traineddata().map_err(|error| crate::XbergError::Ocr {
+        message: error.to_string(),
+        source: Some(Box::new(error)),
+    })
 }
 
 /// Resolves the page segmentation mode to use for a recognition call.

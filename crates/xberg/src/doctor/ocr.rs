@@ -223,7 +223,7 @@ fn effective_backend_configs(ocr: &OcrConfig) -> Vec<EffectiveProbeConfig> {
     if let Some(pipeline) = ocr.pipeline.as_ref() {
         return ordered_stage_configs(ocr, &pipeline.stages);
     }
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
     if let Some(pipeline) = ocr.effective_pipeline() {
         return ordered_stage_configs(ocr, &pipeline.stages);
     }

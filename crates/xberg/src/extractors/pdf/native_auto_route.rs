@@ -200,11 +200,20 @@ async fn evaluate_auto_gate(
         );
     } else {
         let has_boundaries = boundaries.is_some_and(|b| !b.is_empty());
+        let meta = &route.pdf_metadata.pdf_specific;
+        let misread: Vec<_> = meta
+            .fabricated_text_pages
+            .iter()
+            .flatten()
+            .chain(meta.implausible_text_pages.iter().flatten())
+            .filter(|page| route.outlined_ocr_pages.visible_margin_layers.contains_key(page))
+            .copied()
+            .collect();
         apply_outlined_pages(
             &mut *route.outlined_ocr_pages,
             &mut decision,
             &mut script.native_script_pages,
-            &[],
+            &misread,
             has_boundaries,
         );
     }
@@ -213,6 +222,10 @@ async fn evaluate_auto_gate(
         .extend(route.outlined_ocr_pages.covered_layer.iter().copied());
     script.refused_layer_pages.sort_unstable();
     script.refused_layer_pages.dedup();
+    let outline = &mut *route.outlined_ocr_pages;
+    outline
+        .band_kept
+        .retain(|page| !outline.visible_margin_layers.contains_key(page) || !script.refused_layer_pages.contains(page));
     flag_table_marker_pages(route, &mut decision);
     flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -498,8 +511,13 @@ fn apply_outlined_pages(
         .iter()
         .copied()
         .filter(|page| {
-            !covered.contains(page)
-                && (!decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page)))
+            if covered.contains(page) {
+                return false;
+            }
+            if outlined.visible_margin_layers.contains_key(page) {
+                return !misread.contains(page);
+            }
+            !decision.failing_pages.contains(page) || (native_script.contains(page) && !misread.contains(page))
         })
         .collect();
     native_script.retain(|page| !outlined.band_kept.contains(page) && !covered.contains(page));
@@ -697,6 +715,26 @@ fn whole_read_hints(route: &OcrRouteInputs<'_>, gate: &AutoGate, native_text: &s
         route.config,
         &route.outlined_ocr_pages.band_kept,
     );
+    let outline = &*route.outlined_ocr_pages;
+    if let Some(hints) = &mut hints
+        && !outline.visible_margin_layers.is_empty()
+    {
+        let mut layers = hints
+            .native_page_layers
+            .take()
+            .map_or_else(Default::default, std::sync::Arc::unwrap_or_clone);
+        for (&page, layer) in &outline.visible_margin_layers {
+            if outline.band_kept.contains(&page) && !gate.refused_layer_pages.contains(&page) {
+                layers.insert(page, layer.clone());
+                hints.visible_margin_pages.push(page);
+            }
+        }
+        hints.native_page_layers = Some(std::sync::Arc::new(layers));
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        if hints.visible_margin_pages.contains(&1) {
+            hints.single_native_type0_page = None;
+        }
+    }
     if !gate.refused_layer_pages.is_empty()
         && let Some(hints) = &mut hints
     {
@@ -855,6 +893,7 @@ async fn targeted_script_retry(
                     preserve_native: outlined_ocr_pages,
                     native_script: &gate.native_script_pages,
                     band_kept,
+                    visible_margin_layers: Some(&route.outlined_ocr_pages.visible_margin_layers),
                     refused_layer: &gate.refused_layer_pages,
                 },
             )
@@ -1137,6 +1176,7 @@ async fn run_targeted_pages_ocr(
                 preserve_native: outlined_ocr_pages,
                 native_script: &gate.native_script_pages,
                 band_kept,
+                visible_margin_layers: Some(&route.outlined_ocr_pages.visible_margin_layers),
                 refused_layer: &gate.refused_layer_pages,
             },
             gate.probe_reads.clone(),
@@ -1155,6 +1195,7 @@ async fn run_targeted_pages_ocr(
             preserve_native: outlined_ocr_pages,
             native_script: &gate.native_script_pages,
             band_kept,
+            visible_margin_layers: Some(&route.outlined_ocr_pages.visible_margin_layers),
             refused_layer: &gate.refused_layer_pages,
         },
     )
@@ -1625,7 +1666,7 @@ mod band_route_tests;
     test,
     feature = "layout-detection",
     feature = "formula-recognition",
-    any(feature = "ocr", feature = "ocr-pipeline")
+    feature = "ocr-pipeline"
 ))]
 mod held_inputs_tests {
     use super::super::extraction::OutlinedPages;
@@ -1715,7 +1756,7 @@ mod held_inputs_tests {
     }
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 #[path = "native_auto_route/usage_tests.rs"]
 mod usage_tests;
 

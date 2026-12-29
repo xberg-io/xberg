@@ -89,7 +89,7 @@ pub struct CancellationToken {
 struct Pacing {
     /// Set when page reads are paced.
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -97,7 +97,7 @@ struct Pacing {
     paced: AtomicBool,
     /// The timer around this one, which the same reads are under.
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -105,7 +105,7 @@ struct Pacing {
     outer: Option<Arc<Pacing>>,
     /// The end of a server job, and when the job was given it.
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -236,7 +236,7 @@ struct StopState {
     deadline: OnceLock<Instant>,
     stage_cut: AtomicBool,
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -244,7 +244,7 @@ struct StopState {
     end_work: OnceLock<std::time::Duration>,
     /// When the time limit was set.
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -265,14 +265,14 @@ impl Default for StopState {
             deadline: OnceLock::new(),
             stage_cut: AtomicBool::new(false),
             #[cfg(all(
-                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "ocr-pipeline",
                 feature = "pdf",
                 feature = "tokio-runtime",
                 not(target_arch = "wasm32")
             ))]
             end_work: OnceLock::new(),
             #[cfg(all(
-                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "ocr-pipeline",
                 feature = "pdf",
                 feature = "tokio-runtime",
                 not(target_arch = "wasm32")
@@ -371,21 +371,21 @@ impl CancellationToken {
     fn child_pacing(&self) -> Pacing {
         Pacing {
             #[cfg(all(
-                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "ocr-pipeline",
                 feature = "pdf",
                 feature = "tokio-runtime",
                 not(target_arch = "wasm32")
             ))]
             paced: AtomicBool::new(false),
             #[cfg(all(
-                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "ocr-pipeline",
                 feature = "pdf",
                 feature = "tokio-runtime",
                 not(target_arch = "wasm32")
             ))]
             outer: Some(Arc::clone(&self.pacing)),
             #[cfg(all(
-                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "ocr-pipeline",
                 feature = "pdf",
                 feature = "tokio-runtime",
                 not(target_arch = "wasm32")
@@ -419,7 +419,7 @@ impl CancellationToken {
     pub(crate) fn set_deadline(&self, deadline: Instant) {
         let _ = self.stop.deadline.set(deadline);
         #[cfg(all(
-            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "ocr-pipeline",
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
@@ -444,7 +444,7 @@ impl CancellationToken {
     /// Pace the page reads that follow so that the extraction ends inside its time limit. The time used
     /// until now stands for the work that is left after the reads.
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -463,7 +463,7 @@ impl CancellationToken {
 
     /// The instant the limit ends and the time to leave before it, for paced page reads.
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -480,12 +480,12 @@ impl CancellationToken {
         not(target_arch = "wasm32"),
         any(
             feature = "api",
-            all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf")
+            all(test, feature = "ocr-pipeline", feature = "pdf")
         )
     ))]
     pub(crate) fn has_paced_reads(&self) -> bool {
         #[cfg(all(
-            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "ocr-pipeline",
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
@@ -494,7 +494,7 @@ impl CancellationToken {
             self.pacing.paced.load(Ordering::Relaxed)
         }
         #[cfg(not(all(
-            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "ocr-pipeline",
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
@@ -508,7 +508,7 @@ impl CancellationToken {
     #[cfg(feature = "api")]
     pub(crate) fn set_job_limit(&self, limit: std::time::Duration) {
         #[cfg(all(
-            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "ocr-pipeline",
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
@@ -572,7 +572,7 @@ impl CancellationToken {
     #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
     fn own_reads_are_paced(&self) -> bool {
         #[cfg(all(
-            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "ocr-pipeline",
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
@@ -581,7 +581,7 @@ impl CancellationToken {
             self.stop.end_work.get().is_some()
         }
         #[cfg(not(all(
-            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "ocr-pipeline",
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
@@ -639,7 +639,7 @@ impl CancellationToken {
 
     /// Put the first unread page back to `page` after a run whose result is not returned.
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -1048,7 +1048,7 @@ mod tests {
     }
 
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -1102,7 +1102,7 @@ mod tests {
     }
 
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")

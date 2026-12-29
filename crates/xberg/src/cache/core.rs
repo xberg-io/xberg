@@ -4,22 +4,31 @@
 //!
 //! Entries are published by renaming a temp file over the target, so readers need no lock.
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use crate::error::{Result, XbergError};
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use crate::telemetry::conventions;
 #[cfg(test)]
 use ahash::AHashSet;
 #[cfg(test)]
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(any(not(target_arch = "wasm32"), test))]
+use std::path::Path;
+use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::Arc;
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use super::cleanup::cleanup_if_due;
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use super::namespace::validate_namespace;
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use super::version::versioned_cache_key;
 
 /// Aggregate statistics for a xberg cache directory.
@@ -46,6 +55,7 @@ pub(super) struct CacheEntry {
 
 pub(super) struct CacheScanResult {
     pub(super) stats: CacheStats,
+    #[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
     pub(super) entries: Vec<CacheEntry>,
 }
 /// Thread-safe, filesystem-backed cache that evicts by write time.
@@ -55,21 +65,30 @@ pub(super) struct CacheScanResult {
 /// entries first.
 #[cfg_attr(alef, alef(skip))]
 pub struct GenericCache {
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     cache_dir: PathBuf,
     #[cfg(test)]
     cache_type: String,
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     max_age_days: f64,
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     max_cache_size_mb: f64,
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     min_free_space_mb: f64,
     #[cfg(test)]
     processing_locks: Arc<RwLock<AHashSet<String>>>,
+    // The browser's DiskCache stores nothing. Retain the public type without exposing a constructor.
+    #[cfg(all(target_arch = "wasm32", not(test)))]
+    _private: (),
 }
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Write `data` to a sibling temp file and rename it over `path`, so a reader in another process
 /// (multiprocessing workers, replicas on a shared volume) sees the old entry or the new one, never
 /// a torn write. The temp name lacks the `.msgpack` extension, so cleanup never counts it as an entry.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn write_atomically(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let file_name = path.file_name().and_then(|name| name.to_str()).unwrap_or("entry");
     let temp_path = path.with_file_name(format!(
@@ -86,6 +105,7 @@ fn write_atomically(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 /// [`write_atomically`], recreating the parent directory when it is gone: cleanup removes empty
 /// namespace directories, possibly between a writer creating one and writing into it. ~keep
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(super) fn write_entry(path: &Path, data: &[u8]) -> std::io::Result<()> {
     match (write_atomically(path, data), path.parent()) {
         (Err(e), Some(parent)) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -97,10 +117,12 @@ pub(super) fn write_entry(path: &Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// TTL recorded in a sidecar (bytes 16-23), `None` when the sidecar predates TTLs.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn meta_ttl_secs(bytes: &[u8]) -> Option<u64> {
     (bytes.len() >= 24).then(|| u64::from_le_bytes(bytes[16..24].try_into().unwrap()))
 }
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 impl GenericCache {
     #[cfg(test)]
     pub(crate) fn new(

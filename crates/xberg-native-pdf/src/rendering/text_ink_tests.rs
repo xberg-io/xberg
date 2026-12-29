@@ -1,4 +1,4 @@
-use super::render_text_ink_rasters;
+use super::{render_margin_text_ink_rasters, render_text_ink_rasters};
 use crate::document::PdfDocument;
 
 const DARK: u8 = 128;
@@ -100,6 +100,74 @@ fn type3_glyph_ink_stays_in_the_glyph_free_raster() {
         dark(&rasters.without_glyphs) > 100,
         "Type3 paint is not treated as glyph ink"
     );
+}
+
+#[test]
+fn margin_proof_separates_faint_text_and_a_gray_cover() {
+    let faint = text_pdf("0.9 g BT /F1 60 Tf 20 80 Td (HHH) Tj ET");
+    let faint = render_margin_text_ink_rasters(&faint, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert!(faint.changed.contains(&1));
+
+    let covered = text_pdf("0 g BT /F1 60 Tf 20 80 Td (HHH) Tj ET 0.5 g 0 0 200 200 re f");
+    let covered = render_margin_text_ink_rasters(&covered, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert!(
+        covered.changed.iter().all(|&pixel| pixel == 0),
+        "the gray cover is not glyph ink"
+    );
+}
+
+#[test]
+fn margin_proof_detects_different_colors_with_equal_luminance() {
+    let red = [244, 0, 0, 255];
+    let purple = [168, 0, 216, 255];
+    assert_eq!(
+        super::text_contrast_probe::luminance(&red),
+        super::text_contrast_probe::luminance(&purple)
+    );
+    let document = text_pdf(
+        "0.6588235294 0 0.8470588235 rg 0 0 200 200 re f \
+         0.9568627451 0 0 rg BT /F1 60 Tf 20 80 Td (HHH) Tj ET",
+    );
+    let mask = render_margin_text_ink_rasters(&document, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert!(mask.changed.iter().filter(|&&pixel| pixel == 1).count() > 100);
+    let gray = render_text_ink_rasters(&document, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert!(
+        gray.drawn
+            .iter()
+            .zip(&gray.without_glyphs)
+            .all(|(a, b)| a.abs_diff(*b) < 51)
+    );
+}
+
+#[test]
+fn margin_proof_removes_type3_glyphs_but_preserves_their_cover() {
+    let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] \
+                /CharProcs << /a 7 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> \
+                /FirstChar 97 /LastChar 97 /Widths [1000] >>";
+    let char_proc = "<< /Length 38 >>\nstream\n1000 0 0 0 800 800 d1 0 0 800 800 re f\nendstream";
+    let visible = pdf("BT /F1 60 Tf 20 80 Td [(a) 100 (a)] TJ ET", &[font, char_proc], "6 0 R");
+    let visible = render_margin_text_ink_rasters(&visible, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert!(visible.changed.iter().filter(|&&pixel| pixel == 1).count() > 100);
+
+    let covered = pdf(
+        "BT /F1 60 Tf 20 80 Td (aaa) Tj ET 0.5 g 0 0 200 200 re f",
+        &[font, char_proc],
+        "6 0 R",
+    );
+    let covered = render_margin_text_ink_rasters(&covered, 0, 72, 1 << 26, || false)
+        .unwrap()
+        .unwrap();
+    assert!(covered.changed.iter().all(|&pixel| pixel == 0));
 }
 
 #[test]

@@ -564,7 +564,7 @@ impl StringGrowthValidator {
     }
 
     /// Check whether more bytes would fit without updating the counter.
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
     pub(crate) fn check_additional(&self, len: usize) -> Result<(), SecurityError> {
         self.check_size(self.current_size.saturating_add(len))
     }
@@ -1036,7 +1036,7 @@ fn charge(counter: &std::sync::atomic::AtomicUsize, bytes: usize, max: usize) ->
 /// Deliberately narrow: this is about resolving a name against an archive-relative base
 /// directory, not filesystem confinement. See [`crate::core::path_resolver`] for the
 /// (unrelated) problem of confining a real filesystem read to a base directory.
-#[cfg(any(feature = "office", test))]
+#[cfg(any(feature = "office", feature = "hwpx", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PathTraversalError {
     /// A `..` component popped past the container root: there was nothing left to remove.
@@ -1052,7 +1052,7 @@ pub(crate) enum PathTraversalError {
     EmptyResult,
 }
 
-#[cfg(any(feature = "office", test))]
+#[cfg(any(feature = "office", feature = "hwpx", test))]
 impl std::fmt::Display for PathTraversalError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
@@ -1064,7 +1064,7 @@ impl std::fmt::Display for PathTraversalError {
     }
 }
 
-#[cfg(any(feature = "office", test))]
+#[cfg(any(feature = "office", feature = "hwpx", test))]
 impl std::error::Error for PathTraversalError {}
 
 /// Resolve a container-relative entry name against a base directory inside a ZIP-based
@@ -1095,11 +1095,8 @@ impl std::error::Error for PathTraversalError {}
 /// href is a URL, an OOXML `Target` attribute is not). A caller that needs it must decode
 /// *before* calling this function -- decoding after would let a decoded `../` slip past a
 /// boundary check that already ran.
-// Every real caller (DOCX, EPUB, PPTX) lives behind `#[cfg(feature = "office")]`, so this
-// whole group compiles out with that feature off rather than carrying a blanket
-// `#[allow(dead_code)]`, which would also mask a genuinely-unused item appearing later.
-// `test` is OR'd in so the unit tests below still reach it under a non-office test build.
-#[cfg(any(feature = "office", test))]
+// Package extractors use this under office or hwpx; tests also exercise it independently.
+#[cfg(any(feature = "office", feature = "hwpx", test))]
 pub(crate) fn resolve_container_entry(base: &str, target: &str) -> Result<String, PathTraversalError> {
     if target.contains('\0') {
         return Err(PathTraversalError::InvalidByte);
@@ -1136,7 +1133,7 @@ pub(crate) fn resolve_container_entry(base: &str, target: &str) -> Result<String
 /// ignore `.` and empty components, and pop on `..` -- erroring if there is nothing left to
 /// pop. Shared between the `base` and `target` halves of [`resolve_container_entry`] so the
 /// pop-underflow rule is exactly one rule, applied identically on both sides of the join.
-#[cfg(any(feature = "office", test))]
+#[cfg(any(feature = "office", feature = "hwpx", test))]
 fn push_segment<'a>(stack: &mut Vec<&'a str>, segment: &'a str) -> Result<(), PathTraversalError> {
     match segment {
         "" | "." => {}
@@ -1152,7 +1149,7 @@ fn push_segment<'a>(stack: &mut Vec<&'a str>, segment: &'a str) -> Result<(), Pa
 
 /// `true` when `path` begins with a Windows drive letter (`C:`) or a UNC prefix (`//`, which
 /// is what `\\server\share` becomes after backslash normalisation).
-#[cfg(any(feature = "office", test))]
+#[cfg(any(feature = "office", feature = "hwpx", test))]
 fn is_drive_or_unc_prefixed(path: &str) -> bool {
     let bytes = path.as_bytes();
     path.starts_with("//") || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')

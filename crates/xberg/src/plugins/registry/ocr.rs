@@ -423,7 +423,7 @@ impl OcrBackendRegistry {
     /// built-in name.
     #[cfg(any(
         all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+        all(feature = "pdf", feature = "ocr-pipeline")
     ))]
     pub(crate) fn reaches_builtin(&self, name: &str) -> bool {
         self.resolve_key(name).map_or_else(

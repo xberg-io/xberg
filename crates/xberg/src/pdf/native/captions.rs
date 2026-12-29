@@ -43,7 +43,7 @@ pub(crate) fn page_takes_captions(content: &str, captioned: &str, config: Option
     has_text && keeps_ocr_verdicts(content, captioned, config)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn keeps_ocr_verdicts(content: &str, captioned: &str, config: Option<&ExtractionConfig>) -> bool {
     use crate::core::config::{OcrMode, TextLayerImagePolicy};
     use crate::extractors::pdf::layer_holds_no_text;
@@ -72,7 +72,7 @@ fn keeps_ocr_verdicts(content: &str, captioned: &str, config: Option<&Extraction
         && (!routes_pages || fails(content) == fails(captioned))
 }
 
-#[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(not(feature = "ocr-pipeline"))]
 fn keeps_ocr_verdicts(_content: &str, _captioned: &str, _config: Option<&ExtractionConfig>) -> bool {
     true
 }
@@ -154,7 +154,7 @@ fn line_end(text: &str, read: usize) -> usize {
     text[read..].find('\n').map_or(text.len(), |end| read + end)
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 mod tests {
     use super::page_takes_captions;
     use crate::core::config::{ExtractionConfig, PageConfig};

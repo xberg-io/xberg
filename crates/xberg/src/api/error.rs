@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(error.status, StatusCode::BAD_GATEWAY);
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     #[test]
     fn all_page_ocr_failure_stays_500() {
         let error = ApiError::from(XbergError::all_page_ocr_failure(
