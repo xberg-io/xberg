@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-11-26
 decision-makers: ["Na'aman Hirschfeld"]
 consulted: []
@@ -187,8 +187,26 @@ runs RT-DETR through the inference-seam route and TATR through the layout
 route with their production session builders and requires bit-identical
 outputs; it fails rather than skips under `XBERG_REQUIRE_TRACT_PARITY`, and the
 CI parity step runs it. `models::download` tests cover the in-memory verification
-record. Cold-start time with `XBERG_ORT_OPTIMIZED_CACHE=0` and `1` is measured
-before acceptance.
+record.
+
+#### Cold-start measurement
+
+On commit `798fbd30f8`, ten alternating fresh-process pairs extracted the first
+page of the checked-in `multi_column_table.pdf` fixture with RT-DETR v2 on CPU.
+The host was an arm64 Apple M5 Pro, with ONNX Runtime 1.32.0 loaded dynamically
+and a debug-profile xberg CLI. The model was already on disk, network access and
+extraction result caching were disabled, and the enabled mode reused a graph
+saved by an untimed warm-up. Debug logs confirmed the saved graph was loaded;
+the Markdown output was byte-identical across all measured runs.
+
+| Graph cache | Median process wall time | Median extraction time |
+| --- | ---: | ---: |
+| Disabled (`XBERG_ORT_OPTIMIZED_CACHE=0`) | 1,684 ms | 1,622 ms |
+| Enabled (`XBERG_ORT_OPTIMIZED_CACHE=1`) | 1,547 ms | 1,515 ms |
+
+The saved graph reduced median wall time by 8.1% and median extraction time by
+6.6% for this CPU layout fixture. The timings include PDF processing and
+inference.
 
 ## Pros and Cons of the Options
 
