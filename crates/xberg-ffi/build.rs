@@ -28,13 +28,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cargo:rustc-link-arg-cdylib=-Wl,-rpath,@loader_path");
     }
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if target_os == "linux" {
+    // Android API 23+ separates the .so load filename from the ELF SONAME.
+    if matches!(target_os.as_str(), "linux" | "android") {
         println!("cargo:rustc-link-arg-cdylib=-Wl,-soname,libxberg_ffi.so.1");
-        link_versioned_name()?;
     }
-    // An APK loads only `lib*.so` names, so Android keeps the unversioned one.
-    if target_os == "android" {
-        println!("cargo:rustc-link-arg-cdylib=-Wl,-soname,libxberg_ffi.so");
+    if target_os == "linux" {
+        link_versioned_name()?;
     }
     if export_generated_headers_requested() {
         export_generated_headers()?;
