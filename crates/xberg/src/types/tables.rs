@@ -208,11 +208,7 @@ impl Default for Table {
 /// Annotations of other kinds than the ones [`Table::cell_annotations`] lists, and ranges that do
 /// not fit their cell, are not applied.
 pub fn table_to_markdown(table: &Table) -> String {
-    if table.cell_annotations.is_empty() {
-        crate::rendering::common::render_cells_markdown(&table.cells, table.has_header)
-    } else {
-        crate::rendering::table_math::render_annotated_table(table)
-    }
+    crate::rendering::table_to_markdown(table)
 }
 
 impl Table {

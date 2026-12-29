@@ -2,69 +2,22 @@
 
 #[cfg(any(feature = "office", test))]
 use std::ops::Range;
-
 use std::sync::Arc;
 
-use ahash::AHashMap;
-
+#[cfg(any(feature = "office", test))]
+use crate::types::TableCellAnnotation;
 #[cfg(any(feature = "office", test))]
 use crate::types::document_structure::AnnotationKind;
+#[cfg(any(feature = "office", test))]
 use crate::types::document_structure::TextAnnotation;
 #[cfg(feature = "ocr")]
 use crate::types::internal::InternalDocument;
-use crate::types::{ArchiveEntry, ExtractedDocument, ExtractedImage, TableCellAnnotation};
+use crate::types::{ArchiveEntry, ExtractedDocument, ExtractedImage};
 
 #[cfg(any(feature = "office", test))]
 type MathCell = (String, Vec<(Range<usize>, bool)>, Vec<TextAnnotation>);
-type CellAnnotations = AHashMap<(usize, usize), Vec<TextAnnotation>>;
 
-/// Validate `records` against `cells` and map each annotation by grid position.
-///
-/// A record with an out-of-bounds position, an unsupported kind or a range that does not fit its
-/// cell text drops the set: a cached or edited record must not turn literal text into markup. ~keep
-pub(crate) fn annotations_from_records(cells: &[Vec<String>], records: &[TableCellAnnotation]) -> CellAnnotations {
-    let mut annotations = AHashMap::new();
-    for record in records {
-        let Some(text) = cells
-            .get(record.row as usize)
-            .and_then(|row| row.get(record.col as usize))
-        else {
-            return AHashMap::new();
-        };
-        let annotation = record.annotation.clone();
-        let valid = if annotation.kind.math_display().is_some() {
-            super::common::valid_math_annotation(text, &annotation)
-        } else {
-            super::table_scripts::is_renderable_annotation(text, &annotation)
-        };
-        if !valid {
-            return AHashMap::new();
-        }
-        annotations
-            .entry((record.row as usize, record.col as usize))
-            .or_insert_with(Vec::new)
-            .push(annotation);
-    }
-    annotations
-}
-
-/// The annotations of `table`'s cells when published on the table itself.
-pub(crate) fn table_annotations(table: &crate::types::Table) -> CellAnnotations {
-    annotations_from_records(&table.cells, &table.cell_annotations)
-}
-
-/// `records` ordered by cell, keeping their order within one, or none when any does not fit
-/// `cells`.
-pub(crate) fn validated_annotations(
-    cells: &[Vec<String>],
-    mut records: Vec<TableCellAnnotation>,
-) -> Vec<TableCellAnnotation> {
-    if annotations_from_records(cells, &records).is_empty() {
-        return Vec::new();
-    }
-    records.sort_by_key(|record| (record.row, record.col));
-    records
-}
+pub(crate) use crate::types::table_annotations::{annotations_from_records, table_annotations, validated_annotations};
 
 /// Clear each table's records that no renderer would apply, so none is published.
 pub(crate) fn drop_invalid_cell_annotations(tables: &mut [crate::types::Table]) {
@@ -118,7 +71,7 @@ fn drop_invalid_nested_annotations<'a>(
 
 /// [`crate::table_to_markdown`] for a table with `cell_annotations`, written as the document
 /// renderer writes it.
-pub(crate) fn render_annotated_table(table: &crate::types::Table) -> String {
+pub(super) fn render_annotated_table(table: &crate::types::Table) -> String {
     super::comrak_bridge::annotated_table_markdown(&table.cells, &table.cell_annotations, table.has_header)
 }
 
