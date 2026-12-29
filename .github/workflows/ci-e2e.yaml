@@ -167,7 +167,7 @@ jobs:
           trap 'rm -f -- "$log"' EXIT
           start=$SECONDS
           status=0
-          RUST_LOG=info mise exec -- sh -c 'printf "%s\n" swift-native-shell-entered; exec cargo build --release -p xberg-swift' >"$log" 2>&1 || status=$?
+          RUST_LOG=info sh -c 'printf "%s\n" swift-native-shell-entered; exec cargo build --release -p xberg-swift' >"$log" 2>&1 || status=$?
           echo "Swift native preflight exit status: $status; elapsed seconds: $((SECONDS - start))"
           python3 - "$log" <<'PYTHON' || echo "Swift native preflight classification unavailable"
           import collections
@@ -231,7 +231,7 @@ jobs:
               complete = sum(all((out / file).is_file() for file in files) for out in candidates)
               print(f"Swift bridge {label}: out_dirs={len(candidates)} complete_quartets={complete}")
           PYTHON
-          RUST_LOG=info mise run swift:e2e >"$log" 2>&1 || status=$?
+          RUST_LOG=info alef test --e2e --lang swift >"$log" 2>&1 || status=$?
           echo "Swift E2E exit status: $status; elapsed seconds: $((SECONDS - start))"
           python3 - "$log" <<'PYTHON' || echo "Swift E2E failure classification unavailable"
           import collections
