@@ -1,4 +1,4 @@
-name: Verify bounded PDF counts for issue 5542
+name: Compare bounded PDF extraction routes for issue 5542
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  SOURCE_SHA: 9b9c91869f54a9b70530bee5ff1be27a2881dd72
+  SOURCE_SHA: 0b6c0ba331a4c0caec7e3f8c26c887f67c985e06
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   CARGO_PROFILE_RELEASE_LTO: "off"
@@ -21,7 +21,7 @@ env:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 210
+    timeout-minutes: 150
     steps:
       - name: Check out the exact source and its pinned corpus metadata
         uses: actions/checkout@v7
