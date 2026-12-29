@@ -14,7 +14,9 @@ use chm_rs::Chm;
 use crate::cancellation::CancellationToken;
 use crate::core::config::ExtractionConfig;
 use crate::core::diagnostics::push_warning;
-use crate::extractors::security::{SecurityError, SecurityLimits, charge_child_output, is_cancelled};
+use crate::extractors::security::{
+    ARCHIVE_RATIO_FLOOR, ArchiveBudget, SecurityError, SecurityLimits, charge_child_output, is_cancelled,
+};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::{ArchiveEntry, ArchiveMetadata, FormatMetadata, ProcessingWarning, internal::InternalDocument};
@@ -51,6 +53,7 @@ impl Plugin for ChmExtractor {
 
 struct ReadBudget<'a> {
     cancel: Option<&'a CancellationToken>,
+    shared: &'a ArchiveBudget,
     indexing: Cell<bool>,
     read: Cell<usize>,
     steps: Cell<usize>,
@@ -63,9 +66,10 @@ struct ReadBudget<'a> {
 }
 
 impl<'a> ReadBudget<'a> {
-    fn new(limits: &'a SecurityLimits, cancel: Option<&'a CancellationToken>) -> Self {
+    fn new(limits: &'a SecurityLimits, cancel: Option<&'a CancellationToken>, shared: &'a ArchiveBudget) -> Self {
         Self {
             cancel,
+            shared,
             indexing: Cell::new(true),
             read: Cell::new(0),
             steps: Cell::new(0),
@@ -114,6 +118,11 @@ impl<'a> ReadBudget<'a> {
                     max: self.byte_limit,
                 }));
             }
+            // The topic reservation covers its returned buffer. This separate
+            // charge covers the frame decode, including bytes never returned.
+            self.shared
+                .charge_decompressed(index::LZX_FRAME_BYTES)
+                .map_err(io::Error::other)?;
             self.frames.set(decoded);
         }
         Ok(())
@@ -191,6 +200,24 @@ struct PreparedChm {
     cacheable: bool,
 }
 
+/// CHM has no packed lengths per topic, so validate the aggregate against the entire file.
+fn check_archive_ratio(packed: u64, unpacked: u64, limit: usize) -> Result<()> {
+    if unpacked >= ARCHIVE_RATIO_FLOOR && u128::from(unpacked) > u128::from(packed) * limit as u128 {
+        let ratio = if packed == 0 {
+            f64::INFINITY
+        } else {
+            unpacked as f64 / packed as f64
+        };
+        return Err(SecurityError::ZipBombDetected {
+            compressed_size: packed,
+            uncompressed_size: unpacked,
+            ratio,
+        }
+        .into());
+    }
+    Ok(())
+}
+
 fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &ExtractionConfig) -> Result<PreparedChm> {
     let limits = config.security_limits.clone().unwrap_or_default();
     if content.len() > limits.max_archive_size {
@@ -200,7 +227,12 @@ fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &Extraction
         }
         .into());
     }
-    let work = ReadBudget::new(&limits, config.runtime.cancel_token.as_ref());
+    let shared = child_config
+        .runtime
+        .archive_budget
+        .as_deref()
+        .expect("container child budget");
+    let work = ReadBudget::new(&limits, config.runtime.cancel_token.as_ref(), shared);
     let archive = Chm::from_source(SourceReader {
         cursor: Cursor::new(content),
         work: &work,
@@ -237,17 +269,12 @@ fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &Extraction
     }
     candidates.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
 
-    let mut topics = Vec::new();
+    let mut admitted_topics = Vec::new();
+    let mut declared_topic_bytes = 0u64;
     let mut file_list = Vec::new();
     let mut warnings = Vec::new();
     let mut total_size = 0u64;
     let mut html_count = 0usize;
-    let mut cacheable = true;
-    let shared = child_config
-        .runtime
-        .archive_budget
-        .as_ref()
-        .expect("container child budget");
     for group in candidates.chunk_by(|left, right| left.0 == right.0) {
         work.step().map_err(read_error)?;
         let [(folded, path, entry)] = group else {
@@ -280,6 +307,20 @@ fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &Extraction
             );
             continue;
         }
+        declared_topic_bytes = declared_topic_bytes
+            .checked_add(entry.len())
+            .ok_or(SecurityError::ArchiveTooLarge {
+                size: u64::MAX,
+                max: limits.max_archive_size,
+            })?;
+        admitted_topics.push((path, entry));
+    }
+    check_archive_ratio(content.len() as u64, declared_topic_bytes, limits.max_compression_ratio)?;
+
+    let mut topics = Vec::new();
+    let mut cacheable = true;
+    for (path, entry) in admitted_topics {
+        work.step().map_err(read_error)?;
         // Reserve before starting the read, so concurrent siblings cannot
         // both spend the same remaining bytes. Failed reads keep the charge.
         if let Err(error) = shared.charge_decompressed(entry.len() as usize) {
@@ -637,11 +678,54 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn chm_reserves_lzx_work_against_the_inherited_archive_budget() {
+        let mut config = ExtractionConfig::default();
+        config.runtime.archive_budget = Some(std::sync::Arc::new(ArchiveBudget::new(&SecurityLimits {
+            max_archive_size: index::LZX_FRAME_BYTES,
+            ..Default::default()
+        })));
+        let bytes = synthetic_chm();
+        let error = read_chm(&bytes, &config, &config.child_for_container())
+            .err()
+            .expect("the inherited budget fits the small topic but not its LZX frame");
+        let XbergError::Security {
+            source: Some(source), ..
+        } = error
+        else {
+            panic!("expected a typed inherited decoding-budget error");
+        };
+        assert!(matches!(
+            source.downcast_ref::<SecurityError>(),
+            Some(SecurityError::ArchiveTooLarge { size, max })
+                if *size > index::LZX_FRAME_BYTES as u64 && *max == index::LZX_FRAME_BYTES
+        ));
+    }
+
+    #[test]
+    fn chm_checks_the_whole_archive_ratio_at_the_zip_floor() {
+        let floor = ARCHIVE_RATIO_FLOOR;
+        assert!(check_archive_ratio(floor / 2 - 1, floor - 1, 2).is_ok());
+        assert!(check_archive_ratio(floor / 2, floor, 2).is_ok());
+        let error = check_archive_ratio(floor / 2 - 1, floor, 2).unwrap_err();
+        let XbergError::Security {
+            source: Some(source), ..
+        } = error
+        else {
+            panic!("expected a typed archive ratio error");
+        };
+        assert!(matches!(
+            source.downcast_ref::<SecurityError>(),
+            Some(SecurityError::ZipBombDetected { compressed_size, uncompressed_size, .. })
+                if *compressed_size == floor / 2 - 1 && *uncompressed_size == floor
+        ));
+        assert!(check_archive_ratio(u64::MAX, u64::MAX, usize::MAX).is_ok());
+    }
+
     #[cfg(feature = "tokio-runtime")]
     #[tokio::test]
     async fn chm_inherited_budget_refusals_do_not_publish_partial_results() {
         use crate::core::extractor::cacheability;
-        use crate::extractors::security::ArchiveBudget;
         use std::sync::Arc;
 
         let mut config = ExtractionConfig::default();

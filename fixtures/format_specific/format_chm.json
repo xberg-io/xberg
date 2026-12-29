@@ -5,7 +5,7 @@
   "docs": {
     "topic": "format_specific",
     "title": "Compiled HTML Help extraction",
-    "description": "With the Rust chm feature, read stored and LZX-compressed HTML topics from compiled Microsoft HTML Help.",
+    "description": "With the Rust chm feature, read stored and LZX-compressed HTML topics from compiled Microsoft HTML Help. Run the example from `e2e/rust` in the Xberg checkout, or set `uri` to a local `.chm` file.",
     "side_effects": "safe"
   },
   "tags": [
