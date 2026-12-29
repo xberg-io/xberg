@@ -1,4 +1,4 @@
-name: Swift ARM64 Xcode binding coverage retry
+name: Swift ARM64 Xcode direct binding coverage retry
 
 on:
   workflow_dispatch:
@@ -41,6 +41,7 @@ jobs:
         uses: xberg-io/actions/setup-rust@v1
         with:
           cache-key-prefix: e2e-swift-xcode
+          toolchain: "1.100.1"
           use-sccache: "false"
 
       # The canonical Swift E2E task builds its own Rust static archive and mock
@@ -60,19 +61,14 @@ jobs:
         with:
           label: e2e-swift-xcode
 
-      - name: Install mise
-        uses: xberg-io/actions/setup-mise@v1
-        with:
-          install: "false"
-
       - name: Verify the ARM64 Xcode toolchain and native paths
         shell: bash
         run: |
           test "$(uname -m)" = arm64
-          xcodebuild -version
-          xcrun swift --version
-          xcrun --find llvm-profdata
-          xcrun --find llvm-cov
+          xcodebuild -version >/dev/null 2>&1
+          xcrun swift --version >/dev/null 2>&1
+          xcrun --find llvm-profdata >/dev/null 2>&1
+          xcrun --find llvm-cov >/dev/null 2>&1
           prefix="$(brew --prefix)"
           test -f "$prefix/share/tessdata/eng.traineddata"
           {
@@ -80,77 +76,6 @@ jobs:
             echo "PKG_CONFIG_PATH=$PWD/crates/xberg-ffi:${PKG_CONFIG_PATH:-}"
             echo "DYLD_FALLBACK_LIBRARY_PATH=$PWD/target/release:${DYLD_FALLBACK_LIBRARY_PATH:-}"
           } >> "$GITHUB_ENV"
-
-      - name: Install alef CLI
-        uses: xberg-io/actions/install-alef@v1
-        env:
-          RUSTFLAGS: ""
-
-      - name: Check direct and mise Swift command entry
-        shell: bash
-        run: |
-          python3 - <<'PYTHON'
-          import os
-          import re
-          import signal
-          import subprocess
-
-          shell_probe = r"""
-          printf 'shell-entered\n'
-          check() {
-            label=$1
-            shift
-            "$@" >/dev/null 2>&1
-            printf '%s-status=%s\n' "$label" "$?"
-          }
-          check cargo cargo --version
-          check rustc rustc --version
-          check alef alef --version
-          check swift swift --version
-          check workspace cargo locate-project --workspace --message-format plain
-          """
-          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-          marker = re.compile(r"(?:shell-entered|(?:cargo|rustc|alef|swift|workspace)-status=\d{1,3})")
-          startup_error = re.compile(
-              r"\bmise\b.*\b(?:error|failed)\b|not trusted|error loading config|"
-              r"failed to (?:install|resolve|download) .*tool|missing .*lockfile",
-              re.IGNORECASE,
-          )
-          cases = (("direct", ["sh"]), ("mise-exec", ["mise", "exec", "--", "sh"]))
-          for label, command in cases:
-              environment = dict(os.environ, MISE_EXEC_AUTO_INSTALL="false", CARGO_TERM_COLOR="never")
-              try:
-                  child = subprocess.Popen(
-                      [*command, "-c", shell_probe],
-                      env=environment,
-                      stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT,
-                      text=True,
-                      errors="replace",
-                      start_new_session=True,
-                  )
-              except OSError:
-                  print(f"Swift command probe {label}: spawn-failed")
-                  continue
-              timed_out = False
-              try:
-                  output, _ = child.communicate(timeout=30)
-              except subprocess.TimeoutExpired:
-                  timed_out = True
-                  try:
-                      os.killpg(child.pid, signal.SIGKILL)
-                  except ProcessLookupError:
-                      pass
-                  output, _ = child.communicate()
-              lines = ansi.sub("", output).splitlines()
-              entered = "shell-entered" in lines
-              print(f"Swift command probe {label}: status={child.returncode} timed-out={int(timed_out)}")
-              for line in lines:
-                  if marker.fullmatch(line):
-                      print(f"Swift command probe {label}: {line}")
-              if label == "mise-exec" and not entered:
-                  print(f"Swift command probe mise-exec: startup-errors={sum(bool(startup_error.search(line)) for line in lines)}")
-          PYTHON
 
       - name: Preflight the exact Swift native before-hook
         shell: bash
@@ -245,7 +170,38 @@ jobs:
           PYTHON
           exit "$status"
 
-      - name: Run e2e tests (swift, instrumented)
+      - name: Materialize the Swift bridge from the prebuilt native output
+        shell: bash
+        env:
+          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+        run: |
+          umask 077
+          log=$(mktemp "$RUNNER_TEMP/swift-bridge.XXXXXX")
+          trap 'rm -f -- "$log"' EXIT
+          start=$SECONDS
+          status=0
+          bash scripts/setup-swift-bridge.sh >"$log" 2>&1 || status=$?
+          echo "Swift bridge setup status: $status; elapsed seconds: $((SECONDS - start))"
+          python3 - "$log" <<'PYTHON' || echo "Swift bridge classification unavailable"
+          import re
+          import sys
+
+          patterns = {
+              "missing-output": r"Could not find swift-bridge build output",
+              "missing-file": r"No such file or directory",
+              "permissions": r"Permission denied|Read-only file system",
+              "complete": r"Swift-bridge files setup complete",
+          }
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              lines = list(log)
+          for label, pattern in patterns.items():
+              print(f"Swift bridge {label}: {sum(bool(re.search(pattern, line)) for line in lines)}")
+          PYTHON
+          exit "$status"
+
+      - name: Run the configured Swift E2E command directly
         id: run-swift-e2e
         shell: bash
         env:
@@ -270,7 +226,10 @@ jobs:
               complete = sum(all((out / file).is_file() for file in files) for out in candidates)
               print(f"Swift bridge {label}: out_dirs={len(candidates)} complete_quartets={complete}")
           PYTHON
-          RUST_LOG=info alef test --e2e --lang swift >"$log" 2>&1 || status=$?
+          # Match [crates.test.swift].e2e without rerunning the native and bridge hooks.
+          RUST_LOG=info bash scripts/e2e/run-with-mock-server.sh bash -c \
+            'cd e2e/swift_e2e && swift test ${XBERG_SWIFT_BINDING_COVERAGE:+--enable-code-coverage}' \
+            >"$log" 2>&1 || status=$?
           echo "Swift E2E exit status: $status; elapsed seconds: $((SECONDS - start))"
           python3 - "$log" <<'PYTHON' || echo "Swift E2E failure classification unavailable"
           import collections
