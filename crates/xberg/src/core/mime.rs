@@ -792,6 +792,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &[],
     },
     FormatEntry {
+        extensions: &["avro"],
+        mime_type: "application/avro",
+        aliases: &["application/x-avro", "application/vnd.apache.avro"],
+    },
+    FormatEntry {
         extensions: &["tsv"],
         mime_type: "text/tab-separated-values",
         aliases: &[],
@@ -2224,6 +2229,9 @@ fn detect_mime_type_from_bytes_with_inspection(
     package_inspection: PackageInspection,
     limits: &SecurityLimits,
 ) -> Result<String> {
+    if content.starts_with(b"Obj\x01") {
+        return Ok("application/avro".to_string());
+    }
     if looks_like_mbox(content) {
         return Ok("application/mbox".to_string());
     }

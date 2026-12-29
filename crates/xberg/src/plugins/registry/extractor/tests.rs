@@ -956,6 +956,7 @@ mod offload {
     /// Built-ins that keep parsing off the async worker themselves, or never parse on it.
     const SELF_OFFLOADING: &[&str] = &[
         "7z-extractor",
+        "avro-extractor",
         "code-extractor",
         "csv-extractor",
         "docx-extractor",
