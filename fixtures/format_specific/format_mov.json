@@ -5,7 +5,7 @@
   "docs": {
     "topic": "format_specific",
     "title": "QuickTime transcription duration limit",
-    "description": "The transcription extractor decodes the audio track from branded QuickTime and stops at the configured duration limit before loading a model.",
+    "description": "This example requires a native Xberg build with the `transcription` feature. The extractor decodes the standard QuickTime audio track and stops at the configured duration limit before loading a model.",
     "side_effects": "safe"
   },
   "tags": [
@@ -13,27 +13,7 @@
     "mov",
     "transcription"
   ],
-  "call": "extract",
-  "skip": {
-    "languages": [
-      "c",
-      "python",
-      "node",
-      "go",
-      "ruby",
-      "elixir",
-      "wasm",
-      "java",
-      "csharp",
-      "php",
-      "dart",
-      "kotlin_android",
-      "swift",
-      "zig",
-      "homebrew"
-    ],
-    "reason": "The fixture uses the Rust suite local checkout and explicit transcription feature"
-  },
+  "call": "extract_native_transcription_probe",
   "input": {
     "kind": "uri",
     "uri": "../../crates/xberg/tests/fixtures/audio/silence-100ms.mov"
