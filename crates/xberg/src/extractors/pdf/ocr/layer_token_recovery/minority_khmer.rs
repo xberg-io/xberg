@@ -1,4 +1,5 @@
 use super::*;
+use crate::extractors::pdf::reconcile::span_edit::{self, ReadSurfaces, SpanEdit};
 use crate::extractors::pdf::{ink_probe, unreadable_script};
 
 pub(in crate::extractors::pdf::ocr) fn is_english_read(read: &ExtractedDocument) -> bool {
@@ -71,7 +72,8 @@ pub(in crate::extractors::pdf::ocr) fn apply_minority_khmer(
         }
     }
     let has_existing_khmer = read.content.chars().any(is_khmer);
-    apply_inline_runs(read, inline);
+    let edits = inline_run_edits(read, inline);
+    span_edit::apply(ReadSurfaces::of(read), edits);
     if has_existing_khmer {
         return None;
     }
@@ -162,7 +164,10 @@ impl BlockInsertion<'_> {
 mod leading_khmer;
 pub(in crate::extractors::pdf::ocr) use leading_khmer::LeadingKhmerRows;
 
-fn apply_inline_runs(read: &mut ExtractedDocument, groups: std::collections::BTreeMap<usize, Vec<InlineRun<'_>>>) {
+fn inline_run_edits(
+    read: &ExtractedDocument,
+    groups: std::collections::BTreeMap<usize, Vec<InlineRun<'_>>>,
+) -> Vec<SpanEdit> {
     let mut edits = Vec::new();
     for (word_index, mut runs) in groups {
         runs.sort_by_key(|(after, (_, (left, _, _, _)))| (*after, *left));
@@ -172,27 +177,31 @@ fn apply_inline_runs(read: &mut ExtractedDocument, groups: std::collections::BTr
     }
     // Apply from right to left in each surface so original byte and word offsets stay valid.
     edits.sort_by_key(|edit| std::cmp::Reverse(edit.flat));
+    let mut changes = Vec::new();
     for edit in &edits {
-        read.content
-            .replace_range(edit.flat..edit.flat + edit.anchor_len, &edit.text);
+        changes.push(SpanEdit::Text {
+            range: edit.flat..edit.flat + edit.anchor_len,
+            replacement: edit.text.clone(),
+        });
     }
-    if let Some(doc) = read.ocr_internal_document.as_mut() {
+    if read.ocr_internal_document.is_some() {
         edits.sort_by_key(|edit| std::cmp::Reverse(edit.structured));
         for edit in &edits {
             if let Some((index, offset)) = edit.structured {
-                doc.elements[index]
-                    .text
-                    .replace_range(offset..offset + edit.anchor_len, &edit.text);
+                changes.push(SpanEdit::ElementText {
+                    element: index,
+                    range: offset..offset + edit.anchor_len,
+                    replacement: edit.text.clone(),
+                });
             }
         }
     }
-    if !read.ocr_elements.is_empty() {
-        let elements = &mut read.ocr_elements;
-        edits.sort_by_key(|edit| std::cmp::Reverse(edit.word_index));
-        for edit in edits {
-            elements.splice(edit.word_index..=edit.word_index, edit.words);
-        }
-    }
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.word_index));
+    changes.extend(edits.into_iter().map(|edit| SpanEdit::WordRange {
+        range: edit.word_index..edit.word_index + 1,
+        replacement: edit.words,
+    }));
+    changes
 }
 
 enum InlineAnchor {
@@ -956,6 +965,72 @@ fn assert_inline_surfaces(
         let unchanged = read.ocr_elements.iter().map(|word| word.text.as_str());
         assert!(unchanged.eq(words.iter().map(|(text, _)| *text)));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn inline_plan_keeps_original_offsets_until_applied() {
+    let mut doc = crate::types::internal::InternalDocument::new("ocr");
+    let mut line = InternalElement::text(ElementKind::Paragraph, "ក English ខ".to_owned(), 0);
+    line.bbox = Some(crate::types::BoundingBox {
+        x0: 0.0,
+        y0: 10.0,
+        x1: 180.0,
+        y1: 30.0,
+    });
+    doc.push_element(line);
+    let mut read = ExtractedDocument {
+        content: "ក English ខ".into(),
+        ocr_internal_document: Some(doc),
+        ocr_elements: [("ក", 20), ("English", 45), ("ខ", 80)]
+            .into_iter()
+            .map(|(text, left)| OcrElement {
+                text: text.into(),
+                geometry: OcrBoundingGeometry::Rectangle {
+                    left,
+                    top: 10,
+                    width: 10,
+                    height: 20,
+                },
+                confidence: OcrConfidence {
+                    detection: None,
+                    recognition: 0.9,
+                },
+                level: OcrElementLevel::Word,
+                rotation: None,
+                page_number: 1,
+                parent_id: None,
+                backend_metadata: Default::default(),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let groups = [
+        (0, vec![(true, ("គ", (35, 10, 10, 20)))]),
+        (2, vec![(false, ("ឃ", (65, 10, 10, 20)))]),
+    ]
+    .into_iter()
+    .collect();
+    let edits = inline_run_edits(&read, groups);
+    assert_eq!(read.content, "ក English ខ");
+    assert_eq!(
+        read.ocr_internal_document.as_ref().unwrap().elements[0].text,
+        read.content
+    );
+    assert_eq!(read.ocr_elements.len(), 3);
+    span_edit::apply(ReadSurfaces::of(&mut read), edits);
+    assert_eq!(read.content, "ក គ English ឃ ខ");
+    assert_eq!(
+        read.ocr_internal_document.as_ref().unwrap().elements[0].text,
+        read.content
+    );
+    assert_eq!(
+        read.ocr_elements
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>(),
+        ["ក", "គ", "English", "ឃ", "ខ"]
+    );
 }
 
 #[cfg(test)]
