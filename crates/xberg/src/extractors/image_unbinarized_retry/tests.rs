@@ -263,7 +263,7 @@ async fn a_framed_scale_fit_adds_a_missing_word_when_no_anchor_remains() {
         document
             .ocr_elements
             .iter()
-            .map(|element| element.geometry.to_aabb())
+            .map(|element| element.geometry.clone())
             .collect::<Vec<_>>()
     };
     assert_eq!(geometry(&typed), geometry(&legacy));
