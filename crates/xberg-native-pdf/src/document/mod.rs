@@ -190,8 +190,13 @@ pub(crate) use crate::cache::BoundedEntryCache;
 
 pub(crate) type ExtractorFonts = HashMap<String, Arc<crate::fonts::FontInfo>>;
 
-/// Whether a form holds the `/PlacedPDF` tag, and the XObjects that it names. ~keep
-pub(crate) type PlacedTagSearch = (bool, Arc<[ObjectRef]>);
+/// The resource-independent result of a placed-tag scan of one Form.
+#[derive(Clone)]
+pub(crate) struct PlacedTagSearch {
+    pub(crate) holds_tag: bool,
+    pub(crate) drawn_names: Arc<[Arc<str>]>,
+    pub(crate) decoded_len: usize,
+}
 
 /// Key prefix for a form-local font, so spans of two forms that reuse one
 /// resource name keep their own font after the form scope closes. ~keep
