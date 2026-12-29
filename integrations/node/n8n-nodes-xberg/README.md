@@ -91,8 +91,7 @@ format-appropriate MIME type and extension.
 
 ## Supported formats
 
-Xberg extracts from 139 formats including PDF, DOCX, PPTX, XLSX, HTML, EPUB, images, and more. See
-the [Xberg documentation](https://docs.xberg.io) for the full list.
+This node extracts PDF, DOCX, PPTX, XLSX, HTML, EPUB, images, and other document formats. The node does not expose audio or video transcription. See the [Xberg format registry](https://docs.xberg.io/reference/formats/) for engine-wide coverage.
 
 ## Compatibility
 
@@ -100,7 +99,7 @@ Tested against n8n's `n8n-workflow` 2.x node API (`n8nNodesApiVersion` 1).
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — document intelligence: text, tables, metadata from 139 formats with optional OCR.
+- [Xberg](https://github.com/xberg-io/xberg) — document intelligence for text, tables, and metadata, with optional OCR.
 - [Xberg Enterprise](https://pro.xberg.io) — managed extraction API with SDKs, dashboards, and observability.
 
 ## License

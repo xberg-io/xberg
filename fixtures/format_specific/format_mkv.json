@@ -13,27 +13,7 @@
     "mkv",
     "transcription"
   ],
-  "call": "extract",
-  "skip": {
-    "languages": [
-      "c",
-      "python",
-      "node",
-      "go",
-      "ruby",
-      "elixir",
-      "wasm",
-      "java",
-      "csharp",
-      "php",
-      "dart",
-      "kotlin_android",
-      "swift",
-      "zig",
-      "homebrew"
-    ],
-    "reason": "The fixture uses the Rust suite’s local checkout and explicit transcription feature"
-  },
+  "call": "extract_native_transcription_probe",
   "input": {
     "kind": "uri",
     "uri": "../../crates/xberg/tests/fixtures/audio/silence-100ms.mkv"
