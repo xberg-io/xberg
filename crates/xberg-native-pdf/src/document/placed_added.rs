@@ -343,7 +343,14 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], pa
                 piece.char_widths.clear();
             }
             if span.char_x_offsets.len() == count {
-                piece.char_x_offsets = span.char_x_offsets[range].to_vec();
+                piece.char_x_offsets = if quarter_turn.is_some() {
+                    glyphs[range]
+                        .iter()
+                        .map(|glyph| piece.bbox.x + (glyph.bbox.x - bbox.x))
+                        .collect()
+                } else {
+                    span.char_x_offsets[range].to_vec()
+                };
             } else {
                 piece.char_x_offsets.clear();
             }
@@ -371,12 +378,25 @@ mod quarter_turn_tests {
         for sign in [1.0, -1.0] {
             let held_spans = [span("ALPHA", 300.0, sign * 90.0)];
             let shown_origin = 300.0 + sign * 1.5;
-            let shown = [span("ALPHA BRAVO", shown_origin, sign * 90.0)];
-            let kept = spans_not_held(&shown, &Glyphs::of(&held_spans), &held_spans, &page);
-            assert_eq!(kept.len(), 1);
-            assert_eq!(kept[0].text, "BRAVO");
-            assert_eq!(kept[0].bbox.x, 500.0);
-            assert_eq!(kept[0].bbox.y, shown_origin + sign * 24.0);
+            for offsets in [
+                vec![],
+                vec![
+                    500.0, 504.0, 508.0, 512.0, 516.0, 520.0, 523.0, 526.0, 530.0, 535.0, 540.0,
+                ],
+            ] {
+                let expected_advance = offsets.get(6).map_or(24.0, |first| first - 500.0);
+                let mut shown = [span("ALPHA BRAVO", shown_origin, sign * 90.0)];
+                shown[0].char_x_offsets = offsets;
+                let kept = spans_not_held(&shown, &Glyphs::of(&held_spans), &held_spans, &page);
+                assert_eq!(kept.len(), 1);
+                assert_eq!(kept[0].text, "BRAVO");
+                assert_eq!(kept[0].bbox.x, 500.0);
+                assert_eq!(kept[0].bbox.y, shown_origin + sign * expected_advance);
+                if !shown[0].char_x_offsets.is_empty() {
+                    assert_eq!(kept[0].char_x_offsets, [500.0, 503.0, 507.0, 512.0, 517.0]);
+                    assert_eq!(kept[0].to_chars()[1].bbox.x, 503.0);
+                }
+            }
         }
     }
 
