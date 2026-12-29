@@ -91,20 +91,6 @@ impl EncodingCache {
             }
         }
     }
-
-    #[cfg(test)]
-    fn clear(&mut self) {
-        self.entries.clear();
-        self.order.clear();
-        self.current_bytes = 0;
-    }
-
-    #[cfg(test)]
-    fn set_limits(&mut self, max_entries: usize, max_bytes: usize) {
-        self.max_entries = max_entries.max(1);
-        self.max_bytes = max_bytes.max(1);
-        self.enforce_bounds();
-    }
 }
 
 const DEFAULT_CACHE_MAX_ENTRIES: usize = 256;
@@ -237,21 +223,31 @@ pub(crate) fn safe_decode_with_check<E>(
 
     if let Some(cached_encoding) = cached_encoding(&cache_key) {
         check(cached_encoding)?;
-        return Ok(decode_with(cached_encoding, byte_data));
+        return decode_guessed_with_check(cached_encoding, byte_data, &check);
     }
 
     let mut detector = EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
     detector.feed(byte_data, true);
     let guessed_encoding = detector.guess(None, chardetng::Utf8Detection::Allow);
     check(guessed_encoding)?;
+    let outcome = decode_guessed_with_check(guessed_encoding, byte_data, &check)?;
+    cache_encoding(cache_key, guessed_encoding);
+    Ok(outcome)
+}
+
+/// A cached guess follows the same fallback and provenance rules as a fresh guess.
+fn decode_guessed_with_check<E>(
+    guessed_encoding: &'static Encoding,
+    byte_data: &[u8],
+    check: &impl Fn(&'static Encoding) -> Result<(), E>,
+) -> Result<DecodeOutcome, E> {
     let (decoded, actual_encoding, had_errors) = guessed_encoding.decode(byte_data);
 
     let fallback = if had_errors {
-        decode_with_single_byte_fallback(byte_data, &check)?
+        decode_with_single_byte_fallback(byte_data, check)?
     } else {
         None
     };
-    cache_encoding(cache_key, guessed_encoding);
     if let Some(outcome) = fallback {
         return Ok(outcome);
     }
@@ -562,10 +558,27 @@ mod tests {
     }
 
     #[test]
+    fn should_apply_the_same_fallback_to_cold_and_warm_guesses() {
+        let mut bytes = b"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,Guide,0,0,0,,".to_vec();
+        bytes.extend(std::iter::repeat_n(b'A', 320));
+        bytes.extend_from_slice("世界にこんにちは。".repeat(5).as_bytes());
+        bytes.extend_from_slice(&[0x80, 0x0A]);
+
+        let key = calculate_cache_key(&bytes);
+        assert!(cached_encoding(&key).is_none());
+        let cold = safe_decode_with_provenance(&bytes, None);
+        let guessed = cached_encoding(&key).expect("the guess must be cached for the warm read");
+        assert!(guessed.decode(&bytes).2, "the guess must require a fallback");
+        let warm = safe_decode_with_provenance(&bytes, None);
+        assert!(!cold.replaced_characters);
+        assert_eq!(warm.text, cold.text);
+        assert_eq!(warm.fell_back, cold.fell_back);
+        assert_eq!(warm.replaced_characters, cold.replaced_characters);
+    }
+
+    #[test]
     fn test_encoding_cache_eviction() {
-        let mut cache = ENCODING_CACHE.write().unwrap();
-        cache.clear();
-        cache.set_limits(4, 64);
+        let mut cache = EncodingCache::new(4, 64);
 
         let encoding = Encoding::for_label(b"utf-8").expect("utf-8 encoding should exist");
 
@@ -580,9 +593,7 @@ mod tests {
 
     #[test]
     fn test_encoding_cache_byte_limit_eviction() {
-        let mut cache = ENCODING_CACHE.write().unwrap();
-        cache.clear();
-        cache.set_limits(16, 16);
+        let mut cache = EncodingCache::new(16, 16);
 
         let encoding = Encoding::for_label(b"utf-8").expect("utf-8 encoding should exist");
 
