@@ -2071,7 +2071,11 @@ fn snap_run_rotation(combined: &Matrix) -> f32 {
     // a quadrant would misrepresent it. ~keep
     let det = a * d - b * c;
     if det < 0.0 {
-        return if deg.abs() < SNAP_RUN_ROTATION_TOL_DEG { 0.0 } else { deg };
+        return if deg.abs() < SNAP_RUN_ROTATION_TOL_DEG {
+            0.0
+        } else {
+            deg
+        };
     }
     snap_run_angle(deg)
 }
