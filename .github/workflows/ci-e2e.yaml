@@ -508,6 +508,10 @@ jobs:
             PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=json:'$RUNNER_TEMP/python-binding.json'"
             export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=lcov:'$RUNNER_TEMP/python-binding.lcov'"
             mise run python:e2e
+          elif [ "${{ matrix.lang }}" = "wasm" ]; then
+            coverage=$(mktemp -d "$RUNNER_TEMP/wasm-binding-v8.XXXXXX")
+            echo "WASM_BINDING_V8_DIR=$coverage" >> "$GITHUB_ENV"
+            XBERG_WASM_BINDING_COVERAGE="$coverage" mise run wasm:e2e
           else
             mise run ${{ matrix.lang }}:e2e
           fi
@@ -665,6 +669,42 @@ jobs:
         if: matrix.lang == 'wasm'
         shell: bash
         run: scripts/ci/wasm/run-crate-tests.sh
+
+      - name: Report WASM managed Node wrapper coverage
+        id: wasm-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'wasm' && env.WASM_BINDING_V8_DIR != '' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        env:
+          WASM_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          report="$RUNNER_TEMP/wasm-binding.json"
+          if ! compgen -G "$WASM_BINDING_V8_DIR/coverage-*.json" >/dev/null; then
+            if [[ "$WASM_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful WASM E2E run did not produce V8 coverage"
+              exit 1
+            fi
+            exit 0
+          fi
+          status=0
+          node scripts/ci/wasm/report-binding-coverage.mjs "$WASM_BINDING_V8_DIR" "$report" \
+            >> "$GITHUB_STEP_SUMMARY" || status=$?
+          if [[ "$status" == 3 && "$WASM_E2E_OUTCOME" == failure ]]; then
+            exit 0
+          fi
+          if [[ "$status" != 0 ]]; then
+            exit "$status"
+          fi
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload WASM managed Node wrapper coverage
+        if: ${{ !cancelled() && matrix.lang == 'wasm' && steps.wasm-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-binding-coverage
+          path: ${{ runner.temp }}/wasm-binding.json
+          if-no-files-found: error
 
       - name: Run e2e tests (swift, instrumented)
         id: run-swift-e2e

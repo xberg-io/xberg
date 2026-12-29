@@ -15,7 +15,7 @@ run = [{ task = "dart:format:context" }, "alef e2e generate --strict", "git diff
 # already had to learn this separately for the other wasm entry point. ~keep
 ["wasm:e2e"]
 description = "Run WASM e2e tests (builds wasm-pack bundle first)"
-run = "unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS && alef test --e2e --lang wasm"
+run = "bash scripts/ci/wasm/run-managed-e2e.sh"
 
 ["dart:e2e"]
 description = "Run Dart e2e tests"
