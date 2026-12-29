@@ -19,7 +19,9 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::core::config::OcrConfig;
+#[cfg(test)]
 use crate::extraction::ocr_markdown::extract_gfm_tables;
+use crate::extraction::ocr_markdown::project_ocr_markdown_page;
 use crate::ocr_language::Script;
 use crate::ocr_metadata_keys::ocr_page_metadata;
 use crate::text::language_codes::to_iso639_3;
@@ -114,26 +116,8 @@ pub(crate) fn build_ocr_document(
     let (content, line_filter) = filter_implausible_lines(&content, config, plain_text_task);
     let structure = mime_type == "text/markdown"
         && crate::extraction::ocr_markdown::parses_ocr_markdown(config.output_format.as_ref());
-    let mut ocr_internal_document = structure
-        .then(|| crate::extraction::ocr_markdown::markdown_ocr_document(&content, config.security_limits.as_ref()))
-        .transpose()?
-        .flatten();
-    // One image is one page, so every table it parsed sits on page 1. ~keep
-    for table in ocr_internal_document
-        .iter_mut()
-        .flat_map(|document| document.tables.iter_mut())
-    {
-        table.page_number = 1;
-    }
-    let tables = if ocr_internal_document.is_some() {
-        Vec::new()
-    } else {
-        extract_gfm_tables(&content)
-    };
-    let table_count = ocr_internal_document
-        .as_ref()
-        .map_or(tables.len(), |document| document.tables.len());
-    let metadata = ocr_page_metadata(image_bytes, table_count as u32);
+    let page = project_ocr_markdown_page(&content, structure, config.security_limits.as_ref())?;
+    let metadata = ocr_page_metadata(image_bytes, page.table_count());
 
     let mut processing_warnings = Vec::new();
     if let Some(warning) = auto_rotate_unsupported_warning(config, backend_name) {
@@ -148,10 +132,10 @@ pub(crate) fn build_ocr_document(
         formulas,
         mime_type,
         metadata,
-        tables: tables.into_iter().map(std::sync::Arc::new).collect(),
+        tables: page.tables.into_iter().map(std::sync::Arc::new).collect(),
         detected_languages: to_iso639_3(&effective_languages(config)),
         processing_warnings,
-        ocr_internal_document,
+        ocr_internal_document: page.document,
         ..Default::default()
     })
 }

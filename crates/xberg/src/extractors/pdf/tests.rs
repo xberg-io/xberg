@@ -8231,13 +8231,19 @@ async fn scanned_page_with_unmapped_text_layer_keeps_the_scan_segmentation_mode(
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[serial]
-async fn explicit_force_ocr_does_not_apply_the_automatic_block_mode() {
+async fn explicit_force_ocr_keeps_a_caller_selected_psm() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const FABRICATED_NATIVE_TEXT: &str = "synthetic fabricated text used to verify explicit whole document ocr retains the caller controlled segmentation mode";
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::Force,
-        ocr: Some(OcrConfig::default()),
+        ocr: Some(OcrConfig {
+            tesseract_config: Some(crate::types::TesseractConfig {
+                psm: Some(3),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -8260,19 +8266,25 @@ async fn explicit_force_ocr_does_not_apply_the_automatic_block_mode() {
         .get(crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY)
         .and_then(serde_json::Value::as_array);
 
-    assert!(entries.is_none_or(|entries| entries.iter().all(|entry| entry["psm"] != serde_json::json!(6))));
+    assert_eq!(entries, Some(&vec![serde_json::json!({ "page_number": 1, "psm": 3 })]));
 }
 
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[serial]
-async fn explicit_force_ocr_pages_does_not_apply_the_automatic_block_mode() {
+async fn explicit_force_ocr_pages_keeps_a_caller_selected_psm() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const FABRICATED_NATIVE_TEXT: &str = "synthetic fabricated text used to verify explicit selected page ocr retains the caller controlled segmentation mode";
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::ForcePages { pages: vec![1] },
-        ocr: Some(OcrConfig::default()),
+        ocr: Some(OcrConfig {
+            tesseract_config: Some(crate::types::TesseractConfig {
+                psm: Some(3),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -8295,7 +8307,7 @@ async fn explicit_force_ocr_pages_does_not_apply_the_automatic_block_mode() {
         .get(crate::ocr_metadata_keys::OCR_PAGE_SEGMENTATION_MODES_METADATA_KEY)
         .and_then(serde_json::Value::as_array);
 
-    assert!(entries.is_none_or(|entries| entries.iter().all(|entry| entry["psm"] != serde_json::json!(6))));
+    assert_eq!(entries, Some(&vec![serde_json::json!({ "page_number": 1, "psm": 3 })]));
 }
 
 /// xberg#1696's false-positive control: a Type0/Identity-H font that DOES carry a
@@ -9811,6 +9823,12 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
             mime_type: std::borrow::Cow::Borrowed("text/plain"),
             ocr_elements: vec![crate::types::OcrElement {
                 text: "backend element".to_string(),
+                geometry: crate::types::OcrBoundingGeometry::Rectangle {
+                    left: 17,
+                    top: 29,
+                    width: 43,
+                    height: 11,
+                },
                 page_number: 1,
                 ..Default::default()
             }],
@@ -9823,6 +9841,7 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
 #[tokio::test]
 async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     use crate::core::config::{OcrConfig, PdfConfig};
+    use crate::types::{OcrBoundingGeometry, OcrElementConfig};
     use std::sync::{Arc, Mutex};
 
     const BACKEND_NAME: &str = "mock-pdf-page-frame";
@@ -9841,6 +9860,10 @@ async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
             backend: BACKEND_NAME.to_string(),
             tesseract_config: Some(crate::types::TesseractConfig::default()),
             preprocessing: Some(crate::types::ImagePreprocessingConfig::default()),
+            element_config: Some(OcrElementConfig {
+                include_elements: true,
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         ocr_embedded_images: Some(false),
@@ -9855,7 +9878,7 @@ async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     }
     .with_plugin_set(plugins.clone());
 
-    PdfExtractor::new()
+    let result = PdfExtractor::new()
         .extract_content(content, "application/pdf", &config)
         .await
         .expect("PDF extraction must succeed");
@@ -9863,6 +9886,24 @@ async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
     let received = received_config.lock().unwrap().take().expect("the backend was called");
     assert!(received.call_context.page_frame_fixed);
     assert!(!crate::core::config::ocr::deskew_request::requested(&received));
+
+    let inline_read = result
+        .images
+        .iter()
+        .filter_map(|image| image.ocr_result.as_deref())
+        .find(|read| read.content == "page frame read")
+        .expect("inline OCR must return the mock backend's result");
+    assert_eq!(inline_read.ocr_elements.len(), 1);
+    assert_eq!(
+        inline_read.ocr_elements[0].geometry,
+        OcrBoundingGeometry::Rectangle {
+            left: 17,
+            top: 29,
+            width: 43,
+            height: 11,
+        },
+        "inline OCR geometry must stay in the PDF source image's pixel frame"
+    );
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]

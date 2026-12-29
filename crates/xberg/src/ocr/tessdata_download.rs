@@ -1007,7 +1007,10 @@ fn download_missing_language_pack(lang: &str, model: TessdataModel, output_dir: 
     // ~keep Ahead of the failure memo: a refusal is not a failed download.
     if crate::cache_dir::offline_mode() {
         return Err(OcrError::TesseractInitializationFailed(format!(
-            "{}: tessdata pack '{lang}' is not cached at {}",
+            "{}: tessdata pack '{lang}' is not cached at {}. \
+             Use an xberg CLI with `cache warm` and OCR support to run \
+             `xberg cache warm --tessdata-only --tessdata-model {model} --tessdata-languages {lang}` \
+             where downloads are allowed, then put the pack at that path",
             crate::cache_dir::OFFLINE_MODE_MESSAGE,
             output_path.display()
         )));
@@ -1454,7 +1457,11 @@ mod tests {
             .expect_err("offline mode must not download");
 
         let expected = format!(
-            "offline mode is enabled (XBERG_OFFLINE or HF_HUB_OFFLINE): tessdata pack 'eng' is not cached at {}",
+            "offline mode is enabled (XBERG_OFFLINE or HF_HUB_OFFLINE): \
+             tessdata pack 'eng' is not cached at {}. \
+             Use an xberg CLI with `cache warm` and OCR support to run \
+             `xberg cache warm --tessdata-only --tessdata-model fast --tessdata-languages eng` \
+             where downloads are allowed, then put the pack at that path",
             directory.join("eng.traineddata").display()
         );
         assert!(error.to_string().contains(&expected), "{error}");

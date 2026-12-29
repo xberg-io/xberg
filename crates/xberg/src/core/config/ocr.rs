@@ -2226,7 +2226,12 @@ fn validate_backend_owned_options(
             parse_caller_options::<options::PaddleOptions>(PADDLE_OCR, backend_options, call_context).map(drop)
         }
         Some(SCEPTRE) => {
-            parse_caller_options::<options::SceptreOptions>(SCEPTRE, backend_options, call_context).map(drop)
+            let options = parse_caller_options::<options::SceptreOptions>(SCEPTRE, backend_options, call_context)?;
+            #[cfg(all(sceptre_ocr, not(target_arch = "wasm32")))]
+            crate::sceptre_ocr::parse_sceptre_sections(&options).map_err(XbergError::validation)?;
+            #[cfg(not(all(sceptre_ocr, not(target_arch = "wasm32"))))]
+            drop(options);
+            Ok(())
         }
         Some(VLM) => parse_caller_options::<options::VlmOptions>(VLM, backend_options, call_context).map(drop),
         // The candle backends own their option types, which exist only in builds that compile them.
@@ -4636,6 +4641,48 @@ model_tier = "server"
             let error = config.validate().expect_err("an unknown option must not be ignored");
             assert!(error.to_string().contains("use_cahce"), "{error}");
         }
+    }
+
+    #[cfg(all(sceptre_ocr, not(target_arch = "wasm32")))]
+    #[test]
+    fn validate_checks_nested_sceptre_options_at_the_top_level_and_on_a_stage() {
+        for (section, value, invalid_field) in [
+            ("detection", serde_json::json!({"canvas_size": "large"}), None),
+            ("recognition", serde_json::json!({"typo": true}), Some("typo")),
+            ("concurrency", serde_json::json!({"max_threads": -1}), None),
+            ("model", serde_json::json!({"backend": "unknown"}), Some("unknown")),
+        ] {
+            let backend = serde_json::json!({
+                "backend": "sceptre",
+                "backend_options": { (section): value },
+            });
+            for input in [
+                backend.clone(),
+                serde_json::json!({ "pipeline": { "stages": [backend] } }),
+            ] {
+                let config: OcrConfig = serde_json::from_value(input).expect("options parse from JSON");
+                let error = config.validate().expect_err("invalid nested Sceptre options");
+                let XbergError::Validation { message, .. } = error else {
+                    panic!("expected a validation error, got {error}");
+                };
+                assert!(message.contains(&format!("backend_options.{section}")), "{message}");
+                if let Some(invalid_field) = invalid_field {
+                    assert!(message.contains(invalid_field), "{message}");
+                }
+            }
+        }
+
+        let config: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "sceptre",
+            "backend_options": {
+                "detection": {"canvas_size": 1024},
+                "recognition": null,
+                "concurrency": {},
+                "model": {"detector_path": "detector.onnx", "recognizer_path": "recognizer.onnx"}
+            }
+        }))
+        .expect("options parse from JSON");
+        config.validate().expect("valid nested Sceptre options");
     }
 
     #[test]
