@@ -370,6 +370,23 @@ fn table_stage_failure_warning(stage: &str, error: &impl std::fmt::Display) -> c
     }
 }
 
+/// The warning for pages whose content could not be read in full, naming them (1-indexed).
+#[cfg(feature = "pdf")]
+fn unreadable_pages_warning(pages: &[usize]) -> Option<crate::types::ProcessingWarning> {
+    if pages.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = pages.iter().map(|page| (page + 1).to_string()).collect();
+    Some(crate::core::diagnostics::warning(
+        "pdf_unreadable_pages",
+        format!(
+            "Could not read all the content of page(s) {}; their text may be missing or incomplete",
+            crate::core::diagnostics::format_entry_list(&names)
+        ),
+    ))
+}
+
+#[cfg(feature = "pdf")]
 /// The warning for white text dropped where no painted content lies under it, naming each page
 /// (1-indexed) with the spans it lost. `None` when nothing was dropped.
 fn dropped_white_text_warning(dropped: &[(usize, usize)]) -> Option<crate::types::ProcessingWarning> {
@@ -1657,6 +1674,14 @@ pub(crate) fn extract_all_from_native_document(
     }
 
     extraction_warnings.extend(dropped_white_text_warning(&doc.doc.dropped_white_text_spans()));
+    extraction_warnings.extend(unreadable_pages_warning(&doc.doc.unreadable_content_pages()));
+    if doc.doc.looks_cut_off() {
+        crate::core::diagnostics::push_warning(
+            &mut extraction_warnings,
+            "pdf_truncated",
+            "The PDF ends early and looks incomplete; pages may be missing",
+        );
+    }
 
     if !skipped_stages.is_empty() {
         extraction_warnings.push(crate::types::ProcessingWarning {

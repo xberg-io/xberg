@@ -2239,6 +2239,7 @@ mod image_placements;
 mod images;
 mod invisible_text;
 mod key_value_rows;
+mod lost_content;
 mod objects;
 pub(crate) use objects::ResolvedObject;
 mod open;
