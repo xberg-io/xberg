@@ -321,3 +321,9 @@ fn should_keep_the_text_of_a_repeated_point_number_over_a_blank_repeat() {
         Some("10, 20".to_string())
     );
 }
+
+#[test]
+fn should_keep_a_label_that_reads_like_the_unpositioned_mark() {
+    let label = "(remaining entries unpositioned)";
+    assert_eq!(chart_text(&cache(&[label], "strCache")), Some(label.to_string()));
+}

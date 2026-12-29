@@ -389,13 +389,18 @@ pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<(Option<String>, bool)
 
     let mut values: Vec<String> = Vec::new();
     let mut blank_budget = chart_numbers::MAX_BLANK_POINTS;
-    let mut unpositioned = false;
+    let mut unpositioned = None;
     for node in doc
         .descendants()
         .filter(|n| n.tag_name().namespace() == Some(CHART_NAMESPACE))
     {
         if chart_numbers::is_cache(node) {
-            values.extend(chart_numbers::cache_entries(node, &mut blank_budget, &mut unpositioned));
+            let was_positioned = unpositioned.is_none();
+            let entries = chart_numbers::cache_entries(node, &mut blank_budget, &mut unpositioned);
+            if was_positioned {
+                unpositioned = unpositioned.map(|index| values.len() + index);
+            }
+            values.extend(entries);
         } else if node.tag_name().name() == "v" && !node.ancestors().any(chart_numbers::is_cache) {
             values.extend(chart_numbers::value_text(node));
         }
@@ -406,23 +411,18 @@ pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<(Option<String>, bool)
         parts.push(t);
     }
     // ~keep A gap that did not fit matters only if an entry with text follows it.
-    if let Some(mark) = values.iter().position(|value| value == chart_numbers::UNPOSITIONED)
-        && values[mark + 1..].iter().all(String::is_empty)
-    {
-        values.remove(mark);
-        unpositioned = false;
+    let unpositioned = unpositioned.filter(|index| values[*index..].iter().any(|value| !value.is_empty()));
+    if let Some(index) = unpositioned {
+        values.insert(index, chart_numbers::UNPOSITIONED.to_string());
     }
 
     // ~keep Blank entries only keep positions; alone they are not chart text.
-    let has_values = values
-        .iter()
-        .any(|value| !value.is_empty() && value != chart_numbers::UNPOSITIONED);
-    if has_values {
+    if values.iter().any(|value| !value.is_empty()) {
         parts.push(values.join(", "));
     }
 
     let text = (!parts.is_empty()).then(|| parts.join("\n"));
-    Ok((text, unpositioned && has_values))
+    Ok((text, unpositioned.is_some()))
 }
 
 /// Parse the text content of a SmartArt/diagram data part (e.g.

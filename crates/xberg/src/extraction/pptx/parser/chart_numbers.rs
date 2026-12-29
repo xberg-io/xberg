@@ -21,7 +21,11 @@ pub(super) fn is_cache(node: Node<'_, '_>) -> bool {
 /// Texts of one cached series in point number order, with an empty entry for each blank point up to
 /// the point count, so that every value keeps its position. A series with an unnumbered point is read
 /// in file order without empty entries.
-pub(super) fn cache_entries(cache: Node<'_, '_>, blank_budget: &mut usize, unpositioned: &mut bool) -> Vec<String> {
+pub(super) fn cache_entries(
+    cache: Node<'_, '_>,
+    blank_budget: &mut usize,
+    unpositioned: &mut Option<usize>,
+) -> Vec<String> {
     let points: Vec<(Option<usize>, Option<String>)> = cache
         .children()
         .filter(|node| is_chart_element(node, "pt"))
@@ -60,16 +64,15 @@ pub(super) fn cache_entries(cache: Node<'_, '_>, blank_budget: &mut usize, unpos
 }
 
 /// Adds empty entries up to `length`. A gap over what is left of the budget ends the padding of the
-/// chart and is marked once.
-fn add_blanks(entries: &mut Vec<String>, length: usize, blank_budget: &mut usize, unpositioned: &mut bool) {
+/// chart, and the index of the first entry after it is kept once.
+fn add_blanks(entries: &mut Vec<String>, length: usize, blank_budget: &mut usize, unpositioned: &mut Option<usize>) {
     let blanks = length.saturating_sub(entries.len());
     if blanks <= *blank_budget {
         *blank_budget -= blanks;
         entries.resize(entries.len() + blanks, String::new());
-    } else if !*unpositioned {
-        *unpositioned = true;
+    } else if unpositioned.is_none() {
+        *unpositioned = Some(entries.len());
         *blank_budget = 0;
-        entries.push(UNPOSITIONED.to_string());
     }
 }
 
