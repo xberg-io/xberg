@@ -971,6 +971,7 @@ mod offload {
         "image-extractor",
         "markdown-extractor",
         "mhtml-extractor",
+        "mobi-extractor",
         "odt-extractor",
         "pdf-extractor",
         "plain-text-extractor",
