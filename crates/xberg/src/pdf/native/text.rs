@@ -5227,12 +5227,83 @@ mod tests {
             .text
     }
 
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn monospace_level_columns_with_a_lower_crossing_note_keep_prose_order() {
+        let left = [
+            "The committee met in the spring to plan the",
+            "work of the year and to agree on the budget.",
+            "Each member brought a short list of the open",
+            "questions that the last meeting left for the",
+            "next one, and the chair put them in order of",
+            "the date by which an answer was needed confer-",
+            "ence rooms, travel, printing and the cost of",
+            "the annual report were on the list, as were",
+            "the dates of the public hearings in autumn.",
+            "Nothing on the list was new to the members.",
+        ];
+        let right = [
+            "response times of the help desk were read out",
+            "and compared with the figures of last year.",
+            "The desk answered most calls within a day and",
+            "closed the rest within the week that followed.",
+            "A member asked for the same table by month, so",
+            "that a slow season would show in the numbers.",
+            "The chair agreed and asked for it in the next",
+            "report, with a note on how calls are counted.",
+            "The meeting closed after a short discussion.",
+            "The minutes were approved without changes.",
+        ];
+        let mut content = String::new();
+        for (x, start_y, lines) in [(49, 700, &left), (312, 640, &right)] {
+            for (row, line) in lines.iter().enumerate() {
+                let y = start_y - 12 * row as i32;
+                content.push_str(&format!("BT /F1 9 Tf 1 0 0 1 {x} {y} Tm ({line}) Tj ET\n"));
+            }
+        }
+        content.push_str("BT /F1 9 Tf 1 0 0 1 200 500 Tm (a short note set across the middle of the page) Tj ET");
+        let pdf = pdf_of_content_and_fields_with_font(&content, &[], "Courier");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        for output_format in [
+            crate::core::config::OutputFormat::Plain,
+            crate::core::config::OutputFormat::Markdown,
+        ] {
+            let config = ExtractionConfig {
+                ocr_mode: crate::OcrMode::Disabled,
+                output_format,
+                use_cache: false,
+                ..Default::default()
+            };
+            let input = crate::ExtractInput::from_bytes(pdf.clone(), "application/pdf", None);
+            let result = runtime.block_on(crate::extract(input, &config)).expect("extract");
+            let text = &result.results[0].content;
+            let left_end = text.find("Nothing on the list").expect("left column");
+            let right_start = text.find("response times").expect("right column");
+            assert!(left_end < right_start);
+            let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                normalized.contains("conference rooms, travel, printing and the cost of"),
+                "the wrapped prose word must be joined for {:?}",
+                config.output_format
+            );
+            assert!(
+                !text.contains("```"),
+                "prose must not be fenced for {:?}",
+                config.output_format
+            );
+        }
+    }
+
     fn pdf_of_content(content: &str) -> Vec<u8> {
         pdf_of_content_and_fields(content, &[])
     }
 
     /// One Helvetica page that holds `content`, with one filled text field for each value.
     fn pdf_of_content_and_fields(content: &str, values: &[String]) -> Vec<u8> {
+        pdf_of_content_and_fields_with_font(content, values, "Helvetica")
+    }
+
+    fn pdf_of_content_and_fields_with_font(content: &str, values: &[String], font: &str) -> Vec<u8> {
         let fields: String = (0..values.len()).map(|field| format!("{} 0 R ", field + 6)).collect();
         let (form, annotations) = if values.is_empty() {
             (String::new(), String::new())
@@ -5250,7 +5321,7 @@ mod tests {
                  /Resources << /Font << /F1 5 0 R >> >>{annotations} >>"
             ),
             format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+            format!("<< /Type /Font /Subtype /Type1 /BaseFont /{font} >>"),
         ];
         for (field, value) in values.iter().enumerate() {
             let (x, y) = (72 + (field % 6) * 75, 110_usize.saturating_sub((field / 6) * 16));

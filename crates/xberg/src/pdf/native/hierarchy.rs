@@ -377,6 +377,148 @@ fn has_balanced_vertical_support(left: &SideSupport, right: &SideSupport) -> boo
     shorter_extent > 0.0 && overlap / shorter_extent >= MIN_VERTICAL_OVERLAP_RATIO
 }
 
+/// Monospace type alone cannot distinguish prose from code. Admit only
+/// independently supported, staggered lines of running language on both
+/// sides of a physical corridor. Aligned text cells and interior bridges
+/// keep the existing row order.
+fn monospace_prose_column_spans(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    gutter: f32,
+    content_width: f32,
+) -> Option<std::collections::HashSet<*const xberg_native_pdf::layout::TextSpan>> {
+    if spans.len() > 1024 {
+        return None;
+    }
+    let usable: Vec<_> = spans.iter().filter(|s| is_usable_span(s)).collect();
+    if usable.is_empty() || usable.iter().filter(|s| s.is_monospace).count() * 5 < usable.len() * 4 {
+        return None;
+    }
+    let left: Vec<_> = usable.iter().copied().filter(|s| s.bbox.right() <= gutter).collect();
+    let right: Vec<_> = usable.iter().copied().filter(|s| s.bbox.x >= gutter).collect();
+    let support = |side: &[&xberg_native_pdf::layout::TextSpan]| {
+        let lines = group_spans_into_lines(side);
+        let mut ys = Vec::new();
+        let mut starts = Vec::new();
+        let mut qualified = Vec::new();
+        let mut punctuation = 0;
+        for line in &lines {
+            if line_has_internal_gap(line) {
+                continue;
+            }
+            let start = line.iter().map(|s| s.bbox.x).fold(f32::INFINITY, f32::min);
+            let end = line.iter().map(|s| s.bbox.right()).fold(f32::NEG_INFINITY, f32::max);
+            let text = line.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+            if end - start < content_width * 0.23
+                || text.chars().any(|c| {
+                    matches!(
+                        c,
+                        '{' | '}' | '[' | ']' | '(' | ')' | '=' | '<' | '>' | ';' | '/' | '\\' | '|' | '_' | '`' | '*'
+                    )
+                })
+                || text
+                    .split_whitespace()
+                    .filter(|word| word.chars().any(char::is_alphabetic))
+                    .count()
+                    < 5
+                || !prose_like(&text, 0, line.len())
+            {
+                continue;
+            }
+            punctuation += usize::from(text.trim_end().ends_with(['.', ',', '-', '!', '?']));
+            qualified.extend(line.iter().map(|&span| std::ptr::from_ref(span)));
+            ys.push(line[0].reading_order_y());
+            starts.push(start);
+        }
+        if ys.len() < 6 || ys.len() * 5 < lines.len() * 4 || punctuation < 2 {
+            return None;
+        }
+        starts.sort_by(f32::total_cmp);
+        let median = starts[starts.len() / 2];
+        if starts.iter().filter(|&&x| (x - median).abs() <= 15.0).count() * 5 < starts.len() * 4 {
+            return None;
+        }
+        Some((ys, qualified))
+    };
+    let (Some((left_ys, left_spans)), Some((right_ys, right_spans))) = (support(&left), support(&right)) else {
+        return None;
+    };
+    let paired = |ys: &[f32], other: &[f32]| {
+        ys.iter()
+            .filter(|&&y| other.iter().any(|&v| (y - v).abs() <= 1.5))
+            .count()
+    };
+    if paired(&left_ys, &right_ys) * 4 >= left_ys.len() * 3 || paired(&right_ys, &left_ys) * 4 >= right_ys.len() * 3 {
+        return None;
+    }
+    let support_bounds = |ys: &[f32]| {
+        (
+            ys.iter().copied().fold(f32::INFINITY, f32::min),
+            ys.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+        )
+    };
+    let (left_low, left_high) = support_bounds(&left_ys);
+    let (right_low, right_high) = support_bounds(&right_ys);
+    let overlap = left_high.min(right_high) - left_low.max(right_low);
+    if overlap < 40.0 || overlap < (left_high - left_low).min(right_high - right_low) * MIN_VERTICAL_OVERLAP_RATIO {
+        return None;
+    }
+    let low = left_low.min(right_low);
+    let high = left_high.max(right_high);
+    if usable
+        .iter()
+        .any(|s| s.bbox.x < gutter && s.bbox.right() > gutter && s.bbox.top() < high && s.bbox.bottom() > low)
+    {
+        return None;
+    }
+    Some(left_spans.into_iter().chain(right_spans).collect())
+}
+
+#[cfg(test)]
+fn has_monospace_prose_columns(spans: &[xberg_native_pdf::layout::TextSpan], gutter: f32, content_width: f32) -> bool {
+    monospace_prose_column_spans(spans, gutter, content_width).is_some()
+}
+
+/// Resolve the same physical corridor for ordering and prose projection.
+fn column_gutter(body: &[&xberg_native_pdf::layout::TextSpan], content_min: f32, content_max: f32) -> Option<f32> {
+    match detect_gutter_x(body) {
+        Some(gutter_x) => Some(gutter_x),
+        None => {
+            let midpoint = (content_min + content_max) * 0.5;
+            let crossing: Vec<_> = body
+                .iter()
+                .copied()
+                .filter(|span| span.bbox.x < midpoint && span.bbox.x + span.bbox.width > midpoint)
+                .collect();
+            if crossing.len() as f32 > body.len() as f32 * MAX_GUTTER_FALLBACK_CROSSING_FRACTION
+                && !crossing_spans_form_column(&crossing)
+            {
+                return None;
+            }
+            Some(midpoint)
+        }
+    }
+}
+
+fn certified_monospace_prose_spans(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+) -> Option<std::collections::HashSet<*const xberg_native_pdf::layout::TextSpan>> {
+    if spans.len() > 1024 || !spans.iter().any(|span| span.is_monospace) {
+        return None;
+    }
+    let usable: Vec<_> = spans.iter().filter(|span| is_usable_span(span)).collect();
+    let (content_min, content_max) = content_bounds(&usable)?;
+    let content_width = content_max - content_min;
+    if content_width < MIN_TWO_COLUMN_CONTENT_WIDTH_PTS {
+        return None;
+    }
+    let body: Vec<_> = usable
+        .into_iter()
+        .filter(|span| span.bbox.width <= content_width * COLUMN_BRIDGE_FRACTION)
+        .collect();
+    let gutter = column_gutter(&body, content_min, content_max)?;
+    monospace_prose_column_spans(spans, gutter, content_width)
+}
+
 fn select_reading_order(
     spans: &[xberg_native_pdf::layout::TextSpan],
     page_width: f32,
@@ -399,22 +541,8 @@ fn select_reading_order(
         .into_iter()
         .filter(|span| span.bbox.width <= content_width * COLUMN_BRIDGE_FRACTION)
         .collect();
-    let gutter_x = match detect_gutter_x(&body) {
-        Some(gutter_x) => gutter_x,
-        None => {
-            let midpoint = (content_min + content_max) * 0.5;
-            let crossing: Vec<_> = body
-                .iter()
-                .copied()
-                .filter(|span| span.bbox.x < midpoint && span.bbox.x + span.bbox.width > midpoint)
-                .collect();
-            if crossing.len() as f32 > body.len() as f32 * MAX_GUTTER_FALLBACK_CROSSING_FRACTION
-                && !crossing_spans_form_column(&crossing)
-            {
-                return ReadingOrder::TopToBottom;
-            }
-            midpoint
-        }
+    let Some(gutter_x) = column_gutter(&body, content_min, content_max) else {
+        return ReadingOrder::TopToBottom;
     };
     let left = side_support(
         body.iter()
@@ -423,7 +551,9 @@ fn select_reading_order(
             .collect(),
     );
     let right = side_support(body.iter().copied().filter(|span| span.bbox.x >= gutter_x).collect());
-    if has_balanced_vertical_support(&left, &right) {
+    if has_balanced_vertical_support(&left, &right)
+        || monospace_prose_column_spans(spans, gutter_x, content_width).is_some()
+    {
         ReadingOrder::ColumnAware
     } else {
         ReadingOrder::TopToBottom
@@ -3018,6 +3148,31 @@ mod tests {
             ReadingOrder::ColumnAware,
             "a page written one span per word must still be recognised as two-column prose"
         );
+    }
+
+    #[test]
+    fn monospace_code_and_aligned_text_cells_do_not_admit_prose_columns() {
+        for code in [false, true] {
+            let mut spans = Vec::new();
+            for row in 0..10 {
+                for x in [49.0, 312.0] {
+                    let text = if code {
+                        "for item in items { process(item); }"
+                    } else {
+                        "Several words describing a table cell."
+                    };
+                    let stagger = if code && x > 300.0 { 53.0 } else { 0.0 };
+                    let mut span = text_span(text, x, 700.0 - 12.0 * row as f32 - stagger, 220.0);
+                    span.is_monospace = true;
+                    spans.push(span);
+                }
+            }
+            assert!(!super::has_monospace_prose_columns(&spans, 300.0, 483.0));
+            assert_eq!(
+                super::select_reading_order(&spans, 612.0, 792.0),
+                ReadingOrder::TopToBottom
+            );
+        }
     }
 
     #[test]
