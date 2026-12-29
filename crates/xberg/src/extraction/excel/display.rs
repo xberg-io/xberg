@@ -348,10 +348,17 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         .map(|(symbol, _)| *symbol)
         .collect();
     if let Some((denominator, end)) = fixed_denominator(chars, last + 1) {
+        if chars[first..=last]
+            .iter()
+            .any(|(symbol, quoted)| *quoted && *symbol != ' ')
+        {
+            return None;
+        }
         let below = render_literal(&chars[last + 1..end]);
         let value = value * 100f64.powi(percent_count(chars) as i32);
-        let number = fixed_fraction(value, &pattern, denominator, &below)?;
-        return Some(join_signed(&prefix, &number, &render_literal(&chars[end..]), negative));
+        let (number, shows_minus) = fixed_fraction(value, &pattern, denominator, &below)?;
+        let minus = if negative && shows_minus { "-" } else { "" };
+        return Some(format!("{minus}{prefix}{number}{}", render_literal(&chars[end..])));
     }
     if pattern.contains(['E', 'e', '/']) {
         return None;
@@ -421,26 +428,36 @@ fn fixed_denominator(chars: &[(char, bool)], start: usize) -> Option<(u32, usize
     Some((denominator, first + digits.len()))
 }
 
-/// A value as a fraction of `denominator`, with the whole number apart if the pattern has a place for it.
-/// `below` is the text from the slash on.
-fn fixed_fraction(value: f64, pattern: &str, denominator: u32, below: &str) -> Option<String> {
+/// A value as a fraction of `denominator`, with the whole number apart if the pattern has a place for it,
+/// and whether Excel shows the minus of a negative one. `below` is the text from the slash on.
+fn fixed_fraction(value: f64, pattern: &str, denominator: u32, below: &str) -> Option<(String, bool)> {
     let pattern = pattern.trim();
     if value > 1e9 || !pattern.chars().all(|symbol| matches!(symbol, '0' | '#' | '?' | ' ')) {
         return None;
     }
+    let padded = |number: u64, places: &str| format!("{number:0>width$}", width = places.matches('0').count());
     let parts = (value * f64::from(denominator)).round() as u64;
-    let Some((whole_places, _)) = pattern.rsplit_once(' ') else {
-        return Some(format!("{parts}{below}"));
+    let Some((whole_places, places)) = pattern.rsplit_once(' ') else {
+        return Some((format!("{}{below}", padded(parts, pattern)), parts > 0));
     };
     let whole = parts / u64::from(denominator);
     let rest = parts % u64::from(denominator);
-    Some(if rest == 0 {
-        whole.to_string()
-    } else if whole == 0 && !whole_places.contains('0') {
-        format!(" {rest}{below}")
+    let whole_text = if whole == 0 && !whole_places.contains('0') {
+        String::new()
     } else {
-        format!("{whole} {rest}{below}")
-    })
+        padded(whole, whole_places)
+    };
+    let text = if rest > 0 || places.contains('0') {
+        let gap = if whole_text.is_empty() && places.starts_with('0') {
+            ""
+        } else {
+            " "
+        };
+        format!("{whole_text}{gap}{}{below}", padded(rest, places))
+    } else {
+        padded(whole, whole_places)
+    };
+    Some((text, true))
 }
 
 const GENERAL_WORD: &str = "General";
@@ -1009,7 +1026,7 @@ mod tests {
         assert_eq!(display_cell(&Data::Float(12.5), Some("General"), true), "12.5");
     }
 
-    /// The expected texts below are what Excel 16 shows, without spaces at the end.
+    /// The expected texts below are what Excel 16 shows, without spaces at the end, unless noted.
     fn assert_shown(cases: &[(f64, &str, &str)]) {
         for (value, code, expected) in cases {
             assert_eq!(
@@ -1075,6 +1092,11 @@ mod tests {
             (0.99, "# ?/4", "1"),
             (2.5, "# ?/4\" in\"", "2 2/4 in"),
             (5.25, "0/4", "21/4"),
+            (-0.01, "0/4", "0/4"),
+            (0.25, "00/4", "01/4"),
+            (1.0, "# 0/4", "1 0/4"),
+            // Text between the places is not laid out, so the stored value stays.
+            (1.25, "# \"x\"?/4", "1.25"),
         ]);
     }
 
