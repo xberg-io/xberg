@@ -9400,7 +9400,7 @@ mod tests {
             ),
             // Times New Roman as the East Asian font gives way when the other two are the same.
             (
-                r#"w:ascii="Symbol" w:hAnsi="Symbol" w:eastAsia="Times New Roman" w:hint="eastAsia""#,
+                r#"w:ascii="Symbol" w:hAnsi="symbol" w:eastAsia="Times new Roman" w:hint="eastAsia""#,
                 "",
                 "\u{F06D}\u{B4}",
                 "μ×",

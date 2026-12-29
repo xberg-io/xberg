@@ -214,10 +214,11 @@ impl RunSymbolFonts {
                 self.high_ansi = named("w:hAnsi", "w:hAnsiTheme");
                 self.east_asian = named("w:eastAsia", "w:eastAsiaTheme");
                 // An East Asian Times New Roman gives way to a font that both other attributes name.
-                let named_or_theme =
-                    |name: &str, theme: &str| attribute_value(e, theme).or_else(|| attribute_value(e, name));
-                let gives_way = named_or_theme("w:eastAsia", "w:eastAsiaTheme")
-                    .is_some_and(|font| font.eq_ignore_ascii_case("Times New Roman"))
+                let named_or_theme = |name: &str, theme: &str| {
+                    let font = attribute_value(e, theme).or_else(|| attribute_value(e, name));
+                    font.map(|font| font.to_ascii_lowercase())
+                };
+                let gives_way = named_or_theme("w:eastAsia", "w:eastAsiaTheme").as_deref() == Some("times new roman")
                     && named_or_theme("w:ascii", "w:asciiTheme") == named_or_theme("w:hAnsi", "w:hAnsiTheme");
                 self.has_east_asian_hint = !gives_way && attribute_value(e, "w:hint").as_deref() == Some("eastAsia");
                 self.complex_script = named("w:cs", "w:cstheme");
