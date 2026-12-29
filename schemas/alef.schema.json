@@ -3199,6 +3199,17 @@
             "null"
           ]
         },
+        "stable_exports": {
+          "default": null,
+          "description": "The C functions consumers may rely on, by symbol name. When set, every other export the\ngenerator writes is declared with `{PREFIX}_INTERNAL` in the header, and generation fails\nif a listed function does not exist. The macro expands to nothing unless the including\nprogram defines it first.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "target_dep_overrides": {
           "default": [],
           "description": "Per-target overrides for the core-crate dependency emitted into the\ngenerated FFI Cargo.toml. Used when some `cfg(...)` target requires a\nreduced feature set (e.g. the `x86_64-linux-android` emulator cannot\nlink ONNX Runtime, so sample_core ships an `android-target` feature\nflag that drops every ORT-dependent extractor). ~keep\n\nWhen this list is non-empty the scaffold emits\n`[target.'cfg(not(<any-cfg>))'.dependencies]` for the default branch\nplus one `[target.'cfg(<cfg>)'.dependencies]` block per override,\ninstead of the unconditional `[dependencies]` block.",
@@ -3597,6 +3608,19 @@
         "shares_native_runtime": {
           "default": false,
           "description": "Affirms every configured capsule wrapper uses the exact native runtime instance ~keep\nand ownership contract that produced its pointer. ~keep",
+          "type": "boolean"
+        },
+        "wrapper_test_skips": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Types or fields the wrapper tests must not check, keyed `Type` or `Type.Field` with the\nreason as the value. Every entry is reported as a skipped test, and an entry naming no\ngenerated type or field fails generation.",
+          "type": "object"
+        },
+        "wrapper_tests": {
+          "default": false,
+          "description": "Generate Go tests for the binding's own wrappers: field round trips (also through the\nnative library), enum conversions, opaque-handle lifecycle and trait-bridge callbacks.\n\nThe generated files carry the `alef_wrapper_tests` build tag, so they cost consumers nothing.\nRun them with `go test -tags alef_wrapper_tests ./...`. Defaults to `false`.",
           "type": "boolean"
         }
       },
@@ -5767,6 +5791,13 @@
             "null"
           ]
         },
+        "readme": {
+          "description": "README of the Python distribution, emitted as `[project] readme` in the scaffolded\n`pyproject.toml`, so the wheel carries it as its long description. The path is relative to\nthe Python package directory, which holds that manifest. Alef does not create or change the\nfile. Unset by default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reexported_types": {
           "default": [],
           "description": "Type names to skip `_rust.` qualification in function return-type annotations.\nList type names that are re-exported in the public `__init__.py` to avoid\nannotating them with `_rust.TypeName` (which causes type-checker confusion when\nthe type is also imported as a bare name in the public API).\nExample: `[\"ExtractionResult\", \"ExtractionDiff\"]` makes function returns bare\n`ExtractionResult` instead of `_rust.ExtractionResult`.",
@@ -7139,6 +7170,14 @@
             "null"
           ]
         },
+        "publish": {
+          "default": null,
+          "description": "Set to `false` to write `publish = false` into every generated binding crate's\n`Cargo.toml`, so `cargo publish` cannot upload a binding crate by mistake.\nAbsent or `true` leaves the key out.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "repository": {
           "type": [
             "string",
@@ -7819,6 +7858,17 @@
             }
           ],
           "description": "Command to run e2e tests for this language."
+        },
+        "e2e_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StringOrVec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Command(s) running the e2e suite instrumented against the binding package, used by\n`alef test --e2e --coverage`. Writes `target/coverage/<crate>/<language>.lcov`, or for Go\n`target/coverage/<crate>/go-*.coverprofile`. Go has a built-in default."
         },
         "e2e_precondition": {
           "description": "Shell command that must exit 0 for the `e2e` phase to run; skip with warning on failure.\nScopes the e2e tooling check separately from `precondition`, which is written for\n`command`/`before` and is often unrelated to what `e2e` needs (e.g. a linter required by\n`command` but not by the e2e suite). When unset, `e2e` runs without a precondition gate\nrather than inheriting `precondition` -- see `check_e2e_precondition` in\n`cli::pipeline::commands::test` for the rationale.",
@@ -8951,7 +9001,7 @@
       "type": "object"
     }
   },
-  "$id": "https://github.com/xberg-io/alef/releases/download/v1.2.0/alef.schema.json",
+  "$id": "https://github.com/xberg-io/alef/releases/download/v1.5.0/alef.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "JSON Schema for the JSON representation of alef.toml.",
@@ -9086,6 +9136,6 @@
   ],
   "title": "Alef configuration",
   "type": "object",
-  "version": "1.2.0",
-  "x-alef-version": "1.2.0"
+  "version": "1.5.0",
+  "x-alef-version": "1.5.0"
 }

@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d70f1026694dda0c2f4b05bc3922939e2bf6598b
+          ref: ${{ github.sha }}
           submodules: recursive
           persist-credentials: false
 
@@ -120,7 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d70f1026694dda0c2f4b05bc3922939e2bf6598b
+          ref: ${{ github.sha }}
           submodules: recursive
           persist-credentials: false
 
@@ -144,13 +144,13 @@ jobs:
         run: |
           mkdir -p target/release crates/xberg-ffi/include crates/xberg-ffi/cmake
           if [ -d ffi-artifacts/target/release ]; then
-            cp -r ffi-artifacts/target/release/. target/release/
+            cp -R ffi-artifacts/target/release/. target/release/
           fi
           if [ -d ffi-artifacts/crates/xberg-ffi/include ]; then
-            cp -r ffi-artifacts/crates/xberg-ffi/include/. crates/xberg-ffi/include/
+            cp -R ffi-artifacts/crates/xberg-ffi/include/. crates/xberg-ffi/include/
           fi
           if [ -d ffi-artifacts/crates/xberg-ffi/cmake ]; then
-            cp -r ffi-artifacts/crates/xberg-ffi/cmake/. crates/xberg-ffi/cmake/
+            cp -R ffi-artifacts/crates/xberg-ffi/cmake/. crates/xberg-ffi/cmake/
           fi
           if [ -f ffi-artifacts/crates/xberg-ffi/xberg-ffi.pc ]; then
             cp ffi-artifacts/crates/xberg-ffi/xberg-ffi.pc crates/xberg-ffi/
@@ -226,7 +226,46 @@ jobs:
       - name: Run e2e tests
         id: run-e2e
         shell: bash
-        run: XBERG_ELIXIR_BINDING_COVERAGE="$RUNNER_TEMP/elixir-binding.coverdata" mise run elixir:e2e
+        run: |
+          log=$(mktemp "$RUNNER_TEMP/elixir-e2e.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          status=0
+          XBERG_ELIXIR_BINDING_COVERAGE="$RUNNER_TEMP/elixir-binding.coverdata" mise run elixir:e2e >"$log" 2>&1 || status=$?
+          echo "Elixir E2E exit status: $status"
+          python3 - "$log" <<'PY' || echo "Elixir E2E classifications unavailable"
+          import collections
+          import re
+          import sys
+
+          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          summary = re.compile(r"^\s*\d{1,8} (?:tests?|failures?|excluded|skipped)(?:, \d{1,8} (?:tests?|failures?|excluded|skipped))*\s*$")
+          totals = {}
+          categories = collections.Counter()
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  line = ansi.sub("", line)
+                  if summary.fullmatch(line):
+                      totals = {
+                          {"test": "tests", "tests": "tests", "failure": "failures", "failures": "failures",
+                           "excluded": "excluded", "skipped": "skipped"}[label]: int(count)
+                          for count, label in re.findall(r"(\d{1,8}) (tests?|failures?|excluded|skipped)", line)
+                      }
+                  if re.search(r"before hook failed for elixir", line, re.I):
+                      categories["before-hook"] += 1
+                  if re.search(r"\*\* \(CompileError\)|error: could not compile", line, re.I):
+                      categories["compile"] += 1
+                  if re.search(r"\*\* \(File.Error\).*?: no such file or directory", line, re.I):
+                      categories["missing-file"] += 1
+                  if re.search(r"\b(?:nif_not_loaded|load_nif|failed to load NIF)\b", line, re.I):
+                      categories["nif-load"] += 1
+          for label, count in sorted(totals.items()):
+              print(f"Elixir E2E {label}: {count}")
+          for label, count in sorted(categories.items()):
+              print(f"Elixir E2E diagnostic {label}: {count}")
+          if not totals and not categories:
+              print("Elixir E2E had no recognized sanitized classification")
+          PY
+          exit "$status"
         env:
           PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}

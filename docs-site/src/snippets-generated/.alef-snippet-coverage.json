@@ -27118,10 +27118,6 @@
   "expected": [
     {
       "fixture_id": "api_append_polygon_annotation",
-      "language": "c"
-    },
-    {
-      "fixture_id": "api_append_polygon_annotation",
       "language": "csharp"
     },
     {
@@ -27171,10 +27167,6 @@
     {
       "fixture_id": "api_append_polygon_annotation",
       "language": "zig"
-    },
-    {
-      "fixture_id": "api_append_polygon_annotations",
-      "language": "c"
     },
     {
       "fixture_id": "api_append_polygon_annotations",
@@ -43629,22 +43621,6 @@
   ],
   "missing": [],
   "documented_exceptions": [
-    {
-      "key": {
-        "fixture_id": "api_append_polygon_annotation",
-        "language": "c"
-      },
-      "reason": "The generator cannot write a C example for a function that returns bytes through output parameters",
-      "reference": "docs-site/src/content/docs/features.mdx"
-    },
-    {
-      "key": {
-        "fixture_id": "api_append_polygon_annotations",
-        "language": "c"
-      },
-      "reason": "The generator cannot write a C example for a function that returns bytes through output parameters",
-      "reference": "docs-site/src/content/docs/features.mdx"
-    },
     {
       "key": {
         "fixture_id": "api_extract_with_layout_pages",
