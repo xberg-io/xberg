@@ -275,7 +275,7 @@ impl InternalDocumentBuilder {
 
     /// [`Self::push_table_from_cells_with_columns`] for a caller that owns the grid: the cells move
     /// into the table instead of being copied.
-    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "avro"))]
+    #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "avro", feature = "arrow-ipc"))]
     pub(crate) fn push_table_from_owned_cells_with_columns(
         &mut self,
         cells: Vec<Vec<String>>,

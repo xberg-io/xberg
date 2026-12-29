@@ -66,6 +66,7 @@ outside this extraction path.
 | Format | Extension | MIME Type | Extraction | Scope |
 | ------ | --------- | --------- | ---------- | ----- |
 | Avro Object Container File | `.avro` | `application/avro` | Native Rust | Flat scalar records with null and raw Deflate codecs |
+| Arrow IPC File | `.arrow` | `application/vnd.apache.arrow.file` | Native Rust | Flat scalar columns in ordered uncompressed batches |
 | Compiled HTML Help | `.chm` | `application/vnd.ms-htmlhelp` | Native Rust | Stored and LZX-compressed HTML topics via the `chm` feature. Contents/index files and other assets are listed without rendering. |
 
 With the `avro` feature, Xberg returns records with at least one field as a table in schema order. Nullable scalar values use empty cells, and bytes are formatted as lowercase hexadecimal. Nested records, maps, arrays, enums, fixed values, logical types, and other codecs are outside this extraction path.

@@ -2013,6 +2013,7 @@ extra_features = ["full-no-candle", "pdf-pdfium", "ocr-wasm", "candle-ocr"]
 # TOML array. Language-specific exclusions belong in exclude_types/functions,
 # not in divergent feature lists. ~keep
 features = [
+  "arrow-ipc",
   "avro",
   "chm",
   "pdf",
@@ -2181,6 +2182,7 @@ package_name = "xberg"
 # Must match `[crates.ffi].features`; all four host bindings link the same
 # generated native library, and Alef filters cfg-gated glue by this literal list. ~keep
 features = [
+  "arrow-ipc",
   "avro",
   "chm",
   "pdf",
@@ -2304,6 +2306,7 @@ package = "io.xberg"
 ffi_style = "panama"
 # Must match `[crates.ffi].features`; Java binds that exact native ABI. ~keep
 features = [
+  "arrow-ipc",
   "avro",
   "chm",
   "pdf",
@@ -2389,6 +2392,7 @@ exclude_types = ["ChunkClassificationEnrichmentConfig"]
 # capabilities remain selected by the explicit desktop dependency override below. ~keep
 excluded_default_features = ["embeddings", "reranker", "sparse-embeddings", "late-interaction", "layout-detection"]
 features = [
+  "arrow-ipc",
   "avro",
   "chm",
   "pdf",
@@ -2476,6 +2480,7 @@ default_features = false
 [[crates.dart.target_dep_overrides]]
 cfg = 'not(any(target_os = "android", target_os = "ios", target_os = "windows"))'
 features = [
+  "arrow-ipc",
   "avro",
   "chm",
   "pdf",
@@ -2655,6 +2660,7 @@ excluded_default_features = ["embeddings", "layout-detection", "reranker", "late
 # matches the primary core dep's effective feature set without enumerating each flag.
 ffi_features = ["full-no-candle"]
 features = [
+  "arrow-ipc",
   "avro",
   "chm",
   "pdf",
@@ -2783,6 +2789,7 @@ package_id = "XbergIo.Xberg"
 project_file = "packages/csharp/Xberg/Xberg.csproj"
 # Must match `[crates.ffi].features`; C# binds that exact native ABI. ~keep
 features = [
+  "arrow-ipc",
   "avro",
   "chm",
   "pdf",
@@ -2858,6 +2865,7 @@ exclude_functions = [
 module_name = "xberg"
 # Must match `[crates.ffi].features`; Zig binds that exact native ABI. ~keep
 features = [
+  "arrow-ipc",
   "avro",
   "chm",
   "pdf",
@@ -3605,6 +3613,35 @@ args = [
 
 # The CHM probe uses the Rust suite’s local fixture checkout and chm feature. ~keep
 [crates.e2e.calls.extract_native_chm_probe]
+function = "extract"
+module = "xberg"
+async = true
+returns_result = true
+streaming = false
+skip_languages = [
+  "c",
+  "python",
+  "node",
+  "go",
+  "ruby",
+  "elixir",
+  "wasm",
+  "java",
+  "csharp",
+  "php",
+  "dart",
+  "kotlin_android",
+  "swift",
+  "zig",
+  "homebrew",
+]
+args = [
+  { name = "input", field = "input", type = "json_object", owned = true, go_type = "ExtractInput", element_type = "ExtractInput" },
+  { name = "config", field = "config", type = "json_object", optional = true },
+]
+
+# The Arrow IPC probe uses the Rust suite’s local fixture checkout and arrow-ipc feature. ~keep
+[crates.e2e.calls.extract_native_arrow_probe]
 function = "extract"
 module = "xberg"
 async = true
