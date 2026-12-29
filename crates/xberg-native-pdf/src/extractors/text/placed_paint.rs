@@ -243,6 +243,16 @@ pub(super) struct PaintState {
     pub(super) off: bool,
 }
 
+/// The scope of a form, including the working state above the graphics-stack limit.
+pub(super) enum PaintFrame {
+    Untracked(PaintState),
+    Tracked {
+        depth: usize,
+        floor: usize,
+        overflow_state: Option<PaintState>,
+    },
+}
+
 #[derive(Debug, Default)]
 pub(super) struct PlacedPaint {
     /// The content in hand holds a placed region: paths and clips are read.
@@ -261,6 +271,9 @@ pub(super) struct PlacedPaint {
     outline_points: usize,
     pub(super) state: PaintState,
     saved: Vec<PaintState>,
+    /// Like the graphics state stack, scopes beyond the limit share one working state.
+    overflow: usize,
+    overflow_base: Option<PaintState>,
     /// The depth that a `Q` of the form in hand does not go below.
     floor: usize,
     covers: Covers,
@@ -294,31 +307,66 @@ impl PlacedPaint {
 
     /// `q`.
     pub(super) fn save(&mut self) {
+        if !self.track {
+            return;
+        }
+        if self.saved.len() >= crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH - 1 {
+            self.overflow_base.get_or_insert(self.state);
+            self.overflow = self.overflow.saturating_add(1);
+            return;
+        }
         self.saved.push(self.state);
     }
 
     /// `Q`.
     pub(super) fn restore(&mut self) {
-        if self.saved.len() > self.floor
-            && let Some(state) = self.saved.pop()
-        {
+        if !self.track || self.saved.len() + self.overflow <= self.floor {
+            return;
+        }
+        if self.overflow > 0 {
+            self.overflow -= 1;
+            if self.overflow == 0
+                && let Some(state) = self.overflow_base.take()
+            {
+                self.state = state;
+            }
+        } else if let Some(state) = self.saved.pop() {
             self.state = state;
         }
     }
 
     /// Enter a form: its `q` and `Q` must not change the state of its caller.
-    pub(super) fn enter_isolated(&mut self) -> (usize, usize) {
-        let frame = (self.saved.len(), self.floor);
+    pub(super) fn enter_isolated(&mut self) -> PaintFrame {
+        if !self.track {
+            // A nested form can start tracking. Its caller's bounds and layer still apply,
+            // and must be restored on return without growing the graphics-state stack. ~keep
+            return PaintFrame::Untracked(self.state);
+        }
+        let frame = PaintFrame::Tracked {
+            depth: self.saved.len() + self.overflow,
+            floor: self.floor,
+            overflow_state: (self.overflow > 0).then_some(self.state),
+        };
         self.save();
-        self.floor = self.saved.len();
+        self.floor = self.saved.len() + self.overflow;
         frame
     }
 
     /// Return to the state at [`Self::enter_isolated`], whatever `q` and `Q` ran since.
-    pub(super) fn leave_isolated(&mut self, (depth, floor): (usize, usize)) {
+    pub(super) fn leave_isolated(&mut self, frame: PaintFrame) {
+        let (depth, floor, overflow_state) = match frame {
+            PaintFrame::Untracked(state) => {
+                self.state = state;
+                return;
+            }
+            PaintFrame::Tracked { depth, floor, overflow_state } => (depth, floor, overflow_state),
+        };
         self.floor = 0;
-        while self.saved.len() > depth {
+        while self.saved.len() + self.overflow > depth {
             self.restore();
+        }
+        if let Some(state) = overflow_state {
+            self.state = state;
         }
         self.floor = floor;
     }
@@ -810,6 +858,70 @@ fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paint_snapshots_are_disabled_or_bounded_like_the_graphics_stack() {
+        let depth = crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH;
+        let mut paint = PlacedPaint::new(false);
+        for _ in 0..depth * 2 {
+            paint.save();
+        }
+        assert!(paint.saved.is_empty());
+        assert_eq!(paint.overflow, 0);
+        let frame = paint.enter_isolated();
+        paint.leave_isolated(frame);
+        assert!(paint.saved.is_empty());
+
+        paint.track = true;
+        for _ in 0..depth * 2 {
+            paint.save();
+        }
+        assert_eq!(paint.saved.len(), depth - 1);
+        assert_eq!(paint.overflow, depth + 1);
+        paint.state.off = true;
+        let frame = paint.enter_isolated();
+        paint.state.off = false;
+        paint.save();
+        paint.leave_isolated(frame);
+        assert!(paint.state.off);
+        for _ in 0..depth * 2 {
+            paint.restore();
+        }
+        assert!(paint.saved.is_empty());
+        assert_eq!(paint.overflow, 0);
+        assert!(!paint.state.off);
+    }
+
+    #[test]
+    fn a_tracked_nested_form_keeps_untracked_outer_bounds_and_layer() {
+        let glyph = |x, y| ClipBox {
+            min_x: x,
+            min_y: y,
+            max_x: x + 2.0,
+            max_y: y + 2.0,
+        };
+        for hidden in [false, true] {
+            let mut paint = PlacedPaint::new(false);
+            let outer = paint.enter_isolated();
+            paint.enter_form(Some([0.0, 0.0, 50.0, 50.0]), &Matrix::identity());
+            paint.state.off = hidden;
+            paint.save();
+            assert!(paint.saved.is_empty());
+
+            paint.track = true;
+            let inner = paint.enter_isolated();
+            paint.enter_form(Some([0.0, 0.0, 100.0, 100.0]), &Matrix::identity());
+            paint.cover(1, ClipBox { min_x: 0.0, min_y: 0.0, max_x: 100.0, max_y: 100.0 });
+            assert_eq!(paint.covers.hide(glyph(10.0, 10.0), 0), !hidden);
+            assert!(!paint.covers.hide(glyph(75.0, 75.0), 0));
+            paint.leave_isolated(inner);
+            paint.track = false;
+            paint.leave_isolated(outer);
+            assert!(paint.state.frame.is_none());
+            assert!(!paint.state.off);
+            assert!(paint.saved.is_empty());
+        }
+    }
 
     /// The next number of a fixed sequence, from 0 to 1.
     fn next(state: &mut u64) -> f32 {

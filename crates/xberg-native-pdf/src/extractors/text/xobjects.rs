@@ -567,6 +567,11 @@ impl<'doc> TextExtractor<'doc> {
                 // marks `extract_text` correctly dropped. ~keep
                 let chars_before = self.chars.len();
 
+                let has_placed_tag = Self::has_placed_tag(&stream_data, self.max_operators(), self.interrupt());
+                let tracked = self.placed_paint.track;
+                self.placed_paint.track |=
+                    has_placed_tag && self.document.is_some_and(|d| d.judges_placed_visibility(true));
+
                 // Save graphics state (implicit q per ISO 32000-1 §8.10.1). The form's own
                 // `q`, `Q` and marked content must not change its caller's. ~keep
                 let state_frame = self.state_stack.enter_isolated();
@@ -599,10 +604,6 @@ impl<'doc> TextExtractor<'doc> {
                 self.mcid_scope_stack
                     .push(crate::structure::McidScope::Form(xobject_ref));
 
-                let has_placed_tag = Self::has_placed_tag(&stream_data, self.max_operators(), self.interrupt());
-                let tracked = self.placed_paint.track;
-                self.placed_paint.track |=
-                    has_placed_tag && self.document.is_some_and(|d| d.judges_placed_visibility(true));
                 let enclosing_hold = self.placed_hold;
                 // The page pre-scan cannot count text behind a Do operator. ~keep
                 let inherits_unheld_placed_scope =

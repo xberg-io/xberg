@@ -1403,6 +1403,25 @@ fn placed_text_drawn_with_alpha_0_is_not_added() {
     }
 }
 
+#[test]
+fn buffered_placed_text_uses_the_alpha_at_its_draw() {
+    let resources = "/ExtGState << /Off << /ca 0 >> /On << /ca 1 >> >>";
+    for (before, after, count) in [("/Off", "/On", 0), ("/On", "/Off", 1)] {
+        let content = format!(
+            "{before} gs BT /F2 12 Tf 20 300 Td ({HIDDEN}) Tj {after} gs ET\n"
+        );
+        assert_eq!(page(&placed(&content), resources).matches(HIDDEN).count(), count, "{before} then {after}");
+    }
+}
+
+#[test]
+fn buffered_placed_text_keeps_its_clip_when_q_restores() {
+    let content = format!("q 0 200 600 400 re W n BT /F2 12 Tf 20 100 Td ({HIDDEN}) Tj Q ET\n");
+    assert_count(&page(&placed(&content), ""), HIDDEN, 0);
+    let content = format!("q 0 200 600 400 re W n BT /F2 12 Tf 20 300 Td ({HIDDEN}) Tj Q ET\n");
+    assert_count(&page(&placed(&content), ""), HIDDEN, 1);
+}
+
 /// A hidden drawing of a label does not stand for the visible drawing at its place.
 #[test]
 fn a_visible_copy_of_hidden_placed_text_is_added() {
