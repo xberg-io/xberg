@@ -210,6 +210,9 @@ pub(crate) struct CachedFormSpans {
     pub(crate) spans: Option<Vec<crate::layout::TextSpan>>,
     /// The spans among `spans` that start at the pen of the previous `TJ` array (GH#2664).
     pen_continuations: Vec<crate::extractors::text::SpanKey>,
+    /// Nonpainting Form spans, relative to the Form's first sequence.
+    nonpainting: Vec<usize>,
+    caller_render_mode: u8,
     /// Sequence and bounds of each white span among `spans` ([`crate::extractors::text`]'s
     /// `paints_invisible_text`), relative to the Form's first sequence, so a hit drops the same
     /// unpainted white text as the walk that stored it.
@@ -234,6 +237,7 @@ impl CachedFormSpans {
         required_depth: u32,
         mut spans: Option<Vec<crate::layout::TextSpan>>,
         sequence: std::ops::Range<usize>,
+        caller_render_mode: u8,
         descendants: FormDescendantPlacements,
         inherited: &ExtractorFonts,
         active: &ExtractorFonts,
@@ -260,6 +264,8 @@ impl CachedFormSpans {
             required_depth,
             spans,
             pen_continuations: Vec::new(),
+            nonpainting: Vec::new(),
+            caller_render_mode,
             invisible: Vec::new(),
             sequence_len: sequence.len(),
             descendants,
@@ -295,6 +301,19 @@ impl CachedFormSpans {
                 .iter()
                 .map(|key| key.shift_sequence(0, sequence_start)),
         );
+    }
+
+    pub(crate) fn matches_render_mode(&self, render_mode: u8) -> bool {
+        self.caller_render_mode == render_mode
+    }
+
+    pub(crate) fn with_nonpainting(mut self, sequences: impl Iterator<Item = usize>, sequence_start: usize) -> Self {
+        self.nonpainting = sequences.filter_map(|sequence| sequence.checked_sub(sequence_start)).collect();
+        self
+    }
+
+    pub(crate) fn replay_nonpainting(&self, destination: &mut ahash::AHashSet<usize>, sequence_start: usize) {
+        destination.extend(self.nonpainting.iter().map(|sequence| sequence + sequence_start));
     }
 
     pub(crate) fn with_invisible(

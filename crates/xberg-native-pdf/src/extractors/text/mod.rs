@@ -2904,6 +2904,8 @@ pub struct TextExtractor<'doc> {
     /// noted, so a cached form replays the same merge as its first walk. Reset with
     /// `span_sequence_counter`. ~keep
     ocr_layer_spans: AHashSet<SpanKey>,
+    /// Form text drawn in render mode 3 or 7, keyed by sequence.
+    nonpainting_form_spans: AHashSet<usize>,
     /// History of TJ array offsets for statistical analysis
     ///
     /// Tracks TJ offset values to detect justified vs. normal text through

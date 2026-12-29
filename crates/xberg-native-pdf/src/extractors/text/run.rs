@@ -165,6 +165,7 @@ impl<'doc> TextExtractor<'doc> {
         self.forget_drawn_end();
         self.pen_continuations.clear();
         self.ocr_layer_spans.clear();
+        self.nonpainting_form_spans.clear();
         self.invisible_spans.clear();
         self.open_placed_page_verdict(content_stream);
 

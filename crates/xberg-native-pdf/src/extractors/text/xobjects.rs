@@ -410,6 +410,7 @@ impl<'doc> TextExtractor<'doc> {
                 .get(&spans_cache_key)
                 .filter(|cached| {
                     cached.required_depth <= max_form_depth - self.xobject_depth
+                        && cached.matches_render_mode(self.state_stack.current().render_mode)
                         && cached.matches_inherited_fonts(&self.fonts)
                         && cached.matches_descendant_placements(caller_ctm_bits, &self.processed_xobjects)
                 })
@@ -424,6 +425,7 @@ impl<'doc> TextExtractor<'doc> {
                             .extend_from_slice(&cached.descendants.placements);
                     }
                     cached.replay_pen_continuations(&mut self.pen_continuations, self.span_sequence_counter);
+                    cached.replay_nonpainting(&mut self.nonpainting_form_spans, self.span_sequence_counter);
                     cached.replay_invisible(&mut self.invisible_spans, self.span_sequence_counter);
                     (cached.required_depth, cached.replay(&mut self.span_sequence_counter))
                 });
@@ -570,6 +572,7 @@ impl<'doc> TextExtractor<'doc> {
 
                 let spans_before = self.spans.len();
                 let sequence_start = self.span_sequence_counter;
+                let caller_render_mode = self.state_stack.current().render_mode;
                 let descendants_start = self.nested_xobject_placements.len();
                 let invisible_start = self.invisible_spans.len();
                 // The /BBox clip below must prune the character layer on the
@@ -646,9 +649,10 @@ impl<'doc> TextExtractor<'doc> {
                 } else {
                     self.walk_form_content_stream(&stream_data, xobject_ref)
                 };
-                self.xobject_depth -= 1;
                 // A run the form left open belongs to the form's state and scope. ~keep
-                self.flush_tj_span_buffer()?;
+                let flush_result = self.flush_tj_span_buffer();
+                self.xobject_depth -= 1;
+                flush_result?;
                 self.marked_content_stack.truncate(marked_depth);
                 self.marked_content_floor = enclosing_marked_floor;
                 self.update_artifact_state();
@@ -791,10 +795,15 @@ impl<'doc> TextExtractor<'doc> {
                         .iter()
                         .map(SpanKey::of)
                         .filter(|key| self.pen_continuations.contains(key));
+                    let new_nonpainting = self.spans[spans_before..]
+                        .iter()
+                        .map(|span| span.sequence)
+                        .filter(|sequence| self.nonpainting_form_spans.contains(sequence));
                     let cached = crate::document::CachedFormSpans::new(
                         required_depth,
                         new_spans,
                         sequence_start..self.span_sequence_counter,
+                        caller_render_mode,
                         crate::document::FormDescendantPlacements {
                             caller_ctm_bits,
                             placements: self.nested_xobject_placements[descendants_start..].to_vec(),
@@ -803,6 +812,7 @@ impl<'doc> TextExtractor<'doc> {
                         &self.fonts,
                     )
                     .with_pen_continuations(new_continuations, sequence_start)
+                    .with_nonpainting(new_nonpainting, sequence_start)
                     .with_invisible(&self.invisible_spans[invisible_start..], sequence_start);
                     doc.xobject_spans_cache
                         .lock_or_recover()

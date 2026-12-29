@@ -193,8 +193,10 @@ impl<'doc> TextExtractor<'doc> {
         if invisible {
             self.invisible_spans.push((span.sequence, span.bbox));
         }
-        if render_mode == 3 && self.xobject_depth == 0 {
+        if self.xobject_depth == 0 && render_mode == 3 {
             self.ocr_layer_spans.insert(SpanKey::of(&span));
+        } else if self.xobject_depth != 0 && matches!(render_mode, 3 | 7) {
+            self.nonpainting_form_spans.insert(span.sequence);
         }
         push_held(&mut self.spans, &mut self.span_holds, span, hold);
     }

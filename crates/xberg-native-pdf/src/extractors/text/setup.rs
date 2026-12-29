@@ -78,6 +78,7 @@ impl<'doc> TextExtractor<'doc> {
             pen_seam: None,
             pen_continuations: AHashSet::new(),
             ocr_layer_spans: AHashSet::new(),
+            nonpainting_form_spans: AHashSet::new(),
             marked_content_stack: Vec::new(),
             marked_content_floor: 0,
             saw_reversed_chars: false,
@@ -303,6 +304,7 @@ impl<'doc> TextExtractor<'doc> {
         self.forget_drawn_end();
         self.pen_continuations.clear();
         self.ocr_layer_spans.clear();
+        self.nonpainting_form_spans.clear();
     }
 
     pub(crate) fn density_probe_font_height(&self) -> f32 {

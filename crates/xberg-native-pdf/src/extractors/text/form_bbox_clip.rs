@@ -745,6 +745,7 @@ impl<'doc> TextExtractor<'doc> {
             let stretched = self.stretched_spans.remove(&old_sequence);
             let pen_continuation = self.pen_continuations.remove(&old_key);
             let ocr_layer = self.ocr_layer_spans.remove(&old_key);
+            let nonpainting_form = self.nonpainting_form_spans.remove(&old_sequence);
             let was_invisible = self.invisible_spans.iter().any(|(seq, _)| *seq == old_sequence);
             if was_invisible {
                 self.invisible_spans.retain(|(seq, _)| *seq != old_sequence);
@@ -769,6 +770,9 @@ impl<'doc> TextExtractor<'doc> {
                 }
                 if ocr_layer {
                     self.ocr_layer_spans.insert(SpanKey::of(&piece));
+                }
+                if nonpainting_form {
+                    self.nonpainting_form_spans.insert(piece.sequence);
                 }
                 if was_invisible {
                     self.invisible_spans.push((piece.sequence, piece.bbox));
@@ -833,6 +837,29 @@ mod tests {
             style: None,
             inferred_space_offsets: Vec::new(),
         }
+    }
+
+    #[test]
+    fn nonpainting_form_mark_follows_disjoint_fragments() {
+        // The signed advances in the repeated Form fixture put the first and last glyphs inside
+        // the BBox, with the two middle glyphs outside.
+        let input = span("ABCD", Rect::new(20.0, 10.0, 36.0, 10.0), vec![6.0, 24.0, -24.0, 6.0]);
+        let clip = FormBBoxClip::new([0.0, 0.0, 30.0, 40.0], &Matrix::identity()).unwrap();
+        let mut extractor = TextExtractor::new();
+        extractor.nonpainting_form_spans.insert(input.sequence);
+        extractor.span_sequence_counter = input.sequence + 1;
+        extractor.spans.push(input);
+
+        extractor.clip_form_spans_to_bbox(0, &clip);
+
+        let spans: Vec<_> = extractor.spans.iter().map(|span| (span.text.as_str(), span.sequence)).collect();
+        assert_eq!(spans, [("A", 0), ("D", 1)]);
+        assert_eq!(extractor.nonpainting_form_spans, ahash::AHashSet::from_iter([0, 1]));
+
+        let outside = FormBBoxClip::new([100.0, 0.0, 130.0, 40.0], &Matrix::identity()).unwrap();
+        extractor.clip_form_spans_to_bbox(0, &outside);
+        assert!(extractor.spans.is_empty());
+        assert!(extractor.nonpainting_form_spans.is_empty());
     }
 
     #[test]
