@@ -17,6 +17,61 @@ use rayon::prelude::*;
 pub(super) static TEST_SLOW_RENDER: std::sync::Mutex<Option<(&str, usize, std::time::Duration)>> =
     std::sync::Mutex::new(None);
 
+/// Admit the caller's borrowed rasters individually before making any RGB8 copies.
+fn admit_caller_rasters(
+    slice: &[image::DynamicImage],
+    batch_start: usize,
+    config: &ExtractionConfig,
+) -> crate::Result<Vec<EncodedPage>> {
+    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
+    // One page at a time. `max_content_size` bounds what a single page may cost to
+    // render and encode; summing a whole batch against it made that per-image ceiling a
+    // function of the thread budget. On the parallel encode path below, five US Letter
+    // pages at the default 150 dpi already cross the default limit, so an eight-page
+    // batch was refused whole and every page the caller had already rendered was
+    // dropped (#1731). Matches the per-page check the mixed native-and-OCR route runs
+    // at its own encode step. The batch's own footprint is bounded by `batch_size`,
+    // which the thread budget decides; `max_content_size` does not bound it. ~keep
+    validate_png_encode_pages_individually(slice.iter(), security_limits)?;
+    // The caller's pages stay borrowed, so each raster is a copy of its page's RGB8
+    // pixels, admitted exactly as the PNG encode of that page was. ~keep
+    #[cfg(async_native)]
+    {
+        slice
+            .par_iter()
+            .enumerate()
+            .map(|(offset, image)| raster_page_from_image(batch_start + offset, image, security_limits))
+            .fork_safe_collect()
+    }
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+    {
+        slice
+            .iter()
+            .enumerate()
+            .map(|(offset, image)| raster_page_from_image(batch_start + offset, image, security_limits))
+            .collect()
+    }
+}
+
+/// A stored scan replaces the whole batch. Both later phases index that one-entry set.
+#[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+fn substitute_stored_scan(
+    encoded: Vec<EncodedPage>,
+    stored_scan: Option<&stored_scan_retry::StoredScan>,
+) -> Vec<EncodedPage> {
+    if let Some(scan) = stored_scan {
+        vec![(
+            0,
+            rendering::PageSource::Png(std::sync::Arc::clone(&scan.data)),
+            scan.render.0,
+            scan.render.1,
+        )]
+    } else {
+        encoded
+    }
+}
+
 impl<'a> PageOcrContext<'a> {
     /// Render this batch's pages, or encode the caller's own images, and report their bytes.
     pub(super) async fn render_batch(self, batch_start: usize) -> OcrRunResult<(Self, RenderedBatch<'a>)> {
@@ -175,33 +230,9 @@ impl<'a> PageOcrContext<'a> {
         let (batch_slice, encoded) = if has_stored_scan {
             (None, Vec::new())
         } else if let Some(imgs) = images {
-            let slice: Cow<'_, [image::DynamicImage]> = Cow::Borrowed(&imgs[batch_start..batch_end]);
-            let default_security_limits = crate::extractors::security::SecurityLimits::default();
-            let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-            // One page at a time. `max_content_size` bounds what a single page may cost to
-            // render and encode; summing a whole batch against it made that per-image ceiling a
-            // function of the thread budget. On the parallel encode path below, five US Letter
-            // pages at the default 150 dpi already cross the default limit, so an eight-page
-            // batch was refused whole and every page the caller had already rendered was
-            // dropped (#1731). Matches the per-page check the mixed native-and-OCR route runs
-            // at its own encode step. The batch's own footprint is bounded by `batch_size`,
-            // which the thread budget decides; `max_content_size` does not bound it. ~keep
-            validate_png_encode_pages_individually(slice.iter(), security_limits)?;
-            // The caller's pages stay borrowed, so each raster is a copy of its page's RGB8
-            // pixels, admitted exactly as the PNG encode of that page was. ~keep
-            #[cfg(async_native)]
-            let encoded: crate::Result<Vec<EncodedPage>> = slice
-                .par_iter()
-                .enumerate()
-                .map(|(offset, image)| raster_page_from_image(batch_start + offset, image, security_limits))
-                .fork_safe_collect();
-            #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-            let encoded: crate::Result<Vec<EncodedPage>> = slice
-                .iter()
-                .enumerate()
-                .map(|(offset, image)| raster_page_from_image(batch_start + offset, image, security_limits))
-                .collect();
-            (Some(slice), encoded?)
+            let slice = &imgs[batch_start..batch_end];
+            let encoded = admit_caller_rasters(slice, batch_start, config)?;
+            (Some(Cow::Borrowed(slice)), encoded)
         } else {
             let encoded = {
                 let (doc, _, page_rotations) =
@@ -289,19 +320,8 @@ impl<'a> PageOcrContext<'a> {
             (None::<Cow<'_, [image::DynamicImage]>>, encoded)
         };
 
-        // A stored scan is this batch's whole read, so substitute it here: the read and page
-        // phases both index this one-entry set, never the render the substitution replaced. ~keep
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        let encoded = if let Some(scan) = stored_scan {
-            vec![(
-                0,
-                rendering::PageSource::Png(std::sync::Arc::clone(&scan.data)),
-                scan.render.0,
-                scan.render.1,
-            )]
-        } else {
-            encoded
-        };
+        let encoded = substitute_stored_scan(encoded, stored_scan);
 
         Ok((
             Self {
