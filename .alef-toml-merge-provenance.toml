@@ -1319,11 +1319,6 @@ values = ["file-too-long", "function-too-long"]
 
 [[entries]]
 relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg/src/extractors/pdf/reading_order.rs"
-values = ["file-too-long", "function-too-long", "too-many-parameters"]
-
-[[entries]]
-relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg/src/extractors/pptx.rs"
 values = ["file-too-long", "function-too-long"]
 
@@ -1421,6 +1416,11 @@ values = ["file-too-long", "function-too-long"]
 relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg/src/pdf/native/text.rs"
 values = ["file-too-long", "function-too-long"]
+
+[[entries]]
+relative_path = "poly.toml"
+key_path = "per_file_ignores.crates/xberg/src/pdf/reading_order.rs"
+values = ["file-too-long", "function-too-long", "too-many-parameters"]
 
 [[entries]]
 relative_path = "poly.toml"
