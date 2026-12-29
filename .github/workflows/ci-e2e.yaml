@@ -10,7 +10,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_RELEASE_LTO: fat
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_BUILD_JOBS: "2"
   RUST_BACKTRACE: full
   RUST_MIN_STACK: 16777216
   ORT_VERSION: "1.32.0"
@@ -71,10 +73,24 @@ jobs:
           tools: composer
           coverage: pcov
 
-      - name: Install Alef CLI
-        uses: xberg-io/actions/install-alef@v1
-        env:
-          RUSTFLAGS: ""
+      - name: Build the PHP E2E mock server
+        shell: bash
+        run: |
+          start=$SECONDS
+          bash scripts/e2e/build-mock-server.sh
+          echo "PHP mock-server build completed in $((SECONDS - start))s"
+
+      - name: Build the PHP extension
+        shell: bash
+        run: |
+          start=$SECONDS
+          cargo build --locked --release -p xberg-php
+          echo "PHP extension build completed in $((SECONDS - start))s"
+
+      - name: Install PHP E2E dependencies
+        working-directory: e2e/php
+        shell: bash
+        run: composer install --no-interaction --no-progress
 
       - name: Run PHP E2E
         id: run-e2e
@@ -88,7 +104,7 @@ jobs:
         run: |
           start=$SECONDS
           status=0
-          mise run php:e2e >"$RUNNER_TEMP/php-e2e.log" 2>&1 || status=$?
+          bash scripts/ci/php/run-e2e.sh >"$RUNNER_TEMP/php-e2e.log" 2>&1 || status=$?
           echo "PHP E2E exit status: $status; elapsed seconds: $((SECONDS - start))"
           python3 - "$RUNNER_TEMP/php-e2e.log" <<'PYTHON'
           import re
@@ -104,10 +120,12 @@ jobs:
               matches = re.findall(pattern, log)
               print(f"{label}: {matches[-1] if matches else 'not observed'}")
           for label, pattern in {
-              "native build started": r"Compiling xberg-php",
               "PCOV missing": r"PCOV is required for PHP coverage",
               "extension preflight failed": r"error: the xberg extension did not load",
               "coverage report rejected": r"PHP coverage (?:must contain|contains no|did not execute)",
+              "PHP runtime fatal error": r"PHP Fatal error:|PHP Parse error:",
+              "mock startup failure": r"mock.server.{0,30}(?:failed|timeout|not responding)",
+              "missing PHP class": r"Class [^\n]{1,80} not found",
           }.items():
               print(f"{label}: {'yes' if re.search(pattern, log) else 'no'}")
           PYTHON
