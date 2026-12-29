@@ -91,7 +91,7 @@ impl PageSource {
     /// A raw raster's RGB8 pixels are the page's decoded pixels, already covered by the
     /// normal read's working reservation; only its lazily encoded PNG form is added. A stored
     /// PNG has no pixel working copy, so all its bytes are charged. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(super) fn retained_encoded_bytes(&self) -> usize {
         match self {
             Self::Png(png) => png.capacity(),

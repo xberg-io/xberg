@@ -71,9 +71,9 @@ impl PageOcrContext<'_> {
             mut ocr_config_owned,
             mut ocr_output_thresholds,
             mut backend,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut builtin_tesseract,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut can_retry_orientation,
             mut can_prove_no_admitted_images,
             mut no_admitted_images,
@@ -178,7 +178,7 @@ impl PageOcrContext<'_> {
             mut detached_table_pair,
             #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
             mut collected_table_grids,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             mut orientation_retry,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             mut matched_layer_occurrences,
@@ -466,7 +466,7 @@ impl PageOcrContext<'_> {
                 #[cfg(not(feature = "pdf"))]
                 let (upright_data, upright_width, upright_height, correction_degrees) =
                     (image_data.clone(), *width, *height, 0u32);
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 let retry = orientation_retry
                     .as_ref()
                     .filter(|_| {
@@ -478,7 +478,7 @@ impl PageOcrContext<'_> {
                         )
                     })
                     .map(|retry| (Arc::clone(retry), upright_data.ocr_page()));
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 let mut recognition_recovery = if images.is_none() {
                     super::orientation_retry::RecognitionRecovery::TableOrProse
                 } else {
@@ -487,7 +487,7 @@ impl PageOcrContext<'_> {
                         .and_then(|hints| hints.detached_recognition_recovery)
                         .unwrap_or(super::orientation_retry::RecognitionRecovery::Table)
                 };
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 if matches!(
                     recognition_recovery,
                     super::orientation_retry::RecognitionRecovery::MixedPage { .. }
@@ -593,13 +593,13 @@ impl PageOcrContext<'_> {
                             return PageRead::failed(idx, correction_degrees, (upright_width, upright_height), error);
                         }
                     };
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     let primary_config = retry
                         .as_ref()
                         .and_then(|(retry, _)| retry.primary_config(&config_clone));
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     let read_config = primary_config.as_ref().unwrap_or(&config_clone);
-                    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+                    #[cfg(not(ocr_native))]
                     let read_config = &config_clone;
                     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                     let (original_read, effective_read, geometry) = primary_read_configs(
@@ -730,7 +730,7 @@ impl PageOcrContext<'_> {
                     };
                     #[cfg(not(feature = "ocr"))]
                     let captured_caption = None::<()>;
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     let result = if let Some((retry, raster)) = retry {
                         retry
                             .after_ocr(
@@ -1145,9 +1145,9 @@ impl PageOcrContext<'_> {
                 ocr_config_owned,
                 ocr_output_thresholds,
                 backend,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 builtin_tesseract,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 can_retry_orientation,
                 can_prove_no_admitted_images,
                 no_admitted_images,
@@ -1252,7 +1252,7 @@ impl PageOcrContext<'_> {
                 detached_table_pair,
                 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
                 collected_table_grids,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 orientation_retry,
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                 matched_layer_occurrences,

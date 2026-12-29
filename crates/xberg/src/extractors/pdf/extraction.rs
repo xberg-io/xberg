@@ -39,11 +39,11 @@ pub(crate) struct OutlinedPages {
     pub(crate) visible_margin_layers: ahash::AHashMap<u32, String>,
     /// The margin-only pages whose whole text layer paints nothing over a picture of prose: the hidden-layer
     /// probe judges each of them before the band rule.
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    #[cfg_attr(not(ocr_native), allow(dead_code))]
     pub(crate) hidden_layer: Vec<u32>,
     /// Pages whose text layer is longer than the thin-layer limit, paints nothing over a picture of prose, and
     /// holds text: only the hidden-layer probe judges them, never the band rule.
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    #[cfg_attr(not(ocr_native), allow(dead_code))]
     pub(crate) long_hidden_layer: Vec<u32>,
     /// Pages whose painted native text leaves no visible glyph ink because later paint covers it, while
     /// the page shows prose as outlines or strokes: OCR reads the visible page and no route keeps the
@@ -881,9 +881,9 @@ pub(crate) fn extract_all_from_native_document(
         .as_ref()
         .is_some_and(|options| options.extract_annotations);
     // The outline OCR search reads each page's text by its boundaries, so it needs them tracked too. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let outline_search_requested = super::outline_ocr::requested(config);
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     let outline_search_requested = false;
     let text_layer_image_policy_enabled = config
         .images
@@ -1630,7 +1630,7 @@ pub(crate) fn extract_all_from_native_document(
 
     repeated_schema_header::apply_splits(&verified_schemas, &mut tables, false);
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let outlined_ocr_pages = if cut_short {
         if super::outline_ocr::requested(config) {
             skipped_stages.push("outline OCR candidates");
@@ -1644,7 +1644,7 @@ pub(crate) fn extract_all_from_native_document(
         }
         pages
     };
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     let outlined_ocr_pages = OutlinedPages::default();
 
     let form_fields_requested = config.pdf_options.as_ref().is_none_or(|opts| opts.extract_form_fields);

@@ -74,7 +74,7 @@ async fn a_selected_page_whose_marked_layer_is_kept_warns_of_its_lost_glyphs() {
         native,
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -84,7 +84,7 @@ async fn a_selected_page_whose_marked_layer_is_kept_warns_of_its_lost_glyphs() {
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },
@@ -118,7 +118,7 @@ async fn a_caller_supplied_layer_warns_of_the_glyphs_its_page_lost() {
         "",
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -131,7 +131,7 @@ async fn a_caller_supplied_layer_warns_of_the_glyphs_its_page_lost() {
                 visible_margins: Vec::new(),
             }),
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },
@@ -222,7 +222,7 @@ async fn the_mixed_route_drops_a_misread_ocr_row_on_a_plain_page_only() {
             native,
             &boundaries,
             MixedOcrPageSelection {
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 probe_reads: None,
                 ocr: &[1],
                 single_block: &[],
@@ -232,7 +232,7 @@ async fn the_mixed_route_drops_a_misread_ocr_row_on_a_plain_page_only() {
                 refused_layer: &[],
                 native_layers: None,
                 hidden_layer_backend: None,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 single_native_type0_page: None,
                 raster_dpis: None,
             },

@@ -558,7 +558,7 @@ fn should_keep_lexical_alternative_geometry_annotations_and_source_order() {
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn type0_retention_counts_meaningful_literal_occurrences_and_requires_markers() {
     use super::super::document::native_survives_type0_ink_loss;
@@ -591,7 +591,7 @@ fn type0_retention_counts_meaningful_literal_occurrences_and_requires_markers() 
     ));
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn type0_retention_keeps_broken_words_that_the_read_does_not_recover() {
     use super::super::document::native_survives_type0_ink_loss;
@@ -649,7 +649,7 @@ fn type0_retention_keeps_broken_words_that_the_read_does_not_recover() {
     );
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn a_noisy_read_that_repairs_few_broken_words_does_not_replace_a_clean_type0_layer() {
     use super::super::document::{native_survives_noisy_type0_read, native_survives_type0_ink_loss};
@@ -673,7 +673,7 @@ fn a_noisy_read_that_repairs_few_broken_words_does_not_replace_a_clean_type0_lay
     ));
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn a_noisy_read_that_repairs_lost_ligatures_is_not_judged_a_second_copy() {
     use super::super::document::native_survives_noisy_type0_read;
@@ -2539,12 +2539,12 @@ fn the_full_build_makes_a_pipeline_the_user_did_not_configure() {
 }
 
 /// The read's words a word box shows at a native word's own place, for `native_spells_read`.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn placed(words: &[&str]) -> std::collections::HashSet<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn native_spells_read_needs_distinct_alphabetic_words_above_the_floor_and_share_or_placed() {
     use super::super::document::{ReadWordsInNative, native_spells_read, read_words_in_native};
@@ -2723,7 +2723,7 @@ fn native_spells_read_needs_distinct_alphabetic_words_above_the_floor_and_share_
 
 /// The extractor's two lost-glyph markers read the same: a marker inside a word of the native
 /// layer is removed before the words and the bigrams are matched, whichever marker it is. ~keep
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn the_symbol_marker_inside_a_native_word_is_removed_like_the_other_lost_glyph_marker() {
     use super::super::document::{read_bigrams_in_native, read_words_in_native};
@@ -2744,7 +2744,7 @@ fn the_symbol_marker_inside_a_native_word_is_removed_like_the_other_lost_glyph_m
     assert_eq!(read_bigrams_in_native(&thai(LOST_SYMBOL_GLYPH_MARKER), read), bigrams);
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn native_spells_read_rejects_a_read_whose_shared_words_are_all_numbers() {
     use super::super::document::native_spells_read;
@@ -2763,7 +2763,7 @@ fn native_spells_read_rejects_a_read_whose_shared_words_are_all_numbers() {
     ));
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn native_spells_read_never_accepts_a_single_shared_word_even_with_a_floor_of_one() {
     use super::super::document::native_spells_read;
@@ -2786,7 +2786,7 @@ fn native_spells_read_never_accepts_a_single_shared_word_even_with_a_floor_of_on
     ));
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn native_spells_read_compares_unspaced_scripts_by_bigrams() {
     use super::super::document::native_spells_read;

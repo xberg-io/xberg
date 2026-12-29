@@ -153,7 +153,7 @@ use rayon::prelude::*;
 use std::io::Cursor;
 
 /// The native layer of a page when it holds no lost-glyph marker of either kind. ~keep
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn clean_ink_layer_of<'a>(layers: Option<&'a ahash::AHashMap<u32, String>>, page: &u32) -> Option<&'a str> {
     layers
         .and_then(|layers| layers.get(page))
@@ -1193,7 +1193,7 @@ struct NativeLayerSelection {
 
 #[cfg(pdf_ocr)]
 struct MixedOcrPageSelection<'a> {
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     probe_reads: Option<std::sync::Arc<super::read_reuse::ProbeReads>>,
     ocr: &'a [u32],
     raster_dpis: Option<std::sync::Arc<crate::pdf::render::OcrRasterDpis>>,
@@ -1210,7 +1210,7 @@ struct MixedOcrPageSelection<'a> {
     /// read them from its own native text.
     native_layers: Option<NativeLayerSelection>,
     hidden_layer_backend: Option<std::sync::Arc<dyn crate::plugins::OcrBackend>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     single_native_type0_page: Option<&'a str>,
 }
 
@@ -1359,7 +1359,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
         native_text,
         boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: ocr_page_numbers,
             raster_dpis: None,
@@ -1370,7 +1370,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
             refused_layer,
             native_layers,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
         },
         content,
@@ -1387,7 +1387,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
     .map_err(crate::XbergError::from)
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
     native_text: &str,
@@ -1463,7 +1463,7 @@ pub(in crate::extractors::pdf) struct HiddenLayerProbeLayout<'a> {
     pub(in crate::extractors::pdf) pages: Option<&'a crate::core::layout_pages::LayoutPageSelection>,
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
@@ -1495,7 +1495,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
         native_text,
         boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: scanned_pages,
             raster_dpis: None,
@@ -1506,7 +1506,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: Some(backend),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
         },
         content,
@@ -1606,7 +1606,7 @@ struct MixedOcrContext<'a> {
     layout_inputs: MixedLayoutInputs<'a>,
 
     // The selected pages and the document they are rendered from.
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    #[cfg_attr(not(ocr_native), allow(dead_code))]
     ocr_set: std::collections::HashSet<u32>,
     page_indices: Vec<usize>,
     render_doc: std::sync::Arc<xberg_native_pdf::PdfDocument>,
@@ -1622,27 +1622,27 @@ struct MixedOcrContext<'a> {
     batch_size: usize,
     capture_rasters: bool,
     effective_pipeline: Option<crate::core::config::OcrPipelineConfig>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     automatic_mixed_prose: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     whole_document_scan: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     orientation_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
     pipeline_stage_config: ExtractionConfig,
     backend: Option<std::sync::Arc<dyn crate::plugins::OcrBackend>>,
     #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
     direct_prose_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     allow_khmer_hint: bool,
     ocr_output_thresholds: crate::core::config::OcrQualityThresholds,
     page_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     number_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     native_coverage_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     sparse_glyph_pages: ahash::AHashMap<usize, sparse_glyph_read::MarkedWords>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     sparse_glyph_images: crate::core::config::ImageExtractionConfig,
     #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
     implicit_sparse_glyph_pages: ahash::AHashMap<usize, sparse_glyph_read::MarkedWords>,
@@ -1689,12 +1689,12 @@ struct MixedOcrContext<'a> {
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     number_primary_texts: ahash::AHashMap<u32, String>,
     ocr_results: ahash::AHashMap<u32, String>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     original_tesseract_raster_pages: ahash::AHashSet<u32>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     native_placed_words_pages: ahash::AHashMap<u32, std::collections::HashSet<String>>,
     /// The share of a probed page's hidden layer words that lie on a word of the page's read.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     hidden_layer_alignment: ahash::AHashMap<u32, f64>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     matched_layer_occurrences: ahash::AHashMap<u32, super::document::MatchedLayerOccurrences>,
@@ -1702,13 +1702,13 @@ struct MixedOcrContext<'a> {
     paragraphs_in_page_points: ahash::AHashSet<u32>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     caption_rewrites: ahash::AHashMap<u32, super::caption_conversion::CaptionRewrite>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     native_words_covered_pages: ahash::AHashSet<u32>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     native_ink_owned_pages: ahash::AHashSet<u32>,
     /// The redrawn OCR rows of each margin-only page (see `OcrReadEvidence::band_redrawn_rows`).
     band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     alternative_raster_pages: ahash::AHashSet<u32>,
     page_mean_confidence: ahash::AHashMap<u32, f64>,
     page_dictionary_invalid_word_ratio: ahash::AHashMap<u32, f64>,
@@ -1774,17 +1774,17 @@ struct MixedOcrRouting {
     preprocessing_render_dpi: Option<i32>,
     capture_rasters: bool,
     effective_pipeline: Option<crate::core::config::OcrPipelineConfig>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     automatic_mixed_prose: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     whole_document_scan: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     orientation_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
     pipeline_stage_config: ExtractionConfig,
     backend: Option<std::sync::Arc<dyn crate::plugins::OcrBackend>>,
     #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
     direct_prose_retry: Option<std::sync::Arc<super::orientation_retry::OrientationRetry>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     allow_khmer_hint: bool,
 }
 
@@ -1949,7 +1949,7 @@ impl<'a> MixedOcrContext<'a> {
             None => None,
         };
         let page_layers = layers_without_refused(page_layers, pages.refused_layer);
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let native_coverage_layers = if marker_layers_allowed(
             all_pages_failed_policy,
             selected.probing_hidden_layer,
@@ -1975,16 +1975,16 @@ impl<'a> MixedOcrContext<'a> {
             None
         };
         // The marker layers are read from the native text again, refused pages included. ~keep
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let native_coverage_layers = layers_without_refused(native_coverage_layers, pages.refused_layer);
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let sparse_glyph_pages = sparse_glyph_read::eligible_pages(
             config,
             &selected.render_doc,
             native_coverage_layers.as_deref(),
             routing.backend.as_ref(),
         );
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let sparse_glyph_images = sparse_glyph_read::images_config();
         #[cfg(any(
             all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")),
@@ -2047,27 +2047,27 @@ impl<'a> MixedOcrContext<'a> {
             longest_batch: std::time::Duration::ZERO,
             capture_rasters: routing.capture_rasters,
             effective_pipeline: routing.effective_pipeline,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             automatic_mixed_prose: routing.automatic_mixed_prose,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             whole_document_scan: routing.whole_document_scan,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             orientation_retry: routing.orientation_retry,
             pipeline_stage_config: routing.pipeline_stage_config,
             backend: routing.backend,
             #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
             direct_prose_retry: routing.direct_prose_retry,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             allow_khmer_hint: routing.allow_khmer_hint,
             ocr_output_thresholds,
             page_layers,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             number_layers,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             native_coverage_layers,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             sparse_glyph_pages,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             sparse_glyph_images,
             #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
             implicit_sparse_glyph_pages,
@@ -2100,11 +2100,11 @@ impl<'a> MixedOcrContext<'a> {
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             number_primary_texts: ahash::AHashMap::new(),
             ocr_results: ahash::AHashMap::with_capacity(total),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             original_tesseract_raster_pages: ahash::AHashSet::new(),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             native_placed_words_pages: ahash::AHashMap::new(),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             hidden_layer_alignment: ahash::AHashMap::new(),
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             matched_layer_occurrences: ahash::AHashMap::new(),
@@ -2112,12 +2112,12 @@ impl<'a> MixedOcrContext<'a> {
             paragraphs_in_page_points: ahash::AHashSet::new(),
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             caption_rewrites: ahash::AHashMap::new(),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             native_words_covered_pages: ahash::AHashSet::new(),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             native_ink_owned_pages: ahash::AHashSet::new(),
             band_redrawn_rows: ahash::AHashMap::new(),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             alternative_raster_pages: ahash::AHashSet::new(),
             page_mean_confidence: ahash::AHashMap::new(),
             page_dictionary_invalid_word_ratio: ahash::AHashMap::new(),
@@ -2150,7 +2150,7 @@ impl<'a> MixedOcrContext<'a> {
         }))
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     fn use_khmer_hint(&self, page_idx: usize, whole_page_raster: bool) -> bool {
         self.allow_khmer_hint
             && whole_page_raster
@@ -2159,7 +2159,7 @@ impl<'a> MixedOcrContext<'a> {
             && !crate::pdf::scan_detect::carries_scan_raster(&self.render_doc, page_idx - 1)
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     fn mixed_page_allows_prose(&self, page_idx: usize, whole_page_raster: bool) -> bool {
         self.automatic_mixed_prose
             && whole_page_raster
@@ -2197,12 +2197,12 @@ impl<'a> MixedOcrContext<'a> {
                 layers: self.number_layers.clone().unwrap_or_default(),
                 config: self.config.clone(),
             }),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: self.pages.probe_reads.clone(),
             known_full_page_scan: whole_page_raster,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probing_hidden_layer: self.probing_hidden_layer,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             detached_recognition_recovery: Some(if self.whole_document_scan {
                 super::orientation_retry::RecognitionRecovery::TableOrProse
             } else if self.automatic_mixed_prose {
@@ -2213,15 +2213,15 @@ impl<'a> MixedOcrContext<'a> {
                 super::orientation_retry::RecognitionRecovery::Table
             }),
             single_block_pages: Some(std::sync::Arc::clone(&self.single_block_pages)),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             decision_layers: self.page_layers.clone(),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             native_coverage_layers: self
                 .native_coverage_layers
                 .as_ref()
                 .filter(|_| super::document::native_preservation_is_automatic(self.config, (idx + 1) as u32))
                 .cloned(),
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: self
                 .pages
                 .single_native_type0_page
@@ -2237,7 +2237,7 @@ impl<'a> MixedOcrContext<'a> {
         }
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     fn images_for_page(&self, page_index: usize) -> Option<&crate::core::config::ImageExtractionConfig> {
         if self.sparse_glyph_pages.contains_key(&page_index) {
             return Some(&self.sparse_glyph_images);
@@ -2245,7 +2245,7 @@ impl<'a> MixedOcrContext<'a> {
         self.config.images.as_ref()
     }
 
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     fn images_for_page(&self, _page_index: usize) -> Option<&crate::core::config::ImageExtractionConfig> {
         self.config.images.as_ref()
     }
@@ -2273,7 +2273,7 @@ impl<'a> MixedOcrContext<'a> {
 /// Filter the requested OCR pages, open the document, run the hidden-layer probe, and keep the
 /// pages that still need a read. `None` means the run keeps the native text unchanged.
 #[cfg(pdf_ocr)]
-#[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))]
+#[cfg_attr(not(ocr_native), allow(unused_variables))]
 async fn select_mixed_ocr_pages(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
@@ -2281,7 +2281,7 @@ async fn select_mixed_ocr_pages(
     content: &bytes::Bytes,
     config: &ExtractionConfig,
 ) -> OcrRunResult<Option<SelectedMixedOcrPages>> {
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     let _ = (pages.preserve_native, pages.native_script);
     let ocr_set: std::collections::HashSet<u32> = pages
         .ocr
@@ -2318,7 +2318,7 @@ async fn select_mixed_ocr_pages(
     );
     page_indices = valid_page_indices(&page_indices, page_count);
     let probing_hidden_layer = pages.hidden_layer_backend.is_some();
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     if probing_hidden_layer {
         let byte_limit = super::hidden_layer::preview_byte_limit(config);
         let probe_doc = std::sync::Arc::clone(&render_doc);
@@ -2491,7 +2491,7 @@ async fn resolve_mixed_ocr_layout(
 /// policies this route uses. Every decision here is a pure function of the input config and the
 /// selected pages.
 #[cfg(pdf_ocr)]
-#[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))]
+#[cfg_attr(not(ocr_native), allow(unused_variables))]
 fn resolve_mixed_ocr_routing(
     config: &ExtractionConfig,
     ocr_set: &std::collections::HashSet<u32>,
@@ -2568,7 +2568,7 @@ fn resolve_mixed_ocr_routing(
     #[cfg(all(test, feature = "ocr", feature = "bundle-tessdata-eng"))]
     let effective_pipeline =
         effective_pipeline.filter(|_| !sparse_glyph_read::test_uses_single_backend(&ocr_config_owned));
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let automatic_mixed_prose = cfg!(auto_rotate)
         && !probing_hidden_layer
         && !mixed_route_layout_active
@@ -2580,9 +2580,9 @@ fn resolve_mixed_ocr_routing(
             .ocr
             .as_ref()
             .is_some_and(|ocr| super::orientation_retry::recognition_retry_eligible(config.plugins(), ocr));
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let whole_document_scan = (1..=page_count as u32).all(|page| ocr_set.contains(&page));
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let orientation_retry = effective_pipeline
         .as_ref()
         // A turned read can be laid over layout regions only on a raster that is in the page's own
@@ -2637,7 +2637,7 @@ fn resolve_mixed_ocr_routing(
         ))
     });
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let allow_khmer_hint = !probing_hidden_layer
         && crate::ocr::processor::script_retry::may_retry_khmer(&ocr_config_owned.tesseract_languages().join("+"))
         && !config.requests_scanned_pages();
@@ -2648,17 +2648,17 @@ fn resolve_mixed_ocr_routing(
         preprocessing_render_dpi,
         capture_rasters,
         effective_pipeline,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         automatic_mixed_prose,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         whole_document_scan,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         orientation_retry,
         pipeline_stage_config,
         backend,
         #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
         direct_prose_retry,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         allow_khmer_hint,
     })
 }
@@ -2808,7 +2808,7 @@ pub(super) fn direct_route_recognition_sessions(
             return Some(pinned);
         }
     }
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     {
         plugins
             .ocr()
@@ -2816,7 +2816,7 @@ pub(super) fn direct_route_recognition_sessions(
             .is_builtin_tesseract(backend)
             .then(crate::core::config::concurrency::recognition_concurrency)
     }
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     {
         let _ = (plugins, backend);
         None
@@ -2833,7 +2833,7 @@ pub(super) fn pipeline_route_recognition_sessions(
     plugins: &crate::plugins::set::PluginSet,
     pipeline: &crate::core::config::OcrPipelineConfig,
 ) -> Option<usize> {
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     {
         crate::plugins::ensure_ocr_backends_initialized(plugins);
         let handle = plugins.ocr();
@@ -2845,7 +2845,7 @@ pub(super) fn pipeline_route_recognition_sessions(
         })
         .then(crate::core::config::concurrency::recognition_concurrency)
     }
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     {
         let _ = (plugins, pipeline);
         None
@@ -3405,7 +3405,7 @@ impl MixedOcrContext<'_> {
         let stage_config = self.pipeline_stage_config.clone();
         let config = self.config;
         let page_rotations = self.page_rotations.clone();
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let orientation_retry = self.orientation_retry.clone();
         let capture_rasters = self.capture_rasters;
         let mixed_route_layout_active = self.mixed_route_layout_active;
@@ -3431,7 +3431,7 @@ impl MixedOcrContext<'_> {
             let render_doc_clone = std::sync::Arc::clone(&render_doc);
             let pipeline_clone = pipeline.clone();
             let config_clone = stage_config.clone();
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             let orientation_retry = orientation_retry.clone();
             let idx = page_idx;
             // This page's own known `/Rotate` value, already resolved by
@@ -3481,7 +3481,7 @@ impl MixedOcrContext<'_> {
                     document: render_doc_clone.as_ref(),
                     #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
                     stored_scan: None,
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     orientation_retry: orientation_retry.as_ref(),
                 };
                 let result = Box::pin(run_ocr_pipeline_for_page(
@@ -3786,24 +3786,24 @@ impl MixedOcrContext<'_> {
             // comment).
             let page_rotation_degrees = self.page_rotations.get(*page_idx).copied().unwrap_or(0);
             let page_ocr_hints = PageOcrHints {
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 probe_reads: self.pages.probe_reads.clone(),
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 probing_hidden_layer: self.probing_hidden_layer,
                 source_dpi: rendered_page_source_dpi(&self.render_doc, *page_idx, image.width()),
                 known_full_page_scan: crate::pdf::scan_detect::full_page_raster_density(&self.render_doc, *page_idx)
                     .is_some(),
                 single_block_pages: Some(std::sync::Arc::clone(&self.single_block_pages)),
                 native_page_layers: None,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 decision_layers: self.page_layers.clone(),
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 native_coverage_layers: self
                     .native_coverage_layers
                     .as_ref()
                     .filter(|_| super::document::native_preservation_is_automatic(self.config, (*page_idx + 1) as u32))
                     .cloned(),
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 single_native_type0_page: self
                     .pages
                     .single_native_type0_page
@@ -3824,7 +3824,7 @@ impl MixedOcrContext<'_> {
                 document: self.render_doc.as_ref(),
                 #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
                 stored_scan: None,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 orientation_retry: None,
             };
             let result = Box::pin(run_ocr_pipeline_for_page(
@@ -3885,7 +3885,7 @@ impl MixedOcrContext<'_> {
         self.accumulated_llm_usage.extend(usage);
         self.ocr_confidence_by_page.extend(page_ocr_confidences);
         let page_number = (page_idx + 1) as u32;
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         if read_evidence.original_tesseract_raster {
             self.original_tesseract_raster_pages.insert(page_number);
             if read_evidence.complete_native_words {
@@ -3897,7 +3897,7 @@ impl MixedOcrContext<'_> {
             self.native_placed_words_pages
                 .insert(page_number, read_evidence.native_placed_words);
         }
-        #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+        #[cfg(not(ocr_native))]
         let _ = read_evidence;
         #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
         if let Some(share) = read_evidence.hidden_layer_alignment {
@@ -4130,7 +4130,7 @@ impl MixedOcrContext<'_> {
 
     #[cfg(async_native)]
     #[allow(clippy::too_many_arguments)]
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))]
+    #[cfg_attr(not(ocr_native), allow(unused_variables))]
     async fn run_single_backend_pages_async(
         &mut self,
         encoded: &[EncodedPage],
@@ -4171,7 +4171,7 @@ impl MixedOcrContext<'_> {
                 self.single_block_pages.contains(&(*page_idx as u32 + 1)),
                 layout_assembly,
             );
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             let khmer_hint = config.plugins().ocr().read().is_builtin_tesseract(backend)
                 && self.use_khmer_hint(*page_idx, whole_page_raster);
             let mut config_clone = config_clone.into_owned();
@@ -4181,12 +4181,12 @@ impl MixedOcrContext<'_> {
                 u32::try_from(*page_idx + 1).unwrap_or(u32::MAX),
             );
             config.stamp_ocr_call_allowance(&mut config_clone, *page_idx);
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             let normal_page_config = self
                 .sparse_glyph_pages
                 .contains_key(page_idx)
                 .then(|| config_clone.clone());
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             let config_clone = sparse_glyph_read::ocr_config(config_clone, normal_page_config.is_some());
             let (upright_data, upright_width, upright_height, correction_degrees) = match upright_raster_for_backend(
                 data,
@@ -4212,7 +4212,7 @@ impl MixedOcrContext<'_> {
                 .map(|retry| (std::sync::Arc::clone(retry), upright_data.ocr_page()));
             let original_config = config.ocr_for_page(&ocr_config_resolved, *page_idx);
             let retained_bytes = retained_ocr_source_bytes(data, &upright_data, 0);
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             let probe_reads = self.pages.probe_reads.clone();
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             let observe_source_geometry = correction_degrees == 0
@@ -4320,7 +4320,7 @@ impl MixedOcrContext<'_> {
                 let scale_only = geometry.is_some_and(|evidence| evidence.scale_only());
                 #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
                 let scale_only = false;
-                #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+                #[cfg(not(ocr_native))]
                 let result = crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
                     &plugins,
                     &backend_clone,
@@ -4738,7 +4738,7 @@ impl MixedOcrContext<'_> {
         backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     ) -> OcrRunResult<()> {
         let page_number = (page_idx + 1) as u32;
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         if let Some(serde_json::Value::String(text)) = extraction_result
             .metadata
             .additional
@@ -4749,7 +4749,7 @@ impl MixedOcrContext<'_> {
         // The sequential route never ran the geometry and language passes before this split, so
         // the shared recorder keeps them behind the caller's flag instead of changing page
         // decisions in a no-tokio build.
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         if geometry_evidence.runs() {
             self.capture_native_coverage(page_idx, correction_degrees, observed_scale_only, &extraction_result);
             self.capture_hidden_layer_alignment(page_idx, correction_degrees, &extraction_result);
@@ -4758,7 +4758,7 @@ impl MixedOcrContext<'_> {
             &mut extraction_result,
             self.config.security_limits.as_ref().unwrap_or(&Default::default()),
         )?;
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         if geometry_evidence.runs() {
             self.recover_language_evidence(page_idx, correction_degrees, &mut extraction_result);
         }
@@ -4772,7 +4772,7 @@ impl MixedOcrContext<'_> {
             upright_height,
         );
         // After the undo: a read that was turned back has no word boxes left (see `undo_result_rotation`). ~keep
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         self.capture_band_redrawn_rows(page_idx, &extraction_result);
         self.accumulated_llm_usage.append(&mut extraction_result.llm_usage);
         let page_dims = retry_dpi.map(|_| (upright_width, upright_height)).or_else(|| {
@@ -4861,7 +4861,7 @@ impl MixedOcrContext<'_> {
     /// Record the redrawn OCR rows of a margin-only page (see `OcrReadEvidence::band_redrawn_rows`). The word
     /// boxes of the read are fractions of the raster of the whole page: a read that was turned back has none,
     /// and a page with raw margins is not read from that raster. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     fn capture_band_redrawn_rows(&mut self, page_idx: usize, extraction_result: &crate::types::ExtractedDocument) {
         let page_number = (page_idx + 1) as u32;
         let Some(document) = extraction_result.ocr_internal_document.as_ref() else {
@@ -4888,7 +4888,7 @@ impl MixedOcrContext<'_> {
 
     /// Records how much of a probed page's hidden layer lies on the words of the page's read. A read in
     /// the page's own orientation has its word boxes in the frame of the page.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     fn capture_hidden_layer_alignment(
         &mut self,
         page_idx: usize,
@@ -4910,7 +4910,7 @@ impl MixedOcrContext<'_> {
     }
 
     /// Capture the native-coverage and layer-occurrence evidence the replacement decision reads.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     fn capture_native_coverage(
         &mut self,
         page_idx: usize,
@@ -4980,7 +4980,7 @@ impl MixedOcrContext<'_> {
     }
 
     /// Apply the Latin-row, text-layer and minority-Khmer recovery passes to one direct read.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     fn recover_language_evidence(
         &mut self,
         page_idx: usize,
@@ -5241,15 +5241,15 @@ impl MixedOcrContext<'_> {
                     push_proven_noise_cause(&mut retry_causes);
                 }
                 if !read_is_noise && should_adopt_xobject_retry_text(page_text, &text) {
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     self.alternative_raster_pages.insert(page_number);
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     self.native_words_covered_pages.remove(&page_number);
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     self.native_ink_owned_pages.remove(&page_number);
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     self.native_placed_words_pages.remove(&page_number);
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     self.hidden_layer_alignment.remove(&page_number);
                     // The render's paragraphs, confidence and word count describe the blank
                     // render, not the recovered text.
@@ -5463,10 +5463,7 @@ impl MixedOcrContext<'_> {
             self.visible_margin_layer(*page).is_none() || !crate::extraction::blank_detection::is_page_text_blank(text)
         });
 
-        #[cfg_attr(
-            not(all(feature = "ocr", not(target_arch = "wasm32"))),
-            allow(unused_mut, unused_variables)
-        )]
+        #[cfg_attr(not(ocr_native), allow(unused_mut, unused_variables))]
         let LayerPrepend {
             mut complete_native_pages,
             clean_native_ink_pages,
@@ -5482,7 +5479,7 @@ impl MixedOcrContext<'_> {
         });
         retain_ocr_formulas_for_accepted_pages(&mut self.accumulated_formulas, &accepted_replacements);
 
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let (type0_loss_pages, lost_glyph_ink_pages) = self.detect_type0_and_lost_glyph_pages(
             &accepted_replacements,
             &mut complete_native_pages,
@@ -5492,9 +5489,9 @@ impl MixedOcrContext<'_> {
         let proven_pages = self.pages_proven_before_reshape(
             &accepted_replacements,
             &complete_native_pages,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             &clean_native_ink_pages,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             &type0_loss_pages,
         );
 
@@ -5504,15 +5501,15 @@ impl MixedOcrContext<'_> {
             &mut accepted_replacements,
             complete_native_pages,
             &proven_pages,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             &clean_native_ink_pages,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             &type0_loss_pages,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             &lost_glyph_ink_pages,
         )?;
 
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         self.emit_type0_retention_warnings(&type0_loss_pages, &accepted_replacements);
         self.finish_layer_prepend(&mut accepted_replacements, page_layers_first);
         self.validate_visible_margin_replacements(&mut accepted_replacements);
@@ -5718,12 +5715,12 @@ impl MixedOcrContext<'_> {
         // The same page's ink proof (native text paints the ink OCR read, or covers its words) is what
         // lets a marked page be judged on the text it held. A lost Type0 glyph in the render is no such
         // proof: that case keeps its own check (`native_survives_type0_ink_loss`). ~keep
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let ink_corroborated =
             |page: u32| self.native_ink_owned_pages.contains(&page) || self.native_words_covered_pages.contains(&page);
-        #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+        #[cfg(not(ocr_native))]
         let ink_corroborated = |_page: u32| false;
-        #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_mut))]
+        #[cfg_attr(not(ocr_native), allow(unused_mut))]
         let mut accepted_replacements = accepted_ocr_page_replacements_with_covered(
             self.native_text,
             self.boundaries,
@@ -5740,7 +5737,7 @@ impl MixedOcrContext<'_> {
             |page| self.native_page_layer_covered(page),
             |page| self.visible_margin_layer(page).is_some(),
         );
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         for boundary in self.boundaries {
             let page = boundary.page_number;
             if self.pages.native_script.contains(&page)
@@ -5758,7 +5755,7 @@ impl MixedOcrContext<'_> {
                 );
             }
         }
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         if self.probing_hidden_layer || !self.pages.preserve_native.is_empty() {
             for boundary in self.boundaries {
                 let page = boundary.page_number;
@@ -5966,13 +5963,13 @@ impl MixedOcrContext<'_> {
         native_preservation_enabled: bool,
         ink_proof_layout_free: bool,
     ) -> crate::Result<LayerPrepend> {
-        #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+        #[cfg(not(ocr_native))]
         let _ = ink_proof_layout_free;
         let mut page_layers_first: ahash::AHashMap<u32, super::document::LayerFirst> = ahash::AHashMap::new();
         let mut complete_native_pages = std::collections::HashSet::new();
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         let mut clean_native_ink_pages = std::collections::HashSet::new();
-        #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+        #[cfg(not(ocr_native))]
         let clean_native_ink_pages = std::collections::HashSet::new();
         let band_layers = super::document::band_layers(self.native_text, self.boundaries, self.pages.band_kept);
         let with_bands;
@@ -6023,9 +6020,9 @@ impl MixedOcrContext<'_> {
                     }
                     _ => None,
                 };
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 let clean_ink_layer = clean_ink_layer_of(self.native_coverage_layers.as_deref(), page_number);
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 if self.native_ink_owned_pages.contains(page_number)
                     && ink_proof_layout_free
                     && super::document::native_preservation_is_automatic(self.config, *page_number)
@@ -6116,7 +6113,7 @@ impl MixedOcrContext<'_> {
                     if first.lines.is_empty() {
                         continue;
                     }
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     if self.native_words_covered_pages.contains(page_number)
                         && !self.noise_verdict_pages.contains(page_number)
                         && self
@@ -6456,7 +6453,7 @@ impl MixedOcrContext<'_> {
         Ok(())
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     fn detect_type0_and_lost_glyph_pages(
         &mut self,
         accepted_replacements: &ahash::AHashMap<u32, String>,
@@ -6531,10 +6528,8 @@ impl MixedOcrContext<'_> {
         &self,
         accepted_replacements: &ahash::AHashMap<u32, String>,
         complete_native_pages: &std::collections::HashSet<u32>,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] clean_native_ink_pages: &std::collections::HashSet<
-            u32,
-        >,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] type0_loss_pages: &ahash::AHashSet<u32>,
+        #[cfg(ocr_native)] clean_native_ink_pages: &std::collections::HashSet<u32>,
+        #[cfg(ocr_native)] type0_loss_pages: &ahash::AHashSet<u32>,
     ) -> std::collections::HashSet<u32> {
         let mut proven_pages = std::collections::HashSet::new();
         for page in complete_native_pages {
@@ -6544,7 +6539,7 @@ impl MixedOcrContext<'_> {
             let text = text.as_str();
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             let text = self.number_primary_texts.get(page).map_or(text, String::as_str);
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             let proven = super::native_word_coverage::final_ocr_structure_can_yield_to_native(
                 *page,
                 doc,
@@ -6557,7 +6552,7 @@ impl MixedOcrContext<'_> {
                     type0_loss_pages,
                 },
             );
-            #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+            #[cfg(not(ocr_native))]
             let proven = super::document::plain_ocr_page_can_yield_to_native(doc, text);
             if proven {
                 proven_pages.insert(*page);
@@ -6574,18 +6569,16 @@ impl MixedOcrContext<'_> {
         accepted_replacements: &mut ahash::AHashMap<u32, String>,
         complete_native_pages: std::collections::HashSet<u32>,
         proven_pages: &std::collections::HashSet<u32>,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] clean_native_ink_pages: &std::collections::HashSet<
-            u32,
-        >,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] type0_loss_pages: &ahash::AHashSet<u32>,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] lost_glyph_ink_pages: &ahash::AHashMap<u32, usize>,
+        #[cfg(ocr_native)] clean_native_ink_pages: &std::collections::HashSet<u32>,
+        #[cfg(ocr_native)] type0_loss_pages: &ahash::AHashSet<u32>,
+        #[cfg(ocr_native)] lost_glyph_ink_pages: &ahash::AHashMap<u32, usize>,
     ) -> OcrRunResult<()> {
         for page in complete_native_pages {
             // The original page would restore the covered margin and omit the drawn body.
             if self.visible_margin_layer(page).is_some() {
                 continue;
             }
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             let plain = self
                 .structured_ocr_pages
                 .get(&page)
@@ -6608,7 +6601,7 @@ impl MixedOcrContext<'_> {
                         },
                     )
                 });
-            #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+            #[cfg(not(ocr_native))]
             let plain = self
                 .structured_ocr_pages
                 .get(&page)
@@ -6626,7 +6619,7 @@ impl MixedOcrContext<'_> {
                 self.structured_ocr_pages.remove(&page);
                 self.ocr_confidence_by_page.remove(&page);
                 self.preprocessing_by_page.remove(&page);
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 {
                     if self.all_pages_failed_policy == AllPagesFailedPolicy::ReturnError
                         && self.pages.single_native_type0_page.is_some()
@@ -6649,7 +6642,7 @@ impl MixedOcrContext<'_> {
 
     /// A page whose OCR text the information-loss check already rejected never reaches the loop
     /// above, so the warning is raised here for every such page, whichever check kept it. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     fn emit_type0_retention_warnings(
         &mut self,
         type0_loss_pages: &ahash::AHashSet<u32>,
@@ -7181,9 +7174,9 @@ async fn extract_pages_with_per_page_pipeline(
         .as_ref()
         .map(|hints| hints.band_kept.clone())
         .unwrap_or_default();
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let probe_reads = page_ocr_hints.as_ref().and_then(|hints| hints.probe_reads.clone());
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let single_native_type0_page = page_ocr_hints
         .as_ref()
         .and_then(|hints| hints.single_native_type0_page.clone());
@@ -7212,7 +7205,7 @@ async fn extract_pages_with_per_page_pipeline(
         &seed_text,
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads,
             ocr: &page_numbers,
             raster_dpis,
@@ -7223,7 +7216,7 @@ async fn extract_pages_with_per_page_pipeline(
             refused_layer: &[],
             native_layers,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: single_native_type0_page.as_deref(),
         },
         content,
@@ -7379,7 +7372,7 @@ pub(crate) async fn extract_with_ocr_with_page_hints_and_evidence(
 
 /// One read of a raster the caller rendered, through the page route with `config`: the page text
 /// and its confidence, when the backend reports one.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(in crate::extractors::pdf) async fn read_rendered_page(
     image: image::DynamicImage,
     config: &ExtractionConfig,
@@ -7658,7 +7651,7 @@ pub(super) struct DetachedOcrPage<'a> {
     pub(super) document: &'a xberg_native_pdf::PdfDocument,
     #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
     pub(super) stored_scan: Option<&'a stored_scan_retry::StoredScan>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(super) orientation_retry: Option<&'a std::sync::Arc<super::orientation_retry::OrientationRetry>>,
 }
 
@@ -7688,10 +7681,10 @@ pub(crate) struct PageOcrHints {
     /// The inputs are one standalone picture read through the image extractor, not a PDF page.
     /// Lets that route defer a suspected-noise local read to an explicitly configured VLM stage.
     pub(crate) standalone_image: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) detached_recognition_recovery: Option<super::orientation_retry::RecognitionRecovery>,
     /// The page is read by the hidden-layer probe, so its alignment with the native layer is evidence.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) probing_hidden_layer: bool,
     /// One-indexed document page numbers selected by automatic fabricated-map routing.
     pub(crate) single_block_pages: Option<std::sync::Arc<std::collections::HashSet<u32>>>,
@@ -7706,7 +7699,7 @@ pub(crate) struct PageOcrHints {
     pub(crate) visible_margin_pages: Vec<u32>,
     /// The layers the mixed route's page decision compares each page's OCR text with, for the
     /// per-page calls that carry no `native_page_layers`.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) decision_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
     /// Original marker-bearing text of the only physical page in a whole automatic fallback.
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]

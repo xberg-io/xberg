@@ -196,11 +196,11 @@ async fn extract_bytes_ungated(
 ) -> Result<ExtractedDocument> {
     let extraction_future = Box::pin(run_byte_extraction(content, shared, mime_type, config, pages, hooks));
     // Type-erase before adding the OCR scope to bound the Send proof for native batches. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let extraction_future: std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<ExtractedDocument>> + Send + '_>,
     > = extraction_future;
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let extraction_future = Box::pin(super::cacheability::with_ocr_request(
         config.runtime.cancel_token.as_ref(),
         config.use_cache && config.cache_ttl_secs != Some(0),

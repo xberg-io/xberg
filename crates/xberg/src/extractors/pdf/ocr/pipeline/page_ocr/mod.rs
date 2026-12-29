@@ -35,7 +35,7 @@ use super::super::tall_source;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use super::super::{caption_conversion, layer_token_recovery, number_recovery, symbol_noise_background};
 use super::super::{document, rendering, strip_embedded_gfm_tables, symbol_noise_lines};
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use super::super::{hidden_layer, native_word_coverage, orientation_retry, read_reuse};
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 use super::stored_scan_retry;
@@ -86,9 +86,9 @@ pub(super) struct PageOcrContext<'a> {
     ocr_config_owned: crate::core::config::ocr::OcrConfig,
     ocr_output_thresholds: crate::core::config::OcrQualityThresholds,
     backend: std::sync::Arc<dyn crate::plugins::OcrBackend>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     builtin_tesseract: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     can_retry_orientation: bool,
     can_prove_no_admitted_images: bool,
     no_admitted_images: bool,
@@ -199,7 +199,7 @@ pub(super) struct PageOcrContext<'a> {
     detached_table_pair: bool,
     #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
     collected_table_grids: Vec<crate::types::internal::table_grid::TableGridSidecar>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     orientation_retry: Option<std::sync::Arc<orientation_retry::OrientationRetry>>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     matched_layer_occurrences: Option<document::MatchedLayerOccurrences>,
