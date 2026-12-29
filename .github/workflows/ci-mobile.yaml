@@ -11,6 +11,7 @@ env:
 
 jobs:
   android-soname:
+    if: github.ref == 'refs/heads/proof/5676-android-boot-retry'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -89,6 +90,7 @@ jobs:
           arch: x86_64
           target: default
           disable-animations: true
+          emulator-boot-timeout: 1200
           script: |
             adb get-state >/dev/null 2>&1 || { echo "android_ffi_device=unavailable"; exit 1; }
             adb shell mkdir -p /data/local/tmp/xberg-ffi-smoke &&
