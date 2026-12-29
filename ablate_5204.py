@@ -13,6 +13,9 @@ import time
 from verify_5204 import DOCUMENTS, REFERENCE, manifest
 
 
+NOISE_PASSES = 2
+
+
 def measure(args, mode, private, reference):
     events = private / f"{mode}.events"
     out = private / mode
@@ -23,7 +26,7 @@ def measure(args, mode, private, reference):
         "--exe", str(args.cli), "--root", str(args.corpus), "--reference", str(args.reference),
         "--require-reference", "--out", str(out), "--only", str(only), "--jobs", "4",
         "--timeout", "900", "--ledger", str(private / "no-acceptances.tsv"),
-        "--time-limit", "5400", "--scan-limit", "600",
+        "--time-limit", "5400", "--scan-limit", "600", "--noise-passes", str(NOISE_PASSES),
     ]
     start = time.monotonic()
     result = subprocess.run(command, cwd=args.repository, env=env, stdout=subprocess.DEVNULL,
@@ -42,8 +45,9 @@ def measure(args, mode, private, reference):
     if any(len(row) != 2 or row[0] != mode for row in event_rows):
         sys.exit(f"{mode}: unexpected decoder event")
     processes = {row[1] for row in event_rows}
-    if len(processes) != len(DOCUMENTS):
-        sys.exit(f"{mode}: full-size decoder observed in {len(processes)} processes, expected {len(DOCUMENTS)}")
+    expected_processes = len(DOCUMENTS) * NOISE_PASSES
+    if len(processes) != expected_processes:
+        sys.exit(f"{mode}: full-size decoder observed in {len(processes)} processes, expected {expected_processes}")
 
     scores = []
     for path in DOCUMENTS:
