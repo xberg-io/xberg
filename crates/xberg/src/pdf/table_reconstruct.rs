@@ -1339,7 +1339,11 @@ fn reject_text_flow(processed: &[Vec<String>], layout_guided: bool, definition_g
                 flow_rows += 1;
             }
         }
-        if !definition_grid && eligible_rows >= 3 && flow_rows * 10 > eligible_rows * 6 {
+        if !definition_grid
+            && eligible_rows >= 3
+            && flow_rows * 10 > eligible_rows * 6
+            && !has_compact_categorical_numeric_grid(processed)
+        {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
                 reason = "column_text_flow",
@@ -1356,6 +1360,62 @@ fn reject_text_flow(processed: &[Vec<String>], layout_guided: bool, definition_g
     }
 
     Some(())
+}
+
+/// Short categorical labels can begin with lowercase letters in adjacent columns. Require
+/// a headed, rectangular grid with recurring numeric columns before treating that flow
+/// signal as a false positive.
+fn has_compact_categorical_numeric_grid(grid: &[Vec<String>]) -> bool {
+    let Some(header) = grid.first() else {
+        return false;
+    };
+    let width = header.len();
+    let data = &grid[1..];
+    if width < 4
+        || data.len() < 6
+        || !has_label_like_header_row(grid)
+        || !header.iter().all(|cell| cell.chars().any(char::is_alphabetic))
+        || !data.iter().all(|row| row.len() == width)
+    {
+        return false;
+    }
+
+    // At least the last two columns must contain values together in most rows.
+    let numeric_suffix = (0..width)
+        .rev()
+        .take_while(|&column| {
+            let values = data
+                .iter()
+                .filter(|row| crate::table_core::text_is_value(row[column].trim()))
+                .count();
+            values.saturating_mul(5) >= data.len().saturating_mul(4)
+        })
+        .count();
+    if numeric_suffix < 2 {
+        return false;
+    }
+    let label_columns = width - numeric_suffix;
+    label_columns > 0
+        && data.iter().all(|row| {
+            row[..label_columns].iter().all(|cell| {
+                let cell = cell.trim();
+                !cell.is_empty()
+                    && cell.chars().any(char::is_alphabetic)
+                    && cell.split_whitespace().count() <= LABEL_HEADER_MAX_WORDS
+                    && cell.chars().count() <= LABEL_HEADER_MAX_CHARS
+                    && !cell.ends_with(['.', '?', '!', ':'])
+            })
+        })
+        && data
+            .iter()
+            .filter(|row| {
+                row[label_columns..]
+                    .iter()
+                    .all(|cell| crate::table_core::text_is_value(cell.trim()))
+            })
+            .count()
+            .saturating_mul(5)
+            >= data.len().saturating_mul(4)
 }
 
 fn reject_content_asymmetry(processed: &[Vec<String>], layout_guided: bool, definition_grid: bool) -> Option<()> {
@@ -5241,6 +5301,69 @@ mod tests {
             result.is_some(),
             "Real 2-column table with proper sentence endings should be accepted"
         );
+    }
+
+    #[test]
+    fn categorical_columns_before_numeric_values_are_not_prose_flow() {
+        let small: Vec<Vec<String>> =
+            std::iter::once(["Vessel", "Cargo", "Berth", "Tonnes"].map(str::to_owned).to_vec())
+                .chain(
+                    ["Marigold", "Sandpiper", "Thornbury", "Wexford", "Kittiwake", "Halcyon"]
+                        .into_iter()
+                        .zip(["timber", "barley", "copper", "gravel", "linen", "salt"])
+                        .enumerate()
+                        .map(|(i, (vessel, cargo))| {
+                            vec![
+                                vessel.into(),
+                                cargo.into(),
+                                (31 + i).to_string(),
+                                (407 + 13 * i).to_string(),
+                            ]
+                        }),
+                )
+                .collect();
+        let second: Vec<Vec<String>> = std::iter::once(
+            ["Pier", "Goods", "Arrive", "Depart", "Weight"]
+                .map(str::to_owned)
+                .to_vec(),
+        )
+        .chain(
+            [
+                "timber", "barley", "copper", "gravel", "linen", "salt", "slate", "wool", "hops", "oats",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, cargo)| {
+                vec![
+                    format!("Pier {}", char::from(b'A' + u8::try_from(i).unwrap())),
+                    cargo.into(),
+                    format!("{}:3{i}", 5 + i),
+                    format!("{}:4{i}", 13 + i),
+                    format!("{}.{i}", 41 + i),
+                ]
+            }),
+        )
+        .collect();
+        for grid in [small, second] {
+            assert!(has_compact_categorical_numeric_grid(&grid));
+            assert_eq!(post_process_table(grid.clone(), false, false), Some(grid));
+        }
+
+        let prose: Vec<Vec<String>> =
+            std::iter::once(["First", "Second", "Third", "Fourth"].map(str::to_owned).to_vec())
+                .chain((0..6).map(|_| {
+                    [
+                        "The result of this experiment",
+                        "continues in the next column",
+                        "and follows the same",
+                        "sentence here",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec()
+                }))
+                .collect();
+        assert!(!has_compact_categorical_numeric_grid(&prose));
+        assert!(reject_text_flow(&prose, false, false).is_none());
     }
 
     #[test]

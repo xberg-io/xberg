@@ -12,7 +12,9 @@ at infinite temperature. In particular, we will employ discrete-time (blocked) c
 
 0.8
 
-hσ<sub>0</sub>(t) σ<sub>0</sub>
+σ<sub>0</sub>
+
+hσ<sub>0</sub>(t)
 
 0.6
 

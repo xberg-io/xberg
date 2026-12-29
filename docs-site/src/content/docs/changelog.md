@@ -505,6 +505,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Changed
 
+- EPUB members now follow `security_limits.max_content_size` instead of an additional 16 MiB ceiling. The package archive limits and XML parsing safeguards still apply.
 - **deps:** update liter-llm to 3.3.0. Providers have new or retired routes, and Docker Model Runner, Lemonade, and llama.cpp have new default ports. Set an explicit LLM base URL when preserving an existing destination.
 
 #### PDF
@@ -646,6 +647,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **odp:** speaker notes and master-page text are ordinary paragraphs with a `role` attribute instead of raw blocks.
 - **fictionbook:** a heading, quote, code block, note or table over a security limit fails the extraction with the security error. Before, the block disappeared from the output and the extraction succeeded.
 - **iwork:** a package without any `.iwa` member is a parsing error instead of an empty result.
+- **iwork:** metadata members now follow `security_limits.max_content_size` without a separate 16 MiB ceiling.
 
 #### Text output, chunking and language
 
@@ -759,6 +761,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **sqlite:** `STORED` generated columns are extracted like ordinary columns instead of being left out silently, and a warning reports the `VIRTUAL` generated columns that are left out because they are not evaluated.
 - **pdf:** a number with two 1s side by side is no longer split where the font pulls the second 1 closer, as in PDFs printed from Chrome or Edge.
 - **csv:** the delimiter is found below title lines that hold no separator, so semicolon, tab or pipe data under a title is no longer split at its commas.
+- **pdf:** a date, an amount or another word of a row that a table missed stays in the text more often when another row of the table holds an equal one. A table now takes only as many copies of a word as its cells print, and a number only whole and with its sign (a fraction is compared without one).
 - **ci:** the word check copies held scan readings into a staging folder before they take their final name and merges every live reading set of both shards oldest first, so a cancelled copy or a scan that moved to another shard keeps its stored reading (#5237).
 - **ci:** the nightly word check counts second copies on a page that Tesseract could not read, so a scan that prints its text twice fails while the page is unread and reports `REPEATED` once it reads, while new words of a read page stay in the reference (#5236).
 - **pdf:** two text spans of one face that overlap under a kerning pair stay one word, so a word such as `farther` written across two subset-font resources is no longer split (#5097).
@@ -1286,6 +1289,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **asciidoc:** explicitly numbered items (`1. first`, `2. second`) are read as an ordered list instead of a paragraph, and keep their source numbers in the output, so a list starting at `3.` or a line of prose such as `14. März 2024` loses nothing. A numbered line that wraps a running paragraph, or an item outside a numbered list (`* Founded in` / `2024. Then more text.`), continues its text (#4234).
 - **docx:** a chunk's `heading_path` follows the document's headings across page breaks. It used to restart at every `w:lastRenderedPageBreak`, the layout hint Word rewrites on each save, and at explicit page breaks, so chunks after one had no path or lacked its parent headings (#4357). With plain output, whose headings come from a separate Markdown rendering, a chunk that starts at or after a new heading can still show the previous section's path (#4452).
 - **orgmode:** a heading's priority cookie (`[#A]`, or an integer from `[#0]` to `[#64]`) is no longer kept as heading text, and tags right after it (`* [#A] :tag:`) are split off as they are after a title. The heading anchor changes with the text, so `* [#A] Task` is anchored as `task` instead of `a-task`; an Org link `[[#a-task]]` that targeted the old anchor no longer resolves; point it at `[[#task]]` (#4239).
+- **markdown:** YAML and TOML front matter in a file with Windows line endings is read as metadata, in Markdown, MDX and Djot. A YAML block stayed in the text and none of its fields reached the metadata; the end of a TOML block came back in the text. A document that opens with `---` and text on the same line is no longer taken for front matter (#5641).
 - **orgmode:** `#+title:`, `#+author:`, `#+date:` and `#+keywords:` fill the metadata in any case, as Org allows. Only the uppercase forms did; the others ended up in `metadata.additional` as `directive_title` and so on (#5629).
 - **asciidoc:** a table row line that opens with a cell specifier (`3+|`, `h|`, `a|`, `.2+|`) starts new cells instead of being glued onto the previous cell as text, and a specifier before a `|` mid-line (`|South 2+|n/a`) belongs to the next cell instead of staying in the previous one's text. Column and row spans leave the positions they cover empty and `2*|` repeats its cell, so the cells after a span keep their columns. Before, `|Pro |8 cores |32 GB` followed by `3+|Prices include VAT` and `h|Max |64 cores |1 TB` gave one cell `32 GB 3+|Prices include VAT h|Max |64 cores |1 TB`. Table cells, spans and duplications share the document's `security_limits.max_table_cells` budget; a table stops at the limit and emits a warning when cells or span positions are dropped (#4496, #4566).
 - **asciidoc:** an escaped pipe (`\|`) inside a table cell stays a literal pipe in the cell instead of splitting it (#4233).
