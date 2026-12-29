@@ -53,11 +53,10 @@ pub(super) fn is_small_aligned_value_grid(words: &[HocrWord], row_threshold_rati
     let height = median_word_height(words).max(1);
     let aligned = (0..2).all(|column| {
         let (top, bottom) = (bands[0][column], bands[1][column]);
-        top.left.abs_diff(bottom.left) <= height / 2 || top.right().abs_diff(bottom.right()) <= height / 2
+        top.left.abs_diff(bottom.left) <= height / 2
+            || top.right().abs_diff(bottom.right()) <= height / 2
     });
-    let separated = bands
-        .iter()
-        .all(|row| row[1].left.saturating_sub(row[0].right()) >= height);
+    let separated = bands.iter().all(|row| row[1].left.saturating_sub(row[0].right()) >= height);
     let labels = bands[0].iter().all(|word| word.text.chars().any(char::is_alphabetic));
     let values = bands[1].iter().all(|word| word.text.chars().any(char::is_alphanumeric))
         && bands[1].iter().any(|word| crate::table_core::text_is_value(&word.text));
