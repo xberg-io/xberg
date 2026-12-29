@@ -114,6 +114,16 @@ jobs:
           phase native-build cargo build --release -p xberg-dart
           phase mock-build bash scripts/e2e/build-mock-server.sh
 
+      - name: Save reusable native diagnostics inputs
+        uses: actions/upload-artifact@v7
+        with:
+          name: dart-coverage-native-inputs
+          path: |
+            target/release/libxberg_dart.so
+            target/release/mock-server
+            e2e/rust/target/release/mock-server
+          if-no-files-found: error
+
       - name: Run generated Dart E2E with coverage
         id: run-e2e
         shell: bash
@@ -125,9 +135,55 @@ jobs:
         run: |
           start=$SECONDS
           status=0
+          sed -i 's/^args=(--concurrency=1)$/args=(--concurrency=1 --reporter=json)/' scripts/e2e/run-dart.sh
+          grep -qx 'args=(--concurrency=1 --reporter=json)' scripts/e2e/run-dart.sh
           XBERG_DART_BINDING_COVERAGE="$RUNNER_TEMP/dart-binding.lcov" bash scripts/e2e/run-dart.sh \
             >"$RUNNER_TEMP/dart-generated-e2e.log" 2>&1 || status=$?
           echo "Generated Dart E2E exit status: $status; elapsed seconds: $((SECONDS - start))"
+          python3 - "$RUNNER_TEMP/dart-generated-e2e.log" <<'PYTHON'
+          from collections import Counter
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          categories = {
+              "fixture-unavailable": re.compile(r"no such file|pathnotfound|file not found|could not open file", re.I),
+              "native-library": re.compile(r"failed to load dynamic library|dlopen|undefined symbol|cannot open shared object", re.I),
+              "bridge-version": re.compile(r"codegen version|flutter.rust.bridge.*(?:mismatch|incompatible)", re.I),
+              "enum-or-value-type": re.compile(r"invalid argument|not a subtype|unhandled type", re.I),
+              "mock-server": re.compile(r"mock.server|connection refused|address already in use", re.I),
+              "timeout": re.compile(r"timeout|timed out", re.I),
+              "assertion": re.compile(r"Expected:|Which:|TestFailure", re.I),
+          }
+          suites, tests, outcomes, errors = {}, {}, Counter(), Counter()
+          with Path(sys.argv[1]).open(errors="replace") as log:
+              for line in log:
+                  try:
+                      event = json.loads(line)
+                  except ValueError:
+                      continue
+                  if not isinstance(event, dict):
+                      continue
+                  kind = event.get("type")
+                  if kind == "suite":
+                      suite = event.get("suite", {})
+                      basename = Path(suite.get("path") or "").name
+                      suites[suite.get("id")] = basename if re.fullmatch(r"[a-zA-Z0-9_]+_test\.dart", basename) else "other"
+                  elif kind == "testStart":
+                      test = event.get("test", {})
+                      tests[test.get("id")] = test.get("suiteID")
+                  elif kind == "testDone" and not event.get("hidden"):
+                      result = event.get("result")
+                      outcomes[result if result in {"success", "error", "failure", "skip"} else "other"] += 1
+                  elif kind == "error":
+                      message = event.get("error") or ""
+                      category = next((name for name, pattern in categories.items() if pattern.search(message)), "other")
+                      errors[(suites.get(tests.get(event.get("testID")), "other"), category)] += 1
+          print("outcomes", dict(sorted(outcomes.items())))
+          for (suite, category), count in sorted(errors.items()):
+              print(f"failure suite={suite} category={category} count={count}")
+          PYTHON
           exit "$status"
 
       - name: Report Dart managed binding coverage
