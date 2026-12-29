@@ -570,6 +570,7 @@ struct NativeBlockingOutput {
     #[cfg(feature = "tokio-runtime")]
     attachments: crate::pdf::embedded_files::AttachmentSources,
     extraction: NativeExtraction,
+    placed_text: crate::pdf::native::placed_additions::PlacedText,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -971,8 +972,11 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     xberg_native_pdf::release_memory::return_freed_memory_to_os();
     let extraction = extraction?;
     ensure_pdf_not_cancelled(&config)?;
+    let placed_text = crate::pdf::native::placed_additions::read(&native_document.doc, &config, &extraction.text)
+        .map_err(extraction::map_native_text_error)?;
 
     Ok(NativeBlockingOutput {
+        placed_text,
         source: native_document.doc.source_bytes().clone(),
         #[cfg(all(
             feature = "pdf",

@@ -4,7 +4,8 @@ The region text is shown in codes that hold no ASCII word, so a scan of the raw 
 
 - one-byte-codes: a simple font whose Encoding Differences put the letters at codes 128 to 153.
 - two-byte-codes: a Type 0 Identity-H font whose ToUnicode map gives the letters for two-byte codes.
-- encoded-copy: the two-byte font for both columns, and the region copies the left column (a duplicate overlay).
+- encoded-copy: the two-byte font for both columns, and the region copies the left column in the right column.
+- copy-in-place: as encoded-copy, but the region lies on the lines that it copies (a duplicate overlay).
 
 The region holds 24 lines of six invented words, the left column 40 lines. No font program is embedded: the
 ToUnicode map and the Differences array carry the text.
@@ -87,7 +88,8 @@ def type0_font() -> list[bytes]:
 
 
 def page(shape: str) -> bytes:
-    if shape == "encoded-copy":
+    copy = shape in ("encoded-copy", "copy-in-place")
+    if copy:
         left = ["BT /F1 10 Tf 40 760 Td 12 TL", *(two_byte(left_line(i)) for i in range(LEFT_LINES)), "ET"]
     else:
         left = ["BT /F2 10 Tf 40 760 Td 12 TL", *(f"({left_line(i)}) Tj T*" for i in range(LEFT_LINES)), "ET"]
@@ -101,10 +103,11 @@ def page(shape: str) -> bytes:
             ).encode()
         ]
     else:
-        source = left_line if shape == "encoded-copy" else region_line
+        source = left_line if copy else region_line
         lines = [two_byte(source(i)) for i in range(REGION_LINES)]
         fonts = type0_font()
-    region = ["/PlacedPDF BMC", "BT /F1 10 Tf 330 760 Td 12 TL", *lines, "ET", "EMC"]
+    x = 40 if shape == "copy-in-place" else 330
+    region = ["/PlacedPDF BMC", f"BT /F1 10 Tf {x} 760 Td 12 TL", *lines, "ET", "EMC"]
     content = "\n".join(left + region).encode("latin-1")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -133,7 +136,7 @@ def page(shape: str) -> bytes:
 
 def main() -> None:
     folder = Path(__file__).resolve().parent
-    for shape in ("one-byte-codes", "two-byte-codes", "encoded-copy"):
+    for shape in ("one-byte-codes", "two-byte-codes", "encoded-copy", "copy-in-place"):
         compressed = bytearray(gzip.compress(page(shape), compresslevel=6, mtime=0))
         # Python writes OS 255; `gzip -n` writes OS 3. ~keep
         compressed[9] = 3
