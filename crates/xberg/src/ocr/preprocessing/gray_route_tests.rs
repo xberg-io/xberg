@@ -153,3 +153,29 @@ fn a_failed_step_keeps_the_best_raster_already_built() {
     assert_eq!(after_sharpen_failure.grayscale_bytes().unwrap(), normalized);
     assert_ne!(normalized, plane, "the fixture must exercise normalization");
 }
+
+#[test]
+fn faint_scan_abstention_preserves_the_ordinary_otsu_raster() {
+    let options = ImagePreprocessingConfig {
+        deskew: false,
+        ..Default::default()
+    };
+    for background in [0_u8, 255] {
+        let mut rgb = vec![background; 200 * 100 * 3];
+        for pixel in rgb[..200 * 3].chunks_exact_mut(3) {
+            pixel.fill(255 - background);
+        }
+        let baseline = preprocess_rgb(&rgb, 200, 100, &options).expect("baseline");
+        let (actual, failed) =
+            preprocess_rgb_with_faint_strokes(&rgb, 200, 100, &options, 150).expect("optional preprocessing");
+        assert!(!failed);
+        assert_eq!(
+            actual.binary_bytes().expect("actual"),
+            baseline.binary_bytes().expect("baseline")
+        );
+        assert_eq!(
+            actual.get_resolution().expect("actual"),
+            baseline.get_resolution().expect("baseline")
+        );
+    }
+}

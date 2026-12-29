@@ -6,7 +6,7 @@
 //! Blocking inference cannot be interrupted: it checks the clock between batches, and an async
 //! caller that stops waiting leaves the permit with the work that is still running.
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 use std::sync::Arc;
 use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
@@ -72,7 +72,7 @@ impl Deadline {
 }
 
 /// Awaits `work` for what is left of `deadline`.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) async fn within<T>(deadline: Deadline, work: impl Future<Output = crate::Result<T>>) -> crate::Result<T> {
     let Some(limit) = deadline.limit else {
         return work.await;
@@ -93,7 +93,7 @@ pub(crate) async fn within<T>(deadline: Deadline, work: impl Future<Output = cra
 /// models resident (GH#1641). ~keep
 ///
 /// `name` and `error` label a closed semaphore.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) async fn run_holding_permit<M: 'static, T: Send + 'static>(
     semaphore: Arc<tokio::sync::Semaphore>,
     limit_secs: u64,

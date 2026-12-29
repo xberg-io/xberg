@@ -128,11 +128,12 @@ fn matching_read_tokens<'a>(native: &[(&str, usize)], lines: &[Vec<&'a str>]) ->
         let mut improved = 0usize;
         for &at in &damaged {
             let candidate = line[at];
-            if !candidate.is_empty() && stripped(native[at].0) != candidate {
-                if comparable(&stripped(native[at].0)) != comparable(candidate) || stripped(native[at].0) != candidate {
-                    improved += 1;
-                    score += 3;
-                }
+            if !candidate.is_empty()
+                && stripped(native[at].0) != candidate
+                && (comparable(&stripped(native[at].0)) != comparable(candidate) || stripped(native[at].0) != candidate)
+            {
+                improved += 1;
+                score += 3;
             }
         }
         if improved == 0 {
@@ -143,6 +144,88 @@ fn matching_read_tokens<'a>(native: &[(&str, usize)], lines: &[Vec<&'a str>]) ->
         }
     }
     best.map(|(_, tokens)| tokens)
+}
+
+/// For a row whose cells take more than one line, match the row's clean tokens across the OCR lines
+/// that hold them, and give the damaged tokens the remaining OCR words. A cell with two lines puts
+/// its first word on the row's first OCR line and its rest on the following line, so the line's
+/// token count differs from the flattened row. ~keep
+fn matching_wrapped_read_tokens(native: &[(&str, usize)], lines: &[Vec<&str>]) -> Option<Vec<String>> {
+    if !native.windows(2).any(|pair| pair[0].1 == pair[1].1) {
+        return None;
+    }
+    let damaged: Vec<usize> = native
+        .iter()
+        .enumerate()
+        .filter(|(_, (token, _))| token.chars().any(is_lost_glyph))
+        .map(|(at, _)| at)
+        .collect();
+    if damaged.is_empty() {
+        return None;
+    }
+    for start in 0..lines.len() {
+        let mut window: Vec<&str> = Vec::new();
+        for line in &lines[start..] {
+            window.extend_from_slice(line);
+            if window.len() < native.len() {
+                continue;
+            }
+            if window.len() > native.len() {
+                break;
+            }
+            let Some(replacement) = align_wrapped_window(native, &window, &damaged) else {
+                break;
+            };
+            return Some(replacement);
+        }
+    }
+    None
+}
+
+fn align_wrapped_window(native: &[(&str, usize)], window: &[&str], damaged: &[usize]) -> Option<Vec<String>> {
+    let mut used = vec![false; window.len()];
+    let mut replacement: Vec<String> = native.iter().map(|(token, _)| (*token).to_string()).collect();
+    for (at, (token, _)) in native.iter().enumerate() {
+        if token.chars().any(is_lost_glyph) {
+            continue;
+        }
+        let (candidate_at, candidate) = window
+            .iter()
+            .enumerate()
+            .filter(|(index, candidate)| !used[*index] && close_enough(token, candidate).0)
+            .min_by_key(|(index, candidate)| {
+                let exact = close_enough(token, candidate).1;
+                (usize::from(!exact), index.abs_diff(at))
+            })?;
+        used[candidate_at] = true;
+        replacement[at] = (*candidate).to_string();
+    }
+    let leftover: Vec<(usize, &str)> = window
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !used[*index])
+        .map(|(index, token)| (index, *token))
+        .collect();
+    if leftover.len() != damaged.len() {
+        return None;
+    }
+    let mut leftover_used = vec![false; leftover.len()];
+    for &at in damaged {
+        let old = stripped(native[at].0);
+        let (found_at, (_, candidate)) = leftover
+            .iter()
+            .enumerate()
+            .filter(|(index, (_, candidate))| {
+                !leftover_used[*index] && !candidate.is_empty() && old != *candidate && close_enough(&old, candidate).0
+            })
+            .min_by_key(|(index, (_, candidate))| {
+                let exact = close_enough(&old, candidate).1;
+                (usize::from(!exact), index.abs_diff(at))
+            })?;
+        leftover_used[found_at] = true;
+        replacement[at] = (*candidate).to_string();
+    }
+    Some(replacement)
 }
 
 fn repair_table(table: &mut Table, reads: &AHashMap<u32, String>) {
@@ -167,7 +250,11 @@ fn repair_table(table: &mut Table, reads: &AHashMap<u32, String>) {
             .enumerate()
             .flat_map(|(cell, text)| text.split_whitespace().map(move |token| (token, cell)))
             .collect();
-        let Some(replacement) = matching_read_tokens(&tokens, &lines) else {
+        let replacement: Vec<String> = if let Some(line) = matching_read_tokens(&tokens, &lines) {
+            line.into_iter().map(str::to_string).collect()
+        } else if let Some(wrapped) = matching_wrapped_read_tokens(&tokens, &lines) {
+            wrapped
+        } else {
             continue;
         };
         let updates: Vec<(usize, String)> = row
@@ -175,11 +262,11 @@ fn repair_table(table: &mut Table, reads: &AHashMap<u32, String>) {
             .enumerate()
             .filter(|(_, cell)| cell.chars().any(is_lost_glyph))
             .map(|(cell_index, _)| {
-                let cells_tokens: Vec<&str> = tokens
+                let cells_tokens: Vec<String> = tokens
                     .iter()
                     .enumerate()
                     .filter(|(_, (_, index))| *index == cell_index)
-                    .map(|(at, _)| replacement[at])
+                    .map(|(at, _)| replacement[at].clone())
                     .collect();
                 (cell_index, cells_tokens.join(" "))
             })
@@ -238,8 +325,10 @@ mod tests {
                     filters Bl2 Willow -12.50\n\
                     ladders B13 Falcon 4\n\
                     engines B14 Juniper\n";
-        let mut routing = OcrRoutingState::default();
-        routing.results_map = Some(ahash::AHashMap::from([(1u32, read.to_string())]));
+        let routing = OcrRoutingState {
+            results_map: Some(ahash::AHashMap::from([(1u32, read.to_string())])),
+            ..Default::default()
+        };
         repair_tables_from_reads(&mut tables, &mut [], &routing);
         assert_eq!(
             tables[0].cells,
@@ -250,6 +339,37 @@ mod tests {
                 vec!["filters", "B12", "Willow", "-12.50"],
                 vec!["ladders", "B13", "Falcon", "4"],
                 vec!["engines", "B14", "Juniper", "\u{FFFD}"],
+            ]
+        );
+    }
+
+    #[test]
+    fn repairs_a_row_whose_two_line_cell_wraps_onto_a_following_ocr_line() {
+        let mut tables = vec![table(vec![
+            vec!["Item", "Shelf", "Team", "Amount"],
+            vec!["hydraulic valves", "B10", "Harbour", "30.7\u{FFFD}"],
+            vec!["ceramic bearings", "B11", "Granite", "41.7\u{FFFD}"],
+            vec!["diesel engines", "B14", "Juniper", "74.7\u{FFFD}"],
+        ])];
+        let read = "Item Shelf Team Amount\n\
+                    hydraulic B10 Harbour 30.71\n\
+                    valves\n\
+                    ceramic B11 Granite 41.78\n\
+                    bearings\n\
+                    diesel B14 Juniper 74.72\n\
+                    engines\n";
+        let routing = OcrRoutingState {
+            results_map: Some(ahash::AHashMap::from([(1u32, read.to_string())])),
+            ..Default::default()
+        };
+        repair_tables_from_reads(&mut tables, &mut [], &routing);
+        assert_eq!(
+            tables[0].cells,
+            vec![
+                vec!["Item", "Shelf", "Team", "Amount"],
+                vec!["hydraulic valves", "B10", "Harbour", "30.71"],
+                vec!["ceramic bearings", "B11", "Granite", "41.78"],
+                vec!["diesel engines", "B14", "Juniper", "74.72"],
             ]
         );
     }
@@ -275,8 +395,10 @@ mod tests {
             page_number: 1,
             ..Default::default()
         }];
-        let mut routing = OcrRoutingState::default();
-        routing.results_map = Some(ahash::AHashMap::from([(1u32, "valves B10 Harbour 12.50".to_string())]));
+        let routing = OcrRoutingState {
+            results_map: Some(ahash::AHashMap::from([(1u32, "valves B10 Harbour 12.50".to_string())])),
+            ..Default::default()
+        };
         repair_tables_from_reads(&mut tables, &mut [], &routing);
         assert_eq!(tables[0].cells, cells);
     }

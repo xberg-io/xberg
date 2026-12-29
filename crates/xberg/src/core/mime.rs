@@ -1448,7 +1448,7 @@ fn detect_bytes_mime_or_encryption(
     })
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) async fn resolve_owned_bytes_mime(
     content: impl Into<bytes::Bytes>,
     filename: Option<String>,
@@ -4179,7 +4179,7 @@ mod tests {
         assert_eq!(result.content, "kml\n  Placemark\n    name\n    Berlin");
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[tokio::test]
     async fn should_route_geojson_through_the_structured_extractor() {
         let directory = tempdir().unwrap();
@@ -4201,7 +4201,7 @@ mod tests {
         assert_eq!(result.content, "type: Point\n\n# coordinates\n\n- 13.4\n- 52.5\n");
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[tokio::test]
     async fn should_route_benchmark_text_extensions_to_plain_text_extractor() {
         let test_cases = [

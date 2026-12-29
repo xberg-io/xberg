@@ -169,9 +169,9 @@ async fn extract_bytes_impl(
     // is always left untouched. Gated identically to the timeout block below: on
     // wasm32 / without `tokio-runtime` there is no timeout to enforce, so no token
     // is ever needed.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let owned_config_with_cancel_token = super::time_limit::for_entry_point(config);
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let config: &ExtractionConfig = owned_config_with_cancel_token.as_deref().unwrap_or(config);
 
     let ungated = extract_bytes_ungated(content, shared, mime_type, config, pages, hooks);
@@ -196,11 +196,11 @@ async fn extract_bytes_ungated(
 ) -> Result<ExtractedDocument> {
     let extraction_future = Box::pin(run_byte_extraction(content, shared, mime_type, config, pages, hooks));
     // Type-erase before adding the OCR scope to bound the Send proof for native batches. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let extraction_future: std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<ExtractedDocument>> + Send + '_>,
     > = extraction_future;
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let extraction_future = Box::pin(super::cacheability::with_ocr_request(
         config.runtime.cancel_token.as_ref(),
         config.use_cache && config.cache_ttl_secs != Some(0),

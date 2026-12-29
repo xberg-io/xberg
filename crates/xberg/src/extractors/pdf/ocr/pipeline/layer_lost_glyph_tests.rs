@@ -74,7 +74,7 @@ async fn a_selected_page_whose_marked_layer_is_kept_warns_of_its_lost_glyphs() {
         native,
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -84,7 +84,7 @@ async fn a_selected_page_whose_marked_layer_is_kept_warns_of_its_lost_glyphs() {
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },
@@ -118,7 +118,7 @@ async fn a_caller_supplied_layer_warns_of_the_glyphs_its_page_lost() {
         "",
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -126,9 +126,12 @@ async fn a_caller_supplied_layer_warns_of_the_glyphs_its_page_lost() {
             native_script: &[],
             band_kept: &[],
             refused_layer: &[],
-            native_layers: Some(Arc::new(ahash::AHashMap::from([(1, layer.to_owned())]))),
+            native_layers: Some(NativeLayerSelection {
+                text: Arc::new(ahash::AHashMap::from([(1, layer.to_owned())])),
+                visible_margins: Vec::new(),
+            }),
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },
@@ -219,7 +222,7 @@ async fn the_mixed_route_drops_a_misread_ocr_row_on_a_plain_page_only() {
             native,
             &boundaries,
             MixedOcrPageSelection {
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 probe_reads: None,
                 ocr: &[1],
                 single_block: &[],
@@ -229,7 +232,7 @@ async fn the_mixed_route_drops_a_misread_ocr_row_on_a_plain_page_only() {
                 refused_layer: &[],
                 native_layers: None,
                 hidden_layer_backend: None,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 single_native_type0_page: None,
                 raster_dpis: None,
             },
@@ -327,7 +330,10 @@ async fn recovered_number_cannot_confirm_the_native_layer() {
         &boundaries,
         MixedOcrPageSelection {
             refused_layer: &[],
-            native_layers: Some(Arc::new(ahash::AHashMap::from([(1, layer)]))),
+            native_layers: Some(NativeLayerSelection {
+                text: Arc::new(ahash::AHashMap::from([(1, layer)])),
+                visible_margins: Vec::new(),
+            }),
             ocr: &[1],
             single_block: &[],
             preserve_native: &[],

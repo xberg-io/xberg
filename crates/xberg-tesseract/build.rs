@@ -210,6 +210,21 @@ mod build_tesseract {
 
         copy_verified_artifact(&verified_model, destination)
             .unwrap_or_else(|error| panic!("Failed to prepare bundled eng.traineddata: {error}"));
+
+        #[cfg(all(feature = "build-tesseract-wasm", feature = "bundle-tessdata-eng"))]
+        if matches!(env::var("CARGO_CFG_TARGET_ARCH").as_deref(), Ok("wasm32")) {
+            use std::io::Write;
+
+            let compressed = miniz_oxide::deflate::compress_to_vec_zlib(&verified_model.bytes, 9);
+            let output = destination.with_extension("traineddata.zlib");
+            let parent = output.parent().expect("bundled model has an output directory");
+            let mut temporary = tempfile::NamedTempFile::new_in(parent).expect("stage compressed English tessdata");
+            temporary
+                .write_all(&compressed)
+                .expect("write compressed English tessdata");
+            temporary.persist(output).expect("install compressed English tessdata");
+            println!("cargo:rustc-env=XBERG_BUNDLED_ENG_SIZE={ENG_TRAINEDDATA_SIZE}");
+        }
     }
 
     fn workspace_cache_dir_from_out_dir() -> Option<PathBuf> {
@@ -1819,6 +1834,13 @@ Installation instructions:
         );
         if enable_simd {
             cxx_flags.push_str("-msimd128 ");
+        }
+        // Some SDK releases install the no-exceptions libc++ headers in a target-specific
+        // directory without adding it to clang++'s default search path. Prefer those headers
+        // when present, and leave older SDK layouts to their toolchain defaults. ~keep
+        let noeh_libcxx = sysroot.join("include/wasm32-wasi/noeh/c++/v1");
+        if noeh_libcxx.join("vector").is_file() {
+            cxx_flags.push_str(&format!("-isystem \"{}\" ", normalize_cmake_path(&noeh_libcxx)));
         }
         cxx_flags.push_str(&format!(
             "-fPIC -Os -fno-lto -I{} -I{}",

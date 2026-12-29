@@ -316,8 +316,15 @@ fn confident_word(element: &OcrElement) -> Option<MaskWord> {
     })
 }
 
-fn certify_words(document: &ExtractedDocument, mask: &GrayImage) -> Option<Vec<MaskWord>> {
-    if processed_frame(document, "7")? != mask.dimensions() || !document.tables.is_empty() {
+fn certify_words(
+    document: &ExtractedDocument,
+    processed_size: Option<(u32, u32)>,
+    mask: &GrayImage,
+) -> Option<Vec<MaskWord>> {
+    if crate::ocr_receipt::psm_text(&document.metadata) != Some("7")
+        || processed_size != Some(mask.dimensions())
+        || !document.tables.is_empty()
+    {
         return None;
     }
     let preprocessing = document.metadata.image_preprocessing.as_ref()?;
@@ -453,8 +460,8 @@ async fn read_mask(
         return Ok(None);
     }
     let config = mask_read_config(primary_config, budget);
-    let evidence = backend.process_image_owned(bytes::Bytes::from(bytes), &config).await?;
-    Ok(certify_words(&evidence, mask))
+    let evidence = backend.process_page(bytes::Bytes::from(bytes), &config).await?;
+    Ok(certify_words(&evidence.document, evidence.processed_size, mask))
 }
 
 /// The mask carries no density, so its DPI travels in `backend_options`.
@@ -946,6 +953,57 @@ mod tests {
             .write_to(&mut bytes, image::ImageFormat::Png)
             .unwrap();
         bytes.into_inner()
+    }
+
+    #[test]
+    fn mask_word_certification_uses_typed_dimensions_and_exact_recorded_psm() {
+        use crate::types::{ImageDpi, ImagePreprocessingMetadata, PixelDimensions};
+
+        let mut mask = GrayImage::from_pixel(180, 25, image::Luma([255]));
+        let mut read = ExtractedDocument::default();
+        for word in words() {
+            mask.put_pixel(word.bounds.left, word.bounds.top, image::Luma([0]));
+            let (width, height) = word.bounds.size();
+            read.ocr_elements.push(
+                OcrElement::new(
+                    word.text,
+                    OcrBoundingGeometry::Rectangle {
+                        left: word.bounds.left,
+                        top: word.bounds.top,
+                        width,
+                        height,
+                    },
+                    OcrConfidence::from_tesseract(98.0),
+                )
+                .with_level(OcrElementLevel::Word),
+            );
+        }
+        read.ocr_elements.push(line("SECTION TITLE", 0));
+        read.metadata.image_preprocessing = Some(ImagePreprocessingMetadata {
+            original_dimensions: PixelDimensions { width: 180, height: 25 },
+            original_dpi: ImageDpi {
+                horizontal: 150.0,
+                vertical: 150.0,
+            },
+            target_dpi: 150,
+            scale_factor: 1.0,
+            auto_adjusted: false,
+            final_dpi: 150,
+            new_dimensions: None,
+            resample_method: String::new(),
+            dimension_clamped: false,
+            calculated_dpi: None,
+            skipped_resize: true,
+            resize_error: None,
+        });
+        read.metadata.additional.insert("psm".into(), "7".into());
+
+        let frame = Some(mask.dimensions());
+        assert!(certify_words(&read, frame, &mask).is_some());
+        assert!(certify_words(&read, None, &mask).is_none());
+        assert!(certify_words(&read, Some((25, 180)), &mask).is_none());
+        read.metadata.additional.insert("psm".into(), "07".into());
+        assert!(certify_words(&read, frame, &mask).is_none());
     }
 
     #[test]

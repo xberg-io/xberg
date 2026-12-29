@@ -17,7 +17,9 @@ mod text_extract;
 pub(crate) use annotations::AnnotationIndex;
 #[cfg(test)]
 pub(crate) use annotations::RANGE_VISITS;
+#[cfg(test)]
 pub(crate) use text_extract::extract_document_parts_from_rtf;
+pub(super) use text_extract::extract_document_parts_with_objects;
 #[cfg(test)]
 pub(crate) use text_extract::extract_text_from_rtf;
 

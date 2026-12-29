@@ -19,7 +19,6 @@ const THEN_SCANNED: &[u8] = include_bytes!("fixtures/pdf/khmer-cluster-2536/khme
 const AMONG_ENGLISH: &[u8] = include_bytes!("fixtures/pdf/khmer-cluster-2536/khmer-among-english-pages.pdf");
 const ECHOED: &[u8] = include_bytes!("fixtures/pdf/khmer-cluster-2536/echoed-khmer.pdf");
 const KHMER_PAGE_LETTERS: usize = 222;
-const ECHOED_KHMER_LETTERS: usize = 144;
 const ECHOED_OCR_CALLS: usize = 1;
 const ENGLISH: &str = "The quarterly report contains useful readable text about the country and its people.";
 const KHMER: &str = "ខ្ញុំស្រលាញ់ប្រទេសកម្ពុជា សួស្តីភ្នំពេញ ប្រទេសកម្ពុជាមានប្រជាជនច្រើន សៀវភៅសាលារៀន";
@@ -395,30 +394,25 @@ fn read_default_route(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: 
 #[serial_test::serial]
 fn a_khmer_page_whose_text_was_echoed_from_character_codes_goes_to_ocr_not_to_the_script_rule() {
     let native = read_default_route(ECHOED, counting(ENGLISH, usize::MAX), true);
-    assert_eq!(
-        khmer_count(&native.content),
-        ECHOED_KHMER_LETTERS,
-        "{:?}",
-        native.content
-    );
-    // The script rule would qualify this layer as unreadable Khmer: see
-    // `the_echoed_khmer_fixture_text_is_judged_unreadable_khmer` in `unreadable_script.rs`.
-    // `ProcessingWarning` carries no code, so the kept-page warning is matched by its opening text.
-    let skipped = |document: &ExtractedDocument| {
-        document
+    // The font has no outline for these glyphs, so the page renders blank and #5241 no longer
+    // fabricates text from the character codes; the lost glyphs are reported instead. ~keep
+    assert_eq!(khmer_count(&native.content), 0, "{:?}", native.content);
+    assert!(native.content.trim().is_empty(), "{:?}", native.content);
+    assert!(
+        native
             .processing_warnings
             .iter()
-            .filter(|w| w.source == "ocr" && w.message.starts_with("OCR was skipped for page 1 (Khmer"))
-            .count()
-    };
+            .any(|w| w.source == "pdf" && w.message.contains("have no Unicode value")),
+        "{:?}",
+        native.processing_warnings
+    );
 
     let backend = counting(ENGLISH, usize::MAX);
     let automatic = read_default_route(ECHOED, backend.clone(), false);
     assert_eq!(
         backend.calls.load(Ordering::SeqCst),
         ECHOED_OCR_CALLS,
-        "the provenance flag is merged after the script rule, so OCR reads the page"
+        "the page has no native text, so OCR reads it"
     );
     assert_eq!(automatic.content.trim(), ENGLISH, "{:?}", automatic.content);
-    assert_eq!(skipped(&automatic), 0, "{:?}", automatic.processing_warnings);
 }
