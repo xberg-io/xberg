@@ -122,7 +122,7 @@ impl Engine {
         options: &ExtractOptions,
     ) -> Result<ExtractionResult> {
         let config = self.call_config(options, config)?;
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         let result = {
             let work = crate::core::runtime::pin_boxed(|| {
                 let (engine, config) = (self.clone(), config.into_owned());
@@ -136,7 +136,7 @@ impl Engine {
             crate::core::runtime::run_on_large_stack(work).await?
         };
 
-        #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+        #[cfg(not(async_native))]
         let result = self.extract_on_current_stack(input, &config).await;
 
         result
@@ -238,7 +238,7 @@ impl Engine {
         config: &ExtractionConfig,
         selection: &crate::core::layout_pages::LayoutPageSelection,
     ) -> Result<ExtractionResult> {
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         let result = {
             let (engine, config, selection) = (self.clone(), config.clone(), selection.clone());
             let work = async move {
@@ -252,7 +252,7 @@ impl Engine {
             crate::core::runtime::run_on_large_stack(work).await?
         };
 
-        #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+        #[cfg(not(async_native))]
         let result = self
             .extract_with_layout_selection_on_current_stack(input, config, selection)
             .await;
@@ -393,7 +393,7 @@ impl Engine {
         options: &ExtractOptions,
     ) -> Result<ExtractionResult> {
         let config = self.call_config(options, config)?;
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         let result = {
             let (engine, config) = (self.clone(), config.into_owned());
             let work = async move {
@@ -1114,7 +1114,7 @@ mod tests {
 
     // A current-thread runtime stands in for an FFI host thread: every await runs on the caller's own stack.
     // Reverting `Engine::extract` to call `extract_on_current_stack` directly makes the first assertion fail.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn extract_and_batch_run_on_the_large_stack_runtime_not_the_callers_thread() {
         let caller = std::thread::current().id();
@@ -1517,13 +1517,13 @@ mod tests {
     }
 
     /// A [`CacheBackend`] whose writes stall, counting the ones that finish.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     struct StallingCacheBackend {
         stall: Duration,
         puts: AtomicUsize,
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[async_trait::async_trait]
     impl CacheBackend for StallingCacheBackend {
         async fn get(&self, _key: &CacheKey<'_>) -> crate::Result<Option<bytes::Bytes>> {
@@ -1537,7 +1537,7 @@ mod tests {
     }
 
     // The stall outlasts the limit and its grace, which is also the batch item's timer. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[tokio::test]
     async fn a_stalled_cache_write_does_not_time_out_a_path_extraction() {
         const LIMIT_SECS: u64 = 3;

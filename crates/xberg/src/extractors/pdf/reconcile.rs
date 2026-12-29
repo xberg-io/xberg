@@ -1,13 +1,13 @@
 //! Reconciles the native read of a PDF with its OCR reads and builds the document from both.
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use super::PdfDocumentOrigin;
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "layout-detection", feature = "ocr-pipeline"))]
 use super::layout_rasters_read_after_routing;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use super::native_routing::OcrRoutingState;
 use super::page_model::{MarkdownLayout, NativeExtraction};
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use super::picture_layer;
 #[cfg(all(
     test,
@@ -18,30 +18,30 @@ use super::picture_layer;
 ))]
 use super::raster_pruning_tests;
 use super::{NativeBlockingOutput, TruncatedPages, extraction, native_finalize, prefix_warning, unmapped_glyphs};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use super::{
     accepted_mixed_ocr_coordinate_frames, accepted_mixed_ocr_elements, assign_tables_and_images_to_pages,
     attach_pdf_ocr_confidence, attach_pdf_preprocessing_metadata, boundaries_for_ocr_output, flat_pdf_document,
     merge_mixed_ocr_tables, ocr, select_native_pdf_document,
 };
-#[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(not(feature = "ocr-pipeline"))]
 use super::{assign_tables_and_images_to_pages, select_native_pdf_document};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::types::ExtractionMethod;
 use crate::types::internal::{ElementSource, InternalDocument};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use ocr_frame::move_ocr_boxes_to_user_space;
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) mod ocr_frame;
 mod representation;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(super) mod span_edit;
 mod table_continuation;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 mod table_read_repair;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 mod table_replacement;
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -56,9 +56,9 @@ pub(super) use representation::take_if_represented;
 ))]
 pub(super) use representation::token_multiset;
 pub(super) use representation::{attach_unrepresented_tables, inject_unrepresented_table_elements};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use table_replacement::merge_structured_pages_replacing_tables;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) use table_replacement::replace_tables_with_ocr_output;
 
 /// The page content the merge steps rewrite, from the native read to the assignment of tables to pages.
@@ -73,13 +73,13 @@ struct PageContentState {
     images: Option<Vec<crate::types::ExtractedImage>>,
     #[cfg_attr(not(feature = "layout-detection"), allow(dead_code))]
     layout: MarkdownLayout,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     routing: OcrRoutingState,
     /// Whether `tables` is the list a whole-document OCR read produced.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     tables_from_ocr: bool,
     /// The boundaries of `text` once the OCR replacements have moved the native offsets.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     selector_boundaries: Option<Vec<crate::types::PageBoundary>>,
 }
 
@@ -87,21 +87,21 @@ struct PageContentState {
 struct SelectedDocument {
     doc: InternalDocument,
     is_structured: bool,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     origin: PdfDocumentOrigin,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     backend_metadata: ahash::AHashMap<std::borrow::Cow<'static, str>, serde_json::Value>,
 }
 
 /// Which of the document's tables an OCR or VLM read produced.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 struct OcrTables {
     every_table: bool,
     pages: std::collections::HashSet<u32>,
     source: ElementSource,
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 impl OcrTables {
     /// The read that produced a table of `page`.
     fn source_of(&self, page: u32) -> ElementSource {
@@ -125,7 +125,7 @@ struct DocumentAssets<'a> {
     placed_text: crate::pdf::native::placed_additions::PlacedText,
     coordinate_frames: Vec<crate::types::PdfPageCoordinateFrame>,
     extraction_method: ExtractionMethod,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     ocr_text_pages: &'a [u32],
     /// The pages that print a read beside pictures that keep their own.
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -133,7 +133,7 @@ struct DocumentAssets<'a> {
     /// The pages that OCR reads without their native glyphs, so without the text placed on them.
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     textless: &'a [u32],
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     lifetime: std::marker::PhantomData<&'a ()>,
 }
 
@@ -146,15 +146,10 @@ struct DocumentTail<'a> {
     content: &'a bytes::Bytes,
     diagrams: Vec<crate::types::diagram::DiagramGraph>,
     truncated_pages: Option<TruncatedPages>,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[cfg_attr(not(all(feature = "liter-llm", feature = "layout-detection")), allow(dead_code))]
     ocr_text_pages: &'a [u32],
-    #[cfg(all(
-        feature = "pdf",
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     image_gap: crate::extraction::image_ocr::pdf_gap::Published,
     #[cfg(all(
         feature = "pdf",
@@ -171,7 +166,7 @@ pub(super) async fn build_document(
     mime_type: &str,
     native_output: NativeBlockingOutput,
     layout: MarkdownLayout,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] routing: OcrRoutingState,
+    #[cfg(feature = "ocr-pipeline")] routing: OcrRoutingState,
     text: String,
     extraction_method: ExtractionMethod,
 ) -> Result<InternalDocument> {
@@ -181,12 +176,7 @@ pub(super) async fn build_document(
         #[cfg(feature = "tokio-runtime")]
         attachments,
         extraction: native,
-        #[cfg(all(
-            feature = "pdf",
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         image_gap,
         bookmark_uris,
         pdf_revisions,
@@ -225,20 +215,20 @@ pub(super) async fn build_document(
         annotation_text_fallback,
         images,
         layout,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         routing,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         tables_from_ocr: false,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         selector_boundaries: None,
     };
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     render_accepted_mixed_pages(&mut state, config);
     strip_lost_glyphs_and_select_tables(&mut state, config);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let (ocr_text_pages, image_preprocessing) = apply_ocr_to_pages(&mut state, &mut pdf_metadata, config);
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     let image_preprocessing = None;
     apply_annotation_fallback(&mut state, &mut pdf_metadata, config);
     let final_pages = assign_page_tables(&mut state);
@@ -270,9 +260,9 @@ pub(super) async fn build_document(
         &mut doc,
         &coordinate_frames,
         state.extraction_method,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         &ocr_text_pages,
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(not(feature = "ocr-pipeline"))]
         &[],
     );
     attach_assets(
@@ -289,16 +279,16 @@ pub(super) async fn build_document(
             placed_text,
             coordinate_frames,
             extraction_method: state.extraction_method,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             ocr_text_pages: &ocr_text_pages,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
             read_beside_pictures: &read_beside_pictures,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
             textless: &outlined_ocr_pages.textless,
-            #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+            #[cfg(not(feature = "ocr-pipeline"))]
             lifetime: std::marker::PhantomData,
         },
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         &mut state.routing,
     )
     .await;
@@ -311,14 +301,9 @@ pub(super) async fn build_document(
             content,
             diagrams,
             truncated_pages,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             ocr_text_pages: &ocr_text_pages,
-            #[cfg(all(
-                feature = "pdf",
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             image_gap,
             #[cfg(all(
                 feature = "pdf",
@@ -361,7 +346,7 @@ fn finalize_selection(
         hidden_form_fields,
     } = inputs;
     let mut selected = select_document(state, mime_type, config, coordinate_frames);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let rejected_text_layer_pages: ahash::AHashSet<u32> = {
         let specific = &pdf_metadata.pdf_specific;
         specific
@@ -379,9 +364,9 @@ fn finalize_selection(
         native_finalize::DocumentWarningSources {
             lost_glyphs,
             pdf_extraction_warnings: extraction_warnings,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             ocr_fallback_warnings: &mut state.routing.fallback_warnings,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             ocr_page_failures: &mut state.routing.page_failures,
             #[cfg(all(feature = "pdf", feature = "layout-detection"))]
             markdown_layout_warning: state.layout.warning.take(),
@@ -395,17 +380,17 @@ fn finalize_selection(
             used_ocr: state.extraction_method.used_ocr(),
             extraction_method: state.extraction_method,
             pdf_page_labels: page_labels,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             ocr_backend_additional_metadata: std::mem::take(&mut selected.backend_metadata),
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             ocr_coordinate_frames: std::mem::take(&mut state.routing.coordinate_frames),
         },
         #[cfg(feature = "layout-detection")]
         state.layout.gate_decisions.as_deref(),
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         std::mem::take(&mut state.routing.layout_gate_audit),
     );
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let ocr_tables = ocr_tables(state, config);
     attach_unrepresented_content(
         &mut selected,
@@ -413,11 +398,11 @@ fn finalize_selection(
         form_fields,
         &hidden_form_fields,
         config,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         &ocr_tables,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         &state.routing,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         &rejected_text_layer_pages,
     );
 
@@ -466,9 +451,9 @@ async fn finish_document(
         config,
         &state.layout,
         state.extraction_method,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         tail.ocr_text_pages,
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(not(feature = "ocr-pipeline"))]
         &[],
     )
     .await;
@@ -479,12 +464,7 @@ async fn finish_document(
         doc.mark_retained_furniture_for_render(filter.include_headers, filter.include_footers);
     }
 
-    #[cfg(all(
-        feature = "pdf",
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         // A page of a mixed document that OCR did not read still prints its layer beside its
         // pictures, so the layer words go out for that document too. ~keep
@@ -531,7 +511,7 @@ async fn inject_region_answers(
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn render_accepted_mixed_pages(state: &mut PageContentState, config: &ExtractionConfig) {
     if let (Some(bounds), Some(replacements), Some(documents)) = (
         state.boundaries.as_deref(),
@@ -554,12 +534,12 @@ fn render_accepted_mixed_pages(state: &mut PageContentState, config: &Extraction
 fn strip_lost_glyphs_and_select_tables(
     state: &mut PageContentState,
     #[cfg_attr(
-        not(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline"))),
+        not(all(feature = "layout-detection", feature = "ocr-pipeline")),
         allow(unused_variables)
     )]
     config: &ExtractionConfig,
 ) {
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if let Some(document) = state.native_document.as_mut() {
         table_read_repair::repair_tables_from_reads(&mut state.tables, &mut document.tables, &state.routing);
     } else {
@@ -568,9 +548,8 @@ fn strip_lost_glyphs_and_select_tables(
     native_finalize::strip_native_lost_glyphs(&mut state.page_contents, &mut state.tables, &mut state.native_document);
 
     #[cfg(all(
-        feature = "pdf",
         feature = "layout-detection",
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         any(feature = "formula-recognition", feature = "liter-llm")
     ))]
     if let Some((images, detections, acceleration)) = state.layout.native_only.take() {
@@ -592,7 +571,7 @@ fn strip_lost_glyphs_and_select_tables(
         not(target_arch = "wasm32")
     ))]
     let held_before_release = raster_pruning_tests::real_rasters(state.layout.images.as_deref());
-    #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(all(feature = "layout-detection", feature = "ocr-pipeline"))]
     if !layout_rasters_read_after_routing(config) {
         state.layout.images.take();
     }
@@ -605,7 +584,7 @@ fn strip_lost_glyphs_and_select_tables(
     ))]
     raster_pruning_tests::record_rasters_after_routing(held_before_release, state.layout.images.as_deref());
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     // Full-document OCR is authoritative for tables when it produced
     // them. The structured OCR document already contains the same table
     // values, so later document assembly must not inject them a second
@@ -618,7 +597,7 @@ fn strip_lost_glyphs_and_select_tables(
 
 /// Returns the pages whose content came from an accepted OCR read, and the preprocessing of the
 /// document's image.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn apply_ocr_to_pages(
     state: &mut PageContentState,
     pdf_metadata: &mut crate::pdf::metadata::PdfExtractionMetadata,
@@ -648,21 +627,21 @@ fn apply_annotation_fallback(
     if let Some(annotation_text_fallback) = state.annotation_text_fallback.as_ref() {
         extraction::apply_annotation_text_fallback(
             annotation_text_fallback,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             state
                 .routing
                 .document_page_texts
                 .as_deref()
                 .or(state.routing.page_texts.as_deref()),
-            #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+            #[cfg(not(feature = "ocr-pipeline"))]
             None,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             state.routing.results_map.as_ref(),
-            #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+            #[cfg(not(feature = "ocr-pipeline"))]
             None,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             (state.extraction_method == ExtractionMethod::Ocr),
-            #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+            #[cfg(not(feature = "ocr-pipeline"))]
             false,
             extraction::AnnotationFallbackTarget {
                 text: &mut state.text,
@@ -677,7 +656,7 @@ fn apply_annotation_fallback(
 
 /// Returns the pages with their tables and images.
 fn assign_page_tables(state: &mut PageContentState) -> Option<Vec<crate::types::PageContent>> {
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if state.extraction_method == ExtractionMethod::Mixed
         && let Some(ref accepted_pages) = state.routing.structured_pages
     {
@@ -687,7 +666,7 @@ fn assign_page_tables(state: &mut PageContentState) -> Option<Vec<crate::types::
     // OCR tables are numbered from one on their own page. Restore that after the page tables
     // have been merged and deduplicated, so a layout table and a backend table on one page do
     // not leave the survivor with `table-2`. ~keep
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if state.extraction_method.used_ocr() {
         let mut per_page: ahash::AHashMap<u32, usize> = ahash::AHashMap::new();
         let ocr_pages = state.routing.structured_pages.as_ref();
@@ -716,12 +695,12 @@ fn assign_page_tables(state: &mut PageContentState) -> Option<Vec<crate::types::
 fn remap_boundaries(
     state: &mut PageContentState,
     pdf_metadata: &mut crate::pdf::metadata::PdfExtractionMetadata,
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))] config: &ExtractionConfig,
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(unused_variables))] config: &ExtractionConfig,
 ) -> usize {
     // `boundaries` index the NATIVE text; on the mixed path the OCR replacements have
     // already shifted every later offset, so re-map before handing them to the document
     // selector or page tagging would attribute content to the wrong page. ~keep
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     {
         state.selector_boundaries = if state.annotation_text_fallback.is_some() {
             state.boundaries.clone()
@@ -744,26 +723,26 @@ fn remap_boundaries(
     let lost_glyphs = if state.extraction_method == ExtractionMethod::Ocr {
         0
     } else {
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         let page_boundaries = state.selector_boundaries.as_mut();
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(not(feature = "ocr-pipeline"))]
         let page_boundaries = state.boundaries.as_mut();
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         let ocr_pages: Vec<u32> = state
             .routing
             .results_map
             .iter()
             .flat_map(|replaced| replaced.keys().copied())
             .collect();
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+        #[cfg(not(feature = "ocr-pipeline"))]
         let ocr_pages: Vec<u32> = Vec::new();
         unmapped_glyphs::strip_text(&mut state.text, page_boundaries, &ocr_pages)
     };
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if let Some(ref mut page_structure) = pdf_metadata.page_structure {
         page_structure.boundaries = state.selector_boundaries.clone().unwrap_or_default();
     }
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     if lost_glyphs > 0
         && let Some(ref mut page_structure) = pdf_metadata.page_structure
     {
@@ -775,20 +754,20 @@ fn remap_boundaries(
 fn select_document(
     state: &mut PageContentState,
     mime_type: &str,
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))] config: &ExtractionConfig,
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))]
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(unused_variables))] config: &ExtractionConfig,
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(unused_variables))]
     frames: &[crate::types::PdfPageCoordinateFrame],
 ) -> SelectedDocument {
     // Before the pictures put their text into the structure: every read then goes into the flat text. ~keep
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if state.routing.structure_omits_native_text {
         state.native_document = None;
     }
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let selector_replacements = state.routing.results_map.as_ref();
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let filtered_replacements;
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let selector_replacements = if state.routing.picture_pages.is_empty() {
         selector_replacements
     } else {
@@ -811,7 +790,7 @@ fn select_document(
         }
         filtered_replacements.as_ref()
     };
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let (mut doc, document_origin, document_is_structured) = select_pdf_document(
         state.extraction_method,
         &state.text,
@@ -824,31 +803,31 @@ fn select_document(
         &config.output_format,
     );
     // The flat text holds no table, so the tables of the pages that keep their layer are put in. ~keep
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let document_is_structured = document_is_structured && !state.routing.structure_omits_native_text;
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     move_ocr_boxes_to_user_space(&mut doc, frames);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if ocr_element_source(state.extraction_method, config) == ElementSource::Vlm {
         for element in &mut doc.elements {
             element.source = Some(ElementSource::Vlm);
         }
     }
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if state.extraction_method == ExtractionMethod::Mixed
         && let Some(ref accepted_pages) = state.routing.structured_pages
     {
         state.routing.elements = accepted_mixed_ocr_elements(accepted_pages);
         state.routing.coordinate_frames = accepted_mixed_ocr_coordinate_frames(accepted_pages);
     }
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     let (mut doc, document_is_structured) = select_native_pdf_document(
         &state.text,
         mime_type,
         state.native_document.take(),
         state.boundaries.as_deref(),
     );
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     doc.tag_untagged_sources(ElementSource::Native);
     // #1575: `doc.metadata` is fully replaced by a fresh `Metadata { .. }` literal below
     // (native/mixed extraction never populates `doc.metadata` this early, so this is a
@@ -856,22 +835,22 @@ fn select_document(
     // `tesseract_dict_invalid_word_ratio` keys set on `state.routing.internal_doc.metadata.additional`
     // (`extract_with_ocr_for_page`) before they ever reached a caller. Taken here and
     // merged back in after that literal is built. ~keep
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let backend_metadata = std::mem::take(&mut doc.metadata.additional);
     if let Some(annotation_text_fallback) = state.annotation_text_fallback.as_ref() {
         extraction::append_annotation_fallback_elements(annotation_text_fallback, &mut doc);
         // Every element of the selected document is tagged, so this reaches the appended ones only. ~keep
         doc.tag_untagged_sources(ElementSource::Native);
     }
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     tracing::debug!(?document_origin, document_is_structured, "selected PDF document origin");
 
     SelectedDocument {
         doc,
         is_structured: document_is_structured,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         origin: document_origin,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         backend_metadata,
     }
 }
@@ -884,14 +863,14 @@ fn finalize_metadata(
     #[cfg(feature = "layout-detection")] markdown_layout_gate_decisions: Option<
         &[crate::pdf::layout_gate::PageGateDecision],
     >,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_layout_gate_audit: super::OcrLayoutGateDecisions,
+    #[cfg(feature = "ocr-pipeline")] ocr_layout_gate_audit: super::OcrLayoutGateDecisions,
 ) {
     native_finalize::merge_document_warnings(doc, config, warnings);
     native_finalize::record_layout_gate_audit(
         &mut metadata.pdf_metadata,
         #[cfg(feature = "layout-detection")]
         markdown_layout_gate_decisions,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         ocr_layout_gate_audit,
     );
     native_finalize::apply_document_metadata(doc, config, metadata);
@@ -904,9 +883,9 @@ fn attach_unrepresented_content(
     form_fields: Vec<crate::types::PdfFormField>,
     hidden_form_fields: &std::collections::HashSet<usize>,
     config: &ExtractionConfig,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_tables: &OcrTables,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] routing: &OcrRoutingState,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] rejected_text_layer_pages: &ahash::AHashSet<u32>,
+    #[cfg(feature = "ocr-pipeline")] ocr_tables: &OcrTables,
+    #[cfg(feature = "ocr-pipeline")] routing: &OcrRoutingState,
+    #[cfg(feature = "ocr-pipeline")] rejected_text_layer_pages: &ahash::AHashSet<u32>,
 ) {
     let SelectedDocument { doc, is_structured, .. } = selected;
     let document_is_structured = *is_structured;
@@ -916,12 +895,15 @@ fn attach_unrepresented_content(
     inject_unrepresented_form_field_elements(doc, &form_fields, hidden_form_fields);
     doc.form_fields = form_fields;
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    // Native-only builds can add a missing table to structured output here. With OCR
+    // support, structured native and mixed output retain the selector's table placement.
+    // OCR-origin results can also add tables to flat Plain or structured output without tables.
+    #[cfg(feature = "ocr-pipeline")]
     let allow_table_injection = (!document_is_structured
         && (config.output_format != crate::core::config::OutputFormat::Plain
             || selected.origin == PdfDocumentOrigin::Ocr))
         || (selected.origin == PdfDocumentOrigin::Ocr && doc.tables.is_empty());
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     let allow_table_injection =
         document_is_structured || config.output_format != crate::core::config::OutputFormat::Plain;
     // The read of an added page brings only its own tables into the flat text. ~keep
@@ -933,20 +915,20 @@ fn attach_unrepresented_content(
     }
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     attach_unrepresented_tables(doc, tables);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let table_source = |table: &crate::types::Table| ocr_tables.source_of(table.page_number);
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     let table_source = |_: &crate::types::Table| ElementSource::Native;
     // Before the injection, which appends at the end and leaves the read's lines of the table in place. ~keep
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let rejected = |page: u32| rejected_text_layer_pages.contains(&page);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let handles_rejected = match selected.origin {
         PdfDocumentOrigin::Mixed => routing.results_map.is_some(),
         PdfDocumentOrigin::Ocr => !ocr_tables.every_table,
         PdfDocumentOrigin::Native => false,
     };
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let mut withheld = match selected.origin {
         PdfDocumentOrigin::Mixed => match routing.results_map.as_ref() {
             Some(read_pages) => super::read_page_tables::print_tables_of_read_pages(
@@ -961,7 +943,7 @@ fn attach_unrepresented_content(
         }
         PdfDocumentOrigin::Ocr | PdfDocumentOrigin::Native => ahash::AHashSet::new(),
     };
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if !handles_rejected {
         let read_page = |page: u32| match selected.origin {
             PdfDocumentOrigin::Mixed => routing
@@ -983,7 +965,7 @@ fn attach_unrepresented_content(
                 .map(|(index, _)| index as u32),
         );
     }
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     let withheld = ahash::AHashSet::new();
     inject_unrepresented_table_elements(doc, allow_table_injection, &withheld, table_source);
 }
@@ -994,9 +976,9 @@ async fn attach_assets(
     doc: &mut InternalDocument,
     config: &ExtractionConfig,
     assets: DocumentAssets<'_>,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] routing: &mut OcrRoutingState,
+    #[cfg(feature = "ocr-pipeline")] routing: &mut OcrRoutingState,
 ) {
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let used_ocr = assets.extraction_method.used_ocr();
 
     if let Some(imgs) = assets.images {
@@ -1013,7 +995,7 @@ async fn attach_assets(
         );
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     native_finalize::append_ocr_page_rasters(
         doc,
         routing.page_rasters.take(),
@@ -1022,14 +1004,13 @@ async fn attach_assets(
         assets.extraction_method,
     );
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     native_finalize::inject_ocr_image_placeholders(doc, config, used_ocr);
 
     doc.annotations = assets.annotations;
 
     native_finalize::push_link_annotation_uris(doc);
 
-    #[cfg(feature = "pdf")]
     {
         for uri in assets.bookmark_uris {
             doc.push_uri(uri);
@@ -1037,13 +1018,13 @@ async fn attach_assets(
         doc.revisions = assets.revisions;
     }
 
-    #[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
+    #[cfg(feature = "tokio-runtime")]
     native_finalize::attach_embedded_files(doc, assets.attachments, config).await;
 
     // The added placed text goes in last, so that no step before reads it. A page whose text is an
     // OCR read takes none: the map and the list name every such page. A page whose blank OCR read gave way to the
     // native text takes it, and so does a page read without its native glyphs. ~keep
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let read_by_ocr = |page: u32| {
         #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
         if assets.textless.contains(&page) {
@@ -1051,7 +1032,7 @@ async fn attach_assets(
         }
         routing.results_map.as_ref().is_some_and(|map| map.contains_key(&page)) || assets.ocr_text_pages.contains(&page)
     };
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(not(feature = "ocr-pipeline"))]
     let read_by_ocr = |_: u32| false;
     let mut final_pages = assets.final_pages;
     crate::pdf::native::placed_additions::append(doc, final_pages.as_mut(), &assets.placed_text, read_by_ocr);
@@ -1062,21 +1043,21 @@ async fn attach_assets(
         final_pages,
         assets.coordinate_frames,
         assets.extraction_method,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         assets.ocr_text_pages,
     );
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if !routing.elements.is_empty() {
         doc.prebuilt_ocr_elements = Some(std::mem::take(&mut routing.elements));
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if !routing.formulas.is_empty() {
         doc.formulas = std::mem::take(&mut routing.formulas);
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if !routing.llm_usage.is_empty() {
         doc.llm_usage
             .get_or_insert_with(Vec::new)
@@ -1097,7 +1078,7 @@ fn record_truncated_pages(doc: &mut InternalDocument, truncated_pages: Option<Tr
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn ocr_tables(state: &PageContentState, config: &ExtractionConfig) -> OcrTables {
     OcrTables {
         every_table: state.tables_from_ocr,
@@ -1113,7 +1094,7 @@ fn ocr_tables(state: &PageContentState, config: &ExtractionConfig) -> OcrTables 
 
 /// The source of what the OCR route or a mixed document's OCR pages read. A mixed document's pages
 /// count as OCR whichever backend read them.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn ocr_element_source(extraction_method: ExtractionMethod, config: &ExtractionConfig) -> ElementSource {
     let vlm_backend = config
         .ocr
@@ -1126,7 +1107,7 @@ fn ocr_element_source(extraction_method: ExtractionMethod, config: &ExtractionCo
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn select_pdf_document(
     extraction_method: ExtractionMethod,
@@ -1218,5 +1199,60 @@ pub(super) fn select_pdf_document(
     (doc, origin, structured)
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 mod element_source_tests;
+
+#[test]
+fn structured_native_output_keeps_its_build_specific_table_injection() {
+    let mut selected = SelectedDocument {
+        doc: InternalDocument::new("pdf"),
+        is_structured: true,
+        #[cfg(feature = "ocr-pipeline")]
+        origin: PdfDocumentOrigin::Native,
+        #[cfg(feature = "ocr-pipeline")]
+        backend_metadata: Default::default(),
+    };
+
+    let table = crate::types::Table {
+        cells: vec![vec!["table text missing from the document".to_string()]],
+        page_number: 1,
+        ..Default::default()
+    };
+    attach_unrepresented_content(
+        &mut selected,
+        vec![table],
+        Vec::new(),
+        &Default::default(),
+        &ExtractionConfig::default(),
+        #[cfg(feature = "ocr-pipeline")]
+        &OcrTables {
+            every_table: false,
+            pages: Default::default(),
+            source: ElementSource::Native,
+        },
+        #[cfg(feature = "ocr-pipeline")]
+        &OcrRoutingState::default(),
+        #[cfg(feature = "ocr-pipeline")]
+        &Default::default(),
+    );
+
+    let [stored] = selected.doc.tables.as_slice() else {
+        panic!("expected one stored table");
+    };
+    assert_eq!(stored.cells, [["table text missing from the document"]]);
+    assert_eq!(stored.page_number, 1);
+    let table_indices: Vec<_> = selected
+        .doc
+        .elements
+        .iter()
+        .filter_map(|element| match element.kind {
+            crate::types::internal::ElementKind::Table { table_index } => Some(table_index),
+            _ => None,
+        })
+        .collect();
+    if cfg!(feature = "ocr-pipeline") {
+        assert!(table_indices.is_empty());
+    } else {
+        assert_eq!(table_indices, [0]);
+    }
+}

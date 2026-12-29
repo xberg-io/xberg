@@ -20,7 +20,7 @@ use super::native_auto_route;
 ))]
 use super::native_layout_readers_configured;
 use super::page_model::{MarkdownLayout, MixedOcrPages, NativeExtraction, WholePageOcr};
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use super::picture_layer;
 use super::{
     PageOcrLayoutContext, automatic_ocr_backend_is_registered, extraction_method_after_mixed_ocr,
@@ -50,7 +50,7 @@ pub(super) struct OcrRoutingState {
     /// Pages whose text layer an OCR read proved wrong, so their native tables never print. ~keep
     pub(super) refused_layer_pages: Vec<u32>,
     pub(super) structured_pages: Option<ahash::AHashMap<u32, InternalDocument>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(super) picture_pages: ahash::AHashMap<u32, picture_layer::RetainedPicturePage>,
     pub(super) page_rasters: Option<Vec<crate::types::ExtractedImage>>,
     pub(super) formulas: Vec<crate::types::Formula>,
@@ -361,7 +361,7 @@ async fn route_force_ocr(
         PageOcrLayoutContext {
             pages: layout_pages,
             hints: super::unmapped_text_hints(route.pdf_metadata),
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            #[cfg(feature = "layout-detection")]
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
         },
         #[cfg(feature = "layout-detection")]

@@ -24,7 +24,7 @@ use crate::types::tables::Table;
 use std::sync::Arc;
 
 mod formulas;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 mod ocr_document;
 mod pages;
 pub(crate) mod surfaces;
@@ -32,9 +32,9 @@ use formulas::derive_formulas;
 pub(crate) use formulas::strip_math_delimiters;
 #[cfg(any(feature = "xml", all(feature = "pdf", feature = "formula-recognition")))]
 pub(crate) use formulas::tag_equation;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) use ocr_document::adopt_public_ocr_document;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) use ocr_document::is_invalid_public_ocr_document;
 #[cfg(all(
     test,
@@ -52,7 +52,7 @@ use pages::derive_pages;
 #[cfg(feature = "quality")]
 pub(crate) use pages::drop_unusable_page_boundaries;
 pub(crate) use pages::reconcile_page_boundaries;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) use pages::render_plain_page_elements;
 #[cfg(all(
     feature = "pdf",
@@ -61,7 +61,7 @@ pub(crate) use pages::render_plain_page_elements;
     not(target_arch = "wasm32")
 ))]
 pub(crate) use pages::render_plain_selected_pages;
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) use pages::source_short_circuits_ocr_page_text;
 
 /// Add the OCR text of a picture to the prebuilt content of its page, if the document has one.
@@ -91,7 +91,7 @@ pub(crate) fn append_page_picture_text(
 /// crate-built OCR document marked as adopted (the VLM backend's parsed Markdown, whose tables
 /// and lists the public structure cannot express). Such a document is kept as built instead of
 /// being rebuilt from the transcript. ~keep
-#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", pdf_ocr))]
 pub(crate) fn has_ocr_structure(result: &ExtractedDocument) -> bool {
     result.document.is_some()
         || result
@@ -100,7 +100,7 @@ pub(crate) fn has_ocr_structure(result: &ExtractedDocument) -> bool {
             .is_some_and(is_adopted_ocr_document)
 }
 
-#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", pdf_ocr))]
 pub(crate) fn is_adopted_ocr_document(document: &InternalDocument) -> bool {
     document.adopted_ocr_document
 }
@@ -108,7 +108,7 @@ pub(crate) fn is_adopted_ocr_document(document: &InternalDocument) -> bool {
 /// Copy the tables of a marked OCR document into the public `tables` of a result that holds them
 /// only there, so a result stored whole on an embedded image (`ExtractedImage::ocr_result`) still
 /// lists them. A result that already lists tables is left alone. ~keep
-#[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
+#[cfg(any(feature = "ocr", pdf_ocr))]
 pub(crate) fn backfill_public_tables(result: &mut ExtractedDocument) {
     if result.tables.is_empty()
         && let Some(document) = result

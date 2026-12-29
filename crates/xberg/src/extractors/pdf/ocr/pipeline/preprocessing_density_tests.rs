@@ -329,9 +329,9 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             raster_dpis: None,
         },

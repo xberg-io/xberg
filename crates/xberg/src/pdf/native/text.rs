@@ -160,7 +160,7 @@ pub(crate) fn extract_text_and_metadata(
         .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit);
     // The grade feeds OCR routing and published PDF metadata. Avoid the extra page
     // pass when neither can use it, while retaining the basic metadata used internally.
-    let can_route_ocr = cfg!(any(feature = "ocr", feature = "ocr-pipeline"));
+    let can_route_ocr = cfg!(feature = "ocr-pipeline");
     let scan_grade_unused = extraction_config.is_some_and(|config| {
         (!can_route_ocr || config.effective_disable_ocr())
             && config.pdf_options.as_ref().is_some_and(|pdf| !pdf.extract_metadata)
@@ -225,7 +225,7 @@ pub(crate) fn extract_layout_ordered_page_text(
 /// boundaries nobody ends up using, which is silent-safe, while being wrong "too narrow" is the
 /// bug this function fixes. ~keep
 pub(crate) fn page_boundaries_required(config: &ExtractionConfig) -> bool {
-    (cfg!(any(feature = "ocr", feature = "ocr-pipeline")) && config.ocr_mode.forces_all())
+    (cfg!(feature = "ocr-pipeline") && config.ocr_mode.forces_all())
         || config.requests_ocr_pages()
         || config.ocr.is_some()
         || config.ocr_near_empty_fallback == Some(true)
@@ -5307,7 +5307,7 @@ mod tests {
 
     /// Sixteen rows of words, one of each pair held by one string and the other drawn one glyph at
     /// a time on uneven baselines, its second half first; then the marks that are read right first.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     fn half_spelled_page(pairs: &[(&str, &str)]) -> String {
         // Helvetica advance widths of the letters a to z, in thousandths of the size.
         const WIDTHS: [u16; 26] = [
@@ -5353,7 +5353,7 @@ mod tests {
     /// A drawn page with filled form fields, which the OCR gate reads natively: its text is what the
     /// gate reads, so a drawn page keeps the read that it had.
     #[test]
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     fn a_page_with_filled_fields_keeps_its_route() {
         const PAIRS: [(&str, &str); 8] = [
             ("boiler", "handle"),
@@ -10905,7 +10905,7 @@ mod tests {
         let mut expected_text = None;
         for (disable_ocr, ocr_enabled, extract_metadata, graded) in [
             (false, None, true, true),
-            (false, None, false, cfg!(any(feature = "ocr", feature = "ocr-pipeline"))),
+            (false, None, false, cfg!(feature = "ocr-pipeline")),
             (true, None, true, true),
             (true, None, false, false),
             (false, Some(false), false, false),
@@ -11113,7 +11113,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn page_boundaries_required_force_ocr_retains_offsets_without_page_contents() {
         let pdf = build_paged_text_pdf(2, 3);

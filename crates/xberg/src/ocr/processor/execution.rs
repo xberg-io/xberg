@@ -1045,7 +1045,7 @@ pub(super) fn perform_ocr_source(
         },
     )?;
 
-    let mut metadata = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
+    let (mut metadata, receipt) = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
         config,
         dimensions: (ocr_image_width, ocr_image_height),
         image_preprocessing: image.image_preprocessing,
@@ -1176,6 +1176,7 @@ pub(super) fn perform_ocr_source(
         internal_document: page.hocr_document,
         raw_ocr_source_frame: image.raw_ocr_source_frame,
         retained_hocr_read: page.retained_hocr_read,
+        read_receipt: Some(receipt),
     })
 }
 

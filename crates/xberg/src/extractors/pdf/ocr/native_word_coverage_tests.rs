@@ -1876,7 +1876,7 @@ mod redrawn_rows {
 }
 
 /// Only the page that the band pass keeps, and that is read from its whole raster, is proved for redrawn rows.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn only_a_page_kept_for_its_band_and_read_whole_is_proved_for_redrawn_rows() {
     use crate::core::config::PdfConfig;

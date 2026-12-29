@@ -54,7 +54,7 @@ use initialization::{builtin_registration_error, initialize_processor_cache_for_
 
 /// Whether `len` bytes of text repay the thread hop to the blocking pool.
 fn worth_a_thread_hop(len: usize) -> bool {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         len >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES
     }
@@ -134,7 +134,7 @@ where
     T: Send + 'static,
     F: FnOnce(&mut ExtractedDocument, &ExtractionConfig) -> Result<T> + Send + 'static,
 {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let _stoppable = config
         .runtime
         .cancel_token
@@ -181,7 +181,7 @@ pub(crate) mod offload_log {
 /// The stage keeps the caller's cacheability context and document slot. While it is off the async
 /// worker the time limit can fire, so it counts as a running page loop: the limit then asks the
 /// stages to stop and waits for the document instead of discarding it.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn run_stage<T, F>(
     result: &mut ExtractedDocument,
     config: &ExtractionConfig,
@@ -834,7 +834,7 @@ fn redaction_will_not_run_error() -> crate::XbergError {
 /// without this it fires only after the last phase. Two yields are needed: the first lets the
 /// runtime advance its clock, and the second lets the timer be polled before the next phase. ~keep
 async fn let_timer_fire(config: &ExtractionConfig) {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     if config
         .runtime
         .cancel_token

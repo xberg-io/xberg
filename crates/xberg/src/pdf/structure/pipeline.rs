@@ -1587,7 +1587,7 @@ pub(super) enum DetachedMarkerFrame {
     /// whole native structure-tree path. `-D warnings` on the narrow `pdf` leg
     /// turns that into a hard error, so silence it exactly there rather than
     /// splitting the enum. ~keep
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
     OcrOnPage(u32),
 }
 
@@ -6064,7 +6064,7 @@ fn table_page_workers(page_count: usize, session_thread_budget: usize, pool_capa
 }
 
 /// Sessions a table-model page pool may retain for `table_model`.
-#[cfg(all(feature = "layout-detection", feature = "pdf"))]
+#[cfg(feature = "layout-detection")]
 fn table_model_pool_capacity(table_model: crate::core::config::layout::TableModel) -> usize {
     use crate::core::config::layout::TableModel;
 
@@ -8318,7 +8318,7 @@ fn document_content_width(all_pages: &[Vec<PdfParagraph>]) -> f32 {
 /// No table data is available here, so same-page table-backed duplicates are
 /// preserved. Consecutive rendering artifacts still require coincident valid
 /// geometry; unpositioned OCR text is never collapsed by that pass. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn strip_repeating_text_from_pages(
     pages: &mut [Vec<PdfParagraph>],
     page_heights: &[f32],

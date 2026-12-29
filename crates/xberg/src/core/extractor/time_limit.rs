@@ -53,7 +53,7 @@ pub(super) fn arm(token: Option<&CancellationToken>, secs: u64) {
 ///
 /// The caller's token gets its own soft-stop state, and the deadline is armed before queueing so
 /// the slot wait counts toward `extraction_timeout_secs` instead of starting after acquisition.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(super) fn for_entry_point(
     config: &crate::core::config::ExtractionConfig,
 ) -> Option<Box<crate::core::config::ExtractionConfig>> {
@@ -361,7 +361,7 @@ mod tests {
     /// The embedded pictures of a document are read before the pages that are paced. The limit falls in
     /// an added read of the first picture, and the engine then refuses the other pictures.
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
@@ -408,7 +408,7 @@ mod tests {
     /// The limit cut an added read and then a first read. The document that lost the text of a picture
     /// is refused, and nothing of the run is cached.
     #[cfg(all(
-        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "ocr-pipeline",
         feature = "pdf",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")

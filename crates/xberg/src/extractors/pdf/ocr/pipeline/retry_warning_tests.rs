@@ -217,7 +217,7 @@ async fn read_two_image_page(
         "",
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -228,7 +228,7 @@ async fn read_two_image_page(
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },

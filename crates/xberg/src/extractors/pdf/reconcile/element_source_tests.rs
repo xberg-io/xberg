@@ -589,7 +589,7 @@ fn should_tag_the_merged_pages_of_a_mixed_document_as_ocr() {
     );
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn should_tag_the_text_of_a_picture_raster_as_ocr_in_a_native_document() {
     let mut state = state(ExtractionMethod::Native);

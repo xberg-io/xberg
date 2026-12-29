@@ -99,7 +99,6 @@ fn render_page_reporting_warnings<T>(
 /// `processing_warnings` vary run to run on identical input (xberg-io/xberg#1851). rayon's
 /// indexed `collect` preserves `page_indices`' order, so merging afterwards needs no sort. ~keep
 #[cfg(all(
-    feature = "pdf",
     any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"),
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
@@ -131,7 +130,6 @@ pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
 /// [`par_render_pages_collecting_warnings`] for a caller that keeps the pages that rendered when
 /// others fail; each page comes with its own warnings.
 #[cfg(all(
-    feature = "pdf",
     any(feature = "ocr", feature = "ocr-pipeline"),
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
@@ -223,7 +221,7 @@ pub(crate) fn get_page_dimensions_pt(doc: &xberg_native_pdf::PdfDocument, page_i
 ///
 /// Returns `None` for a degenerate page box or an empty raster so callers keep their
 /// "resolution unknown" behaviour instead of adopting a fabricated one.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn rendered_page_dpi(rendered_width_px: u32, page_width_pt: f32) -> Option<f64> {
     /// Points per inch in PDF user space: a MediaBox is expressed in these units, so a page's
     /// width in inches is its width in points divided by this.
@@ -245,7 +243,7 @@ pub(crate) fn rendered_page_dpi(rendered_width_px: u32, page_width_pt: f32) -> O
 /// orientation, so the OCR image axes already align with the MediaBox: the
 /// mapping is a pure scale plus a y flip. Scaling from the actual rendered
 /// size keeps it correct when [`choose_safe_dpi`] reduced the render DPI.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[cfg_attr(
     not(any(
         feature = "ocr",
@@ -281,7 +279,7 @@ pub(crate) fn pixel_bbox_to_pdf_points(
     }
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 mod pixel_bbox_tests {
     use super::pixel_bbox_to_pdf_points;
     use crate::types::BoundingBox;
@@ -398,7 +396,7 @@ pub(crate) fn get_page_rotations(doc: &xberg_native_pdf::PdfDocument, page_count
 ///
 /// Returns all-zero rotations if the document cannot be opened: this is a rendering hint,
 /// and a document that will not open fails for better reasons elsewhere.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
+#[cfg(all(feature = "ocr-pipeline", feature = "layout-detection"))]
 pub(crate) fn get_page_rotations_from_bytes(
     content: &bytes::Bytes,
     page_count: usize,
@@ -517,7 +515,7 @@ pub(crate) fn normalize_rendered_page_for_ocr(
 
 #[cfg(any(
     feature = "layout-detection",
-    all(test, any(feature = "ocr", feature = "ocr-pipeline"))
+    all(test, feature = "ocr-pipeline")
 ))]
 pub(crate) fn normalize_rendered_page_for_ocr_with_security_limits(
     png_data: Vec<u8>,
@@ -744,7 +742,7 @@ pub(crate) struct OcrRasterDpi {
     requested: u32,
     actual: u32,
     budget_clamped: bool,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) type0_ink_loss: bool,
 }
 
@@ -752,7 +750,7 @@ pub(crate) struct OcrRasterDpi {
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
 pub(crate) type OcrRasterDpis = ahash::AHashMap<usize, OcrRasterDpi>;
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 impl OcrRasterDpi {
     pub(crate) fn empty_text_warning(self, page_index: usize) -> Option<ProcessingWarning> {
         self.budget_clamped.then(|| {
@@ -773,7 +771,7 @@ impl OcrRasterDpi {
 
 #[cfg(any(
     feature = "layout-detection",
-    all(test, any(feature = "ocr", feature = "ocr-pipeline"))
+    all(test, feature = "ocr-pipeline")
 ))]
 pub(crate) fn render_pdf_ocr_page_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
@@ -795,7 +793,7 @@ pub(crate) fn render_pdf_ocr_page_with_dpi(
 
 #[cfg(any(
     feature = "layout-detection",
-    all(test, any(feature = "ocr", feature = "ocr-pipeline"))
+    all(test, feature = "ocr-pipeline")
 ))]
 pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
     doc: &xberg_native_pdf::PdfDocument,
@@ -819,7 +817,7 @@ pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
 
 /// [`render_pdf_ocr_page_with_budget_evidence`] as the straight RGB8 pixels its PNG decodes to,
 /// without the PNG encode and decode.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
@@ -869,7 +867,7 @@ pub(crate) fn render_pdf_ocr_rgb8_page_without_text(
 ///
 /// Returns `None` when the page geometry cannot be read; the caller then leaves admission to the
 /// normal render failure path.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn planned_pdf_ocr_render_dimensions(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
@@ -955,13 +953,13 @@ fn render_pdf_ocr_page_through<T>(
             )
         })
     })?;
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     let _ = type0_ink_loss;
     let raster_dpi = OcrRasterDpi {
         requested: requested.max(1) as u32,
         actual: dpi,
         budget_clamped: dpi < requested.max(1) as u32 && (planned < requested || dpi < options.dpi),
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         type0_ink_loss,
     };
     if raster_dpi.budget_clamped {
@@ -1538,7 +1536,7 @@ pub fn pdf_page_proven_source_dpi(pdf_bytes: &[u8], page_index: usize, password:
 /// with complex paths may exercise additional failure modes in the rasterizer.
 /// This is a known limitation of the in-memory test; a real repro PDF from #1078
 /// was used during manual verification.
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 pub(crate) fn build_minimal_pdf_with_mediabox(w: f32, h: f32) -> Vec<u8> {
     let mut buf = Vec::<u8>::new();
     buf.extend_from_slice(b"%PDF-1.4\n");
@@ -1576,11 +1574,7 @@ pub(crate) fn build_minimal_pdf_with_mediabox(w: f32, h: f32) -> Vec<u8> {
 /// scan with a stamp; with many it is a figure on a text page.
 // GH#1835: every caller of this fixture builder lives behind the OCR or layout-detection
 // feature sets, so `all(test, pdf)` left it unused on a `pdf`-only test build. ~keep
-#[cfg(all(
-    test,
-    feature = "pdf",
-    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
-))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")))]
 pub(crate) fn build_full_page_raster_pdf(
     page_pt: (f32, f32),
     image_px: (u32, u32),
@@ -1664,7 +1658,7 @@ pub(crate) fn build_full_page_raster_pdf(
 ///
 /// Each glyph is drawn with its own `Td`, so ink positions are independent of
 /// advance widths. Poppler renders every cell of this exact layout.
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 pub(crate) fn build_dotsection_cff_pdf() -> Vec<u8> {
     const CFF: &[u8] = include_bytes!("testdata/dotsection_test_font.cff");
     const DIFFERENCES: &str = "[ 33 /exclam 44 /comma 46 /period 58 /colon 59 /semicolon \
@@ -1732,14 +1726,14 @@ pub(crate) fn build_dotsection_cff_pdf() -> Vec<u8> {
 
 /// Char codes of the dotsection-carrying glyphs in [`build_dotsection_cff_pdf`]:
 /// i, j, period, colon, semicolon, exclam, question.
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 pub(crate) const DOTSECTION_ROW: &[u8] = &[105, 106, 46, 58, 59, 33, 63];
 
 /// Char codes of the control glyphs (no dotsection): l, n, comma.
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 pub(crate) const CONTROL_ROW: &[u8] = &[108, 110, 44];
 
-#[cfg(all(test, feature = "pdf"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1783,7 +1777,7 @@ mod tests {
     /// the actual default the PDF OCR route requests is `effective_pdf_render_dpi`, #1577) is
     /// 1275px wide, and that must read back as 150 — not as the 72 the preprocessor assumes
     /// when nobody tells it otherwise.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn should_derive_render_dpi_from_raster_width_and_mediabox() {
         assert_eq!(rendered_page_dpi(1275, 612.0), Some(150.0));
@@ -1791,7 +1785,7 @@ mod tests {
 
     /// The same derivation on a reduced render: a 20000pt-wide sheet 10000px wide was rendered
     /// at 36 DPI, whatever DPI was asked for.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn should_derive_reduced_render_dpi_when_safe_dpi_clamped_the_page() {
         assert_eq!(rendered_page_dpi(10_000, 20000.0), Some(36.0));
@@ -1799,7 +1793,7 @@ mod tests {
 
     /// A degenerate MediaBox or an empty raster yields no resolution at all, so the caller
     /// keeps its "unknown" behaviour instead of dividing by zero into an infinite DPI.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn should_return_none_when_page_box_or_raster_is_degenerate() {
         assert_eq!(rendered_page_dpi(1275, 0.0), None);
@@ -2255,7 +2249,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn test_rotate_dynamic_image_0_degrees_is_noop() {
         let img = image::DynamicImage::new_rgb8(100, 150);
@@ -2263,7 +2257,7 @@ mod tests {
         assert_eq!((rotated.width(), rotated.height()), (100, 150));
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn test_rotate_dynamic_image_90_degrees_swaps_dimensions() {
         let img = image::DynamicImage::new_rgb8(100, 150);
@@ -2271,7 +2265,7 @@ mod tests {
         assert_eq!((rotated.width(), rotated.height()), (150, 100));
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn test_rotate_dynamic_image_180_degrees_keeps_dimensions() {
         let img = image::DynamicImage::new_rgb8(100, 150);
@@ -2279,7 +2273,7 @@ mod tests {
         assert_eq!((rotated.width(), rotated.height()), (100, 150));
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn test_rotate_dynamic_image_270_degrees_swaps_dimensions() {
         let img = image::DynamicImage::new_rgb8(100, 150);

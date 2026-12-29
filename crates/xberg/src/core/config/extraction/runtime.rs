@@ -63,7 +63,7 @@ pub struct ExtractionRuntime {
 
 impl ExtractionRuntime {
     /// Report the warnings of a page render to the document being extracted.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn record_render_warnings(&self, warnings: Vec<crate::types::ProcessingWarning>) {
         if let Some(sink) = &self.render_warnings {
             sink.extend(warnings);

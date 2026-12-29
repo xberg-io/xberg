@@ -17,20 +17,20 @@ use std::path::PathBuf;
 #[cfg(feature = "otel")]
 use tracing::Instrument;
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 use crate::core::extractor::time_limit;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 use std::future::Future;
 use std::sync::Arc;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 use std::time::Duration;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 use web_time::Instant;
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 type PendingBatchItem = (usize, ExtractInput, String);
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn scope_batch_input_progress<F, T>(
     progress: Arc<dyn crate::engine::seams::ProgressSink>,
     index: usize,
@@ -505,7 +505,7 @@ async fn extract_batch_scoped(
 /// needs every result of a pass in hand to find the next URLs, so inputs run in windows of
 /// [`RECURSIVE_STREAM_WINDOW`] and each window is delivered as one combined output; URLs found
 /// by a window are numbered after the original inputs.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(super) async fn extract_batch_streaming(
     inner: &super::EngineInner,
     inputs: Vec<ExtractInput>,
@@ -536,12 +536,12 @@ pub(super) async fn extract_batch_streaming(
 
 /// Inputs extracted per buffered pass when document URLs are followed recursively, which needs
 /// every result of a pass in hand to find the next URLs. Bounds the results held at once.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 const RECURSIVE_STREAM_WINDOW: usize = 16;
 
 /// Run the buffered path over windows of [`RECURSIVE_STREAM_WINDOW`] inputs and deliver each
 /// window's combined output, with indices rewritten to positions in the whole input list.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn extract_batch_streaming_in_windows(
     inner: &super::EngineInner,
     inputs: Vec<ExtractInput>,
@@ -609,7 +609,7 @@ async fn extract_batch_items(
     // batch exceed the recursion limit proving `Send`. That bit the generated
     // xberg-node binding (`run_bounded_batch_tasks`), which cannot carry a
     // `#![recursion_limit]` of its own because it is regenerated from scratch. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let batch: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>> + Send>> =
         Box::pin(extract_batch_concurrent(inner, inputs, config, None, None, cache));
 
@@ -698,7 +698,7 @@ async fn extract_batch_sequential(
     Ok(output)
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn extract_batch_concurrent(
     inner: &super::EngineInner,
     inputs: Vec<ExtractInput>,
@@ -964,7 +964,7 @@ fn resolve_engine_batch_execution_plan(
     resolve_engine_batch_execution_plan_for(config, classify_layout_batch(config, inputs), inputs.len())
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn resolve_pending_batch_execution_plan(
     config: &ExtractionConfig,
     pending: &VecDeque<PendingBatchItem>,
@@ -996,12 +996,12 @@ fn resolve_url_batch_execution_plan(
     plan
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn should_prioritize_pending_batch_items(pending_count: usize, workers: usize) -> bool {
     workers > 1 && pending_count > workers
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn prioritize_pending_batch_items(
     pending: VecDeque<PendingBatchItem>,
     base_config: &ExtractionConfig,
@@ -1066,13 +1066,13 @@ async fn prioritize_pending_batch_items(
     reorder_pending_batch_items(pending, &costs)
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn metadata_size_hint(position: usize, path: PathBuf) -> (usize, Option<u64>) {
     let cost = tokio::fs::metadata(path).await.ok().map(|metadata| metadata.len());
     (position, cost)
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn local_batch_path(input: &ExtractInput, config: &ExtractionConfig) -> Option<PathBuf> {
     let uri = input.uri.as_deref()?;
     if uri.starts_with(HTTP_SCHEME) || uri.starts_with(HTTPS_SCHEME) {
@@ -1087,7 +1087,7 @@ fn local_batch_path(input: &ExtractInput, config: &ExtractionConfig) -> Option<P
     config.url.allow_local_file_inputs.then(|| PathBuf::from(uri))
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn reorder_pending_batch_items(
     pending: VecDeque<PendingBatchItem>,
     costs: &[Option<u64>],
@@ -1114,7 +1114,7 @@ fn reorder_pending_batch_items(
     scheduled.into_iter().flatten().collect()
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn classify_layout_batch<'a>(
     config: &ExtractionConfig,
     inputs: impl IntoIterator<Item = &'a ExtractInput>,
@@ -1220,7 +1220,7 @@ fn uri_pdf_evidence(uri: &str) -> PdfBatchEvidence {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn resolve_engine_batch_execution_plan_for(
     config: &ExtractionConfig,
     layout_workload: crate::core::config::concurrency::LayoutBatchWorkload,
@@ -1236,7 +1236,7 @@ fn resolve_engine_batch_execution_plan_for(
 
 /// Wait for one slot of the batch's shared concurrency budget; `None` only if the semaphore is closed,
 /// which never happens while the batch owns it, and then the work proceeds unbounded rather than failing.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn acquire_budget_permit(budget: &tokio::sync::Semaphore) -> Option<tokio::sync::SemaphorePermit<'_>> {
     budget.acquire().await.ok()
 }
@@ -1262,12 +1262,12 @@ where
 }
 
 /// Per-item sink of a streamed batch: receives each item's output the moment it completes.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(super) type BatchItemSink = dyn FnMut(ExtractionResult) + Send;
 
 /// The output a finished batch item contributes: its extraction output, or a result carrying
 /// only its error.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn batch_item_output(item: BatchItemResult) -> ExtractionResult {
     match item.result {
         Ok(output) => output,
@@ -1289,7 +1289,7 @@ const SHARED_URL_STREAM_WINDOW: usize = 16;
 
 /// Hand one finished item to the batch sink. The per-item and shared-URL phases share the sink;
 /// the lock is never held across an await.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn deliver_to_sink(sink: &std::sync::Mutex<&mut BatchItemSink>, item: BatchItemResult) {
     let mut sink = sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     (*sink)(batch_item_output(item));
@@ -1298,7 +1298,7 @@ fn deliver_to_sink(sink: &std::sync::Mutex<&mut BatchItemSink>, item: BatchItemR
 /// Like [`run_bounded_batch_tasks`], but when `sink` is set each item is handed to it as it
 /// completes and is not retained, so the returned vector is empty. `identity` names the index and
 /// source of an item, which report its task when the task itself fails to join.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn run_bounded_batch_tasks_with<T, I, F, Fut>(
     mut pending: VecDeque<T>,
     max_concurrent: usize,
@@ -1629,7 +1629,7 @@ fn duplicate_construction_error(error: &XbergError) -> XbergError {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 struct BatchItemResult {
     index: usize,
     source: String,
@@ -1639,12 +1639,12 @@ struct BatchItemResult {
 /// The wait of a batch timer around one input. The extraction runs under the same `limit` and
 /// returns the pages it holds within the grace, so this timer is only the backstop for work that
 /// limit does not reach, such as a URL fetch.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn outer_limit(limit: Duration) -> Duration {
     limit.saturating_add(time_limit::PARTIAL_RESULT_GRACE)
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn run_batch_item<F, Fut>(
     index: usize,
     source: String,
@@ -1686,7 +1686,7 @@ where
 }
 
 /// Merge the finished items of a batch into `output` in input order.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn append_batch_items(output: &mut ExtractionResult, items: Vec<Option<BatchItemResult>>) {
     for item in items.into_iter().flatten() {
         match item.result {
@@ -1805,7 +1805,7 @@ fn effective_input_config<'a>(
 /// Resolve config for batch items, taking Arc<ExtractionConfig> to avoid unnecessary clones.
 /// When there are no per-item overrides, this returns Arc::clone (cheap reference increment)
 /// rather than cloning the inner ExtractionConfig.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn resolve_input_config_arc(
     input: &ExtractInput,
     base_config: &Arc<ExtractionConfig>,
@@ -1816,7 +1816,7 @@ fn resolve_input_config_arc(
     })
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn resolve_batch_input_config(
     input: &ExtractInput,
     base_config: &Arc<ExtractionConfig>,
@@ -1837,7 +1837,7 @@ fn resolve_batch_input_config(
     Ok(Arc::new(resolved))
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn resolve_batch_base_config(base_config: &Arc<ExtractionConfig>, thread_budget: usize) -> Arc<ExtractionConfig> {
     if base_config.thread_budget() == thread_budget {
         return Arc::clone(base_config);

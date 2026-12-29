@@ -649,7 +649,7 @@ pub(crate) fn render_cells_markdown(cells: &[Vec<String>], has_header: bool) -> 
     out
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) fn render_headerless_table_markdown(cells: &[Vec<String>]) -> String {
     let mut out = String::new();
     render_table_markdown_rows(&mut out, cells, false);

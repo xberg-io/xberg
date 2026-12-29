@@ -2,7 +2,7 @@
 
 use ahash::{AHashMap, AHashSet};
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use super::ink_probe;
 #[cfg(all(
     feature = "layout-detection",
@@ -17,12 +17,12 @@ use super::native_routing::NativeOnlyLayoutInputs;
 use super::native_routing::{
     NativePageSources, OcrRouteInputs, OcrRoutingState, adopt_mixed_run, read_within_limit, restore_discarded_pages,
 };
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use super::page_model::MixedOcrPages;
 use super::page_model::WholePageOcr;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use super::picture_layer;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use super::unreadable_script;
 use super::{
     PageOcrLayoutContext, automatic_page_acceptance_supported, dropped_script_warnings, ensure_pdf_not_cancelled,
@@ -43,9 +43,9 @@ struct AutoGate {
     total_chars: usize,
     alnum_ws_chars: usize,
     alnum_ws_ratio: f64,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     probe_reads: Option<std::sync::Arc<ocr::read_reuse::ProbeReads>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     picture_candidates: Vec<u32>,
 }
 
@@ -85,7 +85,7 @@ pub(super) async fn route_auto_fallback(
         route.tables = &[];
     }
     let (decision, thresholds) = independent_gate_decision(route, &native_text, scope);
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let mut hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
     let independent = (decision, thresholds);
     let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, independent, no_text).await?;
@@ -110,7 +110,7 @@ pub(super) async fn route_auto_fallback(
                 ocr_fallback = gate.fallback,
                 "Skipping OCR: pre-rendered structured doc available with substantive native text"
             );
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             {
                 let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
                 hidden_layers.reads.extend(probe);
@@ -119,7 +119,7 @@ pub(super) async fn route_auto_fallback(
         }
         ocr::OcrGateOutcome::RunFallback => run_whole_document_fallback(route, routing, native_text, &gate).await?,
         ocr::OcrGateOutcome::RunFallbackOnPages(pages) => {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             {
                 let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &pages).await?;
                 hidden_layers.reads.extend(probe);
@@ -140,9 +140,9 @@ pub(super) async fn route_auto_fallback(
             }
             routed
         }
-        #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+        #[cfg(not(ocr_native))]
         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         ocr::OcrGateOutcome::UseNative => {
             let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
             hidden_layers.reads.extend(probe);
@@ -150,7 +150,7 @@ pub(super) async fn route_auto_fallback(
         }
     };
     // The flagged pages are the only reason for this route: without them no layer is probed. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     if scope == GateScope::ProsePictures
         && !flagged.is_empty()
         && flagged
@@ -159,9 +159,9 @@ pub(super) async fn route_auto_fallback(
     {
         hidden_layers.reads = HiddenLayerReads::default();
     }
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let routed = put_hidden_layer_reads(route.boundaries, routing, routed, hidden_layers.reads);
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let routed = read_picture_pages(route, routing, routed, &gate).await?;
     Ok(routed)
 }
@@ -209,7 +209,7 @@ fn independent_gate_decision(
 
 /// Whether the fallback that `decision` selects reads `page`: every page when it falls back for the
 /// whole document, the failing pages otherwise.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn gate_reads_page(decision: &ocr::OcrFallbackDecision, page: u32) -> bool {
     decision.fallback
         && (decision.whole_doc_failure || decision.failing_pages.is_empty() || decision.failing_pages.contains(&page))
@@ -217,17 +217,16 @@ fn gate_reads_page(decision: &ocr::OcrFallbackDecision, page: u32) -> bool {
 
 async fn evaluate_auto_gate(
     route: &mut OcrRouteInputs<'_>,
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))]
-    routing: &mut OcrRoutingState,
+    #[cfg_attr(not(ocr_native), allow(unused_variables))] routing: &mut OcrRoutingState,
     native_text: &str,
     scope: GateScope,
     (mut decision, thresholds): (ocr::OcrFallbackDecision, crate::core::config::OcrQualityThresholds),
     no_text: &[u32],
 ) -> Result<(ocr::OcrGateOutcome, AutoGate)> {
     let boundaries = route.boundaries;
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let mut script = probe_native_script(route, routing, native_text, &mut decision).await?;
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     let mut script = ScriptProbe {
         native_script_pages: Vec::new(),
         refused_layer_pages: Vec::new(),
@@ -274,7 +273,7 @@ async fn evaluate_auto_gate(
     let page_count = page_count.filter(|_| route.outlined_ocr_pages.uncovered.is_empty());
     flag_table_marker_pages(route, &mut decision, page_count);
     flag_no_text_pages(&mut decision, no_text, page_count);
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     script
         .picture_candidates
         .retain(|page| !decision.failing_pages.contains(page));
@@ -298,9 +297,9 @@ async fn evaluate_auto_gate(
             total_chars,
             alnum_ws_chars,
             alnum_ws_ratio,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: script.probe_reads,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             picture_candidates: script.picture_candidates,
         },
     ))
@@ -408,13 +407,13 @@ pub(crate) fn layer_holds_no_text(layer: &str) -> bool {
 struct ScriptProbe {
     native_script_pages: Vec<u32>,
     refused_layer_pages: Vec<u32>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     probe_reads: Option<std::sync::Arc<ocr::read_reuse::ProbeReads>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     picture_candidates: Vec<u32>,
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 async fn probe_native_script(
     route: &OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
@@ -715,7 +714,7 @@ fn hold_markdown_inputs(route: &mut OcrRouteInputs<'_>, gate: &AutoGate) -> Held
 
 async fn read_whole_document(
     route: &mut OcrRouteInputs<'_>,
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))] gate: &AutoGate,
+    #[cfg_attr(not(ocr_native), allow(unused_variables))] gate: &AutoGate,
     native_text: &str,
 ) -> ocr::OcrRunResult<WholePageOcr> {
     let (content, config, path, layout_pages) = (route.content, route.config, route.path, route.layout_pages);
@@ -726,7 +725,7 @@ async fn read_whole_document(
     // silently suppress page OCR on scanned PDFs, leaving `pages[].content`
     // empty (#1576). `RunFallbackOnPages` below has never read this field;
     // this now matches it. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let release_reads = gate
         .probe_reads
         .as_ref()
@@ -738,7 +737,7 @@ async fn read_whole_document(
         path,
         PageOcrLayoutContext {
             pages: layout_pages,
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            #[cfg(feature = "layout-detection")]
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
             hints,
         },
@@ -750,7 +749,7 @@ async fn read_whole_document(
         route.layout.acceleration_override.take(),
     )
     .await;
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     drop(release_reads);
     whole_read
 }
@@ -792,12 +791,12 @@ fn whole_read_hints(route: &OcrRouteInputs<'_>, gate: &AutoGate, native_text: &s
         hints.native_page_layers =
             ocr::layers_without_refused(hints.native_page_layers.take(), &gate.refused_layer_pages);
         // Set only for a one-page document, so a refused page is that page. ~keep
-        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         {
             hints.single_native_type0_page = None;
         }
     }
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     if let Some(reads) = &gate.probe_reads {
         hints.get_or_insert_with(Default::default).probe_reads = Some(std::sync::Arc::clone(reads));
     }
@@ -1234,7 +1233,7 @@ async fn run_targeted_pages_ocr(
     } else {
         route.probe_layout_inputs.as_ref()
     };
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let selected_run = ocr::extract_mixed_ocr_native_with_probe_reads(
         native_text,
         bounds,
@@ -1257,7 +1256,7 @@ async fn run_targeted_pages_ocr(
         ),
     )
     .await;
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     let selected_run = ocr::extract_mixed_ocr_native_with_band_pages(
         native_text,
         bounds,
@@ -1349,13 +1348,13 @@ fn hidden_layer_probe_layout<'a>(route: &'a OcrRouteInputs<'_>) -> ocr::HiddenLa
     }
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn scanned_pages<'a>(route: &'a OcrRouteInputs<'_>) -> impl Iterator<Item = u32> + 'a {
     let pages = route.pdf_metadata.pdf_specific.scanned_pages.as_deref();
     pages.unwrap_or(&[]).iter().copied()
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 async fn probe_hidden_layers(
     route: &OcrRouteInputs<'_>,
     native_text: &str,
@@ -1384,7 +1383,7 @@ async fn probe_hidden_layers(
 
 /// What a run of the hidden-layer probe put in place of the layers it replaced, kept apart from the routing
 /// state until the route decides which of those pages keep the probe's read.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[derive(Default)]
 struct HiddenLayerReads {
     pages: ahash::AHashMap<u32, String>,
@@ -1395,7 +1394,7 @@ struct HiddenLayerReads {
     page_failures: Vec<crate::types::OcrPageFailure>,
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 impl HiddenLayerReads {
     /// The probe's text and its reads. The structured page documents let the renderer replace the hidden
     /// layer with the same paragraphs as the page content, and let Plain write a table as rows and not as
@@ -1471,7 +1470,7 @@ impl HiddenLayerReads {
 }
 
 /// The pages the hidden-layer probe judged before the band rule, and the reads it put in place of their layers.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 struct HiddenLayerJudgement {
     judged: Vec<u32>,
     reads: HiddenLayerReads,
@@ -1482,7 +1481,7 @@ struct HiddenLayerJudgement {
 /// reads the others: a font the probe cannot audit, or a layer that holds words the read lacks. A long
 /// hidden layer is judged only here, so the probe leaves it native when it does not replace it. A page
 /// that the quality gate sends to OCR is not probed: the fallback reads it. ~keep
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 async fn judge_hidden_layers_first(
     route: &mut OcrRouteInputs<'_>,
     native_text: &str,
@@ -1530,7 +1529,7 @@ async fn judge_hidden_layers_first(
 
 /// Puts the probe's reads in place of their pages in the routed text. A page the route read itself keeps
 /// that read with its tables, and a whole-document read holds every page. ~keep
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 fn put_hidden_layer_reads(
     boundaries: Option<&[crate::types::PageBoundary]>,
     routing: &mut OcrRoutingState,
@@ -1556,7 +1555,7 @@ fn put_hidden_layer_reads(
     (text, ExtractionMethod::Mixed)
 }
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 async fn read_picture_pages(
     route: &OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
@@ -1630,7 +1629,7 @@ mod outlined_pages_tests {
         }
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     #[test]
     fn the_fallback_reads_the_failing_pages_or_every_page_and_never_an_accepted_document() {
         assert!(gate_reads_page(&decision(vec![2], false), 2), "a selected page");
@@ -1759,13 +1758,7 @@ mod outlined_pages_tests {
     }
 }
 
-#[cfg(all(
-    test,
-    feature = "pdf",
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "native_auto_route/band_route_tests.rs"]
 mod band_route_tests;
 
@@ -1776,7 +1769,7 @@ mod band_route_tests;
     test,
     feature = "layout-detection",
     feature = "formula-recognition",
-    any(feature = "ocr", feature = "ocr-pipeline")
+    feature = "ocr-pipeline"
 ))]
 mod held_inputs_tests {
     use super::super::extraction::OutlinedPages;
@@ -1847,9 +1840,9 @@ mod held_inputs_tests {
             total_chars: 0,
             alnum_ws_chars: 0,
             alnum_ws_ratio: 0.0,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             picture_candidates: Vec::new(),
         };
         hold_markdown_inputs(&mut route, &gate).map(|(_, _, held)| held.map(|held| held.provider))
@@ -1866,7 +1859,7 @@ mod held_inputs_tests {
     }
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 #[path = "native_auto_route/usage_tests.rs"]
 mod usage_tests;
 

@@ -67,7 +67,7 @@ pub(crate) const VERBATIM_HTML_ATTRIBUTE: &str = "xberg:internal:verbatim-html";
 /// The text the heading map counts for an OCR element of a merged page, one line for each line of the
 /// element: the first read's text where the second read reworded it, empty where only the second read
 /// holds the element. An element without it counts its own text.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) const OCR_HEADING_TEXT_ATTRIBUTE: &str = "xberg:internal:ocr-heading-text";
 
 const SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE: &str = "xberg:internal:suppress-image-ocr-render";
@@ -456,14 +456,14 @@ pub struct InternalDocument {
     /// the page document is final. `None` for every non-OCR document, and for an OCR'd page
     /// whose render raster was degenerate (0x0).
     #[serde(skip)]
-    #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+    #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
     pub ocr_coordinate_frame: Option<OcrPageCoordinateFrame>,
 
     /// Set by an OCR backend when detected tables claimed every text element of this page
     /// (#1571), so the page text holds only lines the tables already carry. Never crosses the
     /// plugin-bridge JSON wire format.
     #[serde(skip)]
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     pub ocr_text_claimed_by_tables: bool,
 
     /// The words of each line of the hOCR read this document comes from, with their boxes. All lines are of
@@ -473,7 +473,7 @@ pub struct InternalDocument {
     /// words, so a line that any other edit changed matches no read. Empty for every other document. Never
     /// crosses the plugin-bridge JSON wire format.
     #[serde(skip)]
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     pub ocr_word_lines: Vec<Vec<OcrWordBox>>,
 }
 
@@ -685,11 +685,11 @@ impl InternalDocument {
             code_intelligence: None,
             pdf_page_coordinate_frames: Vec::new(),
             ocr_page_coordinate_frames: Vec::new(),
-            #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+            #[cfg(all(feature = "ocr-pipeline", feature = "pdf"))]
             ocr_coordinate_frame: None,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             ocr_text_claimed_by_tables: false,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            #[cfg(feature = "ocr-pipeline")]
             ocr_word_lines: Vec::new(),
         }
     }
@@ -824,7 +824,7 @@ impl PartialEq for WithoutTableLines {
 /// Which read an element's text, or a table's cells, came from.
 #[cfg_attr(alef, alef(skip))]
 #[cfg_attr(
-    not(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))),
+    not(all(feature = "pdf", feature = "ocr-pipeline")),
     allow(dead_code)
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -988,7 +988,7 @@ impl InternalElement {
         // Native OCR backends enable `ocr-pipeline` without `ocr` or `pdf`; their
         // image unbinarized retry calls `with_index`. `ocr-wasm` on wasm32 has no caller. ~keep
         all(not(target_arch = "wasm32"), feature = "ocr-pipeline"),
-        all(feature = "pdf", feature = "ocr-pipeline"),
+        pdf_ocr,
         feature = "liter-llm",
         feature = "candle-trocr",
         feature = "candle-paddleocr-vl",
@@ -1007,7 +1007,7 @@ impl InternalElement {
     ///
     /// Only called by the PDF OCR merge planner (`extractors::pdf::ocr`); dead in
     /// builds that enable `ocr`/`ocr-pipeline` without `pdf`. ~keep
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn suppress_image_ocr_rendering(&mut self) {
         self.attributes
             .get_or_insert_with(AHashMap::new)
@@ -1162,7 +1162,7 @@ impl InternalElement {
 
     /// Remove and return the literal source list-marker text, for an item that stops being a
     /// list item.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn take_list_item_source_label(&mut self) -> Option<String> {
         self.attributes.as_mut()?.remove(LIST_ITEM_SOURCE_LABEL_ATTRIBUTE)
     }
