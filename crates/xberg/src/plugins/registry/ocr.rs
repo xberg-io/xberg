@@ -49,16 +49,34 @@ pub(crate) fn uses_stock_tesseract_profile(plugins: &crate::plugins::set::Plugin
         || declared_capabilities(plugins, backend).is_some_and(|capabilities| capabilities.stock_tesseract_profile)
 }
 
-/// Whether `backend` levels the raster itself: PaddleOCR, Sceptre, or a registered backend that
-/// declares [`deskews_raster`](crate::plugins::OcrCapabilities::deskews_raster).
+/// For a backend that levels its input, whether PDF validation should require an explicit
+/// deskew request before refusing the read. Built-ins honor the fixed-frame hint. A custom
+/// backend that declares its own deskew can also act on shared preprocessing, even if it
+/// took a built-in name. Undeclared replacements retain their name's legacy default.
 #[cfg(feature = "pdf")]
-pub(crate) fn deskews_raster(plugins: &crate::plugins::set::PluginSet, backend: &str) -> bool {
-    backend_is(backend, PADDLE_OCR)
-        || backend_is(backend, SCEPTRE)
-        || declared_capabilities(plugins, backend).is_some_and(|capabilities| capabilities.deskews_raster)
+pub(crate) fn raster_deskew_requires_explicit_request(
+    plugins: &crate::plugins::set::PluginSet,
+    backend: &str,
+) -> Option<bool> {
+    let registry = plugins.ocr();
+    let registered = {
+        let registry = registry.read();
+        registry.resolve_key(backend).and_then(|key| {
+            Some((
+                Arc::clone(registry.backends.get(key)?),
+                registry.builtin_names.contains(key),
+            ))
+        })
+    };
+    if let Some((instance, builtin)) = registered
+        && instance.capabilities().deskews_raster
+    {
+        return Some(builtin);
+    }
+    (backend_is(backend, PADDLE_OCR) || backend_is(backend, SCEPTRE)).then_some(true)
 }
 
-#[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 fn declared_capabilities(
     plugins: &crate::plugins::set::PluginSet,
     backend: &str,
