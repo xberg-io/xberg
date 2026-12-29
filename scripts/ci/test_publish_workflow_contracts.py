@@ -2437,7 +2437,9 @@ def test_republish_validates_versions_before_moving_the_tag() -> None:
         assert run(["bash", "-c", steps[read]["run"]], Path(directory), {**env, "TAG": ""}).returncode != 0
 
 
-def run_dry_run_gate(artifacts: list[dict], runs: dict[int, dict]) -> subprocess.CompletedProcess[str]:
+def run_dry_run_gate(
+    artifacts: list[dict], runs: dict[int, dict], *, tagged_checkout: bool = False
+) -> subprocess.CompletedProcess[str]:
     [step] = [
         s
         for s in release_jobs(WORKFLOW)["prepare"]["steps"]
@@ -2458,6 +2460,12 @@ def run_dry_run_gate(artifacts: list[dict], runs: dict[int, dict]) -> subprocess
             "esac\n"
         )
         gh.chmod(0o755)
+        if tagged_checkout:
+            git_executable = root / "git"
+            git_executable.write_text(
+                '#!/bin/sh\n[ "$*" = "rev-parse --quiet --verify refs/tags/v2.0.0^{commit}" ] || exit 3\necho abc123\n'
+            )
+            git_executable.chmod(0o755)
         env = {
             **os.environ,
             "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
@@ -2489,6 +2497,11 @@ def test_a_real_release_requires_a_green_dry_run_of_the_same_commit() -> None:
         result = run_dry_run_gate(artifacts, runs)
         assert result.returncode == 1, (case, result.stdout, result.stderr)
         assert command in result.stdout, case
+
+    tagged = run_dry_run_gate([], {}, tagged_checkout=True)
+    assert tagged.returncode == 1, tagged.stdout + tagged.stderr
+    assert "gh workflow run publish.yaml --ref v2.0.0 -f tag=v2.0.0 -f ref=abc123 -f dry_run=true" in tagged.stdout
+    assert "<v2.0.0>" not in tagged.stdout
 
 
 def test_the_dry_run_gate_precedes_every_tag_and_release_mutation() -> None:
@@ -2526,6 +2539,32 @@ def test_the_dry_run_gate_precedes_every_tag_and_release_mutation() -> None:
             "github": {"event": {"client_payload": {"targets": ""}}},
         }
         assert evaluate_condition(recorded, context) is expected, (dry_run, targets)
+
+
+def test_direct_pubdev_requires_same_dry_run_proof_before_publishing() -> None:
+    workflow = yaml.safe_load(PUBDEV_WORKFLOW.read_text())
+    assert workflow["permissions"]["actions"] == "read"
+    steps = workflow["jobs"]["publish-pub"]["steps"]
+    checkout = next(step for step in steps if step.get("id") == "release-source")
+    gate = next(step for step in steps if step.get("name") == "Require a green dry run of this commit")
+    dart = next(step for step in steps if step.get("uses") == "dart-lang/setup-dart@v1")
+    publisher = next(step for step in steps if step.get("uses") == "xberg-io/actions/publish-pub@v1")
+    assert steps.index(checkout) < steps.index(gate) < steps.index(dart) < steps.index(publisher)
+    assert checkout["uses"] == "actions/checkout@v7"
+    assert checkout["with"]["ref"] == "${{ inputs.ref || github.ref_name }}"
+    assert "if" not in gate
+    assert gate["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "COMMIT": "${{ steps.release-source.outputs.commit }}",
+        "TAG": "${{ github.ref_name }}",
+    }
+
+    [parent_gate] = [
+        step for step in release_jobs(WORKFLOW)["prepare"]["steps"] if step.get("name") == gate["name"]
+    ]
+    # The stubbed parent tests exercise this exact inline Bash body in both workflows.
+    assert gate["shell"] == parent_gate["shell"]
+    assert gate["run"] == parent_gate["run"]
 
 
 def test_a_dry_run_fails_unless_it_builds_the_commit_it_names() -> None:
