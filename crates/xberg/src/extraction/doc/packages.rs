@@ -5,6 +5,17 @@ use crate::extractors::security::SecurityBudget;
 use crate::{Result, XbergError};
 use std::collections::BTreeSet;
 
+/// Only an exhausted optional scan can be discarded. Cancellation and other
+/// errors must still reach the caller.
+pub(super) fn iteration_limit(error: &XbergError) -> bool {
+    use crate::extractors::security::SecurityError;
+    matches!(
+        error,
+        XbergError::Security { source: Some(source), .. }
+            if matches!(source.downcast_ref::<SecurityError>(), Some(SecurityError::TooManyIterations { .. }))
+    )
+}
+
 const FIELD_TABLE_PAIR: usize = 16;
 
 fn integer(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -171,20 +182,23 @@ pub(super) fn read_packages(
     let mut reader = OleReader::new(limits.max_archive_size);
     let limit = config.max_embedded_file_bytes.unwrap_or(limits.max_archive_size as u64);
     let mut packages = Vec::new();
-    if ids.len() > limits.max_files_in_archive {
-        push_warning(
-            warnings,
-            super::DOC_WARNING_SOURCE,
-            "DOC embedded object count exceeds the configured limit",
-        );
-    }
-    for id in ids.into_iter().take(limits.max_files_in_archive) {
+    let mut candidates = 0;
+    for id in ids {
         crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
         let path = format!("/ObjectPool/_{id}/Package");
         let Ok(entry) = compound.entry(&path) else { continue };
         if !entry.is_stream() || entry.len() == 0 {
             continue;
         }
+        if candidates == limits.max_files_in_archive {
+            push_warning(
+                warnings,
+                super::DOC_WARNING_SOURCE,
+                "DOC embedded Package count exceeds the configured limit",
+            );
+            break;
+        }
+        candidates += 1;
         let cap = limit.min(limits.max_archive_size as u64);
         let Some(length) = usize::try_from(entry.len()).ok().filter(|len| *len as u64 <= cap) else {
             push_warning(
@@ -207,8 +221,13 @@ pub(super) fn read_packages(
         }
         let package = read_ole_package_stream(compound, &path, &mut reader, config);
         crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
-        if let Some((bytes, mime)) = package {
-            packages.push((path, bytes, mime));
+        match package {
+            Some((bytes, mime)) => packages.push((path, bytes, mime)),
+            None => push_warning(
+                warnings,
+                super::DOC_WARNING_SOURCE,
+                format!("Skipped '{path}': embedded Package could not be read or identified"),
+            ),
         }
     }
     Ok(packages)
@@ -417,7 +436,10 @@ mod tests {
             }),
             ..Default::default()
         };
-        let limited = extractor.extract_content(&bytes, "application/msword", &config).await.unwrap();
+        let limited = extractor
+            .extract_content(&bytes, "application/msword", &config)
+            .await
+            .unwrap();
         let children = limited.children.unwrap();
         assert_eq!(children.len(), 1);
         assert_eq!(children[0].result.content.trim(), "Live child text");
@@ -430,5 +452,79 @@ mod tests {
                 && warning.message.contains("/ObjectPool/_23/Package")
                 && warning.message.contains("shared embedded Package byte budget")
         }));
+    }
+
+    #[test]
+    fn only_nonempty_package_streams_count_toward_the_file_limit() {
+        use super::read_packages;
+        use crate::extractors::security::SecurityLimits;
+
+        let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        compound.create_storage("/ObjectPool").unwrap();
+        for id in [1, 2, 3] {
+            compound.create_storage(format!("/ObjectPool/_{id}")).unwrap();
+        }
+        compound.create_stream("/ObjectPool/_1/Package").unwrap();
+        for id in [2, 3] {
+            compound
+                .create_stream(format!("/ObjectPool/_{id}/Package"))
+                .unwrap()
+                .write_all(b"Example package text")
+                .unwrap();
+        }
+        compound.flush().unwrap();
+        let bytes = compound.into_inner().into_inner();
+        let mut compound = cfb::CompoundFile::open(Cursor::new(bytes.as_slice())).unwrap();
+        let limits = SecurityLimits {
+            max_files_in_archive: 1,
+            ..Default::default()
+        };
+        let config = ExtractionConfig::default();
+        let mut warnings = Vec::new();
+        let packages = read_packages(&mut compound, vec![0, 1, 2], &config, &limits, &mut warnings).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].0, "/ObjectPool/_2/Package");
+        assert!(warnings.is_empty());
+
+        let packages = read_packages(&mut compound, vec![0, 1, 2, 3], &config, &limits, &mut warnings).unwrap();
+        assert_eq!(packages.len(), 1);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains("Package count"));
+    }
+
+    #[test]
+    fn retains_parent_when_only_the_optional_package_scan_exhausts_iterations() {
+        use crate::extractors::security::SecurityLimits;
+
+        let bytes = document(0, Fields::Distinct);
+        let config = ExtractionConfig::default();
+        let extract = |max_iterations: usize, with_packages: bool| {
+            let limits = SecurityLimits {
+                max_iterations,
+                ..Default::default()
+            };
+            super::super::extract_doc(&bytes, None, &limits, true, None, with_packages.then_some(&config))
+        };
+        // Find the exact budget needed by the parent parser without the optional scan.
+        let (mut low, mut high) = (0, 100_000);
+        assert!(extract(high, false).is_ok());
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if extract(middle, false).is_ok() {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        let parent = extract(low, false).unwrap();
+        let scanned = extract(low, true).unwrap();
+        assert_eq!(scanned.text.content, parent.text.content);
+        assert!(scanned.packages.is_empty());
+        assert!(scanned.text.processing_warnings.iter().any(|warning| {
+            warning.source == "doc"
+                && warning.message.contains("Package extraction")
+                && warning.message.contains("iteration limit")
+        }));
+        assert!(!super::iteration_limit(&crate::XbergError::Cancelled));
     }
 }
