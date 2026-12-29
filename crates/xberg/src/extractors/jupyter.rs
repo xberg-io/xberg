@@ -16,7 +16,7 @@ use crate::core::config::{ExtractionConfig, JupyterCellRendering};
 #[cfg(feature = "notebook")]
 use crate::extractors::myst::{TextNotebook, TextNotebookCellType, preprocess_myst};
 #[cfg(feature = "notebook")]
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 #[cfg(feature = "notebook")]
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 #[cfg(feature = "notebook")]
@@ -177,7 +177,7 @@ impl JupyterExtractor {
     fn extract_notebook(content: &[u8], plain: bool) -> Result<NotebookContent> {
         let notebook: Value = serde_json::from_slice(content)
             .map_err(|e| crate::XbergError::parsing(format!("Failed to parse JSON: {}", e)))?;
-        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits::default());
+        let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits::default());
         budget.account_text(content.len())?;
         Self::extract_notebook_value(notebook, plain, true, &mut budget)
     }
@@ -1219,7 +1219,7 @@ impl JupyterExtractor {
         rendering: JupyterCellRendering,
         plain: bool,
     ) -> Option<InternalDocument> {
-        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits::default());
+        let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits::default());
         Self::build_internal_document_with_budget(notebook, rendering, plain, &[], &[], &mut budget)
             .ok()
             .flatten()
@@ -1504,7 +1504,7 @@ impl InternalDocumentExtractor for JupyterExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use crate::plugins::InternalDocumentExtractor;
 
     fn test_budget() -> SecurityBudget {

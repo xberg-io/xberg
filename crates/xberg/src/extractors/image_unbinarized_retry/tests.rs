@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::OcrConfidence;

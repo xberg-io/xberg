@@ -710,7 +710,7 @@ impl PageInput {
 
     /// The page as RGB pixels under `security_limits`. Decoding and copying a large page is slow,
     /// so call this on a blocking thread.
-    fn decode(self, security_limits: &crate::extractors::security::SecurityLimits) -> Result<image::RgbImage> {
+    fn decode(self, security_limits: &crate::security::SecurityLimits) -> Result<image::RgbImage> {
         match self {
             PageInput::Decoded(image) => Ok(image),
             PageInput::Encoded(bytes) => {
@@ -1450,7 +1450,7 @@ impl PaddleOcrBackend {
     /// Decode the page for orientation detection, off the async worker.
     async fn decode_for_orientation(
         input: PageInput,
-        security_limits: crate::extractors::security::SecurityLimits,
+        security_limits: crate::security::SecurityLimits,
     ) -> Result<image::RgbImage> {
         run_orientation_blocking(move || {
             input.decode(&security_limits).map_err(|error| crate::XbergError::Ocr {
@@ -1508,7 +1508,7 @@ impl PaddleOcrBackend {
         page: PageInput,
         language: &str,
         execution: PaddleOcrExecution,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
         ruled_repairs: RuledRepairs,
     ) -> Result<PaddlePageOcr> {
         let PaddleOcrExecution {
@@ -1847,7 +1847,7 @@ impl PaddleOcrBackend {
     /// The limits for decoding an image in this call (GH#1554): [`OcrConfig::security_limits`],
     /// which the extraction routes fill from `ExtractionConfig::security_limits`, else
     /// `SecurityLimits::default()`, never an unbounded check.
-    fn resolve_security_limits(config: &OcrConfig) -> crate::extractors::security::SecurityLimits {
+    fn resolve_security_limits(config: &OcrConfig) -> crate::security::SecurityLimits {
         config.security_limits.clone().unwrap_or_default()
     }
 
@@ -1894,7 +1894,7 @@ impl PaddleOcrBackend {
         page: PageInput,
         ocr_engine: &Arc<PaddleOcrEngine>,
         config: &PaddleOcrConfig,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
         deskew: bool,
         ruled_repairs: RuledRepairs,
     ) -> Result<PaddleRasterOcr> {
@@ -3941,7 +3941,7 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         let raster = Arc::new(crate::plugins::OcrRaster::from_rgb8(pixels.clone().into_raw(), 64, 48).unwrap());
-        let limits = crate::extractors::security::SecurityLimits::default();
+        let limits = crate::security::SecurityLimits::default();
 
         let from_raster = PageInput::Raster(Arc::clone(&raster)).decode(&limits).unwrap();
         let from_png = PageInput::Encoded(bytes::Bytes::from(png)).decode(&limits).unwrap();
@@ -3959,7 +3959,7 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         let raster = Arc::new(crate::plugins::OcrRaster::from_rgb8(pixels.into_raw(), 64, 48).unwrap());
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 64 * 48 * 3 - 1,
             ..Default::default()
         };
@@ -4161,11 +4161,11 @@ mod tests {
         let neither = OcrConfig::default();
         assert_eq!(
             PaddleOcrBackend::resolve_security_limits(&neither).max_content_size,
-            crate::extractors::security::SecurityLimits::default().max_content_size
+            crate::security::SecurityLimits::default().max_content_size
         );
 
         let inherited_only = OcrConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 200 * 1024 * 1024,
                 ..Default::default()
             }),
@@ -4201,7 +4201,7 @@ mod tests {
         assert!(matches!(default_error, crate::XbergError::Validation { .. }));
 
         let configured_config = OcrConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 200 * 1024 * 1024,
                 ..Default::default()
             }),

@@ -265,13 +265,13 @@ impl DocOrientationDetector {
     /// Returns the detected orientation (0°, 90°, 180°, 270°) and confidence.
     /// Thread-safe: can be called concurrently from multiple pages.
     pub(crate) fn detect(&self, image: &RgbImage) -> Result<OrientationResult> {
-        self.detect_with_security_limits(image, &crate::extractors::security::SecurityLimits::default())
+        self.detect_with_security_limits(image, &crate::security::SecurityLimits::default())
     }
 
     fn detect_with_security_limits(
         &self,
         image: &RgbImage,
-        security_limits: &crate::extractors::security::SecurityLimits,
+        security_limits: &crate::security::SecurityLimits,
     ) -> Result<OrientationResult> {
         validate_orientation_peak(image, security_limits)?;
         let session = self.get_or_init_session()?;
@@ -383,7 +383,7 @@ fn model_load_error(error: &dyn std::fmt::Display) -> XbergError {
 
 fn validate_orientation_peak(
     image: &RgbImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> Result<()> {
     let (width, height) = image.dimensions();
     let (resized_width, resized_height) = orientation_resize_dimensions(width, height)?;
@@ -729,7 +729,7 @@ mod tests {
     fn should_reject_extreme_aspect_resize_before_orientation_allocation() {
         let image = RgbImage::from_pixel(1, 10_000, image::Rgb([255, 255, 255]));
 
-        let error = validate_orientation_peak(&image, &crate::extractors::security::SecurityLimits::default())
+        let error = validate_orientation_peak(&image, &crate::security::SecurityLimits::default())
             .expect_err("resize-short expansion must be bounded before allocation");
 
         assert!(matches!(error, XbergError::Validation { .. }));

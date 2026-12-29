@@ -200,7 +200,14 @@ class ReachTests(ReachFixture):
         assert self.select() == ("none", [])
 
     def test_should_run_the_full_check_for_a_pinned_or_unmapped_path_beside_a_mapped_one(self) -> None:
-        for path in ("tools/check/run.py", "crates/xberg/src/core/mod.rs", f"{EXTR}/security.rs", "Cargo.lock"):
+        for path in (
+            "tools/check/run.py",
+            "crates/xberg/src/core/mod.rs",
+            f"{EXTR}/security.rs",
+            "crates/xberg/src/security/mod.rs",
+            "crates/xberg/src/security/ocr_call_budget.rs",
+            "Cargo.lock",
+        ):
             with self.subTest(path=path):
                 assert self.select(f"{EXTR}/alpha.rs", "docs/a.md", path)[0] == "full"
 

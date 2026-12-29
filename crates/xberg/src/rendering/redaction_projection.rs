@@ -1,4 +1,4 @@
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use comrak::nodes::{AstNode, NodeCode, NodeMath, NodeValue};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashSet};

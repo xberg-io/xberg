@@ -447,7 +447,7 @@ impl ProcessingDocument for DerivedResult {
             return Err(markup_output_changed(markup.kind));
         }
         let limit = config.security_limits.as_ref().map_or_else(
-            || crate::extractors::security::SecurityLimits::default().max_iterations,
+            || crate::security::SecurityLimits::default().max_iterations,
             |limits| limits.max_iterations,
         );
         crate::text::redaction::validate_nested_markup(&self.document, limit).map_err(|error| {
@@ -619,7 +619,7 @@ fn derive_observed(
         );
     }
     let mut observer = SurfaceCapture {
-        remaining_tag_proof: crate::extractors::security::SecurityLimits::default().max_iterations,
+        remaining_tag_proof: crate::security::SecurityLimits::default().max_iterations,
         html_heading_sources: html_heading_sources(
             &doc,
             matches!(output_format, crate::core::config::OutputFormat::Markdown),

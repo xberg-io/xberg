@@ -6,7 +6,7 @@
 use super::parser::HeaderFooterType;
 #[cfg(test)]
 use crate::extraction::ooxml_constants::WORDPROCESSINGML_NAMESPACE;
-use crate::extractors::security::{SecurityBudget, SecurityError};
+use crate::security::{SecurityBudget, SecurityError};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 

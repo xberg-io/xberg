@@ -16,7 +16,7 @@ use super::slide_order::{SlideOrder, is_slide_part, resolve_slide_order};
 use crate::core::diagnostics::push_warning;
 use crate::error::{Result, XbergError};
 use crate::extraction::package::{Package, optional};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::ProcessingWarning;
 use crate::utils::xml_utils::{is_xml_part, package_xml_to_utf8};
 

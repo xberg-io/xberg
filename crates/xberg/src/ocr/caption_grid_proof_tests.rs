@@ -1,5 +1,5 @@
 use super::{Rect, SourceElement, certify_figure_caption, certify_figure_caption_rows, follows_wrapped_caption_shape};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::formats::{OcrTable, OcrTableBoundingBox};
 use crate::types::{OcrBoundingGeometry, OcrElement, OcrElementLevel};
 

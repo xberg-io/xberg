@@ -7,7 +7,7 @@
 //! conversion pipeline so structural elements (like headings) are preserved.
 
 use crate::extraction::package::Package;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::types::ProcessingWarning;
 use ahash::AHashSet;
 use std::borrow::Cow;
@@ -41,7 +41,7 @@ struct ResolvedSpineDocument {
 }
 
 struct SpineReadContext<'a> {
-    limits: &'a crate::extractors::security::SecurityLimits,
+    limits: &'a crate::security::SecurityLimits,
     cancel: Option<&'a crate::cancellation::CancellationToken>,
     depth_limit: usize,
     html_cap: &'a mut crate::extraction::html::HtmlElementCap,
@@ -186,7 +186,7 @@ pub(super) fn read_body_documents(
     package_reader: &mut Package<Cursor<&[u8]>>,
     package: &EpubPackageDocument,
     encrypted_members: &std::collections::BTreeSet<String>,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> crate::Result<(Vec<EpubSpineDocument>, Vec<ProcessingWarning>)> {
     let depth_limit = SecurityBudget::from_limits(limits).depth_limit();

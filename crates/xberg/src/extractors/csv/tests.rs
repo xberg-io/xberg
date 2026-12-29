@@ -630,7 +630,7 @@ async fn plain_csv_with_no_pipes_or_newlines_produces_zero_warnings() {
 #[test]
 fn should_reject_padded_csv_before_building_the_table_gh2296() {
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells: 8,
             ..Default::default()
         }),
@@ -646,7 +646,7 @@ fn should_reject_padded_csv_before_building_the_table_gh2296() {
 #[test]
 fn should_accept_the_exact_rectangular_csv_budget_gh2296() {
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells: 9,
             ..Default::default()
         }),
@@ -677,7 +677,7 @@ fn should_stop_csv_parsing_at_the_first_rejected_row_gh2296() {
 async fn should_enforce_rectangular_cells_on_the_extractor_path_gh2296() {
     let extractor = CsvExtractor::new();
     let mut config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells: 9,
             ..Default::default()
         }),
@@ -780,7 +780,7 @@ async fn csv_from_a_path_matches_the_in_memory_extraction() {
 #[tokio::test]
 async fn csv_over_the_cell_limit_fails_with_a_security_error() {
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells: 4,
             ..Default::default()
         }),

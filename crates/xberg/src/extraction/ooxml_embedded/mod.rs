@@ -10,7 +10,7 @@
 use crate::core::config::ExtractionConfig;
 use crate::error::XbergError;
 use crate::extraction::package::Package;
-use crate::extractors::security::{charge_child_output, is_cancelled};
+use crate::security::{charge_child_output, is_cancelled};
 use crate::types::{ArchiveEntry, ProcessingWarning};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -61,7 +61,7 @@ fn enforce_max_files_in_archive(
 /// The most bytes one embedded file may hold: the caller's `max_embedded_file_bytes`
 /// (50 MiB by default), or, when the caller has disabled that per-file cap, the
 /// `max_archive_size` of the whole package, so that no member goes unbounded.
-fn embedded_file_cap(config: &ExtractionConfig, security_limits: &crate::extractors::security::SecurityLimits) -> u64 {
+fn embedded_file_cap(config: &ExtractionConfig, security_limits: &crate::security::SecurityLimits) -> u64 {
     config
         .max_embedded_file_bytes
         .unwrap_or(security_limits.max_archive_size as u64)

@@ -218,7 +218,7 @@ fn html_space(c: char) -> bool {
 
 impl<'a> HtmlBody<'a> {
     pub(super) fn new(plain: &'a str) -> Option<Self> {
-        let remaining = crate::extractors::security::SecurityLimits::default()
+        let remaining = crate::security::SecurityLimits::default()
             .max_iterations
             .checked_sub(plain.len())?;
         Some(Self {

@@ -18,7 +18,7 @@
 use super::jats::push_collapsed;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::text::utf8_validation;
 use crate::types::Metadata;
@@ -1382,7 +1382,7 @@ mod tests {
 
     #[test]
     fn should_charge_rectangular_table_cells_before_emitting_rows() {
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
 
         let source = "<article><table><thead><row><entry>A</entry><entry>B</entry></row></thead>\
             <tfoot><row><entry>Foot</entry></row></tfoot>\
@@ -1406,7 +1406,7 @@ mod tests {
 
     #[test]
     fn should_charge_discarded_body_and_figure_text_during_metadata_extraction() {
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
 
         let source = "<article><para>body</para><figure><title>cap</title></figure><title>Book</title></article>";
         let limits = SecurityLimits {
@@ -1457,7 +1457,7 @@ mod tests {
     #[test]
     fn should_not_count_sibling_elements_as_nesting() {
         const ELEMENTS: usize = 1100;
-        assert!(ELEMENTS > crate::extractors::security::SecurityLimits::default().max_nesting_depth);
+        assert!(ELEMENTS > crate::security::SecurityLimits::default().max_nesting_depth);
 
         for (element, prefix) in [("para", "Paragraph"), ("title", "Title")] {
             let mut docbook = String::from("<article>");

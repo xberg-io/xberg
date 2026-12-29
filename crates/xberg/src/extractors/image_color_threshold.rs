@@ -4,7 +4,7 @@ use super::ocr_page::OcrPage;
 use super::{merge_primary_warnings_into_selected, usable_word_confidences};
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::{ExtractedDocument, OcrElementLevel};
 use std::collections::HashMap;
 

@@ -9,7 +9,7 @@ fn render_admission_hook_receives_planned_dimensions_and_can_skip_before_renderi
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let (doc, _page_count, rotations) =
         open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture opens");
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
 
     let seen = Arc::new(Mutex::new(Vec::new()));
     let seen_in_hook = Arc::clone(&seen);
@@ -53,7 +53,7 @@ fn render_admission_hook_admit_keeps_the_page() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let (doc, _page_count, rotations) =
         open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture opens");
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let calls_in_hook = Arc::clone(&calls);
     let hook = RenderAdmissionHook::new(move |_| {
@@ -78,7 +78,7 @@ async fn only_a_skipped_page_keeps_the_result_out_of_the_cache() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let (doc, _page_count, _rotations) =
         open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture opens");
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
 
     for (decision, publishable) in [
         (RenderAdmissionDecision::Admit, true),

@@ -25,7 +25,7 @@ use crate::candle_ocr::config::{
 use crate::candle_ocr::{engine_error, inherit_ocr_context, ocr_stop_requested};
 use crate::core::config::OcrConfig;
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;

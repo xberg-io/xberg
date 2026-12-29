@@ -431,7 +431,7 @@ pub(super) async fn prepare<'a>(
     // Warnings from the force_ocr image-XObject fallback (#1355): a page rendered
     // blank by xberg_native_pdf but carrying image XObjects the renderer couldn't paint.
     let image_fallback_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
-    let xobject_recovery_budget = crate::extractors::security::SecurityBudget::from_config(config);
+    let xobject_recovery_budget = crate::security::SecurityBudget::from_config(config);
 
     // #1444: a backend failure on one page used to propagate with `?`, aborting the whole
     // extraction and — crucially — never reaching the image-XObject fallback below, which is

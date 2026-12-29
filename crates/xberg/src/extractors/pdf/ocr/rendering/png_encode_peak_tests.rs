@@ -6,7 +6,7 @@ fn parallel_batch_peak_counts_every_live_page_conversion() {
         image::DynamicImage::ImageRgb8(image::RgbImage::new(10, 10)),
         image::DynamicImage::ImageRgb8(image::RgbImage::new(10, 10)),
     ];
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 526_000,
         ..Default::default()
     };
@@ -36,7 +36,7 @@ fn validate_pages_individually_accepts_a_batch_wider_than_one_page_allows() {
     let images: Vec<image::DynamicImage> = (0..PAGE_COUNT)
         .map(|_| image::DynamicImage::ImageRgb8(image::RgbImage::new(10, 10)))
         .collect();
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 526_000,
         ..Default::default()
     };
@@ -57,7 +57,7 @@ fn validate_pages_individually_still_rejects_one_oversized_page() {
         image::DynamicImage::ImageRgb8(image::RgbImage::new(10, 10)),
         image::DynamicImage::ImageRgb8(image::RgbImage::new(1000, 1000)),
     ];
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 526_000,
         ..Default::default()
     };

@@ -853,7 +853,7 @@ fn test_speaker_notes_ignore_similar_relationship_types() {
 <a:t>Wrong relationship type</a:t></notes>"#;
     let bytes = build_single_slide_pptx("<slide/>", Some(rels), &[("ppt/notesSlides/notesSlide1.xml", notes)]);
     let mut container =
-        PptxContainer::from_bytes(&bytes, &crate::extractors::security::SecurityLimits::default()).unwrap();
+        PptxContainer::from_bytes(&bytes, &crate::security::SecurityLimits::default()).unwrap();
     assert_eq!(
         extract_all_notes(&mut container, &mut Vec::new()).unwrap(),
         std::collections::HashMap::new()
@@ -879,7 +879,7 @@ fn test_speaker_notes_warn_on_relationship_read_failure_and_keep_other_notes() {
     };
     bytes[offset] ^= 1;
     let mut container =
-        PptxContainer::from_bytes(&bytes, &crate::extractors::security::SecurityLimits::default()).unwrap();
+        PptxContainer::from_bytes(&bytes, &crate::security::SecurityLimits::default()).unwrap();
     let read_error = container.read_file(rels_path).unwrap_err();
     assert!(
         read_error.to_string().to_ascii_lowercase().contains("checksum"),
@@ -908,7 +908,7 @@ fn test_speaker_notes_follow_strict_ooxml_relationship() {
 <a:t>Strict notes relationship</a:t></notes>"#;
     let bytes = build_single_slide_pptx("<slide/>", Some(rels), &[("ppt/notesSlides/notesSlide1.xml", notes)]);
     let mut container =
-        PptxContainer::from_bytes(&bytes, &crate::extractors::security::SecurityLimits::default()).unwrap();
+        PptxContainer::from_bytes(&bytes, &crate::security::SecurityLimits::default()).unwrap();
     assert_eq!(
         extract_all_notes(&mut container, &mut Vec::new()).unwrap(),
         std::collections::HashMap::from([(1, "Strict notes relationship".to_string())])

@@ -507,8 +507,8 @@ async fn xobject_recovery_reports_a_page_once_across_its_image_retries() {
         calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
     });
     let sink = std::sync::Arc::new(RetryProgressSink::default());
-    let limits = crate::extractors::security::SecurityLimits::default();
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let limits = crate::security::SecurityLimits::default();
+    let mut budget = crate::security::SecurityBudget::from_limits(&limits);
 
     crate::engine::seams::scope_progress(sink.clone(), None, async {
         recover_image_xobjects(
@@ -538,8 +538,8 @@ async fn xobject_recovery_preserves_payload_and_renumbers_document_page() {
         result: xobject_test_payload(XOBJECT_RECOVERED_TEXT),
         calls,
     });
-    let limits = crate::extractors::security::SecurityLimits::default();
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let limits = crate::security::SecurityLimits::default();
+    let mut budget = crate::security::SecurityBudget::from_limits(&limits);
 
     let recovery = recover_image_xobjects(
         &backend,
@@ -575,11 +575,11 @@ async fn xobject_recovery_rejects_nonempty_output_over_content_budget() {
         },
         calls: calls.clone(),
     });
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 8,
         ..Default::default()
     };
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let mut budget = crate::security::SecurityBudget::from_limits(&limits);
 
     let error = recover_image_xobjects(
         &backend,
@@ -713,11 +713,11 @@ async fn xobject_recovery_rejects_tables_over_cell_budget() {
         },
         calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
     });
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 1,
         ..Default::default()
     };
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let mut budget = crate::security::SecurityBudget::from_limits(&limits);
 
     let error = recover_image_xobjects(
         &backend,
@@ -744,11 +744,11 @@ async fn xobject_recovery_bounds_backend_attempts_by_iteration_budget() {
         },
         calls: calls.clone(),
     });
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_iterations: 1,
         ..Default::default()
     };
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&limits);
+    let mut budget = crate::security::SecurityBudget::from_limits(&limits);
 
     let error = recover_image_xobjects(
         &backend,
@@ -1591,7 +1591,7 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
 #[tokio::test]
 async fn embedded_image_recovery_on_page_two_stamps_page_and_forwards_warnings() {
     use crate::core::config::{ExtractionConfig, OcrConfig};
-    use crate::extractors::security::SecurityBudget;
+    use crate::security::SecurityBudget;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use crate::types::{ExtractedDocument, ProcessingWarning};
     use std::sync::{Arc, Mutex};

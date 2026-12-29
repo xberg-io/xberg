@@ -1,5 +1,5 @@
 use super::{Error, Limits, Range, Work, projection};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::text::redaction::ner_terms::NerTerms;
 use crate::text::redaction::patterns::national::{self, Detector};
 use crate::text::redaction::patterns::{BorrowedMatch, phone, postal_code, visit_category_in};

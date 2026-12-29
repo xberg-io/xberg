@@ -1,6 +1,6 @@
 use super::budget::PstAttachmentData;
 use super::*;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use outlook_pst::{
     ltp::{
         LtpResult,

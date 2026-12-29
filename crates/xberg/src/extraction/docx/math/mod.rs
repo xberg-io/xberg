@@ -6,7 +6,7 @@
 //! recursively render it to LaTeX.
 
 use crate::extraction::math_symbols::render_run_text;
-use crate::extractors::security::{SecurityBudget, SecurityError};
+use crate::security::{SecurityBudget, SecurityError};
 use quick_xml::Reader;
 use quick_xml::events::Event;
 

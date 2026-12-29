@@ -1,4 +1,4 @@
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use std::borrow::Cow;
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::geometry::Rect;

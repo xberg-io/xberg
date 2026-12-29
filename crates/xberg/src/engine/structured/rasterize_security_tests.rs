@@ -3,7 +3,7 @@ use std::io::Cursor;
 use bytes::Bytes;
 
 use super::{RasterizeError, pages_for_call, pages_for_call_with_security_limits};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::heuristics::StructuredCallMode;
 
 const WIDTH: u32 = 256;

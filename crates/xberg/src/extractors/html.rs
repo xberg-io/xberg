@@ -8,7 +8,7 @@ mod tree;
 use crate::Result;
 use crate::core::config::{ExtractionConfig, OutputFormat};
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::plugins::extractor::BuiltinExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::text::utf8_validation;
@@ -827,7 +827,7 @@ impl InternalDocumentExtractor for HtmlExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extractors::security::SecurityError;
+    use crate::security::SecurityError;
 
     #[cfg(feature = "tokio-runtime")]
     #[tokio::test]
@@ -2584,7 +2584,7 @@ mod tests {
             format!("<p><a href=\"https://example.org/{address}\">{pictures}</a></p>")
         };
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: 20_000,
                 ..Default::default()
             }),
