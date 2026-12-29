@@ -384,40 +384,47 @@ impl Frame {
 /// the page's layer. `page_layer` is the layer text the page's later decision
 /// (`ocr_confirms_layer`) sees, question marks of undecodable glyphs included. The decision is
 /// stricter (it also counts numbers and judges the layer's quality, which a short layer fails, so
-/// it can never confirm one), so a read that passes here can still fail it; `recover_page` keeps
+/// it can never confirm one), so a read that passes here can still fail it; `plan_page` keeps
 /// recovery from turning that failure into a pass. A page with no layer in the hints has no such
 /// decision, and the decodable layer words stand in for it.
 fn read_confirms_layer(page_layer: &str, read: &str) -> bool {
     super::document::ocr_holds_layer_letters(page_layer, read)
 }
 
-/// Recover into `read` the layer tokens of one page that a whole-page read of it lost, when the read
+/// Ordered edits to a whole-page OCR read. Planning leaves the read unchanged.
+pub(super) struct PageRecoveryPlan {
+    corrections: Vec<(String, String)>,
+    additions: Vec<AddedWord>,
+}
+
+impl PageRecoveryPlan {
+    /// Apply the edits in order, stopping at the same cancellation checks as recovery.
+    pub(super) fn apply(self, read: &mut ExtractedDocument, cancelled: &dyn Fn() -> bool) -> bool {
+        apply(read, &self.corrections, &self.additions, cancelled)
+    }
+}
+
+/// Plan the layer-token edits for one page that a whole-page read of it lost, when the read
 /// holds the letters of the page's layer. The page's later decision to put the layer's lines first
 /// rests on `ocr_confirms_layer`, so words copied from the layer must not turn its failure into a
 /// pass: when the read fails it and the full recovery would pass it, only the words with a letter
 /// are recovered, and none if those alone would pass it. A layer
 /// word the read misread with low confidence takes the layer's spelling, and a layer word the page
-/// shows where the read has no word is added. Returns whether the read changed.
-pub(super) fn recover_page(
+/// shows where the read has no word is added. Returns no plan when recovery is unsafe or empty.
+pub(super) fn plan_page(
     pdf: &PdfDocument,
     page_index: usize,
-    read: &mut ExtractedDocument,
+    read: &ExtractedDocument,
     page_layer: Option<&str>,
     limits: InkProofLimits<'_>,
-) -> bool {
-    let Some(raster) = super::document::processed_ocr_layout_dimensions(&read.metadata) else {
-        return false;
-    };
-    let Some(media) = upright_media_box(pdf, page_index) else {
-        return false;
-    };
+) -> Option<PageRecoveryPlan> {
+    let raster = super::document::processed_ocr_layout_dimensions(&read.metadata)?;
+    let media = upright_media_box(pdf, page_index)?;
     let aspect = |width: f32, height: f32| width / height;
     if (aspect(raster.0 as f32, raster.1 as f32) / aspect(media.width, media.height) - 1.0).abs() > MAX_ASPECT_DRIFT {
-        return false;
+        return None;
     }
-    let Ok(lines) = pdf.extract_text_lines(page_index) else {
-        return false;
-    };
+    let lines = pdf.extract_text_lines(page_index).ok()?;
     let layer: Vec<PlacedWord> = lines
         .iter()
         .flat_map(|line| &line.words)
@@ -442,11 +449,9 @@ pub(super) fn recover_page(
         }
     };
     if !read_confirms_layer(page_layer, &read.content) {
-        return false;
+        return None;
     }
-    let Some(elements) = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty()) else {
-        return false;
-    };
+    let elements = read.ocr_elements.as_slice();
     let word_indices: Vec<usize> = elements
         .iter()
         .enumerate()
@@ -454,9 +459,9 @@ pub(super) fn recover_page(
         .map(|(at, _)| at)
         .collect();
     if word_indices.is_empty() || !word_indices.iter().all(|&at| is_iterator_word(&elements[at])) {
-        return false;
+        return None;
     }
-    let Some(read_words) = word_indices
+    let read_words = word_indices
         .iter()
         .map(|&at| {
             ocr_word_in_page_points(&elements[at], raster, media).map(|place| PlacedWord {
@@ -465,10 +470,7 @@ pub(super) fn recover_page(
                 confidence: elements[at].confidence.recognition,
             })
         })
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
+        .collect::<Option<Vec<_>>>()?;
 
     let mut rasters = None;
     let mut rendered = false;
@@ -492,7 +494,7 @@ pub(super) fn recover_page(
     };
     let plan = plan(&layer, &read_words, &mut shows_ink, limits.cancelled);
     if plan.corrections.is_empty() && plan.additions.is_empty() {
-        return false;
+        return None;
     }
 
     let frame = Frame { raster, media };
@@ -531,12 +533,15 @@ pub(super) fn recover_page(
                 .cloned()
                 .collect();
             if flips(&letters) {
-                return false;
+                return None;
             }
-            return apply(read, &corrections, &letters, limits.cancelled);
+            return Some(PageRecoveryPlan {
+                corrections,
+                additions: letters,
+            });
         }
     }
-    apply(read, &corrections, &additions, limits.cancelled)
+    Some(PageRecoveryPlan { corrections, additions })
 }
 
 /// Whether every table of the read carries a box that `area` does not touch.
