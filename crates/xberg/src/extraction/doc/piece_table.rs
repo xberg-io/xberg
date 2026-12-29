@@ -77,17 +77,27 @@ impl Word97Layout {
     }
 }
 
+/// Optional extraction work performed while reading the Word 97 piece table.
+pub(super) struct Word97TextOptions<'a> {
+    pub(super) picture_limits: Option<&'a crate::security::SecurityLimits>,
+    pub(super) include_hidden_text: bool,
+    pub(super) collect_package_ids: bool,
+}
+
 /// Extract text from Word 97/2000/XP/2003 files using the piece table.
 pub(super) fn extract_text_word97(
     word_doc: &[u8],
     table_stream: &[u8],
     data: Option<DataStream<'_>>,
     warnings: &mut Vec<ProcessingWarning>,
-    picture_limits: Option<&crate::security::SecurityLimits>,
-    include_hidden_text: bool,
-    collect_package_ids: bool,
+    options: Word97TextOptions<'_>,
     budget: &mut crate::security::SecurityBudget,
 ) -> Result<MainText> {
+    let Word97TextOptions {
+        picture_limits,
+        include_hidden_text,
+        collect_package_ids,
+    } = options;
     let fib = Word97Layout::read(word_doc)?;
 
     if fib.clx_start == 0 || fib.clx_length == 0 {

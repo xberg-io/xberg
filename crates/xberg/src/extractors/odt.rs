@@ -6,14 +6,14 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::{FODS_MIME_TYPE, FODT_MIME_TYPE, ODG_MIME_TYPE, OTT_MIME_TYPE};
 use crate::extraction::odf::{
-    OdtStyleProps, build_list_style_map, build_style_map, extract_node_text,
-    is_odf_dropped_field, odf_space_run, odt_note_label,
+    OdtStyleProps, build_list_style_map, build_style_map, extract_node_text, is_odf_dropped_field, odf_space_run,
+    odt_note_label,
 };
 use crate::extraction::office_metadata;
 use crate::extraction::package::{Package, optional};
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::ExtractedImage;
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;
@@ -29,6 +29,9 @@ use std::borrow::Cow;
 use std::io::Cursor;
 
 pub(super) mod embedded_ole;
+
+/// Named embedded objects read from an ODF package.
+pub(super) type EmbeddedOdfObjects = Vec<(String, Vec<u8>)>;
 
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const ODT_WARNING_SOURCE: &str = "odt";
@@ -281,7 +284,10 @@ pub(crate) fn pre_extract_formulas<R: std::io::Read + std::io::Seek>(
 
 /// Extract description text from a `draw:frame` element by looking at
 /// `svg:title`, `svg:desc`, and `text:p` children of the frame.
-fn extract_frame_description(frame: roxmltree::Node, budget: &mut SecurityBudget) -> crate::error::Result<Option<String>> {
+fn extract_frame_description(
+    frame: roxmltree::Node,
+    budget: &mut SecurityBudget,
+) -> crate::error::Result<Option<String>> {
     for child in frame.children() {
         let name = child.tag_name().name();
         if name == "title"
@@ -1631,7 +1637,7 @@ fn extract_odt_with_objects_sync(
     content: &[u8],
     mime_type: &str,
     config: &ExtractionConfig,
-) -> Result<(InternalDocument, Vec<(String, Vec<u8>)>)> {
+) -> Result<(InternalDocument, EmbeddedOdfObjects)> {
     tracing::debug!(format = "odt", size_bytes = content.len(), "extraction starting");
     let limits = config.security_limits.clone().unwrap_or_default();
 
@@ -1853,7 +1859,7 @@ fn extract_odt_with_objects_sync(
 }
 
 async fn finish_odt_children(
-    (mut doc, objects): (InternalDocument, Vec<(String, Vec<u8>)>),
+    (mut doc, objects): (InternalDocument, EmbeddedOdfObjects),
     config: &ExtractionConfig,
 ) -> Result<InternalDocument> {
     let (children, warnings) =
@@ -3322,9 +3328,18 @@ mod tests {
         assert_eq!(doc.tables[0].cells[0][0], "x | x\nx | x");
         assert_eq!(doc.tables[0].cells[0][1], "x | x\nx | x");
         for limits in [
-            crate::security::SecurityLimits { max_table_cells: 4, ..Default::default() },
-            crate::security::SecurityLimits { max_table_cells: 9, ..Default::default() },
-            crate::security::SecurityLimits { max_content_size: 2, ..Default::default() },
+            crate::security::SecurityLimits {
+                max_table_cells: 4,
+                ..Default::default()
+            },
+            crate::security::SecurityLimits {
+                max_table_cells: 9,
+                ..Default::default()
+            },
+            crate::security::SecurityLimits {
+                max_content_size: 2,
+                ..Default::default()
+            },
         ] {
             assert!(matches!(extract(&limits), Err(crate::XbergError::Security { .. })));
         }

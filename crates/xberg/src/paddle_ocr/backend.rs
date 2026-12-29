@@ -1186,7 +1186,7 @@ fn rotate_downsampled(
     let bottom = (height - 1) as f32;
     for (row, pixels) in pixels.chunks_exact_mut(output_width as usize * 3).enumerate() {
         let y = (row as f32 + 0.5) * step_y - 0.5;
-        for (column, pixel) in pixels.chunks_exact_mut(3).enumerate() {
+        for (column, pixel) in pixels.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             let x = (column as f32 + 0.5) * step_x - 0.5;
             let (source_x, source_y) = match degrees {
                 90 => (y, bottom - x),
@@ -4365,8 +4365,8 @@ mod tests {
     #[tokio::test]
     async fn paddle_raster_dispatch_reaches_decode_without_encoding_png() {
         use crate::extractors::image::OcrPage;
-        use crate::security::SecurityLimits;
         use crate::plugins::OcrRaster;
+        use crate::security::SecurityLimits;
 
         let cache_dir = tempfile::tempdir().unwrap();
         let backend = PaddleOcrBackend::with_config(PaddleOcrConfig {

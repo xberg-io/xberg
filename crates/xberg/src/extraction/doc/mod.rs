@@ -231,9 +231,11 @@ pub(crate) fn extract_doc(
         &table_stream,
         comp.open_stream("/Data").ok(),
         &mut processing_warnings,
-        image_limits,
-        include_hidden_text,
-        child_config.is_some(),
+        piece_table::Word97TextOptions {
+            picture_limits: image_limits,
+            include_hidden_text,
+            collect_package_ids: child_config.is_some(),
+        },
         &mut budget,
     )?;
     let pictures = extract_main_pictures(
@@ -669,9 +671,7 @@ fn split_paragraphs_and_pictures(
     let mut output = ParagraphOutput::default();
     let mut after_last_mark = false;
     let mut char_count = 0usize;
-    let mut picture_budget = context
-        .picture_limits
-        .map(crate::security::SecurityBudget::from_limits);
+    let mut picture_budget = context.picture_limits.map(crate::security::SecurityBudget::from_limits);
     for (i, (c, is_markup)) in main.chars().zip(markup).enumerate() {
         char_count = i + 1;
         budget
