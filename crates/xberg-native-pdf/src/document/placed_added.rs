@@ -21,7 +21,7 @@ const SAME_PLACE_SHARE: f32 = 0.25;
 /// Baseline tolerance in points for small or non-upright glyphs.
 const SAME_BASELINE: f32 = 1.0;
 const LARGE_UPRIGHT_BASELINE_SHARE: f32 = 0.1;
-// Limit the widened search to five neighboring rows in either direction.
+// The widened search covers at most twelve rounded row bins.
 const MAX_UPRIGHT_BASELINE: f32 = 5.0;
 impl PdfDocument {
     /// The spans of placed text that page `page_index` shows, cut to the words that the text of the
@@ -146,9 +146,16 @@ impl Glyphs {
     fn holds(&self, character: char, bbox: &Rect, large_upright: bool) -> bool {
         let row = bbox.y.round() as i32;
         let height = if large_upright { bbox.height } else { 0.0 };
-        let row_reach = baseline_reach(height).ceil() as i32;
+        let reach = baseline_reach(height);
+        let mut rows = if large_upright {
+            // Round the endpoints: half-integer ties on either side of zero
+            // can be an extra bin apart, even within the exact distance limit.
+            ((bbox.y - reach).round() as i32)..=((bbox.y + reach).round() as i32)
+        } else {
+            row.saturating_sub(1)..=row.saturating_add(1)
+        };
         let least = (bbox.height * SAME_PLACE_SHARE).max(1.0);
-        (row.saturating_sub(row_reach)..=row.saturating_add(row_reach)).any(|near| {
+        rows.any(|near| {
             self.0.get(&(character, near)).is_some_and(|places| {
                 places.iter().any(|place| {
                     // Two drawings of one glyph that overlap by half the width of the narrower one are
@@ -236,4 +243,24 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
         }
     }
     kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_upright_baseline_lookup_covers_rounding_across_zero() {
+        for (height, offset) in [(30.0, 1.5), (50.0, 2.5)] {
+            let below = TextSpan {
+                text: "H".into(),
+                bbox: Rect::new(0.0, -offset, 12.0, height),
+                font_size: height,
+                ..Default::default()
+            };
+            let above = Rect::new(0.0, offset, 12.0, height);
+            let held = Glyphs::of(&[below]);
+            assert!(held.holds('H', &above, true));
+        }
+    }
 }
