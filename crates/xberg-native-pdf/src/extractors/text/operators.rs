@@ -191,62 +191,9 @@ impl<'doc> TextExtractor<'doc> {
 
             Operator::Tj { text } => self.op_show_text(text)?,
             Operator::TJ { array } => self.op_show_text_array(array, seam, paint_restarts)?,
-            Operator::Quote { text } => {
-                // ' operator: Move to next line (T*) and show text (Tj) ~keep
-                // Flush any pending span buffer before line break
-                self.flush_tj_span_buffer()?;
-
-                let leading = self.state_stack.current().leading;
-                let tm = Matrix::translation(0.0, -leading);
-                self.position_pen(tm.multiply(&self.state_stack.current().text_line_matrix));
-
-                if self.extract_spans {
-                    if self.tj_span_buffer.is_none() {
-                        self.tj_span_buffer = Some(TjBuffer::new_with_provenance_cache(
-                            self.state_stack.current(),
-                            self.current_mcid,
-                            self.cached_current_font.clone(),
-                            &self.font_provenance_cache,
-                        ));
-                    }
-                    self.append_and_advance(&text)?;
-                } else {
-                    self.show_text(&text, true)?;
-                }
-                self.note_tj_end(&text);
-            }
-            Operator::DoubleQuote {
-                word_space,
-                char_space,
-                text,
-            } => {
-                // " operator: Set spacing, move to next line (T*), and show text (Tj) ~keep
-                // Flush any pending span buffer before line break
-                self.flush_tj_span_buffer()?;
-
-                {
-                    let state = self.state_stack.current_mut();
-                    state.word_space = word_space;
-                    state.char_space = char_space;
-                }
-                let leading = self.state_stack.current().leading;
-                let tm = Matrix::translation(0.0, -leading);
-                self.position_pen(tm.multiply(&self.state_stack.current().text_line_matrix));
-
-                if self.extract_spans {
-                    if self.tj_span_buffer.is_none() {
-                        self.tj_span_buffer = Some(TjBuffer::new_with_provenance_cache(
-                            self.state_stack.current(),
-                            self.current_mcid,
-                            self.cached_current_font.clone(),
-                            &self.font_provenance_cache,
-                        ));
-                    }
-                    self.append_and_advance(&text)?;
-                } else {
-                    self.show_text(&text, true)?;
-                }
-                self.note_tj_end(&text);
+            Operator::Quote { text } => self.op_quote(text)?,
+            Operator::DoubleQuote { word_space, char_space, text } => {
+                self.op_double_quote(word_space, char_space, text)?
             }
 
             Operator::Tc { char_space } => {
@@ -466,6 +413,65 @@ impl<'doc> TextExtractor<'doc> {
             _ => {}
         }
 
+        Ok(())
+    }
+
+    /// `'`: move to the next text line and show the string.
+    fn op_quote(&mut self, text: Vec<u8>) -> Result<()> {
+        // ' operator: Move to next line (T*) and show text (Tj) ~keep
+        // Flush any pending span buffer before line break
+        self.flush_tj_span_buffer()?;
+
+        let leading = self.state_stack.current().leading;
+        let tm = Matrix::translation(0.0, -leading);
+        self.position_pen(tm.multiply(&self.state_stack.current().text_line_matrix));
+
+        if self.extract_spans {
+            if self.tj_span_buffer.is_none() {
+                self.tj_span_buffer = Some(TjBuffer::new_with_provenance_cache(
+                    self.state_stack.current(),
+                    self.current_mcid,
+                    self.cached_current_font.clone(),
+                    &self.font_provenance_cache,
+                ));
+            }
+            self.append_and_advance(&text)?;
+        } else {
+            self.show_text(&text, true)?;
+        }
+        self.note_tj_end(&text);
+        Ok(())
+    }
+
+    /// `"`: set spacing, move to the next text line, and show the string.
+    fn op_double_quote(&mut self, word_space: f32, char_space: f32, text: Vec<u8>) -> Result<()> {
+        // " operator: Set spacing, move to next line (T*), and show text (Tj) ~keep
+        // Flush any pending span buffer before line break
+        self.flush_tj_span_buffer()?;
+
+        {
+            let state = self.state_stack.current_mut();
+            state.word_space = word_space;
+            state.char_space = char_space;
+        }
+        let leading = self.state_stack.current().leading;
+        let tm = Matrix::translation(0.0, -leading);
+        self.position_pen(tm.multiply(&self.state_stack.current().text_line_matrix));
+
+        if self.extract_spans {
+            if self.tj_span_buffer.is_none() {
+                self.tj_span_buffer = Some(TjBuffer::new_with_provenance_cache(
+                    self.state_stack.current(),
+                    self.current_mcid,
+                    self.cached_current_font.clone(),
+                    &self.font_provenance_cache,
+                ));
+            }
+            self.append_and_advance(&text)?;
+        } else {
+            self.show_text(&text, true)?;
+        }
+        self.note_tj_end(&text);
         Ok(())
     }
 
