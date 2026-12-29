@@ -530,8 +530,8 @@ fn an_interrupt_stops_the_placed_pdf_pre_scan() {
     let chars = doc.extract_chars(0);
 
     assert!(matches!(chars, Err(Error::Cancelled)), "{:?}", chars.map(|c| c.len()));
-    // Two questions from the pre-scan, then the one that opens the read itself. ~keep
-    assert_eq!(asked.load(Ordering::Relaxed), 3);
+    // One question from the tag scan, two from the pre-scan, then the one that opens the read itself. ~keep
+    assert_eq!(asked.load(Ordering::Relaxed), 4);
 }
 
 #[test]

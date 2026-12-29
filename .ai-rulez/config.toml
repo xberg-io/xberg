@@ -75,13 +75,13 @@ merge_strategy = 'local-override'
 [[installed_skills]]
 name = 'alef'
 source = 'https://github.com/xberg-io/alef.git'
-ref = "fc96f3c0ca138d0667144a0ae7e37b5ef04b420c"
+ref = "ae99c2825fe2b93a7e412f1164bb80cbce06ef24"
 
 [[mcp_servers]]
 name = 'playwright'
 description = 'Playwright browser automation for E2E testing and docs verification'
 command = 'npx'
-args = ['-y', '@playwright/mcp@0.0.83']
+args = ['-y', '@playwright/mcp@0.0.88']
 
 [defaults]
 effort = 'medium'

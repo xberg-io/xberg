@@ -838,23 +838,21 @@ fn read_xlsx_family<R: Read + Seek>(
     validate_spreadsheet_archive(&mut archive, ".xlsx", limits, &mut shared_strings_overstated)?;
 
     #[cfg(feature = "office")]
-    let (office_metadata, mut archive) =
+    let (office_metadata, archive) =
         super::package_metadata::extract_validated_xlsx_office_metadata(archive, limits)?;
     #[cfg(not(feature = "office"))]
     let office_metadata = None;
     let has_sidecars = has_xlsx_sidecars(&archive);
     let mut warnings = Vec::new();
-    // Read visibility from the validated archive: `max_archive_size` bounds the
-    // uncompressed entries, so a byte prefix of the input can omit the ZIP end record.
+    // Visibility reads share the configured member and archive limits. Return the archive
+    // afterwards for the separate dimension scan.
+    let mut package = Package::validated(archive, limits);
     let visibility = if options.final_view {
-        Some(super::final_view::read_xlsx_visibility(
-            &mut archive,
-            limits,
-            &mut warnings,
-        ))
+        Some(super::final_view::read_xlsx_visibility(&mut package, &mut warnings))
     } else {
         None
     };
+    let archive = package.into_archive();
     let needs_normalization = shared_strings_overstated || has_row_only_xlsx_dimensions(archive, limits)?;
     reader.seek(SeekFrom::Start(0))?;
 

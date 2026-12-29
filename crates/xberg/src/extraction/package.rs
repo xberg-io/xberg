@@ -61,7 +61,7 @@ impl<R: Read + Seek> Package<R> {
         }
     }
 
-    #[cfg(any(test, all(feature = "office", any(feature = "excel", feature = "excel-wasm"))))]
+    #[cfg(any(test, feature = "excel", feature = "excel-wasm"))]
     pub(crate) fn into_archive(self) -> ZipArchive<R> {
         self.archive
     }
