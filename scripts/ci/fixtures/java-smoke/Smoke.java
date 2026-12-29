@@ -13,6 +13,7 @@
 // comes back.
 //
 // Usage: java --enable-preview --enable-native-access=ALL-UNNAMED Smoke <fixture-path> <expected-substring>
+// A separate JVM can pass --expect-abi-mismatch with the synthetic ABI-2 library.
 // Exit code is non-zero, with a message on stderr, on any failure: class
 // init failure (bad/missing native lib), extract() throwing, an empty
 // result, or a content mismatch.
@@ -32,7 +33,25 @@ public final class Smoke {
         System.exit(1);
     }
 
+    private static void expectAbiMismatch() throws ClassNotFoundException {
+        final String expected = "native library ABI version 2, bindings expect 1";
+        try {
+            Class.forName("io.xberg.NativeLib");
+        } catch (ExceptionInInitializerError error) {
+            if (error.getCause() instanceof IllegalStateException cause && expected.equals(cause.getMessage())) {
+                System.out.println("SMOKE TEST PASSED: " + expected);
+                return;
+            }
+            throw error;
+        }
+        fail("native library initialization succeeded with mismatched ABI");
+    }
+
     public static void main(final String[] args) throws Exception {
+        if (args.length == 1 && "--expect-abi-mismatch".equals(args[0])) {
+            expectAbiMismatch();
+            return;
+        }
         if (args.length != 2) {
             fail("usage: Smoke <fixture-path> <expected-substring>");
             return;
