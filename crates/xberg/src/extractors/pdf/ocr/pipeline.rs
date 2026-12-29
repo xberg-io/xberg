@@ -5000,7 +5000,7 @@ impl MixedOcrContext<'_> {
             && !self.khmer_supplements.contains_key(&page_number)
             && is_tesseract
         {
-            recover_automatic_latin_rows(
+            if let Some(edits) = plan_automatic_latin_rows(
                 &self.render_doc,
                 (page_idx, page_number),
                 extraction_result,
@@ -5010,7 +5010,10 @@ impl MixedOcrContext<'_> {
                     .map(String::as_str),
                 self.config,
                 &self.ocr_output_thresholds,
-            );
+            ) {
+                use crate::extractors::pdf::reconcile::span_edit;
+                span_edit::apply(span_edit::ReadSurfaces::of(extraction_result), edits);
+            }
         }
         if correction_degrees != 0
             || self.alternative_raster_pages.contains(&page_number)
@@ -10777,14 +10780,14 @@ async fn run_ocr_pipeline_stages(
     }
 }
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-fn recover_automatic_latin_rows(
+fn plan_automatic_latin_rows(
     pdf: &xberg_native_pdf::PdfDocument,
     page: (usize, u32),
-    read: &mut crate::types::ExtractedDocument,
+    read: &crate::types::ExtractedDocument,
     decision_layer: Option<&str>,
     config: &ExtractionConfig,
     thresholds: &crate::core::config::OcrQualityThresholds,
-) {
+) -> Option<Vec<crate::extractors::pdf::reconcile::span_edit::SpanEdit>> {
     let (page_index, page_number) = page;
     if config.requests_scanned_pages()
         || !super::document::automatic_tesseract_page(config, page_number)
@@ -10794,9 +10797,9 @@ fn recover_automatic_latin_rows(
             .as_ref()
             .is_some_and(|pdf| pdf.has_nonzero_raw_margins())
     {
-        return;
+        return None;
     }
-    let edits = super::layer_token_recovery::recover_latin_rows(
+    super::layer_token_recovery::recover_latin_rows(
         pdf,
         page_index,
         read,
@@ -10812,11 +10815,7 @@ fn recover_automatic_latin_rows(
                     .is_some_and(|token| token.is_cancelled())
             },
         },
-    );
-    if let Some(edits) = edits {
-        use crate::extractors::pdf::reconcile::span_edit;
-        span_edit::apply(span_edit::ReadSurfaces::of(read), edits);
-    }
+    )
 }
 
 /// Clone an OCR config with word-level elements forced on for structure consumers.
