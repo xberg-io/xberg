@@ -290,3 +290,44 @@ fn a_mixed_size_running_header_stands_apart() {
         assert!(line_stands_apart(&line, &next), "{title}");
     }
 }
+
+/// A mixed-size running heading with a separately positioned folio.
+fn detached_heading() -> PdfParagraph {
+    let mut heading = at("Running Header", 110.0, 60.0, 10.0, 700.0);
+    let mut folio = at("3", 173.0, 6.0, 11.0, 700.0);
+    heading.lines[0].segments.append(&mut folio.lines[0].segments);
+    heading
+}
+
+#[test]
+fn detached_mixed_size_folio_separates_a_heading_from_one_inset_body_line() {
+    let heading = detached_heading();
+    let body = at("Body text follows", 90.0, 100.0, 10.0, 684.0);
+    assert!(line_stands_apart(&heading, &body));
+    assert!(!line_stands_apart(&body, &heading));
+}
+
+#[test]
+fn a_same_size_folio_or_ordinary_continuation_does_not_separate() {
+    let body = at("Body text follows", 90.0, 100.0, 10.0, 684.0);
+    let mut same_size = detached_heading();
+    same_size.lines[0].segments[1].font_size = 10.0;
+    assert!(!line_stands_apart(&same_size, &body));
+    let continuation = at("An ordinary preceding line", 110.0, 60.0, 10.0, 700.0);
+    assert!(!line_stands_apart(&continuation, &body));
+}
+
+#[test]
+fn a_mixed_formula_or_an_unseparated_heading_does_not_separate() {
+    let body = at("Body text follows", 90.0, 100.0, 10.0, 684.0);
+    let mut formula = detached_heading();
+    formula.lines[0].segments[0].text = "Running + Header".into();
+    assert!(!line_stands_apart(&formula, &body));
+    let mut marked_formula = detached_heading();
+    marked_formula.is_formula = true;
+    assert!(!line_stands_apart(&marked_formula, &body));
+    let close = at("Body text follows", 90.0, 100.0, 10.0, 690.0);
+    let aligned = at("Body text follows", 110.0, 100.0, 10.0, 684.0);
+    assert!(!line_stands_apart(&detached_heading(), &close));
+    assert!(!line_stands_apart(&detached_heading(), &aligned));
+}
