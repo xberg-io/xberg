@@ -15,6 +15,27 @@ struct References {
     comments: AHashSet<String>,
 }
 
+/// Where a reference stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::extraction::docx) enum Place {
+    Kept,
+    /// In a tracked deletion. What it refers to goes with it if nothing kept refers to that.
+    Deleted,
+    /// In content that is left out for another reason, such as the old place of moved text or hidden
+    /// text. The reference counts for nothing.
+    LeftOut,
+}
+
+impl Place {
+    pub(in crate::extraction::docx) fn new(is_deleted: bool, is_kept: bool) -> Self {
+        match (is_deleted, is_kept) {
+            (true, _) => Self::Deleted,
+            (false, true) => Self::Kept,
+            (false, false) => Self::LeftOut,
+        }
+    }
+}
+
 /// What a story (the body, a header, a footer or a note) or one of its text boxes refers to, in its
 /// kept content and in its tracked deletions.
 #[derive(Debug, Default)]
@@ -24,21 +45,32 @@ pub(in crate::extraction::docx) struct StoryReferences {
 }
 
 impl StoryReferences {
-    pub(in crate::extraction::docx) fn add_note(&mut self, note_type: NoteType, id: &str, deleted: bool) {
-        let references = if deleted { &mut self.deleted } else { &mut self.live };
-        references.notes.insert((note_type, id.to_string()));
+    fn at(&mut self, place: Place) -> Option<&mut References> {
+        match place {
+            Place::Kept => Some(&mut self.live),
+            Place::Deleted => Some(&mut self.deleted),
+            Place::LeftOut => None,
+        }
     }
 
-    pub(in crate::extraction::docx) fn add_comment(&mut self, id: &str, deleted: bool) {
-        let references = if deleted { &mut self.deleted } else { &mut self.live };
-        references.comments.insert(id.to_string());
+    pub(in crate::extraction::docx) fn add_note(&mut self, note_type: NoteType, id: &str, place: Place) {
+        if let Some(references) = self.at(place) {
+            references.notes.insert((note_type, id.to_string()));
+        }
     }
 
-    /// Add what a text box refers to. In a deletion all of it is `deleted` with the text box.
-    pub(super) fn add_text_box(&mut self, text_box: Self, deleted: bool) {
-        let live = if deleted { &mut self.deleted } else { &mut self.live };
-        live.notes.extend(text_box.live.notes);
-        live.comments.extend(text_box.live.comments);
+    pub(in crate::extraction::docx) fn add_comment(&mut self, id: &str, place: Place) {
+        if let Some(references) = self.at(place) {
+            references.comments.insert(id.to_string());
+        }
+    }
+
+    /// Add what a text box at `place` refers to. The deletions in it are deletions wherever it is.
+    pub(super) fn add_text_box(&mut self, text_box: Self, place: Place) {
+        if let Some(references) = self.at(place) {
+            references.notes.extend(text_box.live.notes);
+            references.comments.extend(text_box.live.comments);
+        }
         self.deleted.notes.extend(text_box.deleted.notes);
         self.deleted.comments.extend(text_box.deleted.comments);
     }

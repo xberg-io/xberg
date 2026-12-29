@@ -2334,8 +2334,8 @@ impl TableContext {
 mod hyperlink_occurrence;
 mod references;
 use hyperlink_occurrence::ExplicitHyperlink;
-pub(super) use references::StoryReferences;
 use references::{DocumentReferences, DroppedReferences};
+pub(super) use references::{Place, StoryReferences};
 
 pub(crate) type BodyHyperlinks = AHashMap<usize, Vec<Range<usize>>>;
 
@@ -2805,6 +2805,74 @@ fn apply_fld_char(
             }
         }
     }
+}
+
+/// The `w:id` of a note, a comment or a reference to one, as an XML reader gives it: `&#55;` is `7`.
+pub(super) fn reference_id(e: &BytesStart) -> Option<String> {
+    let id = e.attributes().flatten().find(|attr| attr.key.as_ref() == "w:id")?;
+    id.normalized_value(quick_xml::XmlVersion::Explicit1_0)
+        .ok()
+        .map(std::borrow::Cow::into_owned)
+}
+
+/// Add the note that a `w:footnoteReference` or `w:endnoteReference` refers to, and its marker to the
+/// open run. Returns whether there is a marker.
+fn apply_note_reference(
+    e: &BytesStart,
+    place: Place,
+    current_run: &mut Option<Run>,
+    table_stack: &mut [TableContext],
+    paragraph_index: Option<usize>,
+    out: &mut BodyParseOutputs,
+) -> bool {
+    let (Some(run), Some(id)) = (current_run, reference_id(e)) else {
+        return false;
+    };
+    // A reference in the body always points at a real note; id 1 is Word's first one (see
+    // `parse_notes`).
+    if id == "-1" || id == "0" {
+        return false;
+    }
+    let note_type = if e.name().as_ref() == "w:endnoteReference" {
+        NoteType::Endnote
+    } else {
+        NoteType::Footnote
+    };
+    out.references.add_note(note_type, &id, place);
+    let recorded = place == Place::Kept && (!table_stack.is_empty() || paragraph_index.is_some());
+    let label = if recorded {
+        out.note_numbers.number(note_type, &id).to_string()
+    } else {
+        id.clone()
+    };
+    let marker_start = run.text.len();
+    run.text.push_str(&format!("[^{label}]"));
+    if recorded {
+        run.note_marker_ranges.push(marker_start..run.text.len());
+        let note_ref = NoteRef { id, note_type };
+        if let Some(ctx) = table_stack.last_mut() {
+            ctx.note_refs.push(note_ref);
+        } else if let Some(index) = paragraph_index {
+            out.note_refs_by_paragraph.entry(index).or_default().push(note_ref);
+        }
+    }
+    true
+}
+
+/// Add the comment that a `w:commentReference` refers to, and its marker to the open run unless both
+/// are deleted.
+fn apply_comment_reference(e: &BytesStart, place: Place, current_run: &mut Option<Run>, out: &mut BodyParseOutputs) {
+    let Some(id) = reference_id(e) else {
+        return;
+    };
+    out.references.add_comment(&id, place);
+    if place == Place::Deleted {
+        return;
+    }
+    if let Some(run) = current_run {
+        run.text.push_str(&format!("[cmt:{id}]"));
+    }
+    out.comment_ref_ids.push(id);
 }
 
 /// How many complex fields (`w:fldChar`) are open: those that began in kept content, and those that
@@ -4067,13 +4135,14 @@ impl<R: Read + Seek> DocxParser<R> {
                             let mut references = StoryReferences::default();
                             let parsed =
                                 super::drawing::parse_vml_pict(reader, budget, hidden_text.as_ref(), &mut references)?;
-                            out.references
-                                .add_text_box(references, in_deletion(deletion_depth, &table_stack));
+                            let is_kept =
+                                mc_fallback_depth == 0 && move_from_depth == 0 && !placeholder.active() && !run_hidden;
+                            out.references.add_text_box(
+                                references,
+                                Place::new(in_deletion(deletion_depth, &table_stack), is_kept),
+                            );
                             content_read += usize::from(parsed.as_ref().is_some_and(|d| d.text_box_content.is_some()));
-                            if mc_fallback_depth == 0
-                                && move_from_depth == 0
-                                && !placeholder.active()
-                                && !run_hidden
+                            if is_kept
                                 && let Some(drawing) = parsed
                                 && drawing.text_box_content.is_some()
                             {
@@ -4246,6 +4315,32 @@ impl<R: Read + Seek> DocxParser<R> {
                                 out.paragraphs.len(),
                             );
                         }
+                        "w:footnoteReference" | "w:endnoteReference" => {
+                            content_read += 1;
+                            let place = Place::new(
+                                in_deletion(deletion_depth, &table_stack),
+                                move_from_depth == 0 && !placeholder.active() && !run_hidden,
+                            );
+                            let paragraph_index = current_paragraph.as_ref().map(|_| current_paragraph_index);
+                            if apply_note_reference(
+                                e,
+                                place,
+                                &mut current_run,
+                                &mut table_stack,
+                                paragraph_index,
+                                &mut out,
+                            ) {
+                                page_breaks.text_since_break |= !run_hidden;
+                            }
+                        }
+                        "w:commentReference" if self.options.include_comments => {
+                            content_read += 1;
+                            let place = Place::new(
+                                in_deletion(deletion_depth, &table_stack),
+                                move_from_depth == 0 && !placeholder.active() && !run_hidden,
+                            );
+                            apply_comment_reference(e, place, &mut current_run, &mut out);
+                        }
                         "w:drawing" => {
                             // `parse_drawing` now threads `budget` through and balances its
                             // own `</w:drawing>` end tag against the `enter()` above
@@ -4253,10 +4348,13 @@ impl<R: Read + Seek> DocxParser<R> {
                             let mut references = StoryReferences::default();
                             let drawing =
                                 super::drawing::parse_drawing(reader, budget, hidden_text.as_ref(), &mut references)?;
-                            out.references
-                                .add_text_box(references, in_deletion(deletion_depth, &table_stack));
+                            let is_kept = move_from_depth == 0 && !placeholder.active() && !run_hidden;
+                            out.references.add_text_box(
+                                references,
+                                Place::new(in_deletion(deletion_depth, &table_stack), is_kept),
+                            );
                             content_read += 1;
-                            if move_from_depth == 0 && !placeholder.active() && !run_hidden {
+                            if is_kept {
                                 let idx = out.drawings.len();
                                 out.drawings.push(drawing);
                                 out.elements.push(DocumentElement::Drawing(idx));
@@ -4428,70 +4526,29 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "w:footnoteReference" | "w:endnoteReference" => {
                             content_read += 1;
-                            let note_type = if name.as_ref() == "w:endnoteReference" {
-                                NoteType::Endnote
-                            } else {
-                                NoteType::Footnote
-                            };
-                            if let Some(ref mut run) = current_run {
-                                for attr in e.attributes().flatten() {
-                                    if attr.key.as_ref() == "w:id" {
-                                        let id = attr.value.as_ref();
-                                        // A reference in the body always points at a real note;
-                                        // id 1 is Word's first one (see `parse_notes`).
-                                        if id != "-1" && id != "0" {
-                                            let recorded = move_from_depth == 0
-                                                && !placeholder.active()
-                                                && !run_hidden
-                                                && (!table_stack.is_empty() || current_paragraph.is_some());
-                                            let label = if recorded {
-                                                out.note_numbers.number(note_type, id).to_string()
-                                            } else {
-                                                id.to_string()
-                                            };
-                                            let deleted = in_deletion(deletion_depth, &table_stack);
-                                            if recorded || deleted {
-                                                out.references.add_note(note_type, id, deleted);
-                                            }
-                                            let marker_start = run.text.len();
-                                            run.text.push_str(&format!("[^{label}]"));
-                                            page_breaks.text_since_break |= !run_hidden;
-                                            if recorded {
-                                                run.note_marker_ranges.push(marker_start..run.text.len());
-                                                let note_ref = NoteRef {
-                                                    id: id.to_string(),
-                                                    note_type,
-                                                };
-                                                if let Some(ctx) = table_stack.last_mut() {
-                                                    ctx.note_refs.push(note_ref);
-                                                } else {
-                                                    out.note_refs_by_paragraph
-                                                        .entry(current_paragraph_index)
-                                                        .or_default()
-                                                        .push(note_ref);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            let place = Place::new(
+                                in_deletion(deletion_depth, &table_stack),
+                                move_from_depth == 0 && !placeholder.active() && !run_hidden,
+                            );
+                            let paragraph_index = current_paragraph.as_ref().map(|_| current_paragraph_index);
+                            if apply_note_reference(
+                                e,
+                                place,
+                                &mut current_run,
+                                &mut table_stack,
+                                paragraph_index,
+                                &mut out,
+                            ) {
+                                page_breaks.text_since_break |= !run_hidden;
                             }
                         }
                         "w:commentReference" if self.options.include_comments => {
                             content_read += 1;
-                            for attr in e.attributes().flatten() {
-                                if attr.key.as_ref() == "w:id" {
-                                    let id = attr.value.as_ref();
-                                    let deleted = in_deletion(deletion_depth, &table_stack);
-                                    out.references.add_comment(id, deleted);
-                                    if deleted {
-                                        continue;
-                                    }
-                                    out.comment_ref_ids.push(id.to_string());
-                                    if let Some(ref mut run) = current_run {
-                                        run.text.push_str(&format!("[cmt:{}]", id));
-                                    }
-                                }
-                            }
+                            let place = Place::new(
+                                in_deletion(deletion_depth, &table_stack),
+                                move_from_depth == 0 && !placeholder.active() && !run_hidden,
+                            );
+                            apply_comment_reference(e, place, &mut current_run, &mut out);
                         }
                         "w:del" | "w:moveFrom"
                             if in_paragraph_properties
@@ -5165,26 +5222,21 @@ impl<R: Read + Seek> DocxParser<R> {
             budget.step()?;
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(ref e)) if matches!(e.name().as_ref(), "w:footnote" | "w:endnote") => {
-                    let mut id = String::new();
+                    let id = reference_id(e).unwrap_or_default();
                     // The separator lines above the notes carry a `w:type` (separator,
                     // continuationSeparator, continuationNotice); a real note has none or
                     // "normal". Their ids differ by producer: Word writes the separators as -1
                     // and 0 and its first note as 1, LibreOffice uses 0 and 1 and starts at 2.
                     // Skipping id 1 unconditionally dropped the first note of every Word file.
-                    let mut is_separator = false;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            "w:id" => id = attr.value.as_ref().to_string(),
-                            "w:type" => is_separator = attr.value.as_ref() != "normal",
-                            _ => {}
-                        }
-                    }
+                    let is_separator = e
+                        .attributes()
+                        .flatten()
+                        .any(|attr| attr.key.as_ref() == "w:type" && attr.value.as_ref() != "normal");
                     let stop_tag = e.name().as_ref().to_string();
                     let out = self.parse_body_elements(&mut reader, Some(stop_tag), budget, warnings, false, false)?;
 
-                    references.add_note(note_type, &id, out.references);
-
                     if !is_separator && id != "-1" && id != "0" {
+                        references.add_note(note_type, &id, out.references);
                         let mut paragraphs = out.paragraphs;
                         for table in out.tables {
                             for row in table.rows {
@@ -5230,17 +5282,13 @@ impl<R: Read + Seek> DocxParser<R> {
             budget.step()?;
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(ref e)) if e.name().as_ref() == "w:comment" => {
-                    let mut id = String::new();
-                    let mut author: Option<String> = None;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            "w:id" => id = attr.value.as_ref().to_string(),
-                            "w:author" => {
-                                author = Some(attr.value.to_string()).filter(|s| !s.is_empty());
-                            }
-                            _ => {}
-                        }
-                    }
+                    let id = reference_id(e).unwrap_or_default();
+                    let author = e
+                        .attributes()
+                        .flatten()
+                        .find(|attr| attr.key.as_ref() == "w:author")
+                        .map(|attr| attr.value.to_string())
+                        .filter(|author| !author.is_empty());
                     let out = self.parse_body_elements(
                         &mut reader,
                         Some("w:comment".to_string()),

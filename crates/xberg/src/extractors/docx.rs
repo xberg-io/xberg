@@ -4407,6 +4407,162 @@ mod tests {
         }
     }
 
+    /// The body deletes its reference to note 7 and comment 7. `other` is what else refers to them.
+    async fn note_and_comment_7_stay_next_to_a_deleted_reference(other: &str, other_notes: &str) -> (bool, bool) {
+        let marks = r#"<w:r><w:footnoteReference w:id="7"/></w:r><w:r><w:commentReference w:id="7"/></w:r>"#;
+        let document = format!(
+            r#"<w:document {PART_NS} xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:r><w:t>Body</w:t></w:r><w:del w:id="9" w:author="A">{marks}</w:del></w:p>{other}</w:body></w:document>"#
+        );
+        let footnotes = format!(
+            r#"<w:footnotes {PART_NS}>{other_notes}<w:footnote w:id="7"><w:p><w:r><w:t>The note</w:t></w:r></w:p>{}</w:footnote></w:footnotes>"#,
+            picture_paragraph("rId1", "chart")
+        );
+        let comments = format!(
+            r#"<w:comments {PART_NS}><w:comment w:id="7" w:author="A"><w:p><w:r><w:t>The comment</w:t></w:r></w:p></w:comment></w:comments>"#
+        );
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/footnotes.xml", &footnotes),
+            ("word/comments.xml", &comments),
+            (
+                "word/_rels/footnotes.xml.rels",
+                &rels_part(&[("rId1", "image", "media/chart.png")]),
+            ),
+            ("word/media/chart.png", "chart bytes"),
+        ]);
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::extraction::ImageExtractionConfig {
+                extract_images: true,
+                ..Default::default()
+            }),
+            content_filter: Some(crate::core::config::ContentFilterConfig {
+                include_hidden_text: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let extracted = DocxExtractor::new()
+            .extract_content(&data, DOCX_MIME, &config)
+            .await
+            .unwrap();
+        let plain = crate::rendering::render_plain(&extracted);
+        let has_note = plain.contains("The note");
+        let has_picture = extracted
+            .images
+            .iter()
+            .any(|image| image.source_path.as_deref() == Some("media/chart.png"));
+        assert_eq!(has_picture, has_note, "{other}: {plain}");
+        (has_note, plain.contains("The comment"))
+    }
+
+    /// A reference counts by where it stands, and both XML forms of it are the same.
+    #[tokio::test]
+    async fn only_a_reference_in_kept_content_keeps_what_a_deletion_refers_to() {
+        const VANISH: &str = "<w:rPr><w:vanish/></w:rPr>";
+        for marks in [
+            r#"<w:footnoteReference w:id="7"/><w:commentReference w:id="7"/>"#,
+            r#"<w:footnoteReference w:id="7"></w:footnoteReference><w:commentReference w:id="7"></w:commentReference>"#,
+            r#"<w:footnoteReference w:id="&#55;"/><w:commentReference w:id="&#x37;"/>"#,
+        ] {
+            let moved =
+                |content: &str| format!(r#"<w:p><w:moveFrom w:id="8" w:author="A">{content}</w:moveFrom></w:p>"#);
+            let mut cases = vec![
+                (format!("<w:p><w:r>{marks}</w:r></w:p>"), true),
+                (format!("<w:p><w:r>{VANISH}{marks}</w:r></w:p>"), false),
+                (moved(&format!("<w:r>{marks}</w:r>")), false),
+                (
+                    format!(r#"<w:p><w:del w:id="8" w:author="A"><w:r>{marks}</w:r></w:del></w:p>"#),
+                    false,
+                ),
+            ];
+            for run_properties in ["", VANISH] {
+                let content = format!(
+                    "<w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r><w:r>{run_properties}{marks}</w:r></w:p></w:txbxContent>"
+                );
+                for text_box in [
+                    format!("<w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict>"),
+                    format!("<w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing>"),
+                ] {
+                    let is_shown = run_properties.is_empty();
+                    cases.push((format!("<w:p><w:r>{text_box}</w:r></w:p>"), is_shown));
+                    cases.push((format!("<w:p><w:r>{VANISH}{text_box}</w:r></w:p>"), false));
+                    cases.push((moved(&format!("<w:r>{text_box}</w:r>")), false));
+                }
+            }
+            for (other, is_kept) in cases {
+                let stays = note_and_comment_7_stay_next_to_a_deleted_reference(&other, "").await;
+                assert_eq!(stays, (is_kept, is_kept), "{other}");
+            }
+        }
+    }
+
+    /// The separator lines above the notes are not written, so what they refer to doesn't count.
+    #[tokio::test]
+    async fn a_reference_in_a_note_separator_keeps_nothing() {
+        let content =
+            r#"<w:p><w:r><w:separator/><w:footnoteReference w:id="7"/><w:commentReference w:id="7"/></w:r></w:p>"#;
+        for (note, is_kept) in [
+            (r#"w:id="-1""#, false),
+            (r#"w:id="5" w:type="continuationSeparator""#, false),
+            (r#"w:id="5""#, true),
+        ] {
+            let other_note = format!("<w:footnote {note}>{content}</w:footnote>");
+            let body = r#"<w:p><w:r><w:footnoteReference w:id="5"/></w:r></w:p>"#;
+            let stays = note_and_comment_7_stay_next_to_a_deleted_reference(body, &other_note).await;
+            assert_eq!(stays, (is_kept, is_kept), "{note}");
+        }
+    }
+
+    /// `<w:footnoteReference w:id="3"></w:footnoteReference>` is the same reference as the
+    /// self-closing one, and `&#51;` is the same id as `3`.
+    #[tokio::test]
+    async fn every_xml_form_of_a_note_or_comment_reference_reads_the_same() {
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let note = |kind: &str| {
+            format!(
+                r#"<w:{kind}s {NS}><w:{kind} w:id="3" w:author="A"><w:p><w:r><w:t>The {kind}</w:t></w:r></w:p></w:{kind}></w:{kind}s>"#
+            )
+        };
+        let mut texts = Vec::new();
+        for (attributes, is_paired) in [(r#"w:id="3""#, false), (r#"w:id="3""#, true), (r#"w:id="&#51;""#, true)] {
+            let reference = |kind: &str| {
+                let end = if is_paired {
+                    format!("></w:{kind}Reference>")
+                } else {
+                    "/>".to_string()
+                };
+                format!("<w:r><w:t>Before the {kind}</w:t><w:{kind}Reference {attributes}{end}</w:r>")
+            };
+            let document = format!(
+                "<w:document {NS}><w:body><w:p>{}</w:p><w:p>{}</w:p><w:p>{}</w:p></w:body></w:document>",
+                reference("footnote"),
+                reference("endnote"),
+                reference("comment")
+            );
+            let data = build_test_docx_with_files(
+                &document,
+                &[
+                    ("word/footnotes.xml", &note("footnote")),
+                    ("word/endnotes.xml", &note("endnote")),
+                    ("word/comments.xml", &note("comment")),
+                ],
+            );
+            let internal = DocxExtractor::new()
+                .extract_content(&data, DOCX_MIME, &ExtractionConfig::default())
+                .await
+                .unwrap();
+            texts.push(crate::rendering::render_plain(&internal));
+        }
+        let expected = "Before the footnote[^1]";
+        assert!(
+            texts[0].contains(expected) && texts[0].contains("The comment"),
+            "{}",
+            texts[0]
+        );
+        assert_eq!(texts[1], texts[0]);
+        assert_eq!(texts[2], texts[0]);
+    }
+
     #[tokio::test]
     async fn test_footnote_and_endnote_with_the_same_id_stay_apart() {
         // Word numbers footnotes and endnotes independently. Keyed `fn1` alike,

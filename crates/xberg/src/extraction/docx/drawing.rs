@@ -430,6 +430,10 @@ impl<'a> TxbxHiddenContent<'a> {
         self.move_from_depth == 0 && !self.placeholder.active() && !self.runs.iter().any(|run| run.hidden)
     }
 
+    fn reference_place(&self) -> super::parser::Place {
+        super::parser::Place::new(self.deletion_depth > 0, self.visible())
+    }
+
     /// Track an opening (`paired`) or self-closing tag, and return the tab or line break
     /// it stands for when it is neither a tracked tag nor inside hidden content.
     fn track(&mut self, local_name: &str, e: &BytesStart, paired: bool, in_tab_stops: bool) -> Option<char> {
@@ -507,7 +511,7 @@ fn add_txbx_reference(
     references: &mut super::parser::StoryReferences,
     local_name: &str,
     e: &BytesStart,
-    deleted: bool,
+    place: super::parser::Place,
 ) {
     use super::parser::NoteType;
 
@@ -517,12 +521,12 @@ fn add_txbx_reference(
         "commentReference" => None,
         _ => return,
     };
-    let Some(id) = get_attr(e, "id") else {
+    let Some(id) = super::parser::reference_id(e) else {
         return;
     };
     match note_type {
-        Some(note_type) => references.add_note(note_type, &id, deleted),
-        None => references.add_comment(&id, deleted),
+        Some(note_type) => references.add_note(note_type, &id, place),
+        None => references.add_comment(&id, place),
     }
 }
 
@@ -597,7 +601,7 @@ fn collect_txbx_content_text(
                     "t" => in_text = true,
                     "tabs" => in_tab_stops = true,
                     name => {
-                        add_txbx_reference(references, name, e, hidden.deletion_depth > 0);
+                        add_txbx_reference(references, name, e, hidden.reference_place());
                         if let Some(c) = hidden.track(name, e, true, in_tab_stops) {
                             current.push(c);
                             content_read += 1;
@@ -606,7 +610,7 @@ fn collect_txbx_content_text(
                 }
             }
             Ok(Event::Empty(ref e)) => {
-                add_txbx_reference(references, e.local_name().as_ref(), e, hidden.deletion_depth > 0);
+                add_txbx_reference(references, e.local_name().as_ref(), e, hidden.reference_place());
                 if let Some(c) = hidden.track(e.local_name().as_ref(), e, false, in_tab_stops) {
                     current.push(c);
                     content_read += 1;
