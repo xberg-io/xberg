@@ -79,11 +79,9 @@ fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -
         };
         line.bbox = as_shown(doc, index, on_page);
     }
-    if boxes.ocr.is_empty() {
-        let document = page.documents.get(&page.number);
-        boxes.ocr = document.map_or_else(Vec::new, |document| {
-            table_tops(document, |place| as_shown(doc, index, place))
-        });
+    if let Some(document) = page.documents.get(&page.number) {
+        let tops = table_tops(document, |place| as_shown(doc, index, place));
+        boxes.ocr.extend(tops);
     }
     if boxes.layer.is_empty() {
         return None;
@@ -185,8 +183,8 @@ fn line_box(rect: Rect) -> LineBox {
     }
 }
 
-/// The first row of each table, at the top edge that the table shows: the places of a read that holds tables
-/// alone. A box without height owns no line. The tables lie in the user space of the page.
+/// The first row of each table, at the top edge that the table shows. The rows of a table have no paragraph, so
+/// this is their only place. A box without height owns no line. The tables lie in the user space of the page.
 fn table_tops(document: &InternalDocument, as_shown: impl Fn(LineBox) -> LineBox) -> Vec<LineAt> {
     document
         .tables
@@ -231,13 +229,31 @@ fn add_table_elements(document: &mut InternalDocument, page_number: u32) {
 /// Insert each line before the element that holds the read line it precedes, or after that element
 /// when it also holds the read line above.
 fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &str)]) {
-    let holders = if document.elements.iter().all(|element| element.text.trim().is_empty()) {
-        table_holders(document, read)
-    } else {
-        holders(document, read)
-    };
-    // `placed` is in the order of the page, so each line that is in moves the later ones by one. ~keep
-    for (inserted, &(before, line)) in placed.iter().enumerate() {
+    let holders: Vec<Option<usize>> = holders(document, read)
+        .into_iter()
+        .zip(table_holders(document, read))
+        .map(|(text, table)| text.or(table))
+        .collect();
+    let mut at: Vec<(usize, &str)> = placed
+        .iter()
+        .map(|&(before, line)| {
+            let (above, below) = holders.split_at(before.min(holders.len()));
+            let above = above.iter().rev().find_map(|&holder| holder);
+            let at = match below.iter().find_map(|&holder| holder) {
+                // The lines that precede the whole read lead the document: its first element need not hold
+                // the first read line. ~keep
+                _ if before == 0 => 0,
+                Some(holder) if above == Some(holder) => holder + 1,
+                Some(holder) => holder,
+                None => document.elements.len(),
+            };
+            (at, line)
+        })
+        .collect();
+    // The document can hold a table and the text beside it in another order than the read. In the order of the
+    // document each line that is in moves the later ones by one. ~keep
+    at.sort_by_key(|&(at, _)| at);
+    for (inserted, (at, line)) in at.into_iter().enumerate() {
         let element = InternalElement::text(
             ElementKind::OcrText {
                 level: crate::types::ocr_elements::OcrElementLevel::Block,
@@ -245,21 +261,11 @@ fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &
             line,
             0,
         );
-        let (above, below) = holders.split_at(before.min(holders.len()));
-        let above = above.iter().rev().find_map(|&holder| holder);
-        let at = match below.iter().find_map(|&holder| holder) {
-            // The lines that precede the whole read lead the document: its first element need not hold
-            // the first read line. ~keep
-            _ if before == 0 => 0,
-            Some(holder) if above == Some(holder) => holder + 1,
-            Some(holder) => holder,
-            None => document.elements.len() - inserted,
-        };
         insert_elements(document, at + inserted, vec![element]);
     }
 }
 
-/// The holders of a read of tables alone: the element of a table holds the line of its first row.
+/// For each line of the read that is the first row of a table, the index of the element of that table.
 fn table_holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
     let mut tables = document
         .elements
@@ -279,7 +285,7 @@ fn table_holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> 
 }
 
 /// For each line of the read, the index of the element that holds it. The search goes forward, so that
-/// equal lines take the elements in order. A table cell or a line with markup has none.
+/// equal lines take the elements in order. A row of a table or a line with markup has none.
 fn holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
     let lines: Vec<(usize, &str)> = document
         .elements
@@ -349,6 +355,49 @@ mod tests {
             })
             .collect();
         assert_eq!(order, ["Above", "table 0", "Between", "table 1", "Below"]);
+    }
+
+    /// A document with two text elements, and one table put in before the element at `table_at`.
+    fn with_a_table(texts: [&str; 2], table_at: usize) -> InternalDocument {
+        let mut document = InternalDocument::new("ocr");
+        document.tables = vec![crate::types::Table {
+            cells: vec![vec!["Year".into(), "South".into()], vec!["1".into(), "137".into()]],
+            ..Default::default()
+        }];
+        for text in texts {
+            document.push_element(element(text));
+        }
+        let table = InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0);
+        insert_elements(&mut document, table_at, vec![table]);
+        document
+    }
+
+    fn order(document: &InternalDocument) -> Vec<&str> {
+        document
+            .elements
+            .iter()
+            .map(|element| match element.kind {
+                ElementKind::Table { .. } => "table",
+                _ => element.text.as_str(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lines_go_between_a_table_and_the_text_around_it() {
+        let mut document = with_a_table(["Title", "Note"], 1);
+        let read = "Title\n\nYear South\n1 137\n\nNote";
+        insert_lines(&mut document, read, &[(2, "Above"), (5, "Below")]);
+        assert_eq!(order(&document), ["Title", "Above", "table", "Below", "Note"]);
+    }
+
+    #[test]
+    fn lines_keep_their_place_when_the_document_holds_the_table_after_the_text_beside_it() {
+        let mut document = with_a_table(["Title", "Beside"], 2);
+        let read = "Title\nYear South\n1 137\nBeside";
+        insert_lines(&mut document, read, &[(1, "Above the table"), (3, "Above the text")]);
+        let expected = ["Title", "Above the text", "Beside", "Above the table", "table"];
+        assert_eq!(order(&document), expected);
     }
 
     #[test]
