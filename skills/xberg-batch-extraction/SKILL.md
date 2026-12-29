@@ -6,7 +6,7 @@ name: xberg-batch-extraction
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:2d9dfb4d5b4aa5404ce037e5c89497ff418243ead6679da772f96b7f1bfd1485
-Source-Hash: blake3:718880456d866cb612c4f92c8a6e9769611ad4bc870251928d7eb9fb635aef92
+Source-Hash: blake3:ee64d6bf5e679356a22e715bf46168d79b165a4f0fa7292e941c88a743c55fa0
 Schema-Version: v1
 -->
 

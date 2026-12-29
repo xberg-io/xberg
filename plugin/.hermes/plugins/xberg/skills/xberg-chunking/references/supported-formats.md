@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:578ac4c8e03be2a539d31bc30951e21ae3f607018639fa462ef48b3b21de8e14
-Source-Hash: blake3:718880456d866cb612c4f92c8a6e9769611ad4bc870251928d7eb9fb635aef92
+Content-Hash: blake3:cc09378786cb44188f1a3d78c7c38f2912b3dabd3436d455c1f68aa0327940e4
+Source-Hash: blake3:ee64d6bf5e679356a22e715bf46168d79b165a4f0fa7292e941c88a743c55fa0
 Schema-Version: v1
 -->
 
@@ -169,6 +169,7 @@ Xberg supports 137 formats across 168 unique file extensions and accepts 69 comp
 | Audio            | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription     |
 | MP4 audio track  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                  | Audio-track transcription |
 | MPEG audio track | `.mpeg`, `.mpg`, `.mpe`                                           | Audio-track transcription |
+| FLAC | `.flac` | Speech-to-text transcript |
 | WebM audio track | `.webm`                                                           | Audio-track transcription |
 
 ## Email & Archives
