@@ -928,6 +928,7 @@ android-target = [
 # crates reach it via per-crate `[[crates.<x>.target_dep_overrides]]` blocks
 # in `alef.toml`.
 windows-target = [
+    "avro",
     "pdf",
     "ocr",
     "chunking",
@@ -1083,6 +1084,7 @@ windows-target = [
 # Everything else mirrors `windows-target` 1:1 — see its per-item comments
 # above for the individual pure-Rust-on-Windows rationale. ~keep
 windows-gnu-target = [
+    "avro",
     "pdf",
     "ocr",
     "chunking",
