@@ -26,7 +26,7 @@ pub struct LayoutRegionText {
     pub text: String,
 }
 
-pub(super) fn finish(extraction: ExtractionResult, pending: Vec<PageRegionRanges>) -> LayoutRegionTextExtraction {
+pub(crate) fn finish(extraction: ExtractionResult, pending: Vec<PageRegionRanges>) -> LayoutRegionTextExtraction {
     let mut regions = Vec::new();
     if let [doc] = extraction.results.as_slice()
         && doc.extraction_method == Some(ExtractionMethod::Native)

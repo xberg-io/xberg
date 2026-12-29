@@ -26,9 +26,7 @@ mod crawl_handle;
 mod extract_impl;
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub(crate) mod layout_region_text;
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub use layout_region_text::{LayoutRegionText, LayoutRegionTextExtraction};
+pub use crate::core::layout_region_text::{LayoutRegionText, LayoutRegionTextExtraction};
 pub mod seams;
 
 /// Generic, MIT-clean structured-extraction mechanism (rasterize, chunk, schema,
@@ -228,7 +226,7 @@ impl Engine {
             Box::pin(self.extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection))
                 .await?;
         let pending = std::mem::take(&mut *pending.lock());
-        Ok(layout_region_text::finish(extraction, pending))
+        Ok(crate::core::layout_region_text::finish(extraction, pending))
     }
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]

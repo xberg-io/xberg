@@ -4694,11 +4694,11 @@ fn repair_rotated_spans(spans: &[TextSpan]) -> Option<String> {
         return None;
     }
     let rotation_spans = spans.iter().map(rotation_span).collect::<Vec<_>>();
-    crate::extractors::pdf::rotation::repair_rotated_page_text(&rotation_spans)
+    crate::pdf::rotation::repair_rotated_page_text(&rotation_spans)
 }
 
-pub(crate) fn rotation_span(span: &xberg_native_pdf::layout::TextSpan) -> crate::extractors::pdf::rotation::TextSpan {
-    crate::extractors::pdf::rotation::TextSpan {
+pub(crate) fn rotation_span(span: &xberg_native_pdf::layout::TextSpan) -> crate::pdf::rotation::TextSpan {
+    crate::pdf::rotation::TextSpan {
         text: span.text.clone(),
         x: span.bbox.x,
         y: span.bbox.y,
@@ -6238,7 +6238,7 @@ mod tests {
 
     fn direct_rotation_repair(spans: &[TextSpan]) -> Option<String> {
         let rotation_spans = spans.iter().map(rotation_span).collect::<Vec<_>>();
-        crate::extractors::pdf::rotation::repair_rotated_page_text(&rotation_spans)
+        crate::pdf::rotation::repair_rotated_page_text(&rotation_spans)
     }
 
     #[test]
