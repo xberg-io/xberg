@@ -213,95 +213,6 @@ jobs:
           if not totals and not categories and not link_reasons:
               print("[wasm diagnostic] no recognized summaries or failure categories")
           PY
-          cat >"$RUNNER_TEMP/wasm-vitest-summary.py" <<'PY'
-          import json
-          import re
-          import subprocess
-          import sys
-          from collections import Counter
-          from pathlib import Path
-
-          # Only fixed suite and error labels and source-derived numeric ordinals
-          # are emitted. Never emit test names, paths, messages or assertion values.
-          suites = frozenset("""
-          batch code contract embedding_backend_management engine_cache engine_ner
-          engine_ocr error extract format_specific ner_model ocr_backend_management
-          pdf pdf_page_limit plugin_api post_processor_management registry
-          renderer_management reranker_backend_management smoke summarization
-          tokenizer_backend_management url validator_management
-          """.split())
-          patterns = (
-              ("wasm-link", r"WebAssembly\.LinkError|function import requires a callable"),
-              ("wasm-compile", r"WebAssembly\.CompileError"),
-              ("wasm-runtime", r"WebAssembly\.RuntimeError"),
-              ("missing-file", r"ENOENT|no such file or directory"),
-              ("resolver", r"Cannot (?:find|resolve) (?:module|package)|ERR_MODULE_NOT_FOUND"),
-              ("test-timeout", r"test timed out"),
-              ("hook-timeout", r"hook timed out"),
-              ("other-timeout", r"timed out|TimeoutError"),
-              ("assertion", r"AssertionError|expected .* to |assertion failed"),
-              ("type-error", r"TypeError|is not a function|Cannot read properties"),
-              ("json-error", r"SyntaxError|invalid JSON|unexpected (?:end|token).*JSON"),
-          )
-
-          def source_ordinals(label):
-              source = subprocess.check_output(
-                  ["git", "show", f"HEAD:e2e/wasm/tests/{label}.test.ts"],
-                  text=True,
-                  stderr=subprocess.DEVNULL,
-              )
-              titles = re.findall(r'(?m)^\s*it(?:\.skip|\.todo)?\("([a-z0-9_]{1,80})(?:: [^"\n]+)?"\s*,', source)
-              if not titles or len(titles) != len(set(titles)):
-                  raise ValueError()
-              return {title: str(ordinal) for ordinal, title in enumerate(titles, 1)}
-
-          def classify(messages):
-              text = "\n".join(m for m in messages if isinstance(m, str))
-              return next((label for label, pattern in patterns if re.search(pattern, text, re.I)), "other")
-
-          try:
-              with open(sys.argv[1], encoding="utf-8") as file:
-                  report = json.load(file)
-              results = report["testResults"]
-              if not isinstance(results, list) or not isinstance(report["success"], bool):
-                  raise ValueError()
-              ordinals = {label: source_ordinals(label) for label in ("contract", "renderer_management")}
-              counts = Counter()
-              for suite in results:
-                  if not isinstance(suite, dict) or not isinstance(suite.get("name"), str):
-                      raise ValueError()
-                  assertions = suite.get("assertionResults", [])
-                  if not isinstance(assertions, list):
-                      raise ValueError()
-                  name = Path(suite["name"]).name
-                  label = name.removesuffix(".test.ts") if name.endswith(".test.ts") else ""
-                  label = label if label in suites else "unknown"
-                  failed = 0
-                  for assertion in assertions:
-                      if not isinstance(assertion, dict):
-                          raise ValueError()
-                      if assertion.get("status") == "failed":
-                          messages = assertion.get("failureMessages", [])
-                          if not isinstance(messages, list):
-                              raise ValueError()
-                          title = assertion.get("title")
-                          key = title.partition(": ")[0] if isinstance(title, str) else ""
-                          ordinal = ordinals.get(label, {}).get(key, "unmatched")
-                          counts[(label, classify(messages), ordinal)] += 1
-                          failed += 1
-                  if suite.get("status") == "failed" and not failed:
-                      message = suite.get("message", "")
-                      counts[(label, classify([message]), "suite")] += 1
-              if not results or (not report["success"] and not counts):
-                  raise ValueError()
-              print(f"[wasm vitest] report=ok suites={len(results)} failed_groups={sum(counts.values())}")
-              for (label, category, ordinal), count in sorted(counts.items()):
-                  print(f"[wasm vitest] suite={label} category={category} case={ordinal} count={count}")
-          except FileNotFoundError:
-              print("[wasm vitest] report=missing")
-          except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.CalledProcessError):
-              print("[wasm vitest] report=unsupported")
-          PY
 
       # wasm needs this for the same reason go does: e2e/wasm/globalSetup.ts spawns
       # e2e/rust/target/release/mock-server unconditionally and states it "must be
@@ -373,13 +284,12 @@ jobs:
             diagnostics=$(mktemp -d "$RUNNER_TEMP/wasm-e2e.XXXXXX")
             trap 'rm -rf "$diagnostics"' EXIT
             log="$diagnostics/e2e.log"
-            report="$diagnostics/vitest.json"
             status=0
-            (cd e2e/wasm && NODE_V8_COVERAGE="$coverage" pnpm --config.minimumReleaseAge=0 test \
-              --reporter=default --reporter=json --outputFile.json="$report") >"$log" 2>&1 || status=$?
+            NODE_V8_COVERAGE="$coverage" bash scripts/ci/wasm/run-managed-e2e.sh --installed \
+              >"$log" 2>&1 || status=$?
             echo "[wasm] e2e status=$status"
             python3 "$RUNNER_TEMP/wasm-log-summary.py" "$log" || echo "[wasm diagnostic] classification unavailable"
-            python3 "$RUNNER_TEMP/wasm-vitest-summary.py" "$report" 2>/dev/null || echo "[wasm vitest] report=unsupported"
+            grep -E '^wasm_embedding_capability=(ok|failed stage=(fixture|load|config|call|assert))$' "$log" || true
             exit "$status"
           else
             mise run ${{ matrix.lang }}:e2e
