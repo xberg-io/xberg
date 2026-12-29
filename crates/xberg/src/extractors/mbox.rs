@@ -3,7 +3,7 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::SecurityError;
+use crate::extractors::security::{SecurityBudget, SecurityError};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{EmailExtractionResult, ProcessingWarning};
@@ -35,6 +35,7 @@ impl Plugin for MboxExtractor {
 struct ParsedMailbox {
     messages: Vec<EmailExtractionResult>,
     nested_messages: Vec<crate::extraction::email::NestedMessagePayload>,
+    nested_message_owners: Vec<usize>,
     warnings: Vec<ProcessingWarning>,
 }
 
@@ -53,6 +54,7 @@ fn parse_messages(content: &[u8], config: &ExtractionConfig, include_nested: boo
     let mut mailbox = ParsedMailbox {
         messages: Vec::new(),
         nested_messages: Vec::new(),
+        nested_message_owners: Vec::new(),
         warnings: Vec::new(),
     };
     let mut message = Vec::new();
@@ -80,6 +82,10 @@ fn parse_messages(content: &[u8], config: &ExtractionConfig, include_nested: boo
         } else {
             crate::extraction::email::extract_email_content(message, "message/rfc822", None, &limits, cancel)?
         };
+        let message_index = mailbox.messages.len();
+        mailbox
+            .nested_message_owners
+            .extend(std::iter::repeat_n(message_index, parsed.nested_messages.len()));
         mailbox.messages.push(parsed.result);
         mailbox.nested_messages.extend(parsed.nested_messages);
         mailbox.warnings.extend(parsed.warnings);
@@ -125,7 +131,9 @@ fn build_document(
     messages: &[EmailExtractionResult],
     warnings: Vec<ProcessingWarning>,
     mime_type: &str,
-) -> InternalDocument {
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let mut budget = SecurityBudget::from_config(config);
     let mut doc = InternalDocument::new("mbox");
     doc.mime_type = mime_type.to_string();
     for message in messages {
@@ -134,6 +142,8 @@ fn build_document(
         )
         .into_owned();
         for paragraph in text.split("\n\n").map(str::trim).filter(|text| !text.is_empty()) {
+            // Headers and body share the mailbox's output budget across messages.
+            budget.account_text(paragraph.len())?;
             doc.push_element(InternalElement::text(ElementKind::Paragraph, paragraph, 0));
         }
     }
@@ -142,13 +152,13 @@ fn build_document(
         serde_json::json!(messages.len()),
     );
     doc.processing_warnings.extend(warnings);
-    doc
+    Ok(doc)
 }
 
 impl SyncExtractor for MboxExtractor {
     fn extract_sync(&self, content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let mailbox = parse_messages(content, config, false)?;
-        Ok(build_document(&mailbox.messages, mailbox.warnings, mime_type))
+        build_document(&mailbox.messages, mailbox.warnings, mime_type, config)
     }
 }
 
@@ -169,20 +179,36 @@ async fn extract_with_owner(
         || parse_messages(content, config, include_nested),
     )
     .await?;
-    let mut doc = build_document(&mailbox.messages, mailbox.warnings, mime_type);
+    let mut doc = build_document(&mailbox.messages, mailbox.warnings, mime_type, config)?;
     if include_nested {
         // Both sorts of child share the mailbox's remaining depth and byte budget.
         let child_config = config.child_for_container();
-        let attachments: Vec<_> = mailbox
-            .messages
-            .into_iter()
-            .flat_map(|message| message.attachments)
-            .collect();
-        let (mut children, warnings) =
-            crate::extractors::email::extract_attachment_children(&attachments, &child_config).await;
+        let mut attachments = Vec::new();
+        let mut attachment_owners = Vec::new();
+        for (message_index, message) in mailbox.messages.into_iter().enumerate() {
+            for (attachment_index, attachment) in message.attachments.into_iter().enumerate() {
+                attachment_owners.push((message_index, attachment_index));
+                attachments.push(attachment);
+            }
+        }
+        let (attachments, warnings) =
+            crate::extractors::email::extract_indexed_attachment_children(&attachments, &child_config).await;
+        let mut children = Vec::with_capacity(attachments.len());
+        for (index, mut child) in attachments {
+            let (message_index, attachment_index) = attachment_owners[index];
+            // Filenames can repeat within and across messages. Keep the original
+            // filename as the last component and leave descendants untouched.
+            child.path = format!("message_{message_index}/attachment_{attachment_index}/{}", child.path);
+            children.push(child);
+        }
         let (nested, nested_warnings) =
-            crate::extractors::email::extract_nested_message_children(&mailbox.nested_messages, &child_config).await;
-        children.extend(nested);
+            crate::extractors::email::extract_indexed_nested_message_children(&mailbox.nested_messages, &child_config)
+                .await;
+        for (index, mut child) in nested {
+            let message_index = mailbox.nested_message_owners[index];
+            child.path = format!("message_{message_index}/{}", child.path);
+            children.push(child);
+        }
         if !children.is_empty() {
             doc.children = Some(children);
         }
@@ -266,6 +292,53 @@ mod tests {
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     #[tokio::test]
+    async fn mbox_attachment_paths_keep_message_identity_on_repeat_extraction() {
+        let mailbox = b"From first@example.org Sat Jan  1 00:00:00 2022\r\n\
+From: first@example.org\r\n\
+Subject: First\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=first\r\n\r\n\
+--first\r\nContent-Type: text/plain\r\n\r\nFirst body.\r\n\
+--first\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nAlpha payload.\r\n\
+--first--\r\n\
+From second@example.org Sat Jan  1 00:00:00 2022\r\n\
+From: second@example.org\r\n\
+Subject: Second\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=second\r\n\r\n\
+--second\r\nContent-Type: text/plain\r\n\r\nSecond body.\r\n\
+--second\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nBeta payload.\r\n\
+--second--\r\n";
+        let config = ExtractionConfig {
+            max_archive_depth: 1,
+            use_cache: false,
+            ..Default::default()
+        };
+        let mut previous = None;
+        for _ in 0..2 {
+            let doc = MboxExtractor
+                .extract_content(mailbox, "application/mbox", &config)
+                .await
+                .unwrap();
+            let children = doc.children.unwrap();
+            let entries: Vec<_> = children
+                .iter()
+                .map(|child| (child.path.clone(), child.result.content.clone()))
+                .collect();
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].0, "message_0/attachment_0/notes.txt");
+            assert_eq!(entries[1].0, "message_1/attachment_0/notes.txt");
+            assert!(entries[0].1.contains("Alpha payload."));
+            assert!(entries[1].1.contains("Beta payload."));
+            if let Some(previous) = &previous {
+                assert_eq!(&entries, previous);
+            }
+            previous = Some(entries);
+        }
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
     async fn mbox_preserves_nested_email_children_within_limits() {
         let mailbox = b"From parent@example.org Sat Jan  1 00:00:00 2022\r\n\
 From: parent@example.org\r\n\
@@ -297,6 +370,7 @@ The telescope is ready.\r\n\
             .unwrap();
         let children = doc.children.unwrap();
         assert_eq!(children.len(), 1);
+        assert_eq!(children[0].path, "message_0/nested_message_0.eml");
         assert_eq!(children[0].mime_type, "message/rfc822");
         assert!(children[0].result.content.contains("The telescope is ready."));
 
@@ -357,5 +431,30 @@ The telescope is ready.\r\n\
             .is_err()
         );
         assert!(parse_messages(b"From ordinary prose\n", &ExtractionConfig::default(), false).is_err());
+    }
+
+    #[test]
+    fn mbox_limits_combined_header_and_body_text() {
+        let mailbox = format!(
+            "From alice@example.org Sat Jan  1 00:00:00 2022\nSubject: First\n\n{}\n\n\
+             From bob@example.org Sun Jan  2 00:00:00 2022\nSubject: Second\n\n{}\n",
+            "a".repeat(40),
+            "b".repeat(40)
+        );
+        let config = |max_content_size| ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_content_size,
+                max_archive_size: 4096,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let extract = |limit| MboxExtractor.extract_sync(mailbox.as_bytes(), "application/mbox", &config(limit));
+        let doc = extract(4096).expect("within the content limit");
+        let text_bytes: usize = doc.elements.iter().map(|element| element.text.len()).sum();
+        assert!(text_bytes > 80, "headers must count as well as both bodies");
+        assert!(extract(64).is_err());
+        assert!(extract(text_bytes - 1).is_err());
+        assert!(extract(text_bytes).is_ok());
     }
 }

@@ -57,7 +57,7 @@ Point Xberg at anything — a PDF, a spreadsheet, a scanned image, an audio file
 |---|---|
 | **139 document formats** | PDFs, Office, images, HTML, email, e-books, scientific publications, and structured data across 170 file extensions, with intelligent MIME detection and bounded extraction controls. |
 | **URLs & the web** | Point Xberg at an `http(s)` URL — it fetches and extracts a single document, or crawls and follows links (Auto / Document / Crawl modes via the [crawlberg](https://github.com/xberg-io/crawlberg) engine). *Requires the `url-ingestion` feature.* |
-| **Audio & video transcription** | Speech-to-text from MP3, M4A, WAV, Ogg, WebM, MPEG, and MP4 tracks via Whisper ONNX (tiny → large-v3). *Requires the `transcription` feature.* |
+| **Audio & video transcription** | Speech-to-text from MP3, M4A, WAV, FLAC, Ogg, WebM, MPEG, MP4, Matroska, and standard QuickTime audio tracks via Whisper ONNX (tiny → large-v3). *Requires the `transcription` feature.* |
 | **Archives, traversed** | List and **recursively** extract nested `.zip`, `.tar`, `.gz`, `.7z` — documents inside documents — guarded by zip-bomb, compression-ratio, and nesting-depth limits. |
 | **OCR on demand** | Tesseract, PaddleOCR, Candle, or VLM backends — fallback chains, confidence scores, language auto-detection, extensible via plugins. |
 | **Layout & tables** | ML layout models (PP-DocLayout-V3, RT-DETR) and table structure (TATR, SLANet) reconstruct reading order and cell grids for clean Markdown. |
@@ -483,7 +483,10 @@ Common use cases — see [Quick start guide](https://docs.xberg.io/getting-start
 | **Audio** | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription |
 | **MP4 audio track** | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | Audio-track transcription only |
 | **MPEG audio track** | `.mpeg`, `.mpg`, `.mpe` | Audio-track transcription only |
+| **FLAC** | `.flac` | Speech-to-text transcript |
 | **WebM audio track** | `.webm` | Audio-track transcription only |
+| **Matroska audio track** | `.mkv` | Audio-track transcription only |
+| **QuickTime audio track** | `.mov` | Standard QuickTime audio-track transcription |
 
 #### Web & Data
 

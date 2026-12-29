@@ -5,15 +5,15 @@
   "docs": {
     "topic": "format_specific",
     "title": "Ogg transcription duration limit",
-    "description": "Decode Ogg Opus audio and stop at the configured duration limit before loading a model.",
+    "description": "This example requires a native Xberg build with the `transcription` feature. The extractor decodes the Ogg Opus audio and enforces the configured duration limit before loading a model.",
     "side_effects": "safe"
   },
-  "tags": ["format_specific", "ogg", "transcription"],
-  "call": "extract",
-  "skip": {
-    "languages": ["c", "python", "node", "go", "ruby", "elixir", "wasm", "java", "csharp", "php", "dart", "kotlin_android", "swift", "zig", "homebrew"],
-    "reason": "The fixture uses the Rust suite's local checkout and explicit transcription feature"
-  },
+  "tags": [
+    "format_specific",
+    "ogg",
+    "transcription"
+  ],
+  "call": "extract_native_transcription_probe",
   "input": {
     "kind": "uri",
     "uri": "../../crates/xberg/tests/fixtures/audio/silence-100ms.ogg",
