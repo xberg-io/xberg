@@ -216,6 +216,30 @@ impl TrueTypeCMap {
         self.is_unicode
     }
 
+    /// Whether a symbol or Mac subtable says which glyphs the content bytes draw.
+    pub(crate) fn maps_codes(&self) -> bool {
+        !self.symbol_code_to_gid.is_empty()
+    }
+
+    /// Whether a Unicode subtable of the font lists `character`. [`Self::get_unicode`] can't tell
+    /// this, because it keeps only one of the characters that share a glyph.
+    pub(crate) fn unicode_subtable_lists(data: &[u8], character: char) -> bool {
+        use skrifa::raw::{TableProvider, tables::cmap::PlatformId};
+
+        let Ok(cmap) = skrifa::raw::FontRef::new(data).and_then(|font| font.cmap()) else {
+            return false;
+        };
+        cmap.encoding_records()
+            .iter()
+            .filter(|record| match record.platform_id() {
+                PlatformId::Unicode => true,
+                PlatformId::Windows => matches!(record.encoding_id(), 1 | 10),
+                _ => false,
+            })
+            .filter_map(|record| record.subtable(cmap.offset_data()).ok())
+            .any(|subtable| subtable.map_codepoint(character).is_some())
+    }
+
     /// Get the number of glyph mappings
     pub fn len(&self) -> usize {
         self.gid_to_unicode.len()

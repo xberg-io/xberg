@@ -754,8 +754,13 @@ impl FontInfo {
     ///
     /// Used by §9.10.2 Priority 3c in `decode_char_to_unicode`.
     pub(crate) fn embedded_glyph_name(&self, gid: u16) -> Option<&str> {
-        let names = self
-            .embedded_glyph_names
+        let names = self.program_glyph_names()?;
+        names.get(gid as usize).and_then(|n| n.as_deref())
+    }
+
+    /// The names behind [`Self::embedded_glyph_name`], by GID.
+    fn program_glyph_names(&self) -> Option<&Vec<Option<String>>> {
+        self.embedded_glyph_names
             .get_or_init(|| {
                 let font_data = self.embedded_font_data.as_ref()?;
                 if font_data.is_empty() {
@@ -813,8 +818,7 @@ impl FontInfo {
                 );
                 Some(out)
             })
-            .as_ref()?;
-        names.get(gid as usize).and_then(|n| n.as_deref())
+            .as_ref()
     }
 
     /// The letters of a Type0 ligature glyph that /ToUnicode leaves unmapped (GH#2664): the
@@ -4769,19 +4773,100 @@ impl FontInfo {
             && is_one_of(style, &["Regular", "Bold", "Italic", "BoldItalic"])
     }
 
-    /// The character that the embedded font program itself gives a code, through the Unicode cmap
-    /// of a TrueType font or the glyph names of a Type 1 or CFF font. A symbol or Mac cmap only
-    /// says which glyph a code draws, so it gives none.
+    /// The Unicode cmap of an embedded TrueType program.
+    fn unicode_cmap(&self) -> Option<&TrueTypeCMap> {
+        self.truetype_cmap().filter(|cmap| cmap.is_unicode())
+    }
+
+    /// The character that the embedded program itself gives a code. A TrueType program needs two
+    /// cmaps for this, a symbol or Mac one from the code to the glyph and a Unicode one from the
+    /// glyph to the character. A Type 1 or CFF program names the glyphs in its encoding.
     fn embedded_program_mapping(&self, char_code: u32) -> Option<String> {
         if self.is_truetype_font {
-            self.truetype_cmap().filter(|cmap| cmap.is_unicode())?;
-            return self.truetype_fallback_mapping(char_code);
+            let cmap = self.unicode_cmap()?;
+            return known_character(cmap, cmap.code_to_gid(char_code as u16)?);
         }
-        self.embedded_font_data.as_ref()?;
+        // `encoding` can't answer this. An explicit `/BaseEncoding` takes the place of the program's
+        // encoding there, and the one of a Type 1C program isn't in it. ~keep
+        let program = self.embedded_font_data.as_deref()?;
+        let code = u8::try_from(char_code).ok()?;
+        if let Some(names) = super::cff_encoding::parse_cff_encoding_names(program) {
+            return glyph_name_to_unicode_string(names.get(&code)?);
+        }
+        if super::type1_encoding::uses_standard_encoding(program) {
+            // A text font without an encoding of its own. ~keep
+            return if self.has_explicit_base_encoding {
+                self.pdf_encoding_mapping(char_code)
+            } else {
+                standard_encoding_lookup("StandardEncoding", code)
+            };
+        }
+        super::type1_encoding::parse_type1_encoding(program)?
+            .get(&code)
+            .map(char::to_string)
+    }
+
+    /// The character that `encoding` gives a code.
+    fn pdf_encoding_mapping(&self, char_code: u32) -> Option<String> {
         match &self.encoding {
+            Encoding::Standard(name) => standard_encoding_lookup(name, char_code as u8),
             Encoding::Custom(map) => self.custom_encoding_mapping(map, char_code),
-            _ => None,
+            Encoding::Identity => None,
         }
+    }
+
+    /// Whether the embedded program is known to have a glyph for `character`, by its Unicode cmap or
+    /// by the names of its glyphs. A space can be left out of a program, since nothing is drawn.
+    fn program_has_glyph_for(&self, character: char) -> bool {
+        if character == ' ' {
+            return true;
+        }
+        let Some(program) = self.embedded_font_data.as_deref() else {
+            return false;
+        };
+        if self.is_truetype_font {
+            return TrueTypeCMap::unicode_subtable_lists(program, character);
+        }
+        if let Some(names) = self.program_glyph_names() {
+            return names
+                .iter()
+                .flatten()
+                .any(|name| glyph_name_to_unicode(name) == Some(character));
+        }
+        // The other glyph names of a Type 1 program are encrypted. ~keep
+        super::type1_encoding::parse_type1_encoding(program)
+            .is_some_and(|encoded| encoded.values().any(|&known| known == character))
+    }
+
+    /// The character of a code in a font that only has a name like Symbol or ZapfDingbats. `None`
+    /// leaves the code to `from_table`, the character of the table that the name suggests.
+    ///
+    /// The embedded program decides. An encoding that the PDF names, the table and the default
+    /// encoding count only with a character that the program has a glyph for.
+    fn own_layout_mapping(&self, char_code: u32, from_table: Option<char>) -> Option<String> {
+        if self.subtype == "Type0" {
+            return None;
+        }
+        let confirmed =
+            |text: &String| !text.is_empty() && text.chars().all(|character| self.program_has_glyph_for(character));
+        let from_encoding = self.pdf_encoding_mapping(char_code).filter(confirmed);
+        if self.has_explicit_base_encoding && from_encoding.is_some() {
+            return from_encoding;
+        }
+        if let Some(own) = self.embedded_program_mapping(char_code) {
+            return Some(own);
+        }
+        if let Some(known) = from_table.map(String::from).filter(confirmed).or(from_encoding) {
+            return Some(known);
+        }
+
+        // With only a Unicode cmap, a viewer looks up the code itself. The codes of a subset font can
+        // also be glyph IDs. ~keep
+        let cmap = self.unicode_cmap().filter(|cmap| !cmap.maps_codes())?;
+        char::from_u32(char_code)
+            .map(String::from)
+            .filter(confirmed)
+            .or_else(|| known_character(cmap, char_code as u16))
     }
 
     /// The built-in encoding of a symbolic Symbol or ZapfDingbats font.
@@ -4807,11 +4892,15 @@ impl FontInfo {
 
             // Only the standard fonts are known to follow the tables. Another font with such a name,
             // like Geosymbol, can have a layout of its own, so its embedded program comes first. ~keep
-            if (is_symbol || is_dingbats)
-                && !self.is_standard_symbol_font()
-                && let Some(own) = self.embedded_program_mapping(char_code)
-            {
-                return Some(own);
+            if (is_symbol || is_dingbats) && !self.is_standard_symbol_font() {
+                let from_table = if is_symbol {
+                    symbol_encoding_lookup(char_code as u8)
+                } else {
+                    zapf_dingbats_encoding_lookup(char_code as u8)
+                };
+                if let Some(own) = self.own_layout_mapping(char_code, from_table) {
+                    return Some(own);
+                }
             }
 
             // Symbol font: Maps character codes to Greek letters and mathematical symbols
@@ -5794,6 +5883,13 @@ pub(crate) fn glyph_name_to_unicode_string(glyph_name: &str) -> Option<String> {
     // stripping + strict uniXXXX / uXXXXX synth. Returns the full `String` shape
     // (multi-codepoint AGL entries are forwarded unchanged). ~keep
     super::character_mapper::glyph_name_to_unicode(glyph_name)
+}
+
+/// The character that a Unicode cmap gives a glyph. A private use one doesn't say what the glyph is.
+fn known_character(cmap: &TrueTypeCMap, gid: u16) -> Option<String> {
+    cmap.get_unicode(gid)
+        .filter(|character| !matches!(character, '\u{E000}'..='\u{F8FF}'))
+        .map(String::from)
 }
 
 /// AGL Unicode for the closed set of punctuation glyph names that the Item 1

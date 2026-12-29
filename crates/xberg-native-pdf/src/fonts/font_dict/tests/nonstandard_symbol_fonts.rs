@@ -1,0 +1,204 @@
+//! Symbolic fonts that only have a name like Symbol or ZapfDingbats. The charts of the standard fonts
+//! describe those two. Another font keeps the characters that its embedded program gives the codes.
+
+use super::named_base_encoding::{cff_program, type1_program};
+use super::*;
+
+/// A symbolic font whose descriptor embeds `program` under `font_file_key`.
+fn symbolic_font(font: &str, font_file_key: &str, file_entries: &str, program: &[u8]) -> FontInfo {
+    let hex: String = program.iter().map(|byte| format!("{byte:02X}")).collect();
+    let pdf = pdf_from_object_bodies(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [] /Count 0 >>",
+        &format!("<< /Type /Font {font} /FontDescriptor 4 0 R >>"),
+        &format!("<< /Type /FontDescriptor /FontName /Foo /Flags 4 /{font_file_key} 5 0 R >>"),
+        &format!(
+            "<< {file_entries} /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}>\nendstream",
+            hex.len() + 1
+        ),
+    ]);
+    let doc = crate::document::PdfDocument::from_bytes(pdf).expect("synthetic PDF must parse");
+    let font = doc.load_object(crate::object::ObjectRef::new(3, 0)).unwrap();
+    FontInfo::from_dict(&font, &doc).expect("FontInfo::from_dict")
+}
+
+/// A TrueType font with one format 4 cmap subtable for each `(platform, encoding, code to glyph)`.
+fn truetype_font(font: &str, subtables: &[(u16, u16, &[(u16, u16)])]) -> FontInfo {
+    let mut records = vec![0, subtables.len() as u16];
+    let mut tables = Vec::new();
+    for (platform, encoding, glyphs) in subtables {
+        let offset = 4 + 8 * subtables.len() + 2 * tables.len();
+        records.extend([*platform, *encoding, 0, offset as u16]);
+        let codes = || glyphs.iter().map(|(code, _)| *code).chain([0xFFFF]);
+        let segments = glyphs.len() as u16 + 1;
+        tables.extend([4, 16 + 8 * segments, 0, 2 * segments, 0, 0, 0]);
+        tables.extend(codes());
+        tables.push(0);
+        tables.extend(codes());
+        tables.extend(glyphs.iter().map(|(code, glyph)| glyph.wrapping_sub(*code)));
+        tables.push(1);
+        tables.extend(codes().map(|_| 0));
+    }
+    let length = 2 * (records.len() + tables.len()) as u16;
+    let header = [0x0001, 0x0000, 1, 16, 0, 0, 0x636D, 0x6170, 0, 0, 0, 28, 0, length];
+    let program: Vec<u8> = [&header[..], &records, &tables]
+        .concat()
+        .into_iter()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    symbolic_font(&format!("/Subtype /TrueType {font}"), "FontFile2", "", &program)
+}
+
+fn type1_font(font: &str, program: &str) -> FontInfo {
+    symbolic_font(&format!("/Subtype /Type1 {font}"), "FontFile", "", program.as_bytes())
+}
+
+/// A Type 1 font with a Type 1C program that gives each listed code the glyph with this string ID.
+fn type1c_font(font: &str, glyphs: &[(u8, u16)]) -> FontInfo {
+    let font = format!("/Subtype /Type1 {font}");
+    symbolic_font(&font, "FontFile3", "/Subtype /Type1C", &cff_program(glyphs))
+}
+
+fn assert_codes(font: &FontInfo, expected: &[(u32, &str)]) {
+    for &(code, text) in expected {
+        assert_eq!(
+            font.char_to_unicode(code).as_deref(),
+            Some(text),
+            "{} code 0x{code:02X}",
+            font.base_font
+        );
+    }
+}
+
+const WIN_ANSI: &str = "/Encoding /WinAnsiEncoding";
+const DIAMOND: u16 = 0x25C6;
+const DIVISION: u16 = 0xF7;
+
+/// The Mac cmap gives code 0xB8 glyph 5, which is a diamond. Glyph 0xB8 is another one.
+#[test]
+fn a_mac_cmap_and_a_unicode_cmap_come_before_the_chart() {
+    let subtables: &[(u16, u16, &[(u16, u16)])] = &[
+        (1, 0, &[(0xB8, 5)]),
+        (3, 1, &[(DIVISION, 9), (DIAMOND, 5), (0x263A, 0xB8)]),
+    ];
+    for name in [
+        "Geosymbol",
+        "ABCDEF+Geosymbol",
+        "ABCDEF+Symbol-Geometric",
+        "Symbol,Geometric",
+    ] {
+        for encoding in ["", WIN_ANSI] {
+            let font = truetype_font(&format!("/BaseFont /{name} {encoding}"), subtables);
+            // The program has nothing for code 0x61.
+            assert_codes(&font, &[(0xB8, "◆"), (0x61, "α")]);
+        }
+    }
+    for name in [
+        "Symbol",
+        "ABCDEF+Symbol",
+        "ABCDEF+SymbolMT",
+        "Symbol,Bold",
+        "ABCDEF+SymbolMT-BoldItalic",
+    ] {
+        let font = truetype_font(&format!("/BaseFont /{name}"), subtables);
+        assert_codes(&font, &[(0xB8, "÷"), (0x61, "α")]);
+    }
+}
+
+/// With a Unicode cmap only, nothing says which glyph a code draws. A character that the program has
+/// a glyph for is right, whatever glyph has the number of the code.
+#[test]
+fn a_unicode_cmap_alone_confirms_the_chart_or_the_encoding() {
+    let letters: &[(u16, u16)] = &[(0x20, 3), (0x41, 5), (0x42, 0x41), (0x7E, 0x20)];
+    for encoding in ["", WIN_ANSI] {
+        let font = truetype_font(
+            &format!("/BaseFont /ZapfHumanist601BT-Roman {encoding}"),
+            &[(3, 1, letters)],
+        );
+        // The program has no glyph for code 0x48, so the chart stays the last resort.
+        assert_codes(&font, &[(0x20, " "), (0x41, "A"), (0x48, "★")]);
+    }
+    let standard = truetype_font("/BaseFont /ABCDEF+ZapfDingbats", &[(3, 1, letters)]);
+    assert_codes(&standard, &[(0x20, " "), (0x41, "✡")]);
+
+    // The chart is right about code 0xB8 only if the font can show a division sign.
+    let with_division = truetype_font("/BaseFont /Geosymbol", &[(3, 1, &[(DIVISION, 9), (DIAMOND, 0xB8)])]);
+    assert_codes(&with_division, &[(0xB8, "÷")]);
+    let without = truetype_font("/BaseFont /Geosymbol", &[(3, 1, &[(DIAMOND, 0xB8)])]);
+    assert_codes(&without, &[(0xB8, "◆"), (0x61, "α")]);
+}
+
+/// Neither a symbol cmap nor private use characters say what the glyphs are.
+#[test]
+fn a_cmap_without_characters_leaves_the_chart() {
+    for subtables in [
+        &[(3, 0, &[(0xF0B8, 0xB8)][..])][..],
+        &[(3, 1, &[(0xF0B8, 0xB8)])],
+        &[(1, 0, &[(0xB8, 5)]), (3, 1, &[(0xF0B8, 5)])],
+    ] {
+        let font = truetype_font("/BaseFont /Geosymbol", subtables);
+        assert_codes(&font, &[(0xB8, "÷")]);
+    }
+}
+
+/// An explicit base encoding takes the place of the program's encoding in [`FontInfo::encoding`], but
+/// the program still says what its codes draw.
+#[test]
+fn the_glyph_names_of_a_type1_program_come_before_the_chart() {
+    let program = type1_program(&[(68, "Psi"), (69, "Theta")]);
+    for encoding in [
+        "",
+        WIN_ANSI,
+        "/Encoding << /BaseEncoding /WinAnsiEncoding >>",
+        "/Encoding << /BaseEncoding /WinAnsiEncoding /Differences [69 /Xi] >>",
+    ] {
+        let font = type1_font(&format!("/BaseFont /Symbol-Geometric {encoding}"), &program);
+        let differences = encoding.contains("/Xi");
+        assert_codes(
+            &font,
+            &[(68, "Ψ"), (69, if differences { "Ξ" } else { "Θ" }), (70, "Φ")],
+        );
+        let standard = type1_font(&format!("/BaseFont /Symbol {encoding}"), &program);
+        assert_codes(&standard, &[(68, "Δ")]);
+    }
+
+    let standard_encoding = "%!PS-AdobeFont-1.0: Foo 1.0\n/Encoding StandardEncoding def\n";
+    let font = type1_font("/BaseFont /ZapfHumanist601BT-Roman", standard_encoding);
+    assert_codes(&font, &[(0x41, "A"), (0xAE, "fi")]);
+}
+
+/// The glyphs are `A` on code 65 and `H` on code 1.
+#[test]
+fn the_glyph_names_of_a_type1c_program_come_before_the_chart() {
+    let glyphs = [(65, 34), (1, 41)];
+    let font = type1c_font("/BaseFont /ABCDEF+ZapfHumanist601BT-Roman", &glyphs);
+    assert_codes(&font, &[(0x41, "A"), (0x42, "✢")]);
+    // The program doesn't encode code 0x48, but the PDF names a glyph that it has.
+    let font = type1c_font(
+        &format!("/BaseFont /ABCDEF+ZapfHumanist601BT-Roman {WIN_ANSI}"),
+        &glyphs,
+    );
+    assert_codes(&font, &[(0x41, "A"), (0x48, "H"), (0x42, "✢")]);
+    let standard = type1c_font("/BaseFont /ABCDEF+ZapfDingbats", &glyphs);
+    assert_codes(&standard, &[(0x41, "✡"), (0x48, "★")]);
+}
+
+/// A text font can have such a name too. Where the PDF names its encoding and the program has the
+/// glyph, that character is drawn, even if the program's own encoding has another one on the code.
+#[test]
+fn an_encoding_of_the_pdf_counts_if_the_program_has_the_glyph() {
+    let e_acute = 0xE9;
+    for (encoding, expected) in [("", "Ø"), (WIN_ANSI, "é")] {
+        let base = format!("/BaseFont /ZapfHumanist601BT-Roman {encoding}");
+        // The Mac cmap gives the code to glyph 7, which is `Ø`.
+        let subtables: &[(u16, u16, &[(u16, u16)])] = &[(1, 0, &[(e_acute, 7)]), (3, 1, &[(0xD8, 7), (0xE9, 8)])];
+        assert_codes(&truetype_font(&base, subtables), &[(e_acute.into(), expected)]);
+        // String ID 141 is `Oslash` and 207 is `eacute`.
+        let type1c = type1c_font(&base, &[(0xE9, 141), (1, 207)]);
+        assert_codes(&type1c, &[(e_acute.into(), expected)]);
+        let vector = type1_program(&[(0xE9, "Oslash"), (1, "eacute")]);
+        assert_codes(&type1_font(&base, &vector), &[(e_acute.into(), expected)]);
+        let standard = "%!PS-AdobeFont-1.0: Foo 1.0\n/Encoding StandardEncoding def\n";
+        assert_codes(&type1_font(&base, standard), &[(e_acute.into(), expected)]);
+    }
+}

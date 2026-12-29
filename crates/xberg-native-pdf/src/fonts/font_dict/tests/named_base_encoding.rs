@@ -1,7 +1,7 @@
 use super::*;
 
 /// The `/Encoding` array of a Type 1 program that names a glyph for each listed code.
-fn type1_program(glyphs: &[(u8, &str)]) -> String {
+pub(super) fn type1_program(glyphs: &[(u8, &str)]) -> String {
     let entries: String = glyphs
         .iter()
         .map(|(code, name)| format!("dup {code} /{name} put\n"))
@@ -45,7 +45,7 @@ fn type1_font(encoding: &str) -> FontInfo {
 
 /// A bare CFF (Type 1C) program with a format 0 Encoding table that gives each listed code
 /// the glyph with the listed standard string id.
-fn cff_program(glyphs: &[(u8, u16)]) -> Vec<u8> {
+pub(super) fn cff_program(glyphs: &[(u8, u16)]) -> Vec<u8> {
     const HEADER_AND_NAME: &[u8] = &[1, 0, 4, 1, 0, 1, 1, 1, 4, b'F', b'o', b'o'];
     const TOP_DICT_INDEX_LEN: usize = 5 + 18;
     const EMPTY_STRING_AND_SUBR_INDEXES: &[u8] = &[0, 0, 0, 0];

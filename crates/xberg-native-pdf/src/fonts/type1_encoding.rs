@@ -85,6 +85,14 @@ pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
     }
 }
 
+/// Whether a Type 1 font program names StandardEncoding as its encoding instead of listing glyphs.
+/// [`parse_type1_encoding`] gives `None` for such a program.
+pub(crate) fn uses_standard_encoding(font_data: &[u8]) -> bool {
+    let clear_text = &font_data[..font_data.len().min(65536)];
+    find_bytes(clear_text, b"/Encoding")
+        .is_some_and(|position| skip_whitespace(&clear_text[position + 9..]).starts_with(b"StandardEncoding"))
+}
+
 /// Parse a single "CODE /GLYPHNAME put" entry after "dup".
 /// Returns (code, glyph_name, bytes_consumed) or None.
 fn parse_dup_entry(data: &[u8]) -> Option<(u8, String, usize)> {

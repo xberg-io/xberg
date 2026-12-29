@@ -32,7 +32,7 @@
 //! built-in encoding — this module also provides [`parse_cff_encoding`]
 //! for that legacy lookup.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) mod mac_encoding_tables;
 use mac_encoding_tables::{mac_roman_byte_to_name, standard_encoding_byte_to_name};
@@ -520,11 +520,22 @@ fn parse_charset(data: &[u8], offset: usize, num_glyphs: usize) -> Option<Vec<u1
 /// Parse the CFF encoding table.
 /// Returns character code → GID mapping.
 fn parse_encoding_table(data: &[u8], offset: usize) -> Option<HashMap<u8, u16>> {
+    let (mut code_to_gid, supplement) = parse_encoding_and_supplement(data, offset)?;
+    // For supplements, we use SID directly as a pseudo-GID
+    // The caller will need to handle this via the charset ~keep
+    code_to_gid.extend(supplement);
+    Some(code_to_gid)
+}
+
+/// The two parts of a CFF encoding table: code → GID, and code → SID for the further codes of a
+/// glyph that the supplement lists.
+fn parse_encoding_and_supplement(data: &[u8], offset: usize) -> Option<(HashMap<u8, u16>, HashMap<u8, u16>)> {
     if offset >= data.len() {
         return None;
     }
 
     let mut code_to_gid = HashMap::new();
+    let mut supplement = HashMap::new();
     let format = data[offset] & 0x7F; // Bit 7 is supplement flag ~keep
     let has_supplement = (data[offset] & 0x80) != 0;
     let mut pos = offset + 1;
@@ -581,13 +592,11 @@ fn parse_encoding_table(data: &[u8], offset: usize) -> Option<HashMap<u8, u16>> 
             let code = data[pos];
             let sid = u16::from_be_bytes([data[pos + 1], data[pos + 2]]);
             pos += 3;
-            // For supplements, we use SID directly as a pseudo-GID
-            // The caller will need to handle this via the charset ~keep
-            code_to_gid.insert(code, sid);
+            supplement.insert(code, sid);
         }
     }
 
-    Some(code_to_gid)
+    Some((code_to_gid, supplement))
 }
 
 /// Resolve a glyph name from a SID, using predefined strings and the
@@ -796,6 +805,60 @@ pub fn parse_cff_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
     }
 
     build_cff_encoding_map(cff_data, encoding_offset, charset_offset, &string_index)
+}
+
+/// The names of the glyphs that the encoding of a CFF font program gives the codes. A code without a
+/// glyph is left out. `None` when the program has no such names, like a CID-keyed one.
+///
+/// A program with the predefined StandardEncoding gives a code the glyph of that name, if its charset
+/// has it. [`parse_cff_encoding`] takes the codes of such a program for glyph IDs.
+pub(crate) fn parse_cff_encoding_names(font_data: &[u8]) -> Option<HashMap<u8, String>> {
+    let cff_data = extract_cff_from_opentype(font_data).unwrap_or(font_data);
+    if cff_data.len() < 4 || cff_data[0] != 1 {
+        return None;
+    }
+    let (_, after_name) = parse_index(cff_data, cff_data[2] as usize)?;
+    let (top_dicts, after_top_dict) = parse_index(cff_data, after_name)?;
+    let (string_index, _) = parse_index(cff_data, after_top_dict)?;
+    let dict = top_dicts.first()?;
+    let (charstrings_offset, encoding_offset, charset_offset) = parse_top_dict_with_charstrings(dict);
+    if top_dict_has_ros(dict) || charstrings_offset <= 0 {
+        return None;
+    }
+
+    // The offsets 0 to 2 name predefined charsets. In the first one a glyph ID is the string ID. ~keep
+    let num_glyphs = read_index_count(cff_data, charstrings_offset as usize)? as u16;
+    let sids: Vec<u16> = match charset_offset {
+        0 => (0..num_glyphs).collect(),
+        1 | 2 => return None,
+        offset => parse_charset(cff_data, offset as usize, usize::from(num_glyphs))?,
+    };
+    let glyph_name = |sid: u16| resolve_glyph_name(sid, &string_index);
+
+    match encoding_offset {
+        0 => {
+            let names: HashSet<String> = sids.iter().skip(1).filter_map(|&sid| glyph_name(sid)).collect();
+            Some(
+                (0..=255)
+                    .filter_map(|code| Some((code, names.get(standard_encoding_byte_to_name(code)?)?.clone())))
+                    .collect(),
+            )
+        }
+        // ExpertEncoding, which `parse_cff_encoding` leaves out as well. ~keep
+        1 => None,
+        offset => {
+            let (code_to_gid, supplement) = parse_encoding_and_supplement(cff_data, offset as usize)?;
+            let encoded = code_to_gid
+                .into_iter()
+                .filter_map(|(code, gid)| Some((code, *sids.get(usize::from(gid))?)));
+            Some(
+                encoded
+                    .chain(supplement)
+                    .filter_map(|(code, sid)| Some((code, glyph_name(sid)?)))
+                    .collect(),
+            )
+        }
+    }
 }
 
 /// Parse a CFF font program and return a byte_code → glyph_id mapping.
