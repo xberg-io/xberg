@@ -268,13 +268,11 @@ impl<'doc> TextExtractor<'doc> {
     /// Charge one walk of a Form to the page's content budget. `false` when it does not fit, which
     /// is reported once and ends Form walking for the page.
     fn charge_form_content(&mut self, doc: &crate::document::PdfDocument, len: usize) -> bool {
-        // Keeps the number of walks bounded when the Forms are tiny. ~keep
-        const MIN_FORM_CHARGE: usize = 4_096;
         let limit = doc.limits().max_form_content_bytes;
         if limit == 0 {
             return true;
         }
-        let cost = len.max(MIN_FORM_CHARGE);
+        let cost = len.max(crate::limits::MIN_FORM_CONTENT_CHARGE);
         if cost <= limit.saturating_sub(self.form_content_bytes) {
             self.form_content_bytes += cost;
             return true;
