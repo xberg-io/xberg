@@ -8,8 +8,8 @@ use super::super::pipeline::ocr_config_with_page_rotation_hint;
 use super::super::tall_geometry::{StripLimits, plan_strips};
 use super::policy::standalone_unsupported_reason;
 use super::{
-    FIXED_WORK_BYTES, MAX_SOURCE_PIXELS, MAX_STRIPS, MAX_TILE_SIDE, RecognitionQuality, Source, TILE_BYTES_PER_PIXEL,
-    TextAccumulator, apply_recovery, certified_strip_lines, dictionary_ratio_is_diagnostic,
+    AcceptedReplacement, FIXED_WORK_BYTES, MAX_SOURCE_PIXELS, MAX_STRIPS, MAX_TILE_SIDE, RecognitionQuality, Source,
+    TILE_BYTES_PER_PIXEL, TextAccumulator, certified_strip_lines, dictionary_ratio_is_diagnostic,
     should_replace_with_source_evidence,
 };
 use crate::core::config::{ExtractionConfig, OcrConfig};
@@ -140,8 +140,13 @@ pub(crate) async fn try_replace_standalone(
         skip(original, StandaloneSkip::Rejected);
         return Ok(false);
     }
-    apply_recovery(original, recovered, 0, strips);
-    super::note_flat_structure(original, config, 0);
+    AcceptedReplacement {
+        recovered,
+        page: 0,
+        strips,
+        pdf_frame: None,
+    }
+    .apply(original, config);
     Ok(true)
 }
 
