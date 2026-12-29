@@ -13,27 +13,7 @@
     "flac",
     "transcription"
   ],
-  "call": "extract",
-  "skip": {
-    "languages": [
-      "c",
-      "python",
-      "node",
-      "go",
-      "ruby",
-      "elixir",
-      "wasm",
-      "java",
-      "csharp",
-      "php",
-      "dart",
-      "kotlin_android",
-      "swift",
-      "zig",
-      "homebrew"
-    ],
-    "reason": "The model-free decoder regression runs in the Rust suite with its explicit transcription feature"
-  },
+  "call": "extract_native_transcription_probe",
   "input": {
     "kind": "bytes",
     "bytes": [
