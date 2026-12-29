@@ -1,0 +1,42 @@
+{
+  "id": "format_arrow",
+  "category": "format_specific",
+  "description": "Extract ordered scalar records from a synthetic Arrow IPC File",
+  "docs": {
+    "topic": "format_specific",
+    "title": "Arrow IPC file extraction",
+    "description": "With the Rust arrow-ipc feature, extract ordered scalar batches from an uncompressed Arrow IPC File. Run the example from `e2e/rust` in the Xberg checkout, or set `uri` to a local `.arrow` file.",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "format_specific",
+    "arrow_ipc",
+    "table_extraction"
+  ],
+  "call": "extract_native_arrow_probe",
+  "input": {
+    "kind": "uri",
+    "uri": "../../crates/xberg/tests/fixtures/arrow_ipc/two-batches.arrow"
+  },
+  "config": {},
+  "assertions": [
+    {
+      "type": "not_error"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "label"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "café"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "false"
+    }
+  ]
+}
