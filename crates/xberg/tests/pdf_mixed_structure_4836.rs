@@ -38,6 +38,8 @@ const PICTURE_OVER_TEXT: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_48
 const COVERED_TABLE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/covered_table_beside_added.pdf");
 /// Typed pages with a table on pages 1 and 4, and the drawn letters of `TABLE` on page 2.
 const TABLES_AROUND: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/tables_around.pdf");
+/// The drawn letters of `TABLE`, with a typed label in content that is marked as placed from another PDF.
+const PLACED_LABEL: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/placed_label.pdf");
 const LONG: &str =
     "Minutes of the harbour board and its working groups for moorings, dredging, storage and ferry services 4,821";
 /// The pages after these hold the drawn letters.
@@ -174,6 +176,27 @@ async fn the_tables_of_unread_pages_keep_the_page_order_around_a_page_that_is_re
 }
 
 /// Typed lines that later paint covers do not print, also when the check for unread text adds another page.
+/// OCR reads the page without its native glyphs, so the read cannot hold the label.
+#[tokio::test]
+async fn placed_text_prints_once_on_a_page_that_is_read_without_its_glyphs() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let read = pages(PLACED_LABEL, output_format.clone(), true).await;
+        for line in [
+            "Quartz marker north",
+            "Quarterly bulletin",
+            "Issued by the clerk",
+            "pump house",
+        ] {
+            assert_eq!(
+                read[0].matches(line).count(),
+                1,
+                "{line}, {output_format:?}: {}",
+                read[0]
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_covered_line_does_not_print_when_another_page_is_added() {
     for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {

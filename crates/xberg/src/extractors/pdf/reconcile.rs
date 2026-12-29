@@ -130,6 +130,9 @@ struct DocumentAssets<'a> {
     /// The pages that print a read beside pictures that keep their own.
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     read_beside_pictures: &'a [u32],
+    /// The pages that OCR reads without their native glyphs, so without the text placed on them.
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    textless: &'a [u32],
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     lifetime: std::marker::PhantomData<&'a ()>,
 }
@@ -290,6 +293,8 @@ pub(super) async fn build_document(
             ocr_text_pages: &ocr_text_pages,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
             read_beside_pictures: &read_beside_pictures,
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+            textless: &outlined_ocr_pages.textless,
             #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
             lifetime: std::marker::PhantomData,
         },
@@ -1036,9 +1041,14 @@ async fn attach_assets(
     native_finalize::attach_embedded_files(doc, assets.attachments, config).await;
 
     // The added placed text goes in last, so that no step before reads it. A page whose text is an
-    // OCR read takes none: the map and the list name every such page. A page whose blank OCR read gave way to the native text takes it. ~keep
+    // OCR read takes none: the map and the list name every such page. A page whose blank OCR read gave way to the
+    // native text takes it, and so does a page read without its native glyphs. ~keep
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     let read_by_ocr = |page: u32| {
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+        if assets.textless.contains(&page) {
+            return false;
+        }
         routing.results_map.as_ref().is_some_and(|map| map.contains_key(&page)) || assets.ocr_text_pages.contains(&page)
     };
     #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]

@@ -203,6 +203,8 @@ if __name__ == "__main__":
     write("picture_over_text_beside_added.pdf", [page(1, 12), typed_under_picture(2), drawn(3, 34)])
     typed = [page(number, 12) + (table() if number == 3 else "") for number in range(1, 9)]
     write("covered_table_beside_added.pdf", [*typed, covered_table(9), drawn(10, 34)])
+    label = g.typed([(360, 730, 10, "Quartz marker north")])
+    write("placed_label.pdf", [drawn(1, 34) + f"/PlacedPDF /MC0 BDC\n{label}EMC\n"])
     around = [page(1, 12) + table(), drawn(2, 34), page(3, 12), page(4, 12) + table()]
     write("tables_around.pdf", around)
     write("repeated_hidden_line_3.pdf", [drawn_with_hidden_line(number, REPEATED) for number in range(3)])
