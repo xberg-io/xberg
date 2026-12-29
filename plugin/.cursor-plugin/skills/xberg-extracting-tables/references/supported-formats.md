@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:a8fb7acb821eda1b92feeb81c1c1f164fc1fac19017f465d0013489345a14b83
-Source-Hash: blake3:9b5999dd3f286cd2c915942b0d883dba2064df025213022eafb281ec7a7854a1
+Content-Hash: blake3:53cbc959613b8b7a5066e7d29771e448056f0bb5981e6c9ecd7a8ef9deb08dfa
+Source-Hash: blake3:258d59cee5b26334e1e190ea7d40b68eda756f3ad202ceb732e664d2589d3bc0
 Schema-Version: v1
 -->
 
@@ -164,12 +164,14 @@ Xberg supports 138 formats across 169 unique file extensions and accepts 69 comp
 
 ## Audio & Video
 
-| Category         | Extensions                                                        | Capabilities              |
-| ---------------- | ----------------------------------------------------------------- | ------------------------- |
-| Audio            | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription     |
-| MP4 audio track  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                  | Audio-track transcription |
-| MPEG audio track | `.mpeg`, `.mpg`, `.mpe`                                           | Audio-track transcription |
-| WebM audio track | `.webm`                                                           | Audio-track transcription |
+| Category             | Extensions                                                        | Capabilities              |
+| -------------------- | ----------------------------------------------------------------- | ------------------------- |
+| Audio                | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription     |
+| MP4 audio track      | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                  | Audio-track transcription |
+| MPEG audio track     | `.mpeg`, `.mpg`, `.mpe`                                           | Audio-track transcription |
+| FLAC                 | `.flac`                                                           | Speech-to-text transcript |
+| WebM audio track     | `.webm`                                                           | Audio-track transcription |
+| Matroska audio track | `.mkv`                                                            | Audio-track transcription |
 
 ## Email & Archives
 
