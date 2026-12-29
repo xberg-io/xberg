@@ -35,6 +35,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = ["xberg>=2.0.0rc1,<3", "llama-index-core>=0.14.25,<0.15"]
+urls.Documentation = "https://docs.xberg.io"
 urls.Homepage = "https://github.com/xberg-io/xberg/tree/main/integrations/python/llama-index/readers/llama-index-readers-xberg"
 urls.Issues = "https://github.com/xberg-io/xberg/issues"
 urls.Repository = "https://github.com/xberg-io/xberg/tree/main/integrations/python/llama-index/readers/llama-index-readers-xberg"
@@ -43,7 +44,7 @@ urls.Repository = "https://github.com/xberg-io/xberg/tree/main/integrations/pyth
 dev = ["pytest>=9.1.1", "pytest-asyncio>=1.4.0", "pytest-cov>=7.1.0"]
 
 [tool.hatch]
-build.targets.sdist.include = ["llama_index/"]
+build.targets.sdist.include = ["llama_index/", "LICENSE", "README.md"]
 build.targets.wheel.include = ["llama_index/"]
 
 [tool.pytest]

@@ -18,6 +18,19 @@ use super::processor::PaddleOCRVLProcessor;
 /// must not shrink the room left for its text.
 const MAX_NEW_TOKENS: usize = 4096;
 
+/// Why PaddleOCR-VL stopped generating its answer.
+#[doc(hidden)]
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaddleOcrVlStopReason {
+    /// The model emitted its end token.
+    EndOfAnswer,
+    /// The decoder used its full new-token allowance.
+    TokenLimit,
+    /// The repeat guard detected and trimmed a degenerate tail.
+    Repetition,
+}
+
 /// PaddleOCR-VL task selection.
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -189,6 +202,19 @@ impl PaddleOcrVlEngine {
         task: PaddleOcrVlTask,
         should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<CandleOcrOutput> {
+        self.process_rgb_image_with_task_and_stop_reason(img, task, should_stop)
+            .map(|(output, _)| output)
+    }
+
+    /// Run recognition and report the terminal reason separately from the compatible output.
+    #[doc(hidden)]
+    #[cfg_attr(alef, alef(skip))]
+    pub fn process_rgb_image_with_task_and_stop_reason(
+        &mut self,
+        img: image::RgbImage,
+        task: PaddleOcrVlTask,
+        should_stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(CandleOcrOutput, PaddleOcrVlStopReason)> {
         let (img_width, img_height) = (img.width(), img.height());
         tracing::debug!(width = img_width, height = img_height, "PaddleOCR-VL: image dimensions");
 
@@ -220,7 +246,7 @@ impl PaddleOcrVlEngine {
         tracing::debug!("PaddleOCR-VL: clearing cache and starting generation");
         self.model.clear_kv_cache();
 
-        let generated_tokens = self.generate(&input_ids, &pixel_values, &grid_thw, should_stop)?;
+        let (generated_tokens, stop_reason) = self.generate(&input_ids, &pixel_values, &grid_thw, should_stop)?;
 
         let output_text = self
             .tokenizer
@@ -238,13 +264,14 @@ impl PaddleOcrVlEngine {
             );
         }
 
-        Ok(CandleOcrOutput {
+        let output = CandleOcrOutput {
             content: output_trimmed,
             is_structured_markdown: true,
             confidence: None,
             output_repaired: false,
-            truncated: crate::stopped_early(&generated_tokens, &[self.eos_token_id]),
-        })
+            truncated: stop_reason != PaddleOcrVlStopReason::EndOfAnswer,
+        };
+        Ok((output, stop_reason))
     }
 
     /// Per-channel mean/std tensors, shaped `(3, 1, 1)`, from `processor_config`. Split out of
@@ -326,7 +353,7 @@ impl PaddleOcrVlEngine {
         pixel_values: &Tensor,
         grid_thw: &Tensor,
         should_stop: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<u32>> {
+    ) -> Result<(Vec<u32>, PaddleOcrVlStopReason)> {
         let (prompt_tokens, logits) = self.prefill(input_ids, pixel_values, grid_thw, should_stop)?;
         self.decode_loop(logits, prompt_tokens.len(), MAX_NEW_TOKENS, should_stop)
     }
@@ -396,7 +423,7 @@ impl PaddleOcrVlEngine {
         prompt_len: usize,
         max_new_tokens: usize,
         should_stop: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<u32>> {
+    ) -> Result<(Vec<u32>, PaddleOcrVlStopReason)> {
         let mut generated: Vec<u32> = Vec::new();
 
         for step in 0..max_new_tokens {
@@ -422,22 +449,8 @@ impl PaddleOcrVlEngine {
                 );
             }
 
-            if next_token == self.eos_token_id {
-                tracing::debug!(
-                    step = step,
-                    num_tokens = generated.len(),
-                    "PaddleOCR-VL: reached EOS token"
-                );
-                break;
-            }
-
-            if let Some(period) = crate::generation::stop_if_degenerate(&mut generated) {
-                tracing::warn!(period, step, "PaddleOCR-VL: degenerate repetition, stopping");
-                break;
-            }
-
-            if step + 1 == max_new_tokens {
-                break;
+            if let Some(reason) = stop_after_token(&mut generated, self.eos_token_id, step + 1 == max_new_tokens) {
+                return Ok((generated, reason));
             }
 
             let next_input = Tensor::new(&[next_token], &self.device)
@@ -451,13 +464,54 @@ impl PaddleOcrVlEngine {
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("Forward step {}: {}", step, e)))?;
         }
 
-        Ok(generated)
+        Ok((generated, PaddleOcrVlStopReason::TokenLimit))
     }
+}
+
+/// Preserve EOS, repetition, then budget precedence, including on the last allowed token.
+fn stop_after_token(generated: &mut Vec<u32>, eos: u32, at_limit: bool) -> Option<PaddleOcrVlStopReason> {
+    let next_token = *generated.last()?;
+    let step = generated.len() - 1;
+    if next_token == eos {
+        tracing::debug!(step, num_tokens = generated.len(), "PaddleOCR-VL: reached EOS token");
+        return Some(PaddleOcrVlStopReason::EndOfAnswer);
+    }
+    if let Some(period) = crate::generation::stop_if_degenerate(generated) {
+        tracing::warn!(period, step, "PaddleOCR-VL: degenerate repetition, stopping");
+        return Some(PaddleOcrVlStopReason::Repetition);
+    }
+    at_limit.then_some(PaddleOcrVlStopReason::TokenLimit)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_stop_reasons_include_precedence_on_the_last_step() {
+        let eos = 2;
+        let mut tokens = vec![5, 6];
+        assert_eq!(stop_after_token(&mut tokens, eos, false), None);
+        assert_eq!(
+            stop_after_token(&mut tokens, eos, true),
+            Some(PaddleOcrVlStopReason::TokenLimit)
+        );
+        assert_eq!(tokens, [5, 6]);
+
+        let mut repeat = vec![7; crate::generation::REPEAT_GUARD_WINDOW];
+        assert_eq!(
+            stop_after_token(&mut repeat, eos, true),
+            Some(PaddleOcrVlStopReason::Repetition)
+        );
+        assert_eq!(repeat, [7]);
+
+        let mut ended = vec![eos; crate::generation::REPEAT_GUARD_WINDOW];
+        assert_eq!(
+            stop_after_token(&mut ended, eos, true),
+            Some(PaddleOcrVlStopReason::EndOfAnswer)
+        );
+        assert_eq!(ended.len(), crate::generation::REPEAT_GUARD_WINDOW);
+    }
 
     #[test]
     fn test_task_prompt() {

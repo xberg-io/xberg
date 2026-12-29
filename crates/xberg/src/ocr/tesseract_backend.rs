@@ -746,6 +746,15 @@ impl TesseractBackend {
             .map(|read| read.document)
     }
 
+    pub(crate) async fn process_raster_read(
+        &self,
+        raster: Arc<crate::plugins::OcrRaster>,
+        config: &OcrConfig,
+    ) -> Result<OcrPageRead> {
+        self.process_input_with_policy(OcrInput::Raster(raster), config, ImageOcrPolicy::Default, false)
+            .await
+    }
+
     async fn process_input_with_policy(
         &self,
         image_bytes: OcrInput,
@@ -918,9 +927,7 @@ impl OcrBackend for TesseractBackend {
         raster: Arc<crate::plugins::OcrRaster>,
         config: &OcrConfig,
     ) -> Result<ExtractedDocument> {
-        self.process_input_with_policy(OcrInput::Raster(raster), config, ImageOcrPolicy::Default, false)
-            .await
-            .map(|read| read.document)
+        self.process_raster_read(raster, config).await.map(|read| read.document)
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {

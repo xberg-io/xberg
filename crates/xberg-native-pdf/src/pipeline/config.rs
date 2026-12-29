@@ -347,14 +347,14 @@ impl LogLevel {
     /// This is used internally by logging macros to determine whether
     /// to actually emit log output.
     pub fn should_log(&self, level: LogLevel) -> bool {
-        match (*self, level) {
-            (Self::Error, Self::Error) => true,
-            (Self::Warn, Self::Error | Self::Warn) => true,
-            (Self::Info, Self::Error | Self::Warn | Self::Info) => true,
-            (Self::Debug, Self::Error | Self::Warn | Self::Info | Self::Debug) => true,
-            (Self::Trace, _) => true,
-            _ => false,
-        }
+        matches!(
+            (*self, level),
+            (Self::Error, Self::Error)
+                | (Self::Warn, Self::Error | Self::Warn)
+                | (Self::Info, Self::Error | Self::Warn | Self::Info)
+                | (Self::Debug, Self::Error | Self::Warn | Self::Info | Self::Debug)
+                | (Self::Trace, _)
+        )
     }
 }
 

@@ -85,11 +85,10 @@ impl PdfDocument {
             let spans = self.extract_spans_shared(page_idx)?;
             for span in spans.iter() {
                 if let Some(ArtifactType::Pagination(subtype)) = &span.artifact_type {
-                    let is_match = match (area, subtype) {
-                        (PageArea::Header, PaginationSubtype::Header) => true,
-                        (PageArea::Footer, PaginationSubtype::Footer) => true,
-                        _ => false,
-                    };
+                    let is_match = matches!(
+                        (area, subtype),
+                        (PageArea::Header, PaginationSubtype::Header) | (PageArea::Footer, PaginationSubtype::Footer)
+                    );
 
                     if is_match {
                         self.erase_region(page_idx, span.bbox)?;

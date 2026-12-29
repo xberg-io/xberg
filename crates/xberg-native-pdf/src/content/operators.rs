@@ -593,13 +593,11 @@ fn validate_path_construction_operands(operator_name: &str, operands: &[Object])
                 )));
             }
         }
-        "re" => {
-            if operands.len() != 4 {
-                return Err(Error::InvalidPdf(format!(
-                    "Operator 're' (rectangle) requires 4 operands (x, y, width, height), got {}",
-                    operands.len()
-                )));
-            }
+        "re" if operands.len() != 4 => {
+            return Err(Error::InvalidPdf(format!(
+                "Operator 're' (rectangle) requires 4 operands (x, y, width, height), got {}",
+                operands.len()
+            )));
         }
         _ => {}
     }
@@ -633,13 +631,11 @@ fn validate_text_positioning_operands(operator_name: &str, operands: &[Object]) 
                 )));
             }
         }
-        "T*" => {
-            if !operands.is_empty() {
-                return Err(Error::InvalidPdf(format!(
-                    "Operator 'T*' requires 0 operands, got {}",
-                    operands.len()
-                )));
-            }
+        "T*" if !operands.is_empty() => {
+            return Err(Error::InvalidPdf(format!(
+                "Operator 'T*' requires 0 operands, got {}",
+                operands.len()
+            )));
         }
         _ => {}
     }
@@ -673,13 +669,11 @@ fn validate_text_showing_operands(operator_name: &str, operands: &[Object]) -> c
                 )));
             }
         }
-        "\"" => {
-            if operands.len() != 3 {
-                return Err(Error::InvalidPdf(format!(
-                    "Operator '\"' requires 3 operands (word_space, char_space, string), got {}",
-                    operands.len()
-                )));
-            }
+        "\"" if operands.len() != 3 => {
+            return Err(Error::InvalidPdf(format!(
+                "Operator '\"' requires 3 operands (word_space, char_space, string), got {}",
+                operands.len()
+            )));
         }
         _ => {}
     }
@@ -737,13 +731,11 @@ fn validate_text_state_operands(operator_name: &str, operands: &[Object]) -> cra
                 )));
             }
         }
-        "Ts" => {
-            if operands.len() != 1 {
-                return Err(Error::InvalidPdf(format!(
-                    "Operator 'Ts' requires 1 operand (rise), got {}",
-                    operands.len()
-                )));
-            }
+        "Ts" if operands.len() != 1 => {
+            return Err(Error::InvalidPdf(format!(
+                "Operator 'Ts' requires 1 operand (rise), got {}",
+                operands.len()
+            )));
         }
         _ => {}
     }
@@ -762,13 +754,11 @@ fn validate_graphics_state_operands(operator_name: &str, operands: &[Object]) ->
                 )));
             }
         }
-        "cm" => {
-            if operands.len() != 6 {
-                return Err(Error::InvalidPdf(format!(
-                    "Operator 'cm' requires 6 operands (a, b, c, d, e, f), got {}",
-                    operands.len()
-                )));
-            }
+        "cm" if operands.len() != 6 => {
+            return Err(Error::InvalidPdf(format!(
+                "Operator 'cm' requires 6 operands (a, b, c, d, e, f), got {}",
+                operands.len()
+            )));
         }
         _ => {}
     }
@@ -818,13 +808,11 @@ fn validate_color_operands(operator_name: &str, operands: &[Object]) -> crate::e
                 )));
             }
         }
-        "K" => {
-            if operands.len() != 4 {
-                return Err(Error::InvalidPdf(format!(
-                    "Operator 'K' requires 4 operands (c, m, y, k), got {}",
-                    operands.len()
-                )));
-            }
+        "K" if operands.len() != 4 => {
+            return Err(Error::InvalidPdf(format!(
+                "Operator 'K' requires 4 operands (c, m, y, k), got {}",
+                operands.len()
+            )));
         }
         _ => {}
     }
@@ -834,14 +822,12 @@ fn validate_color_operands(operator_name: &str, operands: &[Object]) -> crate::e
 // Text object operators - PDF Spec Section 9.4 ~keep
 fn validate_text_object_operands(operator_name: &str, operands: &[Object]) -> crate::error::Result<()> {
     match operator_name {
-        "BT" | "ET" => {
-            if !operands.is_empty() {
-                return Err(Error::InvalidPdf(format!(
-                    "Operator '{}' requires 0 operands, got {}",
-                    operator_name,
-                    operands.len()
-                )));
-            }
+        "BT" | "ET" if !operands.is_empty() => {
+            return Err(Error::InvalidPdf(format!(
+                "Operator '{}' requires 0 operands, got {}",
+                operator_name,
+                operands.len()
+            )));
         }
         _ => {}
     }

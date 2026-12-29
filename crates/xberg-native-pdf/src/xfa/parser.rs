@@ -506,10 +506,8 @@ impl XfaParser {
                 }
             }
             "toolTip" => field.tooltip = Some(text),
-            "value" => {
-                if field.default_value.is_none() {
-                    field.default_value = Some(text);
-                }
+            "value" if field.default_value.is_none() => {
+                field.default_value = Some(text);
             }
             _ => {}
         }

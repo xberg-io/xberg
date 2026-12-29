@@ -2244,13 +2244,11 @@ fn apply_separation_text_state(
                 gs.text_line_matrix = gs.text_matrix;
             }
         }
-        Operator::TStar => {
-            if *in_text_object {
-                let leading = gs.leading;
-                let translation = Matrix::translation(0.0, -leading);
-                gs.text_line_matrix = translation.multiply(&gs.text_line_matrix);
-                gs.text_matrix = gs.text_line_matrix;
-            }
+        Operator::TStar if *in_text_object => {
+            let leading = gs.leading;
+            let translation = Matrix::translation(0.0, -leading);
+            gs.text_line_matrix = translation.multiply(&gs.text_line_matrix);
+            gs.text_matrix = gs.text_line_matrix;
         }
         _ => {}
     }

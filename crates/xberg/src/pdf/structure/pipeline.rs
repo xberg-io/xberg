@@ -6378,6 +6378,119 @@ fn mark_native_math_formulas(doc: &mut crate::types::internal::InternalDocument)
 #[cfg(all(test, feature = "formula-recognition", feature = "layout-detection"))]
 mod native_math_formula_tests;
 
+/// Document-wide heading and furniture policy, applied after page processing and before
+/// layout projection. Keeping the passes together preserves their ordering: recovered
+/// headings must be known before furniture is removed.
+struct NativeParagraphFinalization<'a> {
+    used_structure_tree: bool,
+    outline_entries: &'a [PdfOutlineEntry],
+    layout_hints: Option<&'a [Vec<LayoutHint>]>,
+    page_band_frames: &'a [PageBandFrame],
+    page_heights: &'a [f32],
+    include_headers: bool,
+    include_footers: bool,
+    include_watermarks: bool,
+    strip_repeating_text: bool,
+    ocr_text: bool,
+    bold_heading_body_font_size: Option<f32>,
+}
+
+fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativeParagraphFinalization<'_>) {
+    let NativeParagraphFinalization {
+        used_structure_tree,
+        outline_entries,
+        layout_hints,
+        page_band_frames,
+        page_heights,
+        include_headers,
+        include_footers,
+        include_watermarks,
+        strip_repeating_text,
+        ocr_text,
+        bold_heading_body_font_size,
+    } = policy;
+    if !used_structure_tree {
+        for (page_index, paragraphs) in pages.iter_mut().enumerate() {
+            let page_hints = layout_hints.and_then(|pages| pages.get(page_index));
+            if page_hints.is_none_or(Vec::is_empty) {
+                super::paragraphs::reattach_chart_legend_markers(paragraphs);
+            }
+        }
+    }
+
+    if !used_structure_tree && outline_entries.is_empty() {
+        refine_existing_font_heading_tiers(pages);
+    }
+    refine_heading_hierarchy(pages);
+    demote_unnumbered_subsections(pages);
+    demote_heading_runs(pages);
+    split_colon_semicolon_run_in_lists(pages);
+
+    let mark_running_lines = |pages: &mut [Vec<PdfParagraph>]| {
+        if !used_structure_tree {
+            classify_running_margin_regions(pages, page_band_frames, include_headers, include_footers, layout_hints);
+        }
+        if strip_repeating_text {
+            mark_cross_page_repeating_text(pages, page_band_frames, include_headers, include_footers);
+            mark_cross_page_repeating_short_text(pages);
+        }
+    };
+    // OCR text keeps its page numbers, so it has no number to separate. ~keep
+    let marked_on_split_lines = !ocr_text
+        && margin_folios::split_margin_folios(
+            pages,
+            page_band_frames,
+            outline_entries,
+            mark_running_lines,
+            |pages, removals| {
+                mark_validated_page_numbers(pages, page_heights, include_headers, include_footers);
+                for (page_index, page) in pages.iter_mut().enumerate() {
+                    retain_page_furniture_safely_with(page, |page, keep| removals.retain(page_index, page, keep));
+                    // A header or footer layer that the caller did not ask for is not printed. ~keep
+                    removals.retain(page_index, page, |paragraph| match paragraph.layout_class {
+                        Some(LayoutHintClass::PageHeader) => include_headers,
+                        Some(LayoutHintClass::PageFooter) => include_footers,
+                        _ => true,
+                    });
+                }
+            },
+        );
+    if !marked_on_split_lines {
+        mark_running_lines(pages);
+    }
+    if !include_watermarks {
+        mark_arxiv_noise(pages);
+    }
+    recover_headings_from_outline(pages, outline_entries);
+    // Runs after heading recovery (so recovered headings are excluded) and
+    // immediately before the deletion pass it feeds. It needs every page in
+    // hand, which is why it cannot live in `process_single_page`. OCR text keeps its page
+    // numbers (`page_number`'s module docs): the OCR heading pass is discarded unless every
+    // character of its input survives, so deleting "Page 3 of 5" here threw away all of
+    // nougat_005's headings. ~keep
+    if !ocr_text {
+        mark_validated_page_numbers(pages, page_heights, include_headers, include_footers);
+    }
+    for page in pages.iter_mut() {
+        retain_page_furniture_safely(page);
+    }
+    if strip_repeating_text {
+        deduplicate_paragraphs(pages);
+    }
+    compact_final_heading_hierarchy(pages);
+    promote_repeated_body_size_bold_headings(pages, bold_heading_body_font_size);
+    // Tagged and outline headings are the author's own, and OCR font sizes are estimates. After the bold pass,
+    // which counts the headings the document has: demoted lines must not turn bold table cells into its only
+    // headings. ~keep
+    if !used_structure_tree && !ocr_text && outline_entries.is_empty() {
+        demote_running_text_size_headings(pages, bold_heading_body_font_size);
+    }
+    if !used_structure_tree {
+        level_numbered_headings_by_depth(pages);
+        level_outline_enumerated_headings(pages, bold_heading_body_font_size);
+    }
+}
+
 fn build_document_structure_with_native(
     mut all_page_segments: Vec<Vec<SegmentData>>,
     native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
@@ -7049,91 +7162,22 @@ fn build_document_structure_with_native(
         }
     }
 
-    if !used_structure_tree {
-        for (page_index, paragraphs) in all_page_paragraphs.iter_mut().enumerate() {
-            let page_hints = layout_hints.and_then(|pages| pages.get(page_index));
-            if page_hints.is_none_or(Vec::is_empty) {
-                super::paragraphs::reattach_chart_legend_markers(paragraphs);
-            }
-        }
-    }
-
-    if !used_structure_tree && outline_entries.is_empty() {
-        refine_existing_font_heading_tiers(&mut all_page_paragraphs);
-    }
-    refine_heading_hierarchy(&mut all_page_paragraphs);
-    demote_unnumbered_subsections(&mut all_page_paragraphs);
-    demote_heading_runs(&mut all_page_paragraphs);
-    split_colon_semicolon_run_in_lists(&mut all_page_paragraphs);
-
-    let mark_running_lines = |pages: &mut [Vec<PdfParagraph>]| {
-        if !used_structure_tree {
-            classify_running_margin_regions(pages, &page_band_frames, include_headers, include_footers, layout_hints);
-        }
-        if strip_repeating_text {
-            mark_cross_page_repeating_text(pages, &page_band_frames, include_headers, include_footers);
-            mark_cross_page_repeating_short_text(pages);
-        }
-    };
-    // OCR text keeps its page numbers, so it has no number to separate. ~keep
-    let marked_on_split_lines = !ocr_text
-        && margin_folios::split_margin_folios(
-            &mut all_page_paragraphs,
-            &page_band_frames,
+    finalize_native_paragraphs(
+        &mut all_page_paragraphs,
+        NativeParagraphFinalization {
+            used_structure_tree,
             outline_entries,
-            mark_running_lines,
-            |pages, removals| {
-                mark_validated_page_numbers(pages, &page_heights, include_headers, include_footers);
-                for (page_index, page) in pages.iter_mut().enumerate() {
-                    retain_page_furniture_safely_with(page, |page, keep| removals.retain(page_index, page, keep));
-                    // A header or footer layer that the caller did not ask for is not printed. ~keep
-                    removals.retain(page_index, page, |paragraph| match paragraph.layout_class {
-                        Some(LayoutHintClass::PageHeader) => include_headers,
-                        Some(LayoutHintClass::PageFooter) => include_footers,
-                        _ => true,
-                    });
-                }
-            },
-        );
-    if !marked_on_split_lines {
-        mark_running_lines(&mut all_page_paragraphs);
-    }
-    if !include_watermarks {
-        mark_arxiv_noise(&mut all_page_paragraphs);
-    }
-    recover_headings_from_outline(&mut all_page_paragraphs, outline_entries);
-    // Runs after heading recovery (so recovered headings are excluded) and
-    // immediately before the deletion pass it feeds. It needs every page in
-    // hand, which is why it cannot live in `process_single_page`. OCR text keeps its page
-    // numbers (`page_number`'s module docs): the OCR heading pass is discarded unless every
-    // character of its input survives, so deleting "Page 3 of 5" here threw away all of
-    // nougat_005's headings. ~keep
-    if !ocr_text {
-        mark_validated_page_numbers(
-            &mut all_page_paragraphs,
-            &page_heights,
+            layout_hints,
+            page_band_frames: &page_band_frames,
+            page_heights: &page_heights,
             include_headers,
             include_footers,
-        );
-    }
-    for page in &mut all_page_paragraphs {
-        retain_page_furniture_safely(page);
-    }
-    if strip_repeating_text {
-        deduplicate_paragraphs(&mut all_page_paragraphs);
-    }
-    compact_final_heading_hierarchy(&mut all_page_paragraphs);
-    promote_repeated_body_size_bold_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
-    // Tagged and outline headings are the author's own, and OCR font sizes are estimates. After the bold pass,
-    // which counts the headings the document has: demoted lines must not turn bold table cells into its only
-    // headings. ~keep
-    if !used_structure_tree && !ocr_text && outline_entries.is_empty() {
-        demote_running_text_size_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
-    }
-    if !used_structure_tree {
-        level_numbered_headings_by_depth(&mut all_page_paragraphs);
-        level_outline_enumerated_headings(&mut all_page_paragraphs, bold_heading_body_font_size);
-    }
+            include_watermarks,
+            strip_repeating_text,
+            ocr_text,
+            bold_heading_body_font_size,
+        },
+    );
     #[cfg(feature = "layout-detection")]
     for ((page, projection), accepted_folio) in all_page_paragraphs
         .iter_mut()

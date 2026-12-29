@@ -3028,7 +3028,9 @@ e2e = "cd e2e/elixir && for dir in docx html json pdf text xlsx images; do test 
 [crates.test.wasm]
 precondition = "command -v wasm-pack >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && wasm-pack build crates/xberg-wasm --release --target nodejs --out-dir pkg/nodejs && node crates/xberg-wasm/scripts/fix-wasi-imports.mjs && cd e2e/wasm && pnpm --config.minimumReleaseAge=0 install --ignore-workspace"
-e2e = "cd e2e/wasm && pnpm --config.minimumReleaseAge=0 test"
+e2e = """
+cd e2e/wasm && NODE_V8_COVERAGE="${XBERG_WASM_BINDING_COVERAGE:-${NODE_V8_COVERAGE:-}}" pnpm --config.minimumReleaseAge=0 test
+"""
 
 [crates.test.rust]
 precondition = "command -v cargo >/dev/null 2>&1"
