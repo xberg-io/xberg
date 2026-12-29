@@ -73,12 +73,20 @@ impl LeadingKhmerRows {
     }
 }
 
-pub(super) fn insert(
-    read: &mut ExtractedDocument,
-    additions: &[AddedWord],
+/// A leading block admitted against the original read. Its additions are kept in source order.
+struct LeadingKhmerPlan<'a> {
+    ownership: LeadingKhmerRows,
+    additions: &'a [AddedWord],
+    original_word_count: usize,
+    page: u32,
+}
+
+fn plan<'a>(
+    read: &ExtractedDocument,
+    additions: &'a [AddedWord],
     source: String,
     cancelled: &dyn Fn() -> bool,
-) -> Option<LeadingKhmerRows> {
+) -> Option<LeadingKhmerPlan<'a>> {
     let words = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     if cancelled()
         || read.content.chars().any(is_khmer)
@@ -92,31 +100,51 @@ pub(super) fn insert(
         return None;
     }
     let ownership = LeadingKhmerRows::bind(source, additions)?;
-    let original_word_count = words.len();
-    let page = words.first().map_or(1, |word| word.page_number);
-    let mut text = PageText::of(read);
-    for (token, place) in additions.iter().rev() {
-        insert_recovered_text(
-            read,
-            &mut text,
-            token,
-            *place,
-            page,
-            (
-                Insertion::Block {
-                    offset: 0,
-                    trailing_break: true,
-                },
-                Some(0),
-            ),
-        );
+    Some(LeadingKhmerPlan {
+        ownership,
+        additions,
+        original_word_count: words.len(),
+        page: words.first().map_or(1, |word| word.page_number),
+    })
+}
+
+impl LeadingKhmerPlan<'_> {
+    /// Apply immediately to the read used to make the plan.
+    fn apply(self, read: &mut ExtractedDocument) -> LeadingKhmerRows {
+        let mut text = PageText::of(read);
+        // Prepend each row in reverse order to keep the source order in text and structure. ~keep
+        for (token, place) in self.additions.iter().rev() {
+            insert_recovered_text(
+                read,
+                &mut text,
+                token,
+                *place,
+                self.page,
+                (
+                    Insertion::Block {
+                        offset: 0,
+                        trailing_break: true,
+                    },
+                    Some(0),
+                ),
+            );
+        }
+        if !read.ocr_elements.is_empty() {
+            let words = &mut read.ocr_elements;
+            words[self.original_word_count..].reverse();
+            words.rotate_left(self.original_word_count);
+        }
+        self.ownership
     }
-    if !read.ocr_elements.is_empty() {
-        let words = &mut read.ocr_elements;
-        words[original_word_count..].reverse();
-        words.rotate_left(original_word_count);
-    }
-    Some(ownership)
+}
+
+pub(super) fn insert(
+    read: &mut ExtractedDocument,
+    additions: &[AddedWord],
+    source: String,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<LeadingKhmerRows> {
+    Some(plan(read, additions, source, cancelled)?.apply(read))
 }
 
 fn words_follow_block(words: &[OcrElement], additions: &[AddedWord]) -> bool {
@@ -200,6 +228,41 @@ mod tests {
             &[word("misread", 22, 63, 10), word("below", 22, 80, 10)],
             &additions
         ));
+    }
+
+    #[test]
+    fn leading_plan_leaves_the_read_untouched_until_applied() {
+        let mut read = ExtractedDocument {
+            content: "English".into(),
+            ocr_elements: vec![word("English", 20, 90, 10)],
+            ocr_internal_document: Some(crate::types::internal::InternalDocument::new("ocr")),
+            ..Default::default()
+        };
+        let additions = [("ក".into(), (20, 20, 40, 20)), ("ខ".into(), (20, 60, 40, 20))];
+        let planned = plan(&read, &additions, "ក\nខ\nEnglish".into(), &|| false).unwrap();
+        assert_eq!(read.content, "English");
+        assert_eq!(read.ocr_elements.len(), 1);
+        assert!(read.ocr_internal_document.as_ref().unwrap().elements.is_empty());
+
+        planned.apply(&mut read);
+        assert_eq!(read.content, "ក\n\nខ\n\nEnglish");
+        assert_eq!(
+            read.ocr_elements
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>(),
+            ["ក", "ខ", "English"]
+        );
+        assert_eq!(
+            read.ocr_internal_document
+                .as_ref()
+                .unwrap()
+                .elements
+                .iter()
+                .map(|element| element.text.as_str())
+                .collect::<Vec<_>>(),
+            ["ក", "ខ"]
+        );
     }
 
     #[test]

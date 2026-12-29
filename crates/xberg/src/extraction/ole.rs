@@ -1,6 +1,11 @@
 //! Readers shared by the OLE2 compound-file formats (DOC, PPT, HWP, MSG).
 
+#[cfg(feature = "office")]
+use std::borrow::Cow;
 use std::io::{self, Read, Seek};
+
+#[cfg(any(feature = "office", feature = "hwp"))]
+use crate::core::config::ExtractionConfig;
 
 /// Why a stream could not be read. Each format words its own error for the two cases.
 #[cfg_attr(not(any(feature = "office", feature = "hwp")), allow(dead_code))]
@@ -331,4 +336,59 @@ mod reader_tests {
             Err(StreamError::TooLarge { size: 6, max: 10 })
         ));
     }
+}
+
+/// Attempt to identify and unwrap an OLE (CFB) compound-file embedded object.
+///
+/// Two shapes are recognized:
+/// - A "Package" stream: the OLE wrapper carries a modern Office document (e.g. an
+///   embedded `.xlsx` chart source) verbatim as an OPC/ZIP package in a stream named
+///   `Package`. The stream bytes are returned (owned) as-is with their detected MIME type.
+/// - A legacy binary root stream (`WordDocument`, `PowerPoint Document`, `Workbook`, or
+///   `Book`): the OLE container itself *is* the legacy `.doc`/`.ppt`/`.xls` document, so
+///   the original bytes are handed back with the matching legacy MIME type for the
+///   existing OLE-aware extractors to parse (borrowed, not copied).
+///
+/// Returns `None` when the container can't be opened or none of the above streams are
+/// present, so the caller can fall back to a "format identification not supported"
+/// warning instead of silently dropping the object.
+///
+#[cfg(feature = "office")]
+pub(crate) fn extract_ole_embedded_object<'a>(
+    data: &'a [u8],
+    config: &ExtractionConfig,
+) -> Option<(Cow<'a, [u8]>, String)> {
+    let mut compound_file = cfb::CompoundFile::open(std::io::Cursor::new(data)).ok()?;
+
+    if compound_file.exists("Package") {
+        return read_ole_package(&mut compound_file, data.len(), config).map(|(bytes, mime)| (Cow::Owned(bytes), mime));
+    }
+
+    let legacy_mime = if compound_file.exists("WordDocument") {
+        "application/msword"
+    } else if compound_file.exists("PowerPoint Document") {
+        "application/vnd.ms-powerpoint"
+    } else if compound_file.exists("Workbook") || compound_file.exists("Book") {
+        "application/vnd.ms-excel"
+    } else {
+        return None;
+    };
+
+    Some((Cow::Borrowed(data), legacy_mime.to_string()))
+}
+
+/// Read the Package stream from an already opened OLE wrapper.
+#[cfg(any(feature = "office", feature = "hwp"))]
+pub(crate) fn read_ole_package<F: Read + Seek>(
+    compound_file: &mut cfb::CompoundFile<F>,
+    wrapper_len: usize,
+    config: &ExtractionConfig,
+) -> Option<(Vec<u8>, String)> {
+    let buf = OleReader::new(wrapper_len).read_stream(compound_file, "Package").ok()?;
+    if buf.is_empty() {
+        return None;
+    }
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let mime = crate::core::mime::detect_mime_type_from_bytes_with_limits(&buf, &limits).ok()?;
+    Some((buf, mime))
 }

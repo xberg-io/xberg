@@ -13,7 +13,7 @@ use crate::geometry::Rect;
 use crate::layout::{TextChar, TextSpan};
 use crate::optional_content::ExcludedLayers;
 
-use super::{PdfDocument, ReadingOrder};
+use super::{MutexExt, PdfDocument, ReadingOrder};
 
 mod angled;
 mod single_space;
@@ -32,13 +32,38 @@ impl PdfDocument {
     /// The spans of placed text that page `page_index` shows, cut to the words that the text of the
     /// page does not hold, in the order of the read from top to bottom.
     pub fn shown_placed_spans(&self, page_index: usize) -> Result<Vec<TextSpan>> {
-        if !self.page_holds_placed_tag(page_index)? {
+        // Never hold the snapshot lock while parsing or calling an interrupt callback.
+        let (generation, cached) = {
+            let state = self.shown_reader_state.lock_or_recover();
+            (state.generation, state.reader.clone())
+        };
+        // Do not construct a reader with an unauthenticated handler.
+        if self.is_encrypted_unreadable() || !self.page_holds_placed_tag(page_index)? {
             return Ok(Vec::new());
         }
         let hidden_layers = crate::optional_content::compute_default_off_layers(self);
         let (held, held_spans) = self.glyphs_of_the_page(page_index, hidden_layers.clone())?;
-        let Some(reader) = self.shown_reader.get_or_init(|| self.new_shown_reader()) else {
-            return Ok(Vec::new());
+        let reader = match cached {
+            Some(reader) => reader,
+            None => {
+                let Some(reader) = self.new_shown_reader() else {
+                    return Ok(Vec::new());
+                };
+                let reader: std::sync::Arc<PdfDocument> = reader.into();
+                let mut state = self.shown_reader_state.lock_or_recover();
+                if state.generation != generation {
+                    return Ok(Vec::new());
+                }
+                if let Some(existing) = &state.reader {
+                    let existing = std::sync::Arc::clone(existing);
+                    drop(state);
+                    drop(reader);
+                    existing
+                } else {
+                    state.reader = Some(std::sync::Arc::clone(&reader));
+                    reader
+                }
+            }
         };
         let shown = reader.extract_spans_filtered_with_reading_order_with_layers(
             page_index,
@@ -55,7 +80,23 @@ impl PdfDocument {
         );
         // The read of the page can print placed text that the judged read rejects. What it prints is
         // never added, whatever layer drew it.
-        Ok(spans_not_held(&shown, &held, &held_spans, &page))
+        let additions = spans_not_held(&shown, &held, &held_spans, &page);
+        // A state change during either read makes this pair inconsistent. Do not publish it.
+        if self.shown_reader_state.lock_or_recover().generation != generation {
+            return Ok(Vec::new());
+        }
+        Ok(additions)
+    }
+
+    /// Drop the cached snapshot after a change to the state it copies. Readers already in use
+    /// retain their own snapshot and reject its results if this generation has changed.
+    pub(super) fn invalidate_shown_reader(&self) {
+        let old = {
+            let mut state = self.shown_reader_state.lock_or_recover();
+            state.generation = state.generation.wrapping_add(1);
+            state.reader.take()
+        };
+        drop(old);
     }
 
     /// The places of the glyphs that the read of the page gives. A glyph at one of them is not added.
@@ -72,12 +113,16 @@ impl PdfDocument {
 
     /// Whether the content of the page, or a form that it names, holds a `/PlacedPDF` tag.
     fn page_holds_placed_tag(&self, page_index: usize) -> Result<bool> {
+        let limits = self.limits();
+        limits.check_interrupt()?;
         let content = self.get_page_content_data(page_index)?;
-        if TextExtractor::has_placed_tag(&content, self.limits().max_operators, self.limits().interrupt()) {
+        let holds_tag = TextExtractor::has_placed_tag(&content, limits.max_operators, limits.interrupt());
+        limits.check_interrupt()?;
+        if holds_tag {
             return Ok(true);
         }
         let resources = self.get_page_resources_shared(page_index)?;
-        Ok(TextExtractor::forms_hold_the_tag(self, &content, &resources))
+        TextExtractor::forms_hold_the_tag(self, &content, &resources)
     }
 
     fn new_shown_reader(&self) -> Option<Box<PdfDocument>> {
@@ -86,6 +131,7 @@ impl PdfDocument {
         *crate::cache::MutexExt::lock_or_recover(&reader.encryption_handler) =
             crate::cache::MutexExt::lock_or_recover(&self.encryption_handler).clone();
         reader.set_keep_white_text(self.keep_white_text.load(Ordering::Relaxed));
+        *reader.erase_regions.lock_or_recover() = self.erase_regions.lock_or_recover().clone();
         reader.placed_text_by_visibility.store(true, Ordering::Relaxed);
         Some(Box::new(reader))
     }
@@ -112,7 +158,7 @@ impl QuarterTurn {
     }
 
     fn from_rotation(degrees: f32) -> Option<Self> {
-        match degrees {
+        match crate::extractors::text::snap_run_angle(degrees) {
             90.0 => Some(Self::Positive),
             -90.0 => Some(Self::Negative),
             _ => None,
@@ -138,6 +184,15 @@ impl QuarterTurn {
             span.bbox.y + self.sign() * advance,
             bbox.width,
             bbox.height,
+        )
+    }
+
+    /// Project the centre of a word in the flattened run frame into page space.
+    fn page_centre(self, span: &TextSpan, bbox: &Rect) -> (f32, f32) {
+        let centre = bbox.center();
+        (
+            span.bbox.x - self.sign() * (centre.y - span.bbox.y),
+            span.bbox.y + self.sign() * (centre.x - span.bbox.x),
         )
     }
 
@@ -229,7 +284,7 @@ impl Glyphs {
         let ranges = mixed_quarter_turn_ranges(spans);
         for glyph in chars {
             self.push(glyph, false);
-            if !glyph.char.is_ascii_alphanumeric() || ranges.is_empty() {
+            if !glyph.char.is_ascii_alphanumeric() || ranges.0.is_empty() {
                 continue;
             }
             let Some(turn) = QuarterTurn::from_rotation(glyph.rotation_degrees) else {
@@ -244,15 +299,12 @@ impl Glyphs {
             }
             if !glyph
                 .matrix
-                .is_some_and(|[_, b, c, ..]| b * sign > 0.0 && c * sign < 0.0)
+                .is_some_and(|[a, b, c, d, ..]| b * sign > 0.0 && c * sign < 0.0 && a * d - b * c > 0.0)
             {
                 continue;
             }
-            if let Some(intervals) = ranges.get(&(turn, across.floor() as i32)) {
-                let index = intervals.partition_point(|(start, _)| *start <= along);
-                if index > 0 && intervals[index - 1].1 >= along {
-                    self.push_quarter_turn(turn, glyph.char, QuarterTurnPlace { along, across, width });
-                }
+            if let Some(place) = ranges.place(turn, glyph, width) {
+                self.push_quarter_turn(turn, glyph.char, place);
             }
         }
         self
@@ -293,10 +345,70 @@ impl Glyphs {
     }
 }
 
-/// The held mixed-script spans along each quarter-turn baseline. Prefix maxima allow each
-/// raw glyph to find a containing interval without walking the spans on a crowded page.
-fn mixed_quarter_turn_ranges(spans: &[TextSpan]) -> HashMap<(QuarterTurn, i32), Vec<(f32, f32)>> {
-    let mut ranges: HashMap<_, Vec<_>> = HashMap::new();
+/// Index mixed-script spans by their signed page y. Raw glyphs can drift across
+/// the snapped baseline near a quadrant, so their x alone is not a stable key.
+#[derive(Default)]
+struct MixedQuarterTurns(HashMap<QuarterTurn, Vec<MixedQuarterTurnRange>>);
+
+struct MixedQuarterTurnRange {
+    along: f32,
+    across: f32,
+    end: f32,
+    max_end: f32,
+}
+
+impl MixedQuarterTurns {
+    fn place(&self, turn: QuarterTurn, glyph: &TextChar, width: f32) -> Option<QuarterTurnPlace> {
+        // Bound work on crowded or overlapping pages. If the search cannot be completed,
+        // abstain instead of guessing which span owns the glyph.
+        const MAX_CANDIDATES: usize = 64;
+        let ranges = self.0.get(&turn)?;
+        let sign = turn.sign();
+        let raw_along = sign * glyph.origin_y;
+        let (sin, cos) = glyph.rotation_degrees.to_radians().sin_cos();
+        let mut index = ranges.partition_point(|range| range.along <= raw_along + SAME_BASELINE);
+        let mut checked = 0;
+        let mut found: Option<QuarterTurnPlace> = None;
+        while index > 0 && ranges[index - 1].max_end >= raw_along - SAME_BASELINE {
+            if checked == MAX_CANDIDATES {
+                return None;
+            }
+            checked += 1;
+            index -= 1;
+            let range = &ranges[index];
+            if range.end < raw_along - SAME_BASELINE {
+                continue;
+            }
+            let dx = glyph.origin_x + sign * range.across;
+            let dy = glyph.origin_y - sign * range.along;
+            let along = dx * cos + dy * sin;
+            let across = -dx * sin + dy * cos;
+            if across.abs() > SAME_BASELINE || along < -SAME_BASELINE || along > range.end - range.along + SAME_BASELINE
+            {
+                continue;
+            }
+            let place = QuarterTurnPlace {
+                along: range.along + along,
+                across: range.across,
+                width,
+            };
+            if let Some(previous) = &found {
+                if (previous.along - place.along).abs() > SAME_BASELINE
+                    || (previous.across - place.across).abs() > SAME_BASELINE
+                {
+                    return None;
+                }
+            } else {
+                found = Some(place);
+            }
+        }
+        found
+    }
+}
+
+/// Prefix maxima let each raw glyph find possible spans without scanning the page.
+fn mixed_quarter_turn_ranges(spans: &[TextSpan]) -> MixedQuarterTurns {
+    let mut ranges = MixedQuarterTurns::default();
     for span in spans {
         let Some(turn) = QuarterTurn::of(span).filter(|_| crate::text::bidi::looks_rtl(&span.text)) else {
             continue;
@@ -305,28 +417,51 @@ fn mixed_quarter_turn_ranges(spans: &[TextSpan]) -> HashMap<(QuarterTurn, i32), 
         let across = -turn.sign() * span.bbox.x;
         let end = along + span.bbox.width;
         if along.is_finite() && across.is_finite() && end.is_finite() && end > along {
-            ranges
-                .entry((turn, across.floor() as i32))
-                .or_default()
-                .push((along, end));
+            ranges.0.entry(turn).or_default().push(MixedQuarterTurnRange {
+                along,
+                across,
+                end,
+                max_end: end,
+            });
         }
     }
-    for intervals in ranges.values_mut() {
-        intervals.sort_unstable_by(|left, right| left.0.total_cmp(&right.0));
+    for intervals in ranges.0.values_mut() {
+        intervals.sort_unstable_by(|left, right| left.along.total_cmp(&right.along));
         let mut max_end = f32::NEG_INFINITY;
-        for (_, end) in intervals {
-            max_end = max_end.max(*end);
-            *end = max_end;
+        for range in intervals {
+            max_end = max_end.max(range.end);
+            range.max_end = max_end;
         }
     }
     ranges
 }
 
-/// Whether the centre of `bbox` lies on `page`.
-fn centre_is_on(bbox: &Rect, page: &Rect) -> bool {
-    let x = bbox.x + bbox.width / 2.0;
-    let y = bbox.y + bbox.height / 2.0;
+/// Whether a word centre in page coordinates lies on the visible page.
+fn centre_is_on((x, y): (f32, f32), page: &Rect) -> bool {
     x >= page.x && x <= page.x + page.width && y >= page.y && y <= page.y + page.height
+}
+
+/// Only project a quarter-turn run when its glyph advances are available. Otherwise
+/// `to_chars` can synthesize uniform widths, which do not establish page positions.
+fn has_run_advances(span: &TextSpan, glyphs: &[TextChar]) -> bool {
+    let count = glyphs.len();
+    let widths = span.char_widths.len() == count && span.char_widths.iter().all(|width| width.is_finite());
+    // Match the offset acceptance used by TextSpan::to_chars.
+    let offsets = span.char_x_offsets.len() == count
+        && span.char_x_offsets.iter().all(|&x| {
+            x.is_finite() && x >= span.bbox.x - 0.5 && x <= span.bbox.x + span.bbox.width + 0.5
+        });
+    span.bbox.x.is_finite()
+        && span.bbox.y.is_finite()
+        && span.bbox.width.is_finite()
+        && span.bbox.height.is_finite()
+        && (widths || offsets)
+        && glyphs.iter().all(|glyph| {
+            glyph.bbox.x.is_finite()
+                && glyph.bbox.y.is_finite()
+                && glyph.bbox.width.is_finite()
+                && glyph.bbox.height.is_finite()
+        })
 }
 
 /// The spans of `spans` cut to their words on `page` of which most glyphs are not in `held`. A span that
@@ -341,6 +476,7 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], pa
         let large_upright = large_upright_span(span);
         let quarter_turn = QuarterTurn::of(span).filter(|_| !crate::text::bidi::looks_rtl(&span.text));
         let baseline = span.text.is_ascii().then(|| Baseline::of(span)).flatten();
+        let page_turn = quarter_turn.filter(|_| has_run_advances(span, &glyphs));
         // The glyph ranges of the words, and whether each is kept. ~keep
         let mut words: Vec<(usize, usize, bool)> = Vec::new();
         let mut start = None;
@@ -365,7 +501,17 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, held_spans: &[TextSpan], pa
                         .iter()
                         .map(|glyph| glyph.bbox)
                         .reduce(|one, other| one.union(&other));
-                    let on_page = bbox.is_some_and(|bbox| centre_is_on(&bbox, page));
+                    let on_page = bbox.is_some_and(|bbox| {
+                        let centre = if let Some(turn) = page_turn {
+                            turn.page_centre(span, &bbox)
+                        } else if let Some(baseline) = &baseline {
+                            baseline.page_centre(&bbox)
+                        } else {
+                            let centre = bbox.center();
+                            (centre.x, centre.y)
+                        };
+                        centre_is_on(centre, page)
+                    });
                     words.push((
                         from,
                         index,
@@ -491,6 +637,74 @@ mod quarter_turn_tests {
     }
 
     #[test]
+    fn near_quarter_turn_raw_glyphs_follow_the_mixed_span_baseline() {
+        for angle in [88.0_f32, 92.0, -88.0, -92.0] {
+            let sign = angle.signum();
+            let held_spans = [TextSpan {
+                text: "ALPHA אבג".into(),
+                bbox: Rect::new(500.1, 300.0, 120.0, 10.0),
+                rotation_degrees: sign * 90.0,
+                ..Default::default()
+            }];
+            let (sin, cos) = angle.to_radians().sin_cos();
+            // The final glyph has drifted several page-x bins from the snapped origin.
+            let distance = 100.0;
+            let x = 500.1 + distance * cos;
+            let y = 300.0 + distance * sin;
+            let raw = TextChar {
+                char: 'A',
+                origin_x: x,
+                origin_y: y,
+                rotation_degrees: angle,
+                advance_width: 6.0,
+                matrix: Some([cos, sin, -sin, cos, x, y]),
+                ..Default::default()
+            };
+            let held = Glyphs::default().with_chars(&[raw], &held_spans);
+            for (x, turn, expected) in [
+                (500.1, sign * 90.0, true),
+                (503.1, sign * 90.0, false),
+                (500.1, -sign * 90.0, false),
+            ] {
+                let shown = TextSpan {
+                    text: "A".into(),
+                    bbox: Rect::new(x, 300.0 + sign * distance, 6.0, 10.0),
+                    char_widths: vec![6.0],
+                    rotation_degrees: turn,
+                    ..Default::default()
+                };
+                let quadrant = QuarterTurn::of(&shown).expect("quarter turn");
+                assert_eq!(
+                    held.holds_quarter_turn(quadrant, &shown, &shown.to_chars()[0]),
+                    expected,
+                    "angle={angle} x={x} turn={turn}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_quarter_turn_word_requires_a_majority_of_new_glyphs() {
+        let span = |text: &str| TextSpan {
+            text: text.into(),
+            bbox: Rect::new(500.0, 300.0, text.len() as f32 * 2.78, 10.0),
+            char_widths: vec![2.78; text.len()],
+            rotation_degrees: 90.0,
+            ..Default::default()
+        };
+        let held = [span("I")];
+        let glyphs = Glyphs::of(&held);
+        let page = Rect::new(0.0, 0.0, 600.0, 800.0);
+        for (text, expected) in [("I", 0), ("II", 0), ("III", 1)] {
+            assert_eq!(
+                spans_not_held(&[span(text)], &glyphs, &held, &page).len(),
+                expected,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn quarter_turn_glyph_lookup_keeps_across_and_direction_separate() {
         let span = |x, rotation_degrees| TextSpan {
             text: "Ho".into(),
@@ -530,5 +744,63 @@ mod tests {
             let held = Glyphs::of(&[below]);
             assert!(held.holds('H', &above, large));
         }
+    }
+}
+
+#[cfg(test)]
+mod page_membership_tests {
+    use super::*;
+
+    fn span(text: &str, x: f32, y: f32, angle: f32, advance: f32) -> TextSpan {
+        let count = text.chars().count();
+        TextSpan {
+            text: text.into(),
+            bbox: Rect::new(x, y, count as f32 * advance, 10.0),
+            char_widths: vec![advance; count],
+            font_size: 10.0,
+            rotation_degrees: angle,
+            ..Default::default()
+        }
+    }
+
+    fn additions(shown: TextSpan) -> Vec<TextSpan> {
+        spans_not_held(&[shown], &Glyphs::default(), &[], &Rect::new(0.0, 0.0, 100.0, 100.0))
+    }
+
+    #[test]
+    fn quarter_turn_word_centres_follow_the_page_axis() {
+        for (y, angle) in [(80.0, 90.0), (20.0, -90.0)] {
+            let kept = additions(span("WORD WORD", 30.0, y, angle, 8.0));
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].text, "WORD");
+        }
+
+        // A flattened box is outside the right edge, but the turned word is on-page.
+        let kept = additions(span("WORD", 102.0, 30.0, 90.0, 8.0));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, "WORD");
+        // Conversely, the flattened box overlaps the page at the left edge.
+        assert!(additions(span("WORD", -12.0, 50.0, -90.0, 8.0)).is_empty());
+    }
+
+    #[test]
+    fn eligible_angled_word_centres_follow_the_baseline() {
+        for (y, angle) in [(92.0, 6.0), (-2.0, -6.0)] {
+            assert!(additions(span("WORD", 20.0, y, angle, 20.0)).is_empty());
+        }
+        let kept = additions(span("WORD", 20.0, 50.0, 6.0, 20.0));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, "WORD");
+    }
+
+    #[test]
+    fn missing_advances_and_vertical_writing_keep_the_existing_membership_rule() {
+        let mut unknown = span("WORD", 102.0, 30.0, 90.0, 8.0);
+        unknown.char_widths.clear();
+        assert!(additions(unknown).is_empty());
+
+        let mut vertical = span("WORD", 102.0, 30.0, 90.0, 8.0);
+        vertical.wmode = 1;
+        assert!(additions(vertical).is_empty());
     }
 }
