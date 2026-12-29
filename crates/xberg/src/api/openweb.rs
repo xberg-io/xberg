@@ -915,11 +915,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn openweb_docling_refuses_a_config_that_extract_refuses() {
+        let app = test_router();
+        let expected = extract_refusal(&app).await;
+        let request = multipart_request(
+            "/v1/convert/file",
+            docling_json_body("b", "application/json", Some(REFUSED_AT_EXTRACTION)),
+        );
+
+        let (status, mut body) = send(&app, request).await;
+
+        assert_eq!((status, body["message"].take()), expected);
+    }
+
+    #[tokio::test]
     async fn a_docling_job_fails_with_the_message_extract_gives_for_its_config() {
         let app = test_router();
         let (_, message) = extract_refusal(&app).await;
 
-        let (_, snapshot) = run_docling_job(&app, docling_body("b", Some(REFUSED_AT_EXTRACTION))).await;
+        let (_, snapshot) = run_docling_job(
+            &app,
+            docling_json_body("b", "application/json", Some(REFUSED_AT_EXTRACTION)),
+        )
+        .await;
 
         assert_eq!(snapshot.task_status, "failure");
         assert_eq!(snapshot.error_message.as_deref(), message.as_str());
