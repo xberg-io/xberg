@@ -240,13 +240,19 @@ impl FormBBoxClip {
 
     /// Cut `span` down to its glyphs inside the box. Returns no spans when none
     /// remain; returns the original span untouched when every glyph stays.
-    pub(super) fn clip_span(&self, span: TextSpan) -> Vec<TextSpan> {
+    #[cfg(test)]
+    fn clip_span(&self, span: TextSpan) -> Vec<TextSpan> {
+        self.clip_span_with_ranges(span).into_iter().map(|(span, _)| span).collect()
+    }
+
+    fn clip_span_with_ranges(&self, span: TextSpan) -> Vec<(TextSpan, std::ops::Range<usize>)> {
         if span.text.is_empty() {
-            return vec![span];
+            return vec![(span, 0..0)];
         }
         if let Some(hull) = Self::hull(&span).filter(|_| Self::hull_is_trustworthy(&span)) {
             if self.rect_inside(&hull) {
-                return vec![span];
+                let count = span.text.chars().count();
+                return vec![(span, 0..count)];
             }
             if self.rect_disjoint(&hull) {
                 return Vec::new();
@@ -255,7 +261,7 @@ impl FormBBoxClip {
         let chars: Vec<(usize, char)> = span.text.char_indices().collect();
         let count = chars.len();
         if count == 0 {
-            return vec![span];
+            return vec![(span, 0..count)];
         }
         let layout = GlyphLayout::for_span(&span, count);
         let source_glyphs = span
@@ -264,7 +270,7 @@ impl FormBBoxClip {
             .map(<[f32]>::to_vec);
         let inside = layout.inside(&span, self);
         if inside.iter().all(|&kept| kept) {
-            return vec![span];
+            return vec![(span, 0..count)];
         }
         if !inside.iter().any(|&kept| kept) {
             return Vec::new();
@@ -289,7 +295,7 @@ impl FormBBoxClip {
                 if piece_index > 0 {
                     piece.split_boundary_before = true;
                 }
-                piece
+                (piece, first..last + 1)
             })
             .collect()
     }
@@ -743,14 +749,17 @@ impl<'doc> TextExtractor<'doc> {
             if was_invisible {
                 self.invisible_spans.retain(|(seq, _)| *seq != old_sequence);
             }
-            let pieces = clip.clip_span(span);
-            for (piece_index, mut piece) in pieces.into_iter().enumerate() {
+            let paint = self.placed_paint.span_paint(old_sequence);
+            let pieces = clip.clip_span_with_ranges(span);
+            for (piece_index, (mut piece, range)) in pieces.into_iter().enumerate() {
                 if piece_index == 0 {
                     piece.sequence = old_sequence;
                 } else {
                     piece.sequence = self.span_sequence_counter;
                     self.span_sequence_counter += 1;
-                    self.placed_paint.copy_span_paint(old_sequence, piece.sequence);
+                }
+                if let Some(paint) = paint {
+                    self.placed_paint.inherit_span_paint(piece.sequence, paint, range);
                 }
                 if word_spaced {
                     self.word_spaced_spans.insert(piece.sequence);

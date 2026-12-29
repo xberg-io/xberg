@@ -633,7 +633,7 @@ impl<'doc> TextExtractor<'doc> {
 
                 let parent_subtree_depth = self.xobject_subtree_depth.replace(0);
                 self.xobject_depth += 1;
-                let parse_result = self.walk_form_content_stream(&stream_data);
+                let parse_result = self.walk_form_content_stream(&stream_data, xobject_ref);
                 self.xobject_depth -= 1;
                 // A run the form left open belongs to the form's state and scope. ~keep
                 self.flush_tj_span_buffer()?;
