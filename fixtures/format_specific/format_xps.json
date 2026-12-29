@@ -5,7 +5,7 @@
   "docs": {
     "topic": "format_specific",
     "title": "XPS stored Unicode text extraction",
-    "description": "Read stored Glyphs UnicodeString values in package and XML order. No rendered position or glyph-index decoding is used.",
+    "description": "With the Rust office feature, read stored Glyphs UnicodeString values in package and XML order. Visual layout and glyph-index decoding are outside this extraction path.",
     "side_effects": "safe"
   },
   "tags": [
@@ -13,27 +13,7 @@
     "xps",
     "text_extraction"
   ],
-  "call": "extract",
-  "skip": {
-    "languages": [
-      "c",
-      "python",
-      "node",
-      "go",
-      "ruby",
-      "elixir",
-      "wasm",
-      "java",
-      "csharp",
-      "php",
-      "dart",
-      "kotlin_android",
-      "swift",
-      "zig",
-      "homebrew"
-    ],
-    "reason": "The fixture uses the Rust suite's local checkout and explicit office feature"
-  },
+  "call": "extract_native_office_probe",
   "input": {
     "kind": "uri",
     "uri": "../../crates/xberg/tests/fixtures/office/ordered-glyphs.xps"
