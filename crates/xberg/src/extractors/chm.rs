@@ -357,7 +357,11 @@ fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &Extraction
         // both spend the same remaining bytes. Failed reads keep the charge.
         if let Err(error) = shared.charge_decompressed(entry.len() as usize) {
             prepared.cacheable = false;
-            push_warning(&mut prepared.warnings, SOURCE, format!("Skipped CHM topic '{path}': {error}"));
+            push_warning(
+                &mut prepared.warnings,
+                SOURCE,
+                format!("Skipped CHM topic '{path}': {error}"),
+            );
             continue;
         }
         prepared.read_topic(path, entry.len(), archive.open_entry(entry))?;
@@ -367,7 +371,11 @@ fn read_chm(content: &[u8], config: &ExtractionConfig, child_config: &Extraction
 
 fn warn_failed_topic(warnings: &mut Vec<ProcessingWarning>, path: &str, error: &XbergError) {
     crate::core::extractor::cacheability::block_publication_after_stage_failure(error);
-    push_warning(warnings, SOURCE, format!("Failed to extract CHM topic '{path}': {error}"));
+    push_warning(
+        warnings,
+        SOURCE,
+        format!("Failed to extract CHM topic '{path}': {error}"),
+    );
 }
 
 async fn finish_chm(prepared: PreparedChm, config: &ExtractionConfig) -> Result<InternalDocument> {
@@ -716,6 +724,45 @@ mod tests {
     }
 
     #[test]
+    fn chm_lzx_frame_respects_prior_archive_charges() {
+        use std::sync::Arc;
+
+        let bytes = synthetic_chm();
+        let limits = SecurityLimits {
+            max_archive_size: 3 * index::LZX_FRAME_BYTES,
+            ..Default::default()
+        };
+        let mut config = ExtractionConfig::default();
+        config.runtime.archive_budget = Some(Arc::new(ArchiveBudget::new(&limits)));
+        let clean = read_chm(&bytes, &config, &config.child_for_container()).unwrap();
+        assert!(clean.cacheable);
+        assert_eq!(clean.topics.len(), 2);
+        assert!(clean.warnings.is_empty());
+
+        let precharged = Arc::new(ArchiveBudget::new(&limits));
+        let topic_space = 128;
+        precharged
+            .charge_decompressed(limits.max_archive_size - topic_space)
+            .unwrap();
+        config.runtime.archive_budget = Some(Arc::clone(&precharged));
+        let error = read_chm(&bytes, &config, &config.child_for_container())
+            .err()
+            .expect("the shared budget fits the small topic but not its LZX frame");
+        let XbergError::Security {
+            source: Some(source), ..
+        } = error
+        else {
+            panic!("expected a typed inherited decoding-budget error");
+        };
+        assert!(matches!(
+            source.downcast_ref::<SecurityError>(),
+            Some(SecurityError::ArchiveTooLarge { size, max })
+                if *size > limits.max_archive_size as u64 && *max == limits.max_archive_size
+        ));
+        assert!(precharged.remaining_decompressed() < topic_space);
+    }
+
+    #[test]
     fn chm_checks_the_whole_archive_ratio_at_the_zip_floor() {
         let floor = ARCHIVE_RATIO_FLOOR;
         assert!(check_archive_ratio(floor / 2 - 1, floor - 1, 2).is_ok());
@@ -763,10 +810,16 @@ mod tests {
         assert!(prepared.cacheable);
         // The pinned stored reader normally turns premature EOF into an I/O
         // error. Exercise the clean-short fallback with a bounded reader.
-        prepared.read_topic("short.html", 10, Ok(Cursor::new(b"short"))).unwrap();
+        prepared
+            .read_topic("short.html", 10, Ok(Cursor::new(b"short")))
+            .unwrap();
         cacheability::scope(async {
             let doc = finish_chm(prepared, &child_config).await.unwrap();
-            assert!(doc.processing_warnings.iter().any(|warning| warning.message.contains("short.html' ended early")));
+            assert!(
+                doc.processing_warnings
+                    .iter()
+                    .any(|warning| warning.message.contains("short.html' ended early"))
+            );
             assert!(doc.children.is_some_and(|children| children.len() == 2));
             assert!(!cacheability::can_publish_outer_result());
         })
@@ -780,8 +833,15 @@ mod tests {
 
         cacheability::scope(async {
             let bytes = synthetic_chm_with_lzx_version(3);
-            let doc = ChmExtractor.extract_content(&bytes, MIME, &ExtractionConfig::default()).await.unwrap();
-            assert!(doc.processing_warnings.iter().any(|warning| warning.message.contains("unsupported LZXC control version")));
+            let doc = ChmExtractor
+                .extract_content(&bytes, MIME, &ExtractionConfig::default())
+                .await
+                .unwrap();
+            assert!(
+                doc.processing_warnings
+                    .iter()
+                    .any(|warning| warning.message.contains("unsupported LZXC control version"))
+            );
             let children = doc.children.unwrap();
             assert_eq!(children.len(), 1);
             assert_eq!(children[0].path, "z.html");
