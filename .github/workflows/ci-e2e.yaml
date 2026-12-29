@@ -216,12 +216,13 @@ jobs:
           cat >"$RUNNER_TEMP/wasm-vitest-summary.py" <<'PY'
           import json
           import re
+          import subprocess
           import sys
           from collections import Counter
           from pathlib import Path
 
-          # Accept only known suite basenames and emit fixed labels, never test
-          # names, paths, messages, source snippets or assertion values.
+          # Only fixed suite and error labels and source-derived numeric ordinals
+          # are emitted. Never emit test names, paths, messages or assertion values.
           suites = frozenset("""
           batch code contract embedding_backend_management engine_cache engine_ner
           engine_ocr error extract format_specific ner_model ocr_backend_management
@@ -235,9 +236,24 @@ jobs:
               ("wasm-runtime", r"WebAssembly\.RuntimeError"),
               ("missing-file", r"ENOENT|no such file or directory"),
               ("resolver", r"Cannot (?:find|resolve) (?:module|package)|ERR_MODULE_NOT_FOUND"),
-              ("timeout", r"(?:test|hook) timed out|timeout"),
+              ("test-timeout", r"test timed out"),
+              ("hook-timeout", r"hook timed out"),
+              ("other-timeout", r"timed out|TimeoutError"),
               ("assertion", r"AssertionError|expected .* to |assertion failed"),
+              ("type-error", r"TypeError|is not a function|Cannot read properties"),
+              ("json-error", r"SyntaxError|invalid JSON|unexpected (?:end|token).*JSON"),
           )
+
+          def source_ordinals(label):
+              source = subprocess.check_output(
+                  ["git", "show", f"HEAD:e2e/wasm/tests/{label}.test.ts"],
+                  text=True,
+                  stderr=subprocess.DEVNULL,
+              )
+              titles = re.findall(r'(?m)^\s*it(?:\.skip|\.todo)?\("([a-z0-9_]{1,80})(?:: [^"\n]+)?"\s*,', source)
+              if not titles or len(titles) != len(set(titles)):
+                  raise ValueError()
+              return {title: str(ordinal) for ordinal, title in enumerate(titles, 1)}
 
           def classify(messages):
               text = "\n".join(m for m in messages if isinstance(m, str))
@@ -249,6 +265,7 @@ jobs:
               results = report["testResults"]
               if not isinstance(results, list) or not isinstance(report["success"], bool):
                   raise ValueError()
+              ordinals = {label: source_ordinals(label) for label in ("contract", "renderer_management")}
               counts = Counter()
               for suite in results:
                   if not isinstance(suite, dict) or not isinstance(suite.get("name"), str):
@@ -267,19 +284,22 @@ jobs:
                           messages = assertion.get("failureMessages", [])
                           if not isinstance(messages, list):
                               raise ValueError()
-                          counts[(label, classify(messages))] += 1
+                          title = assertion.get("title")
+                          key = title.partition(": ")[0] if isinstance(title, str) else ""
+                          ordinal = ordinals.get(label, {}).get(key, "unmatched")
+                          counts[(label, classify(messages), ordinal)] += 1
                           failed += 1
                   if suite.get("status") == "failed" and not failed:
                       message = suite.get("message", "")
-                      counts[(label, classify([message]))] += 1
+                      counts[(label, classify([message]), "suite")] += 1
               if not results or (not report["success"] and not counts):
                   raise ValueError()
               print(f"[wasm vitest] report=ok suites={len(results)} failed_groups={sum(counts.values())}")
-              for (label, category), count in sorted(counts.items()):
-                  print(f"[wasm vitest] suite={label} category={category} count={count}")
+              for (label, category, ordinal), count in sorted(counts.items()):
+                  print(f"[wasm vitest] suite={label} category={category} case={ordinal} count={count}")
           except FileNotFoundError:
               print("[wasm vitest] report=missing")
-          except (OSError, ValueError, TypeError, KeyError, AttributeError):
+          except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.CalledProcessError):
               print("[wasm vitest] report=unsupported")
           PY
 
