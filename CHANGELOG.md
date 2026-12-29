@@ -500,6 +500,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Changed
 
+- **deps:** update liter-llm to 3.3.0. Providers have new or retired routes, and Docker Model Runner, Lemonade, and llama.cpp have new default ports. Set an explicit LLM base URL when preserving an existing destination.
+
 #### PDF
 
 - **pdf:** PDF parsing, decoding, rendering and table extraction apply resource bounds throughout and honour cancellation and the time limit.
