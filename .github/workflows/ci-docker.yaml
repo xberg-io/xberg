@@ -34,7 +34,7 @@ jobs:
           tags: xberg:core
           build-args: |
             ONNXRUNTIME_VERSION=1.32.0
-            XBERG_BUILD_ID=694938c6c793179f8b23ffeba05cc10974fa8864
+            XBERG_BUILD_ID=51f8f7c02d86538eb26545cd191dcb0c23a454b1
           cache-from: type=gha,scope=ci-docker-core
       - name: Run healthy server and unhealthy non-server checks
         shell: bash

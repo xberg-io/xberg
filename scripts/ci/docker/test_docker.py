@@ -169,7 +169,11 @@ class TestRunner:
 
     def cleanup(self) -> None:
         for c in self.containers:
-            self.docker_rm(c)
+            try:
+                self.docker_rm(c)
+            except subprocess.TimeoutExpired:
+                self.start("Container cleanup")
+                self.fail_test("Container cleanup", f"Timed out removing {c}")
 
     def run_cli(self, *extra_args: str, volumes: bool = False) -> subprocess.CompletedProcess[str]:
         """Run a CLI command against the image."""
@@ -724,13 +728,15 @@ def test_api_health(t: TestRunner) -> None:
 
 def test_nonserver_healthcheck(t: TestRunner) -> None:
     t.start("Container health check reports a non-server command unhealthy")
-    # Docker chooses the container ID, so concurrent runs cannot remove one another's containers.
-    r = t.docker_run("--detach", "--entrypoint", "/bin/sleep", t.image, "infinity")
-    if r.returncode != 0 or not r.stdout.strip():
-        t.fail_test("Non-server health check", f"Container failed to start: {r.stderr.strip()[-500:]}")
-        return
-    container_id = r.stdout.strip()
+    container_id = None
     try:
+        # Docker chooses the ID, so concurrent runs cannot remove one another's containers.
+        r = t.docker_run("--detach", "--entrypoint", "/bin/sleep", t.image, "infinity")
+        if r.returncode != 0 or not r.stdout.strip():
+            t.fail_test("Non-server health check", f"Container failed to start: {r.stderr.strip()[-500:]}")
+            return
+        container_id = r.stdout.strip()
+        t.containers.append(container_id)
         check = subprocess.run(
             ["docker", "inspect", "--format", "{{json .Config.Healthcheck}}", container_id],
             check=False,
@@ -752,8 +758,14 @@ def test_nonserver_healthcheck(t: TestRunner) -> None:
             t.pass_test()
         else:
             t.fail_test("Non-server health check", f"Health status is {status!r}")
+    except subprocess.TimeoutExpired:
+        t.fail_test("Non-server health check", "Docker command timed out")
     finally:
-        t.docker_rm(container_id)
+        if container_id is not None:
+            try:
+                t.docker_rm(container_id)
+            except subprocess.TimeoutExpired:
+                t.warn("Container removal timed out; retrying during final cleanup")
 
 
 def maps_load_jemalloc(maps: str) -> bool:
