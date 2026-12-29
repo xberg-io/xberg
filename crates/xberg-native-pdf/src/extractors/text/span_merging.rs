@@ -28,6 +28,7 @@ struct PairGap {
     preceding_is_expanded_ligature: bool,
     preceding_is_ocr_layer: bool,
     span_is_ocr_layer: bool,
+    same_reversed_scope: bool,
     /// The word-gap threshold of the span's line, when its gaps are bimodal.
     line_threshold: Option<f32>,
 }
@@ -192,12 +193,18 @@ impl<'doc> TextExtractor<'doc> {
         let mut tail_is_expanded_ligature = false;
         // Whether the last run folded into `current_span` is OCR-layer text (`ocr_layer_spans`). ~keep
         let mut tail_is_ocr_layer = false;
+        // The accumulated span retains its first sequence, so track the last
+        // source contribution separately for scope-sensitive spacing.
+        let mut tail_reversed_scope = None;
 
         for (span_idx, span) in spans.into_iter().enumerate() {
             let preceding_is_expanded_ligature =
                 std::mem::replace(&mut tail_is_expanded_ligature, span.is_expanded_ligature());
             let span_is_ocr_layer = marks[span_idx].ocr_layer;
             let preceding_is_ocr_layer = std::mem::replace(&mut tail_is_ocr_layer, span_is_ocr_layer);
+            let scope = self.reversed_chars_sequences.get(&span.sequence).copied();
+            let preceding_scope = std::mem::replace(&mut tail_reversed_scope, scope);
+            let same_reversed_scope = scope.is_some() && scope == preceding_scope;
             if current_span.is_none() {
                 tally = FoldTally::of(&span);
                 current_span = Some(span);
@@ -215,7 +222,11 @@ impl<'doc> TextExtractor<'doc> {
                 }
             };
 
-            if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref()) {
+            // Each repaired run retains its own glyph positions and logical order.
+            if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref())
+                || (current.rtl_draw_logical && self.reversed_chars_sequences.contains_key(&current.sequence))
+                || (span.rtl_draw_logical && self.reversed_chars_sequences.contains_key(&span.sequence))
+            {
                 merged.push(current);
                 tally = FoldTally::of(&span);
                 current_span = Some(span);
@@ -438,6 +449,7 @@ impl<'doc> TextExtractor<'doc> {
                         preceding_is_expanded_ligature,
                         preceding_is_ocr_layer,
                         span_is_ocr_layer,
+                        same_reversed_scope,
                         line_threshold: line_thresholds.get(span_idx).copied().flatten(),
                     };
                     self.append_with_word_space(&mut current, &span, &tally, &ink_rows, &pair);
@@ -604,6 +616,7 @@ impl<'doc> TextExtractor<'doc> {
             preceding_is_expanded_ligature,
             preceding_is_ocr_layer,
             span_is_ocr_layer,
+            same_reversed_scope,
             line_threshold,
         } = *pair;
         let next_is_whitespace_only = span.text.chars().all(|c| c.is_whitespace());
@@ -651,7 +664,7 @@ impl<'doc> TextExtractor<'doc> {
         let same_baseline =
             (current.bbox.y - span.bbox.y).abs() < current.font_size.max(span.font_size).max(1.0) * 0.04;
         if space_decision.source == SpaceSource::IntraWordKerning
-            && !self.saw_reversed_chars
+            && !same_reversed_scope
             && same_baseline
             && !ink_rows.has_glyph_in_gap(&current.bbox, &span.bbox)
         {
@@ -703,9 +716,9 @@ impl<'doc> TextExtractor<'doc> {
         // spans). A GEOMETRIC space between two cursively-adjacent
         // Arabic letters is therefore a positioning artifact, not a
         // word break — suppress it so words stay whole (إسبريسو, not
-        // إس بر يسو). Only fires on ReversedChars pages, so ordinary
-        // geometric-spaced Arabic producers are unaffected. ~keep
-        if self.saw_reversed_chars && space_decision.insert_space {
+        // إس بر يسو). Only pairs inside ReversedChars scopes use this
+        // rule, so ordinary geometric-spaced Arabic is unaffected. ~keep
+        if same_reversed_scope && space_decision.insert_space {
             use crate::text::rtl_detector::is_arabic_letter;
             let prev_ar = current
                 .text

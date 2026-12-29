@@ -214,3 +214,124 @@ fn rtl_interior_arabic_space_is_stripped_real_break_kept() {
         "interior Arabic space leaked into output: {text:?}"
     );
 }
+
+fn reversed_chars_pdf(visual: &str, per_glyph: bool, marked: bool) -> Vec<u8> {
+    positioned_rtl_pdf(visual, |glyphs| {
+        let shows = if per_glyph {
+            glyphs
+                .iter()
+                .map(|code| format!("<{code}> Tj"))
+                .collect::<Vec<_>>()
+                .join(" 0.5 0 Td ")
+        } else {
+            format!("<{}> Tj", glyphs.concat())
+        };
+        let (begin, end) = if marked {
+            ("/ReversedChars BMC", "EMC")
+        } else {
+            ("", "")
+        };
+        format!("BT {begin} /F1 1 Tf 18 0 0 18 72 700 Tm {shows} {end} ET")
+    })
+}
+
+/// Build a PDF with an explicit Unicode map and caller-supplied text operators.
+fn positioned_rtl_pdf(visual: &str, stream: impl FnOnce(&[String]) -> String) -> Vec<u8> {
+    use crate::common::build_pdf_from_objects;
+    use std::{collections::BTreeMap, fmt::Write as _};
+
+    let mut codes = BTreeMap::new();
+    let mut glyphs = Vec::new();
+    for ch in visual.chars() {
+        let next = u8::try_from(codes.len() + 1).unwrap();
+        glyphs.push(format!("{:02X}", *codes.entry(ch).or_insert(next)));
+    }
+    let stream = stream(&glyphs);
+    let mut cmap = format!(
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /T def /CMapType 2 def\n\
+         1 begincodespacerange <00> <FF> endcodespacerange\n{} beginbfchar\n",
+        codes.len()
+    );
+    for (ch, code) in &codes {
+        writeln!(cmap, "<{code:02X}> <{:04X}>", u32::from(*ch)).unwrap();
+    }
+    cmap.push_str("endbfchar endcmap CMapName currentdict /CMap defineresource pop end end");
+    let widths = vec!["500"; codes.len()].join(" ");
+    build_pdf_from_objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string()),
+        (4, format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len())),
+        (5, format!("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 1 /LastChar {} /Widths [{widths}] /ToUnicode 6 0 R >>", codes.len())),
+        (6, format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len())),
+    ])
+}
+
+#[test]
+fn rtl_reversed_chars_per_glyph_matches_the_single_show() {
+    for (visual, logical) in [
+        ("1250 ةحفص يف 25 مقر لاؤس", "سؤال رقم 25 في صفحة 1250"),
+        ("תירבעב ךמסמ הז םלוע םולש", "שלום עולם זה מסמך בעברית"),
+    ] {
+        for per_glyph in [false, true] {
+            let pdf = PdfDocument::from_bytes(reversed_chars_pdf(visual, per_glyph, true)).unwrap();
+            assert_eq!(pdf.extract_text(0).unwrap().trim(), logical);
+        }
+        let unmarked = PdfDocument::from_bytes(reversed_chars_pdf(visual, true, false)).unwrap();
+        assert_eq!(unmarked.extract_text(0).unwrap().trim(), visual);
+    }
+}
+
+#[test]
+fn empty_reversed_chars_scopes_do_not_change_unmarked_logical_rtl_spacing() {
+    fn extract(with_empty_scopes: bool) -> String {
+        let bytes = positioned_rtl_pdf("عالمسلام", |glyphs| {
+            let empty = if with_empty_scopes { "/ReversedChars <<>> BDC EMC" } else { "" };
+            // Separate unmarked shows preserve the genuine, narrow word gap.
+            format!(
+                "BT /F1 18 Tf {empty} /Span BMC 1 0 0 1 100 700 Tm <{}> Tj EMC \
+                 /Span BMC 1 0 0 1 140 700 Tm <{}> Tj EMC {empty} ET",
+                glyphs[..4].concat(),
+                glyphs[4..].concat(),
+            )
+        });
+        PdfDocument::from_bytes(bytes)
+            .unwrap()
+            .extract_text(0)
+            .unwrap()
+            .trim()
+            .to_string()
+    }
+    let control = extract(false);
+    assert_eq!(control.split_whitespace().count(), 2, "{control:?}");
+    assert_eq!(extract(true), control);
+}
+
+#[test]
+fn adjacent_reversed_chars_scopes_keep_the_word_gap_on_one_line() {
+    let bytes = positioned_rtl_pdf("םלועםולש", |glyphs| {
+        let mut stream = String::from("BT /F1 18 Tf ");
+        for (start, x) in [(0, 100), (4, 150)] {
+            stream.push_str("/ReversedChars <<>> BDC ");
+            for index in 0..4 {
+                let x = x + index * 9;
+                // A nested scope flushes each glyph instead of letting the
+                // Tm/Tj buffer combine the complete visual-order show.
+                stream.push_str(&format!(
+                    "/Span BMC 1 0 0 1 {x} 700 Tm <{}> Tj EMC ",
+                    glyphs[start + index]
+                ));
+            }
+            stream.push_str("EMC ");
+        }
+        stream.push_str("ET");
+        stream
+    });
+    let pdf = PdfDocument::from_bytes(bytes).unwrap();
+    let spans = pdf.extract_spans(0).unwrap();
+    let geometry: Vec<_> = spans
+        .iter()
+        .map(|span| (&span.text, span.bbox, span.font_size, span.rtl_draw_logical))
+        .collect();
+    assert_eq!(pdf.extract_text(0).unwrap().trim(), "שלום עולם", "{geometry:?}");
+}

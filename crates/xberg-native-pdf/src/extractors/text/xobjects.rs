@@ -388,10 +388,12 @@ impl<'doc> TextExtractor<'doc> {
         // Cached spans carry no hold identity. A placed scope or a character
         // verdict pass must walk the form to preserve its groups. ~keep
         // Spans drawn under an inherited MCID carry this caller's id and scope. ~keep
+        // ReversedChars repair is depth-limited, so inherited scopes change the result. ~keep
         let span_cache_open = self.extract_spans
             && !has_filters
             && !self.verdict_run
             && !self.inside_placed_pdf
+            && self.reversed_chars_starts.is_empty()
             && self.current_mcid.is_none()
             && !self.placed_paint.track;
         if span_cache_open {
@@ -417,6 +419,7 @@ impl<'doc> TextExtractor<'doc> {
                     }
                     cached.replay_pen_continuations(&mut self.pen_continuations, self.span_sequence_counter);
                     cached.replay_invisible(&mut self.invisible_spans, self.span_sequence_counter);
+                    cached.replay_reversed_chars(&mut self.reversed_chars_sequences, self.span_sequence_counter);
                     (cached.required_depth, cached.replay(&mut self.span_sequence_counter))
                 });
             if let Some((required_depth, spans)) = cached_spans {
@@ -573,6 +576,7 @@ impl<'doc> TextExtractor<'doc> {
                 // `q`, `Q` and marked content must not change its caller's. ~keep
                 let state_frame = self.state_stack.enter_isolated();
                 let marked_depth = self.marked_content_stack.len();
+                let reversed_depth = self.reversed_chars_starts.len();
                 let enclosing_marked_floor = std::mem::replace(&mut self.marked_content_floor, marked_depth);
                 let paint_frame = self.placed_paint.enter_isolated();
                 // The read of shown text must not give the text of a form whose layer is off. The form is
@@ -633,6 +637,7 @@ impl<'doc> TextExtractor<'doc> {
                 // A run the form left open belongs to the form's state and scope. ~keep
                 self.flush_tj_span_buffer()?;
                 self.marked_content_stack.truncate(marked_depth);
+                self.reversed_chars_starts.truncate(reversed_depth);
                 self.marked_content_floor = enclosing_marked_floor;
                 self.update_artifact_state();
                 self.update_layer_state();
@@ -754,7 +759,8 @@ impl<'doc> TextExtractor<'doc> {
                         &self.fonts,
                     )
                     .with_pen_continuations(new_continuations, sequence_start)
-                    .with_invisible(&self.invisible_spans[invisible_start..], sequence_start);
+                    .with_invisible(&self.invisible_spans[invisible_start..], sequence_start)
+                    .with_reversed_chars(&self.reversed_chars_sequences, sequence_start);
                     doc.xobject_spans_cache
                         .lock_or_recover()
                         .insert(spans_cache_key, cached);

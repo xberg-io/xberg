@@ -680,6 +680,12 @@ fn extend_over_terminators(chars: &[char], in_num: &mut [bool]) {
 /// reversal would wrongly emit `2009` as `9002` — are corrected.
 pub fn reverse_rtl_keep_numbers(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
+    reverse_rtl_indices(&chars).into_iter().map(|i| chars[i]).collect()
+}
+
+/// Indices in logical order, keeping the characters of each number together.
+/// The indices also let callers retain the geometry of each original glyph.
+pub(crate) fn reverse_rtl_indices(chars: &[char]) -> Vec<usize> {
     let n = chars.len();
     let is_digit = |c: char| {
         c.is_ascii_digit()
@@ -687,11 +693,11 @@ pub fn reverse_rtl_keep_numbers(s: &str) -> String {
             || ('\u{06F0}'..='\u{06F9}').contains(&c) // Extended Arabic-Indic ~keep
     };
     let is_sep = |c: char| matches!(c, '.' | ',' | ':' | '\u{066B}' | '\u{066C}');
-    let mut in_num = mark_number_runs(&chars, is_digit, is_sep);
-    extend_over_terminators(&chars, &mut in_num);
+    let mut in_num = mark_number_runs(chars, is_digit, is_sep);
+    extend_over_terminators(chars, &mut in_num);
     // Walk right-to-left, emitting number runs forward and every other char
     // reversed (identical to a plain reversal when no number run is present). ~keep
-    let mut out: Vec<char> = Vec::with_capacity(n);
+    let mut out: Vec<usize> = Vec::with_capacity(n);
     let mut i = n;
     while i > 0 {
         i -= 1;
@@ -700,12 +706,12 @@ pub fn reverse_rtl_keep_numbers(s: &str) -> String {
             while i > 0 && in_num[i - 1] {
                 i -= 1;
             }
-            out.extend_from_slice(&chars[i..end]);
+            out.extend(i..end);
         } else {
-            out.push(chars[i]);
+            out.push(i);
         }
     }
-    out.into_iter().collect()
+    out
 }
 
 #[cfg(test)]

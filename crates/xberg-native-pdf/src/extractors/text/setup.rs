@@ -77,8 +77,9 @@ impl<'doc> TextExtractor<'doc> {
             pen_continuations: AHashSet::new(),
             ocr_layer_spans: AHashSet::new(),
             marked_content_stack: Vec::new(),
+            reversed_chars_starts: Vec::new(),
             marked_content_floor: 0,
-            saw_reversed_chars: false,
+            reversed_chars_sequences: HashMap::new(),
             inside_artifact: false,
             excluded_layers: crate::optional_content::ExcludedLayers::new(),
             inside_excluded_layer: false,
@@ -292,6 +293,8 @@ impl<'doc> TextExtractor<'doc> {
     pub fn prepare_for_span_extraction(&mut self) {
         self.extract_spans = true;
         self.spans.clear();
+        self.reversed_chars_starts.clear();
+        self.reversed_chars_sequences.clear();
         self.span_sequence_counter = 0;
         self.word_spaced_spans.clear();
         self.stretched_spans.clear();
