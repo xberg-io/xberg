@@ -143,6 +143,66 @@ jobs:
           echo "Zig E2E exit status: $status; elapsed seconds: $((SECONDS - start))"
           exit "$status"
 
+      - name: Summarize Zig E2E failures without exposing output
+        if: ${{ !cancelled() && (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        env:
+          ZIG_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          python3 - <<'PYTHON'
+          import collections
+          import os
+          import re
+          from pathlib import Path
+
+          # Only names declared in the checked-out generated Zig test sources may be printed.
+          names = collections.defaultdict(set)
+          declaration = re.compile(r'^test "([A-Za-z_][A-Za-z0-9_]*)"\s*\{', re.MULTILINE)
+          for source in sorted(Path("e2e/zig/src").glob("*_test.zig")):
+              for name in declaration.findall(source.read_text(encoding="utf-8")):
+                  names[name].add(source.stem)
+
+          failure = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\.\.\.FAIL(?: \(([A-Za-z_][A-Za-z0-9_]*)\))?')
+          categories = (
+              ("TestUnexpectedResult", "unexpected-result"),
+              ("TestExpectedEqual", "expected-equal"),
+              ("FileNotFound", "file-not-found"),
+              ("ConnectionRefused", "connection-refused"),
+              ("OutOfMemory", "out-of-memory"),
+              ("InvalidCharacter", "invalid-character"),
+              ("EndOfStream", "end-of-stream"),
+              ("Segmentation fault", "segmentation-fault"),
+              ("panic:", "panic"),
+              ("error: compilation", "compilation"),
+              ("error: unable to link", "link"),
+              ("error: the following command failed", "command-failed"),
+          )
+          counts = collections.Counter()
+          tests = collections.Counter()
+          unrecognized = 0
+          log = Path(os.environ["RUNNER_TEMP"]) / "zig-e2e.log"
+          if log.is_file():
+              # Strip terminal formatting before matching. Never emit any log line or error payload.
+              ansi = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+              with log.open(encoding="utf-8", errors="replace") as stream:
+                  for line in iter(lambda: stream.readline(65536), ""):
+                      line = ansi.sub("", line)
+                      for token, category in categories:
+                          if token in line:
+                              counts[category] += 1
+                      for name, _ in failure.findall(line):
+                          if len(names.get(name, ())) == 1:
+                              tests[(next(iter(names[name])), name)] += 1
+                          else:
+                              unrecognized += 1
+              log.unlink()
+          print(f"Zig E2E outcome={os.environ['ZIG_E2E_OUTCOME']} recognized_failures={sum(tests.values())} other_failures={unrecognized}")
+          for (suite, name), count in sorted(tests.items()):
+              print(f"Zig test {suite}.{name}: failures={count}")
+          for category, count in sorted(counts.items()):
+              print(f"Zig category {category}: lines={count}")
+          PYTHON
+
       - name: Report Zig binding coverage
         id: zig-binding-coverage
         if: >-
