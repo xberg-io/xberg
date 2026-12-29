@@ -1164,6 +1164,7 @@ mod tests {
             .map(|word| word.text.as_str())
             .collect();
         assert_eq!(words, ["d.", "Water", "the", "trees"]);
+        assert!(reflow_holds_first_words(&place, &first, &replacements));
         assert!(
             !replacements.contains_key(&first[1].key),
             "the detached marker line receives no word and leaves the page"
