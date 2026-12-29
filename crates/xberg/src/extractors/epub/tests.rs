@@ -157,7 +157,8 @@ fn test_epub_full_dublin_core_metadata() {
 </package>"#;
 
     let mut budget = crate::extractors::security::SecurityBudget::with_defaults();
-    let (package, _warnings) = metadata::parse_opf(opf, "", &mut budget).expect("Metadata parse failed");
+    let (package, _warnings) = metadata::parse_opf(opf, "", &mut budget, SecurityLimits::default().max_iterations)
+        .expect("Metadata parse failed");
     let epub_meta = &package.metadata;
     assert_eq!(epub_meta.title, Some("Test Book".to_string()));
     assert_eq!(epub_meta.coverage, Some("Worldwide".to_string()));
