@@ -114,6 +114,62 @@ jobs:
         env:
           RUSTFLAGS: ""
 
+      - name: Prepare bounded WASM failure diagnostics
+        shell: bash
+        run: |
+          cat >"$RUNNER_TEMP/wasm-log-summary.py" <<'PY'
+          import collections
+          import re
+          import sys
+
+          # Only fixed labels and numeric counts cross the log boundary. Do
+          # not print matched lines, captured error text, paths or test names.
+          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          counts = re.compile(
+              r"^\s*(Test Files|Tests|Errors)\s+"
+              r"((?:\d{1,8} (?:passed|failed|skipped|todo|error|errors)"
+              r"(?:\s*\|\s*|(?=\s|$)))+)"
+              r"(?:\s*\(\d{1,8}\))?\s*$"
+          )
+          outcome = re.compile(r"(\d{1,8}) (passed|failed|skipped|todo|errors?)\b")
+          patterns = (
+              ("rust-compile", r"^\s*error(?:\[E\d{4}\])?: (?:could not compile|failed to run custom build command|linking with)"),
+              ("wasm-pack", r"^\s*Error: (?:Running cargo build|Compiling your crate|wasm-bindgen|wasm-opt)"),
+              ("pnpm", r"^\s*(?:ERR_PNPM_[A-Z_]+|ELIFECYCLE)\b"),
+              ("wasm-instantiation", r"^\s*(?:(?:Caused by: )?(?:LinkError|CompileError): WebAssembly\.|\[alef wasm setup\] init skipped: WebAssembly\.)"),
+              ("wasm-setup-init", r"^\s*\[alef wasm setup\] init skipped:"),
+              ("resolver", r"^\s*(?:(?:Error|TypeError|SyntaxError): (?:Cannot (?:find|resolve) (?:module|package)|The requested module .* does not provide an export)|(?:ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND)\b)"),
+              ("vite-transform", r"^\s*(?:Error: (?:Failed to (?:load url|resolve import)|Transform failed)|(?:RolldownError|RollupError):)"),
+              ("mock-server-startup", r"^\s*(?:Error: (?:Mock server startup timeout|Failed to spawn mock-server process)|Error: spawn .*mock-server ENOENT)"),
+              ("hook-timeout", r"^\s*Error: Hook timed out"),
+              ("test-timeout", r"^\s*Error: Test timed out"),
+              ("fixture-missing", r"^\s*(?:Error: )?ENOENT: no such file or directory, (?:open|stat) ['\x22](?:[^'\x22]*/)?(?:fixtures|test_documents|pdf|text|docx|html|json|xlsx|images)/"),
+              ("missing-file", r"^\s*(?:Error: )?ENOENT: no such file or directory, (?:open|stat)"),
+              ("assertion", r"^\s*(?:AssertionError|Assertion failed):"),
+              ("worker", r"^\s*(?:Error: )?(?:Worker exited unexpectedly|Worker terminated|Failed to start .* worker)"),
+              ("oom", r"^\s*FATAL ERROR: .*?(?:heap out of memory|allocation failed)"),
+          )
+          categories = collections.Counter()
+          totals = {}
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  line = ansi.sub("", line)
+                  match = counts.fullmatch(line)
+                  if match:
+                      label = {"Test Files": "files", "Tests": "tests", "Errors": "errors"}[match[1]]
+                      totals[label] = [(int(n), kind) for n, kind in outcome.findall(match[2])]
+                  for key, pattern in patterns:
+                      if re.search(pattern, line, re.IGNORECASE):
+                          categories[key] += 1
+          for label, values in sorted(totals.items()):
+              for number, kind in values:
+                  print(f"[wasm diagnostic] {label} {kind}={number}")
+          for key, number in sorted(categories.items()):
+              print(f"[wasm diagnostic] {key}={number}")
+          if not totals and not categories:
+              print("[wasm diagnostic] no recognized summaries or failure categories")
+          PY
+
       # wasm needs this for the same reason go does: e2e/wasm/globalSetup.ts spawns
       # e2e/rust/target/release/mock-server unconditionally and states it "must be
       # pre-built", where ruby and elixir cargo-build it themselves when missing. Without
@@ -125,7 +181,15 @@ jobs:
         shell: bash
         run: |
           echo "Pre-building mock-server for ${{ matrix.lang }} e2e tests..."
-          cargo build --release --manifest-path e2e/rust/Cargo.toml --bin mock-server
+          log=$(mktemp "$RUNNER_TEMP/wasm-mock-server.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          status=0
+          cargo build --release --manifest-path e2e/rust/Cargo.toml --bin mock-server >"$log" 2>&1 || status=$?
+          echo "[wasm] prebuild-mock-server status=$status"
+          if [[ "$status" != 0 ]]; then
+            python3 "$RUNNER_TEMP/wasm-log-summary.py" "$log" || echo "[wasm diagnostic] classification unavailable"
+          fi
+          exit "$status"
 
       - name: Build WASM Node bundle and prepare E2E
         if: matrix.lang == 'wasm'
@@ -145,6 +209,9 @@ jobs:
             echo "[wasm] $stage started"
             "$@" >"$log" 2>&1 || status=$?
             echo "[wasm] $stage status=$status seconds=$((SECONDS - start))"
+            if [[ "$status" != 0 ]]; then
+              python3 "$RUNNER_TEMP/wasm-log-summary.py" "$log"
+            fi
             return "$status"
           }
           # Match the Alef before hook, reusing the mock server built above.
@@ -174,17 +241,7 @@ jobs:
             status=0
             (cd e2e/wasm && NODE_V8_COVERAGE="$coverage" pnpm --config.minimumReleaseAge=0 test) >"$log" 2>&1 || status=$?
             echo "[wasm] e2e status=$status"
-            python3 - "$log" <<'PY'
-          import re
-          import sys
-
-          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
-              for line in log:
-                  line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
-                  if re.match(r"^\s*Tests\s+\d+\s+(?:passed|failed|skipped)", line):
-                      for count, outcome in re.findall(r"(\d+)\s+(passed|failed|skipped)\b", line):
-                          print(f"[wasm] tests {outcome}={count}")
-          PY
+            python3 "$RUNNER_TEMP/wasm-log-summary.py" "$log" || echo "[wasm diagnostic] classification unavailable"
             exit "$status"
           else
             mise run ${{ matrix.lang }}:e2e
@@ -195,6 +252,53 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+
+      - name: Probe installed WASM Node package with synthetic text
+        if: >-
+          ${{ !cancelled() &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          probe=$(mktemp -d "$RUNNER_TEMP/wasm-synthetic.XXXXXX")
+          trap 'rm -rf "$probe"' EXIT
+          mkdir "$probe/v8"
+          status=0
+          cd e2e/wasm
+          NODE_V8_COVERAGE="$probe/v8" timeout --kill-after=5s 45s node --input-type=module \
+            >"$probe/log" 2>&1 <<'JS' || status=$?
+          import { createRequire } from "node:module";
+          let stage = "resolve";
+          try {
+            const require = createRequire(import.meta.url);
+            const path = require.resolve("@xberg-io/xberg-wasm");
+            console.log("resolve=ok");
+            stage = "load";
+            const { extract, WasmExtractInput } = require(path);
+            console.log("load=ok");
+            stage = "exports";
+            if (typeof extract !== "function" || typeof WasmExtractInput?.fromBytes !== "function") {
+              throw new Error();
+            }
+            console.log("exports=ok");
+            stage = "extract";
+            const expected = "Xberg WASM coverage synthetic probe";
+            const input = WasmExtractInput.fromBytes(new TextEncoder().encode(expected), "text/plain");
+            const result = await extract(input, undefined);
+            if (result.results[0]?.content?.trim() !== expected) throw new Error();
+            console.log("extract=ok");
+          } catch (error) {
+            console.log(stage + "=failed");
+            if (error instanceof WebAssembly.LinkError) console.log("wasm-link=failed");
+            if (error instanceof WebAssembly.CompileError) console.log("wasm-compile=failed");
+            if (error instanceof WebAssembly.RuntimeError) console.log("wasm-runtime=failed");
+            process.exitCode = 1;
+          }
+          JS
+          grep -Ex '(resolve|load|exports|extract)=(ok|failed)|wasm-(link|compile|runtime)=failed' "$probe/log" || true
+          count=$(find "$probe/v8" -maxdepth 1 -type f -name 'coverage-*.json' | wc -l)
+          echo "[wasm synthetic] status=$status v8_profiles=$count"
+          exit "$status"
 
       - name: Report WASM managed Node wrapper coverage
         id: wasm-binding-coverage
