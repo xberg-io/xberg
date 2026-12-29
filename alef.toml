@@ -2013,6 +2013,7 @@ extra_features = ["full-no-candle", "pdf-pdfium", "ocr-wasm", "candle-ocr"]
 # TOML array. Language-specific exclusions belong in exclude_types/functions,
 # not in divergent feature lists. ~keep
 features = [
+  "avro",
   "pdf",
   # GH#1387: these eight must be listed explicitly here. alef matches the LITERAL
   # feature strings in this list, and this ffi list deliberately omits "full"
@@ -2179,6 +2180,7 @@ package_name = "xberg"
 # Must match `[crates.ffi].features`; all four host bindings link the same
 # generated native library, and Alef filters cfg-gated glue by this literal list. ~keep
 features = [
+  "avro",
   "pdf",
   "excel",
   "hwp",
@@ -2300,6 +2302,7 @@ package = "io.xberg"
 ffi_style = "panama"
 # Must match `[crates.ffi].features`; Java binds that exact native ABI. ~keep
 features = [
+  "avro",
   "pdf",
   "excel",
   "hwp",
@@ -2383,6 +2386,7 @@ exclude_types = ["ChunkClassificationEnrichmentConfig"]
 # capabilities remain selected by the explicit desktop dependency override below. ~keep
 excluded_default_features = ["embeddings", "reranker", "sparse-embeddings", "late-interaction", "layout-detection"]
 features = [
+  "avro",
   "pdf",
   "excel",
   "office",
@@ -2468,6 +2472,7 @@ default_features = false
 [[crates.dart.target_dep_overrides]]
 cfg = 'not(any(target_os = "android", target_os = "ios", target_os = "windows"))'
 features = [
+  "avro",
   "pdf",
   "excel",
   "office",
@@ -2645,6 +2650,7 @@ excluded_default_features = ["embeddings", "layout-detection", "reranker", "late
 # matches the primary core dep's effective feature set without enumerating each flag.
 ffi_features = ["full-no-candle"]
 features = [
+  "avro",
   "pdf",
   "excel",
   "office",
@@ -2771,6 +2777,7 @@ package_id = "XbergIo.Xberg"
 project_file = "packages/csharp/Xberg/Xberg.csproj"
 # Must match `[crates.ffi].features`; C# binds that exact native ABI. ~keep
 features = [
+  "avro",
   "pdf",
   "excel",
   "hwp",
@@ -2844,6 +2851,7 @@ exclude_functions = [
 module_name = "xberg"
 # Must match `[crates.ffi].features`; Zig binds that exact native ABI. ~keep
 features = [
+  "avro",
   "pdf",
   "excel",
   "hwp",
