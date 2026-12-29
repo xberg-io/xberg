@@ -225,68 +225,21 @@ pub(super) async fn build_document(
     apply_annotation_fallback(&mut state, &mut pdf_metadata, config);
     let final_pages = assign_page_tables(&mut state);
     let lost_glyphs = remap_boundaries(&mut state, &mut pdf_metadata, config);
-    let mut selected = select_document(&mut state, mime_type, config, &coordinate_frames);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    let rejected_text_layer_pages: ahash::AHashSet<u32> = {
-        let specific = &pdf_metadata.pdf_specific;
-        specific
-            .fabricated_text_pages
-            .iter()
-            .flatten()
-            .chain(specific.implausible_text_pages.iter().flatten())
-            .chain(state.routing.refused_layer_pages.iter())
-            .copied()
-            .collect()
-    };
-    finalize_metadata(
-        &mut selected.doc,
+    let mut doc = finalize_selection(
+        &mut state,
         config,
-        native_finalize::DocumentWarningSources {
-            lost_glyphs,
-            pdf_extraction_warnings: &mut extraction_warnings,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_fallback_warnings: &mut state.routing.fallback_warnings,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_page_failures: &mut state.routing.page_failures,
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-            markdown_layout_warning: state.layout.warning.take(),
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-            markdown_layout_glyph_drop_warnings: std::mem::take(&mut state.layout.glyph_drop_warnings),
-        },
-        native_finalize::DocumentMetadataInputs {
+        mime_type,
+        &coordinate_frames,
+        SelectionInputs {
             pdf_metadata,
-            output_format: None,
+            extraction_warnings: &mut extraction_warnings,
+            page_labels,
             image_preprocessing,
-            used_ocr: state.extraction_method.used_ocr(),
-            extraction_method: state.extraction_method,
-            pdf_page_labels: page_labels,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_backend_additional_metadata: std::mem::take(&mut selected.backend_metadata),
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_coordinate_frames: std::mem::take(&mut state.routing.coordinate_frames),
+            lost_glyphs,
+            form_fields,
+            hidden_form_fields,
         },
-        #[cfg(feature = "layout-detection")]
-        state.layout.gate_decisions.as_deref(),
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        std::mem::take(&mut state.routing.layout_gate_audit),
     );
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    let ocr_tables = ocr_tables(&state, config);
-    attach_unrepresented_content(
-        &mut selected,
-        std::mem::take(&mut state.tables),
-        form_fields,
-        &hidden_form_fields,
-        config,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        &ocr_tables,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        &state.routing,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        &rejected_text_layer_pages,
-    );
-
-    let mut doc = selected.doc;
     // Before the pages copy their tables from the document. ~keep
     table_continuation::link_continued_tables(
         &mut doc,
@@ -341,6 +294,98 @@ pub(super) async fn build_document(
         },
     )
     .await
+}
+
+/// Inputs consumed when selecting and finalizing the reconciled document.
+struct SelectionInputs<'a> {
+    pdf_metadata: crate::pdf::metadata::PdfExtractionMetadata,
+    extraction_warnings: &'a mut Vec<crate::types::ProcessingWarning>,
+    page_labels: Option<Vec<String>>,
+    image_preprocessing: Option<crate::types::ImagePreprocessingMetadata>,
+    lost_glyphs: usize,
+    form_fields: Vec<crate::types::PdfFormField>,
+    hidden_form_fields: std::collections::HashSet<usize>,
+}
+
+/// Select the document, apply its metadata and attach content not represented by the selection.
+fn finalize_selection(
+    state: &mut PageContentState,
+    config: &ExtractionConfig,
+    mime_type: &str,
+    coordinate_frames: &[crate::types::PdfPageCoordinateFrame],
+    inputs: SelectionInputs<'_>,
+) -> InternalDocument {
+    let SelectionInputs {
+        pdf_metadata,
+        extraction_warnings,
+        page_labels,
+        image_preprocessing,
+        lost_glyphs,
+        form_fields,
+        hidden_form_fields,
+    } = inputs;
+    let mut selected = select_document(state, mime_type, config, coordinate_frames);
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let rejected_text_layer_pages: ahash::AHashSet<u32> = {
+        let specific = &pdf_metadata.pdf_specific;
+        specific
+            .fabricated_text_pages
+            .iter()
+            .flatten()
+            .chain(specific.implausible_text_pages.iter().flatten())
+            .chain(state.routing.refused_layer_pages.iter())
+            .copied()
+            .collect()
+    };
+    finalize_metadata(
+        &mut selected.doc,
+        config,
+        native_finalize::DocumentWarningSources {
+            lost_glyphs,
+            pdf_extraction_warnings: extraction_warnings,
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_fallback_warnings: &mut state.routing.fallback_warnings,
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_page_failures: &mut state.routing.page_failures,
+            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            markdown_layout_warning: state.layout.warning.take(),
+            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            markdown_layout_glyph_drop_warnings: std::mem::take(&mut state.layout.glyph_drop_warnings),
+        },
+        native_finalize::DocumentMetadataInputs {
+            pdf_metadata,
+            output_format: None,
+            image_preprocessing,
+            used_ocr: state.extraction_method.used_ocr(),
+            extraction_method: state.extraction_method,
+            pdf_page_labels: page_labels,
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_backend_additional_metadata: std::mem::take(&mut selected.backend_metadata),
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_coordinate_frames: std::mem::take(&mut state.routing.coordinate_frames),
+        },
+        #[cfg(feature = "layout-detection")]
+        state.layout.gate_decisions.as_deref(),
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        std::mem::take(&mut state.routing.layout_gate_audit),
+    );
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let ocr_tables = ocr_tables(state, config);
+    attach_unrepresented_content(
+        &mut selected,
+        std::mem::take(&mut state.tables),
+        form_fields,
+        &hidden_form_fields,
+        config,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        &ocr_tables,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        &state.routing,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        &rejected_text_layer_pages,
+    );
+
+    selected.doc
 }
 
 /// Reads the formula and VLM regions, records the page limit, accounts the text against the limits and
