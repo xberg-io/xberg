@@ -80,17 +80,82 @@ pub(in crate::extractors::pdf::ocr) fn apply_minority_khmer(
         if cancelled() {
             break;
         }
-        if let Some(insertion) = line_insertion(read, &text, &area) {
-            insert_recovered_text(read, &mut text, run, place, page, insertion);
-        } else if let Some((flat, index, offset)) = shared_line_boundary(read, &text, &area) {
-            let prefix = format!("{run}\n");
-            read.content.insert_str(flat, &prefix);
-            if let Some(doc) = read.ocr_internal_document.as_mut() {
-                doc.elements[index].text.insert_str(offset, &prefix);
-            }
+        if let Some(plan) = plan_block(read, &text, run, place, page, &area) {
+            // Each following block must be planned against the updated surfaces and word boxes.
+            plan.apply(read, &mut text);
         }
     }
     None
+}
+
+enum BlockInsertion<'a> {
+    Line {
+        run: &'a str,
+        place: (u32, u32, u32, u32),
+        page: u32,
+        insertion: (Insertion, Option<usize>),
+    },
+    Shared {
+        run: &'a str,
+        flat: usize,
+        index: usize,
+        offset: usize,
+    },
+}
+
+fn plan_block<'a>(
+    read: &ExtractedDocument,
+    text: &PageText,
+    run: &'a str,
+    place: (u32, u32, u32, u32),
+    page: u32,
+    area: &PixelBox,
+) -> Option<BlockInsertion<'a>> {
+    if let Some(insertion) = line_insertion(read, text, area) {
+        Some(BlockInsertion::Line {
+            run,
+            place,
+            page,
+            insertion,
+        })
+    } else {
+        let (flat, index, offset) = shared_line_boundary(read, text, area)?;
+        Some(BlockInsertion::Shared {
+            run,
+            flat,
+            index,
+            offset,
+        })
+    }
+}
+
+impl BlockInsertion<'_> {
+    fn apply(self, read: &mut ExtractedDocument, text: &mut PageText) {
+        match self {
+            Self::Line {
+                run,
+                place,
+                page,
+                insertion,
+            } => insert_recovered_text(read, text, run, place, page, insertion),
+            Self::Shared {
+                run,
+                flat,
+                index,
+                offset,
+            } => {
+                let prefix = format!("{run}\n");
+                read.content.insert_str(flat, &prefix);
+                if let Some(doc) = read.ocr_internal_document.as_mut() {
+                    doc.elements[index].text.insert_str(offset, &prefix);
+                }
+                // Shared insertions add text to an existing element without supplying word boxes.
+                for token in run.split_whitespace() {
+                    text.record_token(token);
+                }
+            }
+        }
+    }
 }
 
 #[path = "leading_khmer.rs"]
@@ -753,6 +818,68 @@ fn partial_khmer_read_spends_one_of_two_identical_occurrences() {
     assert_eq!(remaining[0].text, "ក");
     assert_eq!(remaining[0].place.left, 30.0);
     assert!(unmatched_occurrences(&span, &[read.clone(), read]).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn shared_khmer_insertion_cannot_leave_a_repeated_word_as_a_later_anchor() {
+    let mut document = crate::types::internal::InternalDocument::new("ocr");
+    let mut paragraph = InternalElement::text(ElementKind::Paragraph, "ក\nEnglish", 0);
+    paragraph.bbox = Some(crate::types::BoundingBox {
+        x0: 0.0,
+        y0: 10.0,
+        x1: 30.0,
+        y1: 90.0,
+    });
+    document.push_element(paragraph);
+    let mut read = ExtractedDocument {
+        content: "ក\nEnglish".into(),
+        ocr_elements: [("ក", 10), ("English", 80)]
+            .into_iter()
+            .map(|(word, top)| OcrElement {
+                text: word.into(),
+                geometry: OcrBoundingGeometry::Rectangle {
+                    left: 0,
+                    top,
+                    width: 30,
+                    height: 10,
+                },
+                level: OcrElementLevel::Word,
+                ..Default::default()
+            })
+            .collect(),
+        ocr_internal_document: Some(document),
+        ..Default::default()
+    };
+    let mut text = PageText::of(&read);
+    let shared_area = PixelBox {
+        left: 0,
+        top: 45,
+        right: 30,
+        bottom: 55,
+    };
+    let plan = plan_block(&read, &text, "ក ខ", (0, 45, 30, 10), 1, &shared_area).unwrap();
+    assert!(matches!(plan, BlockInsertion::Shared { .. }));
+    plan.apply(&mut read, &mut text);
+
+    assert_eq!(read.content, "ក\nក ខ\nEnglish");
+    let document = read.ocr_internal_document.as_ref().unwrap();
+    assert_eq!(document.elements[0].text, read.content);
+    assert_eq!(read.ocr_elements.len(), 2);
+    assert!(text.once("ក").is_none());
+    assert!(text.once("ខ").is_none());
+
+    let later_area = PixelBox {
+        left: 0,
+        top: 0,
+        right: 30,
+        bottom: 5,
+    };
+    let (insertion, _) = line_insertion(&read, &text, &later_area).unwrap();
+    assert!(matches!(
+        insertion,
+        Insertion::Block { offset, trailing_break: true } if offset == "ក\nក ខ\n".len()
+    ));
 }
 
 #[cfg(test)]
