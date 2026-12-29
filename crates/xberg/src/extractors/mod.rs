@@ -255,6 +255,8 @@ pub use sqlite::SqliteExtractor;
 pub use image::ImageExtractor;
 
 #[cfg(feature = "archives")]
+pub(crate) use archive::Rar5Extractor;
+#[cfg(feature = "archives")]
 pub use archive::{GzipExtractor, SevenZExtractor, TarExtractor, ZipExtractor};
 
 #[cfg(feature = "email")]
@@ -500,6 +502,7 @@ pub(crate) fn register_built_ins(registry: &mut crate::plugins::registry::Docume
         registry.register_internal_if_absent(Arc::new(TarExtractor::new()))?;
         registry.register_internal_if_absent(Arc::new(SevenZExtractor::new()))?;
         registry.register_internal_if_absent(Arc::new(GzipExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(Rar5Extractor))?;
     }
 
     #[cfg(feature = "transcription")]
