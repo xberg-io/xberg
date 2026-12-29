@@ -44,17 +44,65 @@ exec_cli() {
   exec "$@"
 }
 
+# True when semantic version $1 is at or above $2. A prerelease sorts below its release and
+# identifiers compare numerically, numerically before alphanumerically, or lexically.
+version_ge() {
+  local found="$1" pinned="$2"
+  local fbase="${found%%-*}" pbase="${pinned%%-*}"
+  local fpre="" ppre=""
+  [ "$found" != "$fbase" ] && fpre="${found#*-}"
+  [ "$pinned" != "$pbase" ] && ppre="${pinned#*-}"
+  local IFS=.
+  read -r -a fparts <<<"$fbase"
+  read -r -a pparts <<<"$pbase"
+  local i f p
+  for i in 0 1 2; do
+    f=$((10#${fparts[i]:-0}))
+    p=$((10#${pparts[i]:-0}))
+    if ((f != p)); then
+      ((f > p))
+      return
+    fi
+  done
+  [ -z "$fpre" ] && return 0
+  [ -z "$ppre" ] && return 1
+  read -r -a fparts <<<"$fpre"
+  read -r -a pparts <<<"$ppre"
+  local total=${#fparts[@]}
+  [ "${#pparts[@]}" -gt "$total" ] && total=${#pparts[@]}
+  for ((i = 0; i < total; i++)); do
+    f="${fparts[i]:-}"
+    p="${pparts[i]:-}"
+    [ -z "$f" ] && return 1
+    [ -z "$p" ] && return 0
+    if [[ "$f" =~ ^[0-9]+$ && "$p" =~ ^[0-9]+$ ]]; then
+      local fn=$((10#$f)) pn=$((10#$p))
+      if ((fn != pn)); then
+        ((fn > pn))
+        return
+      fi
+    elif [[ "$f" =~ ^[0-9]+$ ]]; then
+      return 1
+    elif [[ "$p" =~ ^[0-9]+$ ]]; then
+      return 0
+    elif [[ "$f" < "$p" ]]; then
+      return 1
+    elif [[ "$f" > "$p" ]]; then
+      return 0
+    fi
+  done
+  return 0
+}
+
 # True when $1 runs and reports a version at or above PINNED_VERSION. A prerelease of a version
 # sorts below that version (SemVer), so 1.5.0-rc.1 does not satisfy a 1.5.0 pin. ~keep
 runnable() {
-  local out found base
+  local out found
   [ -x "$1" ] || return 1
   out="$("$1" --version 2>/dev/null)" || return 1
   found="$(printf '%s\n' "$out" | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' | head -n 1)"
   [ -n "$found" ] || return 1
-  base="${found%%-*}"
-  if [ "$(printf '%s\n%s\n' "$PINNED_VERSION" "$base" | sort -V | head -n 1)" != "$PINNED_VERSION" ] ||
-    { [ "$base" = "$PINNED_VERSION" ] && [ "$found" != "$base" ]; }; then
+  if ! version_ge "$found" "$PINNED_VERSION"; then
     log "ignoring $1: version $found is older than the pinned $PINNED_VERSION"
     return 1
   fi

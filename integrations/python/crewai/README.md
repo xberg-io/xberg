@@ -51,7 +51,7 @@ text = tool.run(file_path="report.pdf")
 enriched = tool.run(
     file_path="scan.pdf",
     output_format="markdown",
-    force_ocr=True,
+    ocr_mode="force",
     extract_keywords=True,
     extract_entities=True,
     summarize=True,
@@ -63,12 +63,12 @@ combined = XbergExtractBatchTool().run(file_paths=["report.pdf", "notes.docx", "
 
 ## Options
 
-Both extraction tools accept the same options. Each toggles an Xberg `ExtractionConfig` capability:
+Both extraction tools accept the same Xberg `ExtractionConfig` options.
 
 | Option             | Default      | Effect                                              |
 | ------------------ | ------------ | --------------------------------------------------- |
 | `output_format`    | `"markdown"` | `plain`, `markdown`, or `html`.                     |
-| `force_ocr`        | `False`      | Run OCR on every page, even with a text layer.      |
+| `ocr_mode`         | `"auto"`     | `auto`, `force` for every page, or `disabled`.       |
 | `chunk`            | `False`      | Split into semantic chunks; report the chunk count. |
 | `extract_keywords` | `False`      | Append a keyword list.                              |
 | `extract_entities` | `False`      | Append named entities (people, orgs, locations).    |

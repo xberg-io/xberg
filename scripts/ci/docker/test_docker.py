@@ -323,8 +323,8 @@ ADMIN_AUTH_CURL_ARGS = ["-H", f"Authorization: Bearer {ADMIN_TEST_TOKEN}"]
 HEALTHCHECK_COMMAND = ["curl", "-fsS", "--noproxy", "*", "http://127.0.0.1:8000/health"]
 
 
-def _wait_for_healthy(name: str, retries: int = 45) -> str:
-    """Return the container's health status, waiting until it is `healthy` or the retries run out."""
+def _wait_for_health_status(name: str, expected: str, retries: int = 45, interval: float = 2) -> str:
+    """Return the observed health status after it reaches the expected value or polling ends."""
     status = ""
     for _ in range(retries):
         r = subprocess.run(
@@ -335,9 +335,9 @@ def _wait_for_healthy(name: str, retries: int = 45) -> str:
             timeout=30,
         )
         status = r.stdout.strip()
-        if status == "healthy":
+        if status == expected:
             break
-        time.sleep(2)
+        time.sleep(interval)
     return status
 
 
@@ -678,7 +678,7 @@ def test_api_health(t: TestRunner) -> None:
         t.fail_test("API health check", "No response from /health")
 
     t.start("Container health check reports the server healthy")
-    status = _wait_for_healthy(name)
+    status = _wait_for_health_status(name, "healthy")
     if status == "healthy":
         t.pass_test()
     else:
@@ -692,6 +692,40 @@ def test_api_health(t: TestRunner) -> None:
         t.pass_test()
 
     t.docker_rm(name)
+
+
+def test_idle_container_is_unhealthy(t: TestRunner) -> None:
+    """The image's own health command must reject a running container without the server."""
+    t.start("Container health check rejects an idle container")
+    name = t.docker_run_detached(
+        "--health-interval=1s",
+        "--health-timeout=3s",
+        "--health-retries=2",
+        # A nonzero value overrides the image's 60s start period during Docker's config merge.
+        "--health-start-period=1s",
+        "--entrypoint",
+        "/bin/sleep",
+        t.image,
+        "infinity",
+    )
+    try:
+        status = _wait_for_health_status(name, "unhealthy", retries=30, interval=1)
+        running = subprocess.run(
+            ["docker", "inspect", "--format", "{{.State.Running}}", name],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if status == "unhealthy" and running.returncode == 0 and running.stdout.strip() == "true":
+            t.pass_test()
+        else:
+            t.fail_test(
+                "Idle container health check",
+                f"Health status {status!r}, running status {running.stdout.strip()!r}",
+            )
+    finally:
+        t.docker_rm(name)
 
 
 def maps_load_jemalloc(maps: str) -> bool:
@@ -1282,6 +1316,7 @@ def run_core_full_tests(t: TestRunner) -> None:
         test_paddle_ocr_offline(t)
 
     test_api_health(t)
+    test_idle_container_is_unhealthy(t)
     test_jemalloc_preloaded(t)
     test_api_requires_token_off_loopback(t)
     test_api_extract(t)

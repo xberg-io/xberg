@@ -33,11 +33,12 @@
 
 use crate::Result;
 use crate::core::config::{ContentFilterConfig, ExtractionConfig};
+use crate::extraction::odf::{OdtStyleProps, build_style_map};
 use crate::extraction::office_metadata;
 use crate::extraction::package::{Package, optional};
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
 use crate::extractors::odt::{
-    build_internal_elements, build_list_style_map, build_style_map, descendant_text, extract_table_rows, odf_link_uri,
+    build_internal_elements, build_list_style_map, descendant_text, extract_table_rows, odf_link_uri,
     pre_extract_formulas, pre_extract_images, push_odt_comment,
 };
 use crate::extractors::security::SecurityBudget;
@@ -292,7 +293,7 @@ fn process_page_object(
     depth: usize,
     nesting_truncated: &mut bool,
     builder: &mut InternalDocumentBuilder,
-    style_map: &AHashMap<String, crate::extractors::odt::OdtStyleProps>,
+    style_map: &AHashMap<String, OdtStyleProps>,
     list_style_map: &AHashMap<String, bool>,
     image_data: &AHashMap<String, (Bytes, String)>,
     formula_data: &AHashMap<String, String>,

@@ -126,7 +126,10 @@ async fn a_caller_supplied_layer_warns_of_the_glyphs_its_page_lost() {
             native_script: &[],
             band_kept: &[],
             refused_layer: &[],
-            native_layers: Some(Arc::new(ahash::AHashMap::from([(1, layer.to_owned())]))),
+            native_layers: Some(NativeLayerSelection {
+                text: Arc::new(ahash::AHashMap::from([(1, layer.to_owned())])),
+                visible_margins: Vec::new(),
+            }),
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             single_native_type0_page: None,
@@ -327,7 +330,10 @@ async fn recovered_number_cannot_confirm_the_native_layer() {
         &boundaries,
         MixedOcrPageSelection {
             refused_layer: &[],
-            native_layers: Some(Arc::new(ahash::AHashMap::from([(1, layer)]))),
+            native_layers: Some(NativeLayerSelection {
+                text: Arc::new(ahash::AHashMap::from([(1, layer)])),
+                visible_margins: Vec::new(),
+            }),
             ocr: &[1],
             single_block: &[],
             preserve_native: &[],
