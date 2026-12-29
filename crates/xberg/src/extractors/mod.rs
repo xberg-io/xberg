@@ -60,6 +60,8 @@ pub(crate) trait SyncExtractor {
 pub mod code;
 
 pub mod asciidoc;
+#[cfg(feature = "avro")]
+pub mod avro;
 pub mod csv;
 pub mod ical_vcard;
 pub mod srt;
@@ -224,6 +226,8 @@ pub mod kmz;
 pub use code::CodeExtractor;
 
 pub use asciidoc::AsciiDocExtractor;
+#[cfg(feature = "avro")]
+pub use avro::AvroExtractor;
 pub use csv::CsvExtractor;
 pub use doctags::DocTagsExtractor;
 pub use ical_vcard::IcalVcardExtractor;
@@ -492,6 +496,8 @@ pub(crate) fn register_built_ins(registry: &mut crate::plugins::registry::Docume
 
 /// Register the always-on extractors that ship regardless of feature flags.
 fn register_baseline_extractors(registry: &mut crate::plugins::registry::DocumentExtractorRegistry) -> Result<()> {
+    #[cfg(feature = "avro")]
+    registry.register_internal_if_absent(Arc::new(AvroExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(PlainTextExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(AsciiDocExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(WebVttExtractor::new()))?;
