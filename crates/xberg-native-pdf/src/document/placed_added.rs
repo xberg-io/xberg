@@ -72,12 +72,16 @@ impl PdfDocument {
 
     /// Whether the content of the page, or a form that it names, holds a `/PlacedPDF` tag.
     fn page_holds_placed_tag(&self, page_index: usize) -> Result<bool> {
+        let limits = self.limits();
+        limits.check_interrupt()?;
         let content = self.get_page_content_data(page_index)?;
-        if TextExtractor::has_placed_tag(&content, self.limits().max_operators, self.limits().interrupt()) {
+        let holds_tag = TextExtractor::has_placed_tag(&content, limits.max_operators, limits.interrupt());
+        limits.check_interrupt()?;
+        if holds_tag {
             return Ok(true);
         }
         let resources = self.get_page_resources_shared(page_index)?;
-        Ok(TextExtractor::forms_hold_the_tag(self, &content, &resources))
+        TextExtractor::forms_hold_the_tag(self, &content, &resources)
     }
 
     fn new_shown_reader(&self) -> Option<Box<PdfDocument>> {

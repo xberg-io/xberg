@@ -673,7 +673,7 @@ impl PdfDocument {
         )
     }
 
-    pub(super) fn decode_form_stream_with_limit(
+    pub(crate) fn decode_form_stream_with_limit(
         &self,
         stream_obj: &Object,
         obj_ref: ObjectRef,

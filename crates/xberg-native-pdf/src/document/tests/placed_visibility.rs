@@ -1440,3 +1440,107 @@ fn a_form_box_cuts_spaced_placed_text_by_glyph() {
     assert_eq!(cut("[(01) -150] TJ", 112), "01");
     assert_eq!(cut("[(01) -150] TJ", 107), "0");
 }
+
+fn inherited_placed_form_pdf(relay_resources: &str) -> Vec<u8> {
+    let form = |resources: &str, content: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] {resources} /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+    };
+    let page = format!("/Outer Do\n{}", body());
+    let tagged = placed(&target_at(300));
+    pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 9 0 R \
+         /Resources << /Font << /F1 3 0 R >> /XObject << /Outer 5 0 R /Relay 6 0 R /Warm 7 0 R /Leaf 8 0 R >> >> >>"
+            .to_string(),
+        form(
+            "/Resources << /Font << /F1 3 0 R >> /XObject << /Relay 6 0 R /Leaf 7 0 R >> >>",
+            "/Relay Do\n",
+        ),
+        form(relay_resources, "q Q /Leaf Do\n"),
+        form("", &tagged),
+        form("", "q Q\n"),
+        format!("<< /Length {} >>\nstream\n{page}\nendstream", page.len()),
+    ])
+}
+
+fn discovers_placed_form(doc: &PdfDocument, content: &[u8]) -> crate::Result<bool> {
+    let resources = doc.get_page_resources_shared(0)?;
+    crate::extractors::TextExtractor::forms_hold_the_tag(doc, content, &resources)
+}
+
+#[test]
+fn placed_form_discovery_uses_the_effective_inherited_resources() {
+    let inherited = inherited_placed_form_pdf("");
+    let overridden = inherited_placed_form_pdf("/Resources << >>");
+    let doc = PdfDocument::from_bytes(inherited.clone()).unwrap();
+    // The same relay first resolves /Leaf to the page's ordinary Form.
+    // Its cached scan must resolve /Leaf anew when called through /Outer.
+    assert!(!discovers_placed_form(&doc, b"/Relay Do").unwrap());
+    assert!(discovers_placed_form(&doc, b"/Outer Do").unwrap());
+    assert_count(&text_of(inherited), HIDDEN, 1);
+
+    let doc = PdfDocument::from_bytes(overridden.clone()).unwrap();
+    assert!(!discovers_placed_form(&doc, b"/Outer Do").unwrap());
+    assert_count(&text_of(overridden), HIDDEN, 0);
+}
+
+#[test]
+fn placed_form_discovery_checks_limits_even_with_a_cached_tag() {
+    use crate::limits::MIN_FORM_CONTENT_CHARGE;
+
+    let bytes = inherited_placed_form_pdf("");
+    for limits in [
+        ResourceLimits::default().with_max_form_depth(2),
+        ResourceLimits::default().with_max_operators(2),
+        ResourceLimits::default().with_max_form_content_bytes(2 * MIN_FORM_CONTENT_CHARGE),
+    ] {
+        let doc = PdfDocument::from_bytes_with_limits(bytes.clone(), limits).unwrap();
+        assert!(discovers_placed_form(&doc, b"/Warm Do").unwrap());
+        assert!(!discovers_placed_form(&doc, b"/Outer Do").unwrap());
+    }
+
+    let doc = PdfDocument::from_bytes_with_limits(
+        bytes,
+        ResourceLimits::default().with_max_form_content_bytes(MIN_FORM_CONTENT_CHARGE - 1),
+    )
+    .unwrap();
+    assert!(!discovers_placed_form(&doc, b"/Warm Do").unwrap());
+    assert!(doc.xobject_stream_cache.lock_or_recover().is_empty());
+}
+
+#[test]
+fn placed_form_discovery_skips_an_oversized_cached_sibling() {
+    use crate::limits::MIN_FORM_CONTENT_CHARGE;
+
+    let doc = PdfDocument::from_bytes_with_limits(
+        inherited_placed_form_pdf(""),
+        ResourceLimits::default().with_max_form_content_bytes(MIN_FORM_CONTENT_CHARGE),
+    )
+    .unwrap();
+    doc.share_decoded_form_stream(ObjectRef::new(8, 0), vec![b' '; MIN_FORM_CONTENT_CHARGE + 1]);
+    assert!(discovers_placed_form(&doc, b"/Leaf Do /Warm Do").unwrap());
+}
+
+#[test]
+fn placed_form_discovery_cancels_before_reusing_a_tag() {
+    use std::sync::atomic::AtomicBool;
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&cancelled);
+    let doc = PdfDocument::from_bytes_with_limits(
+        inherited_placed_form_pdf(""),
+        ResourceLimits::default().with_interrupt(move || signal.load(Ordering::Relaxed)),
+    )
+    .unwrap();
+    assert!(discovers_placed_form(&doc, b"/Warm Do").unwrap());
+    cancelled.store(true, Ordering::Relaxed);
+    assert!(matches!(
+        discovers_placed_form(&doc, b"/Warm Do"),
+        Err(crate::Error::Cancelled)
+    ));
+}
