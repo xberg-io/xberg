@@ -28,7 +28,8 @@ def measure(args, mode, private, reference):
     start = time.monotonic()
     result = subprocess.run(command, cwd=args.repository, env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, check=False)
-    if result.returncode or not (out / "findings.json").is_file() or not (out / "manifest.tsv").is_file():
+    # The grader returns 1 for completed runs with regression findings.
+    if result.returncode not in (0, 1) or not (out / "findings.json").is_file() or not (out / "manifest.tsv").is_file():
         sys.exit(f"{mode}: grading failed (exit {result.returncode})")
     measured = manifest(out / "manifest.tsv")
     findings = json.loads((out / "findings.json").read_text())
