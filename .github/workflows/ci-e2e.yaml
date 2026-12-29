@@ -488,11 +488,14 @@ jobs:
           XBERG_CSHARP_COVERAGE: ${{ matrix.lang == 'csharp' && '1' || '' }}
 
       - name: Report C# managed binding coverage
-        if: ${{ !cancelled() && matrix.lang == 'csharp' && steps.run-e2e.outcome == 'success' }}
+        id: report-csharp-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'csharp' &&
+              (steps.run-e2e.outcome == 'success' || hashFiles('e2e/csharp/TestResults/**/*.cobertura.xml') != '') }}
         run: python3 scripts/ci/report-csharp-binding-coverage.py e2e/csharp/TestResults
 
       - name: Upload C# managed binding coverage
-        if: ${{ success() && matrix.lang == 'csharp' }}
+        if: ${{ !cancelled() && steps.report-csharp-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: csharp-binding-coverage
