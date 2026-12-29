@@ -1,6 +1,6 @@
 //! A sideways read of one table with text above or below it, accepted only word by word.
 
-use super::{single_table, table_matches_words};
+use super::{processed_ocr_layout_dimensions, single_table, table_matches_words};
 use crate::extractors::pdf::ocr::scoring::word_count_of;
 /// Same limits as the orientation-evidence capture, kept local so this prose proof also
 /// compiles without the `auto-rotate` ORT feature.
@@ -12,6 +12,7 @@ use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrEleme
 /// Returns the page text and the corresponding region when every word of `result.content` is owned
 /// by the table or by a row of independently read words wholly above or below it, in geometric
 /// reading order. The region covers the table and those surrounding words.
+#[cfg(any(auto_rotate, test))]
 pub(super) fn complete_text(result: &ExtractedDocument, row_threshold: f64) -> Option<(String, BoundingBox)> {
     complete_text_oriented(result, row_threshold, 0)
 }
@@ -23,7 +24,17 @@ pub(super) fn complete_text_oriented(
     row_threshold: f64,
     angle: u16,
 ) -> Option<(String, BoundingBox)> {
-    let (table, source_bbox, source_dims) = single_table(result)?;
+    let dimensions = processed_ocr_layout_dimensions(&result.metadata)?;
+    complete_text_in_frame(result, row_threshold, angle, dimensions)
+}
+
+pub(super) fn complete_text_in_frame(
+    result: &ExtractedDocument,
+    row_threshold: f64,
+    angle: u16,
+    source_dims: (u32, u32),
+) -> Option<(String, BoundingBox)> {
+    let (table, source_bbox) = single_table(result, source_dims)?;
     let upright_dims = upright_dimensions(source_dims, angle)?;
     let markdown = crate::table_to_markdown(table);
     let markdown = markdown.trim();

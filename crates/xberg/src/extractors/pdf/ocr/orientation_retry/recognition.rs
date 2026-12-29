@@ -241,10 +241,17 @@ fn words_to_keep(original: &ExtractedDocument) -> Option<Vec<&str>> {
 }
 
 fn checked_words_with(result: &ExtractedDocument, covering: bool) -> Option<Vec<&OcrElement>> {
+    checked_words_in_frame(result, covering, processed_ocr_layout_dimensions(&result.metadata)?)
+}
+
+fn checked_words_in_frame(
+    result: &ExtractedDocument,
+    covering: bool,
+    (width, height): (u32, u32),
+) -> Option<Vec<&OcrElement>> {
     if result.content.len() > MAX_CERTIFICATE_TEXT_BYTES {
         return None;
     }
-    let (width, height) = processed_ocr_layout_dimensions(&result.metadata)?;
     let words = Some(result.ocr_elements.as_slice())
         .filter(|items| !items.is_empty())?
         .iter()
@@ -369,19 +376,30 @@ pub(super) fn select_half_turned(
     config: &OcrConfig,
     witness: &[String],
 ) -> ExtractedDocument {
-    select_half_turned_optional(&original, candidate, thresholds, confidence, config, witness).unwrap_or(original)
+    select_half_turned_optional(&original, candidate, None, thresholds, confidence, config, witness).unwrap_or(original)
 }
 
 pub(super) fn select_half_turned_optional(
     original: &ExtractedDocument,
     mut candidate: ExtractedDocument,
+    processed_size: Option<(u32, u32)>,
     thresholds: &OcrQualityThresholds,
     confidence: ConfidenceSemantics,
     config: &OcrConfig,
     witness: &[String],
 ) -> Option<ExtractedDocument> {
-    let text = half_turned_text(original, &candidate, thresholds, confidence, row_threshold(config))?;
-    let (width, height) = processed_ocr_layout_dimensions(&candidate.metadata)?;
+    let frame = processed_size
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .or_else(|| processed_ocr_layout_dimensions(&candidate.metadata))?;
+    let text = half_turned_text(
+        original,
+        &candidate,
+        frame,
+        thresholds,
+        confidence,
+        row_threshold(config),
+    )?;
+    let (width, height) = frame;
     if !corroborates(witness, &text) || mirror_half_turn(&mut candidate, width, height).is_none() {
         return None;
     }
@@ -473,9 +491,9 @@ fn mirror_half_turn(candidate: &mut ExtractedDocument, width: u32, height: u32) 
 /// half of those words carry a letter, and the median word box is at least a three-hundredth of the page.
 /// The first read's words are not compared here; the caller checks the confident ones with
 /// `keeps_confident_first_read`, and the witness read and its confidence decision guard against noise. ~keep
-fn upright_prose_text(candidate: &ExtractedDocument) -> Option<String> {
-    let words = checked_words(candidate)?;
-    let (width, height) = processed_ocr_layout_dimensions(&candidate.metadata)?;
+fn upright_prose_text(candidate: &ExtractedDocument, frame: (u32, u32)) -> Option<String> {
+    let words = checked_words_in_frame(candidate, false, frame)?;
+    let (width, height) = frame;
     let in_order = words
         .iter()
         .flat_map(|word| word.text.split_whitespace())
@@ -494,6 +512,7 @@ fn upright_prose_text(candidate: &ExtractedDocument) -> Option<String> {
 fn half_turned_text(
     original: &ExtractedDocument,
     candidate: &ExtractedDocument,
+    frame: (u32, u32),
     thresholds: &OcrQualityThresholds,
     confidence: ConfidenceSemantics,
     row_threshold: f64,
@@ -502,15 +521,15 @@ fn half_turned_text(
         || !candidate.formulas.is_empty()
         || candidate.document.is_some()
         || !candidate.elements.is_empty()
-        || checked_words(candidate).is_none()
-        || processed_ocr_layout_dimensions(&original.metadata) != processed_ocr_layout_dimensions(&candidate.metadata)
+        || checked_words_in_frame(candidate, false, frame).is_none()
+        || processed_ocr_layout_dimensions(&original.metadata) != Some(frame)
     {
         return None;
     }
-    let text = match complete_table_text(candidate, row_threshold, table_matches_iterator_rows) {
+    let text = match complete_table_text(candidate, frame, row_threshold, table_matches_iterator_rows) {
         Some(text) => text,
-        None if candidate.tables.is_empty() => upright_prose_text(candidate)?,
-        None => super::prose::complete_text(candidate, row_threshold).map(|(text, _)| text)?,
+        None if candidate.tables.is_empty() => upright_prose_text(candidate, frame)?,
+        None => super::prose::complete_text_in_frame(candidate, row_threshold, 0, frame).map(|(text, _)| text)?,
     };
     // A table replacing a plain primary keeps the earlier rule that it owes nothing to the first read, so
     // a caption outside the table may go. Prose, and any replacement of a primary that holds tables, still
@@ -587,12 +606,15 @@ fn candidate_table_proof(
     row_threshold: f64,
     dimensions: (u32, u32),
 ) -> Option<(String, BoundingBox)> {
-    let (table, bbox, _) = single_table(candidate)?;
+    let (table, bbox) = single_table(candidate, dimensions)?;
     let elements = Some(candidate.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     let angle = matching_original_angle(&table.cells, elements, bbox, row_threshold, dimensions)?;
-    if let Some(text) = complete_table_text(candidate, row_threshold, |cells, elements, bbox, threshold| {
-        matches_original_at(cells, elements, bbox, threshold, dimensions, angle)
-    }) {
+    if let Some(text) = complete_table_text(
+        candidate,
+        dimensions,
+        row_threshold,
+        |cells, elements, bbox, threshold| matches_original_at(cells, elements, bbox, threshold, dimensions, angle),
+    ) {
         return Some((text, bbox));
     }
     super::prose::complete_text_oriented(candidate, row_threshold, angle)
@@ -1256,6 +1278,31 @@ mod tests {
                 (200 - left - width, 200 - top - height, width, height)
             );
         }
+    }
+
+    #[test]
+    fn half_turned_read_uses_the_typed_frame_when_metadata_disagrees() {
+        let original = primary(&["Cash", "Caption"]);
+        let mut candidate = super::super::tests::table_candidate();
+        let witness = witness_tokens(&candidate);
+        let expected = half_turned(original.clone(), candidate.clone());
+        crate::ocr_receipt::set_processed_size(&mut candidate.metadata.additional, 20, 20);
+
+        let select = |processed_size| {
+            select_half_turned_optional(
+                &original,
+                candidate.clone(),
+                processed_size,
+                &OcrQualityThresholds::default(),
+                ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                &OcrConfig::default(),
+                &witness,
+            )
+        };
+        assert!(select(None).is_none());
+        let selected = select(Some((200, 200))).expect("the typed frame certifies the mirrored table");
+        assert_eq!(selected.tables[0].bounding_box, expected.tables[0].bounding_box);
+        assert_eq!(processed_ocr_layout_dimensions(&selected.metadata), Some((20, 20)));
     }
 
     #[test]
