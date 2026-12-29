@@ -11272,8 +11272,20 @@ pub(super) fn inject_layout_config_to_backend(
     config: &crate::core::config::ocr::OcrConfig,
     extraction_config: &ExtractionConfig,
 ) -> crate::core::config::ocr::OcrConfig {
+    use crate::plugins::registry::{CANDLE_DEEPSEEK_OCR, CANDLE_PADDLEOCR_VL, CANDLE_TROCR, canonical_builtin_name};
+
     let mut config = config.clone();
     if let Some(layout_cfg) = &extraction_config.layout {
+        // Only GLM's Candle option schema accepts this flag. Keep the existing
+        // hook for a custom backend, including one registered under a built-in name.
+        if matches!(
+            canonical_builtin_name(&config.backend),
+            Some(CANDLE_TROCR | CANDLE_PADDLEOCR_VL | CANDLE_DEEPSEEK_OCR)
+        ) && extraction_config.plugins().ocr().read().reaches_builtin(&config.backend)
+        {
+            return config;
+        }
+
         let mut opts = config.backend_options.take().unwrap_or_else(|| serde_json::json!({}));
 
         if !opts.is_object() {
