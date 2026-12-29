@@ -1133,10 +1133,19 @@ fn rotate_downsampled(
         (height, width)
     };
     let limit = u64::try_from(limits.max_content_size).unwrap_or(u64::MAX);
-    let pixel_budget = limit.saturating_sub(current_bytes) / 3;
-    let scale = (pixel_budget as f64 / (f64::from(width) * f64::from(height))).sqrt();
-    let output_width = (f64::from(rotated_width) * scale).floor() as u32;
-    let output_height = (f64::from(rotated_height) * scale).floor() as u32;
+    let pixel_budget = u128::from(limit.saturating_sub(current_bytes) / 3);
+    let source_pixels = u128::from(width) * u128::from(height);
+    if source_pixels == 0 {
+        return Err(OrientationFailure::Budget(full_rotation_error));
+    }
+    // Keep an exactly fitting side even when the fractional scale cannot be represented.
+    // Two u32 sides and a u64 pixel budget fit in the u128 intermediate. ~keep
+    let scaled_side = |side: u32| {
+        let side = u128::from(side);
+        (side * side * pixel_budget / source_pixels).isqrt().min(side) as u32
+    };
+    let output_width = scaled_side(rotated_width);
+    let output_height = scaled_side(rotated_height);
     let minimum_side = width.min(height).min(super::config::MIN_DETECTION_LIMIT_SIDE_LEN);
     if output_width.min(output_height) < minimum_side {
         return Err(OrientationFailure::Budget(full_rotation_error));
@@ -5019,6 +5028,20 @@ mod tests {
             Err(OrientationFailure::Budget(_))
         ));
         assert!(Arc::ptr_eq(&unchanged, &shared));
+    }
+
+    #[test]
+    fn shared_rotation_keeps_an_exactly_fitting_minimum_size() {
+        let shared = Arc::new(image::RgbImage::new(65, 65));
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: shared.as_raw().len() + 64 * 64 * 3,
+            ..Default::default()
+        };
+        let mut rotated = Arc::clone(&shared);
+        rotate_rgb_bounded(&mut rotated, 90, 0, &limits).unwrap();
+        assert_eq!(rotated.dimensions(), (64, 64));
+        assert_eq!(shared.dimensions(), (65, 65));
+        assert_eq!(shared.as_raw().len() + rotated.as_raw().len(), limits.max_content_size);
     }
 
     #[tokio::test]
