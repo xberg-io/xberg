@@ -246,8 +246,76 @@ jobs:
         run: |
           start=$SECONDS
           status=0
-          mise run swift:e2e >"$RUNNER_TEMP/swift-e2e.log" 2>&1 || status=$?
+          log=$(mktemp "$RUNNER_TEMP/swift-e2e.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          python3 - <<'PYTHON' || echo "Swift bridge layout classification unavailable"
+          import os
+          from pathlib import Path
+
+          build = Path(os.environ.get("CARGO_TARGET_DIR") or "target") / "release" / "build"
+          files = ("SwiftBridgeCore.h", "SwiftBridgeCore.swift", "xberg-swift/xberg-swift.h", "xberg-swift/xberg-swift.swift")
+          for label, pattern in (("flat", "xberg-swift-*/out"), ("nested", "xberg-swift/*/out")):
+              candidates = [out for out in build.glob(pattern) if out.is_dir()]
+              complete = sum(all((out / file).is_file() for file in files) for out in candidates)
+              print(f"Swift bridge {label}: out_dirs={len(candidates)} complete_quartets={complete}")
+          PYTHON
+          RUST_LOG=info mise run swift:e2e >"$log" 2>&1 || status=$?
           echo "Swift E2E exit status: $status; elapsed seconds: $((SECONDS - start))"
+          python3 - "$log" <<'PYTHON' || echo "Swift E2E failure classification unavailable"
+          import collections
+          import re
+          import sys
+
+          # Only fixed labels and numeric aggregates are emitted. Never emit
+          # a matched line, command, package name, path, or assertion value.
+          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          categories = {
+              "mise-task": r"(?i)\b(?:no task (?:found|named)|task .* not found|error loading config|not trusted)\b",
+              "alef-config": r"(?i)\b(?:failed to (?:load|parse) (?:alef.toml|config)|no alef.toml found)\b",
+              "alef-precondition": r"(?i)Skipping (?:swift|swift end-to-end): precondition failed",
+              "native-before-start": r"(?i)Running before hook for swift: cargo build --release -p xberg-swift",
+              "bridge-before-start": r"(?i)Running before hook for swift: bash scripts/setup-swift-bridge.sh",
+              "alef-before-failed": r"(?i)before hook (?:failed|timed out) for swift",
+              "alef-post-build-failed": r"(?i)post-build failed for swift",
+              "bridge-output": r"(?i)(?:no usable swift-bridge build output|could not find swift-bridge build output|failed to re-materialize swift-bridge files)",
+              "bridge-setup-complete": r"Swift-bridge files setup complete",
+              "cargo-build-error": r"(?i)^\s*error(?:\[E\d{4}\])?: (?:could not compile|failed to run custom build command|linking with)",
+              "mock-endpoint": r"^\s*mock-server did not emit MOCK_SERVER_URL",
+              "mock-startup": r"(?i)(?:mock-server[^\n]*: (?:No such file or directory|Permission denied)|failed to (?:bind|start) mock.server)",
+              "toolchain": r"(?i)(?:xcode-select: error|xcrun: error|invalid active developer path|requires a minimum Swift tools version)",
+              "swiftpm-manifest": r"(?i)^\s*error: .*?(?:invalid manifest|invalid custom path|unknown package|product .* not found|required package)",
+              "swiftpm-dependency": r"(?i)^\s*error: .*?(?:failed to (?:clone|resolve|fetch)|could not resolve package dependencies)",
+              "swift-compile": r"(?i)^\s*(?:[^:\n]+:\d+:\d+: )?error: (?:emit-module command failed|compile command failed|no such module|cannot find .* in scope)",
+              "native-link": r"(?i)^\s*(?:ld: (?:library|framework) .* not found|undefined symbols? for architecture|(?:clang: )?error: linker command failed)",
+              "runtime-loader": r"(?i)^\s*dyld(?:\[\d+\])?: (?:Library not loaded|Symbol not found)",
+              "fixture-missing": r"(?i)^\s*(?:Error: )?(?:fixture (?:is )?(?:missing|not found)|.* NSCocoaErrorDomain Code=260\b)",
+              "test-failure": r"^\s*(?:✘ Test|Test Case .* failed \()",
+              "runtime-crash": r"(?i)(?:unexpected signal code|signal [0-9]+|segmentation fault|fatal error:)",
+          }
+          patterns = {label: re.compile(pattern) for label, pattern in categories.items()}
+          counts = collections.Counter()
+          totals = {}
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  line = ansi.sub("", line)
+                  for label, pattern in patterns.items():
+                      if pattern.search(line):
+                          counts[label] += 1
+                  swift_testing = re.match(r"^\s*[✔✘] Test run with (\d{1,8}) tests? in (\d{1,8}) suites? (passed|failed)\b", line)
+                  if swift_testing:
+                      totals["swift-testing-tests"] = int(swift_testing[1])
+                      totals["swift-testing-suites"] = int(swift_testing[2])
+                  xctest = re.match(r"^\s*Executed (\d{1,8}) tests?, with (\d{1,8}) failures?\b", line)
+                  if xctest:
+                      totals["xctest-tests"] = int(xctest[1])
+                      totals["xctest-failures"] = int(xctest[2])
+          for label, count in sorted(counts.items()):
+              print(f"Swift E2E diagnostic {label}: {count}")
+          for label, count in sorted(totals.items()):
+              print(f"Swift E2E total {label}: {count}")
+          if not counts and not totals:
+              print("Swift E2E had no recognized sanitized classification")
+          PYTHON
           exit "$status"
 
       - name: Report Swift managed binding coverage
