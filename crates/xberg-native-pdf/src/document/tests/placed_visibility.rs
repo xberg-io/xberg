@@ -292,6 +292,38 @@ fn a_large_upright_placed_shadow_is_not_added() {
     }
 }
 
+#[test]
+fn quarter_turn_shadows_use_signed_along_and_across_distances() {
+    fn word(text: &str, sign: i32, x: f32, y: f32) -> String {
+        format!("BT /F1 10 Tf 0 {sign} {} 0 {x} {y} Tm ({text}) Tj ET\n", -sign)
+    }
+
+    for sign in [1, -1] {
+        for (text, along, across, additions) in [
+            ("Ho", 0.8, 0.0, 0),
+            ("Ho", 1.5, 0.0, 0),
+            ("Ho", 4.25, 0.0, 1),
+            // Both rows must survive the ordinary shown reader first.
+            ("Ho", 0.0, 3.0, 1),
+            ("HARBOUR", 1.5, 0.0, 0),
+        ] {
+            let stream = format!(
+                "{}{}{}",
+                body(),
+                word(text, sign, 500.0, 300.0),
+                placed(&word(text, sign, 500.0 + across, 300.0 + sign as f32 * along))
+            );
+            let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
+            let output = added(pdf);
+            assert_eq!(
+                output.matches(text).count(),
+                additions,
+                "sign={sign} text={text} along={along} across={across}: {output:?}"
+            );
+        }
+    }
+}
+
 /// A form loses the characters outside its `/BBox`. The characters after it keep their own clip. ~keep
 #[test]
 fn placed_text_after_a_clipped_form_is_printed() {

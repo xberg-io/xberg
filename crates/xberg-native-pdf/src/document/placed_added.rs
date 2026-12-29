@@ -87,7 +87,52 @@ impl PdfDocument {
 }
 
 /// The places of the glyphs of a read, by character and by baseline.
-struct Glyphs(HashMap<(char, i32), Vec<GlyphPlace>>);
+#[derive(Default)]
+struct Glyphs {
+    places: HashMap<(char, i32), Vec<GlyphPlace>>,
+    quarter_turns: HashMap<(QuarterTurn, char, i32), Vec<QuarterTurnPlace>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum QuarterTurn {
+    Positive,
+    Negative,
+}
+
+impl QuarterTurn {
+    fn of(span: &TextSpan) -> Option<Self> {
+        let turn = match span.rotation_degrees {
+            90.0 => Self::Positive,
+            -90.0 => Self::Negative,
+            _ => return None,
+        };
+        (span.wmode == 0
+            && !span.mirrored
+            && span.page_rotation_applied == 0
+            && !crate::text::bidi::looks_rtl(&span.text))
+        .then_some(turn)
+    }
+
+    fn place(self, span: &TextSpan, glyph: &TextChar) -> QuarterTurnPlace {
+        let sign = match self {
+            Self::Positive => 1.0,
+            Self::Negative => -1.0,
+        };
+        // The span origin is in page space. to_chars places its advances on a
+        // flattened x axis, so project the origin and add only that local offset.
+        QuarterTurnPlace {
+            along: sign * span.bbox.y + (glyph.bbox.x - span.bbox.x),
+            across: -sign * span.bbox.x,
+            width: glyph.bbox.width,
+        }
+    }
+}
+
+struct QuarterTurnPlace {
+    along: f32,
+    across: f32,
+    width: f32,
+}
 
 struct GlyphPlace {
     x: f32,
@@ -111,11 +156,20 @@ fn baseline_reach(height: f32) -> f32 {
 
 impl Glyphs {
     fn of(spans: &[TextSpan]) -> Self {
-        let mut places = Self(HashMap::new());
+        let mut places = Self::default();
         for span in spans {
             let large_upright = large_upright_span(span);
+            let quarter_turn = QuarterTurn::of(span);
             for glyph in span.to_chars() {
                 places.push(&glyph, large_upright);
+                if let Some(turn) = quarter_turn {
+                    let place = turn.place(span, &glyph);
+                    places
+                        .quarter_turns
+                        .entry((turn, glyph.char, place.across.floor() as i32))
+                        .or_default()
+                        .push(place);
+                }
             }
         }
         places
@@ -123,7 +177,7 @@ impl Glyphs {
 
     fn push(&mut self, glyph: &TextChar, large_upright: bool) {
         let bbox = &glyph.bbox;
-        self.0
+        self.places
             .entry((glyph.char, bbox.y.round() as i32))
             .or_default()
             .push(GlyphPlace {
@@ -149,13 +203,27 @@ impl Glyphs {
         let row_reach = baseline_reach(height).ceil() as i32;
         let least = (bbox.height * SAME_PLACE_SHARE).max(1.0);
         (row.saturating_sub(row_reach)..=row.saturating_add(row_reach)).any(|near| {
-            self.0.get(&(character, near)).is_some_and(|places| {
+            self.places.get(&(character, near)).is_some_and(|places| {
                 places.iter().any(|place| {
                     // Two drawings of one glyph that overlap by half the width of the narrower one are
                     // one glyph to a reader.
                     let reach = least.max(bbox.width.min(place.width) * 0.5);
                     let baseline = baseline_reach(height.min(place.large_upright_height));
                     (place.x - bbox.x).abs() <= reach && (place.y - bbox.y).abs() <= baseline
+                })
+            })
+        })
+    }
+
+    fn holds_quarter_turn(&self, turn: QuarterTurn, span: &TextSpan, glyph: &TextChar) -> bool {
+        let place = turn.place(span, glyph);
+        let row = place.across.floor() as i32;
+        let least = (glyph.bbox.height * SAME_PLACE_SHARE).max(1.0);
+        (row.saturating_sub(1)..=row.saturating_add(1)).any(|near| {
+            self.quarter_turns.get(&(turn, glyph.char, near)).is_some_and(|places| {
+                places.iter().any(|held| {
+                    let reach = least.max(place.width.min(held.width) * 0.5);
+                    (place.along - held.along).abs() <= reach && (place.across - held.across).abs() <= SAME_BASELINE
                 })
             })
         })
@@ -178,6 +246,7 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
     for span in spans.iter().filter(|span| span.bbox.height > 0.0) {
         let glyphs = span.to_chars();
         let large_upright = large_upright_span(span);
+        let quarter_turn = QuarterTurn::of(span);
         // The glyph ranges of the words, and whether each is kept. ~keep
         let mut words: Vec<(usize, usize, bool)> = Vec::new();
         let mut start = None;
@@ -189,7 +258,13 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
                     let run = &glyphs[from..index];
                     let new = run
                         .iter()
-                        .filter(|glyph| !held.holds(glyph.char, &glyph.bbox, large_upright))
+                        .filter(|glyph| {
+                            let already_held = match quarter_turn {
+                                Some(turn) => held.holds_quarter_turn(turn, span, glyph),
+                                None => held.holds(glyph.char, &glyph.bbox, large_upright),
+                            };
+                            !already_held
+                        })
                         .count();
                     let bbox = run
                         .iter()
@@ -236,4 +311,31 @@ fn spans_not_held(spans: &[TextSpan], held: &Glyphs, page: &Rect) -> Vec<TextSpa
         }
     }
     kept
+}
+
+#[cfg(test)]
+mod quarter_turn_tests {
+    use super::*;
+
+    #[test]
+    fn quarter_turn_glyph_lookup_keeps_across_and_direction_separate() {
+        let span = |x, rotation_degrees| TextSpan {
+            text: "Ho".into(),
+            bbox: Rect::new(x, 300.0, 13.0, 10.0),
+            font_size: 10.0,
+            rotation_degrees,
+            ..Default::default()
+        };
+        let held = Glyphs::of(&[span(500.0, 90.0)]);
+        for (x, rotation, expected) in [(500.5, 90.0, true), (501.5, 90.0, false), (500.0, -90.0, false)] {
+            let shown = span(x, rotation);
+            let turn = QuarterTurn::of(&shown).expect("eligible horizontal quarter turn");
+            assert!(
+                shown
+                    .to_chars()
+                    .iter()
+                    .all(|glyph| held.holds_quarter_turn(turn, &shown, glyph) == expected)
+            );
+        }
+    }
 }
