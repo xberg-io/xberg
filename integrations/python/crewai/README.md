@@ -7,7 +7,7 @@
 
 # crewai-xberg
 
-[CrewAI](https://www.crewai.com/) tools backed by [Xberg](https://github.com/xberg-io/xberg). Give an agent document intelligence: extract text, metadata, keywords, entities, and summaries from 134 file formats — PDF, DOCX, XLSX, HTML, images with OCR, and more. Extraction is async at the core; the batch tool routes many files through Xberg's `extract_batch` in a single native call.
+[CrewAI](https://www.crewai.com/) tools backed by [Xberg](https://github.com/xberg-io/xberg). Give an agent document intelligence: extract text, metadata, keywords, entities, and summaries from 135 file formats — PDF, DOCX, XLSX, HTML, images with OCR, and more. Extraction is async at the core; the batch tool routes many files through Xberg's `extract_batch` in a single native call.
 
 ## Install
 
@@ -68,7 +68,7 @@ Both extraction tools accept the same Xberg `ExtractionConfig` options.
 | Option             | Default      | Effect                                              |
 | ------------------ | ------------ | --------------------------------------------------- |
 | `output_format`    | `"markdown"` | `plain`, `markdown`, or `html`.                     |
-| `ocr_mode`         | `"auto"`     | `auto`, `force` for every page, or `disabled`.       |
+| `ocr_mode`         | `"auto"`     | `auto`, `force` for every page, or `disabled`.      |
 | `chunk`            | `False`      | Split into semantic chunks; report the chunk count. |
 | `extract_keywords` | `False`      | Append a keyword list.                              |
 | `extract_entities` | `False`      | Append named entities (people, orgs, locations).    |
