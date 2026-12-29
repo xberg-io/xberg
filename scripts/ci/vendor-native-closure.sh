@@ -277,6 +277,24 @@ vendor_tree() {
   [ "$found" = 1 ] || die "no xberg native library found under $root"
 }
 
+# auditwheel, which cibuildwheel runs on a Linux wheel before this script, bundles the wheel's native dependencies
+# into <package>.libs/. `vendor_one` then copies each one beside the extension and points every RPATH at $ORIGIN, so
+# nothing loads the originals any more and the wheel would ship those libraries twice. Remove each original whose copy
+# now sits elsewhere in the wheel, and the directory once it is empty. ~keep
+drop_repaired_originals() {
+  local root="$1" libs lib
+  while IFS= read -r libs; do
+    for lib in "$libs"/*; do
+      [ -f "$lib" ] || continue
+      if [ -n "$(find "$root" -path "$libs" -prune -o -type f -name "$(basename "$lib")" -print -quit)" ]; then
+        rm -f "$lib"
+        log "dropped $(basename "$libs")/$(basename "$lib"), vendored beside the extension"
+      fi
+    done
+    rmdir "$libs" 2>/dev/null || log "kept $(basename "$libs"): it holds files that were not vendored"
+  done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -name '*.libs')
+}
+
 main() {
   local artifact="${1:?usage: $(basename "$0") <artifact>}"
   case "$artifact" in
@@ -294,6 +312,7 @@ main() {
     artifact="$(cd "$(dirname "$artifact")" && pwd)/$(basename "$artifact")"
     unzip -qo "$artifact" -d "$WORKDIR"
     vendor_tree "$WORKDIR"
+    drop_repaired_originals "$WORKDIR"
     python3 "$(dirname "${BASH_SOURCE[0]}")/rewrite_wheel_record.py" "$WORKDIR"
     rm -f "$artifact"
     (cd "$WORKDIR" && zip -qr "$artifact" .)
