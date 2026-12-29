@@ -19,6 +19,9 @@ concurrency:
 jobs:
   guard:
     name: Guard Comments
+    if: >-
+      (github.event.comment || github.event.issue).user.type != 'Bot' &&
+      !contains(fromJSON('["OWNER", "MEMBER"]'), (github.event.comment || github.event.issue).author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

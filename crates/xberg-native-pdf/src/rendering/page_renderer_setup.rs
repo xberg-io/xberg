@@ -18,6 +18,7 @@ impl PageRenderer {
             path_rasterizer: PathRasterizer::new(),
             text_rasterizer,
             text_ink_suppressed: false,
+            suppress_type3_ink: false,
             suppressed_text_font: None,
             images_suppressed: false,
             image_selection: None,
@@ -161,6 +162,11 @@ impl PageRenderer {
 
     pub(in crate::rendering) fn without_text_ink(mut self) -> Self {
         self.text_ink_suppressed = true;
+        self
+    }
+
+    pub(in crate::rendering) fn without_type3_ink(mut self) -> Self {
+        self.suppress_type3_ink = true;
         self
     }
 

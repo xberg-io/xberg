@@ -579,12 +579,16 @@ pub struct OcrPipelineStage {
     /// A built-in backend accepts a closed set of keys: an unknown or wrongly
     /// typed key is a validation error. Every built-in accepts `use_cache` and
     /// `source_dpi`; `tesseract` adds `source_region_reconciliation`,
-    /// `source_region_recovery` and `source_region_max_calls`; `paddle-ocr` adds
+    /// `source_region_recovery`; `paddle-ocr` adds
     /// `deskew`, `paddle_ruled_punctuation`, `paddle_ruled_row_recovery` and
     /// `paddle_ruled_word_recovery`; `sceptre` adds `deskew`, `detection`,
     /// `recognition`, `concurrency` and `model`; the candle backends have their
     /// own typed options. A registered custom backend receives the object
     /// unchanged.
+    ///
+    /// Set the `source_region_max_calls` key in the document-level OCR backend
+    /// options to limit source-region calls across the document. An explicit
+    /// Tesseract stage rejects a non-null value for this key.
     ///
     /// Example (custom backend):
     /// ```json
@@ -1841,7 +1845,7 @@ impl OcrConfig {
                 )?;
                 validate_tesseract_tuning(stage.tesseract_config.as_ref())?;
                 validate_preprocessing(stage.preprocessing.as_ref())?;
-                validate_backend_owned_options(&stage.backend, stage.backend_options.as_ref(), self.call_context)?;
+                validate_stage_backend_options(stage, self.call_context)?;
             }
         } else if self.vlm_fallback != VlmFallbackPolicy::Disabled && self.vlm_config.is_none() {
             return Err(XbergError::validation(
@@ -2187,6 +2191,23 @@ fn validate_preprocessing(preprocessing: Option<&crate::types::ImagePreprocessin
     )
 }
 
+/// Reject a stage-level document budget before validating the backend's own options.
+fn validate_stage_backend_options(stage: &OcrPipelineStage, call_context: OcrCallContext) -> Result<(), XbergError> {
+    if stage.backend.eq_ignore_ascii_case(TESSERACT)
+        && stage
+            .backend_options
+            .as_ref()
+            .and_then(|options| options.get("source_region_max_calls"))
+            .is_some_and(|value| !value.is_null())
+    {
+        return Err(XbergError::validation(
+            "ocr.pipeline.stages[].backend_options.source_region_max_calls is a document-wide setting. \
+             Set ocr.backend_options.source_region_max_calls instead.",
+        ));
+    }
+    validate_backend_owned_options(&stage.backend, stage.backend_options.as_ref(), call_context)
+}
+
 /// Check the options of a built-in backend against the closed set it reads. A backend that is not
 /// built in receives its options as they are.
 fn validate_backend_owned_options(
@@ -2205,7 +2226,12 @@ fn validate_backend_owned_options(
             parse_caller_options::<options::PaddleOptions>(PADDLE_OCR, backend_options, call_context).map(drop)
         }
         Some(SCEPTRE) => {
-            parse_caller_options::<options::SceptreOptions>(SCEPTRE, backend_options, call_context).map(drop)
+            let options = parse_caller_options::<options::SceptreOptions>(SCEPTRE, backend_options, call_context)?;
+            #[cfg(all(sceptre_ocr, not(target_arch = "wasm32")))]
+            crate::sceptre_ocr::parse_sceptre_sections(&options).map_err(XbergError::validation)?;
+            #[cfg(not(all(sceptre_ocr, not(target_arch = "wasm32"))))]
+            drop(options);
+            Ok(())
         }
         Some(VLM) => parse_caller_options::<options::VlmOptions>(VLM, backend_options, call_context).map(drop),
         // The candle backends own their option types, which exist only in builds that compile them.
@@ -4222,6 +4248,50 @@ model_tier = "server"
     }
 
     #[test]
+    fn validate_rejects_a_document_budget_on_an_explicit_tesseract_stage() {
+        for value in [serde_json::json!(0), serde_json::json!(2), serde_json::json!("2")] {
+            let config: OcrConfig = serde_json::from_value(serde_json::json!({
+                "pipeline": { "stages": [{
+                    "backend": "TESSERACT",
+                    "backend_options": { "source_region_max_calls": value }
+                }] }
+            }))
+            .unwrap();
+            let error = config.validate().expect_err("stage cannot set the document budget");
+            assert!(
+                error
+                    .to_string()
+                    .contains("ocr.backend_options.source_region_max_calls"),
+                "{error}"
+            );
+        }
+
+        for options in [
+            serde_json::json!({}),
+            serde_json::json!({ "source_region_max_calls": null }),
+        ] {
+            let config: OcrConfig = serde_json::from_value(serde_json::json!({
+                "pipeline": { "stages": [{ "backend": "tesseract", "backend_options": options }] }
+            }))
+            .unwrap();
+            config.validate().expect("an unset stage budget is accepted");
+        }
+
+        let custom: OcrPipelineStage = serde_json::from_value(serde_json::json!({
+            "backend": "custom", "backend_options": { "source_region_max_calls": 2 }
+        }))
+        .unwrap();
+        validate_stage_backend_options(&custom, OcrCallContext::default())
+            .expect("custom backend options remain untouched");
+
+        let document: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "tesseract", "backend_options": { "source_region_max_calls": 2 }
+        }))
+        .unwrap();
+        document.validate().expect("document-level budget remains accepted");
+    }
+
+    #[test]
     fn validate_accepts_document_level_backend_options_next_to_a_pipeline() {
         let pipeline: OcrPipelineConfig =
             serde_json::from_value(serde_json::json!({"stages": [{"backend": "tesseract"}]})).unwrap();
@@ -4571,6 +4641,48 @@ model_tier = "server"
             let error = config.validate().expect_err("an unknown option must not be ignored");
             assert!(error.to_string().contains("use_cahce"), "{error}");
         }
+    }
+
+    #[cfg(all(sceptre_ocr, not(target_arch = "wasm32")))]
+    #[test]
+    fn validate_checks_nested_sceptre_options_at_the_top_level_and_on_a_stage() {
+        for (section, value, invalid_field) in [
+            ("detection", serde_json::json!({"canvas_size": "large"}), None),
+            ("recognition", serde_json::json!({"typo": true}), Some("typo")),
+            ("concurrency", serde_json::json!({"max_threads": -1}), None),
+            ("model", serde_json::json!({"backend": "unknown"}), Some("unknown")),
+        ] {
+            let backend = serde_json::json!({
+                "backend": "sceptre",
+                "backend_options": { (section): value },
+            });
+            for input in [
+                backend.clone(),
+                serde_json::json!({ "pipeline": { "stages": [backend] } }),
+            ] {
+                let config: OcrConfig = serde_json::from_value(input).expect("options parse from JSON");
+                let error = config.validate().expect_err("invalid nested Sceptre options");
+                let XbergError::Validation { message, .. } = error else {
+                    panic!("expected a validation error, got {error}");
+                };
+                assert!(message.contains(&format!("backend_options.{section}")), "{message}");
+                if let Some(invalid_field) = invalid_field {
+                    assert!(message.contains(invalid_field), "{message}");
+                }
+            }
+        }
+
+        let config: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "sceptre",
+            "backend_options": {
+                "detection": {"canvas_size": 1024},
+                "recognition": null,
+                "concurrency": {},
+                "model": {"detector_path": "detector.onnx", "recognizer_path": "recognizer.onnx"}
+            }
+        }))
+        .expect("options parse from JSON");
+        config.validate().expect("valid nested Sceptre options");
     }
 
     #[test]

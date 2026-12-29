@@ -587,9 +587,22 @@ make_wasm_bundle() {
 		  initialised = new TextDecoder().decode(module_or_path);
 		}
 		export const WasmExtractInput = { fromBytes: (bytes, mimeType) => ({ bytes, mimeType }) };
-		export async function extract({ bytes, mimeType }) {
-		  if (initialised !== "wasm bytes\n" || mimeType !== "text/plain") throw new Error("bad call");
-		  return { results: [{ content: process.env.FAKE_CONTENT ?? new TextDecoder().decode(bytes) }] };
+		export const WasmOcrConfig = { default: () => ({}) };
+		export const WasmExtractionConfig = { default: () => ({}) };
+		export async function extract({ bytes, mimeType }, config) {
+		  if (initialised !== "wasm bytes\n") throw new Error("bundle not initialized");
+		  if (mimeType === "text/plain") {
+		    return { results: [{ content: process.env.FAKE_CONTENT ?? new TextDecoder().decode(bytes) }] };
+		  }
+		  const { enabled, backend, language } = config?.ocr ?? {};
+		  if (mimeType !== "image/png" || new TextDecoder().decode(bytes) !== "fixture" ||
+		      enabled !== true || backend !== "tesseract" || language?.join(",") !== "eng") {
+		    throw new Error("bad OCR call");
+		  }
+		  if (process.env.FAKE_OCR_FETCH) {
+		    await fetch("https://example.invalid/eng.traineddata").catch(() => {});
+		  }
+		  return { results: [{ content: process.env.FAKE_OCR_CONTENT ?? "Helloworl" }] };
 		}
 	EOF
 }
@@ -604,8 +617,22 @@ make_wasm_bundle() {
 	xberg_assert_output 'SMOKE TEST FAILED: "XBERG WASM SMOKE 490" not found in "other text"'
 }
 
+@test "WASM bundled OCR smoke should reject wrong text or a model fetch" {
+	make_wasm_bundle
+	printf fixture >page.png
+	run node "$REPOSITORY_ROOT/scripts/ci/smoke_test_wasm.mjs" pkg page.png
+	xberg_assert_status 0
+	xberg_assert_output_contains 'BUNDLED OCR SMOKE PASSED'
+	FAKE_OCR_CONTENT='other text' run node "$REPOSITORY_ROOT/scripts/ci/smoke_test_wasm.mjs" pkg page.png
+	xberg_assert_status 1
+	xberg_assert_output_contains 'BUNDLED OCR SMOKE FAILED'
+	FAKE_OCR_FETCH=1 run node "$REPOSITORY_ROOT/scripts/ci/smoke_test_wasm.mjs" pkg page.png
+	xberg_assert_status 1
+	xberg_assert_output_contains '1 fetch attempts'
+}
+
 @test "WASM smoke should reject a call without a bundle directory" {
 	run node "$REPOSITORY_ROOT/scripts/ci/smoke_test_wasm.mjs"
 	xberg_assert_status 2
-	xberg_assert_output 'usage: smoke_test_wasm.mjs <pkg/web directory>'
+	xberg_assert_output 'usage: smoke_test_wasm.mjs <pkg/web directory> [OCR PNG fixture]'
 }

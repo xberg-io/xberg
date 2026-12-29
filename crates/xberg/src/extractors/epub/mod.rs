@@ -12,6 +12,8 @@
 //! - `html-to-markdown-rs` (MIT) - for checking XHTML and reporting what a conversion would lose
 
 mod content;
+#[cfg(feature = "office")]
+mod embedded;
 pub(crate) use content::expand_named_entities;
 mod metadata;
 mod parsing;
@@ -46,7 +48,7 @@ use std::io::Cursor;
 use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
 use content::extract_text_from_xhtml_budgeted;
 use metadata::{build_additional_metadata, parse_opf};
-use parsing::{MAX_EPUB_MEMBER_SIZE, parse_container_xml, parse_encrypted_members, read_file_from_zip, resolve_path};
+use parsing::{parse_container_xml, parse_encrypted_members, read_file_from_zip, resolve_path};
 
 const MARKUP_SWITCH_NAMESPACES: &[&str] = &[content::XHTML_NAMESPACE, content::MATHML_NAMESPACE];
 const PLAIN_SWITCH_NAMESPACES: &[&str] = &[content::XHTML_NAMESPACE];
@@ -167,7 +169,7 @@ impl EpubExtractor {
         {
             let mut buf = Vec::new();
             if keep_image_bytes {
-                let read = package.read_member_within(cover_path, MAX_EPUB_MEMBER_SIZE);
+                let read = package.read_member(cover_path);
                 buf = optional(read)?.flatten().unwrap_or_default();
             } else if package
                 .archive_mut()
@@ -482,7 +484,7 @@ impl EpubExtractor {
                                 .and_then(|img_src| Some((img_src, resolve_path(xhtml_dir, img_src).ok()?)));
                             let bytes = match &resolved {
                                 Some((_, resolved)) if keep_image_bytes => {
-                                    let read = package.read_member_within(&resolved.path, MAX_EPUB_MEMBER_SIZE);
+                                    let read = package.read_member(&resolved.path);
                                     optional(read)?.flatten()
                                 }
                                 Some((_, resolved)) => package
@@ -830,7 +832,11 @@ impl Plugin for EpubExtractor {
 }
 
 #[cfg(feature = "office")]
-fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+fn extract_epub_sync(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<(InternalDocument, Vec<embedded::Object>)> {
     tracing::debug!(format = "epub", size_bytes = content.len(), "extraction starting");
     let mut budget = SecurityBudget::from_config(config);
     let cursor = Cursor::new(content);
@@ -844,7 +850,7 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
     let mut zip_package = Package::new(archive, &security_limits)?;
 
     let container_xml = read_file_from_zip(&mut zip_package, "META-INF/container.xml")?;
-    let opf_path = parse_container_xml(&container_xml)?;
+    let opf_path = parse_container_xml(&container_xml, security_limits.max_iterations)?;
 
     let manifest_dir = if let Some(last_slash) = opf_path.rfind('/') {
         opf_path[..last_slash].to_string()
@@ -853,7 +859,7 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
     };
 
     let opf_xml = read_file_from_zip(&mut zip_package, &opf_path)?;
-    let (package, mut processing_warnings) = parse_opf(&opf_xml, &manifest_dir, &mut budget)?;
+    let (package, mut processing_warnings) = parse_opf(&opf_xml, &manifest_dir, &mut budget, security_limits.max_iterations)?;
     let additional_metadata = build_additional_metadata(&package.metadata);
     let epub_format_metadata = FormatMetadata::Epub(EpubMetadata {
         coverage: package.metadata.coverage.clone(),
@@ -867,7 +873,7 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
     let mut encrypted_members = std::collections::BTreeSet::new();
     if zip_package.contains("META-INF/encryption.xml") {
         match read_file_from_zip(&mut zip_package, "META-INF/encryption.xml") {
-            Ok(xml) => encrypted_members = parse_encrypted_members(&xml),
+            Ok(xml) => encrypted_members = parse_encrypted_members(&xml, security_limits.max_iterations)?,
             Err(error @ crate::XbergError::Security { .. }) => return Err(error),
             Err(error) => processing_warnings.push(ProcessingWarning {
                 source: Cow::Borrowed(EPUB_WARNING_SOURCE),
@@ -892,6 +898,18 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
         .map(|(k, v)| (Cow::Owned(k), v))
         .collect();
 
+    let objects = match embedded::find(&spine_documents, &package, &encrypted_members, config) {
+        Ok(objects) => objects,
+        Err(crate::XbergError::Cancelled) => return Err(crate::XbergError::Cancelled),
+        Err(error) => {
+            processing_warnings.push(ProcessingWarning {
+                source: Cow::Borrowed(EPUB_WARNING_SOURCE),
+                message: Cow::Owned(format!("Could not inspect embedded objects: {error}")),
+            });
+            Vec::new()
+        }
+    };
+    spine_documents.retain(|doc| !doc.objects_only);
     let cover_image_path = package.metadata.cover_image_href.as_deref();
     let mut doc = EpubExtractor::build_internal_document(
         &mut zip_package,
@@ -924,7 +942,8 @@ fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig)
         format = "epub",
         "extraction complete"
     );
-    Ok(doc)
+    let objects = embedded::read(&mut zip_package, objects, &mut doc.processing_warnings, config)?;
+    Ok((doc, objects))
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -946,7 +965,9 @@ impl InternalDocumentExtractor for EpubExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_epub_sync).await
+        let (doc, objects) =
+            crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_epub_sync).await?;
+        embedded::extract(doc, objects, config).await
     }
 
     async fn extract_shared(
@@ -955,7 +976,9 @@ impl InternalDocumentExtractor for EpubExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_epub_sync).await
+        let (doc, objects) =
+            crate::core::io::extract_shared_offloaded(content, mime_type, config, extract_epub_sync).await?;
+        embedded::extract(doc, objects, config).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -965,7 +988,8 @@ impl InternalDocumentExtractor for EpubExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_path_blocking(path, mime_type, config, extract_epub_sync).await
+        let (doc, objects) = crate::core::io::extract_path_blocking(path, mime_type, config, extract_epub_sync).await?;
+        embedded::extract(doc, objects, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
