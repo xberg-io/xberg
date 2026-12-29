@@ -4369,16 +4369,8 @@ impl FontInfo {
         // When all encoding-based lookups fail, try the embedded TrueType cmap as a last
         // resort. For subset fonts, character codes may be GIDs that the encoding table
         // doesn't cover. The cmap provides GID → Unicode mapping. ~keep
-        if self.subtype != "Type0"
-            && let Some(tt_cmap) = self.truetype_cmap()
-        {
-            // Symbolic TrueType fonts index glyphs by content byte through a
-            // (3,0)/(1,0) symbol cmap, so the byte is not the GID. Resolve
-            // byte→GID first; fall back to byte-as-GID when no symbol cmap. ~keep
-            let gid = tt_cmap.code_to_gid(char_code as u16).unwrap_or(char_code as u16);
-            if let Some(unicode_char) = tt_cmap.get_unicode(gid) {
-                return Some(unicode_char.to_string());
-            }
+        if let Some(unicode) = self.truetype_fallback_mapping(char_code) {
+            return Some(unicode);
         }
 
         // ==================================================================================
@@ -4422,6 +4414,17 @@ impl FontInfo {
         }
 
         unmapped_minus::recover(self, char_code).map(|minus| minus.to_string())
+    }
+
+    fn truetype_fallback_mapping(&self, char_code: u32) -> Option<String> {
+        if self.subtype == "Type0" {
+            return None;
+        }
+        let cmap = self.truetype_cmap()?;
+        // Symbol cmaps map the content byte to a GID before Unicode lookup. ~keep
+        let code = char_code as u16;
+        let gid = cmap.code_to_gid(code).unwrap_or(code);
+        cmap.get_unicode(gid).map(|character| character.to_string())
     }
 
     /// Priority 1: the mapping of the `/ToUnicode` CMap.
