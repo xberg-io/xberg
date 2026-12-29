@@ -127,9 +127,8 @@ fn resolve_page_backend(
         }
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
         {
-            can_prove_no_admitted_images = has_detached_page
-                && has_single_image
-                && registry.is_builtin_tesseract(&backend);
+            can_prove_no_admitted_images =
+                has_detached_page && has_single_image && registry.is_builtin_tesseract(&backend);
         }
         #[cfg(ocr_native)]
         {
@@ -137,10 +136,7 @@ fn resolve_page_backend(
             can_retry_orientation = !has_layout_detections && builtin_tesseract;
         }
         #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        if !builtin_tesseract
-            && page_ocr_hints
-                .is_some_and(|hints| hints.sparse_glyph_trial.is_some())
-        {
+        if !builtin_tesseract && page_ocr_hints.is_some_and(|hints| hints.sparse_glyph_trial.is_some()) {
             return Err(sparse_glyph_read::declined());
         }
         backend
