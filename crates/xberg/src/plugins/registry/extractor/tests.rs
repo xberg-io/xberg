@@ -942,7 +942,7 @@ fn should_report_the_builtin_kind_through_the_registry_wrappers() {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 mod offload {
     use super::*;
     use crate::core::extractor::cacheability;

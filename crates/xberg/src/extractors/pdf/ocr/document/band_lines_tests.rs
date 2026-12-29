@@ -3,6 +3,88 @@
 
 use super::{PlainOcrRows, band_layers, band_lines_to_put_first, layer_lines_absent_from_ocr, text_with_layer_first};
 
+#[test]
+fn a_confusable_identifier_leaves_only_its_spatially_owned_plain_row() {
+    use super::{LineAt, LineBox, PageLineBoxes, band_lines_to_put_first_with_boxes};
+
+    let rect = |top| LineBox {
+        left: 10.0,
+        top,
+        right: 110.0,
+        bottom: top + 10.0,
+    };
+    let native = "Footer form 11-B";
+    let read = "Footer form 11-8\nBody text remains";
+    let boxes = PageLineBoxes {
+        layer: vec![LineAt::new(native, rect(80.0))],
+        ocr: vec![
+            LineAt::new("Footer form 11-8", rect(80.0)),
+            LineAt::new("Body text remains", rect(20.0)),
+        ],
+    };
+    let first =
+        band_lines_to_put_first_with_boxes(native, read, PlainOcrRows::every(), &Default::default(), Some(&boxes))
+            .expect("the native footer is restored");
+    let text = text_with_layer_first(read, &first);
+    assert_eq!(text.matches(native).count(), 1);
+    assert!(!text.contains("11-8"));
+    assert!(text.contains("Body text remains"));
+}
+
+#[test]
+fn a_tall_second_owned_ocr_box_makes_the_match_ambiguous() {
+    use super::{LineAt, LineBox, PageLineBoxes, band_lines_to_put_first_with_boxes};
+
+    let rect = |top, bottom| LineBox {
+        left: 10.0,
+        top,
+        right: 110.0,
+        bottom,
+    };
+    let native = "Footer form 11-B";
+    let read = "Footer form 11-8\nAnother line";
+    let boxes = PageLineBoxes {
+        layer: vec![LineAt::new(native, rect(80.0, 84.0))],
+        ocr: vec![
+            LineAt::new("Footer form 11-8", rect(80.0, 84.0)),
+            LineAt::new("Another line", rect(68.0, 82.0)),
+        ],
+    };
+    let first = band_lines_to_put_first_with_boxes(native, read, PlainOcrRows::every(), &Default::default(), Some(&boxes))
+        .expect("the native footer remains");
+    let text = text_with_layer_first(read, &first);
+    assert_eq!(text.matches(native).count(), 1);
+    assert!(text.contains("Footer form 11-8"), "ambiguous OCR stays");
+    assert!(text.contains("Another line"));
+}
+
+#[test]
+fn confusable_identifiers_at_other_places_and_different_numbers_stay() {
+    use super::{LineAt, LineBox, PageLineBoxes, band_lines_to_put_first_with_boxes};
+
+    let rect = |top| LineBox {
+        left: 10.0,
+        top,
+        right: 110.0,
+        bottom: top + 10.0,
+    };
+    for (native, read, read_top) in [
+        ("Footer form 11-B", "Footer form 11-8", 20.0),
+        ("Footer form 11-3", "Footer form 11-8", 80.0),
+        ("Footer form 12-B", "Footer form 11-8", 80.0),
+    ] {
+        let boxes = PageLineBoxes {
+            layer: vec![LineAt::new(native, rect(80.0))],
+            ocr: vec![LineAt::new(read, rect(read_top))],
+        };
+        let first =
+            band_lines_to_put_first_with_boxes(native, read, PlainOcrRows::every(), &Default::default(), Some(&boxes))
+                .expect("the native row remains");
+        let text = text_with_layer_first(read, &first);
+        assert!(text.contains(native) && text.contains(read), "{text:?}");
+    }
+}
+
 const HEADER: &str = "Quarterly Review 2025";
 const BODY: &str = "The committee met on Tuesday to discuss the budget for the coming year.\n\
                     Members agreed that the library needs new shelving before the spring.";
@@ -177,7 +259,6 @@ fn an_ocr_heading_with_the_words_of_a_band_line_holds_them_and_the_band_prints_o
     assert!(text.contains("committee met"), "{text:?}");
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn an_ocr_paragraph_with_the_words_of_a_band_line_still_leaves_for_the_native_line() {
     use crate::types::internal::ElementKind;
@@ -189,7 +270,6 @@ fn an_ocr_paragraph_with_the_words_of_a_band_line_still_leaves_for_the_native_li
     assert!(text.contains(HEADER) && !text.contains(twin), "{text:?}");
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn a_band_line_whose_twin_is_a_heading_does_not_keep_a_second_band_line_from_its_own_twin() {
     use crate::types::internal::ElementKind;
@@ -211,7 +291,6 @@ fn a_band_line_whose_twin_is_a_heading_does_not_keep_a_second_band_line_from_its
     );
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn a_heading_that_lacks_literal_marks_of_a_band_line_stays_beside_it() {
     use crate::types::internal::ElementKind;

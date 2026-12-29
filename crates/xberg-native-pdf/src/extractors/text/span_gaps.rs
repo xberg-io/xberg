@@ -120,8 +120,8 @@ fn cut_into_pieces(
 struct Gap {
     /// The first glyph after the gap.
     next: usize,
-    /// The width from the origin of the glyph before the gap to the ink that fills it.
-    room: f32,
+    /// The glyph width, capped at the start of the ink that fills its room.
+    width: f32,
 }
 
 /// The left edge, right edge and baseline of a span that draws visible text across the page.
@@ -142,10 +142,10 @@ fn point_meets_digit(a: char, b: char) -> bool {
     (a == '.' && b.is_ascii_digit()) || (a.is_ascii_digit() && b == '.')
 }
 
-/// The most strings of one page that the second cut cuts. A page with more keeps the text that it
+/// The most additional pieces the second cut may add per page. A page with more keeps the text that it
 /// has without this pass: each cut adds spans to the page, and the later steps take time with the
 /// square of their number. A count, not a clock, so that every host gives the same text. ~keep
-const MAX_CUT_STRINGS: usize = 1000;
+const MAX_CUT_GAPS: usize = 1000;
 
 /// Cut each span between two glyphs when the room that its pen left free there holds a number
 /// beside a decimal point of the span, or a point beside a digit of the span. Then drop each
@@ -157,19 +157,31 @@ const MAX_CUT_STRINGS: usize = 1000;
 /// Nothing on a baseline with right-to-left letters is cut or dropped, because pieces would move as
 /// wholes when the line is put in reading order, and the reading order needs its spaces. ~keep
 pub(super) fn split_spans_around_ink(spans: Vec<TextSpan>, ocr_layer: &mut AHashSet<SpanKey>) -> Vec<TextSpan> {
+    split_spans_around_ink_with_limit(spans, ocr_layer, MAX_CUT_GAPS)
+}
+
+fn split_spans_around_ink_with_limit(
+    spans: Vec<TextSpan>,
+    ocr_layer: &mut AHashSet<SpanKey>,
+    max_gaps: usize,
+) -> Vec<TextSpan> {
     let inks = inks_of(&spans);
     let right_to_left = right_to_left_baselines(&spans);
-    let cuts: Vec<(usize, Cut)> = spans
-        .iter()
-        .enumerate()
-        .filter(|(_, span)| !on_baseline_of(&right_to_left, span))
-        .filter_map(|(at, span)| Some((at, plan_cut(span, &inks)?)))
-        .take(MAX_CUT_STRINGS + 1)
-        .collect();
-    if cuts.len() > MAX_CUT_STRINGS {
-        return spans;
+    let mut cuts = Vec::new();
+    let mut remaining = max_gaps;
+    for (at, span) in spans.iter().enumerate() {
+        if on_baseline_of(&right_to_left, span) {
+            continue;
+        }
+        if let Some(cut) = plan_cut(span, &inks, remaining.saturating_add(1)) {
+            let Some(left) = remaining.checked_sub(cut.1.len()) else {
+                return spans;
+            };
+            remaining = left;
+            cuts.push((at, cut));
+        }
     }
-    let mut pieces = Vec::with_capacity(spans.len() + cuts.len());
+    let mut pieces = Vec::with_capacity(spans.len() + (max_gaps - remaining));
     let mut cuts = cuts.into_iter().peekable();
     for (at, span) in spans.into_iter().enumerate() {
         let Some((_, ((chars, positions, positions_from_offsets), gaps))) = cuts.next_if(|cut| cut.0 == at) else {
@@ -191,12 +203,12 @@ pub(super) fn split_spans_around_ink(spans: Vec<TextSpan>, ocr_layer: &mut AHash
 type Cut = (MeasuredGlyphs, Vec<Gap>);
 
 /// How to cut a span whose pen left rooms, or `None` for a span that stays whole.
-fn plan_cut(span: &TextSpan, inks: &[Ink]) -> Option<Cut> {
+fn plan_cut(span: &TextSpan, inks: &[Ink], stop_after: usize) -> Option<Cut> {
     if span.ink_rooms().is_empty() {
         return None;
     }
     let glyphs = measure_glyphs(span)?;
-    let gaps = gaps_around_ink(span, &glyphs.0, &glyphs.1, inks);
+    let gaps = gaps_around_ink(span, &glyphs.0, &glyphs.1, inks, stop_after);
     (!gaps.is_empty()).then_some((glyphs, gaps))
 }
 
@@ -271,7 +283,11 @@ fn drop_filled_spaces(spans: &mut Vec<TextSpan>, right_to_left: &[f32]) {
             .filter(|ink| ink.left < space.bbox.x - fit)
             .max_by(|a, b| a.left.total_cmp(&b.left))
             .is_some_and(|ink| ink.last.is_ascii_digit());
+        let overlaps_ink = line
+            .iter()
+            .any(|ink| ink.left < space.bbox.x - fit && ink.right > space.bbox.x + fit);
         let filled = after_digit
+            && !overlaps_ink
             && line.iter().any(|ink| {
                 ink.first == '.'
                     && (ink.left - space.bbox.x).abs() <= fit
@@ -292,7 +308,13 @@ fn drop_filled_spaces(spans: &mut Vec<TextSpan>, right_to_left: &[f32]) {
 /// widths no longer say where the glyphs are (a `Tm` moved the pen, or a glyph has no character),
 /// and the rest of the span stays whole. A space that the file draws between the two glyphs is the
 /// producer's own word gap, not a room for a point. ~keep
-fn gaps_around_ink(span: &TextSpan, chars: &[(usize, char)], positions: &[f32], inks: &[Ink]) -> Vec<Gap> {
+fn gaps_around_ink(
+    span: &TextSpan,
+    chars: &[(usize, char)],
+    positions: &[f32],
+    inks: &[Ink],
+    stop_after: usize,
+) -> Vec<Gap> {
     let mut gaps = Vec::new();
     let visible: Vec<usize> = (0..chars.len())
         .filter(|&index| !chars[index].1.is_whitespace())
@@ -318,8 +340,11 @@ fn gaps_around_ink(span: &TextSpan, chars: &[(usize, char)], positions: &[f32], 
         if let Some(ink) = filling {
             gaps.push(Gap {
                 next,
-                room: ink.left - room.before,
+                width: room.from.min(ink.left) - room.before,
             });
+            if gaps.len() == stop_after {
+                break;
+            }
         }
     }
     gaps
@@ -334,12 +359,6 @@ fn cut_at_gaps(
     positions_from_offsets: bool,
     gaps: &[Gap],
 ) -> Vec<TextSpan> {
-    // Only steps under the narrowest gap measure a glyph. ~keep
-    let narrowest = gaps
-        .iter()
-        .map(|gap| positions[gap.next] - positions[gap.next - 1])
-        .fold(span.font_size * CELL_GAP_FONT_SIZE_RATIO, f32::min);
-    let glyph_width = glyph_width_median(&span, &chars, &positions, narrowest * 0.99);
     let mut segments = Vec::with_capacity(gaps.len() + 1);
     let mut start = 0;
     for end in gaps.iter().map(|gap| gap.next).chain([chars.len()]) {
@@ -362,7 +381,7 @@ fn cut_at_gaps(
         // A range holds only for the box it was measured on, so read it before the resize. ~keep
         let ink = piece.ink_x_range();
         if let Some(last) = piece.char_widths.last_mut() {
-            let width = gap.room.min(glyph_width);
+            let width = gap.width;
             piece.bbox.width += width - *last;
             *last = width;
             let right = piece.bbox.x + piece.bbox.width;
@@ -671,12 +690,12 @@ mod tests {
     }
 
     /// A string of two points, `tracked` so that "0044" and "018" fit between its glyphs. The pen
-    /// left the room from the end of the first point, 2 units wide, to the origin of the second.
+    /// left the room from the end of the first point, 2.5 units wide, to the origin of the second.
     fn points(text: &str) -> TextSpan {
         let mut span = span_with_glyphs(text, vec![37.0, 2.5], vec![0.0, 37.0]);
         span.bbox.width = 39.5;
         span.set_ink_x_range(Some((0.0, 39.5)));
-        span.set_ink_rooms(vec![room(0.0, 2.0, 37.0)]);
+        span.set_ink_rooms(vec![room(0.0, 2.5, 37.0)]);
         span
     }
 
@@ -808,6 +827,40 @@ mod tests {
     }
 
     #[test]
+    fn cut_around_ink_uses_the_width_of_the_glyph_before_the_gap() {
+        let mut mixed = span_with_glyphs("1i", vec![18.0, 2.75], vec![0.0, 18.0]);
+        mixed.bbox.width = 20.75;
+        mixed.set_ink_x_range(Some((0.0, 20.75)));
+        mixed.set_ink_rooms(vec![room(0.0, 5.0, 18.0)]);
+        let spans = cut_around(vec![mixed, point(5.0)]);
+        assert_eq!(texts(&spans), ["1", "i", "."]);
+        assert_eq!(spans[0].ink_x_range(), Some((0.0, 5.0)));
+    }
+
+    #[test]
+    fn cut_around_ink_counts_new_pieces_across_the_page() {
+        let mut two_gaps = span_with_glyphs("...", vec![37.0, 37.0, 2.5], vec![0.0, 37.0, 74.0]);
+        two_gaps.bbox.width = 76.5;
+        two_gaps.set_ink_x_range(Some((0.0, 76.5)));
+        two_gaps.set_ink_rooms(vec![room(0.0, 2.0, 37.0), room(37.0, 39.0, 74.0)]);
+        let inputs = vec![two_gaps, filler(5.0, 10.0), filler(42.0, 10.0)];
+        let mut ocr_layer = AHashSet::new();
+        ocr_layer.insert(SpanKey::of(&inputs[0]));
+        let original_layer = ocr_layer.clone();
+        let refused = split_spans_around_ink_with_limit(inputs.clone(), &mut ocr_layer, 1);
+        assert_eq!(texts(&refused), ["...", "1", "1"]);
+        assert_eq!(ocr_layer, original_layer);
+        let admitted = split_spans_around_ink_with_limit(inputs, &mut ocr_layer, 2);
+        assert_eq!(texts(&admitted), [".", ".", ".", "1", "1"]);
+    }
+
+    #[test]
+    fn cut_around_ink_keeps_inferred_space_inside_a_digit_span() {
+        let spans = cut_around(vec![filler(0.0, 20.0), inferred_space(5.0), point(5.0)]);
+        assert_eq!(texts(&spans), ["1", " ", "."]);
+    }
+
+    #[test]
     fn cut_around_ink_leaves_ink_that_starts_on_the_glyph() {
         let spans = cut_around(vec![points(".."), filler(1.0, 20.0)]);
         assert_eq!(texts(&spans), ["..", "1"]);
@@ -832,7 +885,7 @@ mod tests {
         drawn_space.offset_semantic = false;
         let spans = cut_around(vec![
             points(".."),
-            filler(2.5, 20.0),
+            filler(2.5, 17.5),
             point(20.0),
             inferred_space(20.0),
             drawn_space,

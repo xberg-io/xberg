@@ -298,12 +298,30 @@ launch_with_magazines() {
 }
 
 @test "mcp-launch should_ignore_a_prerelease_of_the_pinned_version" {
-	VERSION_REPORTED="${PINNED_VERSION}-rc.1"
+	local older="$PINNED_VERSION"
+	case "$older" in
+	*-*.*) older="${older%.*}" ;;
+	*-*) older="${older%%-*}-0" ;;
+	*) older="${older}-rc.1" ;;
+	esac
+	VERSION_REPORTED="$older"
 	make_cli "$(cached_binary)" CACHED
 	launch
 
 	xberg_assert_status 1
 	[[ "$output" != *"CACHED:ran"* ]]
+}
+
+@test "mcp-launch should_exec_a_release_after_a_prerelease_pin" {
+	if [[ "$PINNED_VERSION" != *-* ]]; then
+		skip "pinned version is not a prerelease"
+	fi
+	VERSION_REPORTED="${PINNED_VERSION%%-*}"
+	make_cli "$(cached_binary)" CACHED
+	launch
+
+	xberg_assert_status 0
+	[[ "$output" == *"CACHED:ran"* ]]
 }
 
 @test "mcp-launch should_exec_a_binary_newer_than_the_pinned_version" {

@@ -1059,7 +1059,7 @@ pub(crate) fn embed_texts_collecting<T: AsRef<str>>(
             "LLM embeddings require the 'liter-llm' and 'tokio-runtime' features. Rebuild with --features liter-llm"
                 .into(),
         )),
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         crate::core::config::EmbeddingModelType::Plugin { name } => {
             let registry = plugins.embedding();
             let (backend, expected_dim) = {

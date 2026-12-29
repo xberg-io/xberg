@@ -407,6 +407,9 @@ impl PdfDocument {
             xref_reconstructed,
             image_xobject_cache: Mutex::new(HashSet::new()),
             xobject_text_free_cache: Mutex::new(HashSet::new()),
+            placed_tag_forms: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            placed_tag_searches: AtomicUsize::new(0),
             xobject_stream_cache: Mutex::new(HashMap::new()),
             xobject_stream_cache_bytes: AtomicUsize::new(0),
             xobject_spans_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
@@ -429,6 +432,9 @@ impl PdfDocument {
             read_styles: AtomicBool::new(false),
             page_limit: None,
             dropped_white_text: Mutex::new(HashMap::new()),
+            placed_text_by_visibility: AtomicBool::new(false),
+            saw_placed_text: AtomicBool::new(false),
+            shown_reader_state: Mutex::new(ShownReaderState::default()),
             small_painted_text: std::sync::OnceLock::new(),
             page_chars_cache: Mutex::new(BoundedEntryCache::new(PAGE_CHARS_CACHE_ENTRIES)),
             running_artifact_signatures: Mutex::new(None),
@@ -667,7 +673,7 @@ impl PdfDocument {
         )
     }
 
-    pub(super) fn decode_form_stream_with_limit(
+    pub(crate) fn decode_form_stream_with_limit(
         &self,
         stream_obj: &Object,
         obj_ref: ObjectRef,
@@ -707,7 +713,7 @@ impl PdfDocument {
     /// encoded bytes on as if they were the content. A member that resolves to an integer,
     /// dictionary or stream is left for the decoder to read as no filter, as a direct member and
     /// the top level are; only a member that resolves to an array refuses the stream.
-    fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
+    pub(super) fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
         let Object::Stream { dict, data } = stream_obj else {
             return Ok(None);
         };
@@ -998,6 +1004,7 @@ impl PdfDocument {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
+            self.placed_tag_forms.lock_or_recover().clear();
             self.icc_cache.clear();
             // A profile looked up before authentication was cached as absent. ~keep
             *self.output_intent_cmyk_profile_cache.lock_or_recover() = None;
@@ -1024,6 +1031,7 @@ impl PdfDocument {
             self.page_spans_cache.lock_or_recover().clear();
             self.page_chars_cache.lock_or_recover().clear();
             self.page_annotations_cache.lock_or_recover().clear();
+            self.invalidate_shown_reader();
             tracing::debug!(target: LOG_TARGET,
                 "authenticate(): object cache cleared after successful authentication \
                      to force re-decryption of any pre-auth cached objects"

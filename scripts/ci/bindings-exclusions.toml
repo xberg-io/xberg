@@ -100,7 +100,7 @@ reason = "Wrapper defaults must not re-enable ONNX Runtime features on mobile."
 [[allow]]
 languages = ["swift"]
 key = "excluded_default_features"
-names = ["layout-detection", "reranker", "late-interaction"]
+names = ["embeddings", "layout-detection", "reranker", "late-interaction"]
 reason = "Mobile uses tract, so native inference features stay opt-in."
 
 [[allow]]
@@ -117,3 +117,104 @@ names = [
   "Validator",
 ]
 reason = "PHP keeps the registry functions but cannot attach host callbacks to the Rust trait."
+
+[[allow]]
+languages = [
+  "csharp",
+  "dart",
+  "elixir",
+  "go",
+  "java",
+  "kotlin_android",
+  "node",
+  "php",
+  "python",
+  "ruby",
+  "swift",
+  "wasm",
+  "zig",
+]
+key = "exclude_functions"
+names = ["embed_sparse", "embed_sparse_async"]
+reason = "Keep the existing host binding surface for these standalone sparse embedding functions without imposing the same exclusion on C FFI."
+
+[[allow]]
+languages = ["ffi", "go"]
+key = "exclude_functions"
+names = ["extract_structured"]
+reason = "This crate-private LLM helper is called by the extraction pipeline when structured_extraction is configured."
+
+[[allow]]
+languages = ["node"]
+key = "exclude_types"
+names = ["StreamReader"]
+reason = "The HWP parser's cursor is a Rust binary reader, outside the Node extraction surface."
+
+[[allow]]
+languages = ["wasm"]
+key = "exclude_functions"
+names = ["start_mcp_server_http", "start_mcp_server_http_with_config"]
+reason = "These functions start a native HTTP server and are excluded from the browser binding."
+
+[[allow]]
+languages = ["wasm"]
+key = "exclude_functions"
+names = [
+  "apply_heuristics",
+  "build_cell_grid",
+  "calculate_optimal_dpi",
+  "calculate_smart_dpi",
+  "cells_to_text",
+  "chunk_texts_batch",
+  "compute_hash",
+  "config_from_extraction",
+  "detect_table_page_numbers",
+  "ensure_ort_available",
+  "extract_and_process_embedded_files",
+  "extract_ooxml_embedded_objects",
+  "generate_embeddings_for_chunks",
+  "greedy_nms",
+  "is_language_supported",
+  "is_well_formed_table",
+  "language_to_script_family",
+  "list_presets",
+  "map_language_code",
+  "merge_segments",
+  "normalize",
+  "post_process_table",
+  "reconstruct_table",
+  "record_error_on_current_span",
+  "record_success_on_current_span",
+  "run_ocr_pipeline",
+  "sanitize_path",
+  "validate_tesseract_version",
+]
+reason = "Keep internal extraction and runtime helpers outside the existing browser API."
+
+[[allow]]
+languages = ["wasm"]
+key = "exclude_types"
+names = ["OcrCacheStats", "OcrFallbackDecision", "OcrProcessor", "PageLayoutResult", "TessdataManager"]
+reason = "Keep native OCR internals and PDF layout bookkeeping outside the browser binding."
+
+[[allow]]
+languages = [
+  "csharp",
+  "dart",
+  "elixir",
+  "ffi",
+  "go",
+  "java",
+  "kotlin_android",
+  "node",
+  "php",
+  "python",
+  "ruby",
+  "swift",
+  "wasm",
+  "zig",
+]
+key = "exclude_functions"
+names = ["calculate_quality_score", "count_tokens"]
+keep_in_rust_reference = true
+reason = "These public Rust functions remain in the Rust API reference. Every binding excludes them locally because a global exclusion also removes them from the reference."

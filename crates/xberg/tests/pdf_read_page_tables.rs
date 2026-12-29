@@ -73,9 +73,11 @@ fn alnum(text: &str) -> String {
     text.chars().filter(|character| character.is_alphanumeric()).collect()
 }
 
-fn has_line_content(content: &str, expected: &str) -> bool {
+fn has_non_table_line_content(content: &str, expected: &str) -> bool {
     let needle = alnum(expected);
-    content.lines().any(|line| alnum(line).contains(&needle))
+    content
+        .lines()
+        .any(|line| !line.trim_start().starts_with('|') && alnum(line).contains(&needle))
 }
 
 fn table_lines(page: &[u8], ocr_mode: OcrMode) -> usize {
@@ -130,15 +132,12 @@ fn plain_output_keeps_the_values_of_a_read_table() {
 fn a_right_number_stays_beside_a_table_that_misreads_it() {
     let (content, ocr_used) = markdown(PAGE, OcrMode::Auto);
     assert!(ocr_used, "OCR reads the page");
-    for line in [
-        "491 3397",
-        "2.371015 98. 009 6. 662 3909",
-        "8. 904 2742",
-        "349. 8",
-        "2, 381616 100, 282 6.173 3891",
-    ] {
+    // OCR spelling varies across platforms. The deterministic read_page_tables
+    // tests cover preserving a right number when the table misreads it.
+    // These independent values must survive outside the printed table rows.
+    for line in ["491 3397", "8. 904 2742", "2, 381616 100, 282 6.173 3891"] {
         assert!(
-            has_line_content(&content, line),
+            has_non_table_line_content(&content, line),
             "missing right line {line:?}:\n{content}"
         );
     }
@@ -197,19 +196,63 @@ async fn an_automatic_read_prints_no_table_of_a_rejected_text_layer() {
 
 #[test]
 fn an_automatic_read_prints_no_table_of_a_junk_text_layer() {
-    let holds_a_value = |row: &&str| row.chars().any(char::is_alphanumeric);
     let (layer, _) = markdown(PAGE_25, OcrMode::Disabled);
-    let layer_rows: Vec<&str> = rows(&layer).into_iter().filter(holds_a_value).collect();
-    assert!(layer_rows.is_empty(), "the junk text layer gives no table row");
+    assert!(
+        !rows(&layer).iter().any(|row| row.chars().any(char::is_alphanumeric)),
+        "the junk text layer gives no table row",
+    );
+
+    // The hidden text on this page misreads the printed value as `L349` and
+    // the heading as `COMMI2rEE`. These cannot be valid OCR table values.
+    let has_junk = |row: &str| {
+        let normalized = alnum(row).to_ascii_lowercase();
+        ["l349", "commi2ree"].iter().any(|junk| normalized.contains(*junk))
+    };
+    assert!(has_junk("| 3 48 | L349 | 4_16 |"));
 
     let (content, ocr_used) = markdown(PAGE_25, OcrMode::Auto);
 
     assert!(ocr_used, "OCR reads the page");
-    let printed: Vec<&str> = rows(&content)
-        .into_iter()
-        .filter(|row| layer_rows.contains(row))
-        .collect();
-    assert_eq!(printed, Vec::<&str>::new());
+    assert!(!alnum(&content).is_empty(), "OCR recovers visible words from the page");
+    let printed: Vec<&str> = rows(&content).into_iter().filter(|row| has_junk(row)).collect();
+    assert!(
+        printed.is_empty(),
+        "junk table rows leaked into OCR output: {printed:?}\n{content}"
+    );
+}
+
+#[test]
+fn an_ocr_read_of_a_number_table_prints_its_numbers_only_in_the_table() {
+    let check = |content: &str, mode: &str| {
+        let standalone = content
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                !line.is_empty() && line.chars().all(|character| character.is_ascii_digit())
+            })
+            .count();
+        assert!(
+            standalone < 80,
+            "{mode}: {standalone} standalone number lines:\n{content}"
+        );
+        let count_3044 = content
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .filter(|word| *word == "3044")
+            .count();
+        assert_eq!(count_3044, 1, "{mode}: 3044 must print once:\n{content}");
+        for repeated in ["7226", "8032", "7149", "7982"] {
+            assert!(
+                !content.lines().any(|line| line.trim() == repeated),
+                "{mode}: {repeated} printed below the table:\n{content}"
+            );
+        }
+    };
+    for ocr_mode in [OcrMode::Auto, OcrMode::Force] {
+        let (content, ocr_used) = markdown(PAGE_25, ocr_mode.clone());
+        assert!(ocr_used, "{ocr_mode:?}: OCR reads the page");
+        check(&content, &format!("{ocr_mode:?} Markdown"));
+    }
+    check(&plain(PAGE_25, OcrMode::Force), "Force Plain");
 }
 
 /// One US letter page with two ruled tables and a correct text layer, none of whose words is a common
@@ -330,6 +373,60 @@ fn markdown_tables(content: &str) -> usize {
         .zip(after_other)
         .filter(|(row, previous)| **row && !previous)
         .count()
+}
+
+fn covered_table_pdf() -> Vec<u8> {
+    let mut content = String::from("0.5 w\n");
+    let mut y = 740.0;
+    let columns = [45.0, 150.0, 260.0, 350.0, 460.0];
+    for (index, row) in [
+        ["Item", "Shelf", "Team", "Owner", "Amount"],
+        ["valves", "B10", "Harbour", "Falcon", "30.51"],
+        ["bearings", "B11", "Granite", "Willow", "41.55"],
+        ["filters", "B12", "Juniper", "Copper", "52.59"],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let cells: [&[&str]; 5] = row.each_ref().map(std::slice::from_ref);
+        ruled_row(&mut content, &mut y, &columns, &cells);
+        let _ = index;
+    }
+    // Opaque white paint over the table, then the visible page prose.
+    writeln!(content, "1 g 0 0 612 792 re f 0 g").unwrap();
+    text(
+        &mut content,
+        60.0,
+        300.0,
+        "The committee met on Tuesday to review plans for our bus routes.",
+    );
+    text(
+        &mut content,
+        60.0,
+        282.0,
+        "Members asked about schedules, budgets and parking for drivers.",
+    );
+    one_page_pdf(&content)
+}
+
+#[test]
+fn a_ruled_table_under_opaque_paint_is_not_printed() {
+    let pdf = covered_table_pdf();
+    for ocr_mode in [OcrMode::Auto, OcrMode::Force] {
+        let result = extract(&pdf, ocr_mode.clone(), OutputFormat::Plain, ResultFormat::Unified);
+        assert!(
+            result.content.contains("The committee met on Tuesday"),
+            "{ocr_mode:?}: {}",
+            result.content
+        );
+        for covered in ["Item", "valves", "B10", "Harbour", "30.51", "Juniper"] {
+            assert!(
+                !result.content.contains(covered),
+                "{ocr_mode:?}: covered table word {covered:?} printed: {}",
+                result.content
+            );
+        }
+    }
 }
 
 fn assert_two_ruled_tables_are_printed(ocr_mode: OcrMode) {

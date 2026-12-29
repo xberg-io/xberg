@@ -19,6 +19,9 @@ pub(crate) const DEFAULT_MAX_OPERATORS: usize = 1_000_000;
 /// Form XObjects read inside one another by default.
 const DEFAULT_MAX_FORM_DEPTH: u32 = 16;
 
+/// A tiny Form still consumes this much of a page walk's Form content budget.
+pub(crate) const MIN_FORM_CONTENT_CHARGE: usize = 4_096;
+
 /// Form XObject content bytes the text of one page is read from by default.
 const DEFAULT_MAX_FORM_CONTENT_BYTES: usize = 4 * DEFAULT_MAX_BYTES;
 

@@ -20,6 +20,7 @@ const TWIN: &str = "- Quarterly - Review - 2025 -";
 
 struct RouteBackend {
     name: String,
+    content: String,
     /// The images this backend has read.
     reads: Arc<AtomicUsize>,
 }
@@ -50,7 +51,7 @@ impl OcrBackend for RouteBackend {
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         Ok(crate::ExtractedDocument {
-            content: format!("{TWIN}\n{BODY}"),
+            content: self.content.clone(),
             ..Default::default()
         })
     }
@@ -58,9 +59,14 @@ impl OcrBackend for RouteBackend {
 
 /// A set whose only OCR backend is a stand-in under `name`, and the count of the images it reads.
 fn stand_in_set(name: String) -> (Arc<PluginSet>, Arc<AtomicUsize>) {
+    stand_in_with_content(name, format!("{TWIN}\n{BODY}"))
+}
+
+fn stand_in_with_content(name: String, content: String) -> (Arc<PluginSet>, Arc<AtomicUsize>) {
     let reads = Arc::new(AtomicUsize::new(0));
     let backend = RouteBackend {
         name,
+        content,
         reads: Arc::clone(&reads),
     };
     (PluginSet::with_only_ocr_backend(Arc::new(backend)), reads)
@@ -111,9 +117,9 @@ fn gate() -> AutoGate {
         total_chars: 0,
         alnum_ws_chars: 0,
         alnum_ws_ratio: 0.0,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         probe_reads: None,
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        #[cfg(ocr_native)]
         picture_candidates: Vec::new(),
     }
 }
@@ -206,6 +212,99 @@ async fn the_targeted_page_read_keeps_the_band_lines_of_the_pages_the_route_list
     assert!(!unlisted.contains(HEADER), "{unlisted:?}");
 }
 
+#[tokio::test]
+async fn both_ocr_routes_use_the_visible_footer_without_restoring_the_covered_header() {
+    let footer = "Footnote words of the page";
+    on_route!(&[1u32], |route| {
+        route
+            .outlined_ocr_pages
+            .visible_margin_layers
+            .insert(1, footer.to_string());
+        let hints = whole_read_hints(&route, &gate(), BAND).expect("whole-document hints");
+        assert_eq!(hints.visible_margin_pages, vec![1]);
+        assert_eq!(
+            hints
+                .native_page_layers
+                .as_ref()
+                .and_then(|layers| layers.get(&1))
+                .map(String::as_str),
+            Some(footer),
+        );
+
+        let run = run_targeted_pages_ocr(&route, &gate(), BAND, &boundaries(), &[1])
+            .await
+            .unwrap_or_else(|failed| panic!("the page reads: {failed:?}"));
+        let text = run.pages.text;
+        assert!(text.contains("The committee met on Tuesday"), "{text:?}");
+        assert!(text.contains("the library needs new shelving"), "{text:?}");
+        assert_eq!(text.matches(footer).count(), 1, "{text:?}");
+        assert!(!text.contains(HEADER), "{text:?}");
+    });
+}
+
+#[tokio::test]
+async fn filtered_margin_acceptance_uses_the_body_and_the_visible_footer() {
+    let header = [
+        "The obsolete heading describes the old budget and the list of committee members.",
+        "It records a previous estimate of maintenance spending and renovation costs.",
+        "The meeting notes refer to an earlier version of the annual library plan.",
+    ]
+    .join(" ");
+    let footer = [
+        "The building remains open throughout the summer during regular visiting hours.",
+        "Members can request books from another branch at the circulation counter.",
+        "Please ask for a printed copy of the upcoming programme if you need one.",
+        "Requests for a meeting room should be made before the end of the month.",
+    ]
+    .join(" ");
+    let native = format!("{header}\n{footer}");
+    let boundaries = [crate::types::PageBoundary {
+        byte_start: 0,
+        byte_end: native.len(),
+        page_number: 1,
+    }];
+    let weight = |text: &str| text.chars().filter(|ch| ch.is_alphanumeric()).count();
+    let long_body = format!(
+        "{BODY}\nSure enough, the existing shelving has reached its capacity. \
+        The north wall will provide enough room when the old cabinets are moved. \
+        Our new catalogue includes titles that readers have been requesting for months."
+    );
+    let short_body = "The committee met on Tuesday to discuss the budget.";
+    assert!(2 * weight(short_body) < weight(&footer));
+    assert!(2 * weight(&long_body) >= weight(&native));
+
+    for body in [short_body, &long_body] {
+        let config = config().with_plugin_set(stand_in_with_content(BACKEND.to_owned(), body.to_owned()).0);
+        on_route!(&[1u32], |route| {
+            route.config = &config;
+            route.boundaries = Some(&boundaries);
+            if body == short_body {
+                let unfiltered = run_targeted_pages_ocr(&route, &gate(), &native, &boundaries, &[1])
+                    .await
+                    .unwrap_or_else(|failed| panic!("the page reads: {failed:?}"));
+                assert!(!unfiltered.pages.results_map.contains_key(&1));
+            }
+            route.outlined_ocr_pages.visible_margin_layers.insert(1, footer.clone());
+            let run = run_targeted_pages_ocr(&route, &gate(), &native, &boundaries, &[1])
+                .await
+                .unwrap_or_else(|failed| panic!("the page reads: {failed:?}"));
+            assert!(run.pages.results_map.contains_key(&1), "{:?}", run.pages.text);
+            assert!(
+                run.pages.text.contains("The committee met on Tuesday"),
+                "{:?}",
+                run.pages.text
+            );
+            assert_eq!(
+                run.pages.text.matches(footer.as_str()).count(),
+                1,
+                "{:?}",
+                run.pages.text
+            );
+            assert!(!run.pages.text.contains("The obsolete heading"), "{:?}", run.pages.text);
+        });
+    }
+}
+
 /// A margin-only page that either text check flags keeps the native-script rule at the route's own union of the
 /// two lists; a margin-only page that no check flags takes the band rule.
 #[test]
@@ -215,20 +314,29 @@ fn the_route_keeps_the_script_rule_on_a_margin_only_page_that_either_check_flags
     flagged.pdf_specific.implausible_text_pages = Some(vec![2]);
     let (band_kept, native_script) = on_route!(&[] as &[u32], |route| {
         route.pdf_metadata = &flagged;
-        route.outlined_ocr_pages.margin_only = vec![1, 2, 3];
+        route.outlined_ocr_pages.margin_only = vec![1, 2, 3, 4];
+        route.outlined_ocr_pages.visible_margin_layers.extend([
+            (1, "wrong visible footer".into()),
+            (2, "another wrong visible footer".into()),
+            (4, "eligible visible footer".into()),
+        ]);
         let mut decision = ocr::OcrFallbackDecision {
             stats: Default::default(),
             avg_non_whitespace: 0.0,
             avg_alnum: 0.0,
             fallback: true,
-            failing_pages: vec![1, 2, 3],
+            failing_pages: vec![1, 2, 3, 4],
             whole_doc_failure: false,
         };
         let mut native_script = vec![1, 2, 3];
         union_flagged_pages(&mut route, &mut decision, &mut native_script, "", &Default::default());
         (route.outlined_ocr_pages.band_kept.clone(), native_script)
     });
-    assert_eq!(band_kept, vec![3], "pages 1 and 2 are flagged and keep the script rule");
+    assert_eq!(
+        band_kept,
+        vec![3, 4],
+        "pages 1 and 2 are flagged and keep the script rule"
+    );
     assert_eq!(native_script, vec![1, 2]);
 }
 

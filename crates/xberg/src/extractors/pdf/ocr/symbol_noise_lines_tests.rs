@@ -362,7 +362,7 @@ fn paragraph_text_loses_the_same_lines_as_the_page_text() {
     assert!(emptied.is_empty());
 }
 
-#[cfg(all(feature = "ocr", feature = "pdf"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn annotations_on_surviving_lines_move_with_their_line() {
     use crate::types::document_structure::{AnnotationKind, TextAnnotation};
@@ -400,7 +400,7 @@ fn pruning_a_pruned_page_removes_nothing_more() {
     assert_eq!(prune_text(&once), (once.clone(), 0));
 }
 
-#[cfg(all(feature = "ocr", feature = "pdf"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn a_document_with_relationships_is_not_prunable_and_keeps_its_elements() {
     use crate::types::internal::{
@@ -438,7 +438,7 @@ fn the_word_rule_needs_two_words_that_are_at_least_half_the_tokens() {
     }
 }
 
-#[cfg(all(feature = "ocr", feature = "pdf"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn the_page_level_pruners_drop_a_lone_capitalized_trigram_and_keep_a_marked_one() {
     use crate::types::internal::{ElementKind, InternalDocument, InternalElement};

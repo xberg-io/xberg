@@ -91,7 +91,7 @@ impl RegisteredDocumentExtractor {
             return self.extract_content_inner(&content, mime_type, config).await;
         }
         if let Some(internal) = &self.internal {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if let Some(runtime) = offload_runtime(internal.as_ref(), content.len()) {
                 return extract_shared_on_blocking_pool(runtime, internal, content, mime_type, config).await;
             }
@@ -119,7 +119,7 @@ impl RegisteredDocumentExtractor {
                 .await;
         }
         if let Some(internal) = &self.internal {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if let Some(runtime) = offload_runtime(internal.as_ref(), content.len()) {
                 let content = crate::core::io::owned_or_copy(None, content);
                 return extract_shared_on_blocking_pool(runtime, internal, content, mime_type, config).await;
@@ -144,7 +144,7 @@ impl RegisteredDocumentExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         if let Some(internal) = &self.internal {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if let Some(runtime) = offload_runtime(internal.as_ref(), file_len(path)) {
                 let (internal, path) = (Arc::clone(internal), path.to_path_buf());
                 let (mime_type, owned) = (mime_type.to_owned(), config.clone());
@@ -162,7 +162,7 @@ impl RegisteredDocumentExtractor {
 }
 
 /// The runtime to offload to, for a CPU-bound extractor with an input worth a thread hop.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn offload_runtime(internal: &dyn InternalDocumentExtractor, input_len: usize) -> Option<tokio::runtime::Handle> {
     if !internal.is_cpu_bound() || input_len < crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES {
         return None;
@@ -171,12 +171,12 @@ fn offload_runtime(internal: &dyn InternalDocumentExtractor, input_len: usize) -
 }
 
 /// An unreadable path counts as empty, so the extractor itself reports the error.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn file_len(path: &Path) -> usize {
     std::fs::metadata(path).map_or(0, |metadata| usize::try_from(metadata.len()).unwrap_or(usize::MAX))
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn extract_shared_on_blocking_pool(
     runtime: tokio::runtime::Handle,
     internal: &Arc<dyn InternalDocumentExtractor>,
@@ -194,7 +194,7 @@ async fn extract_shared_on_blocking_pool(
 ///
 /// A blocking thread inherits none of it. Without the document slot, an embedded document that
 /// the extractor extracts would wait for a second permit while its parent holds the first.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn on_blocking_pool<F>(
     runtime: tokio::runtime::Handle,
     config: &ExtractionConfig,
@@ -205,7 +205,7 @@ where
 {
     let extraction = crate::core::extractor::cacheability::inherit(extraction);
     let extraction = crate::core::extractor::inherit_slot(extraction);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let extraction = crate::engine::seams::inherit_progress(extraction);
     let handle = runtime.clone();
     crate::core::runtime::run_blocking(&runtime, config.runtime.cancel_token.as_ref(), move |_| {

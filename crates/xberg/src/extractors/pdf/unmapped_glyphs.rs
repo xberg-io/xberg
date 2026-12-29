@@ -103,7 +103,7 @@ fn without_markers(text: &str) -> String {
 }
 
 /// Clean a selected native fragment before it is combined with independently owned OCR text.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn strip_native_fragment(text: &mut String) -> usize {
     strip_text(text, None, &[])
 }
@@ -111,7 +111,7 @@ pub(super) fn strip_native_fragment(text: &mut String) -> usize {
 /// The text a quality gate or a comparison reads: the native text with each run of markers
 /// stripped by [`strip_native_fragment`], so `caf<marker>e` reads as `caf e` and not as `cafe`.
 /// The text itself keeps its markers. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn readable_text(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains(is_lost_glyph) {
         return std::borrow::Cow::Borrowed(text);
@@ -204,7 +204,7 @@ pub(super) fn strip_table(table: &mut Table) -> usize {
     removed
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn unrecovered_page_glyph_warning(page: u32, lost: usize) -> Option<ProcessingWarning> {
     (lost > 0).then(|| {
         crate::core::diagnostics::warning(
@@ -242,7 +242,7 @@ mod tests {
 
     const MARK: &str = "\u{FFFD}";
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn readable_text_keeps_a_space_where_a_glyph_inside_a_word_was_lost() {
         assert_eq!(readable_text(&format!("caf{MARK}e")), "caf e");
@@ -251,7 +251,7 @@ mod tests {
         assert!(matches!(readable_text("no loss"), std::borrow::Cow::Borrowed(_)));
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn readable_text_reads_a_lost_symbol_glyph_as_a_space() {
         const SYMBOL: &str = "\u{FFFE}";

@@ -361,6 +361,7 @@ pub fn order_on_script_base_lines(
 pub(crate) struct PageContentCache {
     entries: BoundedEntryCache<usize, Arc<Vec<u8>>>,
     generation: u64,
+    unreadable: std::collections::BTreeSet<usize>,
 }
 
 /// Source of [`PageContentCache`] generations: every clear takes a value no other has had, so a
@@ -378,6 +379,7 @@ impl PageContentCache {
         Self {
             entries: BoundedEntryCache::with_byte_budget(max_entries, max_bytes, |data: &Arc<Vec<u8>>| data.capacity()),
             generation: next_page_content_generation(),
+            unreadable: Default::default(),
         }
     }
 
@@ -399,9 +401,21 @@ impl PageContentCache {
         }
     }
 
-    /// Drop every entry and retire the generation a read would have stored under.
+    /// Record a warning only for reads belonging to this cache generation.
+    pub(super) fn note_unreadable(&mut self, page_index: usize, generation: u64) {
+        if generation == self.generation {
+            self.unreadable.insert(page_index);
+        }
+    }
+
+    pub(super) fn unreadable_pages(&self) -> Vec<usize> {
+        self.unreadable.iter().copied().collect()
+    }
+
+    /// Drop content and its warnings together, retiring outstanding reads.
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.unreadable.clear();
         self.generation = next_page_content_generation();
     }
 
@@ -2388,7 +2402,7 @@ impl PdfDocument {
         )
     }
 
-    fn extract_chars_impl(
+    pub(crate) fn extract_chars_impl(
         &self,
         page_index: usize,
         excluded_layers: crate::optional_content::ExcludedLayers,
@@ -3238,19 +3252,25 @@ impl PdfDocument {
         };
 
         let content_data = if let Some(contents_ref_val) = contents_ref.as_reference() {
-            let contents = self.load_object_shared(contents_ref_val)?;
+            let contents = self
+                .load_object_shared(contents_ref_val)
+                .inspect_err(|_| self.note_unreadable_content(page_index, generation))?;
 
             if let Some(contents_array) = contents.as_array() {
-                self.combine_content_array(contents_array, page_index)?
+                self.combine_content_array(contents_array, page_index, generation)?
             } else {
-                self.decode_stream_with_encryption(&contents, contents_ref_val)?
+                let decoded = self.decode_stream_with_encryption(&contents, contents_ref_val);
+                self.check_page_content(page_index, generation, Some(contents_ref_val), &contents, decoded.is_ok());
+                decoded?
             }
         } else if let Some(contents_array) = contents_ref.as_array() {
-            self.combine_content_array(contents_array, page_index)?
+            self.combine_content_array(contents_array, page_index, generation)?
         } else {
             // Direct stream object (rare but possible)
             // For direct objects, use regular decoding (no encryption key) ~keep
-            self.decode_stream(contents_ref)?
+            let decoded = self.decode_stream(contents_ref);
+            self.check_page_content(page_index, generation, None, contents_ref, decoded.is_ok());
+            decoded?
         };
 
         tracing::trace!(target: LOG_TARGET,
@@ -3278,7 +3298,7 @@ impl PdfDocument {
     }
 
     /// Concatenate a /Contents array, decoding each distinct reference once and bounding the combined size.
-    fn combine_content_array(&self, contents_array: &[Object], page_index: usize) -> Result<Vec<u8>> {
+    fn combine_content_array(&self, contents_array: &[Object], page_index: usize, generation: u64) -> Result<Vec<u8>> {
         if contents_array.len() > MAX_PAGE_CONTENT_ITEMS {
             return Err(Error::InvalidPdf(format!(
                 "page {page_index} /Contents array has {} entries (limit {MAX_PAGE_CONTENT_ITEMS})",
@@ -3299,7 +3319,12 @@ impl PdfDocument {
                 } else {
                     let result = self
                         .load_object(ref_val)
-                        .and_then(|content_obj| self.decode_stream_with_encryption(&content_obj, ref_val));
+                        .inspect_err(|_| self.note_unreadable_content(page_index, generation))
+                        .and_then(|content_obj| {
+                            let decoded = self.decode_stream_with_encryption(&content_obj, ref_val);
+                            self.check_page_content(page_index, generation, Some(ref_val), &content_obj, decoded.is_ok());
+                            decoded
+                        });
                     let entry = self
                         .page_content_item_or_warn(result, page_index)
                         .map(std::sync::Arc::new);
@@ -3307,7 +3332,9 @@ impl PdfDocument {
                     entry
                 }
             } else {
-                self.page_content_item_or_warn(self.decode_stream(content_item), page_index)
+                let decoded = self.decode_stream(content_item);
+                self.check_page_content(page_index, generation, None, content_item, decoded.is_ok());
+                self.page_content_item_or_warn(decoded, page_index)
                     .map(std::sync::Arc::new)
             };
             if let Some(decoded) = decoded {
@@ -3614,5 +3641,22 @@ mod order_on_script_base_lines_tests {
             assert_eq!(span.bbox.y, raw[&span.text], "{} raw baseline", span.text);
         }
         assert_eq!(spans.iter().filter(|span| span.sequence == 5).count(), 4);
+    }
+}
+
+#[cfg(test)]
+mod content_warning_generation_tests {
+    use super::PageContentCache;
+
+    #[test]
+    fn retired_reads_cannot_add_or_erase_current_warnings() {
+        let mut cache = PageContentCache::with_byte_budget(2, 1024);
+        let retired = cache.generation();
+        cache.note_unreadable(0, retired);
+        cache.clear();
+        let current = cache.generation();
+        cache.note_unreadable(1, current);
+        cache.note_unreadable(0, retired);
+        assert_eq!(cache.unreadable_pages(), [1]);
     }
 }
