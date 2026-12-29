@@ -274,3 +274,19 @@ fn a_mixed_size_formula_line_does_not_stand_apart() {
         "a formula line mixing base and script sizes does not stand apart"
     );
 }
+
+#[test]
+fn a_mixed_size_running_header_stands_apart() {
+    let next = paragraph_below("In most general applications", 315.0, 515.0, 325.0);
+    for title in ["Perfect Hash Fns", "STRENGTH REDUCTION"] {
+        let mut line = at(title, 432.0, 76.0, 16.0, 342.0);
+        let mut number = line.lines[0].segments[0].clone();
+        number.text = "1".to_string();
+        number.x = 508.0;
+        number.width = 6.0;
+        number.height = 11.0;
+        number.font_size = 11.0;
+        line.lines[0].segments.push(number);
+        assert!(line_stands_apart(&line, &next), "{title}");
+    }
+}
