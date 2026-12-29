@@ -17,6 +17,7 @@ const BOTH_CHECKS: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/bot
 const REPEATED_LINE_3: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_hidden_line_3.pdf");
 const REPEATED_LINE_6: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_hidden_line_6.pdf");
 /// As `REPEATED_LINE_3`, with a line of more than 80 letters and digits.
+#[cfg(feature = "layout-detection")]
 const LONG_LINE: &[u8] = include_bytes!("fixtures/ocr/mixed_structure_4836/repeated_long_hidden_line.pdf");
 /// Three pages that are a picture of prose over the same line as in `LONG_LINE`. Their hidden text layer holds that line.
 const LONG_LINE_UNDER_PROSE: &[u8] =
