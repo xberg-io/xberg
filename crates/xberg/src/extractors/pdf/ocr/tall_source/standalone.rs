@@ -8,8 +8,8 @@ use super::super::pipeline::ocr_config_with_page_rotation_hint;
 use super::super::tall_geometry::{StripLimits, plan_strips};
 use super::policy::standalone_unsupported_reason;
 use super::{
-    FIXED_WORK_BYTES, MAX_SOURCE_PIXELS, MAX_STRIPS, MAX_TILE_SIDE, RecognitionQuality, Source, TILE_BYTES_PER_PIXEL,
-    TextAccumulator, apply_recovery, certified_strip_lines, dictionary_ratio_is_diagnostic,
+    AcceptedReplacement, FIXED_WORK_BYTES, MAX_SOURCE_PIXELS, MAX_STRIPS, MAX_TILE_SIDE, RecognitionQuality, Source,
+    StripReader, TILE_BYTES_PER_PIXEL, TextAccumulator, certified_strip_lines_in_frame, dictionary_ratio_is_diagnostic,
     should_replace_with_source_evidence,
 };
 use crate::core::config::{ExtractionConfig, OcrConfig};
@@ -55,7 +55,7 @@ enum StandaloneSkip {
 ///
 /// Returns `true` when the strip read was accepted. A skip leaves the preprocessing metadata
 /// in place and records why the source strips were not used.
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) async fn try_replace_standalone(
     original: &mut ExtractedDocument,
     bytes: &[u8],
@@ -119,7 +119,7 @@ pub(crate) async fn try_replace_standalone(
         &source,
         &rows,
         &ink_rows,
-        backend,
+        StripReader::new(backend, config.plugins()),
         &mut strip_config,
         cancelled,
         warnings,
@@ -140,12 +140,17 @@ pub(crate) async fn try_replace_standalone(
         skip(original, StandaloneSkip::Rejected);
         return Ok(false);
     }
-    apply_recovery(original, recovered, 0, strips);
-    super::note_flat_structure(original, config, 0);
+    AcceptedReplacement {
+        recovered,
+        page: 0,
+        strips,
+        pdf_frame: None,
+    }
+    .apply(original, config);
     Ok(true)
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn note_standalone_skipped(original: &mut ExtractedDocument, bounds: &StandaloneFrame, why: StandaloneSkip) {
     let reason: Cow<'static, str> = match why {
         StandaloneSkip::Config(reason) => Cow::Borrowed(reason),
@@ -176,7 +181,7 @@ fn note_standalone_skipped(original: &mut ExtractedDocument, bounds: &Standalone
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn plan_source_strips(
     source: &Source,
     available: usize,
@@ -239,7 +244,7 @@ fn plan_source_strips(
     (rows.len() >= 2).then_some((rows, ink_rows))
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn strip_ocr_config(
     plugins: &crate::plugins::set::PluginSet,
     ocr: &OcrConfig,
@@ -267,12 +272,12 @@ fn strip_ocr_config(
     strip
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 async fn read_strips(
     source: &Source,
     rows: &[Range<u32>],
     ink_rows: &[Range<u32>],
-    backend: &Arc<dyn OcrBackend>,
+    reader: StripReader<'_>,
     strip_config: &mut OcrConfig,
     cancelled: impl Fn() -> bool,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -292,7 +297,7 @@ async fn read_strips(
         if !strip_config.admit_optional_read() {
             return Ok(None);
         }
-        let result = match backend.process_image_owned(bytes::Bytes::from(png), strip_config).await {
+        let result = match reader.read(png, strip_config).await {
             Ok(result) => result,
             Err(error @ crate::XbergError::Cancelled) => return Err(error),
             Err(error) => {
@@ -303,17 +308,17 @@ async fn read_strips(
         if cancelled() {
             return Err(crate::XbergError::Cancelled);
         }
-        if !certified_strip_lines(&result, source.width, rows, ink_rows) {
+        if !certified_strip_lines_in_frame(&result.document, result.processed_size, source.width, rows, ink_rows) {
             return Ok(None);
         }
-        if !output.add(result) {
+        if !output.add(result.document) {
             return Ok(None);
         }
     }
     Ok(Some((output, rows.len())))
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn standalone_budget(config: &ExtractionConfig, ocr: &OcrConfig, bounds: &StandaloneFrame) -> Option<usize> {
     let defaults = crate::extractors::security::SecurityLimits::default();
     let limits = config.security_limits.as_ref().unwrap_or(&defaults);
@@ -326,7 +331,7 @@ fn standalone_budget(config: &ExtractionConfig, ocr: &OcrConfig, bounds: &Standa
     byte_limit.checked_sub(read_bytes)?.checked_sub(FIXED_WORK_BYTES)
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn decode_gray(
     bytes: &[u8],
     (width, height): (u32, u32),
@@ -349,7 +354,7 @@ fn decode_gray(
 }
 
 /// The downscaled read's frame, as recorded by OCR preprocessing.
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 struct StandaloneFrame {
     dimensions: (u32, u32),
     processed: (u32, u32),
@@ -359,7 +364,7 @@ struct StandaloneFrame {
     original_dpi: (f64, f64),
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 impl StandaloneFrame {
     fn from_read(original: &ExtractedDocument) -> Option<Self> {
         let metadata = original.metadata.image_preprocessing.as_ref()?;
@@ -425,7 +430,7 @@ impl StandaloneFrame {
 mod tests {
     use super::*;
 
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     fn png(color: image::ExtendedColorType, (width, height): (u32, u32), samples: &[u8]) -> Vec<u8> {
         use image::ImageEncoder;
         let mut encoded = Vec::new();
@@ -435,7 +440,7 @@ mod tests {
         encoded
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     #[test]
     fn decode_gray_returns_the_source_luma_samples() {
         let limits = crate::extractors::security::SecurityLimits::default();
@@ -445,7 +450,7 @@ mod tests {
         assert_eq!(decode_gray(&rgb, (1, 2), &limits), Some(vec![255, 0]));
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     #[test]
     fn decode_gray_refuses_a_mismatched_frame_or_an_over_budget_source() {
         let gray = png(image::ExtendedColorType::L8, (3, 2), &[0; 6]);

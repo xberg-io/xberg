@@ -12,8 +12,9 @@ setup() {
 	cd "$XBERG_WORK" || return
 	mkdir -p temporary tessdata
 	export TMPDIR="$XBERG_WORK/temporary"
-	unset WRONG_TOKENS ACCEPT_INVALID CHECKSUM_FAILURE DOWNLOAD_FAILURE OCR_FAILURE
+	unset WRONG_TOKENS ACCEPT_INVALID CHECKSUM_FAILURE DOWNLOAD_FAILURE OCR_FAILURE LEGACY_CURL
 	xberg_stub curl \
+		'if [ "$*" = "--retry-all-errors --version" ]; then exit "${LEGACY_CURL:-0}"; fi' \
 		'printf "curl %s\n" "$*" >>"$XBERG_TRACE"' \
 		'[ "${DOWNLOAD_FAILURE:-0}" = 0 ] || exit "$DOWNLOAD_FAILURE"' \
 		'while [ "$1" != -o ]; do shift; done; target="$2"' \
@@ -66,6 +67,14 @@ run_fixture() {
 	[ "$(grep -c '^ocr ' "$XBERG_TRACE")" -eq 2 ]
 	grep -F -- "--tessdata-dir $XBERG_WORK/tessdata -l eng --psm 3" "$XBERG_TRACE"
 	[ "$(find temporary -mindepth 1 | wc -l)" -eq 0 ]
+}
+
+@test "OCR fixture should keep baseline retry controls on legacy curl" {
+	export LEGACY_CURL=2
+	run_fixture
+	xberg_assert_status 0
+	[ "$(grep -c '^curl --retry 8 --retry-max-time 300 --max-time 120 -fsSL -o ' "$XBERG_TRACE")" -eq 3 ]
+	[ "$(grep -c '^verified ' "$XBERG_TRACE")" -eq 3 ]
 }
 
 @test "OCR fixture should use shasum fallback when sha256sum is unavailable" {

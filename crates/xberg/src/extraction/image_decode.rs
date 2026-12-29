@@ -563,11 +563,7 @@ pub(crate) fn decode_standard_rgb8_with_additional_live_bytes_and_security_limit
     decode_standard_rgb8(bytes, limits, additional_live_bytes)
 }
 
-#[cfg(any(
-    feature = "qr-codes",
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")),
-    test
-))]
+#[cfg(any(feature = "qr-codes", pdf_ocr, test))]
 pub(crate) fn decode_standard_luma8_with_security_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
@@ -652,10 +648,7 @@ const DARK_INK_ONE_IN: usize = 500;
 /// readable to an OCR engine that ignores alpha.
 #[cfg(all(
     feature = "image-encode",
-    any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    )
+    any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr)
 ))]
 const MIXED_INK_BACKGROUND: u8 = 152;
 
@@ -679,10 +672,7 @@ pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::Dynami
 /// so a shape drawn only by faint alpha still counts.
 #[cfg(all(
     feature = "image-encode",
-    any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    )
+    any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr)
 ))]
 fn visible_alpha_floor(rgba: &image::RgbaImage) -> u8 {
     if rgba.pixels().any(|pixel| pixel[3] >= VISIBLE_ALPHA) {
@@ -698,10 +688,7 @@ fn visible_alpha_floor(rgba: &image::RgbaImage) -> u8 {
 /// so faint shadows and antialiasing below the bar do not count as colour content.
 #[cfg(all(
     feature = "image-encode",
-    any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    )
+    any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr)
 ))]
 fn visible_pixels_are_one_color(rgba: &image::RgbaImage) -> bool {
     let min_alpha = visible_alpha_floor(rgba);
@@ -716,10 +703,7 @@ fn visible_pixels_are_one_color(rgba: &image::RgbaImage) -> bool {
 /// on a light canvas and its stored hidden colour is the page colour rather than filler black.
 #[cfg(all(
     feature = "image-encode",
-    any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    )
+    any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr)
 ))]
 fn hidden_canvas_is_light(rgba: &image::RgbaImage) -> bool {
     let (light, total) = rgba
@@ -745,10 +729,7 @@ fn hidden_canvas_is_light(rgba: &image::RgbaImage) -> bool {
 /// light-only labels invisible on white.
 #[cfg(all(
     feature = "image-encode",
-    any(
-        all(feature = "ocr", feature = "tokio-runtime"),
-        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-    )
+    any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr)
 ))]
 fn content_backgrounds(rgba: &image::RgbaImage) -> &'static [u8] {
     let min_alpha = visible_alpha_floor(rgba);
@@ -814,10 +795,7 @@ fn flatten_rgba(rgba: &image::RgbaImage, has_color: bool) -> Option<image::Dynam
 
 /// The samples of a picture with a pixel that is not opaque, and whether it has colour. `None` for
 /// every other picture, and when the picture cannot be decoded within `limits`.
-#[cfg(any(
-    all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-))]
+#[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
 fn transparent_samples(data: &[u8], limits: &SecurityLimits) -> Option<(image::RgbaImage, bool)> {
     let budget = ImageDecodeBudget::from_security_limits(limits);
     if !probe_standard_image(data, budget, None).is_ok_and(|probe| probe.color_type.has_alpha()) {
@@ -840,10 +818,7 @@ fn transparent_samples(data: &[u8], limits: &SecurityLimits) -> Option<(image::R
     })
 }
 
-#[cfg(any(
-    all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-))]
+#[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
 fn png_for_ocr(flattened: &image::DynamicImage) -> Option<bytes::Bytes> {
     let mut png = Vec::new();
     match flattened.write_to(&mut Cursor::new(&mut png), ImageFormat::Png) {
@@ -860,10 +835,7 @@ fn png_for_ocr(flattened: &image::DynamicImage) -> Option<bytes::Bytes> {
 /// layer keeps the background its ink contrasts with; a content-bearing picture composites onto
 /// the background its dark and light ink need, so transparent pixels stored as black do not turn
 /// dark labels invisible.
-#[cfg(any(
-    all(test, feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-))]
+#[cfg(any(all(test, feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
 pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> bytes::Bytes {
     transparent_samples(data, limits)
         .and_then(|(rgba, has_color)| first_rendering(&rgba, has_color))
@@ -872,10 +844,7 @@ pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits
 }
 
 /// The picture on the background of its first read.
-#[cfg(any(
-    all(feature = "ocr", feature = "tokio-runtime"),
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
-))]
+#[cfg(any(all(feature = "ocr", feature = "tokio-runtime"), pdf_ocr))]
 fn first_rendering(rgba: &image::RgbaImage, has_color: bool) -> Option<image::DynamicImage> {
     if visible_pixels_are_one_color(rgba) {
         flatten_rgba(rgba, has_color)

@@ -453,7 +453,7 @@ mod offload_probe {
             .push((input_len, std::thread::current().id()));
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     pub(super) fn thread_for(input_len: usize) -> Option<ThreadId> {
         RUNS.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -602,7 +602,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn large_source_is_extracted_off_the_async_worker_and_small_source_inline() {
         use crate::core::runtime::{OFFLOAD_MIN_TEXT_BYTES, block_on_shared_runtime};

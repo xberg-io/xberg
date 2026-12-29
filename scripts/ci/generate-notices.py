@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -147,15 +148,15 @@ def crate_inventory(root: Path, graphs: list[sources.Graph]) -> list[tuple[str, 
 def package_index(root: Path, graphs: list[sources.Graph]) -> dict[tuple[str, str], dict[str, object]]:
     """Map each resolved crate to its manifest path and license expression."""
     index: dict[tuple[str, str], dict[str, object]] = {}
-    workspaces: set[str] = set()
     for graph in graphs:
-        metadata = json.loads(
-            run_cargo(["metadata", "--locked", "--format-version", "1", "--manifest-path", graph.manifest], root)
-        )
-        workspace = metadata["workspace_root"]
-        if workspace in workspaces:
-            continue
-        workspaces.add(workspace)
+        arguments = ["metadata", "--locked", "--format-version", "1", "--manifest-path", graph.manifest]
+        if graph.features:
+            arguments += ["--features", graph.features]
+        if graph.target:
+            arguments += ["--filter-platform", graph.target]
+        metadata = json.loads(run_cargo(arguments, root))
+        # Different graphs in the same workspace can enable different optional
+        # dependencies. Index every resolved graph, including those variants.
         for package in metadata["packages"]:
             index[(package["name"], package["version"])] = package
     return index
@@ -192,14 +193,28 @@ def collect_crates(root: Path, graphs: list[sources.Graph], spdx: dict[str, sour
     crates = []
     for name, version in crate_inventory(root, graphs):
         package = index.get((name, version))
-        if package is None:
-            directory = registry_directory(name, version)
-            expression = ""
-        else:
-            directory = Path(str(package["manifest_path"])).parent
-            expression = str(package.get("license") or "")
+        manifest = (
+            Path(str(package["manifest_path"]))
+            if package is not None
+            else registry_directory(name, version) / "Cargo.toml"
+        )
+        directory = manifest.parent
         files = license_files(directory)
-        declared = package.get("license_file") if package else None
+        # Native sys crates may explicitly package a bundled library's license below
+        # the crate root. Cargo metadata also omits some target-specific packages.
+        declared_package = {}
+        if package is None or not files:
+            with manifest.open("rb") as stream:
+                declared_package = tomllib.load(stream)["package"]
+            for included in declared_package.get("include", []):
+                # Cargo's leading slash anchors an include to this crate directory.
+                relative = Path(included.lstrip("/"))
+                if relative.name.lower().startswith(LICENSE_FILE_PREFIXES):
+                    path = directory / relative
+                    if path.is_file() and path.resolve().is_relative_to(directory.resolve()) and path not in files:
+                        files.append(path)
+        expression = str((package or {}).get("license") or declared_package.get("license") or "")
+        declared = (package or {}).get("license_file") or declared_package.get("license-file")
         if declared:
             declared_path = directory / str(declared)
             if declared_path.is_file() and declared_path not in files:

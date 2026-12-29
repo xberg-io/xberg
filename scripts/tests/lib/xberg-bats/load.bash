@@ -20,7 +20,7 @@
 export XBERG_BATS_LIB_VERSION=1
 
 # Minimum number of commands a shadowed system mirror must contain. A mirror of nothing would
-# make every test in the file pass for the wrong reason -- the script under test would find none
+# make every test in the file pass for the wrong reason — the script under test would find none
 # of the utilities it needs and fail for an unrelated cause. Same idea as the enterprise
 # reachability gate's MINIMUM_COMMAND_PATHS. ~keep
 : "${XBERG_SYS_BIN_MINIMUM:=40}"
@@ -60,7 +60,7 @@ xberg_setup_workspace() {
 #
 # Use this when the test is about what the script DOES and the host's real utilities are fine.
 # When the script instead PROBES for a command (`command -v gh`) and the branch it takes is the
-# thing under test, use xberg_setup_isolated + xberg_shadow_system_path_without: prepending
+# thing under test, use xberg_setup_isolated + xberg_shadow_system_path_without. Prepending
 # cannot express "the host does not supply gh", and the probe will find the runner's copy.
 xberg_setup() {
   xberg_setup_isolated
@@ -71,7 +71,7 @@ xberg_setup() {
 xberg_setup_isolated() {
   export XBERG_STUB_BIN="$BATS_TEST_TMPDIR/stub-bin"
   export XBERG_WORK="$BATS_TEST_TMPDIR/work"
-  # Path only -- deliberately not created. A trace file that exists before the run cannot
+  # Path only — deliberately not created. A trace file that exists before the run cannot
   # distinguish "the command was never called" from "the command wrote nothing". ~keep
   export XBERG_TRACE="$BATS_TEST_TMPDIR/trace"
 
@@ -116,7 +116,7 @@ xberg_stub_trace() {
 
 # A curl that fails loudly if anything invokes it.
 #
-# This is how a test proves a code path is offline -- a cache hit, an early return, an
+# This is how a test proves a code path is offline — a cache hit, an early return, an
 # already-installed short circuit. Asserting "the output looks right" cannot distinguish a cache
 # hit from a silent re-download; a curl that cannot run can.
 xberg_stub_curl_offline() {
@@ -125,7 +125,7 @@ xberg_stub_curl_offline() {
     'exit 99'
 }
 
-# A curl that writes the given text to its --output/-o target, or to stdout when there is none.
+# A curl that writes the given text to its `--output`/-o target, or to stdout when there is none.
 # shellcheck disable=SC2016  # the stub body must expand when the STUB runs, not now
 xberg_stub_curl_body() {
   local body="$1"
@@ -145,7 +145,7 @@ xberg_stub_curl_body() {
     'exit 0'
 }
 
-# A curl that copies a real file to its --output/-o target.
+# A curl that copies a real file to its `--output`/-o target.
 #
 # Generalises the trick in ensure-gh's suite: the fixture is a genuine archive built in setup,
 # so the script's `tar` handling is exercised for real rather than mocked away. That is how a
@@ -194,13 +194,13 @@ xberg_capture_real() {
 # rebuilding a few thousand symlinks per test is pure wall-clock.
 #
 # An allow-list was tried first and was the wrong shape. What these tests need is not "the script
-# may use exactly these ten utilities" -- that guesses at an implementation detail and breaks the
+# may use exactly these ten utilities" — that guesses at an implementation detail and breaks the
 # moment the script reaches for one more. What they need is "the host does not supply gh", with
 # an otherwise realistic system underneath. Naming the excluded command states that directly.
 #
-# The alternative, PATH="$STUB_BIN:/usr/bin:/bin", states nothing: a script that decides whether
+# The alternative, PATH="$STUB_BIN:/usr/bin:/bin", states nothing. A script that decides whether
 # to download by probing `command -v gh` finds the runner's copy on ubuntu and not on macOS, so
-# the probe takes the wrong branch on one of them -- green locally, red in CI. ~keep
+# the probe takes the wrong branch on one of them — green locally, red in CI. ~keep
 xberg_shadow_system_path_without() {
   [ "$#" -gt 0 ] || {
     printf 'xberg_shadow_system_path_without: name at least one command to exclude\n' >&2
@@ -232,7 +232,7 @@ xberg_shadow_system_path_without() {
   done
 
   # A mirror that came out empty would also satisfy the loop above, and every test would then
-  # pass because the script found none of the utilities it needs -- the right answer for the
+  # pass because the script found none of the utilities it needs — the right answer for the
   # wrong reason. ~keep
   local mirrored
   mirrored="$(find "$XBERG_SYS_BIN" -maxdepth 1 -type l | wc -l | tr -d '[:space:]')"

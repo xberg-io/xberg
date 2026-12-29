@@ -20,7 +20,7 @@ use super::native_auto_route;
 ))]
 use super::native_layout_readers_configured;
 use super::page_model::{MarkdownLayout, MixedOcrPages, NativeExtraction, WholePageOcr};
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 use super::picture_layer;
 use super::{
     PageOcrLayoutContext, automatic_ocr_backend_is_registered, extraction_method_after_mixed_ocr,
@@ -50,7 +50,7 @@ pub(super) struct OcrRoutingState {
     /// Pages whose text layer an OCR read proved wrong, so their native tables never print. ~keep
     pub(super) refused_layer_pages: Vec<u32>,
     pub(super) structured_pages: Option<ahash::AHashMap<u32, InternalDocument>>,
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(super) picture_pages: ahash::AHashMap<u32, picture_layer::RetainedPicturePage>,
     pub(super) page_rasters: Option<Vec<crate::types::ExtractedImage>>,
     pub(super) formulas: Vec<crate::types::Formula>,
@@ -256,7 +256,7 @@ async fn read_symbol_layer_pages(
         return Ok((native_text, ExtractionMethod::Native));
     };
     let config = route.config;
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     if let Some(token) = config.runtime.cancel_token.as_ref() {
         token.pace_page_reads();
     }
@@ -271,7 +271,7 @@ async fn read_symbol_layer_pages(
         (&[], &[]),
     );
     // The page loop paces itself. This bound is for a read that does not come back. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let run = match config
         .runtime
         .cancel_token
@@ -301,7 +301,7 @@ async fn read_symbol_layer_pages(
         }
         None => run.await,
     };
-    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(not(async_native))]
     let run = run.await;
     match run {
         Ok(mixed_run) => Ok(adopt_mixed_run(routing, mixed_run)),
@@ -334,6 +334,7 @@ async fn route_force_ocr(
     routing: &mut OcrRoutingState,
     native_text: String,
 ) -> Result<(String, ExtractionMethod)> {
+    routing.refused_layer_pages = route.outlined_ocr_pages.covered_layer.clone();
     let (content, config, path, layout_pages) = (route.content, route.config, route.path, route.layout_pages);
     let run = run_ocr_with_layout_pages(
         content,
@@ -341,8 +342,8 @@ async fn route_force_ocr(
         path,
         PageOcrLayoutContext {
             pages: layout_pages,
-            hints: None,
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            hints: super::unmapped_text_hints(route.pdf_metadata),
+            #[cfg(feature = "layout-detection")]
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
         },
         #[cfg(feature = "layout-detection")]
@@ -477,13 +478,19 @@ async fn route_force_ocr_pages(
     let (content, config, layout_pages, boundaries) =
         (route.content, route.config, route.layout_pages, route.boundaries);
     routing.refused_layer_pages = route.outlined_ocr_pages.covered_layer.clone();
+    let unmapped_pages = route
+        .pdf_metadata
+        .pdf_specific
+        .fabricated_text_pages
+        .as_deref()
+        .unwrap_or(&[]);
     Ok(if !ocr_pages.is_empty() {
         if let Some(bounds) = boundaries {
             if !bounds.is_empty() {
                 let mixed_run = ocr::extract_mixed_ocr_native_with_band_pages(
                     &native_text,
                     bounds,
-                    (ocr_pages, &[]),
+                    (ocr_pages, unmapped_pages),
                     content,
                     config,
                     layout_pages,
@@ -517,8 +524,14 @@ async fn route_scanned_pages(
     route: &OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
     native_text: String,
-    scanned_pages: Vec<u32>,
+    mut scanned_pages: Vec<u32>,
 ) -> Result<(String, ExtractionMethod)> {
+    // A covered table can be missed by scan detection. Read it as well, and
+    // prevent the covered native layer from being restored during reconciliation.
+    routing.refused_layer_pages = route.outlined_ocr_pages.covered_layer.clone();
+    scanned_pages.extend(routing.refused_layer_pages.iter().copied());
+    scanned_pages.sort_unstable();
+    scanned_pages.dedup();
     Ok(
         // A scanner's invisible sidecar passes the gate below, so detected
         // pages are selected before it runs. ~keep
@@ -554,7 +567,7 @@ async fn read_scanned_pages(
     // EXPLICIT sites (`force_ocr_pages` above, `ocr_inline_images`) keep their
     // hard error, because there the caller asked for something the build cannot
     // do. See GH#1610. ~keep
-    let selected_run = ocr::extract_mixed_ocr_native_with_layout_pages(
+    let selected_run = ocr::extract_mixed_ocr_native_with_band_pages(
         &native_text,
         bounds,
         (
@@ -568,7 +581,10 @@ async fn read_scanned_pages(
         content,
         config,
         layout_pages,
-        (&[], &[]),
+        ocr::NativeKeptPages {
+            refused_layer: &route.outlined_ocr_pages.covered_layer,
+            ..Default::default()
+        },
     )
     .await;
     Ok(match selected_run {
