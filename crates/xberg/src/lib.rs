@@ -186,7 +186,8 @@ pub mod utils;
 #[cfg(feature = "pdf")]
 pub(crate) mod script_run;
 
-pub(crate) mod security;
+/// Resource limits and budgets shared by document extractors.
+pub mod security;
 
 #[cfg(any(feature = "ocr", feature = "pdf", paddle_ocr))]
 pub(crate) mod table_core;
