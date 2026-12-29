@@ -85,6 +85,15 @@ def probe(cli: Path, pdf: Path, name: str) -> None:
     result = subprocess.run(args, capture_output=True, timeout=180, check=True)
     patterns = {
         "native": r"raw_strict=[0-9]+ raw_bordered=[0-9]+ admitted_strict=[0-9]+ admitted_bordered=[0-9]+",
+        "grids": r"available=[01] grids=[0-9]+ shapes=[0-9]+",
+        "frame": (
+            r"raw_rgb=[01] preprocessed=[01] rotate=[01] rotate_unavailable=[01] "
+            r"rotate_failed=[01] primary_tsv=[01] identity=[01]"
+        ),
+        "deskew": r"available=[01] rotated=[01]",
+        "mixed": r"supplied_layout=[01] rendered_pages=[0-9]+",
+        "batch": r"detached=[01] content=[01]",
+        "render": r"pdf_rotate=[0-9]+ crop_used=0 zero_origin=[01]",
         "clusters": r"merged=[01] count=[0-9]+",
         "region": r"merged=[01] index=[0-9]+ words=[0-9]+ a=[0-9]+ b=[0-9]+ prose=[0-9]+",
         "ocr": r"scan=[01] words=[0-9]+ oriented=[01] regions=[0-9]+",
@@ -96,7 +105,7 @@ def probe(cli: Path, pdf: Path, name: str) -> None:
         if prefix == f"probe5708_{stage}" and stage in patterns and re.fullmatch(patterns[stage], counts):
             observed.add(stage)
             print(f"probe5708_{stage} case={name} {counts}")  # noqa: T201
-    if not {"native", "ocr"} <= observed:
+    if not {"native", "ocr", "grids", "frame"} <= observed:
         raise RuntimeError("required stage receipts are missing")
     data = json.loads(result.stdout)["result"]
     if isinstance(data, list):

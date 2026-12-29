@@ -25,7 +25,10 @@ jobs:
           git diff --quiet "$product" HEAD -- . \
             ':(exclude).github/workflows/ci-e2e.yaml' \
             ':(exclude)scripts/ci/probe_5708_outlined_tables.py' \
-            ':(exclude)5708-table-receipts.patch'
+            ':(exclude)5708-table-receipts.patch' \
+            ':(exclude)5708-native-rule-receipt.patch'
+          git apply --check 5708-native-rule-receipt.patch
+          git apply 5708-native-rule-receipt.patch
           git apply --check 5708-table-receipts.patch
           git apply 5708-table-receipts.patch
 
@@ -73,4 +76,6 @@ jobs:
             test "$(grep -cE "^probe5708 case=$fixture tables=[0-9]+ shapes=[0-9]+ prose_in=[0-5] prose_out=[0-5]$" "$RUNNER_TEMP/outlined-pdf-counts")" = 1
           done
           grep -E '^probe5708 case=(wide|close) tables=[0-9]+ shapes=[0-9]+ prose_in=[0-5] prose_out=[0-5]$' "$RUNNER_TEMP/outlined-pdf-counts"
-          grep -E '^probe5708_(native|clusters|region|ocr) case=(wide|close)( [a-z_]+=[0-9]+)+$' "$RUNNER_TEMP/outlined-pdf-counts"
+          grep -qx 'probe5708 case=wide tables=2 shapes=1 prose_in=5 prose_out=0' "$RUNNER_TEMP/outlined-pdf-counts"
+          grep -qx 'probe5708 case=close tables=1 shapes=0 prose_in=5 prose_out=0' "$RUNNER_TEMP/outlined-pdf-counts"
+          grep -E '^probe5708_(native|clusters|region|ocr|grids|frame|deskew|mixed|batch|render) case=(wide|close)( [a-z_]+=[0-9]+)+$' "$RUNNER_TEMP/outlined-pdf-counts"

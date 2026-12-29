@@ -1,0 +1,166 @@
+diff --git a/crates/xberg-native-pdf/src/document/tables/source_ownership.rs b/crates/xberg-native-pdf/src/document/tables/source_ownership.rs
+index cb57a2c40827eb0dbb15b97bc93e79259f9df86f..eab30886ba5f6ff99fb22d12441d99142991045a 100644
+--- a/crates/xberg-native-pdf/src/document/tables/source_ownership.rs
++++ b/crates/xberg-native-pdf/src/document/tables/source_ownership.rs
+@@ -94,6 +94,13 @@ impl PdfDocument {
+         Ok((paths, tables))
+     }
+
++    /// Return candidate ruled grid tracks from already extracted page paths, as ascending X and Y
++    /// coordinates in PDF space. These tracks do not claim text or certify the raster frame.
++    #[doc(hidden)]
++    pub fn provisional_ruled_grid_tracks(paths: &[crate::elements::PathContent]) -> Option<Vec<[Vec<f32>; 2]>> {
++        crate::structure::spatial_table_detector::complete_stroked_grids(paths)
++    }
++
+     /// Run native table detection with paths already extracted from this page.
+     #[doc(hidden)]
+     pub fn extract_tables_with_wide_source_recovery_from_paths(
+diff --git a/crates/xberg-native-pdf/src/structure/spatial_table_detector.rs b/crates/xberg-native-pdf/src/structure/spatial_table_detector.rs
+index e2fa1cab81ec0334801687a961bb18a689c324f5..3e6e1eb57e1f19d23c42bce79c501000f66330ae 100644
+--- a/crates/xberg-native-pdf/src/structure/spatial_table_detector.rs
++++ b/crates/xberg-native-pdf/src/structure/spatial_table_detector.rs
+@@ -16,6 +16,7 @@ mod filled_cells;
+ mod grid_projection;
+ mod header_bands;
+ mod horizontal_rules;
++mod outlined_rule_grids;
+ mod painted_double_rule_grid;
+ mod source_headers;
+ mod source_spanned_rows;
+@@ -26,6 +27,7 @@ use grid_projection::{extract_cell_text, grid_to_table};
+ #[cfg(test)]
+ use horizontal_rules::x_coherent_rule_families;
+ use horizontal_rules::{tables_from_horizontal_edges, tables_from_leftover_rules};
++pub(crate) use outlined_rule_grids::complete_stroked_grids;
+
+ /// Disjoint-set (union-find) with path compression.
+ struct UnionFind {
+diff --git a/crates/xberg-native-pdf/src/structure/spatial_table_detector/outlined_rule_grids.rs b/crates/xberg-native-pdf/src/structure/spatial_table_detector/outlined_rule_grids.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7310a29aba8c50703b660674eaac1335aad50e44
+--- /dev/null
++++ b/crates/xberg-native-pdf/src/structure/spatial_table_detector/outlined_rule_grids.rs
+@@ -0,0 +1,122 @@
++//! Geometry-only candidates from simple, independently closed grids of solid strokes.
++
++use super::{Edge, GridCells, TableDetectionConfig, build_cells_from_intersections, find_intersections};
++use super::{group_cells_into_tables, table_groups_from_cells};
++use crate::elements::{PathContent, PathOperation};
++
++const MAX_PATHS: usize = 4096;
++const MAX_RULES_PER_AXIS: usize = 24;
++
++/// Return ascending X and Y tracks for each complete grid. Ignore fills and refuse partial
++/// partitions of the selected strokes. No clipping, visibility or OCR-frame proof is implied.
++pub(crate) fn complete_stroked_grids(paths: &[PathContent]) -> Option<Vec<[Vec<f32>; 2]>> {
++    let (horizontal, vertical) = axis_strokes(paths)?;
++    let crossings = find_intersections(&horizontal, &vertical);
++    let cells = build_cells_from_intersections(&crossings, &horizontal, &vertical, &[]);
++    let groups = group_cells_into_tables(&cells);
++    let grid = GridCells {
++        cells,
++        groups,
++        v_edges: Vec::new(),
++        cells_are_intersections: true,
++    };
++    let candidates = table_groups_from_cells(&grid, &TableDetectionConfig::strict());
++    if candidates.len() != grid.groups.len() || candidates.len() < 2 {
++        return None;
++    }
++
++    let mut result: Vec<[Vec<f32>; 2]> = Vec::with_capacity(candidates.len());
++    for (cells, xs, ys, columns) in candidates {
++        let bounds = |tracks: &[f32]| [tracks[0], tracks[tracks.len() - 1]];
++        let [left, right] = bounds(&xs);
++        let [bottom, top] = bounds(&ys);
++        if ys.len() < 3
++            || cells.len() != columns * (ys.len() - 1)
++            || !xs.windows(2).all(|x| {
++                ys.windows(2).all(|y| {
++                    cells
++                        .iter()
++                        .any(|cell| [cell.x1, cell.y1, cell.x2, cell.y2] == [x[0], y[0], x[1], y[1]])
++                })
++            })
++            || result.iter().any(|[previous_x, previous_y]| {
++                let [previous_left, previous_right] = bounds(previous_x);
++                let [previous_bottom, previous_top] = bounds(previous_y);
++                left <= previous_right && previous_left <= right && bottom <= previous_top && previous_bottom <= top
++            })
++            || !has_full_tracks(&horizontal, &ys, left, right)
++            || !has_full_tracks(&vertical, &xs, bottom, top)
++        {
++            return None;
++        }
++        result.push([xs, ys]);
++    }
++    // Every selected stroke must belong to exactly one grid. An overhanging rail, a
++    // crossing between grids, or a duplicate stroke leaves the partition unproved.
++    let horizontal_tracks: usize = result.iter().map(|[_, ys]| ys.len()).sum();
++    let vertical_tracks: usize = result.iter().map(|[xs, _]| xs.len()).sum();
++    (horizontal_tracks == horizontal.len() && vertical_tracks == vertical.len()).then_some(result)
++}
++
++fn axis_strokes(paths: &[PathContent]) -> Option<(Vec<Edge>, Vec<Edge>)> {
++    if paths.len() > MAX_PATHS {
++        return None;
++    }
++    let mut horizontal = Vec::new();
++    let mut vertical = Vec::new();
++    for path in paths {
++        let &[PathOperation::MoveTo(x0, y0), PathOperation::LineTo(x1, y1)] = path.operations.as_slice() else {
++            continue;
++        };
++        if !path.has_stroke() || path.has_fill() || !path.is_table_primitive() {
++            continue;
++        }
++        let (left, right) = (x0.min(x1), x0.max(x1));
++        let (bottom, top) = (y0.min(y1), y0.max(y1));
++        if ![x0, x1, y0, y1].into_iter().all(f32::is_finite)
++            || !(0.0..=2.0).contains(&path.stroke_width)
++            || path.dash_pattern.is_some()
++            || path.matrix.is_some()
++            || path.layer.is_some()
++            || [left, bottom, right, top] != [path.bbox.left(), path.bbox.top(), path.bbox.right(), path.bbox.bottom()]
++        {
++            return None;
++        }
++        let (axis, edge) = if y0 == y1 && x0 != x1 {
++            (
++                &mut horizontal,
++                Edge {
++                    coord: y0,
++                    start: left,
++                    end: right,
++                },
++            )
++        } else if x0 == x1 && y0 != y1 {
++            (
++                &mut vertical,
++                Edge {
++                    coord: x0,
++                    start: bottom,
++                    end: top,
++                },
++            )
++        } else {
++            return None;
++        };
++        if axis.len() == MAX_RULES_PER_AXIS {
++            return None;
++        }
++        axis.push(edge);
++    }
++    Some((horizontal, vertical))
++}
++
++fn has_full_tracks(edges: &[Edge], tracks: &[f32], start: f32, end: f32) -> bool {
++    tracks.iter().all(|coord| {
++        edges
++            .iter()
++            .filter(|edge| edge.coord == *coord && edge.start == start && edge.end == end)
++            .count()
++            == 1
++    })
++}

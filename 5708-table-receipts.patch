@@ -1,14 +1,122 @@
+--- a/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+@@ -3125,10 +3125,19 @@
+         };
+         #[cfg(not(feature = "layout-detection"))]
+         let batch_render = self.render_batch_pages(render_pages, &security_limits).await;
++        #[cfg(feature = "layout-detection")]
++        let supplied_layout = self.layout_images_for_mixed().is_some();
++        #[cfg(not(feature = "layout-detection"))]
++        let supplied_layout = false;
+         let (page_images, render_failures, batch_raster_dpis) = match batch_render {
+             Ok(rendered) => rendered,
+             Err(error) => return self.stop_or_fail_batch(batch_start, error),
+         };
++        eprintln!(
++            "probe5708_mixed supplied_layout={} rendered_pages={}",
++            u8::from(supplied_layout),
++            page_images.len()
++        );
+         self.raster_dpis.extend(batch_raster_dpis);
+         let mut budget_refused: Vec<(usize, crate::XbergError)> = Vec::new();
+         for (page_idx, error) in render_failures {
+--- a/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/reads.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/reads.rs
+@@ -50,6 +50,7 @@
+         batch_start: usize,
+         rendered: &RenderedBatch<'_>,
+     ) -> OcrRunResult<(Self, BatchReads)> {
++        eprintln!("probe5708_batch detached={} content={}", u8::from(self.detached_page.is_some()), u8::from(self.content.is_some()));
+         let Self {
+             mut content,
+             mut images,
+--- a/crates/xberg/src/ocr/preprocessing.rs
++++ b/crates/xberg/src/ocr/preprocessing.rs
+@@ -257,6 +257,7 @@
+
+ fn deskew_if_enabled(pix: Pix, enabled: bool) -> Pix {
+     if !enabled || pix.depth() != 1 {
++        eprintln!("probe5708_deskew available=1 rotated=0");
+         return pix;
+     }
+     if pix
+@@ -265,10 +266,16 @@
+     {
+         #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+         geometry_evidence::record(true);
++        eprintln!("probe5708_deskew available=1 rotated=0");
+         return pix;
+     }
+     apply_optional(pix, "deskew", |source| {
+         let output = source.deskew_with_rotation();
++        eprintln!(
++            "probe5708_deskew available={} rotated={}",
++            u8::from(output.is_ok()),
++            u8::from(output.as_ref().is_ok_and(|(_, rotated)| *rotated))
++        );
+         #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+         geometry_evidence::record(output.as_ref().is_ok_and(|(_, rotated)| !rotated));
+         output.map(|(image, _)| image)
+--- a/crates/xberg/src/ocr/processor/execution.rs
++++ b/crates/xberg/src/ocr/processor/execution.rs
+@@ -991,6 +991,28 @@
+                 .as_ref()
+                 .is_some_and(script_retry::Outcome::is_vertical));
+     let tsv_data_for_tables = recognition.tsv_data_for_tables.as_deref();
++    let turned = detected_orientation.is_some_and(turns_page);
++    let primary_tsv = tsv_data_for_tables.is_some() && merged_read.is_none();
++    // Raw RGB preparation copies the admitted pixels directly when there is no preprocessing.
++    // Encoded image ingestion and real preprocessing require separate positive proof.
++    let native_identity = source.raw().is_some()
++        && image.preprocessing.is_none()
++        && !image.apply_pix_preprocessing
++        && !turned
++        && !auto_rotate_failed
++        && !auto_rotate_unavailable
++        && recognition.script_retry.is_none()
++        && primary_tsv;
++    eprintln!(
++        "probe5708_frame raw_rgb={} preprocessed={} rotate={} rotate_unavailable={} rotate_failed={} primary_tsv={} identity={}",
++        u8::from(source.raw().is_some()),
++        u8::from(image.preprocessing.is_some()),
++        u8::from(turned),
++        u8::from(auto_rotate_unavailable),
++        u8::from(auto_rotate_failed),
++        u8::from(primary_tsv),
++        u8::from(native_identity)
++    );
+     let table_mark_symbols = match tsv_data_for_tables {
+         Some(tsv) if config.enable_table_detection && !vertical_read && tsv.contains('_') => {
+             underscore_word_symbols(&api)
+@@ -1783,6 +1805,10 @@
+         } else {
+             table_regions(&words)
+         };
++        eprintln!(
++            "probe5708_ocr scan={} words={} oriented={} regions={}",
++            u8::from(config.known_full_page_scan), words.words.len(), u8::from(oriented.is_some()), regions.len()
++        );
+         let single_region = regions.len() == 1;
+         detected.tables.extend(oriented.into_iter().flatten());
+         for (region_index, region) in regions.into_iter().enumerate() {
 --- a/crates/xberg/src/pdf/native/table.rs
 +++ b/crates/xberg/src/pdf/native/table.rs
-@@ -382,6 +382,7 @@
+@@ -382,6 +382,14 @@
          let bordered_start = bordered.len();
          match extracted {
              Ok((paths, [(strict_tables, strict_ownership), (bordered_tables, bordered_ownership)])) => {
 +                let raw_counts = (strict_tables.len(), bordered_tables.len());
++                let tracks = xberg_native_pdf::PdfDocument::provisional_ruled_grid_tracks(&paths);
++                eprintln!(
++                    "probe5708_grids available={} grids={} shapes={}",
++                    u8::from(tracks.is_some()),
++                    tracks.as_ref().map_or(0, Vec::len),
++                    tracks.as_ref().map_or(0, |grids| grids.iter().filter(|[xs, ys]| xs.len() == 4 && ys.len() == 5).count())
++                );
                  let recovered_from_empty =
                      empty_or_certified_new_ruled_table(&strict_tables, strict_ownership.as_ref())
                          && empty_or_certified_new_ruled_table(&bordered_tables, bordered_ownership.as_ref());
-@@ -446,6 +447,10 @@
+@@ -446,6 +454,10 @@
                      &mut tagged,
                      &mut strict_warnings,
                      &mut admission,
@@ -19,9 +127,34 @@
                  );
                  let covered = (strict.len() > strict_start || bordered.len() > bordered_start)
                      && !recovered_only.contains_key(&page_number);
+--- a/crates/xberg/src/pdf/render.rs
++++ b/crates/xberg/src/pdf/render.rs
+@@ -918,7 +918,8 @@
+         ),
+         None => crate::image::dpi::planned_pdf_ocr_render_dpi(doc, page_index, images_config, security_limits),
+     };
+-    let media = doc.get_page_info(page_index)?.media_box;
++    let page_info = doc.get_page_info(page_index)?;
++    let media = page_info.media_box;
+     let options = safeguarded_render_options(page_index, planned.max(1) as u32, (media.width, media.height));
+     // An oversized page already at its highest safe DPI is not shrunk further to fit the budget.
+     let floor = if media.width.max(media.height) > MAX_RENDER_DIMENSION_PX
+@@ -940,6 +941,12 @@
+     })?;
+     #[cfg(not(ocr_native))]
+     let _ = type0_ink_loss;
++    // Both renderers passed through this function use RenderOptions::with_dpi with no crop override.
++    eprintln!(
++        "probe5708_render pdf_rotate={} crop_used=0 zero_origin={}",
++        page_info.rotation.rem_euclid(360),
++        u8::from(media.x == 0.0 && media.y == 0.0)
++    );
+     let raster_dpi = OcrRasterDpi {
+         requested: requested.max(1) as u32,
+         actual: dpi,
 --- a/crates/xberg/src/table_core.rs
 +++ b/crates/xberg/src/table_core.rs
-@@ -2159,7 +2159,27 @@
+@@ -2159,8 +2159,28 @@
          regions.push(current_region);
      }
 
@@ -49,16 +182,4 @@
      regions
  }
 
---- a/crates/xberg/src/ocr/processor/execution.rs
-+++ b/crates/xberg/src/ocr/processor/execution.rs
-@@ -1783,6 +1783,10 @@
-         } else {
-             table_regions(&words)
-         };
-+        eprintln!(
-+            "probe5708_ocr scan={} words={} oriented={} regions={}",
-+            u8::from(config.known_full_page_scan), words.words.len(), u8::from(oriented.is_some()), regions.len()
-+        );
-         let single_region = regions.len() == 1;
-         detected.tables.extend(oriented.into_iter().flatten());
-         for (region_index, region) in regions.into_iter().enumerate() {
+ /// Attach adjacent table rows when their columns and vertical spacing support continuation.
