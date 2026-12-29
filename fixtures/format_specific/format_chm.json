@@ -1,0 +1,37 @@
+{
+  "id": "format_chm",
+  "category": "format_specific",
+  "description": "Extract ordered HTML topics from a synthetic compiled help archive",
+  "docs": {
+    "topic": "format_specific",
+    "title": "Compiled HTML Help extraction",
+    "description": "With the Rust chm feature, read stored and LZX-compressed HTML topics from compiled Microsoft HTML Help. Run the example from `e2e/rust` in the Xberg checkout, or set `uri` to a local `.chm` file.",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "format_specific",
+    "chm",
+    "archive_extraction"
+  ],
+  "call": "extract_native_chm_probe",
+  "input": {
+    "kind": "uri",
+    "uri": "../../crates/xberg/tests/fixtures/chm/topics.chm"
+  },
+  "config": {},
+  "assertions": [
+    {
+      "type": "not_error"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "LZX topic."
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Stored topic."
+    }
+  ]
+}

@@ -70,6 +70,8 @@ candle-nn = { version = "0.11.1", default-features = false }
 candle-transformers = { version = "0.11.1", default-features = false }
 cc = "1.16"
 cfb = "0.17"
+# The CHM index and LZX work guards follow this release’s source read boundaries.
+chm-rs = "=0.3.0"
 clap = { version = "4.6", features = ["derive", "color", "suggestions"] }
 comrak = { version = "1.4", default-features = false }
 crawlberg = { version = "2.1.1", default-features = false }

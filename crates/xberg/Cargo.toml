@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 143 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 144 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -193,6 +193,7 @@ office = [
 notebook = ["html", "dep:unicode-width"]
 hwp = ["dep:cfb", "dep:flate2"]
 avro = ["dep:flate2"]
+chm = ["html", "dep:chm-rs"]
 hwpx = ["dep:unhwp", "dep:zip", "dep:quick-xml"]
 iwork = ["dep:zip", "dep:snap"]
 email = [
@@ -798,6 +799,7 @@ prometheus = ["api", "otel", "dep:opentelemetry-prometheus", "dep:prometheus"]
 # also `cfg(not(wasm32))`-gated out by unhwp itself. See `wasm-target` for the enabling flag.
 no-ort-target = [
     "avro",
+    "chm",
     "pdf",
     "html",
     "xml",
@@ -929,6 +931,7 @@ android-target = [
 # in `alef.toml`.
 windows-target = [
     "avro",
+    "chm",
     "pdf",
     "ocr",
     "chunking",
@@ -1085,6 +1088,7 @@ windows-target = [
 # above for the individual pure-Rust-on-Windows rationale. ~keep
 windows-gnu-target = [
     "avro",
+    "chm",
     "pdf",
     "ocr",
     "chunking",
@@ -1168,6 +1172,7 @@ formats = ["formats-no-heic", "heic"]
 # `formats` without `heic`, for xberg-cli's `formats-no-heic` opt-out and `binstall` profiles.
 formats-no-heic = [
     "avro",
+    "chm",
     "pdf",
     "excel",
     "office",
@@ -1278,6 +1283,7 @@ bzip2 = { version = "0.6", optional = true }
 calamine = { version = "0.41.0", optional = true }
 cfb = { workspace = true, optional = true }
 chardetng = { version = "1.0.0", optional = true }
+chm-rs = { workspace = true, optional = true }
 codepage = { version = "0.1.3", optional = true }
 comrak = { workspace = true }
 crawlberg = { workspace = true, optional = true }

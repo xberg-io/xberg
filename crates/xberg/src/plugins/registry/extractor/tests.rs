@@ -957,6 +957,7 @@ mod offload {
     const SELF_OFFLOADING: &[&str] = &[
         "7z-extractor",
         "avro-extractor",
+        "chm-extractor",
         "code-extractor",
         "csv-extractor",
         "docx-extractor",

@@ -398,6 +398,28 @@ pub(crate) fn enforce_page_count(count: usize, max_pages: Option<usize>) -> Resu
     }
 }
 
+/// Smallest uncompressed size, of one member or of the whole archive, that the
+/// compression-ratio cap applies to.
+///
+/// The ratio cap guards against output that inflates to hundreds of megabytes.
+/// Below this size the ratio says nothing about memory use, and real documents
+/// exceed 100:1 there: blank-page JPEGs, empty stylesheets and whitespace-padded
+/// pages (GH#1496), and the EMF/WMF drawings Office embeds for charts, which reach
+/// several MiB at 100-300:1 (GH#3416). Below the floor the output is bounded by
+/// its size; `max_archive_size` bounds the declared total, and every extractor
+/// bounds each member read with `Read::take`, so a member whose header lies about
+/// its size cannot inflate past those caps either.
+#[cfg(any(
+    feature = "archives",
+    feature = "chm",
+    feature = "hwpx",
+    feature = "iwork",
+    feature = "office",
+    feature = "excel",
+    feature = "excel-wasm"
+))]
+pub(crate) const ARCHIVE_RATIO_FLOOR: u64 = 32 * 1024 * 1024;
+
 /// Helper struct for validating ZIP archives for security issues.
 #[cfg(any(
     feature = "archives",
@@ -421,19 +443,6 @@ pub struct ZipBombValidator {
     feature = "excel-wasm"
 ))]
 impl ZipBombValidator {
-    /// Smallest uncompressed size, of one member or of the whole archive, that the
-    /// compression-ratio cap applies to.
-    ///
-    /// The ratio cap guards against output that inflates to hundreds of megabytes.
-    /// Below this size the ratio says nothing about memory use, and real documents
-    /// exceed 100:1 there: blank-page JPEGs, empty stylesheets and whitespace-padded
-    /// pages (GH#1496), and the EMF/WMF drawings Office embeds for charts, which reach
-    /// several MiB at 100-300:1 (GH#3416). Below the floor the output is bounded by
-    /// its size; `max_archive_size` bounds the declared total, and every extractor
-    /// bounds each member read with `Read::take`, so a member whose header lies about
-    /// its size cannot inflate past those caps either.
-    const RATIO_FLOOR: u64 = 32 * 1024 * 1024;
-
     /// Create a new ZIP bomb validator.
     pub(crate) fn new(limits: SecurityLimits) -> Self {
         Self { limits }
@@ -489,7 +498,7 @@ impl ZipBombValidator {
             total_uncompressed = total_uncompressed.saturating_add(uncompressed_size);
             total_compressed = total_compressed.saturating_add(compressed_size);
 
-            if uncompressed_size > 0 && (compressed_size == 0 || uncompressed_size >= Self::RATIO_FLOOR) {
+            if uncompressed_size > 0 && (compressed_size == 0 || uncompressed_size >= ARCHIVE_RATIO_FLOOR) {
                 // A zero compressed size paired with a non-zero uncompressed size cannot be
                 // produced by any compressor; treating it as an unbounded ratio stops the
                 // entry from slipping past this check on a division it never performs. ~keep
@@ -515,7 +524,7 @@ impl ZipBombValidator {
             }
         }
 
-        if total_compressed > 0 && total_uncompressed >= Self::RATIO_FLOOR {
+        if total_compressed > 0 && total_uncompressed >= ARCHIVE_RATIO_FLOOR {
             let ratio = total_uncompressed as f64 / total_compressed as f64;
             if ratio > max_compression_ratio {
                 return Err(SecurityError::ZipBombDetected {

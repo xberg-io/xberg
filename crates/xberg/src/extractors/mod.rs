@@ -63,6 +63,8 @@ pub mod asciidoc;
 mod ass;
 #[cfg(feature = "avro")]
 mod avro;
+#[cfg(feature = "chm")]
+pub(crate) mod chm;
 pub mod csv;
 pub mod ical_vcard;
 pub mod srt;
@@ -508,6 +510,8 @@ pub(crate) fn register_built_ins(registry: &mut crate::plugins::registry::Docume
 fn register_baseline_extractors(registry: &mut crate::plugins::registry::DocumentExtractorRegistry) -> Result<()> {
     #[cfg(feature = "avro")]
     registry.register_internal_if_absent(Arc::new(avro::AvroExtractor::new()))?;
+    #[cfg(feature = "chm")]
+    registry.register_internal_if_absent(Arc::new(chm::ChmExtractor))?;
     registry.register_internal_if_absent(Arc::new(PlainTextExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(AsciiDocExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(WebVttExtractor::new()))?;

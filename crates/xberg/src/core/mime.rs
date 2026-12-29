@@ -797,6 +797,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["application/x-avro", "application/vnd.apache.avro"],
     },
     FormatEntry {
+        extensions: &["chm"],
+        mime_type: "application/vnd.ms-htmlhelp",
+        aliases: &["application/x-chm"],
+    },
+    FormatEntry {
         extensions: &["tsv"],
         mime_type: "text/tab-separated-values",
         aliases: &[],
@@ -2229,6 +2234,9 @@ fn detect_mime_type_from_bytes_with_inspection(
     package_inspection: PackageInspection,
     limits: &SecurityLimits,
 ) -> Result<String> {
+    if content.starts_with(b"ITSF") {
+        return Ok("application/vnd.ms-htmlhelp".to_string());
+    }
     if content.starts_with(b"Obj\x01") {
         return Ok("application/avro".to_string());
     }

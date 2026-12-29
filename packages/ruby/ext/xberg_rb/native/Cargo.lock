@@ -1037,6 +1037,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chm-rs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b741c3aff2893635ddadfc0b07c7242183afd29f4350c135063eb6d6f1f55f07"
+dependencies = [
+ "lzxd",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4070,6 +4079,12 @@ checksum = "20067898f0c218545f6e00c366a15d9e266ef4214de13dd68923f4d57a62ce9f"
 dependencies = [
  "sha2",
 ]
+
+[[package]]
+name = "lzxd"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c17f346186eccb574ba5581acefc514f0c70a642db4f96e245034a0a158a7168"
 
 [[package]]
 name = "macro_rules_attribute"
@@ -8901,6 +8916,7 @@ dependencies = [
  "calamine",
  "cfb 0.17.0",
  "chardetng",
+ "chm-rs",
  "codepage",
  "comrak",
  "crawlberg",
