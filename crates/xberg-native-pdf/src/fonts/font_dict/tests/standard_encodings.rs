@@ -725,10 +725,13 @@ fn only_the_standard_symbol_fonts_put_their_chart_before_the_embedded_program() 
     for (base_font, own) in [
         ("Geosymbol", true),
         ("ABCDEF+Geosymbol", true),
+        ("ABCDEF+Symbol-Geometric", true),
+        ("Symbol,Geometric", true),
         ("Symbol", false),
         ("ABCDEF+Symbol", false),
         ("ABCDEF+SymbolMT", false),
         ("Symbol,Bold", false),
+        ("ABCDEF+SymbolMT-BoldItalic", false),
     ] {
         let expected = Some(if own { "\u{25C6}" } else { "÷" }.to_string());
         assert_eq!(

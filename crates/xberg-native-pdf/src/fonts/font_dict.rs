@@ -4759,13 +4759,14 @@ impl FontInfo {
     }
 
     /// Whether the font is the standard Symbol or ZapfDingbats font, by its name without a subset
-    /// tag and a style. `SymbolMT` is the name of Symbol on Windows.
+    /// tag. `SymbolMT` is the name of Symbol on Windows. Only a style can follow the name, like in
+    /// `Symbol,Bold`. `Symbol-Geometric` is a different font.
     fn is_standard_symbol_font(&self) -> bool {
+        let is_one_of = |name: &str, names: &[&str]| names.iter().any(|known| name.eq_ignore_ascii_case(known));
         let name = super::unicode_decode::strip_subset_prefix(&self.base_font);
-        let family = name.split([',', '-']).next().unwrap_or(name);
-        ["Symbol", "SymbolMT", "ZapfDingbats"]
-            .iter()
-            .any(|standard| family.eq_ignore_ascii_case(standard))
+        let (family, style) = name.split_once([',', '-']).unwrap_or((name, "Regular"));
+        is_one_of(family, &["Symbol", "SymbolMT", "ZapfDingbats"])
+            && is_one_of(style, &["Regular", "Bold", "Italic", "BoldItalic"])
     }
 
     /// The character that the embedded font program itself gives a code, through the Unicode cmap
