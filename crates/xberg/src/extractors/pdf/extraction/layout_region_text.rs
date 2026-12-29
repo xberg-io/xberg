@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use xberg_native_pdf::object::Object;
 
-use crate::engine::layout_region_text::PageRegionRanges;
+use crate::core::layout_pages::PageRegionRanges;
 use crate::extractors::pdf::rotation::TextSpan;
 use crate::pdf::structure::types::LayoutHint;
 use crate::types::{BoundingBox, LayoutRegion};
