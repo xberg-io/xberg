@@ -695,7 +695,11 @@ impl PageText {
 
     fn insert(&mut self, text: &str, place: PixelBox) {
         self.boxes.entry(text.to_owned()).or_default().push(place);
-        *self.tokens.entry(text.to_owned()).or_default() += 1;
+        self.record_token(text);
+    }
+
+    fn record_token(&mut self, token: &str) {
+        *self.tokens.entry(token.to_owned()).or_default() += 1;
     }
 }
 

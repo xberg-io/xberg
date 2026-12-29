@@ -138,12 +138,14 @@ impl InkRows {
     }
 
     /// True when a glyph run of any height covers a good part of the gap between `left` and
-    /// `right` and reaches into their vertical band, as a subscript drawn between a variable and
-    /// the next symbol (`λᵢr…`) does. A descender or ascender edge that only clips the gap stays
-    /// under the coverage fraction.
+    /// `right` and is centred in their vertical band, as a subscript drawn between a variable and
+    /// the next symbol (`λᵢr…`) does. A descender or ascender from a neighbouring line can clip
+    /// the band under tight leading, but its centre lies outside it; an edge that only clips the
+    /// gap and stays under the coverage fraction is ignored as well.
     pub(super) fn has_glyph_in_gap(&self, left: &Rect, right: &Rect) -> bool {
         self.any_in_gap(left, right, |ink, band_bottom, band_top| {
-            ink.y < band_top && ink.y + ink.height > band_bottom
+            let centre = ink.y + ink.height * 0.5;
+            centre > band_bottom && centre < band_top
         })
     }
 }
@@ -170,6 +172,9 @@ mod tests {
         // 2 of the 14 units, under the coverage fraction. ~keep
         let descender_edge = Rect::new(9.0, -4.0, 3.0, 6.0);
         assert!(!InkRows::new(&[left, right, descender_edge]).has_glyph_in_gap(&left, &right));
+        // A neighbouring line's descender clips the band, but its centre is above it. ~keep
+        let neighbour = Rect::new(13.0, 9.5, 8.0, 5.0);
+        assert!(!InkRows::new(&[left, right, neighbour]).has_glyph_in_gap(&left, &right));
     }
 
     #[test]

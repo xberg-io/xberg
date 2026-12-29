@@ -11582,6 +11582,7 @@ dependencies = [
  "cmake",
  "image",
  "libc",
+ "miniz_oxide 0.9.1",
  "pkg-config",
  "reqwest",
  "same-file",

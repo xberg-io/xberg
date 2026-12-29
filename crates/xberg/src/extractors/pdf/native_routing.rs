@@ -542,8 +542,14 @@ async fn route_scanned_pages(
     route: &OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
     native_text: String,
-    scanned_pages: Vec<u32>,
+    mut scanned_pages: Vec<u32>,
 ) -> Result<(String, ExtractionMethod)> {
+    // A covered table can be missed by scan detection. Read it as well, and
+    // prevent the covered native layer from being restored during reconciliation.
+    routing.refused_layer_pages = route.outlined_ocr_pages.covered_layer.clone();
+    scanned_pages.extend(routing.refused_layer_pages.iter().copied());
+    scanned_pages.sort_unstable();
+    scanned_pages.dedup();
     Ok(
         // A scanner's invisible sidecar passes the gate below, so detected
         // pages are selected before it runs. ~keep
@@ -579,7 +585,7 @@ async fn read_scanned_pages(
     // EXPLICIT sites (`force_ocr_pages` above, `ocr_inline_images`) keep their
     // hard error, because there the caller asked for something the build cannot
     // do. See GH#1610. ~keep
-    let selected_run = ocr::extract_mixed_ocr_native_with_layout_pages(
+    let selected_run = ocr::extract_mixed_ocr_native_with_band_pages(
         &native_text,
         bounds,
         (
@@ -593,7 +599,10 @@ async fn read_scanned_pages(
         content,
         config,
         layout_pages,
-        (&[], &[]),
+        ocr::NativeKeptPages {
+            refused_layer: &route.outlined_ocr_pages.covered_layer,
+            ..Default::default()
+        },
     )
     .await;
     Ok(match selected_run {

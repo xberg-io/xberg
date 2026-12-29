@@ -122,6 +122,7 @@ struct DocumentAssets<'a> {
     #[cfg(feature = "tokio-runtime")]
     attachments: crate::pdf::embedded_files::AttachmentSources,
     final_pages: Option<Vec<crate::types::PageContent>>,
+    placed_text: crate::pdf::native::placed_additions::PlacedText,
     coordinate_frames: Vec<crate::types::PdfPageCoordinateFrame>,
     extraction_method: ExtractionMethod,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -187,6 +188,7 @@ pub(super) async fn build_document(
         bookmark_uris,
         pdf_revisions,
         diagrams,
+        placed_text,
         ..
     } = native_output;
     let content = &source;
@@ -238,67 +240,21 @@ pub(super) async fn build_document(
     apply_annotation_fallback(&mut state, &mut pdf_metadata, config);
     let final_pages = assign_page_tables(&mut state);
     let lost_glyphs = remap_boundaries(&mut state, &mut pdf_metadata, config);
-    let mut selected = select_document(&mut state, mime_type, config, &coordinate_frames);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    let rejected_text_layer_pages: ahash::AHashSet<u32> = {
-        let specific = &pdf_metadata.pdf_specific;
-        specific
-            .fabricated_text_pages
-            .iter()
-            .flatten()
-            .chain(specific.implausible_text_pages.iter().flatten())
-            .chain(state.routing.refused_layer_pages.iter())
-            .copied()
-            .collect()
-    };
-    finalize_metadata(
-        &mut selected.doc,
+    let mut doc = finalize_selection(
+        &mut state,
         config,
-        native_finalize::DocumentWarningSources {
-            lost_glyphs,
-            pdf_extraction_warnings: &mut extraction_warnings,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_fallback_warnings: &mut state.routing.fallback_warnings,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_page_failures: &mut state.routing.page_failures,
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-            markdown_layout_warning: state.layout.warning.take(),
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-            markdown_layout_glyph_drop_warnings: std::mem::take(&mut state.layout.glyph_drop_warnings),
-        },
-        native_finalize::DocumentMetadataInputs {
+        mime_type,
+        &coordinate_frames,
+        SelectionInputs {
             pdf_metadata,
-            output_format: None,
+            extraction_warnings: &mut extraction_warnings,
+            page_labels,
             image_preprocessing,
-            used_ocr: state.extraction_method.used_ocr(),
-            extraction_method: state.extraction_method,
-            pdf_page_labels: page_labels,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_backend_additional_metadata: std::mem::take(&mut selected.backend_metadata),
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_coordinate_frames: std::mem::take(&mut state.routing.coordinate_frames),
+            lost_glyphs,
+            form_fields,
+            hidden_form_fields,
         },
-        #[cfg(feature = "layout-detection")]
-        state.layout.gate_decisions.as_deref(),
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        std::mem::take(&mut state.routing.layout_gate_audit),
     );
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    let ocr_tables = ocr_tables(&state, config);
-    attach_unrepresented_content(
-        &mut selected,
-        std::mem::take(&mut state.tables),
-        form_fields,
-        &hidden_form_fields,
-        config,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        &ocr_tables,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        &state.routing,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        &rejected_text_layer_pages,
-    );
-
     // The pages that only the measure of uncovered marks sends and whose read the page prints. ~keep
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     let read_beside_pictures: Vec<u32> = {
@@ -306,7 +262,6 @@ pub(super) async fn build_document(
         let is_read = |page: &u32| read.is_some_and(|read| read.contains_key(page));
         outlined_ocr_pages.uncovered.iter().copied().filter(is_read).collect()
     };
-    let mut doc = selected.doc;
     // Before the pages copy their tables from the document. ~keep
     table_continuation::link_continued_tables(
         &mut doc,
@@ -328,6 +283,7 @@ pub(super) async fn build_document(
             #[cfg(feature = "tokio-runtime")]
             attachments,
             final_pages,
+            placed_text,
             coordinate_frames,
             extraction_method: state.extraction_method,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -369,6 +325,98 @@ pub(super) async fn build_document(
         },
     )
     .await
+}
+
+/// Inputs consumed when selecting and finalizing the reconciled document.
+struct SelectionInputs<'a> {
+    pdf_metadata: crate::pdf::metadata::PdfExtractionMetadata,
+    extraction_warnings: &'a mut Vec<crate::types::ProcessingWarning>,
+    page_labels: Option<Vec<String>>,
+    image_preprocessing: Option<crate::types::ImagePreprocessingMetadata>,
+    lost_glyphs: usize,
+    form_fields: Vec<crate::types::PdfFormField>,
+    hidden_form_fields: std::collections::HashSet<usize>,
+}
+
+/// Select the document, apply its metadata and attach content not represented by the selection.
+fn finalize_selection(
+    state: &mut PageContentState,
+    config: &ExtractionConfig,
+    mime_type: &str,
+    coordinate_frames: &[crate::types::PdfPageCoordinateFrame],
+    inputs: SelectionInputs<'_>,
+) -> InternalDocument {
+    let SelectionInputs {
+        pdf_metadata,
+        extraction_warnings,
+        page_labels,
+        image_preprocessing,
+        lost_glyphs,
+        form_fields,
+        hidden_form_fields,
+    } = inputs;
+    let mut selected = select_document(state, mime_type, config, coordinate_frames);
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let rejected_text_layer_pages: ahash::AHashSet<u32> = {
+        let specific = &pdf_metadata.pdf_specific;
+        specific
+            .fabricated_text_pages
+            .iter()
+            .flatten()
+            .chain(specific.implausible_text_pages.iter().flatten())
+            .chain(state.routing.refused_layer_pages.iter())
+            .copied()
+            .collect()
+    };
+    finalize_metadata(
+        &mut selected.doc,
+        config,
+        native_finalize::DocumentWarningSources {
+            lost_glyphs,
+            pdf_extraction_warnings: extraction_warnings,
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_fallback_warnings: &mut state.routing.fallback_warnings,
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_page_failures: &mut state.routing.page_failures,
+            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            markdown_layout_warning: state.layout.warning.take(),
+            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            markdown_layout_glyph_drop_warnings: std::mem::take(&mut state.layout.glyph_drop_warnings),
+        },
+        native_finalize::DocumentMetadataInputs {
+            pdf_metadata,
+            output_format: None,
+            image_preprocessing,
+            used_ocr: state.extraction_method.used_ocr(),
+            extraction_method: state.extraction_method,
+            pdf_page_labels: page_labels,
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_backend_additional_metadata: std::mem::take(&mut selected.backend_metadata),
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_coordinate_frames: std::mem::take(&mut state.routing.coordinate_frames),
+        },
+        #[cfg(feature = "layout-detection")]
+        state.layout.gate_decisions.as_deref(),
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        std::mem::take(&mut state.routing.layout_gate_audit),
+    );
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let ocr_tables = ocr_tables(state, config);
+    attach_unrepresented_content(
+        &mut selected,
+        std::mem::take(&mut state.tables),
+        form_fields,
+        &hidden_form_fields,
+        config,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        &ocr_tables,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        &state.routing,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        &rejected_text_layer_pages,
+    );
+
+    selected.doc
 }
 
 /// Reads the formula and VLM regions, records the page limit, accounts the text against the limits and
@@ -987,10 +1035,21 @@ async fn attach_assets(
     #[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
     native_finalize::attach_embedded_files(doc, assets.attachments, config).await;
 
+    // The added placed text goes in last, so that no step before reads it. A page whose text is an
+    // OCR read takes none: the map and the list name every such page. A page whose blank OCR read gave way to the native text takes it. ~keep
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let read_by_ocr = |page: u32| {
+        routing.results_map.as_ref().is_some_and(|map| map.contains_key(&page)) || assets.ocr_text_pages.contains(&page)
+    };
+    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+    let read_by_ocr = |_: u32| false;
+    let mut final_pages = assets.final_pages;
+    crate::pdf::native::placed_additions::append(doc, final_pages.as_mut(), &assets.placed_text, read_by_ocr);
+
     native_finalize::attach_prebuilt_pages(
         doc,
         config,
-        assets.final_pages,
+        final_pages,
         assets.coordinate_frames,
         assets.extraction_method,
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

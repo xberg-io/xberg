@@ -251,7 +251,10 @@ async fn read_page_with(
             band_kept: band,
             textless: &[1],
             refused_layer: &[],
-            native_layers: Some(Arc::new(ahash::AHashMap::from([(1, NATIVE.to_owned())]))),
+            native_layers: Some(NativeLayerSelection {
+                text: Arc::new(ahash::AHashMap::from([(1, NATIVE.to_owned())])),
+                visible_margins: Vec::new(),
+            }),
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             single_native_type0_page: None,

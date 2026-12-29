@@ -60,9 +60,13 @@ class _ExtractionOptions(BaseModel):
         default="markdown",
         description="Output format for the extracted text: plain, markdown, or html.",
     )
+    ocr_mode: Literal["auto", "force", "disabled"] | None = Field(
+        default=None,
+        description="Use automatic OCR, force OCR on every page, or disable OCR.",
+    )
     force_ocr: bool = Field(
         default=False,
-        description="Force OCR on every page, even for documents that already contain a text layer.",
+        description="Legacy option to force OCR when ocr_mode is omitted.",
     )
     chunk: bool = Field(
         default=False,
@@ -115,7 +119,9 @@ def _build_config(options: _ExtractionOptions) -> dict[str, Any]:
     set — everything else keeps its xberg default.
     """
     config: dict[str, Any] = {"output_format": options.output_format}
-    if options.force_ocr:
+    if options.ocr_mode is not None:
+        config["ocr_mode"] = {"mode": options.ocr_mode}
+    elif options.force_ocr:
         config["ocr_mode"] = {"mode": "force"}
     if options.chunk:
         config["chunking"] = {}
