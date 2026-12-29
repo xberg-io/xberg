@@ -222,7 +222,7 @@ impl Engine {
         options: &ExtractOptions,
     ) -> Result<LayoutRegionTextExtraction> {
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
-        let pending: layout_region_text::RegionTextCollector = Default::default();
+        let pending: crate::core::layout_pages::RegionTextCollector = Default::default();
         selection.region_text = Some(Arc::clone(&pending));
         let extraction =
             Box::pin(self.extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection))
