@@ -1,8 +1,10 @@
 //! Readers shared by the OLE2 compound-file formats (DOC, PPT, HWP, MSG).
 
+#[cfg(feature = "office")]
 use std::borrow::Cow;
 use std::io::{self, Read, Seek};
 
+#[cfg(any(feature = "office", feature = "hwp"))]
 use crate::core::config::ExtractionConfig;
 
 /// Why a stream could not be read. Each format words its own error for the two cases.
@@ -351,7 +353,7 @@ mod reader_tests {
 /// present, so the caller can fall back to a "format identification not supported"
 /// warning instead of silently dropping the object.
 ///
-#[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
+#[cfg(feature = "office")]
 pub(crate) fn extract_ole_embedded_object<'a>(
     data: &'a [u8],
     config: &ExtractionConfig,
@@ -359,15 +361,7 @@ pub(crate) fn extract_ole_embedded_object<'a>(
     let mut compound_file = cfb::CompoundFile::open(std::io::Cursor::new(data)).ok()?;
 
     if compound_file.exists("Package") {
-        let buf = OleReader::new(data.len())
-            .read_stream(&mut compound_file, "Package")
-            .ok()?;
-        if buf.is_empty() {
-            return None;
-        }
-        let limits = config.security_limits.clone().unwrap_or_default();
-        let mime = crate::core::mime::detect_mime_type_from_bytes_with_limits(&buf, &limits).ok()?;
-        return Some((Cow::Owned(buf), mime));
+        return read_ole_package(&mut compound_file, data.len(), config).map(|(bytes, mime)| (Cow::Owned(bytes), mime));
     }
 
     let legacy_mime = if compound_file.exists("WordDocument") {
@@ -381,4 +375,20 @@ pub(crate) fn extract_ole_embedded_object<'a>(
     };
 
     Some((Cow::Borrowed(data), legacy_mime.to_string()))
+}
+
+/// Read the Package stream from an already opened OLE wrapper.
+#[cfg(any(feature = "office", feature = "hwp"))]
+pub(crate) fn read_ole_package<F: Read + Seek>(
+    compound_file: &mut cfb::CompoundFile<F>,
+    wrapper_len: usize,
+    config: &ExtractionConfig,
+) -> Option<(Vec<u8>, String)> {
+    let buf = OleReader::new(wrapper_len).read_stream(compound_file, "Package").ok()?;
+    if buf.is_empty() {
+        return None;
+    }
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let mime = crate::core::mime::detect_mime_type_from_bytes_with_limits(&buf, &limits).ok()?;
+    Some((buf, mime))
 }

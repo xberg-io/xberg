@@ -310,7 +310,17 @@ async fn extract_regular_entry(
     }
 }
 
+#[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
 pub(crate) use crate::extraction::ole::extract_ole_embedded_object;
+
+/// OLE is unavailable in Excel-only feature sets.
+#[cfg(not(any(feature = "office", feature = "hwp", feature = "email")))]
+pub(crate) fn extract_ole_embedded_object<'a>(
+    _data: &'a [u8],
+    _config: &ExtractionConfig,
+) -> Option<(Cow<'a, [u8]>, String)> {
+    None
+}
 
 #[cfg(all(test, feature = "office"))]
 mod tests;

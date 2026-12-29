@@ -283,6 +283,14 @@ fn take_hwp_packages(hwp: &mut HwpDocument, config: &ExtractionConfig) -> Result
         if is_cancelled(config) {
             return Err(crate::XbergError::Cancelled);
         }
+        let mut compound = cfb::CompoundFile::open(std::io::Cursor::new(image.data.as_slice()))
+            .ok()
+            .filter(|file| file.is_stream("Package"));
+        let Some(opened) = compound.as_mut() else {
+            drop(compound);
+            hwp.images.push(image);
+            continue;
+        };
         candidates = candidates.saturating_add(1);
         if candidates > limits.max_files_in_archive {
             hwp.warnings.push(format!(
@@ -307,9 +315,11 @@ fn take_hwp_packages(hwp: &mut HwpDocument, config: &ExtractionConfig) -> Result
                 .push(format!("Skipped HWP embedded object '{}': {error}", image.name));
             continue;
         }
-        match crate::extraction::ole::extract_ole_embedded_object(&image.data, config) {
-            Some((Cow::Owned(data), mime)) => packages.push((image.name, data, mime)),
-            _ => hwp.images.push(image),
+        let package = crate::extraction::ole::read_ole_package(opened, image.data.len(), config);
+        drop(compound);
+        match package {
+            Some((data, mime)) => packages.push((image.name, data, mime)),
+            None => hwp.images.push(image),
         }
     }
     Ok(packages)
@@ -346,9 +356,7 @@ async fn extract_hwp_with_children(
     mime_type: &str,
     config: &ExtractionConfig,
 ) -> Result<InternalDocument> {
-    let child_config = config.child_for_container();
-    let mut parse_config = config.clone();
-    parse_config.runtime.archive_budget = child_config.runtime.archive_budget.clone();
+    let (parse_config, child_config) = hwp_container_configs(config);
     let prepared = crate::core::runtime::offload_cpu(
         content.len(),
         || {
@@ -360,15 +368,26 @@ async fn extract_hwp_with_children(
         || extract_hwp_sync(content, mime_type, &parse_config),
     )
     .await?;
+    finish_hwp(prepared, &child_config).await
+}
+
+fn hwp_container_configs(config: &ExtractionConfig) -> (ExtractionConfig, ExtractionConfig) {
+    let child_config = config.child_for_container();
+    let mut parse_config = config.clone();
+    parse_config.runtime.archive_budget = child_config.runtime.archive_budget.clone();
+    (parse_config, child_config)
+}
+
+async fn finish_hwp(prepared: PreparedHwp, child_config: &ExtractionConfig) -> Result<InternalDocument> {
     let PreparedHwp { mut document, packages } = prepared;
     let mut children = Vec::new();
     for (path, data, mime_type) in packages {
-        if is_cancelled(&child_config) {
+        if is_cancelled(child_config) {
             return Err(crate::XbergError::Cancelled);
         }
-        match crate::core::extractor::extract_bytes(&data, &mime_type, &child_config).await {
+        match crate::core::extractor::extract_bytes(&data, &mime_type, child_config).await {
             Ok(result) => {
-                if let Err(error) = charge_child_output(&child_config, result.content.len()) {
+                if let Err(error) = charge_child_output(child_config, result.content.len()) {
                     push_warning(
                         &mut document.processing_warnings,
                         HWP_WARNING_SOURCE,
@@ -417,6 +436,27 @@ impl InternalDocumentExtractor for HwpExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         extract_hwp_with_children(&content, Some(content.clone()), mime_type, config).await
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let (parse_config, child_config) = hwp_container_configs(config);
+        let path = path.to_owned();
+        let mime_type = mime_type.to_owned();
+        let span = tracing::Span::current();
+        let prepared = tokio::task::spawn_blocking(move || {
+            let _guard = span.entered();
+            let bytes = crate::core::io::open_file_bytes(&path)?;
+            extract_hwp_sync(&bytes, &mime_type, &parse_config)
+        })
+        .await
+        .map_err(crate::core::runtime::join_error)??;
+        finish_hwp(prepared, &child_config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -750,15 +790,31 @@ mod tests {
 
     #[cfg(feature = "tokio-runtime")]
     #[test]
-    fn hwp_package_wrapper_is_charged_once() {
+    fn hwp_package_wrapper_is_charged_once_and_non_packages_do_not_count() {
         use crate::extractors::security::{ArchiveBudget, SecurityLimits};
+        use std::io::{Cursor, Write};
         use std::sync::Arc;
 
         let bytes = hwp_with_package_child();
         let mut hwp = extract_hwp_content(&bytes, &ExtractionConfig::default()).expect("parse HWP");
         let wrapper_size = hwp.images[0].data.len();
+        let mut legacy = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create legacy object");
+        legacy
+            .create_stream("WordDocument")
+            .expect("legacy stream")
+            .write_all(b"Synthetic non-package data")
+            .expect("write legacy data");
+        let legacy = legacy.into_inner().into_inner();
+        hwp.images.insert(
+            0,
+            HwpImage {
+                name: "BinData/BIN0000.ole".to_owned(),
+                data: legacy.clone(),
+            },
+        );
         let limits = SecurityLimits {
             max_archive_size: wrapper_size,
+            max_files_in_archive: 1,
             ..Default::default()
         };
         let budget = Arc::new(ArchiveBudget::new(&limits));
@@ -770,10 +826,14 @@ mod tests {
             },
             ..Default::default()
         };
+        let prior_warnings = hwp.warnings.clone();
         let packages = take_hwp_packages(&mut hwp, &config).expect("separate packages");
         assert_eq!(packages.len(), 1);
         assert_eq!(budget.remaining_decompressed(), 0);
-        assert_eq!(hwp.images.len(), 1);
+        assert_eq!(hwp.images.len(), 2);
+        assert_eq!(hwp.images[0].name, "BinData/BIN0000.ole");
+        assert_eq!(hwp.images[0].data, legacy);
+        assert_eq!(hwp.warnings, prior_warnings);
     }
 
     #[cfg(feature = "tokio-runtime")]
@@ -820,6 +880,26 @@ mod tests {
             .await
             .expect("extract");
         assert!(doc.children.is_none());
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn hwp_package_children_are_returned_by_public_file_extraction() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("package-child.hwp");
+        std::fs::write(&path, hwp_with_package_child()).unwrap();
+        let config = ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+        let result = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .expect("extract HWP with its package child");
+        let [child] = result.children.as_slice() else {
+            panic!("expected one child in the public result");
+        };
+        assert_eq!(child.path, "BinData/BIN0001.ole");
+        assert!(child.result.content.contains("Synthetic embedded child text"));
     }
 
     #[test]
