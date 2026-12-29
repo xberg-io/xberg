@@ -560,3 +560,8 @@ blake3 = "8f746ba417423585f0ee48e37ddce7d69c26633d4a9b2208206c4b78e7aa8859"
 number = 132
 status = "accepted"
 blake3 = "d95d3529b3b2882c46d537a325cd456639d7a5eb047057d951a47192ad7e0774"
+
+[adrs."adrs/0136-use-configured-limits-for-epub-and-iwork-zip-metadata.md"]
+number = 136
+status = "accepted"
+blake3 = "7831cd48febedb6d6350c6ac748d4c67b47e432516437c8d9e42fd4bcf0cb776"
