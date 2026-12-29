@@ -921,7 +921,7 @@ fn test_script_bases_of_different_size_classes_tie_in_y_order() {
             (130.0, 704.0, 4.0, 6.0),
         ];
         assert_eq!(
-            snapped_script_bases(&snapshot, SnapReach::EXTRACTOR)[2],
+            snapped_script_bases(&snapshot, SnapReach::EXTRACTOR, None)[2],
             Some((700.0, 0))
         );
     }
