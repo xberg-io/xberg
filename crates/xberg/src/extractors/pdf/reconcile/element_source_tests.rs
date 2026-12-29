@@ -122,7 +122,7 @@ fn should_replace_the_native_tables_only_of_pages_where_ocr_found_tables() {
         );
 
         let cells: Vec<&str> = doc.tables.iter().map(|table| table.cells[0][0].as_str()).collect();
-        assert_eq!(cells, ["native 2", "ocr 1"], "{output_format:?}");
+        assert_eq!(cells, ["ocr 1", "native 2"], "{output_format:?}");
         let referenced: Vec<&str> = doc
             .elements
             .iter()

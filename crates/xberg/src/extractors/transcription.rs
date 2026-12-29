@@ -17,7 +17,7 @@ use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::transcription::decode::{PcmAudio, decode_audio_to_pcm_bounded};
 use crate::transcription::engine::{TranscriptionError, TranscriptionWindowWarning, WhisperEngine, resolve_language};
-use crate::transcription::model::{WhisperModelPaths, ensure_whisper_model};
+use crate::transcription::model::{WhisperModelPaths, WhisperResolutionError, resolve_whisper_model};
 use crate::transcription::tags::AudioTags;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::metadata::{AudioMetadata, FormatMetadata};
@@ -26,6 +26,14 @@ use ahash::AHashMap;
 use async_trait::async_trait;
 use tokio::task;
 use web_time::Instant;
+
+/// Preserve the underlying download error when reporting a model resolution failure.
+fn whisper_resolution_error(error: WhisperResolutionError) -> XbergError {
+    XbergError::Transcription {
+        message: format!("whisper model resolution failed: {error}"),
+        source: Some(Box::new(error)),
+    }
+}
 
 /// Attribute key holding a segment's start time (milliseconds, as a decimal string).
 const ATTR_START_MS: &str = "start_ms";
@@ -284,11 +292,11 @@ async fn run_transcription_pipeline(
             if let Some(paths) = engine_requests::paths(cache_dir.as_deref()) {
                 return Ok(paths);
             }
-            ensure_whisper_model(model, cache_dir.as_deref(), allow_network, verify_hash)
+            resolve_whisper_model(model, cache_dir.as_deref(), allow_network, verify_hash)
         })
         .await
         .map_err(crate::core::runtime::join_error)?
-        .map_err(|e| XbergError::transcription(format!("whisper model resolution failed: {e}")))?
+        .map_err(whisper_resolution_error)?
     };
 
     let engine = build_on_blocking_pool(move || get_or_build_engine(&paths, acceleration.as_ref())).await?;
@@ -493,13 +501,13 @@ impl TranscriptionExtractor {
         )?;
         let tags = crate::transcription::tags::read_audio_tags(content);
 
-        let paths = ensure_whisper_model(
+        let paths = resolve_whisper_model(
             tcfg.model,
             tcfg.model_cache_dir.as_deref(),
             tcfg.allow_network,
             tcfg.verify_hash,
         )
-        .map_err(|e| XbergError::transcription(format!("whisper model resolution failed: {e}")))?;
+        .map_err(whisper_resolution_error)?;
 
         let engine = get_or_build_engine(&paths, config.acceleration.as_ref())?;
 

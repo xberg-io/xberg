@@ -9104,6 +9104,7 @@ dependencies = [
  "cc",
  "cmake",
  "libc",
+ "miniz_oxide 0.9.1",
  "reqwest",
  "same-file",
  "sha2",
