@@ -575,6 +575,38 @@ fn first_unsupported_predefined_cmap_warning(name: &str) -> bool {
     first
 }
 
+struct DescendantFields {
+    cid_to_gid_map: Option<CIDToGIDMap>,
+    cid_system_info: Option<CIDSystemInfo>,
+    cid_font_type: Option<String>,
+    cid_widths: Option<HashMap<u16, f32>>,
+    cid_default_width: f32,
+    has_explicit_dw: bool,
+    descendant_tt_cmap: Option<TrueTypeCMap>,
+    desc_raw_ascent: Option<f32>,
+    desc_raw_descent: Option<f32>,
+    cid_vertical_metrics: Option<HashMap<u16, VerticalMetrics>>,
+    cid_default_vertical_metrics: VerticalMetrics,
+}
+
+impl DescendantFields {
+    fn empty() -> Self {
+        Self {
+            cid_to_gid_map: None,
+            cid_system_info: None,
+            cid_font_type: None,
+            cid_widths: None,
+            cid_default_width: 1000.0,
+            has_explicit_dw: false,
+            descendant_tt_cmap: None,
+            desc_raw_ascent: None,
+            desc_raw_descent: None,
+            cid_vertical_metrics: None,
+            cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
+        }
+    }
+}
+
 impl FontInfo {
     /// Get the TrueType cmap, lazily extracting it on first access.
     /// Returns `None` if the font is not TrueType or has no embedded data.
@@ -962,7 +994,7 @@ impl FontInfo {
 
         let default_width = Self::fallback_advance(font_dict, doc, &subtype, flags, font_matrix_a);
 
-        let (
+        let DescendantFields {
             cid_to_gid_map,
             cid_system_info,
             cid_font_type,
@@ -974,90 +1006,17 @@ impl FontInfo {
             desc_raw_descent,
             cid_vertical_metrics,
             cid_default_vertical_metrics,
-        ) = if subtype == "Type0" {
-            match Self::parse_descendant_fonts(font_dict, &base_font, doc) {
-                Ok((
-                    map,
-                    info,
-                    ftype,
-                    widths,
-                    dw,
-                    explicit_dw,
-                    desc_is_truetype,
-                    (desc_has_font_program, desc_embedded),
-                    d_ascent,
-                    d_descent,
-                    vmetrics,
-                    dvmetrics,
-                )) => {
-                    tracing::debug!(
-                        "Font '{}': Parsed DescendantFonts - CIDFontType={}, CIDSystemInfo={}-{}, widths={}, embedded={}",
-                        base_font,
-                        ftype.as_ref().unwrap_or(&"Unknown".to_string()),
-                        info.as_ref().map(|s| s.registry.as_str()).unwrap_or("Unknown"),
-                        info.as_ref().map(|s| s.ordering.as_str()).unwrap_or("Unknown"),
-                        widths.as_ref().map(|m| m.len()).unwrap_or(0),
-                        desc_embedded.is_some()
-                    );
-                    let mut tt_cmap = None;
-                    if let Some(desc_data) = desc_embedded {
-                        if embedded_font_data.is_none() {
-                            // `truetype_cmap()` parses the adopted program on first use. ~keep
-                            is_truetype_font |= desc_is_truetype;
-                            embedded_font_data = Some(desc_data);
-                        } else if desc_is_truetype {
-                            // The lazy accessor would read the wrapper's own program instead. ~keep
-                            tt_cmap = TrueTypeCMap::from_font_data(&desc_data)
-                                .ok()
-                                .filter(|cmap| !cmap.is_empty());
-                        }
-                    }
-                    has_font_program |= desc_has_font_program;
-                    (
-                        map,
-                        info,
-                        ftype,
-                        widths,
-                        dw,
-                        explicit_dw,
-                        tt_cmap,
-                        d_ascent,
-                        d_descent,
-                        vmetrics,
-                        dvmetrics,
-                    )
-                }
-                Err(error) => {
-                    crate::error::trace_recovery("parse_descendant_fonts", &error);
-                    (
-                        Some(CIDToGIDMap::Identity),
-                        None,
-                        None,
-                        None,
-                        1000.0,
-                        false,
-                        None,
-                        None,
-                        None,
-                        None,
-                        VerticalMetrics::SPEC_DEFAULT,
-                    )
-                }
-            }
-        } else {
-            (
-                None,
-                None,
-                None,
-                None,
-                1000.0,
-                false,
-                None,
-                None,
-                None,
-                None,
-                VerticalMetrics::SPEC_DEFAULT,
+        } = if subtype == "Type0" {
+            Self::resolve_descendant_fields(
+                font_dict,
+                &base_font,
+                doc,
+                &mut embedded_font_data,
+                &mut is_truetype_font,
+                &mut has_font_program,
             )
+        } else {
+            DescendantFields::empty()
         };
 
         // For Type0 fonts the /FontDescriptor lives on the CIDFont descendant (§9.7.4).
@@ -1134,6 +1093,83 @@ impl FontInfo {
             cid_default_vertical_metrics,
             cjk_substitution,
         })
+    }
+
+    /// Resolve Type 0 descendants, adopting their font program only when the wrapper has none.
+    fn resolve_descendant_fields(
+        font_dict: &HashMap<String, Object>,
+        base_font: &str,
+        doc: &PdfDocument,
+        embedded_font_data: &mut Option<Arc<Vec<u8>>>,
+        is_truetype_font: &mut bool,
+        has_font_program: &mut bool,
+    ) -> DescendantFields {
+        match Self::parse_descendant_fonts(font_dict, base_font, doc) {
+            Ok((
+                cid_to_gid_map,
+                cid_system_info,
+                cid_font_type,
+                cid_widths,
+                cid_default_width,
+                has_explicit_dw,
+                desc_is_truetype,
+                (desc_has_font_program, desc_embedded),
+                desc_raw_ascent,
+                desc_raw_descent,
+                cid_vertical_metrics,
+                cid_default_vertical_metrics,
+            )) => {
+                tracing::debug!(
+                    "Font '{}': Parsed DescendantFonts - CIDFontType={}, CIDSystemInfo={}-{}, widths={}, embedded={}",
+                    base_font,
+                    cid_font_type.as_ref().unwrap_or(&"Unknown".to_string()),
+                    cid_system_info
+                        .as_ref()
+                        .map(|s| s.registry.as_str())
+                        .unwrap_or("Unknown"),
+                    cid_system_info
+                        .as_ref()
+                        .map(|s| s.ordering.as_str())
+                        .unwrap_or("Unknown"),
+                    cid_widths.as_ref().map(|m| m.len()).unwrap_or(0),
+                    desc_embedded.is_some()
+                );
+                let mut descendant_tt_cmap = None;
+                if let Some(desc_data) = desc_embedded {
+                    if embedded_font_data.is_none() {
+                        // `truetype_cmap()` parses the adopted program on first use. ~keep
+                        *is_truetype_font |= desc_is_truetype;
+                        *embedded_font_data = Some(desc_data);
+                    } else if desc_is_truetype {
+                        // The lazy accessor would read the wrapper's own program instead. ~keep
+                        descendant_tt_cmap = TrueTypeCMap::from_font_data(&desc_data)
+                            .ok()
+                            .filter(|cmap| !cmap.is_empty());
+                    }
+                }
+                *has_font_program |= desc_has_font_program;
+                DescendantFields {
+                    cid_to_gid_map,
+                    cid_system_info,
+                    cid_font_type,
+                    cid_widths,
+                    cid_default_width,
+                    has_explicit_dw,
+                    descendant_tt_cmap,
+                    desc_raw_ascent,
+                    desc_raw_descent,
+                    cid_vertical_metrics,
+                    cid_default_vertical_metrics,
+                }
+            }
+            Err(error) => {
+                crate::error::trace_recovery("parse_descendant_fonts", &error);
+                DescendantFields {
+                    cid_to_gid_map: Some(CIDToGIDMap::Identity),
+                    ..DescendantFields::empty()
+                }
+            }
+        }
     }
 
     /// Resolve the CFF maps after any descendant font program has been adopted.
