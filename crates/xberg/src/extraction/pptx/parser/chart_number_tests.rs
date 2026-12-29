@@ -4,7 +4,7 @@ fn chart_text(body: &str) -> Option<String> {
     let xml = format!(
         r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>{body}</c:chart></c:chartSpace>"#
     );
-    parse_chart_text(xml.as_bytes()).expect("valid chart XML")
+    parse_chart_text(xml.as_bytes()).expect("valid chart XML").0
 }
 
 fn cache(values: &[&str], kind: &str) -> String {
@@ -146,13 +146,19 @@ fn should_leave_charts_without_blank_points_unchanged() {
 
 #[test]
 fn should_ignore_a_point_index_that_is_out_of_range() {
-    for xml in [
-        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:val><c:numRef><c:numCache><c:ptCount val="1"/><c:pt idx="18446744073709551615"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:chart></c:chartSpace>"#,
-        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:val><c:numRef><c:numCache><c:ptCount val="1"/><c:pt idx="-1"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:chart></c:chartSpace>"#,
+    for (xml, expected) in [
+        (
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:val><c:numRef><c:numCache><c:ptCount val="1"/><c:pt idx="18446744073709551615"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:chart></c:chartSpace>"#,
+            "(remaining entries unpositioned), 1",
+        ),
+        (
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:val><c:numRef><c:numCache><c:ptCount val="1"/><c:pt idx="-1"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:chart></c:chartSpace>"#,
+            "1",
+        ),
     ] {
         assert_eq!(
-            super::parse_chart_text(xml.as_bytes()).expect("valid chart XML"),
-            Some("1".to_string()),
+            super::parse_chart_text(xml.as_bytes()).expect("valid chart XML").0,
+            Some(expected.to_string()),
             "{xml}"
         );
     }
@@ -166,8 +172,8 @@ fn should_limit_the_blank_points_added_to_one_chart() {
         "<c:ser><c:val><c:numRef>{first}</c:numRef></c:val><c:yVal><c:numRef>{second}</c:numRef></c:yVal></c:ser>"
     ))
     .expect("text");
-    assert_eq!(text.split(", ").count(), 1_001);
-    assert!(text.ends_with("1, 2"), "{text}");
+    assert_eq!(text.split(", ").count(), 1_002);
+    assert!(text.ends_with("1, (remaining entries unpositioned), 2"), "{text}");
 }
 
 #[test]
@@ -207,12 +213,17 @@ fn should_keep_a_blank_y_value_at_the_end_of_a_bubble_series() {
 }
 
 #[test]
-fn should_add_nothing_for_a_huge_point_count() {
-    for count in ["1002", "18446744073709551615", "99999999999999999999", "-1"] {
+fn should_mark_a_point_count_too_large_to_fill() {
+    for (count, expected) in [
+        ("1002", "1"),
+        ("18446744073709551615", "1"),
+        ("99999999999999999999", "1"),
+        ("-1", "1"),
+    ] {
         let values = sparse_cache(&[("0", "1")], count, "numCache");
         assert_eq!(
             chart_text(&format!("<c:ser><c:val><c:numRef>{values}</c:numRef></c:val></c:ser>")),
-            Some("1".to_string()),
+            Some(expected.to_string()),
             "{count}"
         );
     }
@@ -224,5 +235,89 @@ fn should_put_points_in_point_number_order() {
     assert_eq!(
         chart_text(&format!("<c:ser><c:val><c:numRef>{values}</c:numRef></c:val></c:ser>")),
         Some("10, 20, 30".to_string())
+    );
+}
+
+#[test]
+fn should_keep_the_slots_of_a_wholly_blank_category_series() {
+    let categories = sparse_cache(&[], "3", "strCache");
+    let values = cache(&["1", "2", "3"], "numCache");
+    assert_eq!(
+        chart_text(&sales_series(&categories, &values)),
+        Some("S24, , , , 1, 2, 3".to_string())
+    );
+}
+
+#[test]
+fn should_keep_the_slots_of_a_wholly_blank_first_series() {
+    let blank = sparse_cache(&[("0", ""), ("1", "")], "2", "numCache");
+    let values = cache(&["1", "2"], "numCache");
+    assert_eq!(
+        chart_text(&format!(
+            "<c:ser><c:val><c:numRef>{blank}</c:numRef></c:val></c:ser><c:ser><c:val><c:numRef>{values}</c:numRef></c:val></c:ser>"
+        )),
+        Some(", , 1, 2".to_string())
+    );
+}
+
+#[test]
+fn should_add_nothing_for_a_chart_of_blank_points_only() {
+    let blank = sparse_cache(&[], "3", "numCache");
+    assert_eq!(
+        chart_text(&format!("<c:ser><c:val><c:numRef>{blank}</c:numRef></c:val></c:ser>")),
+        None
+    );
+}
+
+#[test]
+fn should_keep_the_last_of_repeated_point_numbers_in_one_slot() {
+    let categories = cache(&["North", "South"], "strCache");
+    let values = sparse_cache(&[("0", "10"), ("0", "11"), ("1", "20")], "2", "numCache");
+    assert_eq!(
+        chart_text(&sales_series(&categories, &values)),
+        Some("S24, North, South, 11, 20".to_string())
+    );
+}
+
+#[test]
+fn should_read_a_series_with_an_unnumbered_blank_point_in_file_order() {
+    let values = r#"<c:numCache><c:ptCount val="3"/><c:pt idx="2"><c:v>5</c:v></c:pt><c:pt><c:v/></c:pt><c:pt idx="0"><c:v>7</c:v></c:pt></c:numCache>"#;
+    assert_eq!(
+        chart_text(&format!("<c:ser><c:val><c:numRef>{values}</c:numRef></c:val></c:ser>")),
+        Some("5, 7".to_string())
+    );
+}
+
+fn spare_rows(point_count: &str, series: usize) -> String {
+    let categories = sparse_cache(
+        &[("0", "North"), ("1", "South"), ("2", "East")],
+        point_count,
+        "strCache",
+    );
+    let values = sparse_cache(&[("0", "1"), ("1", "2"), ("2", "3")], point_count, "numCache");
+    sales_series(&categories, &values).repeat(series)
+}
+
+#[test]
+fn should_not_mark_spare_rows_that_nothing_follows() {
+    for (point_count, series) in [("600", 1), ("300", 2)] {
+        let text = chart_text(&spare_rows(point_count, series)).expect("text");
+        assert!(!text.contains("unpositioned"), "{point_count} x {series}: {text}");
+    }
+}
+
+#[test]
+fn should_mark_spare_rows_that_an_entry_follows() {
+    let text = chart_text(&spare_rows("600", 2)).expect("text");
+    assert_eq!(text.matches("(remaining entries unpositioned)").count(), 1, "{text}");
+    assert!(text.contains("(remaining entries unpositioned), S24, North"), "{text}");
+}
+
+#[test]
+fn should_keep_the_text_of_a_repeated_point_number_over_a_blank_repeat() {
+    let values = sparse_cache(&[("0", "10"), ("0", ""), ("1", "20")], "2", "numCache");
+    assert_eq!(
+        chart_text(&format!("<c:ser><c:val><c:numRef>{values}</c:numRef></c:val></c:ser>")),
+        Some("10, 20".to_string())
     );
 }

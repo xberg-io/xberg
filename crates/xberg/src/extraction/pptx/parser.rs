@@ -20,6 +20,7 @@ use crate::extraction::ooxml_constants::{
 };
 
 mod chart_numbers;
+pub(super) use chart_numbers::MAX_BLANK_POINTS;
 mod omml;
 
 use omml::omml_node_to_run;
@@ -364,8 +365,9 @@ fn parse_graphic_frame(node: &Node) -> Result<Option<GraphicFrameContent>> {
 /// Recovers the chart title and every cached string/numeric value (`c:v`),
 /// which together cover series names, category labels, and data points.
 /// A missing or blank point in a cached series keeps its slot as an empty entry.
-/// Returns `Ok(None)` when the chart carries no recoverable text.
-pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<Option<String>> {
+/// Returns no text when the chart carries none that is recoverable. The flag is set when the text
+/// holds entries whose position is unknown.
+pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<(Option<String>, bool)> {
     let xml_str = utf8_validation::from_utf8(xml_data)
         .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in chart XML: {}", e)))?;
     let xml_str = normalize_strict_namespaces(xml_str);
@@ -387,12 +389,13 @@ pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<Option<String>> {
 
     let mut values: Vec<String> = Vec::new();
     let mut blank_budget = chart_numbers::MAX_BLANK_POINTS;
+    let mut unpositioned = false;
     for node in doc
         .descendants()
         .filter(|n| n.tag_name().namespace() == Some(CHART_NAMESPACE))
     {
         if chart_numbers::is_cache(node) {
-            values.extend(chart_numbers::cache_entries(node, &mut blank_budget));
+            values.extend(chart_numbers::cache_entries(node, &mut blank_budget, &mut unpositioned));
         } else if node.tag_name().name() == "v" && !node.ancestors().any(chart_numbers::is_cache) {
             values.extend(chart_numbers::value_text(node));
         }
@@ -402,15 +405,24 @@ pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<Option<String>> {
     if let Some(t) = title {
         parts.push(t);
     }
-    if !values.is_empty() {
+    // ~keep A gap that did not fit matters only if an entry with text follows it.
+    if let Some(mark) = values.iter().position(|value| value == chart_numbers::UNPOSITIONED)
+        && values[mark + 1..].iter().all(String::is_empty)
+    {
+        values.remove(mark);
+        unpositioned = false;
+    }
+
+    // ~keep Blank entries only keep positions; alone they are not chart text.
+    let has_values = values
+        .iter()
+        .any(|value| !value.is_empty() && value != chart_numbers::UNPOSITIONED);
+    if has_values {
         parts.push(values.join(", "));
     }
 
-    if parts.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(parts.join("\n")))
-    }
+    let text = (!parts.is_empty()).then(|| parts.join("\n"));
+    Ok((text, unpositioned && has_values))
 }
 
 /// Parse the text content of a SmartArt/diagram data part (e.g.

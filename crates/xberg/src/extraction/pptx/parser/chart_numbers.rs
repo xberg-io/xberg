@@ -1,10 +1,16 @@
+use std::collections::BTreeMap;
+
 use roxmltree::Node;
 
 use super::CHART_NAMESPACE;
 
 /// Empty entries one chart may gain for its blank points, so that a made-up point number or point
-/// count cannot inflate the text. A gap that does not fit is left out.
-pub(super) const MAX_BLANK_POINTS: usize = 1_000;
+/// count cannot inflate the text.
+pub(in crate::extraction::pptx) const MAX_BLANK_POINTS: usize = 1_000;
+
+/// Stands in the text where a gap first does not fit: no later entry of the chart has a known
+/// position.
+pub(super) const UNPOSITIONED: &str = "(remaining entries unpositioned)";
 
 pub(super) fn is_cache(node: Node<'_, '_>) -> bool {
     node.is_element()
@@ -13,41 +19,57 @@ pub(super) fn is_cache(node: Node<'_, '_>) -> bool {
 }
 
 /// Texts of one cached series in point number order, with an empty entry for each blank point up to
-/// the point count, so that every value keeps its position. A series with no text gains nothing, and
-/// one with an unnumbered point is read in file order without empty entries.
-pub(super) fn cache_entries(cache: Node<'_, '_>, blank_budget: &mut usize) -> Vec<String> {
-    let mut points: Vec<(Option<usize>, String)> = cache
+/// the point count, so that every value keeps its position. A series with an unnumbered point is read
+/// in file order without empty entries.
+pub(super) fn cache_entries(cache: Node<'_, '_>, blank_budget: &mut usize, unpositioned: &mut bool) -> Vec<String> {
+    let points: Vec<(Option<usize>, Option<String>)> = cache
         .children()
         .filter(|node| is_chart_element(node, "pt"))
-        .filter_map(|point| {
-            let value = point.children().find(|node| is_chart_element(node, "v"))?;
-            Some((number_attribute(point, "idx"), value_text(value)?))
+        .map(|point| {
+            let value = point.children().find(|node| is_chart_element(node, "v"));
+            (number_attribute(point, "idx"), value.and_then(value_text))
         })
         .collect();
-    if points.is_empty() || points.iter().any(|(index, _)| index.is_none()) {
-        return points.into_iter().map(|(_, text)| text).collect();
+    if points.iter().any(|(index, _)| index.is_none()) {
+        return points.into_iter().filter_map(|(_, text)| text).collect();
     }
-    points.sort_by_key(|(index, _)| *index);
+    // ~keep Office requires point numbers to be unique (MS-OI29500 2.1.1528), so no rule picks among
+    // repeated ones. The last one with text wins: a later entry replaces an earlier one, and a blank
+    // repeat takes no text away.
+    let mut numbered: BTreeMap<usize, Option<String>> = BTreeMap::new();
+    for (index, text) in points.into_iter().filter_map(|(index, text)| Some((index?, text))) {
+        let slot = numbered.entry(index).or_default();
+        if text.is_some() {
+            *slot = text;
+        }
+    }
 
     let mut entries = Vec::new();
-    for (index, text) in points {
-        add_blanks(&mut entries, index, blank_budget);
-        entries.push(text);
+    for (index, text) in numbered {
+        if let Some(text) = text {
+            add_blanks(&mut entries, index, blank_budget, unpositioned);
+            entries.push(text);
+        }
     }
     let count = cache
         .children()
         .find(|node| is_chart_element(node, "ptCount"))
         .and_then(|node| number_attribute(node, "val"));
-    add_blanks(&mut entries, count, blank_budget);
+    add_blanks(&mut entries, count.unwrap_or(0), blank_budget, unpositioned);
     entries
 }
 
-/// Adds empty entries up to `length`, if they fit in what is left of the budget.
-fn add_blanks(entries: &mut Vec<String>, length: Option<usize>, blank_budget: &mut usize) {
-    let blanks = length.unwrap_or(0).saturating_sub(entries.len());
+/// Adds empty entries up to `length`. A gap over what is left of the budget ends the padding of the
+/// chart and is marked once.
+fn add_blanks(entries: &mut Vec<String>, length: usize, blank_budget: &mut usize, unpositioned: &mut bool) {
+    let blanks = length.saturating_sub(entries.len());
     if blanks <= *blank_budget {
         *blank_budget -= blanks;
         entries.resize(entries.len() + blanks, String::new());
+    } else if !*unpositioned {
+        *unpositioned = true;
+        *blank_budget = 0;
+        entries.push(UNPOSITIONED.to_string());
     }
 }
 
