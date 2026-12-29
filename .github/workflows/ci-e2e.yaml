@@ -107,9 +107,40 @@ jobs:
         run: |
           set +e
           XBERG_KOTLIN_BINDING_COVERAGE="$RUNNER_TEMP/kotlin-binding.xml" \
-            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e >/dev/null 2>&1
+            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e >"$RUNNER_TEMP/kotlin-e2e.log" 2>&1
           status=$?
           echo "Kotlin E2E exit=$status"
+          python3 - "$RUNNER_TEMP/kotlin-e2e.log" <<'PYTHON'
+          import re
+          import sys
+
+          patterns = {
+              "native compilation": r"(?:Compiling|Checking) xberg-(?:ffi|jni)\b",
+              "native compiler errors": r"error\[E\d{4}\]",
+              "mock server build": r"Compiling xberg-mock-server\b",
+              "Gradle startup": r"(?:Welcome to Gradle|Starting a Gradle Daemon|To honour the JVM settings)",
+              "Kotlin compilation tasks": r"> Task :[^\s]*compile\w*Kotlin\b",
+              "Java compilation tasks": r"> Task :[^\s]*compile\w*Java\b",
+              "Gradle test tasks": r"> Task :[^\s]*test\w*UnitTest\b",
+              "Gradle task failures": r"> Task :[^\s]+ FAILED\b",
+              "Kotlin compiler errors": r"^e: ",
+              "Java compiler errors": r"\berror: (?:cannot find symbol|package .+ does not exist|incompatible types)",
+              "dependency resolution failures": r"(?:Could not resolve |Could not find [\w.-]+:|Could not GET |Could not HEAD )",
+              "Gradle failure summaries": r"BUILD FAILED",
+              "test failure summaries": r"\b\d+ tests? failed\b",
+              "native link errors": r"linking with .{0,80} failed",
+              "task precondition failures": r"(?i)precondition (?:failed|not met)",
+          }
+          counts = dict.fromkeys(patterns, 0)
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line)
+                  for label, pattern in patterns.items():
+                      if re.search(pattern, line):
+                          counts[label] += 1
+          for label, count in counts.items():
+              print(f"{label}: {count}")
+          PYTHON
           exit "$status"
         shell: bash
         env:
