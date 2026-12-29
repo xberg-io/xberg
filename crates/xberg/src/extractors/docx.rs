@@ -2376,6 +2376,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_image_whose_deletion_is_tracked_is_not_listed() {
+        let picture = picture_paragraph("rId1", "old logo");
+        let run = picture.trim_start_matches("<w:p>").trim_end_matches("</w:p>");
+        let document = format!(
+            r#"<w:document {PART_NS}><w:body><w:p><w:r><w:t>Kept</w:t></w:r><w:del w:id="9" w:author="A">{run}</w:del></w:p>{}</w:body></w:document>"#,
+            picture_paragraph("rId2", "new logo")
+        );
+        let document_rels = rels_part(&[("rId1", "image", "media/old.png"), ("rId2", "image", "media/new.png")]);
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/_rels/document.xml.rels", &document_rels),
+            ("word/media/old.png", "old bytes"),
+            ("word/media/new.png", "new bytes"),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        let paths: Vec<Option<&str>> = extracted
+            .images
+            .iter()
+            .map(|image| image.source_path.as_deref())
+            .collect();
+        assert_eq!(paths, vec![Some("media/new.png")]);
+    }
+
+    #[tokio::test]
     async fn header_and_footnote_images_follow_the_body_images_once_per_member() {
         let document = format!(
             r#"<w:document {PART_NS}><w:body>{}<w:sectPr><w:headerReference w:type="default" r:id="rId2"/><w:headerReference w:type="first" r:id="rId3"/><w:titlePg/></w:sectPr></w:body></w:document>"#,
@@ -4145,6 +4171,72 @@ mod tests {
         let plain = crate::rendering::render_plain(&internal);
         assert!(!plain.contains("Removed"), "{plain}");
         assert!(plain.contains("Live comment text."), "{plain}");
+    }
+
+    /// The text of a deletion is in `w:delText`, but what else it holds looks like live content.
+    #[tokio::test]
+    async fn a_tracked_deletion_takes_its_tabs_symbols_boxes_and_equations_with_it() {
+        const TEXT_BOX: &str = r#"<w:txbxContent><w:p><w:r><w:t>BOX</w:t></w:r></w:p></w:txbxContent>"#;
+        let deleted = [
+            r#"<w:r><w:delText>gone</w:delText><w:tab/><w:br/><w:cr/><w:noBreakHyphen/></w:r>"#.to_string(),
+            r#"<w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r>"#.to_string(),
+            r#"<m:oMath><m:r><m:t>x=1</m:t></m:r></m:oMath>"#.to_string(),
+            r#"<m:oMathPara><m:oMath><m:r><m:t>y=2</m:t></m:r></m:oMath></m:oMathPara>"#.to_string(),
+            format!(r#"<w:r><w:pict><v:shape><v:textbox>{TEXT_BOX}</v:textbox></v:shape></w:pict></w:r>"#),
+            format!(r#"<w:r><w:drawing><wps:wsp><wps:txbx>{TEXT_BOX}</wps:txbx></wps:wsp></w:drawing></w:r>"#),
+        ];
+        for deleted in deleted {
+            let document_xml = format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:body><w:p><w:r><w:t>Kept</w:t></w:r><w:del w:id="1" w:author="A">{deleted}</w:del><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"#
+            );
+            let internal = DocxExtractor::new()
+                .extract_content(&build_test_docx(&document_xml), DOCX_MIME, &ExtractionConfig::default())
+                .await
+                .unwrap();
+            assert_eq!(
+                crate::rendering::render_plain(&internal).trim(),
+                "Kepttext",
+                "{deleted}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_note_or_comment_referenced_only_from_a_tracked_deletion_is_dropped() {
+        let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>First</w:t></w:r><w:del w:id="9" w:author="A"><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:commentReference w:id="0"/></w:r></w:del></w:p>
+    <w:p><w:r><w:t>Second</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>
+    <w:p><w:r><w:t>Third</w:t></w:r><w:r><w:commentReference w:id="1"/></w:r></w:p>
+  </w:body>
+</w:document>"#;
+        let footnotes_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:footnote w:id="1"><w:p><w:r><w:t>Removed note text.</w:t></w:r></w:p></w:footnote>
+  <w:footnote w:id="2"><w:p><w:r><w:t>Kept note text.</w:t></w:r></w:p></w:footnote>
+</w:footnotes>"#;
+        let comments_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:comment w:id="0" w:author="A"><w:p><w:r><w:t>Removed comment text.</w:t></w:r></w:p></w:comment>
+  <w:comment w:id="1" w:author="A"><w:p><w:r><w:t>Kept comment text.</w:t></w:r></w:p></w:comment>
+</w:comments>"#;
+        let data = build_test_docx_with_files(
+            document_xml,
+            &[
+                ("word/footnotes.xml", footnotes_xml),
+                ("word/comments.xml", comments_xml),
+            ],
+        );
+        let internal = DocxExtractor::new()
+            .extract_content(&data, DOCX_MIME, &ExtractionConfig::default())
+            .await
+            .unwrap();
+        let plain = crate::rendering::render_plain(&internal);
+        assert!(!plain.contains("Removed"), "{plain}");
+        assert!(plain.contains("Second[^1]"), "later note is numbered 1: {plain}");
+        assert!(plain.contains("Kept note text."), "{plain}");
+        assert!(plain.contains("Kept comment text."), "{plain}");
     }
 
     #[tokio::test]

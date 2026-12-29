@@ -49,10 +49,10 @@ pub(crate) struct Document {
     /// The note references of each top-level table, in reading order, by index into `tables`.
     pub(crate) note_refs_by_table: AHashMap<usize, Vec<NoteRef>>,
     pub(crate) note_numbers: NoteNumbers,
-    /// Notes referenced from a tracked-deleted table row. A definition left with no live
-    /// reference is dropped with the row instead of written as an unreferenced note.
+    /// Notes referenced from a tracked-deleted table row, cell or run. A definition left with no
+    /// live reference is dropped with it instead of written as an unreferenced note.
     pub(crate) notes_in_deleted_rows: ahash::AHashSet<(NoteType, String)>,
-    /// Comment ids referenced from a tracked-deleted table row; handled like the notes above.
+    /// Comment ids referenced from tracked-deleted content; handled like the notes above.
     pub(crate) comments_in_deleted_rows: ahash::AHashSet<String>,
     pub tables: Vec<Table>,
     pub headers: Vec<HeaderFooter>,
@@ -3864,8 +3864,11 @@ impl<R: Read + Seek> DocxParser<R> {
         // `w:delText`) and copies it to the new place inside `w:moveTo`. Word shows
         // it only at the new place, so runs, drawings, text boxes and equations
         // inside `w:moveFrom` are read but not kept. Revisions recorded inside it
-        // keep their text.
+        // keep their text. A tracked deletion (`w:del`) is read the same way: its text is in
+        // `w:delText`, but its tabs, symbols, pictures and equations look like any other.
         let mut move_from_depth: usize = 0;
+        // Depth of open `w:del` wrappers. Notes and comments referenced only from inside go too.
+        let mut deletion_depth: usize = 0;
         let mut current_paragraph_index: usize = 0;
         let mut in_run_property_change = false;
         // Inside `w:pPrChange`, whose paragraph properties (and any `w:sectPr` in them) are the old ones.
@@ -3919,8 +3922,13 @@ impl<R: Read + Seek> DocxParser<R> {
                             }
                             current_run = Some(run);
                             run_visibility = super::hidden_text::RunVisibility::default();
-                            run_hidden =
-                                run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
+                            run_hidden = move_from_depth > 0
+                                || run_is_hidden(
+                                    hidden_text.as_ref(),
+                                    &table_stack,
+                                    &current_paragraph,
+                                    &run_visibility,
+                                );
                         }
                         "w:t" if !in_field_instruction => {
                             in_text = true;
@@ -4119,7 +4127,9 @@ impl<R: Read + Seek> DocxParser<R> {
                                 }
                             }
                         }
-                        "w:rStyle" | "w:vanish" if current_run.is_some() && !in_run_property_change => {
+                        "w:rStyle" | "w:vanish"
+                            if current_run.is_some() && !in_run_property_change && move_from_depth == 0 =>
+                        {
                             run_visibility.apply(e);
                             run_hidden =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
@@ -4257,6 +4267,8 @@ impl<R: Read + Seek> DocxParser<R> {
                             paragraph_mark_deleted |= in_paragraph_properties
                                 && paragraph_property_change_depth == 0
                                 && !in_run_property_change;
+                            move_from_depth += 1;
+                            deletion_depth += 1;
                             revision_kind = Some(RevisionKind::Deletion);
                             revision_attrs = collect_revision_attrs(e);
                             revision_text.clear();
@@ -4298,7 +4310,9 @@ impl<R: Read + Seek> DocxParser<R> {
                         "w:bookmarkStart" => {
                             apply_bookmark_start(e, &mut table_stack, &mut current_paragraph);
                         }
-                        "w:rStyle" | "w:vanish" if current_run.is_some() && !in_run_property_change => {
+                        "w:rStyle" | "w:vanish"
+                            if current_run.is_some() && !in_run_property_change && move_from_depth == 0 =>
+                        {
                             run_visibility.apply(e);
                             run_hidden =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
@@ -4373,7 +4387,9 @@ impl<R: Read + Seek> DocxParser<R> {
                                             } else {
                                                 id.to_string()
                                             };
-                                            if table_stack.iter().any(TableContext::in_deleted_content) {
+                                            if deletion_depth > 0
+                                                || table_stack.iter().any(TableContext::in_deleted_content)
+                                            {
                                                 out.notes_in_deleted_rows.insert((note_type, id.to_string()));
                                             }
                                             let marker_start = run.text.len();
@@ -4404,7 +4420,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             for attr in e.attributes().flatten() {
                                 if attr.key.as_ref() == "w:id" {
                                     let id = attr.value.as_ref();
-                                    if table_stack.iter().any(TableContext::in_deleted_content) {
+                                    if deletion_depth > 0 || table_stack.iter().any(TableContext::in_deleted_content) {
                                         out.comments_in_deleted_rows.insert(id.to_string());
                                         continue;
                                     }
@@ -4515,6 +4531,10 @@ impl<R: Read + Seek> DocxParser<R> {
                     let name = e.name();
                     if Some(name.as_ref()) == stop_tag.as_deref() {
                         stop_depth = stop_depth.saturating_sub(1);
+                    }
+                    if name.as_ref() == "w:del" {
+                        move_from_depth = move_from_depth.saturating_sub(1);
+                        deletion_depth = deletion_depth.saturating_sub(1);
                     }
                     match name.as_ref() {
                         "w:t" => {
@@ -7451,6 +7471,28 @@ mod tests {
             "elements: {:?}",
             doc.elements
         );
+    }
+
+    #[test]
+    fn a_page_break_inside_a_tracked_deletion_or_move_source_is_not_emitted() {
+        for wrapper in ["del", "moveFrom"] {
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Before</w:t></w:r><w:{wrapper} w:id="1" w:author="A"><w:r><w:br w:type="page"/></w:r></w:{wrapper}><w:r><w:t>After</w:t></w:r></w:p>
+  </w:body>
+</w:document>"#
+            );
+            let bytes = create_test_docx(&xml);
+            let mut budget = SecurityBudget::with_defaults();
+            let doc = parse_document(&bytes, &mut budget, &default_limits()).expect("parse should succeed");
+            assert!(
+                !doc.elements.iter().any(|e| matches!(e, DocumentElement::PageBreak)),
+                "{wrapper}: {:?}",
+                doc.elements
+            );
+        }
     }
 
     #[test]

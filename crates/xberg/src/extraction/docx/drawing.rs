@@ -395,9 +395,10 @@ struct TxbxRun {
 }
 
 /// What a text box reads but does not keep. As in the body loop, that is a `w:moveFrom`
-/// source, the prompt of a content control that shows its placeholder, and, when
-/// `hidden_text` is set, a run hidden with `w:vanish` (#3440). A run's `w:rPr` comes
-/// before its content, so the run is known to be hidden before any of its text is read.
+/// source, a tracked deletion (`w:del`), the prompt of a content control that shows its
+/// placeholder, and, when `hidden_text` is set, a run hidden with `w:vanish` (#3440). A run's
+/// `w:rPr` comes before its content, so the run is known to be hidden before any of its text
+/// is read.
 #[derive(Debug, Default)]
 struct TxbxHiddenContent<'a> {
     move_from_depth: usize,
@@ -430,7 +431,7 @@ impl<'a> TxbxHiddenContent<'a> {
     fn track(&mut self, local_name: &str, e: &BytesStart, paired: bool, in_tab_stops: bool) -> Option<char> {
         match local_name {
             "showingPlcHdr" => self.placeholder.apply_showing_placeholder(e),
-            "moveFrom" if paired => self.move_from_depth += 1,
+            "moveFrom" | "del" if paired => self.move_from_depth += 1,
             "sdt" if paired => self.placeholder.open_sdt(),
             "sdtContent" if paired => self.placeholder.open_content(),
             "p" if paired => self.paragraph_styles.push(None),
@@ -460,7 +461,7 @@ impl<'a> TxbxHiddenContent<'a> {
 
     fn close(&mut self, local_name: &str) {
         match local_name {
-            "moveFrom" => self.move_from_depth = self.move_from_depth.saturating_sub(1),
+            "moveFrom" | "del" => self.move_from_depth = self.move_from_depth.saturating_sub(1),
             "sdt" => self.placeholder.close_sdt(),
             "sdtContent" => self.placeholder.close_content(),
             "p" => {
@@ -796,6 +797,15 @@ mod tests {
         assert_eq!(
             alternate_content_text_box(r#"<w16se:symEx w16se:char="1F60A"/>"#).as_deref(),
             Some("fallback after")
+        );
+    }
+
+    #[test]
+    fn a_text_box_leaves_out_the_tabs_and_breaks_of_a_tracked_deletion() {
+        let xml = r#"<w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>Kept</w:t></w:r><w:del w:id="1" w:author="A"><w:r><w:delText>gone</w:delText><w:tab/><w:br/></w:r></w:del><w:r><w:t>text</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing>"#;
+        assert_eq!(
+            parse_drawing_from_xml(xml.as_bytes()).text_box_content.as_deref(),
+            Some("Kepttext")
         );
     }
 
