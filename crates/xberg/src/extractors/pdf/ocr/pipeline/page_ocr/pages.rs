@@ -154,6 +154,8 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
             #[cfg(feature = "pdf")]
+            mut sideways_table_page_boxes,
+            #[cfg(feature = "pdf")]
             mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
@@ -357,8 +359,8 @@ impl PageOcrContext<'_> {
                 })
             && !skip_optional_read_at_limit(config, content, detached_page.is_some(), &mut page_failure_warnings)
         {
-            super::tall_source::probe_anchored_occurrences(
-                &mut ocr_result,
+            let plan = super::tall_source::plan_anchored_occurrences(
+                &ocr_result,
                 &backend,
                 config,
                 &config.ocr_for_page(base_ocr_config, document_page_idx),
@@ -366,6 +368,7 @@ impl PageOcrContext<'_> {
                 &encoded_batch[offset],
             )
             .await?;
+            plan.apply(&mut ocr_result);
         }
 
         #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
@@ -495,16 +498,19 @@ impl PageOcrContext<'_> {
                 .map(|source| source.document)
                 .or_else(|| lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()))
         {
-            recover_automatic_latin_rows(
+            if let Some(edits) = plan_automatic_latin_rows(
                 pdf,
                 (document_page_idx, document_page_number),
-                &mut ocr_result,
+                &ocr_result,
                 page_ocr_hints
                     .as_ref()
                     .and_then(|hints| hints.decision_layer(document_page_number)),
                 config,
                 &ocr_output_thresholds,
-            );
+            ) {
+                use crate::extractors::pdf::reconcile::span_edit;
+                span_edit::apply(span_edit::ReadSurfaces::of(&mut ocr_result), edits);
+            }
         }
         #[cfg(all(
             feature = "pdf",
@@ -545,15 +551,17 @@ impl PageOcrContext<'_> {
             } else {
                 None
             };
-            super::layer_token_recovery::recover_page(
+            if let Some(plan) = super::layer_token_recovery::plan_page(
                 pdf,
                 document_page_idx,
-                &mut ocr_result,
+                &ocr_result,
                 page_ocr_hints
                     .as_ref()
                     .and_then(|hints| hints.decision_layer(document_page_number)),
                 super::native_word_coverage::InkProofLimits { ..limits },
-            );
+            ) {
+                plan.apply(&mut ocr_result, limits.cancelled);
+            }
             if let Some((additions, leading)) = additions {
                 let before = ocr_result.content.len();
                 if let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
@@ -798,6 +806,13 @@ impl PageOcrContext<'_> {
                 resolved_ocr_layout_dimensions(&ocr_result.metadata, encoded_batch[offset].2, encoded_batch[offset].3);
             rescale_ocr_bboxes_to_page_box(None, &mut backend_tables, table_px_width, table_px_height, page_box);
         }
+        #[cfg(feature = "pdf")]
+        let primary_tables_have_page_boxes = !backend_tables.is_empty()
+            && table_page_box.is_some()
+            && page_index_offset == 0
+            && detached_page.is_none()
+            && xobject_document.is_none()
+            && lazy_pdf_render_state.is_some();
         collected_tables.append(&mut backend_tables);
 
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1279,6 +1294,8 @@ impl PageOcrContext<'_> {
             } else {
                 RecognizedTableFrame::ImagePixels
             };
+            #[cfg(feature = "pdf")]
+            let tables_before_recognition = collected_tables.len();
             append_recognized_tables(
                 &recognized_tables,
                 document_page_number,
@@ -1485,6 +1502,14 @@ impl PageOcrContext<'_> {
                     paragraph_rasters[page_idx] = layout_paragraph_scale
                         .is_none()
                         .then_some((ocr_layout_width, ocr_layout_height));
+                    if primary_tables_have_page_boxes
+                        && !xobject_trigger.needs_fallback
+                        && ocr_scaled_detection.is_none()
+                        && layout_paragraph_scale.is_none()
+                        && collected_tables.len() == tables_before_recognition
+                    {
+                        sideways_table_page_boxes[page_idx] = table_page_box;
+                    }
                 }
                 all_page_paragraphs[page_idx] = Some(paragraphs);
                 detached_page_scales[page_idx] = detached_paragraph_scale;
@@ -1548,18 +1573,22 @@ impl PageOcrContext<'_> {
             ))]
             {
                 let original = detached_number_source.is_some().then(|| page_texts[page_idx].clone());
-                number_recovered_pages[page_idx] = number_page
-                    .apply(
+                let plan = number_page
+                    .plan(
                         super::number_recovery::AcceptedRead {
                             accepted: !acceptance.discarded && acceptance.verdict.is_none(),
-                            paragraphs: all_page_paragraphs[page_idx].as_deref_mut(),
-                            text: &mut page_texts[page_idx],
+                            paragraphs: all_page_paragraphs[page_idx].as_deref(),
+                            text: &page_texts[page_idx],
                             warnings: &mut backend_page_warnings,
                         },
                         &collected_tables,
                         &accumulated_formulas,
                     )
                     .await;
+                number_recovered_pages[page_idx] = match (plan, all_page_paragraphs[page_idx].as_deref_mut()) {
+                    (Some(plan), Some(paragraphs)) => plan.apply(paragraphs, &mut page_texts[page_idx]),
+                    _ => false,
+                };
                 if number_recovered_pages[page_idx] && original.is_some() {
                     number_primary_text = original;
                 }
@@ -1680,6 +1709,8 @@ impl PageOcrContext<'_> {
                 detached_page_scales,
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
+                #[cfg(feature = "pdf")]
+                sideways_table_page_boxes,
                 #[cfg(feature = "pdf")]
                 page_turns,
                 public_ocr_pages,
@@ -1816,6 +1847,11 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             {
                 paragraph_rasters[page_idx] = Some(raster_px);
+                // Both boxes come from this read at the same processed resolution.
+                // Detached pages and pages with a secondary image read have other frames.
+                if primary_tables_have_page_boxes && !xobject_trigger.needs_fallback {
+                    sideways_table_page_boxes[page_idx] = table_page_box;
+                }
             }
             all_page_paragraphs[page_idx] = Some(paragraphs);
             detached_page_scales[page_idx] = detached_paragraph_scale;
@@ -1878,18 +1914,22 @@ impl PageOcrContext<'_> {
         ))]
         {
             let original = detached_number_source.is_some().then(|| page_texts[page_idx].clone());
-            number_recovered_pages[page_idx] = number_page
-                .apply(
+            let plan = number_page
+                .plan(
                     super::number_recovery::AcceptedRead {
                         accepted: !acceptance.discarded && acceptance.verdict.is_none(),
-                        paragraphs: all_page_paragraphs[page_idx].as_deref_mut(),
-                        text: &mut page_texts[page_idx],
+                        paragraphs: all_page_paragraphs[page_idx].as_deref(),
+                        text: &page_texts[page_idx],
                         warnings: &mut backend_page_warnings,
                     },
                     &collected_tables,
                     &accumulated_formulas,
                 )
                 .await;
+            number_recovered_pages[page_idx] = match (plan, all_page_paragraphs[page_idx].as_deref_mut()) {
+                (Some(plan), Some(paragraphs)) => plan.apply(paragraphs, &mut page_texts[page_idx]),
+                _ => false,
+            };
             if number_recovered_pages[page_idx] && original.is_some() {
                 number_primary_text = original;
             }
@@ -2011,6 +2051,8 @@ impl PageOcrContext<'_> {
             detached_page_scales,
             #[cfg(feature = "pdf")]
             paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            sideways_table_page_boxes,
             #[cfg(feature = "pdf")]
             page_turns,
             public_ocr_pages,

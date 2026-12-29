@@ -633,8 +633,8 @@ pub trait OcrBackend: Plugin {
     /// Read one page image and return the document with its read receipt typed.
     ///
     /// The default calls [`Self::process_image_owned`] and takes the receipt from the document's
-    /// metadata. A backend publishes its receipt there: extraction reads it from the metadata and
-    /// does not call this method, so overriding it changes only what a direct caller receives.
+    /// metadata. The PDF region probe calls this method for the built-in Tesseract backend. Custom
+    /// backends publish their extraction receipts in the document metadata.
     ///
     /// Excluded from the polyglot binding surface, like [`Self::process_image_owned`].
     #[cfg_attr(alef, alef(skip))]

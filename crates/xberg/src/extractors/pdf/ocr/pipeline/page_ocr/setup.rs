@@ -415,6 +415,8 @@ pub(super) async fn prepare<'a>(
     )]
     let paragraph_rasters = vec![None; total_pages];
     #[cfg(feature = "pdf")]
+    let sideways_table_page_boxes = vec![None; total_pages];
+    #[cfg(feature = "pdf")]
     let page_turns = vec![0u16; total_pages];
     let public_ocr_pages = ahash::AHashMap::new();
     // Written only by the two OCR-paragraph assembly blocks below (`layout-detection`
@@ -749,6 +751,8 @@ pub(super) async fn prepare<'a>(
         detached_page_scales,
         #[cfg(feature = "pdf")]
         paragraph_rasters,
+        #[cfg(feature = "pdf")]
+        sideways_table_page_boxes,
         #[cfg(feature = "pdf")]
         page_turns,
         public_ocr_pages,

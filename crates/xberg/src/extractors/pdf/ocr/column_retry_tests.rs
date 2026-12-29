@@ -633,13 +633,20 @@ fn regroup_splits_row_spanning_sparse_lines_into_witnessed_column_order() {
     };
     let before = tokens(&primary);
 
-    assert!(super::regroup::regroup(
+    let original_content = primary.content.clone();
+    let plan = super::regroup::plan(
         crate::plugins::set::default_plugin_set(),
-        &mut primary,
+        &primary,
         &retry,
         "tesseract",
-        FRAME
-    ));
+        FRAME,
+    )
+    .expect("the automatic witness should produce a regrouping plan");
+    assert_eq!(
+        primary.content, original_content,
+        "planning leaves the primary unchanged"
+    );
+    plan.apply(&mut primary);
 
     let doc = primary.ocr_internal_document.as_ref().unwrap();
     let expected: Vec<String> = column_major(&words)

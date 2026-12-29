@@ -568,6 +568,7 @@ struct NativeBlockingOutput {
     #[cfg(feature = "tokio-runtime")]
     attachments: crate::pdf::embedded_files::AttachmentSources,
     extraction: NativeExtraction,
+    placed_text: crate::pdf::native::placed_additions::PlacedText,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -624,7 +625,7 @@ where
         .map_err(crate::core::runtime::join_error)?
 }
 
-#[cfg(all(feature = "pdf", not(async_native)))]
+#[cfg(all(feature = "pdf", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
 async fn spawn_pdf_blocking<F, T>(work: F) -> Result<T>
 where
     F: FnOnce() -> Result<T>,
@@ -721,7 +722,7 @@ where
     }
 }
 
-#[cfg(all(feature = "pdf", not(async_native)))]
+#[cfg(all(feature = "pdf", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
 #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
 pub(crate) async fn spawn_pdf_blocking_until_stopped<F, T>(
     token: Option<&crate::cancellation::CancellationToken>,
@@ -968,8 +969,11 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     xberg_native_pdf::release_memory::return_freed_memory_to_os();
     let extraction = extraction?;
     ensure_pdf_not_cancelled(&config)?;
+    let placed_text = crate::pdf::native::placed_additions::read(&native_document.doc, &config, &extraction.text)
+        .map_err(extraction::map_native_text_error)?;
 
     Ok(NativeBlockingOutput {
+        placed_text,
         source: native_document.doc.source_bytes().clone(),
         #[cfg(all(
             feature = "pdf",

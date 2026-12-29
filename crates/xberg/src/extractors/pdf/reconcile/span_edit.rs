@@ -1,5 +1,5 @@
 //! Edits a recovery pass asks for in a read. The pass decides them without changing the read, and
-//! they are applied in the order given: each range indexes the text left by the edits before it. ~keep
+//! they are applied in the order given, and each range indexes its surface at that point. ~keep
 
 use crate::types::internal::{ElementKind, InternalDocument};
 use crate::types::{BoundingBox, ExtractedDocument, OcrElement};
@@ -14,6 +14,11 @@ pub(in crate::extractors::pdf) enum SpanEdit {
         element: usize,
         range: Range<usize>,
         replacement: String,
+    },
+    /// Replace a range of the OCR elements of the read.
+    WordRange {
+        range: Range<usize>,
+        replacement: Vec<OcrElement>,
     },
     /// Replace the OCR elements of the read.
     Words(Vec<OcrElement>),
@@ -67,6 +72,11 @@ pub(in crate::extractors::pdf) fn apply(mut read: ReadSurfaces<'_>, edits: Vec<S
             } => {
                 if let Some(document) = read.document.as_deref_mut() {
                     document.elements[element].text.replace_range(range, &replacement);
+                }
+            }
+            SpanEdit::WordRange { range, replacement } => {
+                if let Some(words) = read.words.as_deref_mut() {
+                    drop(words.splice(range, replacement));
                 }
             }
             SpanEdit::Words(words) => {

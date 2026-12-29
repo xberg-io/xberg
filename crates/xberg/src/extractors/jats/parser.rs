@@ -44,6 +44,20 @@ pub(super) const BLOCK_ELEMENTS: &[&str] = &[
 /// reads `CO2`, not `CO 2`), and runs of whitespace from the XML layout collapse to one space.
 pub(super) fn extract_text_content(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<String> {
     let mut text = String::new();
+    read_text_content(reader, budget, Some(&mut text))?;
+    Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Consume an element with the same validation and accounting as a text read.
+pub(super) fn skip_text_content(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<()> {
+    read_text_content(reader, budget, None)
+}
+
+fn read_text_content(
+    reader: &mut EntityReader<'_>,
+    budget: &mut SecurityBudget,
+    mut text: Option<&mut String>,
+) -> Result<()> {
     let mut depth = 0;
 
     loop {
@@ -53,7 +67,9 @@ pub(super) fn extract_text_content(reader: &mut EntityReader<'_>, budget: &mut S
                 budget.enter()?;
                 depth += 1;
                 // A block sets its text apart on both sides: `<td>first<p>second</p></td>` ~keep
-                if BLOCK_ELEMENTS.contains(&e.local_name().as_ref()) {
+                if let Some(text) = text.as_mut()
+                    && BLOCK_ELEMENTS.contains(&e.local_name().as_ref())
+                {
                     text.push(' ');
                 }
             }
@@ -63,28 +79,38 @@ pub(super) fn extract_text_content(reader: &mut EntityReader<'_>, budget: &mut S
                     break;
                 }
                 depth -= 1;
-                if BLOCK_ELEMENTS.contains(&e.local_name().as_ref()) {
+                if let Some(text) = text.as_mut()
+                    && BLOCK_ELEMENTS.contains(&e.local_name().as_ref())
+                {
                     text.push(' ');
                 }
             }
-            Ok(Event::Empty(e)) if BLOCK_ELEMENTS.contains(&e.local_name().as_ref()) => {
-                text.push(' ');
+            Ok(Event::Empty(e)) => {
+                if let Some(text) = text.as_mut()
+                    && BLOCK_ELEMENTS.contains(&e.local_name().as_ref())
+                {
+                    text.push(' ');
+                }
             }
             Ok(Event::Text(t)) => {
-                let decoded = t.as_ref().to_string();
+                let decoded: &str = t.as_ref();
                 if !decoded.is_empty() {
-                    budget.check_entity(&decoded)?;
+                    budget.check_entity(decoded)?;
                     budget.account_text(decoded.len())?;
-                    text.push_str(&decoded);
+                    if let Some(text) = text.as_mut() {
+                        text.push_str(decoded);
+                    }
                 }
             }
             Ok(Event::CData(t)) => {
-                let decoded = t.as_ref().to_string();
+                let decoded: &str = t.as_ref();
                 if !decoded.trim().is_empty() {
-                    budget.check_entity(&decoded)?;
+                    budget.check_entity(decoded)?;
                     budget.account_text(decoded.len())?;
-                    text.push_str(&decoded);
-                    text.push(' ');
+                    if let Some(text) = text.as_mut() {
+                        text.push_str(decoded);
+                        text.push(' ');
+                    }
                 }
             }
             Ok(Event::Eof) => break,
@@ -95,7 +121,7 @@ pub(super) fn extract_text_content(reader: &mut EntityReader<'_>, budget: &mut S
         }
     }
 
-    Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
+    Ok(())
 }
 
 /// The text of a `code` or `preformat` element with its white space as written.

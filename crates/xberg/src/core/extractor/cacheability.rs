@@ -135,7 +135,10 @@ impl Cacheability {
         !self.0.invalidated.load(Ordering::Acquire)
     }
 
-    #[cfg(async_native)]
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "tokio-runtime", feature = "ocr-pipeline")
+    ))]
     pub(crate) fn invalidate(&self) {
         self.0.invalidated.store(true, Ordering::Release);
     }
@@ -186,6 +189,22 @@ pub(crate) fn is_cacheable() -> bool {
 pub(crate) fn invalidate_current() {
     if let Some(context) = current() {
         context.invalidate();
+    }
+}
+
+/// A failed optional reread affects this input, even when the native batch runs sequentially.
+#[cfg(all(
+    feature = "ocr-pipeline",
+    not(feature = "tokio-runtime"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) fn invalidate_after_optional_ocr_failure() {
+    if let Some(context) = current() {
+        if context.1.batch.is_some() {
+            context.1.record();
+        } else {
+            context.invalidate();
+        }
     }
 }
 

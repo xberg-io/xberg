@@ -579,7 +579,7 @@ impl ExcelExtractor {
             let content = converted.as_deref().unwrap_or(content);
             let result = read_excel_bytes_with_options(content, extension, &security_limits, options)?;
             let table_headers = if ooxml {
-                read_xlsx_table_headers(std::io::Cursor::new(content), security_limits.max_archive_size)
+                read_xlsx_table_headers(std::io::Cursor::new(content), &security_limits)
             } else {
                 DeclaredTableHeaders::default()
             };
@@ -699,7 +699,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
                 #[cfg(not(feature = "office"))]
                 let hidden_objects = None::<std::collections::HashSet<String>>;
                 let table_headers = if ooxml {
-                    read_xlsx_table_headers(std::io::Cursor::new(data), security_limits.max_archive_size)
+                    read_xlsx_table_headers(std::io::Cursor::new(data), &security_limits)
                 } else {
                     DeclaredTableHeaders::default()
                 };
@@ -728,11 +728,11 @@ impl InternalDocumentExtractor for ExcelExtractor {
                     reader
                         .rewind()
                         .ok()
-                        .map(|()| read_xlsx_table_headers(&mut *reader, security_limits.max_archive_size))
+                        .map(|()| read_xlsx_table_headers(&mut *reader, &security_limits))
                 }
                 (true, None) => File::open(&path_str)
                     .ok()
-                    .map(|file| read_xlsx_table_headers(BufReader::new(file), security_limits.max_archive_size)),
+                    .map(|file| read_xlsx_table_headers(BufReader::new(file), &security_limits)),
             };
             Ok::<_, crate::XbergError>((result, table_headers.unwrap_or_default(), reader, hidden_objects))
         };

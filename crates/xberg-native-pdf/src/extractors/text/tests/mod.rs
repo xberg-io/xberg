@@ -11,6 +11,7 @@ mod color_spaces;
 mod columns_and_ordering;
 mod config_and_merging;
 mod extraction_and_rotation;
+pub(super) use extraction_and_rotation::create_test_font;
 mod font_name_sharing;
 mod ink_extent;
 mod leading_offset;
