@@ -1,4 +1,4 @@
-name: Measure PDF document epoch for issue 5542
+name: Measure PDF OCR route phases for issue 5542
 
 on:
   workflow_dispatch:
@@ -20,7 +20,7 @@ env:
 
 jobs:
   compare:
-    if: github.ref == 'refs/heads/proof/5542-document-epoch'
+    if: github.ref == 'refs/heads/proof/5542-route-phases'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -43,6 +43,7 @@ jobs:
             verify_5542.py
             5542-document-epoch.patch
             5542-timing.patch
+            5542-route-phases.patch
 
       - name: Check out the pinned corpus fetch tooling
         uses: actions/checkout@v7
@@ -82,11 +83,11 @@ jobs:
         with:
           dest-dir: ort-libs
 
-      - name: Apply count-only document checkpoints to the pinned source
+      - name: Apply count-only document and route checkpoints to the pinned source
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           status=0
-          git apply proof-tools/5542-document-epoch.patch proof-tools/5542-timing.patch >"$RUNNER_TEMP/5542-patch.log" 2>&1 || status=$?
+          git apply proof-tools/5542-document-epoch.patch proof-tools/5542-timing.patch proof-tools/5542-route-phases.patch >"$RUNNER_TEMP/5542-patch.log" 2>&1 || status=$?
           rm -f "$RUNNER_TEMP/5542-patch.log"
           echo "timing_patch_exit=$status"
           exit "$status"

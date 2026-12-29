@@ -91,6 +91,91 @@ def document_timings(path):
 
 
 
+# Route checkpoints are cumulative within one automatic route. Probe duration is a
+# child of the routed interval. Other existing timers can overlap these intervals.
+ROUTE_PHASES = ("begin", "independent", "judge", "gate", "routed", "put", "picture")
+ROUTE_MARKER = re.compile(
+    rb"XBERG_5542_ROUTE_V1 (?:(mode|choice)=([0-4])|"
+    rb"(outer_ms|probe_ms)=([0-9]{1,15})|"
+    rb"phase=(begin|independent|judge|gate|routed|put|picture) ms=([0-9]{1,15}))\n"
+)
+
+
+def route_timings(path):
+    intervals = {phase: {"total": 0, "max": 0, "count": 0} for phase in ROUTE_PHASES[1:]}
+    modes = [0] * 5
+    choices = [0] * 5
+    outer_count = outer_ms = auto_count = auto_ms = probe_count = probe_ms = 0
+    position = previous = 0
+    active_mode = None
+    choice_seen = probe_seen = False
+    valid = True
+    with path.open("rb") as stream:
+        at_start = True
+        while chunk := stream.readline(256):
+            match = ROUTE_MARKER.fullmatch(chunk) if at_start else None
+            if match:
+                mode_key, mode, duration_key, duration, phase, stamp = match.groups()
+                if mode_key:
+                    if mode_key == b"mode":
+                        if active_mode is not None or position:
+                            valid = False
+                        active_mode = int(mode)
+                        modes[active_mode] += 1
+                        choice_seen = probe_seen = False
+                    else:
+                        if active_mode != 4 or position != 4 or choice_seen:
+                            valid = False
+                        choices[int(mode)] += 1
+                        choice_seen = True
+                elif duration_key:
+                    ms = int(duration)
+                    if duration_key == b"probe_ms":
+                        if active_mode != 4 or position != 4 or not choice_seen or probe_seen:
+                            valid = False
+                        # Defer the bound check until the routed checkpoint.
+                        current_probe = ms
+                        probe_count += 1
+                        probe_ms += ms
+                        probe_seen = True
+                    else:
+                        if active_mode is None or position:
+                            valid = False
+                        outer_count += 1
+                        outer_ms += ms
+                        active_mode = None
+                else:
+                    phase = phase.decode("ascii")
+                    ms = int(stamp)
+                    if active_mode != 4 or position >= len(ROUTE_PHASES) or phase != ROUTE_PHASES[position]:
+                        valid = False
+                    elif position == 0:
+                        if ms != 0:
+                            valid = False
+                        position = 1
+                        previous = ms
+                    elif ms < previous:
+                        valid = False
+                    else:
+                        interval = ms - previous
+                        counter = intervals[phase]
+                        counter["total"] += interval
+                        counter["max"] = max(counter["max"], interval)
+                        counter["count"] += 1
+                        if phase == "routed" and (
+                            not choice_seen or (probe_seen and current_probe > interval + 1)
+                        ):
+                            valid = False
+                        previous = ms
+                        position += 1
+                        if position == len(ROUTE_PHASES):
+                            auto_count += 1
+                            auto_ms += ms
+                            position = 0
+            at_start = chunk.endswith(b"\n")
+    return intervals, modes, choices, outer_count, outer_ms, auto_count, auto_ms, probe_count, probe_ms, valid, position, active_mode
+
+
 def measure(args, private, selection, prefix):
     wrapper = private / f"auto-{prefix}-cli"
     stderr = private / f"auto-{prefix}-stderr"
@@ -150,6 +235,39 @@ def measure(args, private, selection, prefix):
                 f"{label} read_minus_document_ms={max(0, read_seconds * 1000 - document_ms)} "
                 f"rounded_read_seconds=1", flush=True,
             )
+    route = route_timings(stderr) if stderr.exists() else None
+    route_ok = False
+    if route is None:
+        print(f"{label} route_observed=0", flush=True)
+    else:
+        (intervals, modes, choices, outer_count, outer_ms, auto_count, auto_ms,
+         probe_count, probe_ms, valid, pending, active_mode) = route
+        route_ok = bool(valid and not pending and active_mode is None and outer_count and sum(modes) == outer_count)
+        print(
+            f"{label} route_order_valid={int(route_ok)} outer_count={outer_count} outer_ms={outer_ms} "
+            f"auto_count={auto_count} auto_ms={auto_ms} probe_count={probe_count} probe_ms={probe_ms} "
+            f"pending_checkpoint={pending} pending_outer={int(active_mode is not None)}", flush=True,
+        )
+        for index, count in enumerate(modes):
+            print(f"{label} route_mode={index} count={count}", flush=True)
+        for index, count in enumerate(choices):
+            print(f"{label} gate_choice={index} count={count}", flush=True)
+        for phase in ROUTE_PHASES[1:]:
+            counter = intervals[phase]
+            print(
+                f"{label} route_phase={phase} count={counter['count']} "
+                f"total_ms={counter['total']} max_ms={counter['max']}", flush=True,
+            )
+        if route_ok and auto_count == outer_count and auto_ms <= outer_ms:
+            routed_ms = intervals["routed"]["total"]
+            if probe_ms <= routed_ms + auto_count:
+                print(
+                    f"{label} outer_minus_auto_ms={outer_ms - auto_ms} "
+                    f"routed_minus_probe_ms={max(0, routed_ms - probe_ms)} "
+                    f"route_rounding_tolerance_ms={auto_count}", flush=True,
+                )
+            else:
+                route_ok = False
     counters = timings(stderr) if stderr.exists() else {}
     for phase in PHASES:
         counter = counters.get(phase, {"begin": 0, "end": 0, "total": 0, "max": 0})
@@ -164,7 +282,7 @@ def measure(args, private, selection, prefix):
         all(counters[phase]["end"] > 0 for phase in route) for route in (mixed, whole)
     )
     print(f"{label} balanced={int(complete)} route_observed={int(observed)}", flush=True)
-    return status == 0 and result.returncode == 0 and complete and observed and bool(doc and doc[3] and not doc[4] and doc[1])
+    return status == 0 and result.returncode == 0 and complete and observed and route_ok and bool(doc and doc[3] and not doc[4] and doc[1])
 
 
 def main():

@@ -1,0 +1,121 @@
+diff --git a/crates/xberg/src/extractors/pdf/native_routing.rs b/crates/xberg/src/extractors/pdf/native_routing.rs
+--- a/crates/xberg/src/extractors/pdf/native_routing.rs
++++ b/crates/xberg/src/extractors/pdf/native_routing.rs
+@@ -149,6 +149,7 @@
+     #[cfg_attr(not(feature = "layout-detection"), allow(unused_variables))] layout: &mut MarkdownLayout,
+     routing: &mut OcrRoutingState,
+ ) -> Result<(String, ExtractionMethod)> {
++    let audit_route = std::time::Instant::now();
+     #[cfg(feature = "layout-detection")]
+     withhold_unreusable_layout(
+         config,
+@@ -167,7 +168,7 @@
+     );
+
+     let native_text = std::mem::take(&mut native.text);
+-    route_native_text(
++    let result = route_native_text(
+         &mut OcrRouteInputs {
+             content,
+             config,
+@@ -195,7 +196,9 @@
+         routing,
+         native_text,
+     )
+-    .await
++    .await;
++    eprintln!("XBERG_5542_ROUTE_V1 outer_ms={}", audit_route.elapsed().as_millis());
++    result
+ }
+
+ pub(super) async fn route_native_text(
+@@ -205,16 +208,21 @@
+ ) -> Result<(String, ExtractionMethod)> {
+     let config = route.config;
+     if config.effective_disable_ocr() || native_text_stopped_by_time_limit(config) {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=0");
+         Ok((native_text, ExtractionMethod::Native))
+     } else if config.ocr_mode.forces_all() {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=1");
+         route_force_ocr(route, routing, native_text).await
+     } else if let Some(ocr_pages) = config.requested_ocr_pages() {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=2");
+         route_force_ocr_pages(route, routing, native_text, &ocr_pages).await
+     } else if let Some(scanned_pages) = scanned_pages_to_ocr(config, route.pdf_metadata, &native_text, route.boundaries)
+         .filter(|_| config.ocr.is_some() || automatic_ocr_backend_is_registered(route.config.plugins()))
+     {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=3");
+         route_scanned_pages(route, routing, native_text, scanned_pages).await
+     } else {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=4");
+         route_auto_or_native(route, routing, native_text).await
+     }
+ }
+diff --git a/crates/xberg/src/extractors/pdf/native_auto_route.rs b/crates/xberg/src/extractors/pdf/native_auto_route.rs
+--- a/crates/xberg/src/extractors/pdf/native_auto_route.rs
++++ b/crates/xberg/src/extractors/pdf/native_auto_route.rs
+@@ -66,11 +66,24 @@
+     scope: GateScope,
+     no_text: &[u32],
+ ) -> Result<(String, ExtractionMethod)> {
++    let audit_route = std::time::Instant::now();
++    eprintln!("XBERG_5542_ROUTE_V1 phase=begin ms=0");
+     let (decision, thresholds) = independent_gate_decision(route, &native_text, scope);
++    eprintln!("XBERG_5542_ROUTE_V1 phase=independent ms={}", audit_route.elapsed().as_millis());
+     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+     let mut hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
++    eprintln!("XBERG_5542_ROUTE_V1 phase=judge ms={}", audit_route.elapsed().as_millis());
+     let independent = (decision, thresholds);
+     let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, independent, no_text).await?;
++    eprintln!("XBERG_5542_ROUTE_V1 phase=gate ms={}", audit_route.elapsed().as_millis());
++    let audit_choice = match &outcome {
++        ocr::OcrGateOutcome::SkipNonText => 0,
++        ocr::OcrGateOutcome::SkipSubstantive => 1,
++        ocr::OcrGateOutcome::RunFallback => 2,
++        ocr::OcrGateOutcome::RunFallbackOnPages(_) => 3,
++        ocr::OcrGateOutcome::UseNative => 4,
++    };
++    eprintln!("XBERG_5542_ROUTE_V1 choice={audit_choice}");
+     routing.refused_layer_pages = gate.refused_layer_pages.clone();
+     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = (gate.total_chars, gate.alnum_ws_chars, gate.alnum_ws_ratio);
+     let routed = match outcome {
+@@ -94,7 +107,9 @@
+             );
+             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+             {
++                let audit_probe = std::time::Instant::now();
+                 let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
++                eprintln!("XBERG_5542_ROUTE_V1 probe_ms={}", audit_probe.elapsed().as_millis());
+                 hidden_layers.reads.extend(probe);
+             }
+             (native_text, ExtractionMethod::Native)
+@@ -103,7 +118,9 @@
+         ocr::OcrGateOutcome::RunFallbackOnPages(pages) => {
+             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+             {
++                let audit_probe = std::time::Instant::now();
+                 let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &pages).await?;
++                eprintln!("XBERG_5542_ROUTE_V1 probe_ms={}", audit_probe.elapsed().as_millis());
+                 hidden_layers.reads.extend(probe);
+             }
+             run_selected_pages_fallback(route, routing, native_text, pages, &gate).await?
+@@ -112,14 +129,19 @@
+         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
+         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+         ocr::OcrGateOutcome::UseNative => {
++            let audit_probe = std::time::Instant::now();
+             let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
++            eprintln!("XBERG_5542_ROUTE_V1 probe_ms={}", audit_probe.elapsed().as_millis());
+             hidden_layers.reads.extend(probe);
+             (native_text, ExtractionMethod::Native)
+         }
+     };
++    eprintln!("XBERG_5542_ROUTE_V1 phase=routed ms={}", audit_route.elapsed().as_millis());
+     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+     let routed = put_hidden_layer_reads(route.boundaries, routing, routed, hidden_layers.reads);
++    eprintln!("XBERG_5542_ROUTE_V1 phase=put ms={}", audit_route.elapsed().as_millis());
+     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+     let routed = read_picture_pages(route, routing, routed, &gate).await?;
++    eprintln!("XBERG_5542_ROUTE_V1 phase=picture ms={}", audit_route.elapsed().as_millis());
+     Ok(routed)
+ }
