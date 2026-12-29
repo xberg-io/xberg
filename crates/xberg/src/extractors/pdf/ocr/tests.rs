@@ -17,27 +17,15 @@ pub(super) mod tests {
     #[cfg(async_native)]
     mod retry_timeout_stop_tests;
 
-    #[cfg(all(
-        feature = "pdf",
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     mod mixed_cell_only_tables;
 
-    #[cfg(all(
-        feature = "pdf",
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     mod mixed_table_page_number;
 
-    #[cfg(feature = "pdf")]
     mod layout_page_frame;
 
     #[cfg(all(
-        feature = "pdf",
         feature = "ocr",
         feature = "liter-llm",
         feature = "tokio-runtime",
@@ -85,12 +73,10 @@ pub(super) mod tests {
         }
     }
 
-    #[cfg(feature = "pdf")]
     fn disabled_page_margins() -> crate::pdf::native::text::PageMarginFractions {
         crate::pdf::native::text::PageMarginFractions { top: 0.0, bottom: 0.0 }
     }
 
-    #[cfg(feature = "pdf")]
     fn pdf_config_with_disabled_page_margins() -> crate::core::config::PdfConfig {
         crate::core::config::PdfConfig {
             top_margin_fraction: Some(0.0),
@@ -244,10 +230,10 @@ pub(super) mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     struct PinnedRecognitionSessions;
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     impl PinnedRecognitionSessions {
         fn set(sessions: usize) -> Self {
             assert_ne!(sessions, 0, "zero means 'not pinned', so it cannot be pinned");
@@ -256,7 +242,7 @@ pub(super) mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     impl Drop for PinnedRecognitionSessions {
         fn drop(&mut self) {
             TEST_RECOGNITION_SESSIONS.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -265,7 +251,7 @@ pub(super) mod tests {
 
     /// Reads every page it is handed at once and answers with the width of the raster it read,
     /// so a test can tell which page's raster each read came from.
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     struct RasterWidthProbeBackend {
         name: &'static str,
         in_flight: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -275,7 +261,7 @@ pub(super) mod tests {
         hold_until: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     impl crate::plugins::Plugin for RasterWidthProbeBackend {
         fn name(&self) -> &str {
             self.name
@@ -294,7 +280,7 @@ pub(super) mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     #[async_trait::async_trait]
     impl crate::plugins::OcrBackend for RasterWidthProbeBackend {
         async fn process_image(
@@ -605,7 +591,6 @@ Name: ___
     /// top-left pixel rect that `push_table_element` copies onto its element.
     ///
     /// Raster is 1700x2200px; the paragraph sits 200-260px below the raster's top edge.
-    #[cfg(feature = "pdf")]
     fn assembled_pipeline_page_document() -> crate::types::internal::InternalDocument {
         use crate::types::extraction::BoundingBox;
         use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -640,7 +625,6 @@ Name: ___
     ///
     /// Mirrors the fixture builder in `layout_runner`'s tests, which is where the
     /// rotation convention exercised below is established.
-    #[cfg(feature = "pdf")]
     fn rotated_landscape_pdf(rotation: i64) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
@@ -681,7 +665,6 @@ Name: ___
 
     /// A two-page PDF whose second page is too wide to render within a small `max_content_size` even at the
     /// lowest DPI, so rendering it fails after the first page rendered (and may have recorded a warning).
-    #[cfg(feature = "pdf")]
     fn two_page_pdf_second_page_oversized() -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
@@ -715,7 +698,6 @@ Name: ___
     /// rotation applied is page 2's own value, not page 0's/page 1's -- `rotated_landscape_pdf`
     /// above only builds a single page, which cannot distinguish "the correct page's rotation"
     /// from "whatever happens to be at index 0".
-    #[cfg(feature = "pdf")]
     fn two_page_pdf_second_page_rotated(rotation: i64) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
@@ -1268,7 +1250,6 @@ Name: ___
 
     /// GH#1645 fixtures: an `ExtractedDocument` with one OCR-backend word element, ready to
     /// hand to `build_mixed_ocr_page_document`.
-    #[cfg(feature = "pdf")]
     fn backend_result_with_one_element(page_number: u32) -> crate::types::ExtractedDocument {
         crate::types::ExtractedDocument {
             content: "scanned prose".to_string(),
@@ -1281,7 +1262,6 @@ Name: ___
         }
     }
 
-    #[cfg(feature = "pdf")]
     fn ocr_config_including_elements() -> crate::core::config::OcrConfig {
         crate::core::config::OcrConfig {
             element_config: Some(crate::types::OcrElementConfig {

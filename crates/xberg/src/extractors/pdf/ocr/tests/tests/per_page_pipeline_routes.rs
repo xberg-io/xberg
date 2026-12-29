@@ -162,7 +162,7 @@ async fn mixed_ocr_all_out_of_range_pages_skips_backend_lookup() {
     assert!(result.preprocessing_by_page.is_empty());
 }
 
-#[cfg(all(paddle_ocr, feature = "pdf", feature = "ocr"))]
+#[cfg(all(paddle_ocr, feature = "ocr"))]
 #[tokio::test]
 #[serial_test::serial]
 async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
@@ -408,7 +408,7 @@ async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
     assert!(fallback_widths.lock().unwrap().is_empty());
 }
 
-#[cfg(all(paddle_ocr, feature = "pdf", feature = "ocr"))]
+#[cfg(all(paddle_ocr, feature = "ocr"))]
 #[tokio::test]
 async fn full_document_per_page_pipeline_errors_when_every_stage_fails() {
     use crate::core::config::OcrConfig;
@@ -485,7 +485,7 @@ async fn full_document_per_page_pipeline_errors_when_every_stage_fails() {
     assert!(error.to_string().contains("full-document failure"));
 }
 
-#[cfg(all(paddle_ocr, feature = "pdf", feature = "ocr"))]
+#[cfg(all(paddle_ocr, feature = "ocr"))]
 #[tokio::test]
 async fn full_document_per_page_pipeline_preserves_structured_partial_failure() {
     use crate::core::config::OcrConfig;
@@ -831,7 +831,7 @@ async fn mixed_pipeline_later_page_warning_uses_document_page_number() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn mixed_direct_route_retains_overlapping_noise_signals_with_one_warning() {
     use crate::core::config::{OcrConfig, OcrQualityThresholds};

@@ -343,7 +343,7 @@ async fn route_force_ocr(
         PageOcrLayoutContext {
             pages: layout_pages,
             hints: super::unmapped_text_hints(route.pdf_metadata),
-            #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+            #[cfg(feature = "layout-detection")]
             rendered_layout_pages: std::mem::take(route.layout.rendered_pages),
         },
         #[cfg(feature = "layout-detection")]

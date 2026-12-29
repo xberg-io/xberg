@@ -937,7 +937,7 @@ fn batch_width_shrinks_for_pages_that_cost_more_to_render() {
 /// a Letter page at 300 DPI, which is 2550x3300: one such page fits the 100 MiB default and
 /// two do not, so every thread budget of two or more failed the whole extraction with a
 /// validation error instead of returning pages.
-#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial]
 async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_page() {
@@ -963,23 +963,23 @@ async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_pa
     assert_eq!(captured_raster_geometry(Some(pipeline)).await, TWO_LETTER_RASTERS);
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial]
 async fn mixed_ocr_single_backend_route_captures_rasters_for_a_batch_wider_than_one_page() {
     assert_eq!(captured_raster_geometry(None).await, TWO_LETTER_RASTERS);
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 const RASTER_PROBE_BACKEND: &str = "mixed-ocr-raster-batch-probe-backend";
 
 /// Page number, width and height of two Letter pages rendered at 300 DPI.
-#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 const TWO_LETTER_RASTERS: [(Option<u32>, Option<u32>, Option<u32>); 2] =
     [(Some(1), Some(2550), Some(3300)), (Some(2), Some(2550), Some(3300))];
 
 /// The page rasters that a mixed read of two Letter pages returns under a thread budget of two.
-#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 async fn captured_raster_geometry(
     pipeline: Option<crate::core::config::OcrPipelineConfig>,
 ) -> Vec<(Option<u32>, Option<u32>, Option<u32>)> {
@@ -1125,7 +1125,7 @@ fn batch_width_keeps_the_configured_width_when_free_memory_is_unknown() {
 /// it did not, however long each one took. The free-memory figure the batch width is
 /// computed from is pinned rather than read from the host, so a constrained runner narrows
 /// the batch for a reason this assertion would have reported as a regression.
-#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial]
 async fn mixed_ocr_keeps_as_many_pages_in_flight_as_the_thread_budget() {
@@ -1325,7 +1325,7 @@ fn page_working_set_counts_the_rgba_render_bitmap() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 #[test]
 #[serial_test::serial]
 fn recognition_sessions_bound_only_the_direct_route() {
@@ -1363,12 +1363,7 @@ fn recognition_sessions_bound_only_the_direct_route() {
     );
 }
 
-#[cfg(all(
-    feature = "pdf",
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
 #[serial_test::serial]
 fn builtin_tesseract_batch_follows_the_process_recognition_limit() {
@@ -1387,12 +1382,7 @@ fn builtin_tesseract_batch_follows_the_process_recognition_limit() {
 /// The stages decide the pipeline route's bound through the registry: only a pipeline whose
 /// every stage resolves to the built-in Tesseract backend is bounded, and the direct backend
 /// plays no part once a pipeline is in effect.
-#[cfg(all(
-    feature = "pdf",
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
 #[serial_test::serial]
 fn pipeline_route_is_bounded_only_by_builtin_tesseract_stages() {
@@ -1463,12 +1453,7 @@ fn pipeline_route_is_bounded_only_by_builtin_tesseract_stages() {
 /// Batch sizing runs before any stage dispatch re-seeds the registry, so after the public
 /// `clear_ocr_backends()` a Tesseract-only pipeline must still read as bounded rather than
 /// keep the full thread-budget batch.
-#[cfg(all(
-    feature = "pdf",
-    feature = "ocr",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
 #[serial_test::serial]
 fn pipeline_route_bound_survives_cleared_registry() {
@@ -1504,7 +1489,7 @@ fn pipeline_route_bound_survives_cleared_registry() {
 /// there, or the bound assertion would pass on a route that never went wide. Both widths must
 /// return the same text, per-page reads, warnings and failures, and each page must carry the
 /// read of its own raster.
-#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial]
 async fn mixed_ocr_holds_no_more_rasters_than_recognition_reads() {

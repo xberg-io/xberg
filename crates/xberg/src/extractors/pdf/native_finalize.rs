@@ -243,9 +243,9 @@ pub(super) struct DocumentWarningSources<'a> {
     pub(super) ocr_fallback_warnings: &'a mut Vec<crate::types::ProcessingWarning>,
     #[cfg(feature = "ocr-pipeline")]
     pub(super) ocr_page_failures: &'a mut Vec<crate::types::OcrPageFailure>,
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     pub(super) markdown_layout_warning: Option<crate::types::ProcessingWarning>,
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     pub(super) markdown_layout_glyph_drop_warnings: Vec<crate::types::ProcessingWarning>,
 }
 
@@ -275,7 +275,7 @@ pub(super) fn merge_document_warnings(
 
     drain_render_warnings(doc, config);
 
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg(feature = "layout-detection")]
     push_layout_warnings(
         doc,
         sources.markdown_layout_warning,
@@ -411,7 +411,7 @@ pub(super) fn apply_ocr_to_page_contents(
     ocr_text_pages
 }
 
-#[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(feature = "tokio-runtime")]
 pub(super) async fn attach_embedded_files(
     doc: &mut InternalDocument,
     attachments: crate::pdf::embedded_files::AttachmentSources,
@@ -648,7 +648,7 @@ fn drain_render_warnings(doc: &mut InternalDocument, config: &ExtractionConfig) 
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 fn push_layout_warnings(
     doc: &mut InternalDocument,
     markdown_layout_warning: Option<crate::types::ProcessingWarning>,

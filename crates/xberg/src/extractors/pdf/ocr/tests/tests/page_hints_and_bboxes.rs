@@ -21,7 +21,6 @@ use super::*;
 /// value is `100.0`, the raw unscaled raster-pixel quad-edge height -- inflated by
 /// exactly the 1/0.36 ~= 2.78x this fixture's raster resolution implies (the ~2.08x
 /// figure quoted at 150 DPI is this same ratio at a different render resolution).
-#[cfg(feature = "pdf")]
 #[test]
 fn build_mixed_ocr_page_document_scales_quad_geometry_font_size_into_page_points() {
     use crate::types::extraction::BoundingBox;
@@ -89,7 +88,6 @@ fn build_mixed_ocr_page_document_scales_quad_geometry_font_size_into_page_points
 /// received the pixel -> point conversion at all and emitted raw raster pixels. The
 /// paragraph bbox is scaled only (it is already bottom-left), the table bbox and its
 /// element get the full scale-and-flip, and every box must fit on the page.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_emit_page_point_bboxes_when_ocr_runs_via_vlm_fallback_pipeline() {
     const PAGE_WIDTH_PT: f64 = 612.0;
@@ -165,7 +163,6 @@ fn should_emit_page_point_bboxes_when_ocr_runs_via_vlm_fallback_pipeline() {
 /// #529 — a pipeline stage that produced only a table (no structured document) must
 /// still get a page document whose table bbox is in page points, and a stage that
 /// produced nothing structured must still produce no document at all.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_convert_pipeline_table_bboxes_when_no_structured_document_is_returned() {
     use crate::types::extraction::BoundingBox;
@@ -221,7 +218,6 @@ fn should_convert_pipeline_table_bboxes_when_no_structured_document_is_returned(
 /// This test pins that agreement: it fails if the raster stops being MediaBox-oriented
 /// or if a swap is introduced into the conversion, either of which puts rotated-page
 /// boxes off the page.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_convert_ocr_bboxes_within_page_bounds_on_rotated_pages() {
     for rotation in [90, 270] {
@@ -282,7 +278,6 @@ fn should_convert_ocr_bboxes_within_page_bounds_on_rotated_pages() {
 /// this does not compile. Dropping the third argument makes it compile and then fail on the
 /// first assertion — an unrotated page is a documented no-op, so `backend_options` stays
 /// `None` and the lookup yields `None` rather than `Some(150.0)`.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_stamp_source_dpi_hint_even_on_an_unrotated_page() {
     const RENDER_DPI: f64 = 150.0;
@@ -308,7 +303,6 @@ fn should_stamp_source_dpi_hint_even_on_an_unrotated_page() {
 ///
 /// Fails on unfixed code by not compiling (two-argument signature); with the third argument
 /// dropped the `source_dpi` assertion fails with `left: None, right: Some(96.0)`.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_stamp_both_page_hints_when_a_rotated_page_has_a_known_dpi() {
     const REDUCED_RENDER_DPI: f64 = 96.0;
@@ -328,7 +322,6 @@ fn should_stamp_both_page_hints_when_a_rotated_page_has_a_known_dpi() {
     );
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn should_also_publish_page_hints_in_the_options_of_a_custom_backend() {
     let config = crate::core::config::ocr::OcrConfig {
@@ -354,7 +347,6 @@ fn should_also_publish_page_hints_in_the_options_of_a_custom_backend() {
     );
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn should_let_the_rendered_resolution_win_over_a_stated_one_and_a_placed_one_yield_to_it() {
     let stated = crate::core::config::ocr::OcrConfig {
@@ -384,7 +376,6 @@ fn should_let_the_rendered_resolution_win_over_a_stated_one_and_a_placed_one_yie
 ///
 /// Fails on unfixed code by not compiling; the borrow behaviour itself is unchanged, which
 /// is what this pins.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_borrow_config_when_no_page_hint_applies() {
     let config = crate::core::config::ocr::OcrConfig::default();
@@ -405,7 +396,7 @@ fn should_borrow_config_when_no_page_hint_applies() {
 /// #1786: a page that is one full-page raster gets the whole-image segmentation mode the
 /// standalone image route applies (sparse text, PSM 11; wasm32 uses 6, so this runs off
 /// wasm32 only), when the caller set none.
-#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn should_apply_the_whole_image_psm_to_a_scan_page_when_the_caller_set_none() {
     let config = crate::core::config::ocr::OcrConfig::default();
@@ -432,7 +423,6 @@ fn should_apply_the_whole_image_psm_to_a_scan_page_when_the_caller_set_none() {
 /// block segmentation so table labels and values remain on the same row. This page-local
 /// hint takes precedence over the ordinary scan-page default, while an explicit caller PSM
 /// still wins.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_apply_block_psm_only_for_an_unmapped_text_page_without_an_explicit_psm() {
     let config = crate::core::config::ocr::OcrConfig::default();
@@ -485,7 +475,6 @@ fn should_apply_block_psm_only_for_an_unmapped_text_page_without_an_explicit_psm
 /// scan raster: a listed inset scan keeps the scan's segmentation mode, a listed page without
 /// a raster takes block mode, an unlisted page never does, and with no document at hand the
 /// list decides.
-#[cfg(feature = "pdf")]
 #[test]
 fn single_block_for_ocr_page_skips_a_listed_page_that_carries_a_scan() {
     let listed = std::collections::HashSet::from([1]);
@@ -521,7 +510,7 @@ fn single_block_for_ocr_page_skips_a_listed_page_that_carries_a_scan() {
     assert!(decide(None, 1), "with no document at hand, the list decides");
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 #[serial_test::serial]
 async fn whole_document_automatic_fallback_applies_block_mode_only_to_fabricated_pages() {
@@ -576,7 +565,6 @@ async fn whole_document_automatic_fallback_applies_block_mode_only_to_fabricated
 ///
 /// Negative control (flip the trailing `true` to `false`): the assertion fails, proving it
 /// reads the recorded fact rather than passing regardless of `whole_page_raster`.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_stamp_known_full_page_scan_hint_for_a_tesseract_scan_page() {
     let config = crate::core::config::ocr::OcrConfig::default();
@@ -597,7 +585,6 @@ fn should_stamp_known_full_page_scan_hint_for_a_tesseract_scan_page() {
     );
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn should_keep_whole_image_psm_and_scan_hints_during_layout_assembly() {
     let config = crate::core::config::ocr::OcrConfig::default();
@@ -618,7 +605,6 @@ fn should_keep_whole_image_psm_and_scan_hints_during_layout_assembly() {
 }
 
 /// A page that is not a whole-page scan must not be marked as one.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_not_stamp_known_full_page_scan_hint_for_a_non_scan_page() {
     let config = crate::core::config::ocr::OcrConfig::default();
@@ -651,7 +637,6 @@ fn should_not_stamp_known_full_page_scan_hint_for_a_non_scan_page() {
 ///
 /// Fails on unfixed code: the `None` branch returns `false` unconditionally, so the scan
 /// assertion fails with `left: false, right: true`.
-#[cfg(feature = "pdf")]
 #[test]
 fn whole_page_raster_for_ocr_page_agrees_with_and_without_a_render_state() {
     let scan_bytes = crate::pdf::render::build_full_page_raster_pdf((100.0, 100.0), (400, 400), 1.0, 0);
@@ -694,7 +679,6 @@ fn whole_page_raster_for_ocr_page_agrees_with_and_without_a_render_state() {
 /// The explicit-psm case still clones (GH#1894): the scan page's `known_full_page_scan` hint
 /// has nothing to do with PSM and must reach the call context regardless of whether the
 /// caller already chose a segmentation mode.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_keep_an_explicit_psm_and_leave_a_vector_page_on_the_engine_default() {
     let explicit = crate::core::config::ocr::OcrConfig {
@@ -737,7 +721,6 @@ fn should_keep_an_explicit_psm_and_leave_a_vector_page_on_the_engine_default() {
 }
 
 /// The PSM default is a Tesseract setting; another backend's config is not touched.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_not_materialise_a_tesseract_config_for_another_backend_on_a_scan_page() {
     let config = crate::core::config::ocr::OcrConfig {
@@ -764,7 +747,6 @@ fn should_not_materialise_a_tesseract_config_for_another_backend_on_a_scan_page(
 ///
 /// Fails on unfixed code: `rendered_page_source_dpi` does not exist, so this does not
 /// compile — there was no per-page DPI anywhere on this route to assert against.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_derive_source_dpi_from_the_rendered_letter_page() {
     let content = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
@@ -782,7 +764,6 @@ fn should_derive_source_dpi_from_the_rendered_letter_page() {
 /// Fails on unfixed code: `backend_options` carries no `source_dpi` key at all, because
 /// the only derivation site is gated on `lazy_pdf_render_state`, which is `None` whenever
 /// `images` is supplied.
-#[cfg(feature = "pdf")]
 #[tokio::test]
 async fn should_derive_source_dpi_for_pre_rendered_layout_page_images() {
     use crate::core::config::OcrConfig;
@@ -889,13 +870,11 @@ async fn should_derive_source_dpi_for_pre_rendered_layout_page_images() {
 /// the assembled OCR document, so its node boxes must leave the OCR raster in page points using
 /// the page geometry read from `content`. A 1275x1650 raster of a 612x792pt Letter page scales
 /// both axes by 0.48; the pre-fix code left the element at its raster-pixel coordinates.
-#[cfg(feature = "pdf")]
 #[test]
 fn pre_rendered_page_images_scale_assembled_ocr_boxes_to_page_points() {
     crate::extractors::pdf::ocr::run_on_ocr_test_stack(8 * 1024 * 1024, check_pre_rendered_page_images_scale);
 }
 
-#[cfg(feature = "pdf")]
 async fn check_pre_rendered_page_images_scale() {
     use crate::core::config::{OcrConfig, OutputFormat};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -1021,7 +1000,6 @@ async fn check_pre_rendered_page_images_scale() {
 /// The guard on the #1753 derivation: a pre-rendered raster is only trusted to report its
 /// own DPI when both axes agree, so a display-oriented render of a rotated page (axes
 /// swapped relative to the MediaBox) stays hint-free instead of claiming a wrong DPI.
-#[cfg(feature = "pdf")]
 #[test]
 fn should_only_trust_a_pre_rendered_page_dpi_when_both_axes_agree() {
     let letter_pt = (612.0, 792.0);
@@ -1055,7 +1033,6 @@ fn should_only_trust_a_pre_rendered_page_dpi_when_both_axes_agree() {
 /// backend receives the same landscape MediaBox raster as every other backend (width >
 /// height, per the #530 invariant on this fixture) instead of the portrait upright raster
 /// asserted below.
-#[cfg(feature = "pdf")]
 #[tokio::test]
 async fn should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotated_page() {
     use crate::core::config::OcrConfig;
@@ -1159,7 +1136,6 @@ async fn should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotate
 /// the control for every OCR-rotation measurement this session; a future change that starts
 /// rotating its input for the wrong backend would invalidate that measurement silently, and
 /// this test exists so that cannot happen without failing here first.
-#[cfg(feature = "pdf")]
 #[tokio::test]
 async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged() {
     use crate::core::config::OcrConfig;
@@ -1808,7 +1784,7 @@ fn heuristically_restructured_ocr_pages_rejects_mixed_document_when_one_page_los
 
 /// `auto_rotate` chooses whether a page is turned, not whether a poor scan is read a second time.
 /// A request for rotation that cannot load its model must not read less than no request.
-#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn should_keep_the_segmentation_retry_for_every_auto_rotate_setting() {
     for auto_rotate in [None, Some(false), Some(true)] {

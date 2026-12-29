@@ -1,5 +1,3 @@
-#![cfg(feature = "pdf")]
-
 use super::super::document::{LayerFirst, LineAt, put_layer_first_in_document};
 #[cfg(feature = "ocr-pipeline")]
 use crate::extractors::pdf::unmapped_glyphs::{LOST_SYMBOL_GLYPH_MARKER, is_lost_glyph};
@@ -2201,7 +2199,7 @@ fn the_marked_page_judgement_is_off_under_a_configured_pipeline() {
 }
 
 /// A mixed-route config whose OCR runs the named fake backend alone, or as a configured pipeline. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 fn mixed_route_config(backend: &str, pipeline: bool) -> crate::core::config::ExtractionConfig {
     use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
     ExtractionConfig {
@@ -2233,7 +2231,7 @@ fn mixed_route_config(backend: &str, pipeline: bool) -> crate::core::config::Ext
 /// The mixed route replaces a marked page when no ink proof of the same page backs its native
 /// text, whatever the route: a short read of a layer nothing corroborates is no reason to keep the
 /// layer. A forced page and a configured pipeline replace it too. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
     use super::super::pipeline::extract_mixed_ocr_native;
@@ -2283,7 +2281,7 @@ async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
 }
 
 /// A two-page PDF whose pages have no content; the fake backend reads whichever page is rendered. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 fn blank_two_page_pdf() -> Vec<u8> {
     let mut buf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
@@ -2315,7 +2313,7 @@ fn blank_two_page_pdf() -> Vec<u8> {
 /// A long marked native layer that nothing corroborates, beside a short correct read: the read
 /// replaces the page and the other page is untouched, whichever page comes first and whichever
 /// output format. The whole text is compared, so a row printed twice fails. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct_read() {
     use super::super::pipeline::extract_mixed_ocr_native;
@@ -2397,7 +2395,7 @@ async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct
 /// The same covered layer under the automatic Tesseract config, where the ink gate decides: without
 /// ink proof the short correct read replaces the marked page in either page order, and with it the
 /// page stays native. The merged text is compared whole. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn the_ink_gate_decides_whether_a_short_read_replaces_a_long_marked_layer() {
     use super::super::document::{
@@ -2434,7 +2432,7 @@ fn the_ink_gate_decides_whether_a_short_read_replaces_a_long_marked_layer() {
 }
 
 /// The boundaries of a two-page text whose pages are `first` and `second` bytes long. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 fn page_pair(first: usize, second: usize) -> Vec<crate::types::PageBoundary> {
     vec![
         crate::types::PageBoundary {
@@ -2452,7 +2450,7 @@ fn page_pair(first: usize, second: usize) -> Vec<crate::types::PageBoundary> {
 
 /// With ink proof present the ink gate alone would keep the marked page native; a forced page or
 /// `force_ocr` must still let the OCR read replace it. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn ink_proof_does_not_keep_a_forced_marked_page_native() {
     use super::super::document::{accepted_ocr_page_replacements, marked_page_is_judged_on_readable_text as judged};
@@ -2477,7 +2475,7 @@ fn ink_proof_does_not_keep_a_forced_marked_page_native() {
 
 /// A marked page is judged on its readable text only where the run may keep native text
 /// automatically and the page's ink corroborates it. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[test]
 fn a_marked_page_is_judged_on_readable_text_only_in_automatic_mode_with_ink() {
     use super::super::document::marked_page_is_judged_on_readable_text as judged;
@@ -3244,7 +3242,7 @@ fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 #[path = "reopen_password_route_tests.rs"]
 mod reopen_password_route_tests;
 

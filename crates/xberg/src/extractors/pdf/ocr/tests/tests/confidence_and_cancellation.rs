@@ -202,7 +202,7 @@ fn pipeline_accept_score_is_not_the_same_quantity_as_page_ocr_confidence() {
     );
 }
 
-#[cfg(all(feature = "ocr", feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 #[tokio::test]
 async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     use crate::core::config::OcrConfig;
@@ -504,7 +504,6 @@ fn append_unrecognized_table_fallback_paragraphs_skips_text_already_present() {
 /// on the serialized JSON. Breaks if the capture reads a document-wide default instead
 /// of this call's own `image_width_px`/`image_height_px`, or if `unit`/`origin` are
 /// dropped from the record.
-#[cfg(feature = "pdf")]
 #[test]
 fn two_pages_expose_distinct_coordinate_frames() {
     let public_config = ocr_config_including_elements();
@@ -555,7 +554,6 @@ fn two_pages_expose_distinct_coordinate_frames() {
 /// Inserting pages out of order (3, then 1, then 2) pins that: removing the explicit
 /// sort would make this test flaky rather than reliably failing, which is itself
 /// evidence the sort is load-bearing.
-#[cfg(feature = "pdf")]
 #[test]
 fn coordinate_frames_are_ordered_by_page_number() {
     fn page_with_frame(page_number: u32, width: u32, height: u32) -> crate::types::internal::InternalDocument {
@@ -592,7 +590,6 @@ fn coordinate_frames_are_ordered_by_page_number() {
 ///     page-local processed metadata and the render raster are degenerate (0x0);
 /// (c) a page with a valid frame but no public elements is omitted -- nothing for a
 ///     consumer to join it to.
-#[cfg(feature = "pdf")]
 #[test]
 fn a_page_without_valid_dimensions_does_not_get_a_frame() {
     {
@@ -661,7 +658,6 @@ fn a_page_without_valid_dimensions_does_not_get_a_frame() {
 /// `image_width_px`/`image_height_px`, proving capture happens before that page-local
 /// metadata is discarded. Deliberately mismatched (1000x1400 processed vs 800x1000
 /// rendered) so reading the wrong source is distinguishable from reading the right one.
-#[cfg(feature = "pdf")]
 #[test]
 fn the_frame_comes_from_the_page_local_processed_raster_not_the_render_raster() {
     let mut result = backend_result_with_one_element(1);
@@ -702,7 +698,6 @@ fn the_frame_comes_from_the_page_local_processed_raster_not_the_render_raster() 
 /// (`prebuilt_ocr_elements`, `processing_warnings`) forward, silently dropping the
 /// coordinate frame on every non-`Plain` mixed-route output. `carry_page_ocr_payload_forward`
 /// is the single choke point both call sites now use.
-#[cfg(feature = "pdf")]
 #[test]
 fn carry_page_ocr_payload_forward_keeps_the_frame() {
     let mut existing = crate::types::internal::InternalDocument::new("pdf");
@@ -807,7 +802,7 @@ fn repeated_failures_on_one_page_merge_into_one_record() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "formula-recognition"))]
+#[cfg(feature = "formula-recognition")]
 #[test]
 fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
     use crate::core::config::LayoutDetectionConfig;

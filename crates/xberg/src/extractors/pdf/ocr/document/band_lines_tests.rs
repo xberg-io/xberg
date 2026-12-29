@@ -259,7 +259,6 @@ fn an_ocr_heading_with_the_words_of_a_band_line_holds_them_and_the_band_prints_o
     assert!(text.contains("committee met"), "{text:?}");
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn an_ocr_paragraph_with_the_words_of_a_band_line_still_leaves_for_the_native_line() {
     use crate::types::internal::ElementKind;
@@ -271,7 +270,6 @@ fn an_ocr_paragraph_with_the_words_of_a_band_line_still_leaves_for_the_native_li
     assert!(text.contains(HEADER) && !text.contains(twin), "{text:?}");
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn a_band_line_whose_twin_is_a_heading_does_not_keep_a_second_band_line_from_its_own_twin() {
     use crate::types::internal::ElementKind;
@@ -293,7 +291,6 @@ fn a_band_line_whose_twin_is_a_heading_does_not_keep_a_second_band_line_from_its
     );
 }
 
-#[cfg(feature = "pdf")]
 #[test]
 fn a_heading_that_lacks_literal_marks_of_a_band_line_stays_beside_it() {
     use crate::types::internal::ElementKind;

@@ -115,7 +115,7 @@ type PageRenderFailures = Vec<(usize, crate::XbergError)>;
 
 #[cfg(pdf_ocr)]
 mod raster_dpi;
-#[cfg(all(test, feature = "ocr", feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
 #[path = "retained_read_metadata_tests.rs"]
 mod retained_read_metadata_tests;
 #[cfg(pdf_ocr)]
@@ -128,7 +128,7 @@ use raster_dpi::{partition_page_render_outcomes, partition_raster_dpis};
 /// returned as `(page_index, image)` pairs.
 // Gated to `ocr` rather than `any(ocr, ocr-pipeline)` to match its only
 // callers in the `#[cfg(all(test, feature = "ocr"))]` test module. ~keep
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(crate) fn render_selected_pages_for_ocr(
     content: &bytes::Bytes,
     page_indices: &[usize],
@@ -147,7 +147,7 @@ pub(crate) fn render_selected_pages_for_ocr(
     }
     Ok(pages)
 }
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) fn open_pdf_for_page_ocr(content: &bytes::Bytes) -> crate::Result<FullPdfRenderState> {
     open_pdf_for_page_ocr_limited(content, &crate::pdf::native::PdfReopen::default())
 }
@@ -333,7 +333,7 @@ pub(super) fn pre_rendered_page_source_dpi(
     Some(width_dpi)
 }
 
-#[cfg(pdf_ocr)]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 pub(super) fn open_pdf_for_full_ocr(content: &bytes::Bytes) -> crate::Result<FullPdfRenderState> {
     open_pdf_for_full_ocr_limited(content, &crate::pdf::native::PdfReopen::default())
@@ -480,15 +480,15 @@ pub(super) fn validate_png_encode_pages_individually<'a>(
     Ok(())
 }
 
-#[cfg(all(test, feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod png_encode_peak_tests;
-#[cfg(all(test, feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod render_admission_tests;
 /// #1577: `render_full_pdf_ocr_batch` / `render_selected_pages_from_document` must render at
 /// the DPI `ImageExtractionConfig` requests, not the historical literal 150.
-#[cfg(all(test, feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod render_dpi_tests;
-#[cfg(all(test, feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod rgb_retention_tests;
 
 /// The RGB8 pixels to PNG-encode for `image`, borrowed when it already holds RGB8.
@@ -621,8 +621,8 @@ fn sampled_ink_is_blank(width: u32, height: u32, luma_at: impl Fn(u32, u32) -> u
 /// never pays for a PNG decode.
 ///
 /// [`is_page_text_blank`]: crate::extraction::blank_detection::is_page_text_blank
-#[cfg(pdf_ocr)]
-#[cfg(pdf_ocr)]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) struct XObjectFallbackTrigger {
     pub(super) needs_fallback: bool,
     /// Whether the page raster itself came back blank -- the only evidence that the rasterizer
@@ -632,7 +632,7 @@ pub(super) struct XObjectFallbackTrigger {
     pub(super) draw_failed: bool,
 }
 
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) fn page_needs_xobject_fallback(
     ocr_text: &str,
     page_png: &[u8],
@@ -1232,16 +1232,10 @@ fn xobject_text_outside_tables(result: &crate::types::ExtractedDocument) -> std:
 /// lines, blocks apart by a blank line, the grouping the PDF paragraph builder merges on. ~keep
 // ~keep hOCR, PaddleOCR, and Sceptre all emit this internal key, while the hOCR parser module is
 // ~keep unavailable to the `ocr-wasm` feature that also compiles this renderer.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"),
-    feature = "pdf"
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"))]
 const OCR_BLOCK_ID_ATTRIBUTE: &str = "hocr_block_id";
 
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"),
-    feature = "pdf"
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"))]
 fn ocr_document_text(document: &crate::types::internal::InternalDocument) -> String {
     let mut text = String::new();
     let mut previous_block: Option<&str> = None;
@@ -1446,7 +1440,7 @@ fn ocr_page_document<'a>(
         None => fallback_render_document(fallback_pdf_state, content, page_reopen),
     }
 }
-#[cfg(pdf_ocr)]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 fn render_one_full_pdf_ocr_page(
     doc: &xberg_native_pdf::PdfDocument,
@@ -1530,7 +1524,7 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
 /// the thread budget, leaving rasterization a floor no thread count could lower on this
 /// route even after #1666 fixed the sibling (#1796). `.par_iter().map(...).collect()` preserves
 /// `page_range`'s order, matching the previous sequential loop's output order exactly. ~keep
-#[cfg(pdf_ocr)]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 pub(super) fn render_full_pdf_ocr_batch(
     doc: &xberg_native_pdf::PdfDocument,
@@ -1718,7 +1712,7 @@ fn upright_rgb8_page(
 /// recognition and encode stages, leaving rasterization as a floor no thread count could lower
 /// (issue #1666). `.par_iter().map(...).collect()` preserves `page_indices`' order, matching
 /// the previous sequential loop's output order exactly.
-#[cfg(pdf_ocr)]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 pub(super) fn render_selected_pages_from_document(
     doc: &xberg_native_pdf::PdfDocument,
@@ -1732,7 +1726,7 @@ pub(super) fn render_selected_pages_from_document(
     (pages, failures)
 }
 
-#[cfg(pdf_ocr)]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 pub(super) fn render_selected_pages_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
@@ -1865,13 +1859,13 @@ pub(super) fn share_rendered_page_images(
 }
 #[cfg(test)]
 mod thread_probe;
-#[cfg(all(test, feature = "liter-llm", feature = "pdf"))]
+#[cfg(all(test, feature = "liter-llm"))]
 mod vlm_xobject_tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 mod xobject_text_tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) use thread_probe::RENDER_CALL_THREAD_NAMES;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) use thread_probe::clear_render_call_thread_ids;
-#[cfg(all(test, feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 use thread_probe::record_render_thread;

@@ -79,8 +79,7 @@ pub(crate) use pipeline::extract_mixed_ocr_native_with_probe_reads;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use pipeline::read_rendered_page;
 #[cfg(all(
-    feature = "ocr-pipeline",
-    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline"),
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]
@@ -104,35 +103,15 @@ pub(crate) mod stage_model_inputs;
 mod symbol_noise_background;
 #[cfg(feature = "ocr-pipeline")]
 pub(crate) mod symbol_noise_lines;
-#[cfg(all(
-    feature = "ocr",
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tall_geometry;
-#[cfg(all(
-    feature = "ocr",
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tall_source;
 #[cfg(feature = "ocr-pipeline")]
 mod vlm_escalation;
-#[cfg(all(
-    feature = "ocr",
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use tall_source::try_replace_standalone;
-#[cfg(all(
-    feature = "ocr",
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(super) use tall_source::with_document_region_ocr_budget;
 
 #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
@@ -142,11 +121,7 @@ pub(super) use pipeline::probe_incomplete_hidden_layers;
 #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use pipeline::{PreparedLayoutInputs, prepare_layout_inputs_for_pages};
 
-#[cfg(all(
-    feature = "ocr-pipeline",
-    feature = "pdf",
-    feature = "formula-recognition"
-))]
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "formula-recognition"))]
 pub(super) use pipeline::MixedFormulaLayout;
 #[cfg(pdf_ocr)]
 pub(super) use pipeline::MixedOcrRun;
@@ -175,11 +150,11 @@ pub(crate) use scoring::{ocr_content_is_repairable_prose, repair_ocr_decimal_com
 // score a PDF pipeline stage must clear.
 #[cfg(any(
     all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")),
-    all(test, feature = "ocr", feature = "pdf", not(target_arch = "wasm32"))
+    all(test, feature = "ocr", not(target_arch = "wasm32")),
 ))]
 #[allow(unused_imports)]
 pub(crate) use scoring::compute_quality_score;
-#[cfg(all(test, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
 #[allow(unused_imports)]
 pub(crate) use scoring::is_ocr_recognition_noise;
 
@@ -195,7 +170,7 @@ pub(crate) use scoring::{NativeTextStats, OcrFallbackDecision, evaluate_native_t
 // ~keep Consumed only by `extractors::pdf::layout_runner`'s own tests, which additionally
 // require `feature = "layout-detection"`; a `test, ocr, pdf` build without it compiles this
 // re-export with no reader. `#[allow(unused_imports)]` documents that on purpose.
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 #[allow(unused_imports)]
 pub(crate) use rendering::render_selected_pages_for_ocr;
 
@@ -209,12 +184,12 @@ pub(crate) use document::{
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use document::native_preservation_is_automatic;
 
-#[cfg(all(paddle_ocr, feature = "ocr-pipeline", feature = "pdf"))]
+#[cfg(all(paddle_ocr, any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(crate) use pipeline::extract_full_document_ocr_pipeline_per_page;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 #[allow(unused_imports)]
 pub(crate) use pipeline::extract_mixed_ocr_native_with_single_block_pages;
-#[cfg(pdf_ocr)]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use pipeline::{
     NativeKeptPages, extract_mixed_ocr_native_with_band_pages, extract_mixed_ocr_native_with_layout_pages,
     failed_run_page_failures, layers_without_refused, route_level_ocr_page_failures,
@@ -222,13 +197,7 @@ pub(crate) use pipeline::{
 // ~keep Must match the definition's own gate in `pipeline.rs`; `#[cfg(test)]` alone left
 // this import unresolved on every leg without an OCR feature (GH#1951). The definition is
 // dead on an `ocr-pipeline`-only test leg, so the re-export is unused there.
-#[cfg(all(
-    paddle_ocr,
-    feature = "ocr",
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use pipeline::accepted_single_page_first_pass;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 #[allow(unused_imports)]
@@ -250,9 +219,9 @@ pub(crate) use vlm_escalation::{region_budget, region_refusal_warning};
 
 #[cfg(all(test, feature = "ocr"))]
 mod cache_policy_tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
 mod call_budget_tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 mod failed_page_record_tests;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 mod ligature_space_tests;
@@ -260,23 +229,23 @@ mod ligature_space_tests;
 mod lost_glyph_route_tests;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 mod numeric_repair_tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 mod page_failure_cause_tests;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 mod photo_layer_tests;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 mod plausibility_tests;
-#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod proven_read_tests;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 mod recognition_noise_tests;
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
 mod security_limits_tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 mod vlm_escalation_route_tests;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 mod vlm_escalation_tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 fn run_on_ocr_test_stack<F: std::future::Future<Output = ()>>(
     stack_bytes: usize,
     test: impl FnOnce() -> F + Send + 'static,
@@ -297,19 +266,19 @@ fn run_on_ocr_test_stack<F: std::future::Future<Output = ()>>(
 
 #[cfg(all(test, feature = "ocr"))]
 mod tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(crate) use tests::tests::build_minimal_two_page_pdf_with_sizes;
 
 #[cfg(all(test, feature = "tokio-runtime", feature = "ocr-pipeline"))]
 mod raw_transcript_tests;
 
-#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod combined_rotation_tests;
 
-#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod reopen_password_tests;
 
-#[cfg(all(test, feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
 mod batch_metadata_tests;
 
 #[cfg(all(test, feature = "ocr-pipeline"))]

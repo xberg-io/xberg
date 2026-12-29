@@ -366,7 +366,7 @@ pub(super) fn prune_paragraphs_with_retention(paragraphs: &mut Vec<PdfParagraph>
 /// inside one surviving line to that line's new offset. An annotation that crosses a line
 /// boundary is dropped, even between two surviving lines: its byte range has no single new
 /// offset once the lines between or around it are gone.
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 fn prune_element_text(element: &mut crate::types::internal::InternalElement) -> bool {
     prune_element_text_with_retention(element, None)
 }
@@ -417,7 +417,7 @@ fn prune_element_text_with_retention(
 /// Prunes a standalone image's OCR text and its hOCR element tree together when the page text
 /// is both recognition noise and dominated by symbol-noise lines. Returns the number of lines
 /// removed. Pages holding a table are left alone.
-#[cfg(all(feature = "ocr", feature = "pdf"))]
+#[cfg(feature = "ocr")]
 pub(crate) fn prune_standalone_image_noise(
     content: &mut String,
     document: Option<&mut crate::types::internal::InternalDocument>,
