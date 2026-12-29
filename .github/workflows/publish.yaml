@@ -1,4 +1,4 @@
-name: Measure bounded prefixes for issue 5542
+name: Attribute bounded PDF OCR time for issue 5542
 
 on:
   workflow_dispatch:
@@ -20,6 +20,7 @@ env:
 
 jobs:
   compare:
+    if: github.ref == 'refs/heads/proof/5542-large-pdf-timing'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
@@ -38,7 +39,9 @@ jobs:
           path: proof-tools
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: verify_5542.py
+          sparse-checkout: |
+            verify_5542.py
+            5542-timing.patch
 
       - name: Check out the pinned corpus fetch tooling
         uses: actions/checkout@v7
@@ -66,7 +69,7 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           cache-key-prefix: rust-corpus-baseline-cli
-          use-sccache: "true"
+          use-sccache: "false"
           install-llvm-cov: "false"
 
       - uses: ./.github/actions/install-system-deps
@@ -78,9 +81,22 @@ jobs:
         with:
           dest-dir: ort-libs
 
+      - name: Apply count-only phase timers to the pinned source
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          status=0
+          git apply proof-tools/5542-timing.patch >"$RUNNER_TEMP/5542-patch.log" 2>&1 || status=$?
+          rm -f "$RUNNER_TEMP/5542-patch.log"
+          echo "timing_patch_exit=$status"
+          exit "$status"
+
       - name: Build and stage the release CLI
         run: |
-          cargo build --locked --release -p xberg-cli
+          status=0
+          cargo build --locked --release -p xberg-cli >"$RUNNER_TEMP/5542-build.log" 2>&1 || status=$?
+          rm -f "$RUNNER_TEMP/5542-build.log"
+          echo "build_exit=$status"
+          test "$status" -eq 0
           mkdir "$RUNNER_TEMP/corpus-cli"
           cp target/release/xberg ort-libs/libonnxruntime*.so* "$RUNNER_TEMP/corpus-cli/"
 
@@ -105,9 +121,9 @@ jobs:
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
-      - name: Measure native and automatic prefix reads in sequence
-        # Four reads have a five-minute cap each, with room for runner overhead.
-        timeout-minutes: 30
+      - name: Measure automatic prefix phase timings
+        # Two reads have an eight-minute cap each.
+        timeout-minutes: 22
         run: |
           export XBERG_CACHE_DIR="$RUNNER_TEMP/corpus-cache"
           "$RUNNER_TEMP/venv/bin/python" proof-tools/verify_5542.py \

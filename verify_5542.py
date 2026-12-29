@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Compare bounded native and automatic reads for issue #5542 case 2."""
+"""Measure fixed phase counters for bounded automatic PDF reads; never print child output."""
 
 import argparse
+import re
 import shlex
 import subprocess
 import sys
@@ -11,9 +12,14 @@ from pathlib import Path
 
 REFERENCE = "1c0f457ec35307984aee079fe07e6aa892f68e1f"
 DOCUMENT = 'pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf'
+
 PREFIXES = (512, 1024)
-MODES = ("native", "auto")
-READ_SECONDS = 300
+READ_SECONDS = 480
+PHASES = ("select", "prepare", "mixed_render", "mixed_read", "render", "read", "process")
+MARKER = re.compile(
+    rb"XBERG_5542_V1 phase=(select|prepare|mixed_render|mixed_read|render|read|process) "
+    rb"event=(begin|end) ms=([0-9]{1,15})\n"
+)
 
 
 def record(directory):
@@ -24,12 +30,32 @@ def record(directory):
     return None
 
 
-def measure(args, private, selection, prefix, mode):
-    wrapper = private / f"{mode}-{prefix}-cli"
-    flags = f"--pdf-page-limit {prefix}" + (" --no-ocr" if mode == "native" else "")
-    wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(str(args.cli.resolve()))} "$@" {flags}\n')
+def timings(path):
+    counters = {phase: {"begin": 0, "end": 0, "total": 0, "max": 0} for phase in PHASES}
+    with path.open("rb") as stream:
+        at_start = True
+        while chunk := stream.readline(256):
+            match = MARKER.fullmatch(chunk) if at_start else None
+            if match:
+                phase, event = (part.decode("ascii") for part in match.group(1, 2))
+                ms = int(match.group(3))
+                counter = counters[phase]
+                counter[event] += 1
+                if event == "end":
+                    counter["total"] += ms
+                    counter["max"] = max(counter["max"], ms)
+            at_start = chunk.endswith(b"\n")
+    return counters
+
+
+def measure(args, private, selection, prefix):
+    wrapper = private / f"auto-{prefix}-cli"
+    stderr = private / f"auto-{prefix}-stderr"
+    wrapper.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(str(args.cli.resolve()))} "$@" --pdf-page-limit {prefix} 2>>{shlex.quote(str(stderr))}\n'
+    )
     wrapper.chmod(0o700)
-    out = private / f"{mode}-{prefix}"
+    out = private / f"auto-{prefix}"
     command = [
         sys.executable, str(args.repository.resolve() / "scripts/ci/corpus-baseline.py"), "run",
         "--exe", str(wrapper), "--root", str(args.corpus.resolve()),
@@ -38,7 +64,7 @@ def measure(args, private, selection, prefix, mode):
         "--ledger", str(private / "no-acceptances.tsv"),
         "--time-limit", str(READ_SECONDS), "--scan-limit", "0",
     ]
-    label = f"case=2 prefix={prefix} mode={mode}"
+    label = f"case=2 prefix={prefix} mode=auto"
     print(f"{label} started=1 read_cap_seconds={READ_SECONDS}", flush=True)
     begun = time.monotonic()
     result = subprocess.run(
@@ -55,14 +81,27 @@ def measure(args, private, selection, prefix, mode):
             raise ValueError()
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         print(f"{label} summary=0 runner_exit={result.returncode} seconds={elapsed}", flush=True)
-        return False
-
-    print(
-        f"{label} summary=1 read_status={status} runner_exit={result.returncode} "
-        f"seconds={elapsed} read_seconds={read_seconds} words={words} ocr_used={ocr}",
-        flush=True,
+        status = 3
+    else:
+        print(
+            f"{label} summary=1 read_status={status} runner_exit={result.returncode} "
+            f"seconds={elapsed} read_seconds={read_seconds} words={words} ocr_used={ocr}", flush=True,
+        )
+    counters = timings(stderr) if stderr.exists() else {}
+    for phase in PHASES:
+        counter = counters.get(phase, {"begin": 0, "end": 0, "total": 0, "max": 0})
+        print(
+            f"{label} phase={phase} begins={counter['begin']} ends={counter['end']} "
+            f"total_ms={counter['total']} max_ms={counter['max']}", flush=True,
+        )
+    complete = bool(counters) and all(c["begin"] == c["end"] for c in counters.values())
+    mixed = ("select", "prepare", "mixed_render", "mixed_read")
+    whole = ("render", "read", "process")
+    observed = bool(counters) and any(
+        all(counters[phase]["end"] > 0 for phase in route) for route in (mixed, whole)
     )
-    return status == 0 and result.returncode == 0
+    print(f"{label} balanced={int(complete)} route_observed={int(observed)}", flush=True)
+    return status == 0 and result.returncode == 0 and complete and observed
 
 
 def main():
@@ -78,7 +117,6 @@ def main():
         return 0
     if not all((args.cli, args.corpus, args.reference, args.repository)):
         return 2
-
     if (args.reference / "commit.txt").read_text(encoding="utf-8").strip() != REFERENCE:
         print("case=2 reference_pin_ok=0")
         return 1
@@ -87,16 +125,12 @@ def main():
         print("case=2 selected_documents=1 preflight=0")
         return 1
     print("case=2 selected_documents=1 reference_pin_ok=1 preflight=1", flush=True)
-    with tempfile.TemporaryDirectory(prefix="xberg-5542-prefix-") as directory:
+    with tempfile.TemporaryDirectory(prefix="xberg-5542-timing-") as directory:
         private = Path(directory)
         selection = private / "only.txt"
         selection.write_text(DOCUMENT + "\n", encoding="utf-8")
-        results = [
-            measure(args, private, selection, prefix, mode)
-            for prefix in PREFIXES
-            for mode in MODES
-        ]
-    print(f"case=2 attempts={len(results)} expected={len(PREFIXES) * len(MODES)}", flush=True)
+        results = [measure(args, private, selection, prefix) for prefix in PREFIXES]
+    print(f"case=2 attempts={len(results)} expected={len(PREFIXES)}", flush=True)
     return int(not all(results))
 
 
