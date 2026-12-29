@@ -363,6 +363,7 @@ fn parse_graphic_frame(node: &Node) -> Result<Option<GraphicFrameContent>> {
 ///
 /// Recovers the chart title and every cached string/numeric value (`c:v`),
 /// which together cover series names, category labels, and data points.
+/// A missing or blank point in a cached series keeps its slot as an empty entry.
 /// Returns `Ok(None)` when the chart carries no recoverable text.
 pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<Option<String>> {
     let xml_str = utf8_validation::from_utf8(xml_data)
@@ -384,11 +385,18 @@ pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<Option<String>> {
         })
         .filter(|s| !s.trim().is_empty());
 
-    let values: Vec<String> = doc
+    let mut values: Vec<String> = Vec::new();
+    let mut blank_budget = chart_numbers::MAX_BLANK_POINTS;
+    for node in doc
         .descendants()
-        .filter(|n| n.tag_name().namespace() == Some(CHART_NAMESPACE) && n.tag_name().name() == "v")
-        .filter_map(chart_numbers::value_text)
-        .collect();
+        .filter(|n| n.tag_name().namespace() == Some(CHART_NAMESPACE))
+    {
+        if chart_numbers::is_cache(node) {
+            values.extend(chart_numbers::cache_entries(node, &mut blank_budget));
+        } else if node.tag_name().name() == "v" && !node.ancestors().any(chart_numbers::is_cache) {
+            values.extend(chart_numbers::value_text(node));
+        }
+    }
 
     let mut parts = Vec::new();
     if let Some(t) = title {
