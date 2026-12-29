@@ -6349,6 +6349,19 @@ impl MixedOcrContext<'_> {
                     new_page_doc
                 }
             };
+            // The detached route may have turned a PDF /Rotate page upright for OCR
+            // and then returned its boxes to the MediaBox raster. This is separate
+            // from backend auto-rotation, and the whole-document finalizer does not
+            // run for detached pages. At this boundary both tables and text have
+            // been published in points, so compare them in the verified reading frame.
+            if !self.preserve_ordered_layout.contains(page_number)
+                && let Some(&raster) = self.ocr_raster_by_page.get(page_number)
+                && let Some(paragraphs) = self.ocr_page_paragraphs.get(page_number)
+                && let Some(turn) = super::half_turn::detached_route_turn(&existing.metadata, raster, paragraphs)
+            {
+                let page_box = PageBoxPt::from_pdf(&self.render_doc, page_number.saturating_sub(1) as usize);
+                super::half_turn::order_sideways_tables_in_points(&mut new_page_doc, *page_number, turn, page_box);
+            }
             super::document::recertify_scan_html_paragraph(existing, &mut new_page_doc);
             self.structured_ocr_pages.insert(*page_number, new_page_doc);
         }

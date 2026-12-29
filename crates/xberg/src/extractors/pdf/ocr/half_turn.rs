@@ -70,6 +70,11 @@ impl QuarterTurn {
 /// Each paragraph votes, with its letters, for the direction in which its box gives the letters a
 /// likelier width for their row height. A tie keeps the reported turn. ~keep
 pub(super) fn text_runs_across(paragraphs: &[PdfParagraph]) -> bool {
+    let (across, along) = text_direction_votes(paragraphs);
+    across > along
+}
+
+fn text_direction_votes(paragraphs: &[PdfParagraph]) -> (usize, usize) {
     const LETTER_WIDTH_PER_ROW: f32 = 0.45;
     let (mut across, mut along) = (0usize, 0usize);
     for paragraph in paragraphs {
@@ -102,7 +107,35 @@ pub(super) fn text_runs_across(paragraphs: &[PdfParagraph]) -> bool {
             along += letters;
         }
     }
-    across > along
+    (across, along)
+}
+
+/// A detached read can have been turned upright for the backend solely because of the
+/// PDF's /Rotate, without the backend auto-rotating it. Its returned boxes are back in
+/// the MediaBox raster. Admit that route only when its text also runs along the turn.
+pub(super) fn detached_route_turn(
+    metadata: &crate::types::Metadata,
+    raster: (u32, u32),
+    paragraphs: &[PdfParagraph],
+) -> Option<QuarterTurn> {
+    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_PAGE_CORRECTION_METADATA_KEY};
+
+    if metadata
+        .additional
+        .get(OCR_AUTO_ROTATED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let correction = metadata
+        .additional
+        .get(OCR_PAGE_CORRECTION_METADATA_KEY)
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u16::try_from(value).ok())?;
+    let turn = QuarterTurn::new(correction, raster)?;
+    let (across, along) = text_direction_votes(paragraphs);
+    (along > across).then_some(turn)
 }
 
 fn turn_quarter(paragraphs: &mut [PdfParagraph], turn: QuarterTurn) {
@@ -192,6 +225,24 @@ pub(super) fn order_sideways_tables(
     doc: &mut InternalDocument,
     frame: impl Fn(u32) -> Option<(QuarterTurn, super::rendering::PageBoxPt)>,
 ) {
+    order_sideways_tables_in_frame(doc, frame, false);
+}
+
+/// A detached page owner has already published both text and tables in page points.
+pub(super) fn order_sideways_tables_in_points(
+    doc: &mut InternalDocument,
+    page: u32,
+    turn: QuarterTurn,
+    page_box: super::rendering::PageBoxPt,
+) {
+    order_sideways_tables_in_frame(doc, |candidate| (candidate == page).then_some((turn, page_box)), true);
+}
+
+fn order_sideways_tables_in_frame(
+    doc: &mut InternalDocument,
+    frame: impl Fn(u32) -> Option<(QuarterTurn, super::rendering::PageBoxPt)>,
+    text_in_points: bool,
+) {
     use crate::types::internal::ElementKind;
 
     // Relationship endpoints use element indices. This correction is limited to
@@ -250,7 +301,16 @@ pub(super) fn order_sideways_tables(
             let Some(bbox) = text.bbox else {
                 break;
             };
-            let (left, bottom, right, top) = turn.map((bbox.x0 as f32, bbox.y0 as f32, bbox.x1 as f32, bbox.y1 as f32));
+            let bounds = if text_in_points {
+                // Detached paragraph publication scales from the raster's origin.
+                // Table coordinates, in contrast, retain the MediaBox corner.
+                let text_x = |points: f64| (points * f64::from(turn.frame.0 / width)) as f32;
+                let text_y = |points: f64| (points * f64::from(turn.frame.1 / height)) as f32;
+                (text_x(bbox.x0), text_y(bbox.y0), text_x(bbox.x1), text_y(bbox.y1))
+            } else {
+                (bbox.x0 as f32, bbox.y0 as f32, bbox.x1 as f32, bbox.y1 as f32)
+            };
+            let (left, bottom, right, top) = turn.map(bounds);
             let center = f32::midpoint(left, right);
             if !(left < right && table_top <= bottom && bottom < top && table_left <= center && center <= table_right) {
                 break;
@@ -650,6 +710,78 @@ mod tests {
             plain.find("Warehouse Inventory").zip(plain.find("Crate")).is_some_and(|(title, table)| title < table),
             "the plain renderer must follow the corrected element order"
         );
+    }
+
+    #[test]
+    fn a_detached_pdf_route_orders_point_boxes_without_backend_auto_rotation() {
+        use crate::types::{BoundingBox, Table, internal::ElementKind};
+
+        let mut metadata = crate::types::Metadata::default();
+        metadata
+            .additional
+            .insert("ocr_page_correction_degrees".into(), 90.into());
+        let vertical = vec![paragraph(
+            vec![segment("Quarterly overview", 40.0, 80.0, 60.0, 170.0)],
+            Some((40.0, 80.0, 100.0, 250.0)),
+        )];
+        let turn = detached_route_turn(&metadata, (600, 400), &vertical).expect("route turn");
+        let across = vec![paragraph(
+            vec![segment("Quarterly overview", 40.0, 80.0, 170.0, 10.0)],
+            Some((40.0, 80.0, 210.0, 90.0)),
+        )];
+        assert!(detached_route_turn(&metadata, (600, 400), &across).is_none());
+        let tied = vec![vertical[0].clone(), across[0].clone()];
+        assert!(detached_route_turn(&metadata, (600, 400), &tied).is_none());
+        let unmeasurable = vec![paragraph(vec![segment("No geometry", 0.0, 0.0, 0.0, 0.0)], None)];
+        assert!(detached_route_turn(&metadata, (600, 400), &unmeasurable).is_none());
+        assert!(detached_route_turn(&metadata, (600, 400), &[]).is_none());
+        assert!(detached_route_turn(&metadata, (0, 400), &vertical).is_none());
+        metadata.additional.insert("auto_rotated".into(), true.into());
+        assert!(detached_route_turn(&metadata, (600, 400), &vertical).is_none());
+
+        // The detached owner publishes text relative to the raster origin and
+        // tables in MediaBox coordinates. Use a nonzero MediaBox and 2 px/pt.
+        let page_box = super::super::rendering::PageBoxPt {
+            llx: 40.0,
+            lly: -50.0,
+            urx: 340.0,
+            ury: 150.0,
+        };
+        let table_box = BoundingBox {
+            x0: 160.0,
+            y0: -10.0,
+            x1: 285.0,
+            y1: 85.0,
+        };
+        let title_box = BoundingBox {
+            x0: 20.0,
+            y0: 40.0,
+            x1: 50.0,
+            y1: 125.0,
+        };
+        let mut doc = InternalDocument::new("pdf");
+        let table_index = doc.push_table(Table {
+            page_number: 1,
+            bounding_box: Some(table_box),
+            cells: vec![vec!["Family".into()]],
+            ..Default::default()
+        });
+        let mut table = InternalElement::text(ElementKind::Table { table_index }, "", 0);
+        table.page = Some(1);
+        table.bbox = Some(table_box);
+        doc.push_element(table);
+        let mut title = InternalElement::text(ElementKind::Paragraph, "Quarterly overview", 0);
+        title.page = Some(1);
+        title.bbox = Some(title_box);
+        doc.push_element(title);
+
+        order_sideways_tables_in_points(&mut doc, 2, turn, page_box);
+        assert!(matches!(doc.elements[0].kind, ElementKind::Table { .. }));
+        order_sideways_tables_in_points(&mut doc, 1, turn, page_box);
+        assert_eq!(doc.elements[0].text, "Quarterly overview");
+        assert_eq!(doc.elements[0].bbox, Some(title_box));
+        assert_eq!(doc.tables[0].bounding_box, Some(table_box));
+        assert!(matches!(doc.elements[1].kind, ElementKind::Table { .. }));
     }
 
     #[test]
