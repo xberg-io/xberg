@@ -58,6 +58,8 @@ Archive depth, file count, and embedded size limits apply.
 
 ### Text & Markup
 
+RTF can return recognized compound-file `Package` streams from embedded body objects as child documents. The parent preserves the displayed object preview.
+
 | Format           | Extensions         | MIME Type                            | Extraction Method                                                                | OCR Support | Special Features                                                                 |
 | ---------------- | ------------------ | ------------------------------------ | -------------------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------- |
 | Plain Text       | `.txt`             | `text/plain`                         | Native Rust (streaming)                                                          | No          | Line/word/character counting, memory-efficient streaming                         |

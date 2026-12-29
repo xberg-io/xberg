@@ -739,6 +739,7 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
         if handles(DocExtractor::new().supported_mime_types())
             || handles(DocxExtractor.supported_mime_types())
             || handles(crate::extractors::EpubExtractor.supported_mime_types())
+            || handles(crate::extractors::RtfExtractor::new().supported_mime_types())
             || handles(PptxExtractor.supported_mime_types())
             || handles(PptExtractor.supported_mime_types())
         {
