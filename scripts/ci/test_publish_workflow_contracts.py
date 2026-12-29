@@ -1782,11 +1782,39 @@ def test_extraction_smokes_run_from_the_workflow_revision_before_the_upload() ->
             continue
         [checkout] = [index for index, step in enumerate(steps) if step.get("with", {}).get("path") == ".smoke-tools"]
         assert steps[checkout]["with"]["ref"] == "${{ github.workflow_sha }}", name
-        assert steps[checkout]["with"]["sparse-checkout"] == "scripts/ci/", name
+        sparse_paths = steps[checkout]["with"]["sparse-checkout"].splitlines()
+        expected_paths = ["scripts/ci/"]
+        if name == "wasm-bindings":
+            expected_paths.append("fixtures/images/test_hello_world.png")
+        assert sparse_paths == expected_paths, name
         uploads = [index for index, step in enumerate(steps) if "actions/upload-artifact@" in step.get("uses", "")]
         assert checkout < smokes[0] < uploads[0], name
         checked += 1
     assert checked == 12
+
+
+def test_wasm_release_smoke_requires_ocr_for_compressed_tessdata() -> None:
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    steps = jobs["wasm-bindings"]["steps"]
+    [smoke] = [step for step in steps if "smoke_test_wasm.mjs" in step.get("run", "")]
+    model_source = Path("crates/xberg-tesseract/src/lib.rs")
+    marker = '"/eng.traineddata.zlib"'
+    source = (WORKFLOW.parents[2] / model_source).read_text(encoding="utf-8")
+    assert f'include_bytes!(concat!(env!("OUT_DIR"), {marker}))' in source
+
+    # A missing marker (git grep status 1) leaves only the bundle argument.
+    assert [line.strip() for line in smoke["run"].splitlines() if not line.lstrip().startswith("#")] == [
+        "smoke_args=(crates/xberg-wasm/pkg/web)",
+        f"if git grep -q -F '{marker}' HEAD -- {model_source.as_posix()}; then",
+        "smoke_args+=(.smoke-tools/fixtures/images/test_hello_world.png)",
+        "else",
+        "grep_status=$?",
+        'if [[ "$grep_status" -ne 1 ]]; then',
+        'exit "$grep_status"',
+        "fi",
+        "fi",
+        'node .smoke-tools/scripts/ci/smoke_test_wasm.mjs "${smoke_args[@]}"',
+    ]
 
 
 def test_php_smoke_checkout_carries_the_probe_and_fixture() -> None:

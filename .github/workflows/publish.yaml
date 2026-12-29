@@ -1857,13 +1857,26 @@ jobs:
           path: .smoke-tools
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: scripts/ci/
+          sparse-checkout: |
+            scripts/ci/
+            fixtures/images/test_hello_world.png
 
       # Instantiating the module also proves scripts/fix-wasi-imports.mjs stubbed every "env" and
       # "wasi_snapshot_preview1" import of the wasm-pack glue. ~keep
-      - name: Extract a document through the wasm web bundle
+      - name: Extract documents through the wasm web bundle
         shell: bash
-        run: node .smoke-tools/scripts/ci/smoke_test_wasm.mjs crates/xberg-wasm/pkg/web
+        run: |
+          smoke_args=(crates/xberg-wasm/pkg/web)
+          # Check the built source revision so a retry of an older tag still runs the plain smoke.
+          if git grep -q -F '"/eng.traineddata.zlib"' HEAD -- crates/xberg-tesseract/src/lib.rs; then
+            smoke_args+=(.smoke-tools/fixtures/images/test_hello_world.png)
+          else
+            grep_status=$?
+            if [[ "$grep_status" -ne 1 ]]; then
+              exit "$grep_status"
+            fi
+          fi
+          node .smoke-tools/scripts/ci/smoke_test_wasm.mjs "${smoke_args[@]}"
 
       - uses: actions/upload-artifact@v7
         with:
