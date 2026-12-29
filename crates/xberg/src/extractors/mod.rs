@@ -59,12 +59,12 @@ pub(crate) trait SyncExtractor {
 #[cfg(feature = "tree-sitter")]
 pub mod code;
 
+#[cfg(feature = "arrow-ipc")]
+pub(crate) mod arrow_ipc;
 pub mod asciidoc;
 mod ass;
 #[cfg(feature = "avro")]
 mod avro;
-#[cfg(feature = "arrow-ipc")]
-pub(crate) mod arrow_ipc;
 #[cfg(feature = "chm")]
 pub(crate) mod chm;
 pub mod csv;

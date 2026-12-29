@@ -99,7 +99,9 @@ fn validate_input_size(content: &[u8], config: &ExtractionConfig) -> Result<()> 
 }
 
 fn size(value: impl TryInto<usize>) -> Result<usize> {
-    value.try_into().map_err(|_| invalid("negative or unrepresentable size"))
+    value
+        .try_into()
+        .map_err(|_| invalid("negative or unrepresentable size"))
 }
 
 fn bounded_size(actual: usize, max: usize) -> Result<()> {
@@ -141,7 +143,9 @@ fn field_layout(field: arrow_ipc::Field<'_>) -> Result<Layout> {
 
 fn batch_metadata(bytes: &[u8]) -> Result<&[u8]> {
     let bytes = bytes.strip_prefix(&[0xff; 4]).unwrap_or(bytes);
-    let (length, rest) = bytes.split_first_chunk::<4>().ok_or_else(|| invalid("missing message length"))?;
+    let (length, rest) = bytes
+        .split_first_chunk::<4>()
+        .ok_or_else(|| invalid("missing message length"))?;
     let length = size(i32::from_le_bytes(*length))?;
     if length != rest.len() {
         return Err(invalid("message length disagrees with footer"));
@@ -159,7 +163,9 @@ fn validate_batch(
         return Err(invalid("compression and variadic buffers are unsupported"));
     }
     let rows = size(batch.length())?;
-    let cells = rows.checked_mul(layouts.len()).ok_or_else(|| invalid("cell count overflow"))?;
+    let cells = rows
+        .checked_mul(layouts.len())
+        .ok_or_else(|| invalid("cell count overflow"))?;
     budget.add_cells(cells)?;
     let nodes = batch.nodes().ok_or_else(|| invalid("missing field nodes"))?;
     let mut buffers = batch.buffers().ok_or_else(|| invalid("missing data buffers"))?.iter();
@@ -171,7 +177,9 @@ fn validate_batch(
         let buffer = buffers.next().ok_or_else(|| invalid("missing column buffer"))?;
         let offset = size(buffer.offset())?;
         let length = size(buffer.length())?;
-        let end = offset.checked_add(length).ok_or_else(|| invalid("buffer range overflow"))?;
+        let end = offset
+            .checked_add(length)
+            .ok_or_else(|| invalid("buffer range overflow"))?;
         if end > body.len() || (length != 0 && offset < buffer_end) {
             return Err(invalid("overlapping or out-of-range column buffer"));
         }
@@ -185,7 +193,8 @@ fn validate_batch(
         let null_count = size(node.null_count())?;
         let bitmap_len = rows.div_ceil(8);
         let validity = take_buffer()?;
-        if size(node.length())? != rows || null_count > rows
+        if size(node.length())? != rows
+            || null_count > rows
             || (validity.len() != bitmap_len && (!validity.is_empty() || null_count != 0))
         {
             return Err(invalid("invalid field length or validity buffer"));
@@ -225,20 +234,19 @@ fn validate_batch(
     Ok(cells)
 }
 
-fn append_rows(
-    output: &mut Vec<Vec<String>>,
-    batch: &RecordBatch,
-    budget: &mut SecurityBudget,
-) -> Result<()> {
+fn append_rows(output: &mut Vec<Vec<String>>, batch: &RecordBatch, budget: &mut SecurityBudget) -> Result<()> {
     use arrow_array::{
-        BooleanArray, Float32Array, Float64Array, Int8Array, Int16Array, Int32Array, Int64Array,
-        StringArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
+        BooleanArray, Float32Array, Float64Array, Int8Array, Int16Array, Int32Array, Int64Array, StringArray,
+        UInt8Array, UInt16Array, UInt32Array, UInt64Array,
     };
 
     macro_rules! scalar {
         ($column:expr, $row:expr, $array:ty) => {
-            $column.as_any().downcast_ref::<$array>()
-                .ok_or_else(|| invalid("unexpected decoded column type"))?.value($row)
+            $column
+                .as_any()
+                .downcast_ref::<$array>()
+                .ok_or_else(|| invalid("unexpected decoded column type"))?
+                .value($row)
         };
     }
 
@@ -285,15 +293,22 @@ fn extract(content: &[u8], config: &ExtractionConfig) -> Result<InternalDocument
     let limits = config.security_limits.clone().unwrap_or_default();
     let mut budget = SecurityBudget::from_config(config);
     budget.step()?;
-    let trailer = content.strip_suffix(MAGIC).ok_or_else(|| invalid("missing trailing file magic"))?;
-    let (file, length) = trailer.split_last_chunk::<4>().ok_or_else(|| invalid("missing footer length"))?;
+    let trailer = content
+        .strip_suffix(MAGIC)
+        .ok_or_else(|| invalid("missing trailing file magic"))?;
+    let (file, length) = trailer
+        .split_last_chunk::<4>()
+        .ok_or_else(|| invalid("missing footer length"))?;
     if !file.starts_with(MAGIC) || file.len() < 8 {
         return Err(invalid("missing leading file magic"));
     }
     let footer_len = size(i32::from_le_bytes(*length))?;
     let max_metadata = MAX_METADATA_BYTES.min(limits.max_content_size);
     bounded_size(footer_len, max_metadata)?;
-    let footer_start = file.len().checked_sub(footer_len).filter(|start| *start >= 8)
+    let footer_start = file
+        .len()
+        .checked_sub(footer_len)
+        .filter(|start| *start >= 8)
         .ok_or_else(|| invalid("footer outside file"))?;
     let verifier = VerifierOptions {
         max_depth: limits.max_nesting_depth.min(12),
@@ -306,9 +321,7 @@ fn extract(content: &[u8], config: &ExtractionConfig) -> Result<InternalDocument
         return Err(invalid("unsupported metadata version"));
     }
     let schema = footer.schema().ok_or_else(|| invalid("missing schema"))?;
-    if schema.endianness() != Endianness::Little
-        || footer.dictionaries().is_some_and(|blocks| !blocks.is_empty())
-    {
+    if schema.endianness() != Endianness::Little || footer.dictionaries().is_some_and(|blocks| !blocks.is_empty()) {
         return Err(invalid("big-endian files and dictionaries are unsupported"));
     }
     let fields = schema.fields().ok_or_else(|| invalid("missing schema fields"))?;
@@ -328,7 +341,9 @@ fn extract(content: &[u8], config: &ExtractionConfig) -> Result<InternalDocument
         columns.push(name.to_owned());
     }
     let schema = Arc::new(arrow_ipc::convert::try_fb_to_schema(schema).map_err(invalid)?);
-    let blocks = footer.recordBatches().ok_or_else(|| invalid("missing record batches"))?;
+    let blocks = footer
+        .recordBatches()
+        .ok_or_else(|| invalid("missing record batches"))?;
     let dictionaries = HashMap::new();
     let mut rows = vec![columns.clone()];
     let mut previous_end = 8;
@@ -339,21 +354,29 @@ fn extract(content: &[u8], config: &ExtractionConfig) -> Result<InternalDocument
         let metadata_len = size(block.metaDataLength())?;
         let body_len = size(block.bodyLength())?;
         bounded_size(metadata_len, max_metadata)?;
-        let metadata_end = offset.checked_add(metadata_len).ok_or_else(|| invalid("metadata range overflow"))?;
-        let block_end = metadata_end.checked_add(body_len).ok_or_else(|| invalid("body range overflow"))?;
+        let metadata_end = offset
+            .checked_add(metadata_len)
+            .ok_or_else(|| invalid("metadata range overflow"))?;
+        let block_end = metadata_end
+            .checked_add(body_len)
+            .ok_or_else(|| invalid("body range overflow"))?;
         if offset < previous_end || block_end > footer_start {
             return Err(invalid("overlapping or out-of-range record batch"));
         }
         previous_end = block_end;
-        decoded_bytes = decoded_bytes.checked_add(body_len).ok_or_else(|| invalid("decoded size overflow"))?;
+        decoded_bytes = decoded_bytes
+            .checked_add(body_len)
+            .ok_or_else(|| invalid("decoded size overflow"))?;
         bounded_size(decoded_bytes, limits.max_content_size)?;
 
-        let message = root_as_message_with_opts(&verifier, batch_metadata(&file[offset..metadata_end])?)
-            .map_err(invalid)?;
+        let message =
+            root_as_message_with_opts(&verifier, batch_metadata(&file[offset..metadata_end])?).map_err(invalid)?;
         if message.version() != footer.version() || size(message.bodyLength())? != body_len {
             return Err(invalid("record batch version or body length disagrees with footer"));
         }
-        let batch = message.header_as_record_batch().ok_or_else(|| invalid("expected record batch"))?;
+        let batch = message
+            .header_as_record_batch()
+            .ok_or_else(|| invalid("expected record batch"))?;
         let body_bytes = &file[metadata_end..block_end];
         let cells = validate_batch(batch, &layouts, body_bytes, &mut budget)?;
         // Charge the work before Arrow validates and builds the arrays.
@@ -366,13 +389,12 @@ fn extract(content: &[u8], config: &ExtractionConfig) -> Result<InternalDocument
         body.as_slice_mut().copy_from_slice(body_bytes);
         let body: Buffer = body.into();
         let version = message.version();
-        let batch = arrow_ipc::reader::RecordBatchDecoder::try_new(
-            &body, batch, Arc::clone(&schema), &dictionaries, &version,
-        )
-        .map_err(invalid)?
-        .with_require_alignment(true)
-        .read_record_batch()
-        .map_err(invalid)?;
+        let batch =
+            arrow_ipc::reader::RecordBatchDecoder::try_new(&body, batch, Arc::clone(&schema), &dictionaries, &version)
+                .map_err(invalid)?
+                .with_require_alignment(true)
+                .read_record_batch()
+                .map_err(invalid)?;
         append_rows(&mut rows, &batch, &mut budget)?;
     }
     let mut builder = InternalDocumentBuilder::new("arrow-ipc");
@@ -450,11 +472,8 @@ mod tests {
             ..SecurityLimits::default()
         });
         // The layout passes, but the UTF-8 byte limit is enforced before storing the value.
-        let batch = RecordBatch::try_from_iter([(
-            "label",
-            Arc::new(StringArray::from(vec!["éééé"])) as ArrayRef,
-        )])
-        .unwrap();
+        let batch =
+            RecordBatch::try_from_iter([("label", Arc::new(StringArray::from(vec!["éééé"])) as ArrayRef)]).unwrap();
         let error = extract(&file(&[batch]), &config).unwrap_err();
         assert!(error.to_string().contains("Entity too long: 8"), "{error}");
     }
@@ -464,10 +483,7 @@ mod tests {
         fn validate(null_count: i64, validity: [u8; 2]) -> Result<usize> {
             let mut fbb = flatbuffers::FlatBufferBuilder::new();
             let nodes = fbb.create_vector(&[arrow_ipc::FieldNode::new(9, null_count)]);
-            let buffers = fbb.create_vector(&[
-                arrow_ipc::Buffer::new(0, 2),
-                arrow_ipc::Buffer::new(8, 2),
-            ]);
+            let buffers = fbb.create_vector(&[arrow_ipc::Buffer::new(0, 2), arrow_ipc::Buffer::new(8, 2)]);
             let batch = arrow_ipc::RecordBatch::create(
                 &mut fbb,
                 &arrow_ipc::RecordBatchArgs {
@@ -488,8 +504,18 @@ mod tests {
         // Only the low bit of the final byte belongs to the array.
         assert_eq!(validate(0, [0xff, 0x01]).unwrap(), 9);
         assert_eq!(validate(1, [0xff, 0xfe]).unwrap(), 9);
-        assert!(validate(0, [0xff, 0xfe]).unwrap_err().to_string().contains("null count"));
-        assert!(validate(1, [0xff, 0x01]).unwrap_err().to_string().contains("null count"));
+        assert!(
+            validate(0, [0xff, 0xfe])
+                .unwrap_err()
+                .to_string()
+                .contains("null count")
+        );
+        assert!(
+            validate(1, [0xff, 0x01])
+                .unwrap_err()
+                .to_string()
+                .contains("null count")
+        );
     }
 
     #[test]
