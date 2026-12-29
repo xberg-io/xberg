@@ -30,6 +30,8 @@ pub(super) const MATHML_NAMESPACE: &str = "http://www.w3.org/1998/Math/MathML";
 pub(super) struct EpubSpineDocument {
     pub(super) file_path: String,
     pub(super) xhtml: String,
+    /// This spine member can supply an object but contributed no parent text or image.
+    pub(super) objects_only: bool,
 }
 
 struct ResolvedSpineDocument {
@@ -146,6 +148,7 @@ fn read_spine_document(
         let text = strip_html_tags(body);
         return Ok((!text.is_empty()).then(|| EpubSpineDocument {
             file_path: resolved.file_path,
+            objects_only: false,
             xhtml: format!("<html><body><p>{}</p></body></html>", html_escape::encode_text(&text)),
         }));
     }
@@ -166,12 +169,14 @@ fn read_spine_document(
             ),
         );
     }
-    if chapter.text.is_empty() && !has_image_markup(&render_xhtml) {
+    let objects_only = chapter.text.is_empty() && !has_image_markup(&render_xhtml);
+    if objects_only && !render_xhtml.contains("object") {
         return Ok(None);
     }
     Ok(Some(EpubSpineDocument {
         file_path: resolved.file_path,
         xhtml: render_xhtml,
+        objects_only,
     }))
 }
 

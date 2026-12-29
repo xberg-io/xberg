@@ -37,6 +37,8 @@ struct CachedOcrResult {
     internal_document: Option<InternalDocument>,
     #[serde(default)]
     raw_ocr_source_frame: Option<RawOcrSourceFrame>,
+    #[serde(default)]
+    read_receipt: Option<crate::ocr_receipt::OcrReadReceipt>,
     /// The document field of the same name, which its own `Serialize` impl skips.
     #[serde(default)]
     ocr_text_claimed_by_tables: bool,
@@ -59,6 +61,8 @@ struct CachedOcrResultRef<'a> {
     internal_document: &'a Option<InternalDocument>,
     #[serde(skip_serializing_if = "Option::is_none")]
     raw_ocr_source_frame: Option<RawOcrSourceFrame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_receipt: Option<crate::ocr_receipt::OcrReadReceipt>,
     ocr_text_claimed_by_tables: bool,
     ocr_word_lines: &'a [Vec<OcrWordBox>],
     observations: &'a ReadObservations,
@@ -70,6 +74,7 @@ impl CachedOcrResult {
         let mut result = self.result;
         result.internal_document = self.internal_document;
         result.raw_ocr_source_frame = self.raw_ocr_source_frame;
+        result.read_receipt = self.read_receipt;
         if let Some(document) = result.internal_document.as_mut() {
             crate::rendering::table_math::drop_invalid_cached_internal_annotations(document);
             document.ocr_text_claimed_by_tables = self.ocr_text_claimed_by_tables;
@@ -226,6 +231,7 @@ impl OcrCache {
             result,
             internal_document: &result.internal_document,
             raw_ocr_source_frame: result.raw_ocr_source_frame,
+            read_receipt: result.read_receipt,
             ocr_text_claimed_by_tables: result
                 .internal_document
                 .as_ref()
@@ -881,6 +887,7 @@ mod tests {
             ocr_elements: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
             internal_document: Some(InternalDocument {
                 source_format: "hocr".to_string(),
                 mime_type: "text/plain".to_string(),
@@ -1091,6 +1098,12 @@ mod tests {
         // The value a cache miss would produce.
         let mut fresh = result_with_internal_document();
         fresh.raw_ocr_source_frame = Some(RawOcrSourceFrame { dimensions: (300, 400) });
+        let receipt = crate::ocr_receipt::OcrReadReceipt {
+            processed_size: Some((300, 400)),
+            psm: Some(11),
+        };
+        fresh.read_receipt = Some(receipt);
+        assert!(serde_json::to_value(&fresh).unwrap().get("read_receipt").is_none());
         assert!(
             serde_json::to_value(&fresh)
                 .unwrap()
@@ -1107,6 +1120,7 @@ mod tests {
             .expect("the entry must be a hit");
 
         assert_eq!(hit.raw_ocr_source_frame.unwrap().dimensions, (300, 400));
+        assert_eq!(hit.read_receipt, Some(receipt));
         assert_eq!(hit.content, fresh.content);
         assert_eq!(hit.mime_type, fresh.mime_type);
         assert_eq!(hit.tables.len(), fresh.tables.len());
@@ -1139,6 +1153,7 @@ mod tests {
             .expect("the entry must be a hit");
         assert_eq!(cached.content, "no structure");
         assert!(cached.internal_document.is_none());
+        assert!(cached.read_receipt.is_none());
     }
 
     #[test]
