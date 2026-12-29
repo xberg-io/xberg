@@ -1361,22 +1361,27 @@ mod tests {
         }
         // The layer's own print is misread, and an equal value stands beside it.
         assert_eq!(new_at("4O 40", "40", (366, 400), &[(366, 391), (395, 420)]), "4O 40");
+        assert_eq!(new_at("4O 40", "40", (366, 400), &[(366, 391), (390, 415)]), "4O 40");
+        assert_eq!(new_in_line_box("Total 40", "40", (366, 400), (390, 415)), "Total 40");
         assert_eq!(new_in_line_box("Total 40", "40", (495, 520), (100, 500)), "Total 40");
     }
 
     #[test]
     fn a_line_box_that_overlaps_a_narrow_copy_in_part_is_that_copy() {
         assert_eq!(new_in_line_box("Total 40", "40", (485, 525), (100, 500)), "Total");
+        assert_eq!(new_in_line_box("40", "40", (485, 525), (100, 500)), "40");
         assert_eq!(new_in_line_box("B(I);", "B(I)", (366, 391), (381, 420)), "");
     }
 
     /// Boxes of equal width, on each side of the least share of a quarter.
     #[test]
     fn a_read_is_its_copy_from_a_quarter_of_the_narrower_box() {
-        assert_eq!(new_at("40", "40", (400, 500), &[(474, 574)]), "");
-        assert_eq!(new_at("40", "40", (400, 500), &[(476, 576)]), "40");
-        assert_eq!(new_at("40", "40", (400, 500), &[(326, 426)]), "");
-        assert_eq!(new_at("40", "40", (400, 500), &[(324, 424)]), "40");
+        assert_eq!(new_at("B(I)", "B(I)", (400, 500), &[(474, 574)]), "");
+        assert_eq!(new_at("B(I)", "B(I)", (400, 500), &[(476, 576)]), "B(I)");
+        assert_eq!(new_at("B(I)", "B(I)", (400, 500), &[(326, 426)]), "");
+        assert_eq!(new_at("B(I)", "B(I)", (400, 500), &[(324, 424)]), "B(I)");
+        assert_eq!(new_at("40", "40", (400, 500), &[(474, 574)]), "40");
+        assert_eq!(new_at("40", "40", (400, 500), &[(326, 426)]), "40");
     }
 
     /// A box with no width shares no part of the row with another box.

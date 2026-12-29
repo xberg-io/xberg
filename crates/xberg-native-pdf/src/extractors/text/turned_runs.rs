@@ -33,6 +33,8 @@ pub(super) struct FoldMarks {
     pub(super) continues_pen: bool,
     /// The span is OCR-layer text (`ocr_layer_spans`).
     pub(super) ocr_layer: bool,
+    /// The span is nonpainting Form text, which does not establish a kerned visible word.
+    pub(super) nonpainting_form: bool,
 }
 
 /// The page origin and rotation of one span of a run, with its distance along the run's

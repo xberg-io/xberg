@@ -27,6 +27,28 @@ fn skew_after_default_preprocessing(degrees: f32) -> f32 {
     processed.find_skew().expect("synthetic page has a measurable skew").0
 }
 
+/// Sub-half-degree skew is left alone rather than resampled: a false tiny angle on a page with
+/// mixed text directions must not alter glyphs (GH#5148). ~keep
+#[test]
+fn should_leave_a_sub_half_degree_skew_unrotated() {
+    let rgb = tilted_text_page(0.3);
+    let pix = || Pix::from_raw_rgb(&rgb, 800, 600).unwrap();
+    let kept = preprocess_pix(
+        pix(),
+        &ImagePreprocessingConfig {
+            deskew: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let default = preprocess_pix(pix(), &ImagePreprocessingConfig::default()).unwrap();
+    assert_eq!(
+        default.binary_bytes().unwrap(),
+        kept.binary_bytes().unwrap(),
+        "a 0.3 degree tilt must not be resampled by deskew"
+    );
+}
+
 #[test]
 fn should_rotate_a_slightly_tilted_page_upright_by_deskew() {
     let upright = skew_after_default_preprocessing(0.0);

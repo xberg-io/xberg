@@ -172,7 +172,7 @@ const POINTS_PER_INCH: f64 = 72.0;
 ///
 /// Overlapping images are summed, not unioned, so this is an upper bound: it may
 /// over-select a page for inspection, never under-select one.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn image_coverage(doc: &PdfDocument, page_index: usize) -> Option<f32> {
     page_raster_geometry(doc, page_index).map(|raster| raster.coverage)
 }
@@ -234,14 +234,14 @@ pub(crate) fn full_page_raster_density(doc: &PdfDocument, page_index: usize) -> 
 /// Whether the page's rasters cover at least [`OCR_SCAN_COVERAGE_MIN`] of it, the least a scan
 /// covers, inset or whole-page. The text layer is not consulted: a page that carries a scan is
 /// a scan to the OCR engine whatever text is drawn over it. No pixel data is decoded.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn carries_scan_raster(doc: &PdfDocument, page_index: usize) -> bool {
     image_coverage(doc, page_index).is_some_and(|coverage| coverage >= OCR_SCAN_COVERAGE_MIN)
 }
 
 /// Least share of a page's visible glyphs that must be drawn after its full-page picture for the
 /// text layer to be content on a background picture.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 const MIN_GLYPH_SHARE_OVER_PICTURE: f64 = 0.5;
 
 /// Text printed on a background picture, as on a flyer: when at least
@@ -249,11 +249,18 @@ const MIN_GLYPH_SHARE_OVER_PICTURE: f64 = 0.5;
 /// that alone covers [`IMAGE_COVERAGE_FULL`] of the page, the share of its painting glyphs that are.
 /// Glyphs in render mode 3 or 7 are excluded from both counts. `None` when the page has no such picture or no such text. Form XObjects are
 /// followed.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 pub(crate) fn glyph_share_over_full_page_picture(doc: &PdfDocument, page_index: usize) -> Option<f64> {
     let glyphs = doc.glyphs_over_covering_image(page_index, IMAGE_COVERAGE_FULL)?;
     (glyphs.visible > 0 && glyphs.over as f64 >= MIN_GLYPH_SHARE_OVER_PICTURE * glyphs.visible as f64)
         .then(|| glyphs.over as f64 / glyphs.visible as f64)
+}
+
+/// Whether all text lies under the last image that covers the page, painted or invisible. ~keep
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) fn text_under_full_page_picture(doc: &PdfDocument, page_index: usize) -> bool {
+    doc.glyphs_over_covering_image(page_index, IMAGE_COVERAGE_FULL)
+        .is_some_and(|glyphs| glyphs.shown > 0 && glyphs.shown_over == 0)
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]

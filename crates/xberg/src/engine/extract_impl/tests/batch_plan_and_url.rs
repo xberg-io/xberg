@@ -627,7 +627,7 @@ async fn shared_url_duration_includes_fetch_without_extending_conversion_timeout
     );
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn shared_batch_budget_bounds_combined_concurrency_across_groups() {
     use std::sync::atomic::{AtomicUsize, Ordering};

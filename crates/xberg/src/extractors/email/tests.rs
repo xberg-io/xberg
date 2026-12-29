@@ -735,7 +735,7 @@ fn should_keep_the_formatting_of_html_mail_table_cells() {
     );
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn extract_path_matches_extract_content() {
     let dir = tempfile::tempdir().unwrap();

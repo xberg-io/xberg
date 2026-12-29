@@ -14,7 +14,7 @@ fn paired_omitted_options_borrow_the_base_config() {
     assert!(matches!(actual, Cow::Borrowed(_)));
     assert!(std::ptr::eq(actual.as_ref(), &base));
     drop(actual);
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         let base = Arc::new(base);
         assert!(Arc::ptr_eq(&resolve_input_config_arc(&item, &base).unwrap(), &base));
@@ -66,7 +66,7 @@ fn paired_layout_override_keeps_existing_file_override_precedence() {
     assert!(!resolved.use_layout_for_markdown);
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[test]
 fn paired_pending_reorder_preserves_option_and_payload_identity() {
     let pending: VecDeque<_> = [Some(true), Some(false), None]

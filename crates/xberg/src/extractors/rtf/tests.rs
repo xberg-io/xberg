@@ -922,7 +922,7 @@ fn rtf_text_box_inside_a_header_stays_out_of_the_body() {
     assert!(text.contains("Body"), "{text}");
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn extract_path_matches_extract_content() {
     let rtf = br"{\rtf1\ansi Hello {\b bold} World\par Second paragraph}";

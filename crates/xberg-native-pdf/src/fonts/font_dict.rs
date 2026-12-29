@@ -1112,47 +1112,8 @@ impl FontInfo {
             None
         };
 
-        // Normalize ascent/descent from 1000ths-of-em to fraction-of-em.
-        // PDF spec says these are in 1/1000 of em (glyph space units).
-        // Fall back to standard font metrics for the 14 standard PDF fonts,
-        // then to Poppler-compatible defaults (0.95 / -0.35). ~keep
-        let (default_ascent, default_descent) = standard_font_metrics(&base_font).unwrap_or((0.95, -0.35));
-        let ascent = raw_ascent.map(|v| v / 1000.0).unwrap_or(default_ascent);
-        // PDF Descent should be ≤ 0 (below baseline). Some PDFs store it as a positive
-        // magnitude; Poppler normalizes by negating. Mirror that here. ~keep
-        let descent = raw_descent
-            .map(|v| {
-                let d = v / 1000.0;
-                if d > 0.0 { -d } else { d }
-            })
-            .unwrap_or(default_descent);
-
-        // Final writing-mode resolution.
-        //
-        // Per ISO 32000-1:2008 §9.10.2 the ToUnicode CMap is for
-        // extraction-time character → Unicode mapping ONLY. The active
-        // writing mode is determined by the /Encoding CMap (§9.7.5):
-        // either an embedded `/WMode 1 def` directive or a predefined
-        // encoding name whose suffix is `-V`. Consulting the ToUnicode
-        // CMap's `/WMode` here would silently flip a horizontal document
-        // to vertical whenever a producer left a stale `/WMode 1 def`
-        // in the ToUnicode prologue — a real-world tooling failure mode.
-        //
-        // We still emit a debug log when ToUnicode disagrees with the
-        // /Encoding so producer bugs are diagnosable. ~keep
-        let wmode = encoding_wmode;
-        if let Some(tu) = to_unicode.as_ref() {
-            let tu_wmode = tu.wmode();
-            if tu_wmode != encoding_wmode {
-                tracing::debug!(
-                    "Font '{}': ToUnicode CMap declares /WMode {} but /Encoding wmode is {}. \
-                     Honoring /Encoding per ISO 32000-1 §9.10.2.",
-                    base_font,
-                    tu_wmode,
-                    encoding_wmode
-                );
-            }
-        }
+        let (ascent, descent) = normalized_font_metrics(&base_font, raw_ascent, raw_descent);
+        let wmode = encoding_wmode_with_diagnostic(&base_font, encoding_wmode, to_unicode.as_ref());
 
         let cjk_substitution = Self::cjk_substitution_for(
             &subtype,
@@ -6052,6 +6013,59 @@ fn lookup_adobe_cns1_to_unicode(cid: u16) -> Option<u32> {
 /// Reference: Adobe Technical Note #5093 (Adobe-Korea1-2 Character Collection)
 fn lookup_adobe_korea1_to_unicode(cid: u16) -> Option<u32> {
     crate::fonts::cid_mappings::lookup_adobe_korea1(cid)
+}
+
+/// Normalize PDF descriptor metrics to fractions of an em, using standard-font
+/// metrics when the descriptor omits them.
+fn normalized_font_metrics(base_font: &str, raw_ascent: Option<f32>, raw_descent: Option<f32>) -> (f32, f32) {
+    // Normalize ascent/descent from 1000ths-of-em to fraction-of-em.
+    // PDF spec says these are in 1/1000 of em (glyph space units).
+    // Fall back to standard font metrics for the 14 standard PDF fonts,
+    // then to Poppler-compatible defaults (0.95 / -0.35). ~keep
+    let (default_ascent, default_descent) = standard_font_metrics(base_font).unwrap_or((0.95, -0.35));
+    let ascent = raw_ascent.map(|v| v / 1000.0).unwrap_or(default_ascent);
+    // PDF Descent should be ≤ 0 (below baseline). Some PDFs store it as a positive
+    // magnitude; Poppler normalizes by negating. Mirror that here. ~keep
+    let descent = raw_descent
+        .map(|v| {
+            let d = v / 1000.0;
+            if d > 0.0 { -d } else { d }
+        })
+        .unwrap_or(default_descent);
+
+    (ascent, descent)
+}
+
+/// The encoding determines writing mode. Report a conflicting ToUnicode mode
+/// without changing how the font is read.
+fn encoding_wmode_with_diagnostic(base_font: &str, encoding_wmode: u8, to_unicode: Option<&LazyCMap>) -> u8 {
+    // Final writing-mode resolution.
+    //
+    // Per ISO 32000-1:2008 §9.10.2 the ToUnicode CMap is for
+    // extraction-time character → Unicode mapping ONLY. The active
+    // writing mode is determined by the /Encoding CMap (§9.7.5):
+    // either an embedded `/WMode 1 def` directive or a predefined
+    // encoding name whose suffix is `-V`. Consulting the ToUnicode
+    // CMap's `/WMode` here would silently flip a horizontal document
+    // to vertical whenever a producer left a stale `/WMode 1 def`
+    // in the ToUnicode prologue — a real-world tooling failure mode.
+    //
+    // We still emit a debug log when ToUnicode disagrees with the
+    // /Encoding so producer bugs are diagnosable. ~keep
+    if let Some(tu) = to_unicode {
+        let tu_wmode = tu.wmode();
+        if tu_wmode != encoding_wmode {
+            tracing::debug!(
+                "Font '{}': ToUnicode CMap declares /WMode {} but /Encoding wmode is {}. \
+                 Honoring /Encoding per ISO 32000-1 §9.10.2.",
+                base_font,
+                tu_wmode,
+                encoding_wmode
+            );
+        }
+    }
+
+    encoding_wmode
 }
 
 /// Ascent/descent (as fractions of em) for the 14 standard PDF fonts.

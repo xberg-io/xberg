@@ -189,10 +189,16 @@ pub(super) fn copies_in_line_boxes_allowed(
     let stand_in_one_line = |one: &ReadWord<'_>, other: &ReadWord<'_>| one.place == other.place;
     let mut is_taken = vec![false; layer.len()];
     let copies = read.iter().enumerate().map(|(index, word)| {
+        let is_whole_line = index
+            .checked_sub(1)
+            .and_then(|previous| read.get(previous))
+            .is_some_and(|other| stand_in_one_line(word, other))
+            || read.get(index + 1).is_some_and(|other| stand_in_one_line(word, other));
         let own = by_key.get(word.key).into_iter().flatten().copied().find(|&copy| {
             allowed[copy]
                 && !is_taken[copy]
-                && lies_at(layer[copy], &word.place)
+                && (lies_at(layer[copy], &word.place)
+                    || (is_whole_line && lies_in_wide_line(layer[copy], &word.place)))
                 && (is_word(word.key) || has_the_same_neighbors(read, layer, index, copy, stand_in_one_line))
         });
         if let Some(copy) = own {
@@ -352,14 +358,32 @@ fn share_a_row(one: &LayerWord, other: &LayerWord) -> bool {
 /// The engine can give a sign a box that reaches over the next row, so boxes that only touch are no
 /// evidence. The copy must hold the middle of the read across its row. A box that spans two rows has
 /// its middle in neither of them, so its word stays. Along the row, the boxes must have
-/// [`MIN_SHARE_ALONG`] of the narrower one in common. Neither box needs to hold the middle of the
-/// other, because a layer can give a word narrower than its print. The layer gives the direction of
-/// the row: an engine can read a raster whose rows run down and report no turn. ~keep
+/// [`MIN_SHARE_ALONG`] of the narrower one in common. For values, one box must also hold the
+/// other's middle: adjacent equal values can overlap without being copies. Formula words can be
+/// narrower than their print. The layer gives the direction of the row. ~keep
 fn lies_at(copy: &LayerWord, read: &Extent) -> bool {
     let (layer, along) = (&copy.place, copy.along);
     let shared = layer[along + 2].min(read[along + 2]) - layer[along].max(read[along]);
     let narrower = (layer[along + 2] - layer[along]).min(read[along + 2] - read[along]);
-    holds_middle(layer, read, 1 - along) && shared > 0.0 && shared >= MIN_SHARE_ALONG * narrower
+    let holds_along = holds_middle(layer, read, along) || holds_middle(read, layer, along);
+    let is_value = copy.key.chars().any(|c| c.is_ascii_digit());
+    holds_middle(layer, read, 1 - along)
+        && shared > 0.0
+        && shared >= MIN_SHARE_ALONG * narrower
+        && (!is_value || holds_along)
+}
+
+/// A multiword line box can end partway through a narrow word. Its width is not evidence
+/// about the position of an individual value unless the box is substantially wider than it.
+fn lies_in_wide_line(copy: &LayerWord, read: &Extent) -> bool {
+    let (layer, along) = (&copy.place, copy.along);
+    let copy_width = layer[along + 2] - layer[along];
+    let line_width = read[along + 2] - read[along];
+    let shared = layer[along + 2].min(read[along + 2]) - layer[along].max(read[along]);
+    holds_middle(layer, read, 1 - along)
+        && copy_width > 0.0
+        && line_width >= 4.0 * copy_width
+        && shared >= MIN_SHARE_ALONG * copy_width
 }
 
 fn holds_middle(one: &Extent, other: &Extent, axis: usize) -> bool {

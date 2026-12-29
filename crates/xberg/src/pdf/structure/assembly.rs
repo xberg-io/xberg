@@ -74,7 +74,7 @@ pub(crate) fn assemble_internal_document_ref(
 /// Assemble one page of a document as a document of its own. The page is page 1 of the result, so
 /// its tables, which carry their number in the whole document, are numbered 1 to match. A table
 /// left under another number finds no page and its text is written beside the page text. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn assemble_single_page_document(
     paragraphs: Vec<PdfParagraph>,
     page_tables: &[crate::types::Table],
@@ -947,15 +947,17 @@ fn paragraph_is_covered_and_carried_by_table(
             .iter()
             .enumerate()
             .all(|(index, line)| {
+                let horizontal = paragraph.lines.get(index).is_none_or(line_is_horizontal);
+                let read_line = coverage.read_lines.contains(&ocr_table_lines::items_in_order(line));
+                let line_may_run_in_cell =
+                    horizontal && (table.ocr_read.0.is_none() || is_a_whole_line_of_a_cell(line, table) || read_line);
                 line_is_carried_by_rows_oriented(
                     line,
                     &coverage.rows,
                     &coverage.row_cells,
                     &coverage.row_cell_tokens,
-                    paragraph.lines.get(index).is_none_or(line_is_horizontal)
-                        && (table.ocr_read.0.is_none()
-                            || is_a_whole_line_of_a_cell(line, table)
-                            || coverage.read_lines.contains(&ocr_table_lines::items_in_order(line))),
+                    line_may_run_in_cell,
+                    horizontal && table.ocr_read.0.is_some() && read_line,
                 )
             })
 }
@@ -1128,7 +1130,7 @@ fn line_is_carried_by_rows(
     row_cells: &[Vec<TokenCounts>],
     row_cell_tokens: &[Vec<Vec<String>>],
 ) -> bool {
-    line_is_carried_by_rows_oriented(line, rows, row_cells, row_cell_tokens, true)
+    line_is_carried_by_rows_oriented(line, rows, row_cells, row_cell_tokens, true, false)
 }
 
 /// Whether `line` is one line of a cell that the table printed on several lines. ~keep
@@ -1155,6 +1157,7 @@ fn line_is_carried_by_rows_oriented(
     row_cells: &[Vec<TokenCounts>],
     row_cell_tokens: &[Vec<Vec<String>>],
     horizontal: bool,
+    recorded_line: bool,
 ) -> bool {
     let line_tokens = table_coverage_tokens(line);
     let line_counts = token_counts([line]);
@@ -1163,15 +1166,17 @@ fn line_is_carried_by_rows_oriented(
     }
     rows.iter().enumerate().any(|(index, row)| {
         token_counts_within(&line_counts, row)
-            && (row_cells.get(index).is_none_or(|cells| {
-                cells.contains(&line_counts)
-                    || cells.iter().all(|cell| {
-                        !cell.keys().any(|token| line_counts.contains_key(token))
-                            || token_counts_within(cell, &line_counts)
-                    })
-            }) || row_cell_tokens.get(index).is_some_and(|cells| {
-                (horizontal && line_is_inside_a_cell(&line_tokens, cells)) || line_spans_cells(&line_tokens, cells)
-            }))
+            && (recorded_line
+                || row_cells.get(index).is_none_or(|cells| {
+                    cells.contains(&line_counts)
+                        || cells.iter().all(|cell| {
+                            !cell.keys().any(|token| line_counts.contains_key(token))
+                                || token_counts_within(cell, &line_counts)
+                        })
+                })
+                || row_cell_tokens.get(index).is_some_and(|cells| {
+                    (horizontal && line_is_inside_a_cell(&line_tokens, cells)) || line_spans_cells(&line_tokens, cells)
+                }))
     }) || (0..rows.len()).any(|start| {
         let mut joined = TokenCounts::new();
         for row in &rows[start..] {
@@ -3977,6 +3982,18 @@ fn plain_line_text(line: &PdfLine) -> PlainLine {
         first_word: line_first_word(line),
         last_word: line_last_word(line),
         text,
+    }
+}
+
+/// The text of `paragraph` without markup.
+pub(super) fn plain_paragraph_text(
+    paragraph: &PdfParagraph,
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> String {
+    if paragraph.lines.is_empty() {
+        paragraph.text.clone()
+    } else {
+        join_line_texts_plain(&paragraph.lines, hyphen_witnesses)
     }
 }
 
@@ -8876,7 +8893,7 @@ mod tests {
 
     /// A table that carries the page number of the whole document finds no page in a one-page
     /// assembly, so its text is written beside the paragraph that already holds it.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn should_number_the_tables_of_a_single_page_as_that_page() {
         let mut table = cells_table(&[&["Site", "42", "north"]]);
@@ -9170,6 +9187,7 @@ mod tests {
             &[row],
             &cells,
             &tokens,
+            false,
             false
         ));
     }

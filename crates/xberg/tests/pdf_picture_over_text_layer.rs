@@ -568,7 +568,8 @@ fn a_formula_line_whose_layer_word_is_narrower_than_the_print_prints_once() {
         );
 
         assert_printed(&document, UPPER[0].1, 1);
-        assert_printed(&document, "B(I)", 1);
+        assert_printed(&document, "-B(I)", 1);
+        assert_printed(&document, "B(I);", 0);
     }
 }
 

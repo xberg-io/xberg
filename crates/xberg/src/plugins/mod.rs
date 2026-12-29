@@ -219,49 +219,5 @@ pub use validator::{
     Validator, clear_validators, list_validators, register_validator, replace_validator, unregister_validator,
 };
 
-/// Re-exports for the OCR backend plugin type, used by alef-generated bindings.
-pub mod ocr_backend {
-    pub use super::{
-        OcrBackend, OcrBackendCapabilities, OcrCapabilities, clear_ocr_backends, list_ocr_backend_capabilities,
-        list_ocr_backend_capabilities_for, list_ocr_backends, ocr_backend_supports_language,
-        ocr_backend_supports_language_for, register_ocr_backend, unregister_ocr_backend,
-    };
-}
-/// Re-exports for the post-processor plugin type, used by alef-generated bindings.
-pub mod post_processor {
-    pub use super::{
-        PostProcessor, clear_post_processors, list_post_processors, register_post_processor, unregister_post_processor,
-    };
-}
-/// Re-exports for the embedding backend plugin type, used by alef-generated bindings.
-pub mod embedding_backend {
-    pub use super::{
-        EmbeddingBackend, clear_embedding_backends, list_embedding_backends, register_embedding_backend,
-        unregister_embedding_backend,
-    };
-}
-/// Re-exports for the reranker backend plugin type, used by alef-generated bindings.
-///
-pub mod reranker_backend {
-    pub use super::{
-        RerankerBackend, clear_reranker_backends, list_reranker_backends, register_reranker_backend,
-        unregister_reranker_backend,
-    };
-}
-/// Re-exports for the tokenizer backend plugin type, used by alef-generated bindings.
-pub mod tokenizer_backend {
-    pub use super::{
-        TokenizerBackend, clear_tokenizer_backends, list_tokenizer_backends, register_tokenizer_backend,
-        unregister_tokenizer_backend,
-    };
-}
-/// Re-exports for the document extractor plugin type, used by alef-generated bindings.
-pub mod document_extractor {
-    pub use super::{
-        DocumentExtractor, clear_document_extractors, list_document_extractors, register_document_extractor,
-        unregister_document_extractor,
-    };
-}
-
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::ensure_ocr_backends_initialized;

@@ -1,10 +1,13 @@
 //! Cache cleanup operations for managing cache size and age.
 
 use crate::error::{Result, XbergError};
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 use crate::telemetry::conventions;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::core::{CacheEntry, CacheScanResult, CacheStats};
 use super::namespace::validate_namespace;
@@ -15,9 +18,11 @@ use super::utilities::get_available_disk_space;
 const RESULT_CACHE_DIRS: [&str; 2] = ["extraction", "ocr"];
 
 /// Minimum seconds between automatic cleanup runs (5 minutes).
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 const CLEANUP_INTERVAL_SECS: u64 = 300;
 
 /// Age after which a temp file, or a sidecar without an entry, is taken to be abandoned.
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 const ABANDONED_AFTER: Duration = Duration::from_secs(3600);
 
 /// Turn one `read_dir` item into a [`CacheEntry`], returning `None` for anything that is not a
@@ -124,11 +129,13 @@ fn summarize(cache_dir: &Path, entries: Vec<CacheEntry>) -> Result<CacheScanResu
             oldest_file_age_days: oldest_age,
             newest_file_age_days: newest_age,
         },
+        #[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
         entries,
     })
 }
 
 /// Scan one result cache directory, such as `<base>/extraction`.
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 pub(super) fn scan_cache_directory(cache_dir: &Path) -> Result<CacheScanResult> {
     summarize(cache_dir, list_entries(cache_dir)?)
 }
@@ -162,6 +169,7 @@ pub fn get_cache_metadata(cache_dir: &Path) -> Result<CacheStats> {
     Ok(summarize(cache_dir, entries)?.stats)
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 pub(crate) fn cleanup_cache(
     cache_dir: &Path,
     max_age_days: f64,
@@ -235,6 +243,7 @@ pub(crate) fn cleanup_cache(
 }
 
 /// Whether a file was left behind by a writer that did not finish or by an eviction.
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 fn is_abandoned(entry: &fs::DirEntry) -> bool {
     let is_old_file = entry.metadata().is_ok_and(|metadata| {
         metadata.is_file()
@@ -260,6 +269,7 @@ fn is_abandoned(entry: &fs::DirEntry) -> bool {
 }
 
 /// Remove abandoned files and empty namespace directories from one result cache directory.
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 fn remove_leftovers(cache_dir: &Path) -> Result<()> {
     if !cache_dir.exists() {
         return Ok(());
@@ -283,6 +293,7 @@ fn remove_leftovers(cache_dir: &Path) -> Result<()> {
 
 /// Enforce the age and size limits on one result cache directory and its namespaces. Free space below
 /// `min_free_space_mb` lowers the size evicted down to, but evicts nothing while under the size limit.
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 pub(crate) fn smart_cleanup_cache(
     cache_dir: &Path,
     max_age_days: f64,
@@ -313,6 +324,7 @@ pub(crate) fn smart_cleanup_cache(
 /// Run [`smart_cleanup_cache`] on `cache_dir` off the writer's thread, at most once per interval,
 /// because the scan walks the whole directory. The interval is kept by a marker file's
 /// modification time, so it holds across worker processes.
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 pub(crate) fn cleanup_if_due(cache_dir: &Path, max_age_days: f64, max_size_mb: f64, min_free_space_mb: f64) {
     let marker = cache_dir.join(".last_cleanup");
     let ran_recently = fs::metadata(&marker)
@@ -345,11 +357,12 @@ fn run_cleanup_in_background(cache_dir: &Path, max_age_days: f64, max_size_mb: f
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", any(feature = "ocr", test)))]
 fn run_cleanup_in_background(cache_dir: &Path, max_age_days: f64, max_size_mb: f64, min_free_space_mb: f64) {
     run_cleanup(cache_dir, max_age_days, max_size_mb, min_free_space_mb);
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "ocr", test))]
 fn run_cleanup(cache_dir: &Path, max_age_days: f64, max_size_mb: f64, min_free_space_mb: f64) {
     if let Err(e) = smart_cleanup_cache(cache_dir, max_age_days, max_size_mb, min_free_space_mb) {
         // Swallowing this hides an unbounded cache from the operator.
