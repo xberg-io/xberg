@@ -5891,3 +5891,137 @@ fn supported_columns_keep_long_styled_line_on_the_left() {
     assert_eq!(pos(continuation), pos(continuation - 1) + 1, "{order:?}");
     assert!(pos(continuation) < first_right, "{order:?}");
 }
+
+#[test]
+fn distant_spans_on_one_baseline_do_not_form_a_full_width_heading() {
+    let spans = [
+        make_span_text(72.0, 620.0, 205.0, 10.0, "Left prose row", 10.0),
+        make_span_text(315.0, 620.0, 215.0, 10.0, "Right prose row", 10.0),
+    ];
+    assert!(!line_crosses_corridor(&spans, &[0, 1], 277.0, 315.0, false));
+}
+
+#[test]
+fn terminal_label_keeps_heading_split_at_the_corridor_between_column_sets() {
+    let strategy = XYCutStrategy::new();
+    let mut spans = Vec::new();
+    for row in 0..20 {
+        let y = 700.0 - 12.0 * row as f32 - if row >= 10 { 60.0 } else { 0.0 };
+        spans.push(make_span_text(
+            72.0,
+            y,
+            225.0,
+            10.0,
+            "Several words in the left column",
+            10.0,
+        ));
+        spans.push(make_span_text(
+            315.0,
+            y - 6.0,
+            225.0,
+            10.0,
+            "Several words in the right column",
+            10.0,
+        ));
+    }
+    let label = spans.len();
+    spans.push(make_span_text(400.0, 380.0, 20.0, 10.0, "finis", 10.0));
+    let heading = spans.len();
+    spans.push(make_span_text(72.0, 570.0, 238.0, 10.0, "A full", 10.0));
+    spans.push(make_span_text(310.0, 570.0, 230.0, 10.0, "width heading", 10.0));
+    let indices: Vec<_> = (0..spans.len()).collect();
+    let order: Vec<_> = strategy
+        .partition_indexed(&spans, &indices)
+        .into_iter()
+        .flatten()
+        .collect();
+    let pos = |i| order.iter().position(|&j| j == i).unwrap();
+    assert!(
+        pos(19) < pos(heading) && pos(heading) + 1 == pos(heading + 1),
+        "{order:?}"
+    );
+    assert!(pos(heading + 1) < pos(20) && pos(39) < pos(label), "{order:?}");
+}
+
+#[test]
+fn supported_columns_keep_aligned_rows_across_a_narrow_gutter() {
+    let strategy = XYCutStrategy::new();
+    let mut spans = Vec::new();
+    for row in 0..20 {
+        let y = 700.0 - 12.0 * row as f32;
+        spans.push(make_span_text(
+            72.0,
+            y,
+            237.0,
+            10.0,
+            "Several words in the left column",
+            10.0,
+        ));
+        spans.push(make_span_text(
+            315.0,
+            y - if row % 2 == 0 { 0.0 } else { 6.0 },
+            225.0,
+            10.0,
+            "Several words in the right column",
+            10.0,
+        ));
+    }
+    spans.push(make_span_text(150.0, 380.0, 20.0, 10.0, "Note", 10.0));
+    spans.push(make_span_text(210.0, 350.0, 20.0, 10.0, "Note", 10.0));
+    let indices: Vec<_> = (0..spans.len()).collect();
+    let order: Vec<_> = strategy
+        .partition_indexed(&spans, &indices)
+        .into_iter()
+        .flatten()
+        .collect();
+    let pos = |i| order.iter().position(|&j| j == i).unwrap();
+    let last_left = (0..20).map(|row| pos(row * 2)).max().unwrap();
+    let first_right = (0..20).map(|row| pos(row * 2 + 1)).min().unwrap();
+    assert!(last_left < first_right, "{order:?}");
+}
+
+#[test]
+fn terminal_label_measures_short_styled_continuations() {
+    let strategy = XYCutStrategy::new();
+    let mut spans = Vec::new();
+    let mut continuation = 0;
+    for row in 0..20 {
+        let y = 700.0 - 12.0 * row as f32;
+        spans.push(make_span_text(
+            72.0,
+            y,
+            if row == 5 { 233.0 } else { 225.0 },
+            10.0,
+            "Several words in the left column",
+            10.0,
+        ));
+        if row == 5 {
+            continuation = spans.len();
+            spans.push(make_span_text(310.0, y, 4.0, 10.0, "e", 10.0));
+        }
+        spans.push(make_span_text(
+            315.0,
+            y - 6.0,
+            225.0,
+            10.0,
+            "Several words in the right column",
+            10.0,
+        ));
+    }
+    spans.push(make_span_text(400.0, 420.0, 20.0, 10.0, "finis", 10.0));
+    let indices: Vec<_> = (0..spans.len()).collect();
+    let kind = strategy.classify_region_kind(&spans, &indices);
+    let (_, physical) = strategy
+        .detect_columns_with_terminal_label(&spans, &indices, kind)
+        .unwrap();
+    assert_eq!(physical, Some((314.0, 315.0)));
+    let order: Vec<_> = strategy
+        .partition_indexed(&spans, &indices)
+        .into_iter()
+        .flatten()
+        .collect();
+    let pos = |i| order.iter().position(|&j| j == i).unwrap();
+    let first_right = order.iter().position(|&i| spans[i].bbox.left() == 315.0).unwrap();
+    assert_eq!(pos(continuation), pos(continuation - 1) + 1, "{order:?}");
+    assert!(pos(continuation) < first_right, "{order:?}");
+}

@@ -585,6 +585,105 @@ fn edge_recurs(lefts: &[f32], left: f32, font: f32) -> bool {
     high - low >= MIN_COLUMN_ROWS
 }
 
+/// A narrow seam needs repeated long-line starts at the measured right edge.
+/// A single styled continuation near that edge is insufficient evidence.
+fn supported_narrow_edge(spans: &[TextSpan], indices: &[usize], right_start: f32) -> bool {
+    let rows: AHashSet<_> = indices
+        .iter()
+        .filter_map(|&i| {
+            let span = &spans[i];
+            (span.wmode == 0
+                && span.font_size > 0.0
+                && (span.bbox.left() - right_start).abs() <= (span.font_size * 0.1).min(1.0)
+                && span.bbox.width >= MIN_STRADDLING_INK_PTS
+                && span
+                    .text
+                    .split_whitespace()
+                    .filter(|w| w.chars().any(char::is_alphabetic))
+                    .take(3)
+                    .count()
+                    == 3)
+                .then_some(span.bbox.top().round() as i32)
+        })
+        .collect();
+    rows.len() >= MIN_COLUMN_ROWS
+}
+
+/// A positive gap at the independently supported right edge is a column seam,
+/// even when the ordinary intra-line gap threshold would join the spans.
+fn supported_narrow_seam(start: f32, end: f32, right_start: f32, font: f32) -> bool {
+    start > end && (start - right_start).abs() <= (font * 0.1).min(1.0)
+}
+
+/// Whether a visual line spans the corridor as one connected heading, rather
+/// than two independently supported column lines sharing a baseline.
+fn line_crosses_corridor(
+    spans: &[TextSpan],
+    line: &[usize],
+    left_end: f32,
+    right_start: f32,
+    supported_edge: bool,
+) -> bool {
+    if line.iter().any(|&i| spans[i].wmode != 0) {
+        return false;
+    }
+    let mut order = line.to_vec();
+    order.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
+    let Some(&first) = order.first() else { return false };
+    let mut left = spans[first].bbox.left();
+    let mut right = spans[first].bbox.right();
+    for &i in order.iter().skip(1) {
+        let span = &spans[i];
+        if span.bbox.left() - right >= COLUMN_SEAM_MIN_GAP_EM * span.font_size
+            || (supported_edge && supported_narrow_seam(span.bbox.left(), right, right_start, span.font_size))
+        {
+            if left < left_end && right > right_start {
+                return true;
+            }
+            left = span.bbox.left();
+            right = span.bbox.right();
+        } else {
+            right = right.max(span.bbox.right());
+        }
+    }
+    left < left_end && right > right_start
+}
+
+/// Extend a long left-column line through adjacent styled spans without
+/// crossing the independently measured start of the right column.
+fn connected_left_end(spans: &[TextSpan], indices: &[usize], left: &[usize], right_start: f32) -> f32 {
+    let mut end = left
+        .iter()
+        .map(|&i| spans[i].bbox.right())
+        .fold(f32::NEG_INFINITY, f32::max);
+    if indices.len() > 512 {
+        return end;
+    }
+    let seeds = span_mask(left);
+    for mut line in group_indices_into_lines(spans, indices) {
+        line.sort_by(|&a, &b| spans[a].bbox.left().total_cmp(&spans[b].bbox.left()));
+        for (at, &seed) in line.iter().enumerate() {
+            if !seeds.contains(&seed) {
+                continue;
+            }
+            let mut right = spans[seed].bbox.right();
+            for &i in &line[at + 1..] {
+                let span = &spans[i];
+                if span.wmode != 0
+                    || span.bbox.left() >= right_start
+                    || span.bbox.right() > right_start
+                    || span.bbox.left() - right > COLUMN_SEAM_MIN_GAP_EM * span.font_size
+                {
+                    break;
+                }
+                right = right.max(span.bbox.right());
+            }
+            end = end.max(right);
+        }
+    }
+    end
+}
+
 /// `line` as two pieces, one on each side of `split_x`, when a gap between its spans at least
 /// `COLUMN_SEAM_MIN_GAP_EM` wide parts it into a piece inked mostly left of `split_x` and one inked
 /// mostly right of it that starts at an edge other lines of the region (`lefts`, from
@@ -1733,12 +1832,9 @@ impl XYCutStrategy {
             // apply this to ordinary cuts or shared paragraph gaps.
             if indices.len() <= 512 {
                 let lines = group_indices_into_lines(all_spans, indices);
-                let crosses = |line: &[usize]| {
-                    line.iter().any(|&i| {
-                        let s = &all_spans[i];
-                        s.wmode == 0 && s.bbox.left() < left_end && s.bbox.right() > right_start
-                    })
-                };
+                let supported_edge = supported_narrow_edge(all_spans, indices, right_start);
+                let crosses =
+                    |line: &[usize]| line_crosses_corridor(all_spans, line, left_end, right_start, supported_edge);
                 let mut start = 0;
                 while start < lines.len() {
                     if !crosses(&lines[start]) {
@@ -1948,7 +2044,7 @@ impl XYCutStrategy {
         // paragraph gap: only a physical corridor and separated outer bands
         // justify this fallback. ~keep
         if original_prose.is_none()
-            && let Some((gutter_x, header, body, footer)) =
+            && let Some((gutter_x, right_start, header, body, footer)) =
                 self.detect_supported_columns_with_outer_bands(all_spans, indices, region_kind)
         {
             // Keep a styled continuation with the preceding column when the
@@ -1956,13 +2052,17 @@ impl XYCutStrategy {
             // This applies only to the independently supported fallback.
             let mut left = Vec::new();
             let mut right = Vec::new();
+            let supported_edge = supported_narrow_edge(all_spans, &body, right_start);
             for mut line in group_indices_into_lines(all_spans, &body) {
                 line.sort_by(|&a, &b| all_spans[a].bbox.left().total_cmp(&all_spans[b].bbox.left()));
                 let mut run_right = f32::NEG_INFINITY;
                 let mut on_left = true;
                 for i in line {
                     let span = &all_spans[i];
-                    if span.bbox.left() - run_right >= COLUMN_SEAM_MIN_GAP_EM * span.font_size {
+                    if span.bbox.left() - run_right >= COLUMN_SEAM_MIN_GAP_EM * span.font_size
+                        || (supported_edge
+                            && supported_narrow_seam(span.bbox.left(), run_right, right_start, span.font_size))
+                    {
                         on_left = span.bbox.left() < gutter_x;
                     }
                     if on_left {
@@ -2679,7 +2779,7 @@ impl XYCutStrategy {
         spans: &[TextSpan],
         indices: &[usize],
         kind: RegionKind,
-    ) -> Option<(f32, Vec<usize>, Vec<usize>, Vec<usize>)> {
+    ) -> Option<(f32, f32, Vec<usize>, Vec<usize>, Vec<usize>)> {
         if kind != RegionKind::Prose || !(20..=512).contains(&indices.len()) {
             return None;
         }
@@ -2804,7 +2904,15 @@ impl XYCutStrategy {
         }
         let core_lo = left_lo.max(right_lo);
         let core_hi = left_hi.min(right_hi);
-        let crosses = |i: usize| spans[i].bbox.left() < gutter && spans[i].bbox.right() > gutter;
+        let supported_edge = supported_narrow_edge(spans, indices, right_start);
+        let mut band_spans = AHashSet::new();
+        for line in group_indices_into_lines(spans, indices) {
+            if line_crosses_corridor(spans, &line, left_end, right_start, supported_edge) {
+                band_spans.extend(line);
+            }
+        }
+        let crosses =
+            |i: usize| band_spans.contains(&i) || (spans[i].bbox.left() < gutter && spans[i].bbox.right() > gutter);
         // A column may end earlier than the other. Bound each outer band
         // by the first crossing on that side so the remaining single-column
         // lines are still ordered with their column.
@@ -2844,7 +2952,7 @@ impl XYCutStrategy {
         {
             return None;
         }
-        Some((gutter, header, body, footer))
+        Some((gutter, right_start, header, body, footer))
     }
 
     /// Recover two-column prose masked by a short terminal label after the
@@ -2925,7 +3033,7 @@ impl XYCutStrategy {
                     .into_iter()
                     .filter(|s| (s.bbox.left() - right_start).abs() <= 30.0)
                     .collect();
-                let left: Vec<&TextSpan> = indices
+                let left: Vec<usize> = indices
                     .iter()
                     .copied()
                     .filter(|&i| {
@@ -2933,12 +3041,11 @@ impl XYCutStrategy {
                             && all_spans[i].bbox.left() < right_start
                             && all_spans[i].bbox.right() <= right_start
                     })
-                    .map(|i| &all_spans[i])
                     .collect();
                 // Measure the physical corridor from body lines, excluding the
                 // terminal label and full-width headings. The start-cluster
                 // midpoint can be inside the left column.
-                let left_end = left.iter().map(|s| s.bbox.right()).fold(f32::NEG_INFINITY, f32::max);
+                let left_end = connected_left_end(all_spans, indices, &left, right_start);
                 let right_start = aligned.iter().map(|s| s.bbox.left()).fold(f32::INFINITY, f32::min);
                 (left.len() >= 4
                     && aligned.len() >= 4
