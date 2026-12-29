@@ -11252,10 +11252,13 @@ fn append_recognized_tables(
     outcome: &crate::ocr::layout_assembly::RecognizedTablesOutcome,
     page_number: u32,
     frame: RecognizedTableFrame,
+    engine_twin_candidate: Option<usize>,
     tables: &mut Vec<crate::types::Table>,
     grids: &mut Vec<crate::types::internal::table_grid::TableGridSidecar>,
 ) {
     let mut page_index = tables.iter().filter(|table| table.page_number == page_number).count();
+    // A one-to-one pairing keeps other tables, including same-origin repeats, out of arbitration.
+    let engine_twin_candidate = engine_twin_candidate.filter(|_| outcome.tables.len() == 1);
     for (index, recognized) in outcome.tables.iter().enumerate() {
         if recognized.markdown.is_empty() {
             continue;
@@ -11266,8 +11269,25 @@ fn append_recognized_tables(
             .map(|sidecar| sidecar.table.clone())
             .unwrap_or_else(|| recognized_table_to_public_table(recognized, page_number, page_index));
         table.table_id = Some(format!("table-{}", page_index + 1));
-        page_index += 1;
         frame.place(&mut table, sidecar.as_mut().map(|sidecar| &mut sidecar.grid));
+        // Refs #4825. Drop only the layout copy of an exact positioned table. Its grid, if
+        // present, may carry additional structure. Keep the engine's read and all paragraph text.
+        if sidecar.is_none()
+            && let Some(engine) = engine_twin_candidate.and_then(|index| tables.get(index))
+            && table.bounding_box.is_some_and(|bbox| {
+                [bbox.x0, bbox.y0, bbox.x1, bbox.y1].into_iter().all(f64::is_finite)
+                    && bbox.x0 < bbox.x1
+                    && bbox.y0 < bbox.y1
+            })
+            && table.cells.iter().flatten().any(|cell| !cell.trim().is_empty())
+        {
+            let layout_id = std::mem::replace(&mut table.table_id, engine.table_id.clone());
+            if table == *engine {
+                continue;
+            }
+            table.table_id = layout_id;
+        }
+        page_index += 1;
         if let Some(mut sidecar) = sidecar {
             sidecar.table = table.clone();
             grids.push(sidecar);

@@ -699,6 +699,22 @@ impl PageOcrContext<'_> {
             && detached_page.is_none()
             && xobject_document.is_none()
             && lazy_pdf_render_state.is_some();
+        #[cfg(all(
+            feature = "layout-detection",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        let engine_twin_candidate = (backend_tables.len() == 1
+            && primary_tables_have_page_boxes
+            && !tall_source_used
+            && reads.paint_frames[offset]
+            && page_rotation_override == 0
+            && lazy_pdf_render_state
+                .as_ref()
+                .and_then(|(_, _, rotations)| rotations.get(page_idx))
+                == Some(&0))
+        .then_some(collected_tables.len());
         collected_tables.append(&mut backend_tables);
 
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1170,6 +1186,12 @@ impl PageOcrContext<'_> {
                 &recognized_tables,
                 document_page_number,
                 table_frame,
+                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                engine_twin_candidate.filter(|&index| {
+                    !xobject_trigger.needs_fallback && index + 1 == collected_tables.len()
+                }),
+                #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+                None,
                 &mut collected_tables,
                 &mut collected_table_grids,
             );
