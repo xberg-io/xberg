@@ -8,6 +8,7 @@ use crate::content::walk::ContentWalk;
 const MAX_BYTES: usize = 16 * 1024;
 const MAX_OPERATORS: usize = 256;
 const MAX_SHOWS: usize = 32;
+const MAX_FRAGMENTS: usize = 256;
 const MAX_SAVES: usize = 16;
 
 /// Only the state that can vary for the admitted, explicitly positioned leaf grammar is retained.
@@ -22,8 +23,38 @@ pub(super) struct ReplayEntry {
 #[derive(Clone, Debug)]
 pub(super) struct MixedFormReplay {
     entry: ReplayEntry,
-    /// Operator ordinal and the original, possibly clipped, span sequence.
-    shows: Vec<(usize, usize)>,
+    /// Operator ordinal and all surviving fragments of its original show.
+    shows: Vec<(usize, Vec<usize>)>,
+}
+
+struct SourceFragment {
+    start: usize,
+    end: usize,
+    sequence: usize,
+    draw_order: usize,
+}
+
+/// A show may have disjoint source ranges after Form BBox clipping, but every
+/// surviving range must come from the same original draw and occur only once.
+fn ordered_fragments(mut pieces: Vec<SourceFragment>) -> Option<(usize, Vec<usize>)> {
+    pieces.sort_unstable_by_key(|piece| piece.start);
+    let order = pieces.first()?.draw_order;
+    let mut end = 0;
+    let mut sequences = Vec::with_capacity(pieces.len());
+    for SourceFragment {
+        start,
+        end: next_end,
+        sequence,
+        draw_order,
+    } in pieces
+    {
+        if start < end || start >= next_end || draw_order != order || sequences.contains(&sequence) {
+            return None;
+        }
+        end = next_end;
+        sequences.push(sequence);
+    }
+    Some((order, sequences))
 }
 
 impl<'doc> TextExtractor<'doc> {
@@ -81,8 +112,8 @@ impl<'doc> TextExtractor<'doc> {
         })
     }
 
-    /// Certify a complete simple stream and a one-to-one mapping from every show to its
-    /// directly sourced first-draw span. A split or missing show is deliberately ineligible.
+    /// Certify a complete simple stream and map every show to its directly sourced
+    /// first-draw fragments. Only the Form BBox clip can create source subranges.
     pub(super) fn certify_mixed_form(
         &self,
         entry: ReplayEntry,
@@ -91,7 +122,7 @@ impl<'doc> TextExtractor<'doc> {
         spans_before: usize,
         limits: &crate::limits::ResourceLimits,
     ) -> Option<MixedFormReplay> {
-        if bytes.len() > MAX_BYTES || self.spans.len().checked_sub(spans_before)? > MAX_SHOWS {
+        if bytes.len() > MAX_BYTES || self.spans.len().checked_sub(spans_before)? > MAX_FRAGMENTS {
             return None;
         }
         let doc = self.document?;
@@ -128,7 +159,7 @@ impl<'doc> TextExtractor<'doc> {
                 }
                 (2, Operator::Tm { .. } | Operator::Td { .. }) => phase = 3,
                 (3, Operator::Tj { ref text }) if !text.is_empty() && shows.len() < MAX_SHOWS => {
-                    shows.push(ordinal);
+                    shows.push((ordinal, text.clone()));
                     phase = 4;
                 }
                 (4, Operator::EndText) => phase = 0,
@@ -140,22 +171,34 @@ impl<'doc> TextExtractor<'doc> {
             return None;
         }
         let spans = &self.spans[spans_before..];
-        if spans.len() != shows.len() {
-            return None;
-        }
-        let mut mapped = Vec::with_capacity(shows.len());
-        for operator in shows {
-            let mut matching = spans.iter().filter(|span| {
-                self.placed_paint
-                    .span_paint(span.sequence)
-                    .and_then(|paint| paint.source)
-                    .is_some_and(|source| source.form == form && source.operator == operator)
-            });
-            let sequence = matching.next()?.sequence;
-            if matching.next().is_some() {
+        let mut fragments: Vec<Vec<SourceFragment>> = (0..shows.len()).map(|_| Vec::new()).collect();
+        for span in spans {
+            let paint = self.placed_paint.span_paint(span.sequence)?;
+            let source = paint.source?;
+            if source.form != form || source.len == 0 {
                 return None;
             }
-            mapped.push((operator, sequence));
+            let index = shows.iter().position(|(operator, _)| *operator == source.operator)?;
+            let end = source.start.checked_add(source.len)?;
+            if shows[index].1.get(source.start..end)? != span.text.as_bytes() {
+                return None;
+            }
+            fragments[index].push(SourceFragment {
+                start: source.start,
+                end,
+                sequence: span.sequence,
+                draw_order: paint.draw_order,
+            });
+        }
+        let mut mapped = Vec::with_capacity(shows.len());
+        let mut previous_order = None;
+        for ((operator, _), pieces) in shows.into_iter().zip(fragments) {
+            let (order, sequences) = ordered_fragments(pieces)?;
+            if previous_order.is_some_and(|previous| order <= previous) {
+                return None;
+            }
+            previous_order = Some(order);
+            mapped.push((operator, sequences));
         }
         Some(MixedFormReplay { entry, shows: mapped })
     }
@@ -172,8 +215,23 @@ impl<'doc> TextExtractor<'doc> {
         replay: &MixedFormReplay,
         limits: &crate::limits::ResourceLimits,
     ) -> Result<bool> {
+        // A replay cannot publish a subset if any original fragment is no longer tracked.
+        if replay
+            .shows
+            .iter()
+            .flat_map(|(_, sequences)| sequences)
+            .any(|&sequence| {
+                self.placed_paint
+                    .span_paint(sequence)
+                    .and_then(|paint| paint.source)
+                    .is_none()
+            })
+        {
+            return Ok(false);
+        }
         let start = self.span_sequence_counter;
-        let mut orders = Vec::with_capacity(replay.shows.len());
+        let fragment_count = replay.shows.iter().map(|(_, sequences)| sequences.len()).sum();
+        let mut orders = Vec::with_capacity(fragment_count);
         let mut ordinal = 0;
         let mut execution = Ok(());
         self.placed_paint.begin_cover_replay();
@@ -189,12 +247,12 @@ impl<'doc> TextExtractor<'doc> {
                     | Operator::Td { .. }
                     | Operator::EndText => true,
                     Operator::Tj { .. } => {
-                        let Some(&(_, sequence)) = replay.shows.iter().find(|(index, _)| *index == current) else {
+                        let Some((_, sequences)) = replay.shows.iter().find(|(index, _)| *index == current) else {
                             return false;
                         };
                         let order = walk.state.0.span_sequence_counter;
                         walk.state.0.span_sequence_counter += 1;
-                        orders.push((sequence, order));
+                        orders.extend(sequences.iter().map(|&sequence| (sequence, order)));
                         true
                     }
                     op @ (Operator::SaveState
@@ -212,7 +270,7 @@ impl<'doc> TextExtractor<'doc> {
                 }
             })
         };
-        let success = matches!(&complete, Ok(true)) && execution.is_ok() && orders.len() == replay.shows.len();
+        let success = matches!(&complete, Ok(true)) && execution.is_ok() && orders.len() == fragment_count;
         self.placed_paint.finish_cover_replay(success);
         if success {
             self.placed_paint.advance_replayed_spans(&orders);
@@ -222,5 +280,29 @@ impl<'doc> TextExtractor<'doc> {
         execution?;
         complete?;
         Ok(success)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SourceFragment, ordered_fragments};
+
+    #[test]
+    fn fragment_ranges_require_one_original_draw() {
+        let piece = |start, end, sequence, draw_order| SourceFragment {
+            start,
+            end,
+            sequence,
+            draw_order,
+        };
+        assert_eq!(
+            ordered_fragments(vec![piece(3, 4, 12, 8), piece(0, 1, 10, 8)]),
+            Some((8, vec![10, 12]))
+        );
+        assert_eq!(ordered_fragments(vec![]), None);
+        assert_eq!(ordered_fragments(vec![piece(0, 2, 10, 8), piece(1, 3, 12, 8)]), None);
+        assert_eq!(ordered_fragments(vec![piece(0, 1, 10, 8), piece(3, 4, 12, 9)]), None);
+        assert_eq!(ordered_fragments(vec![piece(2, 2, 10, 8)]), None);
+        assert_eq!(ordered_fragments(vec![piece(0, 1, 10, 8), piece(3, 4, 10, 8)]), None);
     }
 }
