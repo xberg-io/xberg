@@ -208,13 +208,19 @@ pub(in crate::extractors::pdf) fn inject_unrepresented_table_elements(
     // twice (pdfa_031). Inject only the tables whose cells are genuinely absent. ~keep
     let mut represented = element_token_buckets(doc);
     let unrepresented = (0..doc.tables.len() as u32)
-        .filter(|table_index| {
-            let table = &doc.tables[*table_index as usize];
-            !withheld.contains(table_index) && !table_is_represented(table, table_source(table), &mut represented)
+        .filter_map(|table_index| {
+            if withheld.contains(&table_index) {
+                return None;
+            }
+            let table = &doc.tables[table_index as usize];
+            let source = table_source(table);
+            (!table_is_represented(table, source, &mut represented)).then_some((table_index, source))
         })
         .collect::<Vec<_>>();
-    for table_index in unrepresented {
-        doc.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0));
+    for (table_index, source) in unrepresented {
+        let mut element = InternalElement::text(ElementKind::Table { table_index }, "", 0);
+        element.source = Some(source);
+        doc.push_element(element);
     }
 }
 
@@ -315,5 +321,44 @@ mod form_field_tests {
 
         let added: Vec<&str> = doc.elements[3..].iter().map(|element| element.text.as_str()).collect();
         assert_eq!(added, ["dependants: 2", "confirmed: Yes", "count: 7"]);
+    }
+}
+
+#[cfg(test)]
+mod table_source_tests {
+    use super::*;
+
+    #[test]
+    fn injected_tables_keep_their_read_sources_and_skip_withheld_tables() {
+        let mut doc = InternalDocument::new("pdf");
+        for page_number in 1..=4 {
+            doc.push_table(crate::types::Table {
+                page_number,
+                cells: vec![vec![format!("table {page_number}")]],
+                ..Default::default()
+            });
+        }
+        let withheld = ahash::AHashSet::from([2]);
+        inject_unrepresented_table_elements(&mut doc, true, &withheld, |table| match table.page_number {
+            1 => ElementSource::Native,
+            2 => ElementSource::Ocr,
+            _ => ElementSource::Vlm,
+        });
+        let inserted: Vec<_> = doc
+            .elements
+            .iter()
+            .map(|element| match element.kind {
+                ElementKind::Table { table_index } => (table_index, element.source),
+                _ => panic!("expected an injected table"),
+            })
+            .collect();
+        assert_eq!(
+            inserted,
+            [
+                (0, Some(ElementSource::Native)),
+                (1, Some(ElementSource::Ocr)),
+                (3, Some(ElementSource::Vlm)),
+            ]
+        );
     }
 }

@@ -9,11 +9,13 @@
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
 use crate::ocr_receipt::OcrReadReceipt;
-use crate::plugins::OcrBackend;
+use crate::plugins::{OcrBackend, OcrPageRead};
 use crate::types::{ExtractedDocument, ImagePreprocessingConfig, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+
+use super::ocr_page::OcrPage;
 
 /// A candidate word must cover at least this share of the smaller box to count as re-reading an
 /// existing word rather than a word the default read missed.
@@ -119,7 +121,7 @@ fn unbinarized_config(effective: &OcrConfig) -> OcrConfig {
 pub(super) async fn retry(
     plugins: &crate::plugins::set::PluginSet,
     backend: &Arc<dyn OcrBackend>,
-    page: impl Into<super::ocr_page::OcrPage>,
+    page: impl Into<OcrPage>,
     effective: &OcrConfig,
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
@@ -132,15 +134,25 @@ pub(super) async fn retry(
     }
     let config = (eligible && !grainy && effective.admit_optional_read()).then(|| unbinarized_config(effective));
     reread_if_eligible(cancel, config, primary, |config| async move {
-        page.read(backend.as_ref(), &config).await
+        #[cfg(ocr_native)]
+        {
+            let builtin = plugins.ocr().read().builtin_tesseract_for(backend);
+            if let Some(builtin) = builtin {
+                return match page {
+                    OcrPage::Encoded(bytes) => builtin.process_page(bytes, &config).await,
+                    OcrPage::Raster(raster) => builtin.process_raster_read(raster, &config).await,
+                };
+            }
+        }
+        page.read(backend.as_ref(), &config).await.map(OcrPageRead::from)
     })
     .await
 }
 
 /// Whether the page raster carries uniform high-frequency film grain that the unbinarized contrast
 /// read would take for thousands of letter fragments. Only an uncompressed raster is sampled.
-fn page_looks_like_film_grain(page: &super::ocr_page::OcrPage) -> bool {
-    let super::ocr_page::OcrPage::Raster(raster) = page else {
+fn page_looks_like_film_grain(page: &OcrPage) -> bool {
+    let OcrPage::Raster(raster) = page else {
         return false;
     };
     let (width, height) = (raster.width(), raster.height());
@@ -184,7 +196,7 @@ async fn reread_if_eligible(
     cancel: Option<&CancellationToken>,
     config: Option<OcrConfig>,
     primary: ExtractedDocument,
-    read: impl AsyncFnOnce(OcrConfig) -> crate::Result<ExtractedDocument>,
+    read: impl AsyncFnOnce(OcrConfig) -> crate::Result<OcrPageRead>,
 ) -> crate::Result<ExtractedDocument> {
     check_cancelled(cancel)?;
     let Some(config) = config else {
@@ -195,13 +207,14 @@ async fn reread_if_eligible(
     let result = read(config).await;
     check_cancelled(cancel)?;
     match result {
-        Ok(candidate) => {
+        Ok(read) => {
+            let candidate = read.document;
             // Under `auto_rotate` each read detects the orientation itself, and boxes merge only in one frame. ~keep
             if !super::image_split_line_retry::same_orientation(&primary, &candidate) {
                 return Ok(primary);
             }
             let mut merged = primary;
-            if merge(&mut merged, &candidate, keep_first) {
+            if merge(&mut merged, &candidate, read.processed_size, keep_first) {
                 tracing::debug!("Added words read only without binarization to the scanned page");
                 for warning in candidate.processing_warnings {
                     crate::core::diagnostics::push_warning_deduped(&mut merged.processing_warnings, warning);
@@ -234,10 +247,15 @@ struct PageFrame {
 }
 
 /// The size of the raster that the element boxes of the read count pixels of.
-fn raster_size(read: &ExtractedDocument) -> Option<PageFrame> {
-    OcrReadReceipt::from_metadata(&read.metadata)
-        .processed_size
-        .filter(|&(width, height)| width > 0 && height > 0)
+fn raster_size(read: &ExtractedDocument, processed_size: Option<(u32, u32)>) -> Option<PageFrame> {
+    let positive = |&(width, height): &(u32, u32)| width > 0 && height > 0;
+    processed_size
+        .filter(positive)
+        .or_else(|| {
+            OcrReadReceipt::from_metadata(&read.metadata)
+                .processed_size
+                .filter(positive)
+        })
         .map(|(width, height)| PageFrame {
             width: f64::from(width),
             height: f64::from(height),
@@ -1512,7 +1530,12 @@ fn was_turned(primary: &ExtractedDocument) -> bool {
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
 /// word was added; when it returns false `primary` is unchanged. With `keep_first` a changed `primary`
 /// holds a copy of itself as it was.
-fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_first: bool) -> bool {
+fn merge(
+    primary: &mut ExtractedDocument,
+    candidate: &ExtractedDocument,
+    candidate_size: Option<(u32, u32)>,
+    keep_first: bool,
+) -> bool {
     let primary_elements = primary.ocr_elements.as_slice();
     let candidate_elements = candidate.ocr_elements.as_slice();
     let primary_lines = build_lines(primary_elements, false);
@@ -1525,7 +1548,7 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_fi
         return false;
     }
     let table_cells = table_cell_locations(&primary.tables, &primary_lines);
-    let frames = raster_size(primary).zip(raster_size(candidate));
+    let frames = raster_size(primary, None).zip(raster_size(candidate, candidate_size));
     let (candidate_lines, frames) = turn::align(&primary_lines, candidate_lines, frames);
     let matches = match_candidate_lines(&primary_lines, &candidate_lines, frames);
     let fit = estimate_fit(&primary_lines, &candidate_lines, &matches, frames);

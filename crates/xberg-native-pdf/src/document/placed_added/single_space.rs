@@ -285,7 +285,10 @@ mod tests {
     fn one_measured_space_matches_each_narrow_glyph_in_order() {
         let joined = span("lighthouseillicit", 10.0, 20.0);
         let split = span("lighthouse illicit", 10.0, 20.0);
-        assert_eq!(held_words(&[joined.clone()], &[split.clone()]), HashSet::from([(0, 0)]));
+        assert_eq!(
+            held_words(std::slice::from_ref(&joined), std::slice::from_ref(&split)),
+            HashSet::from([(0, 0)])
+        );
         assert_eq!(held_words(&[split], &[joined]), HashSet::from([(0, 0), (0, 11)]));
     }
 
@@ -301,7 +304,7 @@ mod tests {
             span("lighthouse illicit", 10.0, 40.0),
             rotated,
         ] {
-            assert!(held_words(&[joined.clone()], &[split]).is_empty());
+            assert!(held_words(std::slice::from_ref(&joined), &[split]).is_empty());
         }
     }
 
@@ -327,7 +330,7 @@ mod tests {
         let second = span("illicit", second_x, 20.0);
         let joined = span("lighthouseillicit", 10.0, 20.0);
         assert_eq!(
-            held_words(&[joined.clone()], &[first.clone(), second]),
+            held_words(std::slice::from_ref(&joined), &[first.clone(), second]),
             HashSet::from([(0, 0)])
         );
         let distant = span("illicit", second_x + 40.0, 20.0);

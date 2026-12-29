@@ -3,13 +3,28 @@
 
 use super::operators::{Walked, walk_operator};
 use super::*;
-use crate::content::walk::ContentWalk;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
 
 const MAX_BYTES: usize = 16 * 1024;
 const MAX_OPERATORS: usize = 256;
 const MAX_SHOWS: usize = 32;
 const MAX_FRAGMENTS: usize = 256;
 const MAX_SAVES: usize = 16;
+
+/// The certificate checks the admitted operator grammar without interpreting
+/// graphics state. The walk owns only the save/restore depth.
+struct CertificateVisitor<F>(F);
+
+impl<F: FnMut(usize, Operator) -> bool> ContentVisitor for CertificateVisitor<F> {
+    type State = ();
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Stop;
+
+    fn operator(&mut self, _: &mut (), depth: usize, op: Operator) -> bool {
+        // Depth includes the save just applied. Reject the first excess
+        // save before the grammar can accept it.
+        depth <= MAX_SAVES && (self.0)(depth, op)
+    }
+}
 
 /// Only the state that can vary for the admitted, explicitly positioned leaf grammar is retained.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,44 +145,50 @@ impl<'doc> TextExtractor<'doc> {
         let fonts = doc.resolve_borrowed(resources.get("Font")?).ok()?;
         let fonts = fonts.as_dict()?;
         let mut operators = 0;
-        let mut depth = 0_usize;
         let mut phase = 0_u8;
         let mut shows = Vec::new();
         let mut painted = false;
-        let complete = crate::content::parser::visit_strict_content_stream(bytes, MAX_OPERATORS, limits, |op| {
-            let ordinal = operators;
-            operators += 1;
-            match (phase, op) {
-                (0, Operator::SaveState) if depth < MAX_SAVES => depth += 1,
-                (0, Operator::RestoreState) if depth > 0 => depth -= 1,
-                (0, Operator::Cm { .. } | Operator::SetFillGray { .. } | Operator::SetFillRgb { .. }) => {}
-                (0, Operator::Rectangle { .. }) => phase = 5,
-                (5, Operator::Fill | Operator::FillEvenOdd) => {
-                    phase = 0;
-                    painted = true;
+        let (complete, balanced) = {
+            let mut walk = ContentWalk::new(());
+            let mut visitor = CertificateVisitor(|_: usize, op: Operator| {
+                let ordinal = operators;
+                operators += 1;
+                match (phase, op) {
+                    // Unmatched restores stop the walk before the visitor.
+                    (0, Operator::SaveState | Operator::RestoreState) => {}
+                    (0, Operator::Cm { .. } | Operator::SetFillGray { .. } | Operator::SetFillRgb { .. }) => {}
+                    (0, Operator::Rectangle { .. }) => phase = 5,
+                    (5, Operator::Fill | Operator::FillEvenOdd) => {
+                        phase = 0;
+                        painted = true;
+                    }
+                    (0, Operator::BeginText) => phase = 1,
+                    (1, Operator::Tf { ref font, .. })
+                        if self.fonts.contains_key(font)
+                            && fonts.get(font).is_some_and(|font| {
+                                doc.resolve_borrowed(font)
+                                    .ok()
+                                    .is_some_and(|font| font.as_dict().is_some())
+                            }) =>
+                    {
+                        phase = 2
+                    }
+                    (2, Operator::Tm { .. } | Operator::Td { .. }) => phase = 3,
+                    (3, Operator::Tj { ref text }) if !text.is_empty() && shows.len() < MAX_SHOWS => {
+                        shows.push((ordinal, text.clone()));
+                        phase = 4;
+                    }
+                    (4, Operator::EndText) => phase = 0,
+                    _ => return false,
                 }
-                (0, Operator::BeginText) => phase = 1,
-                (1, Operator::Tf { ref font, .. })
-                    if self.fonts.contains_key(font)
-                        && fonts.get(font).is_some_and(|font| {
-                            doc.resolve_borrowed(font)
-                                .ok()
-                                .is_some_and(|font| font.as_dict().is_some())
-                        }) =>
-                {
-                    phase = 2
-                }
-                (2, Operator::Tm { .. } | Operator::Td { .. }) => phase = 3,
-                (3, Operator::Tj { ref text }) if !text.is_empty() && shows.len() < MAX_SHOWS => {
-                    shows.push((ordinal, text.clone()));
-                    phase = 4;
-                }
-                (4, Operator::EndText) => phase = 0,
-                _ => return false,
-            }
-            true
-        });
-        if !matches!(complete, Ok(true)) || phase != 0 || depth != 0 || !painted || shows.is_empty() {
+                true
+            });
+            let complete = crate::content::parser::visit_strict_content_stream(bytes, MAX_OPERATORS, limits, |op| {
+                walk.step(&mut visitor, op)
+            });
+            (complete, walk.balanced())
+        };
+        if !matches!(complete, Ok(true)) || phase != 0 || !balanced || !painted || shows.is_empty() {
             return None;
         }
         let spans = &self.spans[spans_before..];
@@ -285,7 +306,25 @@ impl<'doc> TextExtractor<'doc> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SourceFragment, ordered_fragments};
+    use super::{CertificateVisitor, ContentWalk, MAX_SAVES, Operator, SourceFragment, ordered_fragments};
+
+    #[test]
+    fn certificate_walk_rejects_unmatched_and_excess_saves() {
+        let mut visitor = CertificateVisitor(|_: usize, _: Operator| true);
+        let mut walk = ContentWalk::new(());
+        assert!(!walk.step(&mut visitor, Operator::RestoreState));
+        for _ in 0..MAX_SAVES {
+            assert!(walk.step(&mut visitor, Operator::SaveState));
+        }
+        for _ in 0..MAX_SAVES {
+            assert!(walk.step(&mut visitor, Operator::RestoreState));
+        }
+        assert!(walk.balanced());
+        for _ in 0..MAX_SAVES {
+            assert!(walk.step(&mut visitor, Operator::SaveState));
+        }
+        assert!(!walk.step(&mut visitor, Operator::SaveState));
+    }
 
     #[test]
     fn fragment_ranges_require_one_original_draw() {

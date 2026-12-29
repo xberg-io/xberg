@@ -415,8 +415,7 @@ impl PageOcrContext<'_> {
             && let Some(pdf) = detached_page
                 .map(|source| source.document)
                 .or_else(|| lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()))
-        {
-            if let Some(edits) = plan_automatic_latin_rows(
+            && let Some(edits) = plan_automatic_latin_rows(
                 pdf,
                 (document_page_idx, document_page_number),
                 &ocr_result,
@@ -425,10 +424,10 @@ impl PageOcrContext<'_> {
                     .and_then(|hints| hints.decision_layer(document_page_number)),
                 config,
                 &ocr_output_thresholds,
-            ) {
-                use crate::extractors::pdf::reconcile::span_edit;
-                span_edit::apply(span_edit::ReadSurfaces::of(&mut ocr_result), edits);
-            }
+            )
+        {
+            use crate::extractors::pdf::reconcile::span_edit;
+            span_edit::apply(span_edit::ReadSurfaces::of(&mut ocr_result), edits);
         }
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if reads.upright_correction[offset].0 == 0
@@ -1194,9 +1193,8 @@ impl PageOcrContext<'_> {
                 document_page_number,
                 table_frame,
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                engine_twin_candidate.filter(|&index| {
-                    !xobject_trigger.needs_fallback && index + 1 == collected_tables.len()
-                }),
+                engine_twin_candidate
+                    .filter(|&index| !xobject_trigger.needs_fallback && index + 1 == collected_tables.len()),
                 #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
                 None,
                 &mut collected_tables,

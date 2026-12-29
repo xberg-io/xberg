@@ -279,7 +279,21 @@ impl<R: Read + Seek> SlideIterator<R> {
                     let full_path = get_full_image_path(slide_path, target);
                     match container.read_file(&full_path) {
                         Ok(bytes) => match super::parser::parse_chart_text(&bytes) {
-                            Ok(text) => chart_ref.resolved_text = text,
+                            Ok((text, unpositioned)) => {
+                                chart_ref.resolved_text = text;
+                                if unpositioned {
+                                    push_warning(
+                                        warnings,
+                                        "pptx",
+                                        format!(
+                                            "Chart part '{}' has more than {} blank points; later values may not \
+                                             match their categories",
+                                            full_path,
+                                            super::parser::MAX_BLANK_POINTS
+                                        ),
+                                    );
+                                }
+                            }
                             Err(e) => push_warning(
                                 warnings,
                                 "pptx",
