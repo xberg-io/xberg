@@ -67,11 +67,16 @@ user_owned = [
   "e2e/swift_e2e/Package.swift",
   "e2e/wasm/package.json",
   "e2e/zig/build.zig",
+  # Keep the split Cargo directory fix until the pinned Alef includes Alef #1308. ~keep
+  "crates/xberg-ffi/build.rs",
   # The wasm build script must keep forcing --allow-multiple-definition because CI's RUSTFLAGS
   # drops .cargo/config.toml rustflags; alef's generated build.rs only sets the stack size. ~keep
   "crates/xberg-wasm/build.rs",
   "packages/dart/pubspec.yaml",
   "packages/elixir/lib/xberg/extract_input.ex",
+  # Keep the Linux cache fix until the pinned Alef includes Alef #1308. ~keep
+  "packages/go/cmd/setup/main.go",
+  "packages/go/cmd/setup/publication_lock_*.go",
   "packages/kotlin-android/gradle/wrapper/gradle-wrapper.properties",
   "packages/kotlin-android/src/test/kotlin/io/xberg/XbergScaffoldTest.kt",
   "packages/zig/test/xberg_test.zig",
@@ -1972,6 +1977,89 @@ functions = ["progress::extract_with_progress", "progress::extract_batch_with_pr
 prefix = "xberg"
 header_name = "xberg.h"
 lib_name = "xberg_ffi"
+# ADR 0121 sets the initial ABI version. Alef versions the Linux SONAME. Its Android
+# SONAME remains unversioned for APK packaging, tracked in #5081. ~keep
+abi_version = 1
+# The stable C function subset from ADR 0121. The error, handle, and vtable types
+# are covered by the ADR separately because this list contains function symbols. ~keep
+stable_exports = [
+  # Extraction and cancellation
+  "xberg_extract",
+  "xberg_extract_cancellable",
+  "xberg_extract_owned",
+  "xberg_extract_batch",
+  "xberg_extract_batch_cancellable",
+  "xberg_extract_batch_owned",
+  "xberg_extract_batch_json",
+  "xberg_extract_batch_json_cancellable",
+  "xberg_cancel_token_new",
+  "xberg_cancel_token_cancel",
+  "xberg_cancel_token_free",
+  # Inputs, configuration, and results
+  "xberg_extract_input_from_bytes",
+  "xberg_extract_input_from_uri",
+  "xberg_extract_input_from_json",
+  "xberg_extract_input_from_json_with_bytes",
+  "xberg_extract_input_free",
+  "xberg_extraction_config_from_json",
+  "xberg_extraction_config_to_json",
+  "xberg_extraction_config_free",
+  "xberg_extraction_result_from_json",
+  "xberg_extraction_result_to_json",
+  "xberg_extraction_result_free",
+  # Embeddings and MIME types
+  "xberg_embed_texts",
+  "xberg_embed_texts_len",
+  "xberg_embedding_config_from_json",
+  "xberg_embedding_config_to_json",
+  "xberg_embedding_config_free",
+  "xberg_detect_file_mime_type",
+  "xberg_detect_file_mime_type_len",
+  "xberg_canonical_mime_type",
+  "xberg_canonical_mime_type_len",
+  # Plugin registries
+  "xberg_register_document_extractor",
+  "xberg_unregister_document_extractor",
+  "xberg_clear_document_extractor",
+  "xberg_list_document_extractors",
+  "xberg_register_embedding_backend",
+  "xberg_unregister_embedding_backend",
+  "xberg_clear_embedding_backend",
+  "xberg_list_embedding_backends",
+  "xberg_register_ocr_backend",
+  "xberg_unregister_ocr_backend",
+  "xberg_clear_ocr_backend",
+  "xberg_list_ocr_backends",
+  "xberg_register_post_processor",
+  "xberg_unregister_post_processor",
+  "xberg_clear_post_processor",
+  "xberg_list_post_processors",
+  "xberg_register_renderer",
+  "xberg_unregister_renderer",
+  "xberg_clear_renderer",
+  "xberg_list_renderers",
+  "xberg_register_reranker_backend",
+  "xberg_unregister_reranker_backend",
+  "xberg_clear_reranker_backend",
+  "xberg_list_reranker_backends",
+  "xberg_register_tokenizer_backend",
+  "xberg_unregister_tokenizer_backend",
+  "xberg_clear_tokenizer_backend",
+  "xberg_list_tokenizer_backends",
+  "xberg_register_validator",
+  "xberg_unregister_validator",
+  "xberg_clear_validator",
+  "xberg_list_validators",
+  # Errors, memory, and versions
+  "xberg_last_error_code",
+  "xberg_last_error_context",
+  "xberg_last_error_error_type",
+  "xberg_last_error_variant",
+  "xberg_free_string",
+  "xberg_free_bytes",
+  "xberg_version",
+  "xberg_abi_version",
+]
 visitor_callbacks = false
 # Declare `full-no-candle` as an opt-in passthrough (kept out of `default`) so the
 # swift-bridge shim can depend on `xberg-ffi` with that feature (candle stays off
@@ -3192,14 +3280,11 @@ e2e = "cd e2e/dart && for dir in docx html json pdf text xlsx images; do test -L
 
 [crates.test.zig]
 precondition = "command -v zig >/dev/null 2>&1"
-before = "bash scripts/e2e/build-mock-server.sh && cargo build --release -p xberg-ffi"
-command = "cd packages/zig && zig build test -Dffi_path=$PWD/../../target/release -Dffi_include_path=$PWD/../../crates/xberg-ffi/include"
-# Fixture dirs are symlinked in, as the dart leg does: the generated zig tests open
-# fixtures by a path relative to e2e/zig ("html/html.html"), so without these the
-# batch tests die with error.FileNotFound. ~keep
-# The wrapper owns the mock server's stdin FIFO and process lifetime; spawning it while
-# evaluating build.zig can leave the listener unavailable before run steps execute. ~keep
-e2e = "bash scripts/e2e/run-with-mock-server.sh bash -c 'cd e2e/zig && for dir in docx html json pdf text xlsx images; do test -L $dir || ln -sf ../../test_documents/$dir $dir; done && zig build test -Dffi_path=$PWD/../../target/release -Dffi_include_path=$PWD/../../crates/xberg-ffi/include'"
+before = "bash scripts/e2e/build-mock-server.sh"
+command = "bash scripts/e2e/run-zig-tests.sh package"
+# The wrapper stages the Linux SONAME in Cargo's reported artifact directory and
+# owns the generated suite's fixture links and mock server lifetime. ~keep
+e2e = "bash scripts/e2e/run-zig-tests.sh e2e"
 
 [crates.publish]
 core_crate = "crates/xberg"

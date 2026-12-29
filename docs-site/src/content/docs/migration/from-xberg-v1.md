@@ -1762,6 +1762,12 @@ is an error.
 `txtai-xberg` `to_documents` returns `(id, data, None)`. Read the text from `data["text"]` instead of the second tuple
 item; the metadata moved from the third item into `data`.
 
+## C ABI version
+
+Deploy the Go, Java, C#, or Zig bindings with a native library that reports the same ABI version. The 2.0 C header defines `XBERG_ABI_VERSION` as `1`. A C loader can compare it with `xberg_abi_version()` before using the library. Replace any older library already on the loader's search path when upgrading the bindings.
+
+Linux archives include `libxberg_ffi.so.1` for the runtime loader and `libxberg_ffi.so` for linking. Keep both names when staging a native package. Declarations marked `XBERG_INTERNAL` support the bundled bindings and can change between releases. C callers should use the stable declarations described in ADR 0121.
+
 ## Platforms and ONNX Runtime
 
 - **Intel macOS** (`x86_64-apple-darwin`) is no longer supported. There is no Python wheel, CLI archive or Go library

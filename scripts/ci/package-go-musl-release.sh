@@ -32,6 +32,7 @@ docker build -f docker/Dockerfile.musl-ffi \
 mkdir -p "$STAGE/lib" "$STAGE/include"
 cp "$BUILD_OUTPUT"/*.so* "$STAGE/lib/"
 cp crates/xberg-ffi/include/xberg.h "$STAGE/include/"
+bash "$(dirname "${BASH_SOURCE[0]}")/stage-ffi-soname.sh" "$STAGE"
 NOTICE_TOOL="$(cd "$(dirname "$0")" && pwd)/package-notices.py"
 python3 "$NOTICE_TOOL" stage "$STAGE"
 

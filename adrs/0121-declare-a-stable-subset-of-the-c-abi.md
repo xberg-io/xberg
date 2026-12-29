@@ -59,6 +59,16 @@ struct layout or error code, internal ones included, because the wrappers call t
 Go, Java, C# and Zig wrappers are to compare the two numbers when they load the library, and the Linux and Android
 shared libraries to carry the number in their SONAME.
 
+### Local Linux build artifacts
+
+For a custom Cargo directory, stage the loader alias using the actual shared library path from the completed build.
+
+```bash
+./scripts/ci/stage-ffi-soname.sh --artifact /path/to/libxberg_ffi.so crates/xberg-ffi/include/xberg.h
+```
+
+The local Go staging command also accepts the built shared library path and creates its loader alias in the Go package.
+
 ### Vtable growth
 
 Each plugin vtable starts with `struct_size`. Callbacks are only appended, and their signatures do not change. The
@@ -80,6 +90,7 @@ returns 0.
 ### Confirmation
 
 `mise run ffi:verify:header` fails when the committed header differs from cbindgen output, and
-`mise run ffi:verify:declarations` compares the hand-written declarations with the header. No check yet compares the
-signatures of the stable subset between releases. The vtable rules are covered by
+`mise run ffi:verify:declarations` compares the hand-written declarations with the header. On pushes to `main`, the
+FFI lint job compares stable declarations with the previous tip and requires a version increment for incompatible
+changes. The vtable rules are covered by
 `crates/xberg-ffi/tests/vtable_struct_size.rs`.

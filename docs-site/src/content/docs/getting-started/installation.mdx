@@ -255,7 +255,7 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
   ```
 
   [API Reference](/reference/api-c/)
-  [Quick Start](#c-c)
+  [Quick Start](#c--c)
 
 -  **Dart / Flutter**
 
@@ -660,6 +660,10 @@ The repository root is not a Go module — `go get github.com/xberg-io/xberg` (w
 target the `/packages/go` subdirectory as shown above.
 :::
 
+On Linux, if a `cmd/setup -lib-dir` refresh is interrupted, rerun it with the same destination
+before rebuilding or restarting dependents. The linker and runtime filenames are replaced
+separately, so rerunning setup restores a matching pair.
+
 :::caution[Windows]
 `cmd/setup` downloads `onnxruntime.dll` with the native library into its cache directory, but copies only `xberg_ffi.dll` next to your package. Keep the printed cache directory on `PATH`, or copy all its DLLs beside your executable.
 :::
@@ -682,10 +686,27 @@ Build the FFI library from source:
 cargo build --release -p xberg-ffi
 ```
 
-This produces `libxberg_ffi.a` and a header at `crates/xberg-ffi/xberg.h`. Link into your project:
+The build produces the FFI libraries and uses the header at `crates/xberg-ffi/include/xberg.h`.
+For dynamic linking on Linux, stage the runtime name next to the library before running your
+program. For the default Cargo output directory:
+
+```bash
+bash scripts/ci/stage-ffi-soname.sh --artifact target/release/libxberg_ffi.so crates/xberg-ffi/include/xberg.h
+```
+
+The command copies the built library to its versioned runtime name. Repeat it after each
+build. Older ABI runtime names remain independent of the unversioned Cargo output.
+If an older runtime name is a symlink to that output, use a clean directory and
+restore the matching older runtime before deploying programs that need it.
+
+Put the shared library directory on the runtime library search path. With a custom target
+directory, profile, or cross target, pass the actual shared library path from Cargo's
+`compiler-artifact` output.
+
+Link into your project:
 
 ```makefile
-HEADER_DIR = path/to/crates/xberg-ffi
+HEADER_DIR = path/to/crates/xberg-ffi/include
 LIBDIR     = path/to/target/release
 
 CFLAGS  = -Wall -Wextra -I$(HEADER_DIR)
@@ -723,7 +744,7 @@ Swift Package Manager from `swift-tools-version: 6.2` upward. `Package.swift` de
 
 ### Zig
 
-Requires Zig 0.17.0 or higher (declared via `minimum_zig_version` in `build.zig.zon`). The Zig binding consumes the C FFI surface from `xberg-ffi` via `linkSystemLibrary`; the build expects the consumer to provide a search path to the prebuilt `libxberg_ffi` and the C header `xberg.h`. The `zig fetch` command above pins the source archive in `build.zig.zon`; wire it into `build.zig` via `b.dependency("xberg", ...)`.
+Requires Zig 0.17.0 or higher (declared via `minimum_zig_version` in `build.zig.zon`). The Zig binding consumes the C FFI surface from `xberg-ffi` via `linkSystemLibrary`; the build expects the consumer to provide a search path to the prebuilt `libxberg_ffi` and the C header `xberg.h`. The `zig fetch` command above pins the source archive in `build.zig.zon`; wire it into `build.zig` via `b.dependency("xberg", ...)`. For a source-built Linux library, stage its runtime name using the [C / C++ instructions](#c--c).
 
 ---
 

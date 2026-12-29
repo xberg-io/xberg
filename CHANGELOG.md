@@ -264,6 +264,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Bindings
 
+- **c, go, java, c#, zig:** use bindings and the native library from the same ABI release. The C header declares ABI version 1 and marks declarations outside the stable subset with `XBERG_INTERNAL`. Linux archives carry `libxberg_ffi.so.1`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#c-abi-version))
 - **python:** the option classes take keyword arguments only. Name the arguments of `ExtractionConfig(...)`, `OcrConfig(...)` and the others. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#other-binding-changes))
 - **node:** Rust `u64` values are returned as `bigint`. Inputs take a `bigint` or a safe-integer `number`. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#other-binding-changes))
 - **php, dart:** a negative value for an unsigned limit such as `max_archive_size` is an error instead of a very large limit. Omit the field to keep the default. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#other-binding-changes))

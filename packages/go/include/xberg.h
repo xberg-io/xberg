@@ -78,6 +78,13 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+/* C ABI version this header was generated for */
+#define XBERG_ABI_VERSION 1
+/* Marks a function outside the stable API. Define it before including this header to
+ * diagnose a use of one. */
+#ifndef XBERG_INTERNAL
+#define XBERG_INTERNAL
+#endif
 /* Opaque type forward declarations */
 /**
  * Hardware acceleration configuration for ONNX Runtime models.
@@ -4348,11 +4355,19 @@ void xberg_free_bytes(uint8_t *ptr, uintptr_t len, uintptr_t cap);
 const char *xberg_version(void);
 
 /**
+ * Return the C ABI version of this library, as configured by `[crates.ffi] abi_version`.
+ * # Safety
+ * This function takes no arguments and returns no owned pointer.
+ */
+uint32_t xberg_abi_version(void);
+
+/**
  * Create a `AccelerationConfig` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_acceleration_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_acceleration_config_from_json(const char *json);
 
 /**
@@ -4361,6 +4376,7 @@ XbergHandle xberg_acceleration_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_acceleration_config_to_json(XbergHandle handle);
 
 /**
@@ -4368,6 +4384,7 @@ char *xberg_acceleration_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_acceleration_config_free(XbergHandle handle);
 
 /**
@@ -4377,6 +4394,7 @@ void xberg_acceleration_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_acceleration_config_provider(XbergHandle handle);
 
 /**
@@ -4384,6 +4402,7 @@ XbergHandle xberg_acceleration_config_provider(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_acceleration_config_device_id(XbergHandle handle);
 
 /**
@@ -4392,6 +4411,7 @@ uint32_t xberg_acceleration_config_device_id(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_annotation_point_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_annotation_point_from_json(const char *json);
 
 /**
@@ -4400,6 +4420,7 @@ XbergHandle xberg_annotation_point_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_annotation_point_to_json(XbergHandle handle);
 
 /**
@@ -4407,6 +4428,7 @@ char *xberg_annotation_point_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_annotation_point_free(XbergHandle handle);
 
 /**
@@ -4414,6 +4436,7 @@ void xberg_annotation_point_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_annotation_point_x(XbergHandle handle);
 
 /**
@@ -4421,6 +4444,7 @@ double xberg_annotation_point_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_annotation_point_y(XbergHandle handle);
 
 /**
@@ -4429,6 +4453,7 @@ double xberg_annotation_point_y(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_archive_entry_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_archive_entry_from_json(const char *json);
 
 /**
@@ -4437,6 +4462,7 @@ XbergHandle xberg_archive_entry_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_archive_entry_to_json(XbergHandle handle);
 
 /**
@@ -4444,6 +4470,7 @@ char *xberg_archive_entry_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_archive_entry_free(XbergHandle handle);
 
 /**
@@ -4453,6 +4480,7 @@ void xberg_archive_entry_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_archive_entry_path(XbergHandle handle);
 
 /**
@@ -4462,6 +4490,7 @@ char *xberg_archive_entry_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_archive_entry_mime_type(XbergHandle handle);
 
 /**
@@ -4471,6 +4500,7 @@ char *xberg_archive_entry_mime_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_archive_entry_result(XbergHandle handle);
 
 /**
@@ -4479,6 +4509,7 @@ XbergHandle xberg_archive_entry_result(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_archive_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_archive_metadata_from_json(const char *json);
 
 /**
@@ -4487,6 +4518,7 @@ XbergHandle xberg_archive_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_archive_metadata_to_json(XbergHandle handle);
 
 /**
@@ -4494,6 +4526,7 @@ char *xberg_archive_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_archive_metadata_free(XbergHandle handle);
 
 /**
@@ -4503,6 +4536,7 @@ void xberg_archive_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_archive_metadata_format(XbergHandle handle);
 
 /**
@@ -4510,6 +4544,7 @@ char *xberg_archive_metadata_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_archive_metadata_file_count(XbergHandle handle);
 
 /**
@@ -4519,6 +4554,7 @@ uint32_t xberg_archive_metadata_file_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_archive_metadata_file_list(XbergHandle handle);
 
 /**
@@ -4526,6 +4562,7 @@ char *xberg_archive_metadata_file_list(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_archive_metadata_total_size(XbergHandle handle);
 
 /**
@@ -4533,6 +4570,7 @@ uint64_t xberg_archive_metadata_total_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_archive_metadata_compressed_size(XbergHandle handle);
 
 /**
@@ -4546,6 +4584,7 @@ uint64_t xberg_archive_metadata_compressed_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_archive_metadata_has_compressed_size(XbergHandle handle);
 
 /**
@@ -4554,6 +4593,7 @@ int32_t xberg_archive_metadata_has_compressed_size(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_audio_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_audio_metadata_from_json(const char *json);
 
 /**
@@ -4562,6 +4602,7 @@ XbergHandle xberg_audio_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_audio_metadata_to_json(XbergHandle handle);
 
 /**
@@ -4569,6 +4610,7 @@ char *xberg_audio_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_audio_metadata_free(XbergHandle handle);
 
 /**
@@ -4576,6 +4618,7 @@ void xberg_audio_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_audio_metadata_duration_ms(XbergHandle handle);
 
 /**
@@ -4589,6 +4632,7 @@ uint64_t xberg_audio_metadata_duration_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_audio_metadata_has_duration_ms(XbergHandle handle);
 
 /**
@@ -4598,6 +4642,7 @@ int32_t xberg_audio_metadata_has_duration_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_audio_metadata_codec(XbergHandle handle);
 
 /**
@@ -4607,6 +4652,7 @@ char *xberg_audio_metadata_codec(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_audio_metadata_container(XbergHandle handle);
 
 /**
@@ -4614,6 +4660,7 @@ char *xberg_audio_metadata_container(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_audio_metadata_sample_rate_hz(XbergHandle handle);
 
 /**
@@ -4627,6 +4674,7 @@ uint32_t xberg_audio_metadata_sample_rate_hz(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_audio_metadata_has_sample_rate_hz(XbergHandle handle);
 
 /**
@@ -4634,6 +4682,7 @@ int32_t xberg_audio_metadata_has_sample_rate_hz(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint16_t xberg_audio_metadata_channels(XbergHandle handle);
 
 /**
@@ -4647,6 +4696,7 @@ uint16_t xberg_audio_metadata_channels(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_audio_metadata_has_channels(XbergHandle handle);
 
 /**
@@ -4654,6 +4704,7 @@ int32_t xberg_audio_metadata_has_channels(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_audio_metadata_bitrate(XbergHandle handle);
 
 /**
@@ -4667,6 +4718,7 @@ uint32_t xberg_audio_metadata_bitrate(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_audio_metadata_has_bitrate(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -4676,6 +4728,7 @@ int32_t xberg_audio_metadata_has_bitrate(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_b_box_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_b_box_from_json(const char *json);
 #endif
 
@@ -4686,6 +4739,7 @@ XbergHandle xberg_b_box_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_b_box_to_json(XbergHandle handle);
 #endif
 
@@ -4695,6 +4749,7 @@ char *xberg_b_box_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_b_box_free(XbergHandle handle);
 #endif
 
@@ -4704,6 +4759,7 @@ void xberg_b_box_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_b_box_x1(XbergHandle handle);
 #endif
 
@@ -4713,6 +4769,7 @@ float xberg_b_box_x1(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_b_box_y1(XbergHandle handle);
 #endif
 
@@ -4722,6 +4779,7 @@ float xberg_b_box_y1(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_b_box_x2(XbergHandle handle);
 #endif
 
@@ -4731,6 +4789,7 @@ float xberg_b_box_x2(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_b_box_y2(XbergHandle handle);
 #endif
 
@@ -4740,6 +4799,7 @@ float xberg_b_box_y2(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_bedrock_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_bedrock_config_from_json(const char *json);
 
 /**
@@ -4748,6 +4808,7 @@ XbergHandle xberg_bedrock_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_bedrock_config_to_json(XbergHandle handle);
 
 /**
@@ -4755,6 +4816,7 @@ char *xberg_bedrock_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_bedrock_config_free(XbergHandle handle);
 
 /**
@@ -4764,6 +4826,7 @@ void xberg_bedrock_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_bedrock_config_region(XbergHandle handle);
 
 /**
@@ -4773,6 +4836,7 @@ char *xberg_bedrock_config_region(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_bedrock_config_cross_region_prefix(XbergHandle handle);
 
 /**
@@ -4782,6 +4846,7 @@ char *xberg_bedrock_config_cross_region_prefix(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_bedrock_config_access_key_id(XbergHandle handle);
 
 /**
@@ -4791,6 +4856,7 @@ char *xberg_bedrock_config_access_key_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_bedrock_config_secret_access_key(XbergHandle handle);
 
 /**
@@ -4800,6 +4866,7 @@ char *xberg_bedrock_config_secret_access_key(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_bedrock_config_session_token(XbergHandle handle);
 
 /**
@@ -4808,6 +4875,7 @@ char *xberg_bedrock_config_session_token(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_bibtex_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_bibtex_metadata_from_json(const char *json);
 
 /**
@@ -4816,6 +4884,7 @@ XbergHandle xberg_bibtex_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_bibtex_metadata_to_json(XbergHandle handle);
 
 /**
@@ -4823,6 +4892,7 @@ char *xberg_bibtex_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_bibtex_metadata_free(XbergHandle handle);
 
 /**
@@ -4830,6 +4900,7 @@ void xberg_bibtex_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_bibtex_metadata_entry_count(XbergHandle handle);
 
 /**
@@ -4839,6 +4910,7 @@ uintptr_t xberg_bibtex_metadata_entry_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_bibtex_metadata_citation_keys(XbergHandle handle);
 
 /**
@@ -4848,6 +4920,7 @@ char *xberg_bibtex_metadata_citation_keys(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_bibtex_metadata_authors(XbergHandle handle);
 
 /**
@@ -4857,6 +4930,7 @@ char *xberg_bibtex_metadata_authors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_bibtex_metadata_year_range(XbergHandle handle);
 
 /**
@@ -4866,6 +4940,7 @@ XbergHandle xberg_bibtex_metadata_year_range(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_bibtex_metadata_entry_types(XbergHandle handle);
 
 /**
@@ -4874,6 +4949,7 @@ char *xberg_bibtex_metadata_entry_types(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_bounding_box_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_bounding_box_from_json(const char *json);
 
 /**
@@ -4882,6 +4958,7 @@ XbergHandle xberg_bounding_box_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_bounding_box_to_json(XbergHandle handle);
 
 /**
@@ -4889,6 +4966,7 @@ char *xberg_bounding_box_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_bounding_box_free(XbergHandle handle);
 
 /**
@@ -4896,6 +4974,7 @@ void xberg_bounding_box_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_bounding_box_x0(XbergHandle handle);
 
 /**
@@ -4903,6 +4982,7 @@ double xberg_bounding_box_x0(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_bounding_box_y0(XbergHandle handle);
 
 /**
@@ -4910,6 +4990,7 @@ double xberg_bounding_box_y0(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_bounding_box_x1(XbergHandle handle);
 
 /**
@@ -4917,6 +4998,7 @@ double xberg_bounding_box_x1(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_bounding_box_y1(XbergHandle handle);
 
 /**
@@ -4925,6 +5007,7 @@ double xberg_bounding_box_y1(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_browser_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_browser_config_from_json(const char *json);
 
 /**
@@ -4933,6 +5016,7 @@ XbergHandle xberg_browser_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_browser_config_to_json(XbergHandle handle);
 
 /**
@@ -4940,6 +5024,7 @@ char *xberg_browser_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_browser_config_free(XbergHandle handle);
 
 /**
@@ -4949,6 +5034,7 @@ void xberg_browser_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_browser_config_mode(XbergHandle handle);
 
 /**
@@ -4958,6 +5044,7 @@ XbergHandle xberg_browser_config_mode(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_browser_config_backend(XbergHandle handle);
 
 /**
@@ -4967,6 +5054,7 @@ XbergHandle xberg_browser_config_backend(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_browser_config_endpoint(XbergHandle handle);
 
 /**
@@ -4974,6 +5062,7 @@ char *xberg_browser_config_endpoint(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_browser_config_timeout(XbergHandle handle);
 
 /**
@@ -4981,6 +5070,7 @@ uint64_t xberg_browser_config_timeout(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_browser_config_overall_timeout(XbergHandle handle);
 
 /**
@@ -4988,6 +5078,7 @@ uint64_t xberg_browser_config_overall_timeout(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_browser_config_shutdown_timeout(XbergHandle handle);
 
 /**
@@ -4997,6 +5088,7 @@ uint64_t xberg_browser_config_shutdown_timeout(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_browser_config_wait(XbergHandle handle);
 
 /**
@@ -5006,6 +5098,7 @@ XbergHandle xberg_browser_config_wait(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_browser_config_wait_selector(XbergHandle handle);
 
 /**
@@ -5013,6 +5106,7 @@ char *xberg_browser_config_wait_selector(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_browser_config_extra_wait(XbergHandle handle);
 
 /**
@@ -5026,6 +5120,7 @@ uint64_t xberg_browser_config_extra_wait(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_config_has_extra_wait(XbergHandle handle);
 
 /**
@@ -5035,6 +5130,7 @@ int32_t xberg_browser_config_has_extra_wait(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_browser_config_proxy(XbergHandle handle);
 
 /**
@@ -5044,6 +5140,7 @@ XbergHandle xberg_browser_config_proxy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_browser_config_block_url_patterns(XbergHandle handle);
 
 /**
@@ -5053,6 +5150,7 @@ char *xberg_browser_config_block_url_patterns(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_browser_config_eval_script(XbergHandle handle);
 
 /**
@@ -5062,6 +5160,7 @@ char *xberg_browser_config_eval_script(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_browser_config_robots_user_agent(XbergHandle handle);
 
 /**
@@ -5069,6 +5168,7 @@ char *xberg_browser_config_robots_user_agent(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_config_capture_network_events(XbergHandle handle);
 
 /**
@@ -5076,6 +5176,7 @@ int32_t xberg_browser_config_capture_network_events(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_config_session_affinity(XbergHandle handle);
 
 /**
@@ -5085,6 +5186,7 @@ int32_t xberg_browser_config_session_affinity(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_browser_config_chrome_path(XbergHandle handle);
 
 /**
@@ -5094,6 +5196,7 @@ char *xberg_browser_config_chrome_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_browser_config_chrome_args(XbergHandle handle);
 
 /**
@@ -5101,6 +5204,7 @@ char *xberg_browser_config_chrome_args(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_config_scroll_containers(XbergHandle handle);
 
 /**
@@ -5108,6 +5212,7 @@ int32_t xberg_browser_config_scroll_containers(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_browser_config_dom_quiet_window(XbergHandle handle);
 
 /**
@@ -5115,6 +5220,7 @@ uint64_t xberg_browser_config_dom_quiet_window(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_browser_config_dom_quiet_cap(XbergHandle handle);
 
 /**
@@ -5123,6 +5229,7 @@ uint64_t xberg_browser_config_dom_quiet_cap(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_cache_stats_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_cache_stats_from_json(const char *json);
 
 /**
@@ -5131,6 +5238,7 @@ XbergHandle xberg_cache_stats_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_cache_stats_to_json(XbergHandle handle);
 
 /**
@@ -5138,6 +5246,7 @@ char *xberg_cache_stats_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_cache_stats_free(XbergHandle handle);
 
 /**
@@ -5145,6 +5254,7 @@ void xberg_cache_stats_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_cache_stats_total_files(XbergHandle handle);
 
 /**
@@ -5152,6 +5262,7 @@ uintptr_t xberg_cache_stats_total_files(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_cache_stats_total_size_mb(XbergHandle handle);
 
 /**
@@ -5159,6 +5270,7 @@ double xberg_cache_stats_total_size_mb(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_cache_stats_available_space_mb(XbergHandle handle);
 
 /**
@@ -5166,6 +5278,7 @@ double xberg_cache_stats_available_space_mb(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_cache_stats_oldest_file_age_days(XbergHandle handle);
 
 /**
@@ -5173,6 +5286,7 @@ double xberg_cache_stats_oldest_file_age_days(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_cache_stats_newest_file_age_days(XbergHandle handle);
 
 /**
@@ -5181,6 +5295,7 @@ double xberg_cache_stats_newest_file_age_days(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_captioning_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_captioning_config_from_json(const char *json);
 
 /**
@@ -5189,6 +5304,7 @@ XbergHandle xberg_captioning_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_captioning_config_to_json(XbergHandle handle);
 
 /**
@@ -5196,6 +5312,7 @@ char *xberg_captioning_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_captioning_config_free(XbergHandle handle);
 
 /**
@@ -5205,6 +5322,7 @@ void xberg_captioning_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_captioning_config_llm(XbergHandle handle);
 
 /**
@@ -5214,6 +5332,7 @@ XbergHandle xberg_captioning_config_llm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_captioning_config_prompt(XbergHandle handle);
 
 /**
@@ -5221,6 +5340,7 @@ char *xberg_captioning_config_prompt(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_captioning_config_min_image_area(XbergHandle handle);
 
 /**
@@ -5230,6 +5350,7 @@ uint32_t xberg_captioning_config_min_image_area(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_captioning_config_alt_text(XbergHandle handle);
 
 /**
@@ -5237,6 +5358,7 @@ XbergHandle xberg_captioning_config_alt_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_captioning_config_max_images(XbergHandle handle);
 
 /**
@@ -5250,12 +5372,14 @@ uintptr_t xberg_captioning_config_max_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_captioning_config_has_max_images(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_captioning_config_default(void);
 
 /**
@@ -5266,6 +5390,7 @@ XbergHandle xberg_captioning_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uint32_t xberg_captioning_config_default_min_image_area(void);
 
 /**
@@ -5274,6 +5399,7 @@ uint32_t xberg_captioning_config_default_min_image_area(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_cell_change_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_cell_change_from_json(const char *json);
 
 /**
@@ -5282,6 +5408,7 @@ XbergHandle xberg_cell_change_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_cell_change_to_json(XbergHandle handle);
 
 /**
@@ -5289,6 +5416,7 @@ char *xberg_cell_change_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_cell_change_free(XbergHandle handle);
 
 /**
@@ -5296,6 +5424,7 @@ void xberg_cell_change_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_cell_change_row(XbergHandle handle);
 
 /**
@@ -5303,6 +5432,7 @@ uintptr_t xberg_cell_change_row(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_cell_change_col(XbergHandle handle);
 
 /**
@@ -5312,6 +5442,7 @@ uintptr_t xberg_cell_change_col(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_cell_change_from(XbergHandle handle);
 
 /**
@@ -5321,6 +5452,7 @@ char *xberg_cell_change_from(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_cell_change_to(XbergHandle handle);
 
 /**
@@ -5329,6 +5461,7 @@ char *xberg_cell_change_to(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_chunk_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_from_json(const char *json);
 
 /**
@@ -5337,6 +5470,7 @@ XbergHandle xberg_chunk_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunk_to_json(XbergHandle handle);
 
 /**
@@ -5344,6 +5478,7 @@ char *xberg_chunk_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_chunk_free(XbergHandle handle);
 
 /**
@@ -5353,6 +5488,7 @@ void xberg_chunk_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_content(XbergHandle handle);
 
 /**
@@ -5362,6 +5498,7 @@ char *xberg_chunk_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_chunk_type(XbergHandle handle);
 
 /**
@@ -5371,6 +5508,7 @@ XbergHandle xberg_chunk_chunk_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_embedding(XbergHandle handle);
 
 /**
@@ -5380,6 +5518,7 @@ char *xberg_chunk_embedding(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_sparse_embedding(XbergHandle handle);
 
 /**
@@ -5389,6 +5528,7 @@ XbergHandle xberg_chunk_sparse_embedding(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_late_interaction(XbergHandle handle);
 
 /**
@@ -5398,6 +5538,7 @@ XbergHandle xberg_chunk_late_interaction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_metadata(XbergHandle handle);
 
 /**
@@ -5406,6 +5547,7 @@ XbergHandle xberg_chunk_metadata(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_chunk_classification_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_classification_config_from_json(const char *json);
 
 /**
@@ -5414,6 +5556,7 @@ XbergHandle xberg_chunk_classification_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunk_classification_config_to_json(XbergHandle handle);
 
 /**
@@ -5421,6 +5564,7 @@ char *xberg_chunk_classification_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_chunk_classification_config_free(XbergHandle handle);
 
 /**
@@ -5430,6 +5574,7 @@ void xberg_chunk_classification_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_classification_config_prompt_template(XbergHandle handle);
 
 /**
@@ -5439,6 +5584,7 @@ char *xberg_chunk_classification_config_prompt_template(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_classification_config_definitions(XbergHandle handle);
 
 /**
@@ -5446,6 +5592,7 @@ char *xberg_chunk_classification_config_definitions(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_classification_config_definitions_len(XbergHandle handle);
 
 /**
@@ -5456,6 +5603,7 @@ uintptr_t xberg_chunk_classification_config_definitions_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_classification_config_definitions_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -5465,6 +5613,7 @@ XbergHandle xberg_chunk_classification_config_definitions_get(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_classification_config_llm(XbergHandle handle);
 
 /**
@@ -5472,6 +5621,7 @@ XbergHandle xberg_chunk_classification_config_llm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_classification_config_batch_size(XbergHandle handle);
 
 /**
@@ -5479,12 +5629,14 @@ uintptr_t xberg_chunk_classification_config_batch_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_classification_config_max_concurrency(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_classification_config_default(void);
 
 /**
@@ -5495,6 +5647,7 @@ XbergHandle xberg_chunk_classification_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_classification_config_default_batch_size(void);
 
 /**
@@ -5505,6 +5658,7 @@ uintptr_t xberg_chunk_classification_config_default_batch_size(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_classification_config_default_max_concurrency(void);
 
 /**
@@ -5513,6 +5667,7 @@ uintptr_t xberg_chunk_classification_config_default_max_concurrency(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_chunk_classification_definition_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_classification_definition_from_json(const char *json);
 
 /**
@@ -5521,6 +5676,7 @@ XbergHandle xberg_chunk_classification_definition_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunk_classification_definition_to_json(XbergHandle handle);
 
 /**
@@ -5528,6 +5684,7 @@ char *xberg_chunk_classification_definition_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_chunk_classification_definition_free(XbergHandle handle);
 
 /**
@@ -5537,6 +5694,7 @@ void xberg_chunk_classification_definition_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_classification_definition_label(XbergHandle handle);
 
 /**
@@ -5546,6 +5704,7 @@ char *xberg_chunk_classification_definition_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_classification_definition_description(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_CLASSIFICATION)
@@ -5554,6 +5713,7 @@ char *xberg_chunk_classification_definition_description(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_chunk_classification_enrichment_config_free(XbergHandle handle);
 #endif
 
@@ -5565,6 +5725,7 @@ void xberg_chunk_classification_enrichment_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_classification_enrichment_config_config(XbergHandle handle);
 #endif
 
@@ -5574,6 +5735,7 @@ XbergHandle xberg_chunk_classification_enrichment_config_config(XbergHandle hand
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_chunk_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_metadata_from_json(const char *json);
 
 /**
@@ -5582,6 +5744,7 @@ XbergHandle xberg_chunk_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunk_metadata_to_json(XbergHandle handle);
 
 /**
@@ -5589,6 +5752,7 @@ char *xberg_chunk_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_chunk_metadata_free(XbergHandle handle);
 
 /**
@@ -5596,6 +5760,7 @@ void xberg_chunk_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_metadata_byte_start(XbergHandle handle);
 
 /**
@@ -5603,6 +5768,7 @@ uintptr_t xberg_chunk_metadata_byte_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_metadata_byte_end(XbergHandle handle);
 
 /**
@@ -5610,6 +5776,7 @@ uintptr_t xberg_chunk_metadata_byte_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_metadata_token_count(XbergHandle handle);
 
 /**
@@ -5623,6 +5790,7 @@ uintptr_t xberg_chunk_metadata_token_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_chunk_metadata_has_token_count(XbergHandle handle);
 
 /**
@@ -5630,6 +5798,7 @@ int32_t xberg_chunk_metadata_has_token_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_metadata_chunk_index(XbergHandle handle);
 
 /**
@@ -5637,6 +5806,7 @@ uintptr_t xberg_chunk_metadata_chunk_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_metadata_total_chunks(XbergHandle handle);
 
 /**
@@ -5644,6 +5814,7 @@ uintptr_t xberg_chunk_metadata_total_chunks(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_chunk_metadata_first_page(XbergHandle handle);
 
 /**
@@ -5657,6 +5828,7 @@ uint32_t xberg_chunk_metadata_first_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_chunk_metadata_has_first_page(XbergHandle handle);
 
 /**
@@ -5664,6 +5836,7 @@ int32_t xberg_chunk_metadata_has_first_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_chunk_metadata_last_page(XbergHandle handle);
 
 /**
@@ -5677,6 +5850,7 @@ uint32_t xberg_chunk_metadata_last_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_chunk_metadata_has_last_page(XbergHandle handle);
 
 /**
@@ -5686,6 +5860,7 @@ int32_t xberg_chunk_metadata_has_last_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_metadata_heading_context(XbergHandle handle);
 
 /**
@@ -5695,6 +5870,7 @@ XbergHandle xberg_chunk_metadata_heading_context(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_metadata_heading_path(XbergHandle handle);
 
 /**
@@ -5704,6 +5880,7 @@ char *xberg_chunk_metadata_heading_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_metadata_image_indices(XbergHandle handle);
 
 /**
@@ -5713,6 +5890,7 @@ char *xberg_chunk_metadata_image_indices(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_metadata_node_ids(XbergHandle handle);
 
 /**
@@ -5722,6 +5900,7 @@ char *xberg_chunk_metadata_node_ids(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_metadata_page_spans(XbergHandle handle);
 
 /**
@@ -5729,6 +5908,7 @@ char *xberg_chunk_metadata_page_spans(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_metadata_page_spans_len(XbergHandle handle);
 
 /**
@@ -5739,6 +5919,7 @@ uintptr_t xberg_chunk_metadata_page_spans_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_metadata_page_spans_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -5748,6 +5929,7 @@ XbergHandle xberg_chunk_metadata_page_spans_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunk_metadata_classifications(XbergHandle handle);
 
 /**
@@ -5755,6 +5937,7 @@ char *xberg_chunk_metadata_classifications(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunk_metadata_classifications_len(XbergHandle handle);
 
 /**
@@ -5765,6 +5948,7 @@ uintptr_t xberg_chunk_metadata_classifications_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunk_metadata_classifications_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -5773,6 +5957,7 @@ XbergHandle xberg_chunk_metadata_classifications_get(XbergHandle handle, uintptr
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_chunking_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunking_config_from_json(const char *json);
 
 /**
@@ -5781,6 +5966,7 @@ XbergHandle xberg_chunking_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunking_config_to_json(XbergHandle handle);
 
 /**
@@ -5788,6 +5974,7 @@ char *xberg_chunking_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_chunking_config_free(XbergHandle handle);
 
 /**
@@ -5795,6 +5982,7 @@ void xberg_chunking_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunking_config_max_size(XbergHandle handle);
 
 /**
@@ -5802,6 +5990,7 @@ uintptr_t xberg_chunking_config_max_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_chunking_config_overlap(XbergHandle handle);
 
 /**
@@ -5809,6 +5998,7 @@ uintptr_t xberg_chunking_config_overlap(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_chunking_config_trim(XbergHandle handle);
 
 /**
@@ -5818,6 +6008,7 @@ int32_t xberg_chunking_config_trim(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunking_config_chunker_type(XbergHandle handle);
 
 /**
@@ -5827,6 +6018,7 @@ XbergHandle xberg_chunking_config_chunker_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunking_config_embedding(XbergHandle handle);
 
 /**
@@ -5836,6 +6028,7 @@ XbergHandle xberg_chunking_config_embedding(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunking_config_sparse_embedding(XbergHandle handle);
 
 /**
@@ -5845,6 +6038,7 @@ XbergHandle xberg_chunking_config_sparse_embedding(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunking_config_late_interaction(XbergHandle handle);
 
 /**
@@ -5854,6 +6048,7 @@ XbergHandle xberg_chunking_config_late_interaction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_chunking_config_preset(XbergHandle handle);
 
 /**
@@ -5863,6 +6058,7 @@ char *xberg_chunking_config_preset(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunking_config_sizing(XbergHandle handle);
 
 /**
@@ -5870,6 +6066,7 @@ XbergHandle xberg_chunking_config_sizing(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_chunking_config_topic_threshold(XbergHandle handle);
 
 /**
@@ -5883,6 +6080,7 @@ float xberg_chunking_config_topic_threshold(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_chunking_config_has_topic_threshold(XbergHandle handle);
 
 /**
@@ -5892,12 +6090,14 @@ int32_t xberg_chunking_config_has_topic_threshold(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunking_config_table_chunking(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_chunking_config_default(void);
 
 #if defined(XBERG_FEATURE_MARKDOWN_FOOTNOTES)
@@ -5907,6 +6107,7 @@ XbergHandle xberg_chunking_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_citation_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_citation_from_json(const char *json);
 #endif
 
@@ -5917,6 +6118,7 @@ XbergHandle xberg_citation_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_citation_to_json(XbergHandle handle);
 #endif
 
@@ -5926,6 +6128,7 @@ char *xberg_citation_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_citation_free(XbergHandle handle);
 #endif
 
@@ -5937,6 +6140,7 @@ void xberg_citation_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_citation_label(XbergHandle handle);
 #endif
 
@@ -5948,6 +6152,7 @@ char *xberg_citation_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_citation_source(XbergHandle handle);
 #endif
 
@@ -5959,6 +6164,7 @@ char *xberg_citation_source(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_citation_locator(XbergHandle handle);
 #endif
 
@@ -5970,6 +6176,7 @@ char *xberg_citation_locator(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_citation_excerpt(XbergHandle handle);
 #endif
 
@@ -5979,6 +6186,7 @@ char *xberg_citation_excerpt(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_citation_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_citation_metadata_from_json(const char *json);
 
 /**
@@ -5987,6 +6195,7 @@ XbergHandle xberg_citation_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_citation_metadata_to_json(XbergHandle handle);
 
 /**
@@ -5994,6 +6203,7 @@ char *xberg_citation_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_citation_metadata_free(XbergHandle handle);
 
 /**
@@ -6001,6 +6211,7 @@ void xberg_citation_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_citation_metadata_citation_count(XbergHandle handle);
 
 /**
@@ -6010,6 +6221,7 @@ uintptr_t xberg_citation_metadata_citation_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_citation_metadata_format(XbergHandle handle);
 
 /**
@@ -6019,6 +6231,7 @@ char *xberg_citation_metadata_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_citation_metadata_authors(XbergHandle handle);
 
 /**
@@ -6028,6 +6241,7 @@ char *xberg_citation_metadata_authors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_citation_metadata_year_range(XbergHandle handle);
 
 /**
@@ -6037,6 +6251,7 @@ XbergHandle xberg_citation_metadata_year_range(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_citation_metadata_dois(XbergHandle handle);
 
 /**
@@ -6046,6 +6261,7 @@ char *xberg_citation_metadata_dois(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_citation_metadata_keywords(XbergHandle handle);
 
 /**
@@ -6054,6 +6270,7 @@ char *xberg_citation_metadata_keywords(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_classification_label_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_classification_label_from_json(const char *json);
 
 /**
@@ -6062,6 +6279,7 @@ XbergHandle xberg_classification_label_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_classification_label_to_json(XbergHandle handle);
 
 /**
@@ -6069,6 +6287,7 @@ char *xberg_classification_label_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_classification_label_free(XbergHandle handle);
 
 /**
@@ -6078,6 +6297,7 @@ void xberg_classification_label_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_classification_label_label(XbergHandle handle);
 
 /**
@@ -6085,6 +6305,7 @@ char *xberg_classification_label_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_classification_label_confidence(XbergHandle handle);
 
 /**
@@ -6098,6 +6319,7 @@ float xberg_classification_label_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_classification_label_has_confidence(XbergHandle handle);
 
 /**
@@ -6106,6 +6328,7 @@ int32_t xberg_classification_label_has_confidence(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_code_chunk_info_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_code_chunk_info_from_json(const char *json);
 
 /**
@@ -6114,6 +6337,7 @@ XbergHandle xberg_code_chunk_info_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_code_chunk_info_to_json(XbergHandle handle);
 
 /**
@@ -6121,6 +6345,7 @@ char *xberg_code_chunk_info_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_code_chunk_info_free(XbergHandle handle);
 
 /**
@@ -6130,6 +6355,7 @@ void xberg_code_chunk_info_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_chunk_info_text(XbergHandle handle);
 
 /**
@@ -6139,6 +6365,7 @@ char *xberg_code_chunk_info_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_chunk_info_context_path(XbergHandle handle);
 
 /**
@@ -6148,6 +6375,7 @@ char *xberg_code_chunk_info_context_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_chunk_info_node_types(XbergHandle handle);
 
 /**
@@ -6155,6 +6383,7 @@ char *xberg_code_chunk_info_node_types(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_code_chunk_info_byte_start(XbergHandle handle);
 
 /**
@@ -6162,6 +6391,7 @@ uintptr_t xberg_code_chunk_info_byte_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_code_chunk_info_byte_end(XbergHandle handle);
 
 /**
@@ -6170,6 +6400,7 @@ uintptr_t xberg_code_chunk_info_byte_end(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_code_data_attribute_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_code_data_attribute_from_json(const char *json);
 
 /**
@@ -6178,6 +6409,7 @@ XbergHandle xberg_code_data_attribute_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_code_data_attribute_to_json(XbergHandle handle);
 
 /**
@@ -6185,6 +6417,7 @@ char *xberg_code_data_attribute_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_code_data_attribute_free(XbergHandle handle);
 
 /**
@@ -6194,6 +6427,7 @@ void xberg_code_data_attribute_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_data_attribute_name(XbergHandle handle);
 
 /**
@@ -6203,6 +6437,7 @@ char *xberg_code_data_attribute_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_data_attribute_value(XbergHandle handle);
 
 /**
@@ -6210,6 +6445,7 @@ char *xberg_code_data_attribute_value(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_code_data_attribute_byte_start(XbergHandle handle);
 
 /**
@@ -6217,6 +6453,7 @@ uintptr_t xberg_code_data_attribute_byte_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_code_data_attribute_byte_end(XbergHandle handle);
 
 /**
@@ -6225,6 +6462,7 @@ uintptr_t xberg_code_data_attribute_byte_end(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_code_data_node_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_code_data_node_from_json(const char *json);
 
 /**
@@ -6233,6 +6471,7 @@ XbergHandle xberg_code_data_node_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_code_data_node_to_json(XbergHandle handle);
 
 /**
@@ -6240,6 +6479,7 @@ char *xberg_code_data_node_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_code_data_node_free(XbergHandle handle);
 
 /**
@@ -6249,6 +6489,7 @@ void xberg_code_data_node_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_code_data_node_kind(XbergHandle handle);
 
 /**
@@ -6258,6 +6499,7 @@ XbergHandle xberg_code_data_node_kind(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_data_node_key(XbergHandle handle);
 
 /**
@@ -6267,6 +6509,7 @@ char *xberg_code_data_node_key(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_data_node_value(XbergHandle handle);
 
 /**
@@ -6276,6 +6519,7 @@ char *xberg_code_data_node_value(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_data_node_attributes(XbergHandle handle);
 
 /**
@@ -6283,6 +6527,7 @@ char *xberg_code_data_node_attributes(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_code_data_node_attributes_len(XbergHandle handle);
 
 /**
@@ -6293,6 +6538,7 @@ uintptr_t xberg_code_data_node_attributes_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_code_data_node_attributes_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -6302,6 +6548,7 @@ XbergHandle xberg_code_data_node_attributes_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_data_node_children(XbergHandle handle);
 
 /**
@@ -6309,6 +6556,7 @@ char *xberg_code_data_node_children(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_code_data_node_children_len(XbergHandle handle);
 
 /**
@@ -6319,6 +6567,7 @@ uintptr_t xberg_code_data_node_children_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_code_data_node_children_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -6326,6 +6575,7 @@ XbergHandle xberg_code_data_node_children_get(XbergHandle handle, uintptr_t inde
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_code_data_node_byte_start(XbergHandle handle);
 
 /**
@@ -6333,6 +6583,7 @@ uintptr_t xberg_code_data_node_byte_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_code_data_node_byte_end(XbergHandle handle);
 
 /**
@@ -6341,6 +6592,7 @@ uintptr_t xberg_code_data_node_byte_end(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_code_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_code_metadata_from_json(const char *json);
 
 /**
@@ -6349,6 +6601,7 @@ XbergHandle xberg_code_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_code_metadata_to_json(XbergHandle handle);
 
 /**
@@ -6356,6 +6609,7 @@ char *xberg_code_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_code_metadata_free(XbergHandle handle);
 
 /**
@@ -6365,6 +6619,7 @@ void xberg_code_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_code_metadata_chunks(XbergHandle handle);
 
 /**
@@ -6372,6 +6627,7 @@ char *xberg_code_metadata_chunks(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_code_metadata_chunks_len(XbergHandle handle);
 
 /**
@@ -6382,6 +6638,7 @@ uintptr_t xberg_code_metadata_chunks_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_code_metadata_chunks_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -6391,6 +6648,7 @@ XbergHandle xberg_code_metadata_chunks_get(XbergHandle handle, uintptr_t index);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_code_metadata_data(XbergHandle handle);
 
 /**
@@ -6399,6 +6657,7 @@ XbergHandle xberg_code_metadata_data(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_concurrency_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_concurrency_config_from_json(const char *json);
 
 /**
@@ -6407,6 +6666,7 @@ XbergHandle xberg_concurrency_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_concurrency_config_to_json(XbergHandle handle);
 
 /**
@@ -6414,6 +6674,7 @@ char *xberg_concurrency_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_concurrency_config_free(XbergHandle handle);
 
 /**
@@ -6421,6 +6682,7 @@ void xberg_concurrency_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_concurrency_config_max_threads(XbergHandle handle);
 
 /**
@@ -6434,6 +6696,7 @@ uintptr_t xberg_concurrency_config_max_threads(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_concurrency_config_has_max_threads(XbergHandle handle);
 
 /**
@@ -6441,6 +6704,7 @@ int32_t xberg_concurrency_config_has_max_threads(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_concurrency_config_max_concurrent_ocr(XbergHandle handle);
 
 /**
@@ -6454,6 +6718,7 @@ uintptr_t xberg_concurrency_config_max_concurrent_ocr(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_concurrency_config_has_max_concurrent_ocr(XbergHandle handle);
 
 /**
@@ -6462,6 +6727,7 @@ int32_t xberg_concurrency_config_has_max_concurrent_ocr(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_content_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_content_config_from_json(const char *json);
 
 /**
@@ -6470,6 +6736,7 @@ XbergHandle xberg_content_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_content_config_to_json(XbergHandle handle);
 
 /**
@@ -6477,6 +6744,7 @@ char *xberg_content_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_content_config_free(XbergHandle handle);
 
 /**
@@ -6486,6 +6754,7 @@ void xberg_content_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_content_config_output_format(XbergHandle handle);
 
 /**
@@ -6495,6 +6764,7 @@ char *xberg_content_config_output_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_content_config_preprocessing_preset(XbergHandle handle);
 
 /**
@@ -6502,6 +6772,7 @@ char *xberg_content_config_preprocessing_preset(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_remove_navigation(XbergHandle handle);
 
 /**
@@ -6509,6 +6780,7 @@ int32_t xberg_content_config_remove_navigation(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_remove_forms(XbergHandle handle);
 
 /**
@@ -6518,6 +6790,7 @@ int32_t xberg_content_config_remove_forms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_content_config_strip_tags(XbergHandle handle);
 
 /**
@@ -6527,6 +6800,7 @@ char *xberg_content_config_strip_tags(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_content_config_preserve_tags(XbergHandle handle);
 
 /**
@@ -6536,6 +6810,7 @@ char *xberg_content_config_preserve_tags(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_content_config_exclude_selectors(XbergHandle handle);
 
 /**
@@ -6543,6 +6818,7 @@ char *xberg_content_config_exclude_selectors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_skip_images(XbergHandle handle);
 
 /**
@@ -6550,6 +6826,7 @@ int32_t xberg_content_config_skip_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_content_config_max_depth(XbergHandle handle);
 
 /**
@@ -6563,6 +6840,7 @@ uintptr_t xberg_content_config_max_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_has_max_depth(XbergHandle handle);
 
 /**
@@ -6570,6 +6848,7 @@ int32_t xberg_content_config_has_max_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_wrap(XbergHandle handle);
 
 /**
@@ -6577,6 +6856,7 @@ int32_t xberg_content_config_wrap(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_content_config_wrap_width(XbergHandle handle);
 
 /**
@@ -6584,6 +6864,7 @@ uintptr_t xberg_content_config_wrap_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_include_document_structure(XbergHandle handle);
 
 /**
@@ -6591,6 +6872,7 @@ int32_t xberg_content_config_include_document_structure(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_extract_metadata(XbergHandle handle);
 
 /**
@@ -6598,6 +6880,7 @@ int32_t xberg_content_config_extract_metadata(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_strip_newlines(XbergHandle handle);
 
 /**
@@ -6607,6 +6890,7 @@ int32_t xberg_content_config_strip_newlines(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_content_config_bullets(XbergHandle handle);
 
 /**
@@ -6614,6 +6898,7 @@ char *xberg_content_config_bullets(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_content_config_list_indent_width(XbergHandle handle);
 
 /**
@@ -6623,6 +6908,7 @@ uintptr_t xberg_content_config_list_indent_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_content_config_strong_em_symbol(XbergHandle handle);
 
 /**
@@ -6630,6 +6916,7 @@ char *xberg_content_config_strong_em_symbol(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_compact_tables(XbergHandle handle);
 
 /**
@@ -6639,6 +6926,7 @@ int32_t xberg_content_config_compact_tables(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_content_config_keep_inline_images_in(XbergHandle handle);
 
 /**
@@ -6646,6 +6934,7 @@ char *xberg_content_config_keep_inline_images_in(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_keep_hidden(XbergHandle handle);
 
 /**
@@ -6653,6 +6942,7 @@ int32_t xberg_content_config_keep_hidden(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_expand_abbreviations(XbergHandle handle);
 
 /**
@@ -6660,6 +6950,7 @@ int32_t xberg_content_config_expand_abbreviations(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_escape_misc(XbergHandle handle);
 
 /**
@@ -6667,6 +6958,7 @@ int32_t xberg_content_config_escape_misc(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_escape_asterisks(XbergHandle handle);
 
 /**
@@ -6674,6 +6966,7 @@ int32_t xberg_content_config_escape_asterisks(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_config_include_icon_labels(XbergHandle handle);
 
 /**
@@ -6682,6 +6975,7 @@ int32_t xberg_content_config_include_icon_labels(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_content_filter_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_content_filter_config_from_json(const char *json);
 
 /**
@@ -6690,6 +6984,7 @@ XbergHandle xberg_content_filter_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_content_filter_config_to_json(XbergHandle handle);
 
 /**
@@ -6697,6 +6992,7 @@ char *xberg_content_filter_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_content_filter_config_free(XbergHandle handle);
 
 /**
@@ -6704,6 +7000,7 @@ void xberg_content_filter_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_filter_config_include_headers(XbergHandle handle);
 
 /**
@@ -6711,6 +7008,7 @@ int32_t xberg_content_filter_config_include_headers(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_filter_config_include_footers(XbergHandle handle);
 
 /**
@@ -6718,6 +7016,7 @@ int32_t xberg_content_filter_config_include_footers(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_filter_config_include_footnotes(XbergHandle handle);
 
 /**
@@ -6725,6 +7024,7 @@ int32_t xberg_content_filter_config_include_footnotes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_filter_config_strip_repeating_text(XbergHandle handle);
 
 /**
@@ -6732,6 +7032,7 @@ int32_t xberg_content_filter_config_strip_repeating_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_filter_config_include_watermarks(XbergHandle handle);
 
 /**
@@ -6739,6 +7040,7 @@ int32_t xberg_content_filter_config_include_watermarks(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_filter_config_include_hidden_text(XbergHandle handle);
 
 /**
@@ -6746,12 +7048,14 @@ int32_t xberg_content_filter_config_include_hidden_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_content_filter_config_include_comments(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_content_filter_config_default(void);
 
 /**
@@ -6760,6 +7064,7 @@ XbergHandle xberg_content_filter_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_contributor_role_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_contributor_role_from_json(const char *json);
 
 /**
@@ -6768,6 +7073,7 @@ XbergHandle xberg_contributor_role_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_contributor_role_to_json(XbergHandle handle);
 
 /**
@@ -6775,6 +7081,7 @@ char *xberg_contributor_role_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_contributor_role_free(XbergHandle handle);
 
 /**
@@ -6784,6 +7091,7 @@ void xberg_contributor_role_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_contributor_role_name(XbergHandle handle);
 
 /**
@@ -6793,6 +7101,7 @@ char *xberg_contributor_role_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_contributor_role_role(XbergHandle handle);
 
 /**
@@ -6801,6 +7110,7 @@ char *xberg_contributor_role_role(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_conversion_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_from_json(const char *json);
 
 /**
@@ -6809,6 +7119,7 @@ XbergHandle xberg_conversion_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_to_json(XbergHandle handle);
 
 /**
@@ -6816,6 +7127,7 @@ char *xberg_conversion_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_conversion_options_free(XbergHandle handle);
 
 /**
@@ -6825,6 +7137,7 @@ void xberg_conversion_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_heading_style(XbergHandle handle);
 
 /**
@@ -6834,6 +7147,7 @@ XbergHandle xberg_conversion_options_heading_style(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_list_indent_type(XbergHandle handle);
 
 /**
@@ -6841,6 +7155,7 @@ XbergHandle xberg_conversion_options_list_indent_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_conversion_options_list_indent_width(XbergHandle handle);
 
 /**
@@ -6850,6 +7165,7 @@ uintptr_t xberg_conversion_options_list_indent_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_bullets(XbergHandle handle);
 
 /**
@@ -6859,6 +7175,7 @@ char *xberg_conversion_options_bullets(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_strong_em_symbol(XbergHandle handle);
 
 /**
@@ -6866,6 +7183,7 @@ char *xberg_conversion_options_strong_em_symbol(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_escape_asterisks(XbergHandle handle);
 
 /**
@@ -6873,6 +7191,7 @@ int32_t xberg_conversion_options_escape_asterisks(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_escape_underscores(XbergHandle handle);
 
 /**
@@ -6880,6 +7199,7 @@ int32_t xberg_conversion_options_escape_underscores(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_escape_misc(XbergHandle handle);
 
 /**
@@ -6887,6 +7207,7 @@ int32_t xberg_conversion_options_escape_misc(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_escape_ascii(XbergHandle handle);
 
 /**
@@ -6896,6 +7217,7 @@ int32_t xberg_conversion_options_escape_ascii(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_code_language(XbergHandle handle);
 
 /**
@@ -6903,6 +7225,7 @@ char *xberg_conversion_options_code_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_autolinks(XbergHandle handle);
 
 /**
@@ -6910,6 +7233,7 @@ int32_t xberg_conversion_options_autolinks(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_expand_abbreviations(XbergHandle handle);
 
 /**
@@ -6917,6 +7241,7 @@ int32_t xberg_conversion_options_expand_abbreviations(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_include_blockquote_citations(XbergHandle handle);
 
 /**
@@ -6924,6 +7249,7 @@ int32_t xberg_conversion_options_include_blockquote_citations(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_default_title(XbergHandle handle);
 
 /**
@@ -6931,6 +7257,7 @@ int32_t xberg_conversion_options_default_title(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_br_in_tables(XbergHandle handle);
 
 /**
@@ -6938,6 +7265,7 @@ int32_t xberg_conversion_options_br_in_tables(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_compact_tables(XbergHandle handle);
 
 /**
@@ -6947,6 +7275,7 @@ int32_t xberg_conversion_options_compact_tables(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_highlight_style(XbergHandle handle);
 
 /**
@@ -6954,6 +7283,7 @@ XbergHandle xberg_conversion_options_highlight_style(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_extract_metadata(XbergHandle handle);
 
 /**
@@ -6963,6 +7293,7 @@ int32_t xberg_conversion_options_extract_metadata(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_whitespace_mode(XbergHandle handle);
 
 /**
@@ -6970,6 +7301,7 @@ XbergHandle xberg_conversion_options_whitespace_mode(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_strip_newlines(XbergHandle handle);
 
 /**
@@ -6977,6 +7309,7 @@ int32_t xberg_conversion_options_strip_newlines(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_wrap(XbergHandle handle);
 
 /**
@@ -6984,6 +7317,7 @@ int32_t xberg_conversion_options_wrap(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_conversion_options_wrap_width(XbergHandle handle);
 
 /**
@@ -6991,6 +7325,7 @@ uintptr_t xberg_conversion_options_wrap_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_convert_as_inline(XbergHandle handle);
 
 /**
@@ -7000,6 +7335,7 @@ int32_t xberg_conversion_options_convert_as_inline(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_sub_symbol(XbergHandle handle);
 
 /**
@@ -7009,6 +7345,7 @@ char *xberg_conversion_options_sub_symbol(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_sup_symbol(XbergHandle handle);
 
 /**
@@ -7018,6 +7355,7 @@ char *xberg_conversion_options_sup_symbol(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_newline_style(XbergHandle handle);
 
 /**
@@ -7027,6 +7365,7 @@ XbergHandle xberg_conversion_options_newline_style(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_code_block_style(XbergHandle handle);
 
 /**
@@ -7036,6 +7375,7 @@ XbergHandle xberg_conversion_options_code_block_style(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_keep_inline_images_in(XbergHandle handle);
 
 /**
@@ -7045,6 +7385,7 @@ char *xberg_conversion_options_keep_inline_images_in(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_preprocessing(XbergHandle handle);
 
 /**
@@ -7054,6 +7395,7 @@ XbergHandle xberg_conversion_options_preprocessing(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_encoding(XbergHandle handle);
 
 /**
@@ -7061,6 +7403,7 @@ char *xberg_conversion_options_encoding(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_debug(XbergHandle handle);
 
 /**
@@ -7070,6 +7413,7 @@ int32_t xberg_conversion_options_debug(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_strip_tags(XbergHandle handle);
 
 /**
@@ -7079,6 +7423,7 @@ char *xberg_conversion_options_strip_tags(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_preserve_tags(XbergHandle handle);
 
 /**
@@ -7086,6 +7431,7 @@ char *xberg_conversion_options_preserve_tags(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_skip_images(XbergHandle handle);
 
 /**
@@ -7095,6 +7441,7 @@ int32_t xberg_conversion_options_skip_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_inline_data_media(XbergHandle handle);
 
 /**
@@ -7104,6 +7451,7 @@ XbergHandle xberg_conversion_options_inline_data_media(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_hidden_content(XbergHandle handle);
 
 /**
@@ -7113,6 +7461,7 @@ XbergHandle xberg_conversion_options_hidden_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_url_escape_style(XbergHandle handle);
 
 /**
@@ -7122,6 +7471,7 @@ XbergHandle xberg_conversion_options_url_escape_style(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_link_style(XbergHandle handle);
 
 /**
@@ -7131,6 +7481,7 @@ XbergHandle xberg_conversion_options_link_style(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_output_format(XbergHandle handle);
 
 /**
@@ -7138,6 +7489,7 @@ XbergHandle xberg_conversion_options_output_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_include_document_structure(XbergHandle handle);
 
 /**
@@ -7145,6 +7497,7 @@ int32_t xberg_conversion_options_include_document_structure(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_extract_images(XbergHandle handle);
 
 /**
@@ -7152,6 +7505,7 @@ int32_t xberg_conversion_options_extract_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_conversion_options_max_image_size(XbergHandle handle);
 
 /**
@@ -7159,6 +7513,7 @@ uint64_t xberg_conversion_options_max_image_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_conversion_options_max_input_size(XbergHandle handle);
 
 /**
@@ -7172,6 +7527,7 @@ uint64_t xberg_conversion_options_max_input_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_has_max_input_size(XbergHandle handle);
 
 /**
@@ -7179,6 +7535,7 @@ int32_t xberg_conversion_options_has_max_input_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_capture_svg(XbergHandle handle);
 
 /**
@@ -7186,6 +7543,7 @@ int32_t xberg_conversion_options_capture_svg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_infer_dimensions(XbergHandle handle);
 
 /**
@@ -7193,6 +7551,7 @@ int32_t xberg_conversion_options_infer_dimensions(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_conversion_options_max_depth(XbergHandle handle);
 
 /**
@@ -7206,6 +7565,7 @@ uintptr_t xberg_conversion_options_max_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_conversion_options_has_max_depth(XbergHandle handle);
 
 /**
@@ -7215,6 +7575,7 @@ int32_t xberg_conversion_options_has_max_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_exclude_selectors(XbergHandle handle);
 
 /**
@@ -7224,6 +7585,7 @@ char *xberg_conversion_options_exclude_selectors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_data_as_elements(XbergHandle handle);
 
 /**
@@ -7233,6 +7595,7 @@ char *xberg_conversion_options_data_as_elements(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_conversion_options_tier_strategy(XbergHandle handle);
 
 /**
@@ -7242,6 +7605,7 @@ XbergHandle xberg_conversion_options_tier_strategy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_base_url(XbergHandle handle);
 
 /**
@@ -7251,6 +7615,7 @@ char *xberg_conversion_options_base_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_conversion_options_underline_symbol(XbergHandle handle);
 
 /**
@@ -7259,6 +7624,7 @@ char *xberg_conversion_options_underline_symbol(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_core_properties_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_core_properties_from_json(const char *json);
 
 /**
@@ -7267,6 +7633,7 @@ XbergHandle xberg_core_properties_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_to_json(XbergHandle handle);
 
 /**
@@ -7274,6 +7641,7 @@ char *xberg_core_properties_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_core_properties_free(XbergHandle handle);
 
 /**
@@ -7283,6 +7651,7 @@ void xberg_core_properties_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_title(XbergHandle handle);
 
 /**
@@ -7292,6 +7661,7 @@ char *xberg_core_properties_title(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_subject(XbergHandle handle);
 
 /**
@@ -7301,6 +7671,7 @@ char *xberg_core_properties_subject(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_creator(XbergHandle handle);
 
 /**
@@ -7310,6 +7681,7 @@ char *xberg_core_properties_creator(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_keywords(XbergHandle handle);
 
 /**
@@ -7319,6 +7691,7 @@ char *xberg_core_properties_keywords(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_description(XbergHandle handle);
 
 /**
@@ -7328,6 +7701,7 @@ char *xberg_core_properties_description(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_last_modified_by(XbergHandle handle);
 
 /**
@@ -7337,6 +7711,7 @@ char *xberg_core_properties_last_modified_by(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_revision(XbergHandle handle);
 
 /**
@@ -7346,6 +7721,7 @@ char *xberg_core_properties_revision(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_created(XbergHandle handle);
 
 /**
@@ -7355,6 +7731,7 @@ char *xberg_core_properties_created(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_modified(XbergHandle handle);
 
 /**
@@ -7364,6 +7741,7 @@ char *xberg_core_properties_modified(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_category(XbergHandle handle);
 
 /**
@@ -7373,6 +7751,7 @@ char *xberg_core_properties_category(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_content_status(XbergHandle handle);
 
 /**
@@ -7382,6 +7761,7 @@ char *xberg_core_properties_content_status(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_language(XbergHandle handle);
 
 /**
@@ -7391,6 +7771,7 @@ char *xberg_core_properties_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_identifier(XbergHandle handle);
 
 /**
@@ -7400,6 +7781,7 @@ char *xberg_core_properties_identifier(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_version(XbergHandle handle);
 
 /**
@@ -7409,6 +7791,7 @@ char *xberg_core_properties_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_core_properties_last_printed(XbergHandle handle);
 
 /**
@@ -7417,6 +7800,7 @@ char *xberg_core_properties_last_printed(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_crawl_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_crawl_config_from_json(const char *json);
 
 /**
@@ -7425,6 +7809,7 @@ XbergHandle xberg_crawl_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_to_json(XbergHandle handle);
 
 /**
@@ -7432,6 +7817,7 @@ char *xberg_crawl_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_crawl_config_free(XbergHandle handle);
 
 /**
@@ -7439,6 +7825,7 @@ void xberg_crawl_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_max_depth(XbergHandle handle);
 
 /**
@@ -7452,6 +7839,7 @@ uintptr_t xberg_crawl_config_max_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_max_depth(XbergHandle handle);
 
 /**
@@ -7459,6 +7847,7 @@ int32_t xberg_crawl_config_has_max_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_max_pages(XbergHandle handle);
 
 /**
@@ -7472,6 +7861,7 @@ uintptr_t xberg_crawl_config_max_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_max_pages(XbergHandle handle);
 
 /**
@@ -7479,6 +7869,7 @@ int32_t xberg_crawl_config_has_max_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_max_links_per_page(XbergHandle handle);
 
 /**
@@ -7492,6 +7883,7 @@ uintptr_t xberg_crawl_config_max_links_per_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_max_links_per_page(XbergHandle handle);
 
 /**
@@ -7499,6 +7891,7 @@ int32_t xberg_crawl_config_has_max_links_per_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_max_concurrent(XbergHandle handle);
 
 /**
@@ -7512,6 +7905,7 @@ uintptr_t xberg_crawl_config_max_concurrent(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_max_concurrent(XbergHandle handle);
 
 /**
@@ -7521,6 +7915,7 @@ int32_t xberg_crawl_config_has_max_concurrent(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_crawl_config_crawl_strategy(XbergHandle handle);
 
 /**
@@ -7530,6 +7925,7 @@ XbergHandle xberg_crawl_config_crawl_strategy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_crawl_config_content_filter(XbergHandle handle);
 
 /**
@@ -7539,6 +7935,7 @@ XbergHandle xberg_crawl_config_content_filter(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_bm25_query(XbergHandle handle);
 
 /**
@@ -7546,6 +7943,7 @@ char *xberg_crawl_config_bm25_query(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_crawl_config_bm25_threshold(XbergHandle handle);
 
 /**
@@ -7559,6 +7957,7 @@ double xberg_crawl_config_bm25_threshold(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_bm25_threshold(XbergHandle handle);
 
 /**
@@ -7566,6 +7965,7 @@ int32_t xberg_crawl_config_has_bm25_threshold(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_respect_robots_txt(XbergHandle handle);
 
 /**
@@ -7573,6 +7973,7 @@ int32_t xberg_crawl_config_respect_robots_txt(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_soft_http_errors(XbergHandle handle);
 
 /**
@@ -7582,6 +7983,7 @@ int32_t xberg_crawl_config_soft_http_errors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_user_agent(XbergHandle handle);
 
 /**
@@ -7589,6 +7991,7 @@ char *xberg_crawl_config_user_agent(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_stay_on_domain(XbergHandle handle);
 
 /**
@@ -7596,6 +7999,7 @@ int32_t xberg_crawl_config_stay_on_domain(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_allow_subdomains(XbergHandle handle);
 
 /**
@@ -7605,6 +8009,7 @@ int32_t xberg_crawl_config_allow_subdomains(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_include_paths(XbergHandle handle);
 
 /**
@@ -7614,6 +8019,7 @@ char *xberg_crawl_config_include_paths(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_exclude_paths(XbergHandle handle);
 
 /**
@@ -7621,6 +8027,7 @@ char *xberg_crawl_config_exclude_paths(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_path_patterns_match_query(XbergHandle handle);
 
 /**
@@ -7628,6 +8035,7 @@ int32_t xberg_crawl_config_path_patterns_match_query(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_path_patterns_match_url(XbergHandle handle);
 
 /**
@@ -7635,6 +8043,7 @@ int32_t xberg_crawl_config_path_patterns_match_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_dedup_include_query(XbergHandle handle);
 
 /**
@@ -7642,6 +8051,7 @@ int32_t xberg_crawl_config_dedup_include_query(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_strip_tracking_params(XbergHandle handle);
 
 /**
@@ -7651,6 +8061,7 @@ int32_t xberg_crawl_config_strip_tracking_params(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_tracking_params(XbergHandle handle);
 
 /**
@@ -7660,6 +8071,7 @@ char *xberg_crawl_config_tracking_params(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_custom_headers(XbergHandle handle);
 
 /**
@@ -7667,6 +8079,7 @@ char *xberg_crawl_config_custom_headers(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_crawl_config_request_timeout(XbergHandle handle);
 
 /**
@@ -7674,6 +8087,7 @@ uint64_t xberg_crawl_config_request_timeout(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_crawl_config_rate_limit_ms(XbergHandle handle);
 
 /**
@@ -7687,6 +8101,7 @@ uint64_t xberg_crawl_config_rate_limit_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_rate_limit_ms(XbergHandle handle);
 
 /**
@@ -7694,6 +8109,7 @@ int32_t xberg_crawl_config_has_rate_limit_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_max_redirects(XbergHandle handle);
 
 /**
@@ -7701,6 +8117,7 @@ uintptr_t xberg_crawl_config_max_redirects(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_retry_count(XbergHandle handle);
 
 /**
@@ -7710,6 +8127,7 @@ uintptr_t xberg_crawl_config_retry_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_retry_codes(XbergHandle handle);
 
 /**
@@ -7717,6 +8135,7 @@ char *xberg_crawl_config_retry_codes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_crawl_config_retry_initial_delay_ms(XbergHandle handle);
 
 /**
@@ -7724,6 +8143,7 @@ uint64_t xberg_crawl_config_retry_initial_delay_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_crawl_config_retry_max_delay_ms(XbergHandle handle);
 
 /**
@@ -7731,6 +8151,7 @@ uint64_t xberg_crawl_config_retry_max_delay_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_crawl_config_rate_limit_jitter_ratio(XbergHandle handle);
 
 /**
@@ -7738,6 +8159,7 @@ double xberg_crawl_config_rate_limit_jitter_ratio(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_cookies_enabled(XbergHandle handle);
 
 /**
@@ -7747,6 +8169,7 @@ int32_t xberg_crawl_config_cookies_enabled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_crawl_config_auth(XbergHandle handle);
 
 /**
@@ -7754,6 +8177,7 @@ XbergHandle xberg_crawl_config_auth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_max_body_size(XbergHandle handle);
 
 /**
@@ -7767,6 +8191,7 @@ uintptr_t xberg_crawl_config_max_body_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_max_body_size(XbergHandle handle);
 
 /**
@@ -7776,6 +8201,7 @@ int32_t xberg_crawl_config_has_max_body_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_remove_tags(XbergHandle handle);
 
 /**
@@ -7785,6 +8211,7 @@ char *xberg_crawl_config_remove_tags(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_crawl_config_content(XbergHandle handle);
 
 /**
@@ -7792,6 +8219,7 @@ XbergHandle xberg_crawl_config_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_map_limit(XbergHandle handle);
 
 /**
@@ -7805,6 +8233,7 @@ uintptr_t xberg_crawl_config_map_limit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_map_limit(XbergHandle handle);
 
 /**
@@ -7814,6 +8243,7 @@ int32_t xberg_crawl_config_has_map_limit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_map_search(XbergHandle handle);
 
 /**
@@ -7821,6 +8251,7 @@ char *xberg_crawl_config_map_search(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_download_assets(XbergHandle handle);
 
 /**
@@ -7830,6 +8261,7 @@ int32_t xberg_crawl_config_download_assets(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_asset_types(XbergHandle handle);
 
 /**
@@ -7837,6 +8269,7 @@ char *xberg_crawl_config_asset_types(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_max_asset_size(XbergHandle handle);
 
 /**
@@ -7850,6 +8283,7 @@ uintptr_t xberg_crawl_config_max_asset_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_max_asset_size(XbergHandle handle);
 
 /**
@@ -7859,6 +8293,7 @@ int32_t xberg_crawl_config_has_max_asset_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_crawl_config_browser(XbergHandle handle);
 
 /**
@@ -7868,6 +8303,7 @@ XbergHandle xberg_crawl_config_browser(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_crawl_config_proxy(XbergHandle handle);
 
 /**
@@ -7877,6 +8313,7 @@ XbergHandle xberg_crawl_config_proxy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_user_agents(XbergHandle handle);
 
 /**
@@ -7884,6 +8321,7 @@ char *xberg_crawl_config_user_agents(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_capture_screenshot(XbergHandle handle);
 
 /**
@@ -7891,6 +8329,7 @@ int32_t xberg_crawl_config_capture_screenshot(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_follow_document_urls(XbergHandle handle);
 
 /**
@@ -7898,6 +8337,7 @@ int32_t xberg_crawl_config_follow_document_urls(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_crawl_config_document_url_depth(XbergHandle handle);
 
 /**
@@ -7911,6 +8351,7 @@ uint32_t xberg_crawl_config_document_url_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_document_url_depth(XbergHandle handle);
 
 /**
@@ -7918,6 +8359,7 @@ int32_t xberg_crawl_config_has_document_url_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_download_documents(XbergHandle handle);
 
 /**
@@ -7925,6 +8367,7 @@ int32_t xberg_crawl_config_download_documents(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_crawl_config_document_max_size(XbergHandle handle);
 
 /**
@@ -7938,6 +8381,7 @@ uintptr_t xberg_crawl_config_document_max_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_document_max_size(XbergHandle handle);
 
 /**
@@ -7947,6 +8391,7 @@ int32_t xberg_crawl_config_has_document_max_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_document_mime_types(XbergHandle handle);
 
 /**
@@ -7956,6 +8401,7 @@ char *xberg_crawl_config_document_mime_types(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_document_output_dir(XbergHandle handle);
 
 /**
@@ -7965,6 +8411,7 @@ char *xberg_crawl_config_document_output_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_crawl_config_document_content_encoding(XbergHandle handle);
 
 /**
@@ -7974,6 +8421,7 @@ XbergHandle xberg_crawl_config_document_content_encoding(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_warc_output(XbergHandle handle);
 
 /**
@@ -7983,6 +8431,7 @@ char *xberg_crawl_config_warc_output(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_browser_profile(XbergHandle handle);
 
 /**
@@ -7990,6 +8439,7 @@ char *xberg_crawl_config_browser_profile(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_save_browser_profile(XbergHandle handle);
 
 /**
@@ -7999,6 +8449,7 @@ int32_t xberg_crawl_config_save_browser_profile(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_crawl_config_ssrf(XbergHandle handle);
 
 /**
@@ -8006,6 +8457,7 @@ XbergHandle xberg_crawl_config_ssrf(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_ssrf_deny_private_explicit(XbergHandle handle);
 
 /**
@@ -8019,6 +8471,7 @@ int32_t xberg_crawl_config_ssrf_deny_private_explicit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_has_ssrf_deny_private_explicit(XbergHandle handle);
 
 /**
@@ -8026,6 +8479,7 @@ int32_t xberg_crawl_config_has_ssrf_deny_private_explicit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_config_danger_accept_invalid_certs(XbergHandle handle);
 
 /**
@@ -8035,6 +8489,7 @@ int32_t xberg_crawl_config_danger_accept_invalid_certs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_crawl_config_subdomain_header_allowlist(XbergHandle handle);
 
 /**
@@ -8043,6 +8498,7 @@ char *xberg_crawl_config_subdomain_header_allowlist(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_csv_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_csv_config_from_json(const char *json);
 
 /**
@@ -8051,6 +8507,7 @@ XbergHandle xberg_csv_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_csv_config_to_json(XbergHandle handle);
 
 /**
@@ -8058,6 +8515,7 @@ char *xberg_csv_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_csv_config_free(XbergHandle handle);
 
 /**
@@ -8067,6 +8525,7 @@ void xberg_csv_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_csv_config_delimiter(XbergHandle handle);
 
 /**
@@ -8076,6 +8535,7 @@ char *xberg_csv_config_delimiter(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_csv_config_comment_prefixes(XbergHandle handle);
 
 /**
@@ -8084,6 +8544,7 @@ char *xberg_csv_config_comment_prefixes(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_csv_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_csv_metadata_from_json(const char *json);
 
 /**
@@ -8092,6 +8553,7 @@ XbergHandle xberg_csv_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_csv_metadata_to_json(XbergHandle handle);
 
 /**
@@ -8099,6 +8561,7 @@ char *xberg_csv_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_csv_metadata_free(XbergHandle handle);
 
 /**
@@ -8106,6 +8569,7 @@ void xberg_csv_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_csv_metadata_row_count(XbergHandle handle);
 
 /**
@@ -8113,6 +8577,7 @@ uint32_t xberg_csv_metadata_row_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_csv_metadata_column_count(XbergHandle handle);
 
 /**
@@ -8122,6 +8587,7 @@ uint32_t xberg_csv_metadata_column_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_csv_metadata_delimiter(XbergHandle handle);
 
 /**
@@ -8129,6 +8595,7 @@ char *xberg_csv_metadata_delimiter(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_csv_metadata_has_header(XbergHandle handle);
 
 /**
@@ -8138,6 +8605,7 @@ int32_t xberg_csv_metadata_has_header(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_csv_metadata_column_types(XbergHandle handle);
 
 /**
@@ -8146,6 +8614,7 @@ char *xberg_csv_metadata_column_types(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_dbf_field_info_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_dbf_field_info_from_json(const char *json);
 
 /**
@@ -8154,6 +8623,7 @@ XbergHandle xberg_dbf_field_info_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_dbf_field_info_to_json(XbergHandle handle);
 
 /**
@@ -8161,6 +8631,7 @@ char *xberg_dbf_field_info_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_dbf_field_info_free(XbergHandle handle);
 
 /**
@@ -8170,6 +8641,7 @@ void xberg_dbf_field_info_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_dbf_field_info_name(XbergHandle handle);
 
 /**
@@ -8179,6 +8651,7 @@ char *xberg_dbf_field_info_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_dbf_field_info_field_type(XbergHandle handle);
 
 /**
@@ -8187,6 +8660,7 @@ char *xberg_dbf_field_info_field_type(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_dbf_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_dbf_metadata_from_json(const char *json);
 
 /**
@@ -8195,6 +8669,7 @@ XbergHandle xberg_dbf_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_dbf_metadata_to_json(XbergHandle handle);
 
 /**
@@ -8202,6 +8677,7 @@ char *xberg_dbf_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_dbf_metadata_free(XbergHandle handle);
 
 /**
@@ -8209,6 +8685,7 @@ void xberg_dbf_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_dbf_metadata_record_count(XbergHandle handle);
 
 /**
@@ -8216,6 +8693,7 @@ uintptr_t xberg_dbf_metadata_record_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_dbf_metadata_field_count(XbergHandle handle);
 
 /**
@@ -8225,6 +8703,7 @@ uintptr_t xberg_dbf_metadata_field_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_dbf_metadata_fields(XbergHandle handle);
 
 /**
@@ -8232,6 +8711,7 @@ char *xberg_dbf_metadata_fields(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_dbf_metadata_fields_len(XbergHandle handle);
 
 /**
@@ -8242,6 +8722,7 @@ uintptr_t xberg_dbf_metadata_fields_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_dbf_metadata_fields_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_CANDLE_OCR)
@@ -8251,6 +8732,7 @@ XbergHandle xberg_dbf_metadata_fields_get(XbergHandle handle, uintptr_t index);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_deepseek_ocr_backend_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_deepseek_ocr_backend_options_from_json(const char *json);
 #endif
 
@@ -8261,6 +8743,7 @@ XbergHandle xberg_deepseek_ocr_backend_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_deepseek_ocr_backend_options_to_json(XbergHandle handle);
 #endif
 
@@ -8270,6 +8753,7 @@ char *xberg_deepseek_ocr_backend_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_deepseek_ocr_backend_options_free(XbergHandle handle);
 #endif
 
@@ -8281,6 +8765,7 @@ void xberg_deepseek_ocr_backend_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_deepseek_ocr_backend_options_model_path(XbergHandle handle);
 #endif
 
@@ -8292,6 +8777,7 @@ char *xberg_deepseek_ocr_backend_options_model_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_deepseek_ocr_backend_options_model_id(XbergHandle handle);
 #endif
 
@@ -8303,6 +8789,7 @@ char *xberg_deepseek_ocr_backend_options_model_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_deepseek_ocr_backend_options_hf_revision(XbergHandle handle);
 #endif
 
@@ -8314,6 +8801,7 @@ char *xberg_deepseek_ocr_backend_options_hf_revision(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_deepseek_ocr_backend_options_cache_dir(XbergHandle handle);
 #endif
 
@@ -8325,6 +8813,7 @@ char *xberg_deepseek_ocr_backend_options_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_deepseek_ocr_backend_options_device(XbergHandle handle);
 #endif
 
@@ -8334,6 +8823,7 @@ XbergHandle xberg_deepseek_ocr_backend_options_device(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_deepseek_ocr_backend_options_version(XbergHandle handle);
 #endif
 
@@ -8349,6 +8839,7 @@ uint32_t xberg_deepseek_ocr_backend_options_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_deepseek_ocr_backend_options_has_version(XbergHandle handle);
 #endif
 
@@ -8360,6 +8851,7 @@ int32_t xberg_deepseek_ocr_backend_options_has_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_deepseek_ocr_backend_options_dtype(XbergHandle handle);
 #endif
 
@@ -8370,6 +8862,7 @@ XbergHandle xberg_deepseek_ocr_backend_options_dtype(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_detect_response_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_detect_response_from_json(const char *json);
 #endif
 
@@ -8380,6 +8873,7 @@ XbergHandle xberg_detect_response_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_detect_response_to_json(XbergHandle handle);
 #endif
 
@@ -8389,6 +8883,7 @@ char *xberg_detect_response_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_detect_response_free(XbergHandle handle);
 #endif
 
@@ -8400,6 +8895,7 @@ void xberg_detect_response_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_detect_response_mime_type(XbergHandle handle);
 #endif
 
@@ -8411,6 +8907,7 @@ char *xberg_detect_response_mime_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_detect_response_filename(XbergHandle handle);
 #endif
 
@@ -8421,6 +8918,7 @@ char *xberg_detect_response_filename(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_detection_result_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_detection_result_from_json(const char *json);
 #endif
 
@@ -8431,6 +8929,7 @@ XbergHandle xberg_detection_result_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_detection_result_to_json(XbergHandle handle);
 #endif
 
@@ -8440,6 +8939,7 @@ char *xberg_detection_result_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_detection_result_free(XbergHandle handle);
 #endif
 
@@ -8449,6 +8949,7 @@ void xberg_detection_result_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_detection_result_page_width(XbergHandle handle);
 #endif
 
@@ -8458,6 +8959,7 @@ uint32_t xberg_detection_result_page_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_detection_result_page_height(XbergHandle handle);
 #endif
 
@@ -8469,6 +8971,7 @@ uint32_t xberg_detection_result_page_height(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_detection_result_detections(XbergHandle handle);
 #endif
 
@@ -8477,6 +8980,7 @@ char *xberg_detection_result_detections(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_detection_result_detections_len(XbergHandle handle);
 
 /**
@@ -8487,6 +8991,7 @@ uintptr_t xberg_detection_result_detections_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_detection_result_detections_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -8497,6 +9002,7 @@ XbergHandle xberg_detection_result_detections_get(XbergHandle handle, uintptr_t 
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_detection_result_deformation(XbergHandle handle);
 #endif
 
@@ -8507,6 +9013,7 @@ XbergHandle xberg_detection_result_deformation(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_diff_hunk_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_diff_hunk_from_json(const char *json);
 #endif
 
@@ -8517,6 +9024,7 @@ XbergHandle xberg_diff_hunk_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_diff_hunk_to_json(XbergHandle handle);
 #endif
 
@@ -8526,6 +9034,7 @@ char *xberg_diff_hunk_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_diff_hunk_free(XbergHandle handle);
 #endif
 
@@ -8535,6 +9044,7 @@ void xberg_diff_hunk_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_diff_hunk_from_line(XbergHandle handle);
 #endif
 
@@ -8544,6 +9054,7 @@ uintptr_t xberg_diff_hunk_from_line(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_diff_hunk_from_count(XbergHandle handle);
 #endif
 
@@ -8553,6 +9064,7 @@ uintptr_t xberg_diff_hunk_from_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_diff_hunk_to_line(XbergHandle handle);
 #endif
 
@@ -8562,6 +9074,7 @@ uintptr_t xberg_diff_hunk_to_line(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_diff_hunk_to_count(XbergHandle handle);
 #endif
 
@@ -8573,6 +9086,7 @@ uintptr_t xberg_diff_hunk_to_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_diff_hunk_lines(XbergHandle handle);
 #endif
 
@@ -8583,6 +9097,7 @@ char *xberg_diff_hunk_lines(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_diff_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_diff_options_from_json(const char *json);
 #endif
 
@@ -8593,6 +9108,7 @@ XbergHandle xberg_diff_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_diff_options_to_json(XbergHandle handle);
 #endif
 
@@ -8602,6 +9118,7 @@ char *xberg_diff_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_diff_options_free(XbergHandle handle);
 #endif
 
@@ -8611,6 +9128,7 @@ void xberg_diff_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_diff_options_include_metadata(XbergHandle handle);
 #endif
 
@@ -8620,6 +9138,7 @@ int32_t xberg_diff_options_include_metadata(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_diff_options_include_embedded(XbergHandle handle);
 #endif
 
@@ -8629,6 +9148,7 @@ int32_t xberg_diff_options_include_embedded(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_diff_options_max_content_chars(XbergHandle handle);
 #endif
 
@@ -8644,6 +9164,7 @@ uintptr_t xberg_diff_options_max_content_chars(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_diff_options_has_max_content_chars(XbergHandle handle);
 #endif
 
@@ -8652,6 +9173,7 @@ int32_t xberg_diff_options_has_max_content_chars(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_diff_options_default(void);
 #endif
 
@@ -8661,6 +9183,7 @@ XbergHandle xberg_diff_options_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_doctor_check_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_doctor_check_from_json(const char *json);
 
 /**
@@ -8669,6 +9192,7 @@ XbergHandle xberg_doctor_check_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_doctor_check_to_json(XbergHandle handle);
 
 /**
@@ -8676,6 +9200,7 @@ char *xberg_doctor_check_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_doctor_check_free(XbergHandle handle);
 
 /**
@@ -8685,6 +9210,7 @@ void xberg_doctor_check_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_doctor_check_name(XbergHandle handle);
 
 /**
@@ -8694,6 +9220,7 @@ char *xberg_doctor_check_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_doctor_check_status(XbergHandle handle);
 
 /**
@@ -8703,6 +9230,7 @@ XbergHandle xberg_doctor_check_status(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_doctor_check_message(XbergHandle handle);
 
 /**
@@ -8711,6 +9239,7 @@ char *xberg_doctor_check_message(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_doctor_check_pass(const char *name, const char *message);
 
 /**
@@ -8719,6 +9248,7 @@ XbergHandle xberg_doctor_check_pass(const char *name, const char *message);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_doctor_check_warn(const char *name, const char *message);
 
 /**
@@ -8727,6 +9257,7 @@ XbergHandle xberg_doctor_check_warn(const char *name, const char *message);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_doctor_check_fail(const char *name, const char *message);
 
 /**
@@ -8735,6 +9266,7 @@ XbergHandle xberg_doctor_check_fail(const char *name, const char *message);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_doctor_check_skip(const char *name, const char *message);
 
 /**
@@ -8743,6 +9275,7 @@ XbergHandle xberg_doctor_check_skip(const char *name, const char *message);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_doctor_report_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_doctor_report_from_json(const char *json);
 
 /**
@@ -8751,6 +9284,7 @@ XbergHandle xberg_doctor_report_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_doctor_report_to_json(XbergHandle handle);
 
 /**
@@ -8758,6 +9292,7 @@ char *xberg_doctor_report_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_doctor_report_free(XbergHandle handle);
 
 /**
@@ -8767,6 +9302,7 @@ void xberg_doctor_report_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_doctor_report_checks(XbergHandle handle);
 
 /**
@@ -8774,6 +9310,7 @@ char *xberg_doctor_report_checks(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_doctor_report_checks_len(XbergHandle handle);
 
 /**
@@ -8784,6 +9321,7 @@ uintptr_t xberg_doctor_report_checks_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_doctor_report_checks_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -8792,6 +9330,7 @@ XbergHandle xberg_doctor_report_checks_get(XbergHandle handle, uintptr_t index);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_doctor_report_is_ok(XbergHandle this_);
 
 #if defined(XBERG_FEATURE_HEURISTICS)
@@ -8801,6 +9340,7 @@ int32_t xberg_doctor_report_is_ok(XbergHandle this_);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_document_boundary_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_boundary_from_json(const char *json);
 #endif
 
@@ -8811,6 +9351,7 @@ XbergHandle xberg_document_boundary_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_document_boundary_to_json(XbergHandle handle);
 #endif
 
@@ -8820,6 +9361,7 @@ char *xberg_document_boundary_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_document_boundary_free(XbergHandle handle);
 #endif
 
@@ -8829,6 +9371,7 @@ void xberg_document_boundary_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_document_boundary_start_page(XbergHandle handle);
 #endif
 
@@ -8838,6 +9381,7 @@ uint32_t xberg_document_boundary_start_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_document_boundary_end_page(XbergHandle handle);
 #endif
 
@@ -8847,6 +9391,7 @@ uint32_t xberg_document_boundary_end_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_document_boundary_confidence(XbergHandle handle);
 #endif
 
@@ -8858,6 +9403,7 @@ float xberg_document_boundary_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_boundary_reason(XbergHandle handle);
 #endif
 
@@ -8867,6 +9413,7 @@ XbergHandle xberg_document_boundary_reason(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_document_counts_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_counts_from_json(const char *json);
 
 /**
@@ -8875,6 +9422,7 @@ XbergHandle xberg_document_counts_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_document_counts_to_json(XbergHandle handle);
 
 /**
@@ -8882,6 +9430,7 @@ char *xberg_document_counts_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_document_counts_free(XbergHandle handle);
 
 /**
@@ -8889,6 +9438,7 @@ void xberg_document_counts_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_document_counts_pages(XbergHandle handle);
 
 /**
@@ -8896,6 +9446,7 @@ uintptr_t xberg_document_counts_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_document_counts_tables(XbergHandle handle);
 
 /**
@@ -8903,6 +9454,7 @@ uintptr_t xberg_document_counts_tables(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_document_counts_images(XbergHandle handle);
 
 /**
@@ -8911,6 +9463,7 @@ uintptr_t xberg_document_counts_images(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_document_node_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_node_from_json(const char *json);
 
 /**
@@ -8919,6 +9472,7 @@ XbergHandle xberg_document_node_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_document_node_to_json(XbergHandle handle);
 
 /**
@@ -8926,6 +9480,7 @@ char *xberg_document_node_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_document_node_free(XbergHandle handle);
 
 /**
@@ -8935,6 +9490,7 @@ void xberg_document_node_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_node_id(XbergHandle handle);
 
 /**
@@ -8944,6 +9500,7 @@ char *xberg_document_node_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_node_content(XbergHandle handle);
 
 /**
@@ -8951,6 +9508,7 @@ XbergHandle xberg_document_node_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_document_node_parent(XbergHandle handle);
 
 /**
@@ -8964,6 +9522,7 @@ uint32_t xberg_document_node_parent(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_document_node_has_parent(XbergHandle handle);
 
 /**
@@ -8973,6 +9532,7 @@ int32_t xberg_document_node_has_parent(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_node_children(XbergHandle handle);
 
 /**
@@ -8982,6 +9542,7 @@ char *xberg_document_node_children(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_node_content_layer(XbergHandle handle);
 
 /**
@@ -8989,6 +9550,7 @@ XbergHandle xberg_document_node_content_layer(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_document_node_page(XbergHandle handle);
 
 /**
@@ -9002,6 +9564,7 @@ uint32_t xberg_document_node_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_document_node_has_page(XbergHandle handle);
 
 /**
@@ -9009,6 +9572,7 @@ int32_t xberg_document_node_has_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_document_node_page_end(XbergHandle handle);
 
 /**
@@ -9022,6 +9586,7 @@ uint32_t xberg_document_node_page_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_document_node_has_page_end(XbergHandle handle);
 
 /**
@@ -9031,6 +9596,7 @@ int32_t xberg_document_node_has_page_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_node_bbox(XbergHandle handle);
 
 /**
@@ -9040,6 +9606,7 @@ XbergHandle xberg_document_node_bbox(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_node_annotations(XbergHandle handle);
 
 /**
@@ -9047,6 +9614,7 @@ char *xberg_document_node_annotations(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_document_node_annotations_len(XbergHandle handle);
 
 /**
@@ -9057,6 +9625,7 @@ uintptr_t xberg_document_node_annotations_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_node_annotations_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -9066,6 +9635,7 @@ XbergHandle xberg_document_node_annotations_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_node_attributes(XbergHandle handle);
 
 /**
@@ -9074,6 +9644,7 @@ char *xberg_document_node_attributes(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_document_relationship_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_relationship_from_json(const char *json);
 
 /**
@@ -9082,6 +9653,7 @@ XbergHandle xberg_document_relationship_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_document_relationship_to_json(XbergHandle handle);
 
 /**
@@ -9089,6 +9661,7 @@ char *xberg_document_relationship_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_document_relationship_free(XbergHandle handle);
 
 /**
@@ -9096,6 +9669,7 @@ void xberg_document_relationship_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_document_relationship_source(XbergHandle handle);
 
 /**
@@ -9103,6 +9677,7 @@ uint32_t xberg_document_relationship_source(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_document_relationship_target(XbergHandle handle);
 
 /**
@@ -9112,6 +9687,7 @@ uint32_t xberg_document_relationship_target(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_relationship_kind(XbergHandle handle);
 
 /**
@@ -9120,6 +9696,7 @@ XbergHandle xberg_document_relationship_kind(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_document_revision_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_revision_from_json(const char *json);
 
 /**
@@ -9128,6 +9705,7 @@ XbergHandle xberg_document_revision_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_document_revision_to_json(XbergHandle handle);
 
 /**
@@ -9135,6 +9713,7 @@ char *xberg_document_revision_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_document_revision_free(XbergHandle handle);
 
 /**
@@ -9144,6 +9723,7 @@ void xberg_document_revision_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_revision_revision_id(XbergHandle handle);
 
 /**
@@ -9153,6 +9733,7 @@ char *xberg_document_revision_revision_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_revision_author(XbergHandle handle);
 
 /**
@@ -9162,6 +9743,7 @@ char *xberg_document_revision_author(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_revision_timestamp(XbergHandle handle);
 
 /**
@@ -9171,6 +9753,7 @@ char *xberg_document_revision_timestamp(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_revision_kind(XbergHandle handle);
 
 /**
@@ -9180,6 +9763,7 @@ XbergHandle xberg_document_revision_kind(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_revision_anchor(XbergHandle handle);
 
 /**
@@ -9189,6 +9773,7 @@ XbergHandle xberg_document_revision_anchor(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_revision_delta(XbergHandle handle);
 
 /**
@@ -9197,6 +9782,7 @@ XbergHandle xberg_document_revision_delta(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_document_structure_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_structure_from_json(const char *json);
 
 /**
@@ -9205,6 +9791,7 @@ XbergHandle xberg_document_structure_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_document_structure_to_json(XbergHandle handle);
 
 /**
@@ -9212,6 +9799,7 @@ char *xberg_document_structure_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_document_structure_free(XbergHandle handle);
 
 /**
@@ -9221,6 +9809,7 @@ void xberg_document_structure_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_structure_nodes(XbergHandle handle);
 
 /**
@@ -9228,6 +9817,7 @@ char *xberg_document_structure_nodes(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_document_structure_nodes_len(XbergHandle handle);
 
 /**
@@ -9238,6 +9828,7 @@ uintptr_t xberg_document_structure_nodes_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_structure_nodes_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -9247,6 +9838,7 @@ XbergHandle xberg_document_structure_nodes_get(XbergHandle handle, uintptr_t ind
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_structure_source_format(XbergHandle handle);
 
 /**
@@ -9256,6 +9848,7 @@ char *xberg_document_structure_source_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_structure_relationships(XbergHandle handle);
 
 /**
@@ -9263,6 +9856,7 @@ char *xberg_document_structure_relationships(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_document_structure_relationships_len(XbergHandle handle);
 
 /**
@@ -9273,6 +9867,7 @@ uintptr_t xberg_document_structure_relationships_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_structure_relationships_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -9282,6 +9877,7 @@ XbergHandle xberg_document_structure_relationships_get(XbergHandle handle, uintp
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_structure_node_types(XbergHandle handle);
 
 /**
@@ -9315,6 +9911,7 @@ char *xberg_document_structure_node_types(XbergHandle handle);
  * assert!(structure.node_types.contains(&"paragraph".to_string()));
  * \endcode
  */
+XBERG_INTERNAL
 void xberg_document_structure_finalize_node_types(XbergHandle this_);
 
 /**
@@ -9322,12 +9919,14 @@ void xberg_document_structure_finalize_node_types(XbergHandle this_);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_document_structure_is_empty(XbergHandle this_);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_structure_default(void);
 
 /**
@@ -9336,6 +9935,7 @@ XbergHandle xberg_document_structure_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_document_summary_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_summary_from_json(const char *json);
 
 /**
@@ -9344,6 +9944,7 @@ XbergHandle xberg_document_summary_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_document_summary_to_json(XbergHandle handle);
 
 /**
@@ -9351,6 +9952,7 @@ char *xberg_document_summary_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_document_summary_free(XbergHandle handle);
 
 /**
@@ -9360,6 +9962,7 @@ void xberg_document_summary_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_document_summary_text(XbergHandle handle);
 
 /**
@@ -9369,6 +9972,7 @@ char *xberg_document_summary_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_document_summary_strategy(XbergHandle handle);
 
 /**
@@ -9376,6 +9980,7 @@ XbergHandle xberg_document_summary_strategy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_document_summary_token_count(XbergHandle handle);
 
 /**
@@ -9389,6 +9994,7 @@ uint32_t xberg_document_summary_token_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_document_summary_has_token_count(XbergHandle handle);
 
 /**
@@ -9397,6 +10003,7 @@ int32_t xberg_document_summary_has_token_count(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_docx_app_properties_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_docx_app_properties_from_json(const char *json);
 
 /**
@@ -9405,6 +10012,7 @@ XbergHandle xberg_docx_app_properties_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_docx_app_properties_to_json(XbergHandle handle);
 
 /**
@@ -9412,6 +10020,7 @@ char *xberg_docx_app_properties_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_docx_app_properties_free(XbergHandle handle);
 
 /**
@@ -9421,6 +10030,7 @@ void xberg_docx_app_properties_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_docx_app_properties_application(XbergHandle handle);
 
 /**
@@ -9430,6 +10040,7 @@ char *xberg_docx_app_properties_application(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_docx_app_properties_app_version(XbergHandle handle);
 
 /**
@@ -9439,6 +10050,7 @@ char *xberg_docx_app_properties_app_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_docx_app_properties_template(XbergHandle handle);
 
 /**
@@ -9446,6 +10058,7 @@ char *xberg_docx_app_properties_template(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_total_time(XbergHandle handle);
 
 /**
@@ -9459,6 +10072,7 @@ int32_t xberg_docx_app_properties_total_time(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_total_time(XbergHandle handle);
 
 /**
@@ -9466,6 +10080,7 @@ int32_t xberg_docx_app_properties_has_total_time(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_pages(XbergHandle handle);
 
 /**
@@ -9479,6 +10094,7 @@ int32_t xberg_docx_app_properties_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_pages(XbergHandle handle);
 
 /**
@@ -9486,6 +10102,7 @@ int32_t xberg_docx_app_properties_has_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_words(XbergHandle handle);
 
 /**
@@ -9499,6 +10116,7 @@ int32_t xberg_docx_app_properties_words(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_words(XbergHandle handle);
 
 /**
@@ -9506,6 +10124,7 @@ int32_t xberg_docx_app_properties_has_words(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_characters(XbergHandle handle);
 
 /**
@@ -9519,6 +10138,7 @@ int32_t xberg_docx_app_properties_characters(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_characters(XbergHandle handle);
 
 /**
@@ -9526,6 +10146,7 @@ int32_t xberg_docx_app_properties_has_characters(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_characters_with_spaces(XbergHandle handle);
 
 /**
@@ -9539,6 +10160,7 @@ int32_t xberg_docx_app_properties_characters_with_spaces(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_characters_with_spaces(XbergHandle handle);
 
 /**
@@ -9546,6 +10168,7 @@ int32_t xberg_docx_app_properties_has_characters_with_spaces(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_lines(XbergHandle handle);
 
 /**
@@ -9559,6 +10182,7 @@ int32_t xberg_docx_app_properties_lines(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_lines(XbergHandle handle);
 
 /**
@@ -9566,6 +10190,7 @@ int32_t xberg_docx_app_properties_has_lines(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_paragraphs(XbergHandle handle);
 
 /**
@@ -9579,6 +10204,7 @@ int32_t xberg_docx_app_properties_paragraphs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_paragraphs(XbergHandle handle);
 
 /**
@@ -9588,6 +10214,7 @@ int32_t xberg_docx_app_properties_has_paragraphs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_docx_app_properties_company(XbergHandle handle);
 
 /**
@@ -9595,6 +10222,7 @@ char *xberg_docx_app_properties_company(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_doc_security(XbergHandle handle);
 
 /**
@@ -9608,6 +10236,7 @@ int32_t xberg_docx_app_properties_doc_security(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_doc_security(XbergHandle handle);
 
 /**
@@ -9615,6 +10244,7 @@ int32_t xberg_docx_app_properties_has_doc_security(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_scale_crop(XbergHandle handle);
 
 /**
@@ -9628,6 +10258,7 @@ int32_t xberg_docx_app_properties_scale_crop(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_scale_crop(XbergHandle handle);
 
 /**
@@ -9635,6 +10266,7 @@ int32_t xberg_docx_app_properties_has_scale_crop(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_links_up_to_date(XbergHandle handle);
 
 /**
@@ -9648,6 +10280,7 @@ int32_t xberg_docx_app_properties_links_up_to_date(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_links_up_to_date(XbergHandle handle);
 
 /**
@@ -9655,6 +10288,7 @@ int32_t xberg_docx_app_properties_has_links_up_to_date(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_shared_doc(XbergHandle handle);
 
 /**
@@ -9668,6 +10302,7 @@ int32_t xberg_docx_app_properties_shared_doc(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_shared_doc(XbergHandle handle);
 
 /**
@@ -9675,6 +10310,7 @@ int32_t xberg_docx_app_properties_has_shared_doc(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_hyperlinks_changed(XbergHandle handle);
 
 /**
@@ -9688,6 +10324,7 @@ int32_t xberg_docx_app_properties_hyperlinks_changed(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_docx_app_properties_has_hyperlinks_changed(XbergHandle handle);
 
 /**
@@ -9696,6 +10333,7 @@ int32_t xberg_docx_app_properties_has_hyperlinks_changed(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_docx_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_docx_metadata_from_json(const char *json);
 
 /**
@@ -9704,6 +10342,7 @@ XbergHandle xberg_docx_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_docx_metadata_to_json(XbergHandle handle);
 
 /**
@@ -9711,6 +10350,7 @@ char *xberg_docx_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_docx_metadata_free(XbergHandle handle);
 
 /**
@@ -9720,6 +10360,7 @@ void xberg_docx_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_docx_metadata_core_properties(XbergHandle handle);
 
 /**
@@ -9729,6 +10370,7 @@ XbergHandle xberg_docx_metadata_core_properties(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_docx_metadata_app_properties(XbergHandle handle);
 
 /**
@@ -9738,6 +10380,7 @@ XbergHandle xberg_docx_metadata_app_properties(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_docx_metadata_custom_properties(XbergHandle handle);
 
 /**
@@ -9745,6 +10388,7 @@ char *xberg_docx_metadata_custom_properties(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_drawing_set_text_free(XbergHandle handle);
 
 /**
@@ -9757,6 +10401,7 @@ void xberg_drawing_set_text_free(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 double xberg_drawing_set_text_parse_dimension(const char *text);
 
 /**
@@ -9769,6 +10414,7 @@ double xberg_drawing_set_text_parse_dimension(const char *text);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_drawing_set_text_parse_dimension_has_result(const char *text);
 
 /**
@@ -9780,6 +10426,7 @@ int32_t xberg_drawing_set_text_parse_dimension_has_result(const char *text);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_drawing_set_text_parse_scale(const char *text);
 
 /**
@@ -9789,6 +10436,7 @@ XbergHandle xberg_drawing_set_text_parse_scale(const char *text);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_drawing_set_text_parse_sheet_number(const char *text);
 
 /**
@@ -9799,6 +10447,7 @@ char *xberg_drawing_set_text_parse_sheet_number(const char *text);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_drawing_set_text_parse_revision(const char *text);
 
 /**
@@ -9809,6 +10458,7 @@ char *xberg_drawing_set_text_parse_revision(const char *text);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_drawing_set_text_parse_title_block(const char *text);
 
 /**
@@ -9817,6 +10467,7 @@ XbergHandle xberg_drawing_set_text_parse_title_block(const char *text);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_dxf_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_dxf_metadata_from_json(const char *json);
 
 /**
@@ -9825,6 +10476,7 @@ XbergHandle xberg_dxf_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_dxf_metadata_to_json(XbergHandle handle);
 
 /**
@@ -9832,6 +10484,7 @@ char *xberg_dxf_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_dxf_metadata_free(XbergHandle handle);
 
 /**
@@ -9841,6 +10494,7 @@ void xberg_dxf_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_dxf_metadata_version(XbergHandle handle);
 
 /**
@@ -9850,6 +10504,7 @@ char *xberg_dxf_metadata_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_dxf_metadata_code_page(XbergHandle handle);
 
 /**
@@ -9857,6 +10512,7 @@ char *xberg_dxf_metadata_code_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_dxf_metadata_units(XbergHandle handle);
 
 /**
@@ -9870,6 +10526,7 @@ int32_t xberg_dxf_metadata_units(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_dxf_metadata_has_units(XbergHandle handle);
 
 /**
@@ -9879,6 +10536,7 @@ int32_t xberg_dxf_metadata_has_units(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_dxf_metadata_bounds(XbergHandle handle);
 
 /**
@@ -9886,6 +10544,7 @@ char *xberg_dxf_metadata_bounds(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_dxf_metadata_entity_count(XbergHandle handle);
 
 /**
@@ -9895,6 +10554,7 @@ uint64_t xberg_dxf_metadata_entity_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_dxf_metadata_entity_types(XbergHandle handle);
 
 /**
@@ -9904,6 +10564,7 @@ char *xberg_dxf_metadata_entity_types(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_dxf_metadata_layers(XbergHandle handle);
 
 /**
@@ -9913,6 +10574,7 @@ char *xberg_dxf_metadata_layers(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_dxf_metadata_block_references(XbergHandle handle);
 
 /**
@@ -9920,6 +10582,7 @@ char *xberg_dxf_metadata_block_references(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_dxf_metadata_text_entity_count(XbergHandle handle);
 
 /**
@@ -9928,6 +10591,7 @@ uint64_t xberg_dxf_metadata_text_entity_count(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_element_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_element_from_json(const char *json);
 
 /**
@@ -9936,6 +10600,7 @@ XbergHandle xberg_element_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_element_to_json(XbergHandle handle);
 
 /**
@@ -9943,6 +10608,7 @@ char *xberg_element_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_element_free(XbergHandle handle);
 
 /**
@@ -9952,6 +10618,7 @@ void xberg_element_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_element_element_id(XbergHandle handle);
 
 /**
@@ -9961,6 +10628,7 @@ char *xberg_element_element_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_element_element_type(XbergHandle handle);
 
 /**
@@ -9970,6 +10638,7 @@ XbergHandle xberg_element_element_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_element_text(XbergHandle handle);
 
 /**
@@ -9979,6 +10648,7 @@ char *xberg_element_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_element_metadata(XbergHandle handle);
 
 /**
@@ -9987,6 +10657,7 @@ XbergHandle xberg_element_metadata(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_element_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_element_metadata_from_json(const char *json);
 
 /**
@@ -9995,6 +10666,7 @@ XbergHandle xberg_element_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_element_metadata_to_json(XbergHandle handle);
 
 /**
@@ -10002,6 +10674,7 @@ char *xberg_element_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_element_metadata_free(XbergHandle handle);
 
 /**
@@ -10009,6 +10682,7 @@ void xberg_element_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_element_metadata_page_number(XbergHandle handle);
 
 /**
@@ -10022,6 +10696,7 @@ uint32_t xberg_element_metadata_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_element_metadata_has_page_number(XbergHandle handle);
 
 /**
@@ -10031,6 +10706,7 @@ int32_t xberg_element_metadata_has_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_element_metadata_filename(XbergHandle handle);
 
 /**
@@ -10040,6 +10716,7 @@ char *xberg_element_metadata_filename(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_element_metadata_coordinates(XbergHandle handle);
 
 /**
@@ -10047,6 +10724,7 @@ XbergHandle xberg_element_metadata_coordinates(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_element_metadata_element_index(XbergHandle handle);
 
 /**
@@ -10060,6 +10738,7 @@ uintptr_t xberg_element_metadata_element_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_element_metadata_has_element_index(XbergHandle handle);
 
 /**
@@ -10069,6 +10748,7 @@ int32_t xberg_element_metadata_has_element_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_element_metadata_additional(XbergHandle handle);
 
 /**
@@ -10077,6 +10757,7 @@ char *xberg_element_metadata_additional(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_email_attachment_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_email_attachment_from_json(const char *json);
 
 /**
@@ -10085,6 +10766,7 @@ XbergHandle xberg_email_attachment_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_email_attachment_to_json(XbergHandle handle);
 
 /**
@@ -10092,6 +10774,7 @@ char *xberg_email_attachment_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_email_attachment_free(XbergHandle handle);
 
 /**
@@ -10101,6 +10784,7 @@ void xberg_email_attachment_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_attachment_name(XbergHandle handle);
 
 /**
@@ -10110,6 +10794,7 @@ char *xberg_email_attachment_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_attachment_filename(XbergHandle handle);
 
 /**
@@ -10119,6 +10804,7 @@ char *xberg_email_attachment_filename(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_attachment_mime_type(XbergHandle handle);
 
 /**
@@ -10126,6 +10812,7 @@ char *xberg_email_attachment_mime_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_email_attachment_size(XbergHandle handle);
 
 /**
@@ -10139,6 +10826,7 @@ uintptr_t xberg_email_attachment_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_email_attachment_has_size(XbergHandle handle);
 
 /**
@@ -10146,6 +10834,7 @@ int32_t xberg_email_attachment_has_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_email_attachment_is_image(XbergHandle handle);
 
 /**
@@ -10155,6 +10844,7 @@ int32_t xberg_email_attachment_is_image(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint8_t *xberg_email_attachment_data(XbergHandle handle, uintptr_t *out_len);
 
 /**
@@ -10163,6 +10853,7 @@ uint8_t *xberg_email_attachment_data(XbergHandle handle, uintptr_t *out_len);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_email_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_email_config_from_json(const char *json);
 
 /**
@@ -10171,6 +10862,7 @@ XbergHandle xberg_email_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_email_config_to_json(XbergHandle handle);
 
 /**
@@ -10178,6 +10870,7 @@ char *xberg_email_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_email_config_free(XbergHandle handle);
 
 /**
@@ -10185,6 +10878,7 @@ void xberg_email_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_email_config_msg_fallback_codepage(XbergHandle handle);
 
 /**
@@ -10198,6 +10892,7 @@ uint32_t xberg_email_config_msg_fallback_codepage(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_email_config_has_msg_fallback_codepage(XbergHandle handle);
 
 /**
@@ -10206,6 +10901,7 @@ int32_t xberg_email_config_has_msg_fallback_codepage(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_email_extraction_result_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_email_extraction_result_from_json(const char *json);
 
 /**
@@ -10214,6 +10910,7 @@ XbergHandle xberg_email_extraction_result_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_to_json(XbergHandle handle);
 
 /**
@@ -10221,6 +10918,7 @@ char *xberg_email_extraction_result_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_email_extraction_result_free(XbergHandle handle);
 
 /**
@@ -10230,6 +10928,7 @@ void xberg_email_extraction_result_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_subject(XbergHandle handle);
 
 /**
@@ -10239,6 +10938,7 @@ char *xberg_email_extraction_result_subject(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_from_email(XbergHandle handle);
 
 /**
@@ -10248,6 +10948,7 @@ char *xberg_email_extraction_result_from_email(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_to_emails(XbergHandle handle);
 
 /**
@@ -10257,6 +10958,7 @@ char *xberg_email_extraction_result_to_emails(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_cc_emails(XbergHandle handle);
 
 /**
@@ -10266,6 +10968,7 @@ char *xberg_email_extraction_result_cc_emails(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_bcc_emails(XbergHandle handle);
 
 /**
@@ -10275,6 +10978,7 @@ char *xberg_email_extraction_result_bcc_emails(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_date(XbergHandle handle);
 
 /**
@@ -10284,6 +10988,7 @@ char *xberg_email_extraction_result_date(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_message_id(XbergHandle handle);
 
 /**
@@ -10293,6 +10998,7 @@ char *xberg_email_extraction_result_message_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_plain_text(XbergHandle handle);
 
 /**
@@ -10302,6 +11008,7 @@ char *xberg_email_extraction_result_plain_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_html_content(XbergHandle handle);
 
 /**
@@ -10311,6 +11018,7 @@ char *xberg_email_extraction_result_html_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_content(XbergHandle handle);
 
 /**
@@ -10320,6 +11028,7 @@ char *xberg_email_extraction_result_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_attachments(XbergHandle handle);
 
 /**
@@ -10327,6 +11036,7 @@ char *xberg_email_extraction_result_attachments(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_email_extraction_result_attachments_len(XbergHandle handle);
 
 /**
@@ -10337,6 +11047,7 @@ uintptr_t xberg_email_extraction_result_attachments_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_email_extraction_result_attachments_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -10346,6 +11057,7 @@ XbergHandle xberg_email_extraction_result_attachments_get(XbergHandle handle, ui
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_extraction_result_metadata(XbergHandle handle);
 
 /**
@@ -10354,6 +11066,7 @@ char *xberg_email_extraction_result_metadata(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_email_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_email_metadata_from_json(const char *json);
 
 /**
@@ -10362,6 +11075,7 @@ XbergHandle xberg_email_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_email_metadata_to_json(XbergHandle handle);
 
 /**
@@ -10369,6 +11083,7 @@ char *xberg_email_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_email_metadata_free(XbergHandle handle);
 
 /**
@@ -10378,6 +11093,7 @@ void xberg_email_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_metadata_from_email(XbergHandle handle);
 
 /**
@@ -10387,6 +11103,7 @@ char *xberg_email_metadata_from_email(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_metadata_from_name(XbergHandle handle);
 
 /**
@@ -10396,6 +11113,7 @@ char *xberg_email_metadata_from_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_metadata_to_emails(XbergHandle handle);
 
 /**
@@ -10405,6 +11123,7 @@ char *xberg_email_metadata_to_emails(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_metadata_cc_emails(XbergHandle handle);
 
 /**
@@ -10414,6 +11133,7 @@ char *xberg_email_metadata_cc_emails(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_metadata_bcc_emails(XbergHandle handle);
 
 /**
@@ -10423,6 +11143,7 @@ char *xberg_email_metadata_bcc_emails(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_metadata_message_id(XbergHandle handle);
 
 /**
@@ -10432,6 +11153,7 @@ char *xberg_email_metadata_message_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_email_metadata_attachments(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -10441,6 +11163,7 @@ char *xberg_email_metadata_attachments(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_embedded_changes_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedded_changes_from_json(const char *json);
 #endif
 
@@ -10451,6 +11174,7 @@ XbergHandle xberg_embedded_changes_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_embedded_changes_to_json(XbergHandle handle);
 #endif
 
@@ -10460,6 +11184,7 @@ char *xberg_embedded_changes_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_embedded_changes_free(XbergHandle handle);
 #endif
 
@@ -10471,6 +11196,7 @@ void xberg_embedded_changes_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_embedded_changes_added(XbergHandle handle);
 #endif
 
@@ -10479,6 +11205,7 @@ char *xberg_embedded_changes_added(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embedded_changes_added_len(XbergHandle handle);
 
 /**
@@ -10489,6 +11216,7 @@ uintptr_t xberg_embedded_changes_added_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedded_changes_added_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -10499,6 +11227,7 @@ XbergHandle xberg_embedded_changes_added_get(XbergHandle handle, uintptr_t index
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_embedded_changes_removed(XbergHandle handle);
 #endif
 
@@ -10507,6 +11236,7 @@ char *xberg_embedded_changes_removed(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embedded_changes_removed_len(XbergHandle handle);
 
 /**
@@ -10517,6 +11247,7 @@ uintptr_t xberg_embedded_changes_removed_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedded_changes_removed_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -10527,6 +11258,7 @@ XbergHandle xberg_embedded_changes_removed_get(XbergHandle handle, uintptr_t ind
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_embedded_changes_changed(XbergHandle handle);
 #endif
 
@@ -10535,6 +11267,7 @@ char *xberg_embedded_changes_changed(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embedded_changes_changed_len(XbergHandle handle);
 
 /**
@@ -10545,6 +11278,7 @@ uintptr_t xberg_embedded_changes_changed_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedded_changes_changed_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -10554,6 +11288,7 @@ XbergHandle xberg_embedded_changes_changed_get(XbergHandle handle, uintptr_t ind
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_embedded_diff_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedded_diff_from_json(const char *json);
 #endif
 
@@ -10564,6 +11299,7 @@ XbergHandle xberg_embedded_diff_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_embedded_diff_to_json(XbergHandle handle);
 #endif
 
@@ -10573,6 +11309,7 @@ char *xberg_embedded_diff_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_embedded_diff_free(XbergHandle handle);
 #endif
 
@@ -10584,6 +11321,7 @@ void xberg_embedded_diff_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_embedded_diff_path(XbergHandle handle);
 #endif
 
@@ -10595,6 +11333,7 @@ char *xberg_embedded_diff_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedded_diff_diff(XbergHandle handle);
 #endif
 
@@ -10605,6 +11344,7 @@ XbergHandle xberg_embedded_diff_diff(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_embedded_file_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedded_file_from_json(const char *json);
 #endif
 
@@ -10615,6 +11355,7 @@ XbergHandle xberg_embedded_file_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_embedded_file_to_json(XbergHandle handle);
 #endif
 
@@ -10624,6 +11365,7 @@ char *xberg_embedded_file_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_embedded_file_free(XbergHandle handle);
 #endif
 
@@ -10635,6 +11377,7 @@ void xberg_embedded_file_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_embedded_file_name(XbergHandle handle);
 #endif
 
@@ -10646,6 +11389,7 @@ char *xberg_embedded_file_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint8_t *xberg_embedded_file_data(XbergHandle handle, uintptr_t *out_len);
 #endif
 
@@ -10655,6 +11399,7 @@ uint8_t *xberg_embedded_file_data(XbergHandle handle, uintptr_t *out_len);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embedded_file_compressed_size(XbergHandle handle);
 #endif
 
@@ -10666,6 +11411,7 @@ uintptr_t xberg_embedded_file_compressed_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_embedded_file_mime_type(XbergHandle handle);
 #endif
 
@@ -10699,6 +11445,7 @@ void xberg_embedding_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedding_config_model(XbergHandle handle);
 
 /**
@@ -10706,6 +11453,7 @@ XbergHandle xberg_embedding_config_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_embedding_config_normalize(XbergHandle handle);
 
 /**
@@ -10713,6 +11461,7 @@ int32_t xberg_embedding_config_normalize(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embedding_config_batch_size(XbergHandle handle);
 
 /**
@@ -10720,6 +11469,7 @@ uintptr_t xberg_embedding_config_batch_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_embedding_config_show_download_progress(XbergHandle handle);
 
 /**
@@ -10729,6 +11479,7 @@ int32_t xberg_embedding_config_show_download_progress(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_embedding_config_cache_dir(XbergHandle handle);
 
 /**
@@ -10738,6 +11489,7 @@ char *xberg_embedding_config_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedding_config_acceleration(XbergHandle handle);
 
 /**
@@ -10745,6 +11497,7 @@ XbergHandle xberg_embedding_config_acceleration(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_embedding_config_embed_timeout_secs(XbergHandle handle);
 
 /**
@@ -10752,6 +11505,7 @@ uint64_t xberg_embedding_config_embed_timeout_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embedding_config_max_sequence_length(XbergHandle handle);
 
 /**
@@ -10765,6 +11519,7 @@ uintptr_t xberg_embedding_config_max_sequence_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_embedding_config_has_max_sequence_length(XbergHandle handle);
 
 /**
@@ -10772,6 +11527,7 @@ int32_t xberg_embedding_config_has_max_sequence_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embedding_config_dimensions(XbergHandle handle);
 
 /**
@@ -10785,12 +11541,14 @@ uintptr_t xberg_embedding_config_dimensions(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_embedding_config_has_dimensions(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_embedding_config_default(void);
 
 /**
@@ -10799,6 +11557,7 @@ XbergHandle xberg_embedding_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_entity_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_entity_from_json(const char *json);
 
 /**
@@ -10807,6 +11566,7 @@ XbergHandle xberg_entity_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_entity_to_json(XbergHandle handle);
 
 /**
@@ -10814,6 +11574,7 @@ char *xberg_entity_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_entity_free(XbergHandle handle);
 
 /**
@@ -10823,6 +11584,7 @@ void xberg_entity_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_entity_category(XbergHandle handle);
 
 /**
@@ -10832,6 +11594,7 @@ XbergHandle xberg_entity_category(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_entity_text(XbergHandle handle);
 
 /**
@@ -10839,6 +11602,7 @@ char *xberg_entity_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_entity_start(XbergHandle handle);
 
 /**
@@ -10846,6 +11610,7 @@ uint32_t xberg_entity_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_entity_end(XbergHandle handle);
 
 /**
@@ -10853,6 +11618,7 @@ uint32_t xberg_entity_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_entity_confidence(XbergHandle handle);
 
 /**
@@ -10866,6 +11632,7 @@ float xberg_entity_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_entity_has_confidence(XbergHandle handle);
 
 /**
@@ -10874,6 +11641,7 @@ int32_t xberg_entity_has_confidence(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_epub_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_epub_metadata_from_json(const char *json);
 
 /**
@@ -10882,6 +11650,7 @@ XbergHandle xberg_epub_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_epub_metadata_to_json(XbergHandle handle);
 
 /**
@@ -10889,6 +11658,7 @@ char *xberg_epub_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_epub_metadata_free(XbergHandle handle);
 
 /**
@@ -10898,6 +11668,7 @@ void xberg_epub_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_epub_metadata_coverage(XbergHandle handle);
 
 /**
@@ -10907,6 +11678,7 @@ char *xberg_epub_metadata_coverage(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_epub_metadata_dc_format(XbergHandle handle);
 
 /**
@@ -10916,6 +11688,7 @@ char *xberg_epub_metadata_dc_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_epub_metadata_relation(XbergHandle handle);
 
 /**
@@ -10925,6 +11698,7 @@ char *xberg_epub_metadata_relation(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_epub_metadata_source(XbergHandle handle);
 
 /**
@@ -10934,6 +11708,7 @@ char *xberg_epub_metadata_source(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_epub_metadata_dc_type(XbergHandle handle);
 
 /**
@@ -10943,6 +11718,7 @@ char *xberg_epub_metadata_dc_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_epub_metadata_cover_image(XbergHandle handle);
 
 /**
@@ -10951,6 +11727,7 @@ char *xberg_epub_metadata_cover_image(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_excel_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_excel_metadata_from_json(const char *json);
 
 /**
@@ -10959,6 +11736,7 @@ XbergHandle xberg_excel_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_excel_metadata_to_json(XbergHandle handle);
 
 /**
@@ -10966,6 +11744,7 @@ char *xberg_excel_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_excel_metadata_free(XbergHandle handle);
 
 /**
@@ -10973,6 +11752,7 @@ void xberg_excel_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_excel_metadata_sheet_count(XbergHandle handle);
 
 /**
@@ -10986,6 +11766,7 @@ uint32_t xberg_excel_metadata_sheet_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_excel_metadata_has_sheet_count(XbergHandle handle);
 
 /**
@@ -10995,6 +11776,7 @@ int32_t xberg_excel_metadata_has_sheet_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_excel_metadata_sheet_names(XbergHandle handle);
 
 /**
@@ -11003,6 +11785,7 @@ char *xberg_excel_metadata_sheet_names(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_excel_sheet_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_excel_sheet_from_json(const char *json);
 
 /**
@@ -11011,6 +11794,7 @@ XbergHandle xberg_excel_sheet_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_excel_sheet_to_json(XbergHandle handle);
 
 /**
@@ -11018,6 +11802,7 @@ char *xberg_excel_sheet_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_excel_sheet_free(XbergHandle handle);
 
 /**
@@ -11027,6 +11812,7 @@ void xberg_excel_sheet_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_excel_sheet_name(XbergHandle handle);
 
 /**
@@ -11036,6 +11822,7 @@ char *xberg_excel_sheet_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_excel_sheet_markdown(XbergHandle handle);
 
 /**
@@ -11043,6 +11830,7 @@ char *xberg_excel_sheet_markdown(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_excel_sheet_row_count(XbergHandle handle);
 
 /**
@@ -11050,6 +11838,7 @@ uintptr_t xberg_excel_sheet_row_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_excel_sheet_col_count(XbergHandle handle);
 
 /**
@@ -11057,6 +11846,7 @@ uintptr_t xberg_excel_sheet_col_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_excel_sheet_cell_count(XbergHandle handle);
 
 /**
@@ -11065,6 +11855,7 @@ uintptr_t xberg_excel_sheet_cell_count(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_excel_workbook_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_excel_workbook_from_json(const char *json);
 
 /**
@@ -11073,6 +11864,7 @@ XbergHandle xberg_excel_workbook_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_excel_workbook_to_json(XbergHandle handle);
 
 /**
@@ -11080,6 +11872,7 @@ char *xberg_excel_workbook_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_excel_workbook_free(XbergHandle handle);
 
 /**
@@ -11089,6 +11882,7 @@ void xberg_excel_workbook_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_excel_workbook_sheets(XbergHandle handle);
 
 /**
@@ -11096,6 +11890,7 @@ char *xberg_excel_workbook_sheets(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_excel_workbook_sheets_len(XbergHandle handle);
 
 /**
@@ -11106,6 +11901,7 @@ uintptr_t xberg_excel_workbook_sheets_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_excel_workbook_sheets_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11115,6 +11911,7 @@ XbergHandle xberg_excel_workbook_sheets_get(XbergHandle handle, uintptr_t index)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_excel_workbook_metadata(XbergHandle handle);
 
 /**
@@ -11124,6 +11921,7 @@ char *xberg_excel_workbook_metadata(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_excel_workbook_revisions(XbergHandle handle);
 
 /**
@@ -11131,6 +11929,7 @@ char *xberg_excel_workbook_revisions(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_excel_workbook_revisions_len(XbergHandle handle);
 
 /**
@@ -11141,6 +11940,7 @@ uintptr_t xberg_excel_workbook_revisions_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_excel_workbook_revisions_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11149,6 +11949,7 @@ XbergHandle xberg_excel_workbook_revisions_get(XbergHandle handle, uintptr_t ind
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_external_redaction_finding_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_external_redaction_finding_from_json(const char *json);
 
 /**
@@ -11157,6 +11958,7 @@ XbergHandle xberg_external_redaction_finding_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_external_redaction_finding_to_json(XbergHandle handle);
 
 /**
@@ -11164,6 +11966,7 @@ char *xberg_external_redaction_finding_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_external_redaction_finding_free(XbergHandle handle);
 
 /**
@@ -11173,6 +11976,7 @@ void xberg_external_redaction_finding_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_external_redaction_finding_label(XbergHandle handle);
 
 /**
@@ -11182,6 +11986,7 @@ char *xberg_external_redaction_finding_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_external_redaction_finding_text(XbergHandle handle);
 
 /**
@@ -11189,6 +11994,7 @@ char *xberg_external_redaction_finding_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_external_redaction_finding_start(XbergHandle handle);
 
 /**
@@ -11202,6 +12008,7 @@ uint32_t xberg_external_redaction_finding_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_external_redaction_finding_has_start(XbergHandle handle);
 
 /**
@@ -11209,6 +12016,7 @@ int32_t xberg_external_redaction_finding_has_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_external_redaction_finding_end(XbergHandle handle);
 
 /**
@@ -11222,6 +12030,7 @@ uint32_t xberg_external_redaction_finding_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_external_redaction_finding_has_end(XbergHandle handle);
 
 /**
@@ -11229,6 +12038,7 @@ int32_t xberg_external_redaction_finding_has_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_external_redaction_finding_score(XbergHandle handle);
 
 /**
@@ -11242,6 +12052,7 @@ float xberg_external_redaction_finding_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_external_redaction_finding_has_score(XbergHandle handle);
 
 /**
@@ -11258,6 +12069,7 @@ XbergHandle xberg_extract_input_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extract_input_to_json(XbergHandle handle);
 
 /**
@@ -11274,6 +12086,7 @@ void xberg_extract_input_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_input_kind(XbergHandle handle);
 
 /**
@@ -11283,6 +12096,7 @@ XbergHandle xberg_extract_input_kind(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint8_t *xberg_extract_input_bytes(XbergHandle handle, uintptr_t *out_len);
 
 /**
@@ -11292,6 +12106,7 @@ uint8_t *xberg_extract_input_bytes(XbergHandle handle, uintptr_t *out_len);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extract_input_uri(XbergHandle handle);
 
 /**
@@ -11301,6 +12116,7 @@ char *xberg_extract_input_uri(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extract_input_mime_type(XbergHandle handle);
 
 /**
@@ -11310,6 +12126,7 @@ char *xberg_extract_input_mime_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extract_input_filename(XbergHandle handle);
 
 /**
@@ -11319,6 +12136,7 @@ char *xberg_extract_input_filename(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_input_config(XbergHandle handle);
 
 /**
@@ -11326,6 +12144,7 @@ XbergHandle xberg_extract_input_config(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extract_input_use_layout_for_markdown(XbergHandle handle);
 
 /**
@@ -11339,6 +12158,7 @@ int32_t xberg_extract_input_use_layout_for_markdown(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extract_input_has_use_layout_for_markdown(XbergHandle handle);
 
 /**
@@ -11346,6 +12166,7 @@ int32_t xberg_extract_input_has_use_layout_for_markdown(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int64_t xberg_extract_input_pdf_page_limit(XbergHandle handle);
 
 /**
@@ -11359,12 +12180,14 @@ int64_t xberg_extract_input_pdf_page_limit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extract_input_has_pdf_page_limit(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_input_default(void);
 
 /**
@@ -11397,6 +12220,7 @@ XbergHandle xberg_extract_input_from_uri(const char *uri);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_extracted_document_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_from_json(const char *json);
 
 /**
@@ -11405,6 +12229,7 @@ XbergHandle xberg_extracted_document_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_to_json(XbergHandle handle);
 
 /**
@@ -11412,6 +12237,7 @@ char *xberg_extracted_document_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extracted_document_free(XbergHandle handle);
 
 /**
@@ -11421,6 +12247,7 @@ void xberg_extracted_document_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_content(XbergHandle handle);
 
 /**
@@ -11430,6 +12257,7 @@ char *xberg_extracted_document_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_mime_type(XbergHandle handle);
 
 /**
@@ -11439,6 +12267,7 @@ char *xberg_extracted_document_mime_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_metadata(XbergHandle handle);
 
 /**
@@ -11448,6 +12277,7 @@ XbergHandle xberg_extracted_document_metadata(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_extraction_method(XbergHandle handle);
 
 /**
@@ -11457,6 +12287,7 @@ XbergHandle xberg_extracted_document_extraction_method(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_tables(XbergHandle handle);
 
 /**
@@ -11464,6 +12295,7 @@ char *xberg_extracted_document_tables(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_tables_len(XbergHandle handle);
 
 /**
@@ -11474,6 +12306,7 @@ uintptr_t xberg_extracted_document_tables_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_tables_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11483,6 +12316,7 @@ XbergHandle xberg_extracted_document_tables_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_counts(XbergHandle handle);
 
 /**
@@ -11492,6 +12326,7 @@ XbergHandle xberg_extracted_document_counts(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_detected_languages(XbergHandle handle);
 
 /**
@@ -11501,12 +12336,14 @@ char *xberg_extracted_document_detected_languages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_detected_language_confidences(XbergHandle handle);
 
 /**
  * Number of elements in the `detected_language_confidences` list. Returns 0 for `None` or an
  * invalid handle. # Safety `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_detected_language_confidences_len(XbergHandle handle);
 
 /**
@@ -11518,6 +12355,7 @@ uintptr_t xberg_extracted_document_detected_language_confidences_len(XbergHandle
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_detected_language_confidences_get(XbergHandle handle,
                                                                        uintptr_t index);
 
@@ -11528,6 +12366,7 @@ XbergHandle xberg_extracted_document_detected_language_confidences_get(XbergHand
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_chunks(XbergHandle handle);
 
 /**
@@ -11535,6 +12374,7 @@ char *xberg_extracted_document_chunks(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_chunks_len(XbergHandle handle);
 
 /**
@@ -11545,6 +12385,7 @@ uintptr_t xberg_extracted_document_chunks_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_chunks_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11554,6 +12395,7 @@ XbergHandle xberg_extracted_document_chunks_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_images(XbergHandle handle);
 
 /**
@@ -11561,6 +12403,7 @@ char *xberg_extracted_document_images(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_images_len(XbergHandle handle);
 
 /**
@@ -11571,6 +12414,7 @@ uintptr_t xberg_extracted_document_images_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_images_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11580,6 +12424,7 @@ XbergHandle xberg_extracted_document_images_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_pages(XbergHandle handle);
 
 /**
@@ -11587,6 +12432,7 @@ char *xberg_extracted_document_pages(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_pages_len(XbergHandle handle);
 
 /**
@@ -11597,6 +12443,7 @@ uintptr_t xberg_extracted_document_pages_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_pages_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11606,6 +12453,7 @@ XbergHandle xberg_extracted_document_pages_get(XbergHandle handle, uintptr_t ind
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_pdf_page_coordinate_frames(XbergHandle handle);
 
 /**
@@ -11615,6 +12463,7 @@ char *xberg_extracted_document_pdf_page_coordinate_frames(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_ocr_page_coordinate_frames(XbergHandle handle);
 
 /**
@@ -11624,6 +12473,7 @@ char *xberg_extracted_document_ocr_page_coordinate_frames(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_elements(XbergHandle handle);
 
 /**
@@ -11631,6 +12481,7 @@ char *xberg_extracted_document_elements(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_elements_len(XbergHandle handle);
 
 /**
@@ -11641,6 +12492,7 @@ uintptr_t xberg_extracted_document_elements_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_elements_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11650,6 +12502,7 @@ XbergHandle xberg_extracted_document_elements_get(XbergHandle handle, uintptr_t 
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_ocr_elements(XbergHandle handle);
 
 /**
@@ -11657,6 +12510,7 @@ char *xberg_extracted_document_ocr_elements(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_ocr_elements_len(XbergHandle handle);
 
 /**
@@ -11667,6 +12521,7 @@ uintptr_t xberg_extracted_document_ocr_elements_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_ocr_elements_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11676,6 +12531,7 @@ XbergHandle xberg_extracted_document_ocr_elements_get(XbergHandle handle, uintpt
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_document(XbergHandle handle);
 
 /**
@@ -11685,6 +12541,7 @@ XbergHandle xberg_extracted_document_document(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_extracted_keywords(XbergHandle handle);
 
 /**
@@ -11692,6 +12549,7 @@ char *xberg_extracted_document_extracted_keywords(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_extracted_keywords_len(XbergHandle handle);
 
 /**
@@ -11702,6 +12560,7 @@ uintptr_t xberg_extracted_document_extracted_keywords_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_extracted_keywords_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11709,6 +12568,7 @@ XbergHandle xberg_extracted_document_extracted_keywords_get(XbergHandle handle, 
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_extracted_document_quality_score(XbergHandle handle);
 
 /**
@@ -11722,6 +12582,7 @@ double xberg_extracted_document_quality_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_document_has_quality_score(XbergHandle handle);
 
 /**
@@ -11731,6 +12592,7 @@ int32_t xberg_extracted_document_has_quality_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_processing_warnings(XbergHandle handle);
 
 /**
@@ -11738,6 +12600,7 @@ char *xberg_extracted_document_processing_warnings(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_processing_warnings_len(XbergHandle handle);
 
 /**
@@ -11748,6 +12611,7 @@ uintptr_t xberg_extracted_document_processing_warnings_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_processing_warnings_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11757,6 +12621,7 @@ XbergHandle xberg_extracted_document_processing_warnings_get(XbergHandle handle,
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_annotations(XbergHandle handle);
 
 /**
@@ -11764,6 +12629,7 @@ char *xberg_extracted_document_annotations(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_annotations_len(XbergHandle handle);
 
 /**
@@ -11774,6 +12640,7 @@ uintptr_t xberg_extracted_document_annotations_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_annotations_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11783,6 +12650,7 @@ XbergHandle xberg_extracted_document_annotations_get(XbergHandle handle, uintptr
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_children(XbergHandle handle);
 
 /**
@@ -11790,6 +12658,7 @@ char *xberg_extracted_document_children(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_children_len(XbergHandle handle);
 
 /**
@@ -11800,6 +12669,7 @@ uintptr_t xberg_extracted_document_children_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_children_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11809,6 +12679,7 @@ XbergHandle xberg_extracted_document_children_get(XbergHandle handle, uintptr_t 
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_uris(XbergHandle handle);
 
 /**
@@ -11816,6 +12687,7 @@ char *xberg_extracted_document_uris(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_uris_len(XbergHandle handle);
 
 /**
@@ -11826,6 +12698,7 @@ uintptr_t xberg_extracted_document_uris_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_uris_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11835,6 +12708,7 @@ XbergHandle xberg_extracted_document_uris_get(XbergHandle handle, uintptr_t inde
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_revisions(XbergHandle handle);
 
 /**
@@ -11842,6 +12716,7 @@ char *xberg_extracted_document_revisions(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_revisions_len(XbergHandle handle);
 
 /**
@@ -11852,6 +12727,7 @@ uintptr_t xberg_extracted_document_revisions_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_revisions_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11861,6 +12737,7 @@ XbergHandle xberg_extracted_document_revisions_get(XbergHandle handle, uintptr_t
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_structured_output(XbergHandle handle);
 
 /**
@@ -11870,6 +12747,7 @@ char *xberg_extracted_document_structured_output(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_code_intelligence(XbergHandle handle);
 
 /**
@@ -11879,6 +12757,7 @@ char *xberg_extracted_document_code_intelligence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_llm_usage(XbergHandle handle);
 
 /**
@@ -11886,6 +12765,7 @@ char *xberg_extracted_document_llm_usage(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_llm_usage_len(XbergHandle handle);
 
 /**
@@ -11896,6 +12776,7 @@ uintptr_t xberg_extracted_document_llm_usage_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_llm_usage_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11905,6 +12786,7 @@ XbergHandle xberg_extracted_document_llm_usage_get(XbergHandle handle, uintptr_t
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_entities(XbergHandle handle);
 
 /**
@@ -11912,6 +12794,7 @@ char *xberg_extracted_document_entities(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_entities_len(XbergHandle handle);
 
 /**
@@ -11922,6 +12805,7 @@ uintptr_t xberg_extracted_document_entities_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_entities_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11931,6 +12815,7 @@ XbergHandle xberg_extracted_document_entities_get(XbergHandle handle, uintptr_t 
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_summary(XbergHandle handle);
 
 /**
@@ -11940,6 +12825,7 @@ XbergHandle xberg_extracted_document_summary(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_extraction_confidence(XbergHandle handle);
 
 /**
@@ -11949,6 +12835,7 @@ XbergHandle xberg_extracted_document_extraction_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_translation(XbergHandle handle);
 
 /**
@@ -11958,6 +12845,7 @@ XbergHandle xberg_extracted_document_translation(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_page_classifications(XbergHandle handle);
 
 /**
@@ -11965,6 +12853,7 @@ char *xberg_extracted_document_page_classifications(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_page_classifications_len(XbergHandle handle);
 
 /**
@@ -11975,6 +12864,7 @@ uintptr_t xberg_extracted_document_page_classifications_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_page_classifications_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -11984,6 +12874,7 @@ XbergHandle xberg_extracted_document_page_classifications_get(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_redaction_report(XbergHandle handle);
 
 /**
@@ -11993,6 +12884,7 @@ XbergHandle xberg_extracted_document_redaction_report(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_formulas(XbergHandle handle);
 
 /**
@@ -12000,6 +12892,7 @@ char *xberg_extracted_document_formulas(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_formulas_len(XbergHandle handle);
 
 /**
@@ -12010,6 +12903,7 @@ uintptr_t xberg_extracted_document_formulas_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_formulas_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -12019,6 +12913,7 @@ XbergHandle xberg_extracted_document_formulas_get(XbergHandle handle, uintptr_t 
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_form_fields(XbergHandle handle);
 
 /**
@@ -12026,6 +12921,7 @@ char *xberg_extracted_document_form_fields(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_form_fields_len(XbergHandle handle);
 
 /**
@@ -12036,6 +12932,7 @@ uintptr_t xberg_extracted_document_form_fields_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_form_fields_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -12045,6 +12942,7 @@ XbergHandle xberg_extracted_document_form_fields_get(XbergHandle handle, uintptr
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_document_ocr_page_failures(XbergHandle handle);
 
 /**
@@ -12052,6 +12950,7 @@ char *xberg_extracted_document_ocr_page_failures(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_document_ocr_page_failures_len(XbergHandle handle);
 
 /**
@@ -12062,6 +12961,7 @@ uintptr_t xberg_extracted_document_ocr_page_failures_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_document_ocr_page_failures_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -12069,6 +12969,7 @@ XbergHandle xberg_extracted_document_ocr_page_failures_get(XbergHandle handle, u
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_document_output_format_downgraded(XbergHandle handle);
 
 /**
@@ -12077,6 +12978,7 @@ int32_t xberg_extracted_document_output_format_downgraded(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_extracted_image_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_image_from_json(const char *json);
 
 /**
@@ -12085,6 +12987,7 @@ XbergHandle xberg_extracted_image_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extracted_image_to_json(XbergHandle handle);
 
 /**
@@ -12092,6 +12995,7 @@ char *xberg_extracted_image_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extracted_image_free(XbergHandle handle);
 
 /**
@@ -12101,6 +13005,7 @@ void xberg_extracted_image_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint8_t *xberg_extracted_image_data(XbergHandle handle, uintptr_t *out_len);
 
 /**
@@ -12110,6 +13015,7 @@ uint8_t *xberg_extracted_image_data(XbergHandle handle, uintptr_t *out_len);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_image_format(XbergHandle handle);
 
 /**
@@ -12117,6 +13023,7 @@ char *xberg_extracted_image_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_extracted_image_image_index(XbergHandle handle);
 
 /**
@@ -12124,6 +13031,7 @@ uint32_t xberg_extracted_image_image_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_extracted_image_page_number(XbergHandle handle);
 
 /**
@@ -12137,6 +13045,7 @@ uint32_t xberg_extracted_image_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_image_has_page_number(XbergHandle handle);
 
 /**
@@ -12144,6 +13053,7 @@ int32_t xberg_extracted_image_has_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_extracted_image_width(XbergHandle handle);
 
 /**
@@ -12157,6 +13067,7 @@ uint32_t xberg_extracted_image_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_image_has_width(XbergHandle handle);
 
 /**
@@ -12164,6 +13075,7 @@ int32_t xberg_extracted_image_has_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_extracted_image_height(XbergHandle handle);
 
 /**
@@ -12177,6 +13089,7 @@ uint32_t xberg_extracted_image_height(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_image_has_height(XbergHandle handle);
 
 /**
@@ -12186,6 +13099,7 @@ int32_t xberg_extracted_image_has_height(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_image_colorspace(XbergHandle handle);
 
 /**
@@ -12193,6 +13107,7 @@ char *xberg_extracted_image_colorspace(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_extracted_image_bits_per_component(XbergHandle handle);
 
 /**
@@ -12206,6 +13121,7 @@ uint32_t xberg_extracted_image_bits_per_component(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_image_has_bits_per_component(XbergHandle handle);
 
 /**
@@ -12213,6 +13129,7 @@ int32_t xberg_extracted_image_has_bits_per_component(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_image_is_mask(XbergHandle handle);
 
 /**
@@ -12222,6 +13139,7 @@ int32_t xberg_extracted_image_is_mask(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_image_description(XbergHandle handle);
 
 /**
@@ -12231,6 +13149,7 @@ char *xberg_extracted_image_description(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_image_ocr_result(XbergHandle handle);
 
 /**
@@ -12240,6 +13159,7 @@ XbergHandle xberg_extracted_image_ocr_result(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_image_bounding_box(XbergHandle handle);
 
 /**
@@ -12249,6 +13169,7 @@ XbergHandle xberg_extracted_image_bounding_box(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_image_source_path(XbergHandle handle);
 
 /**
@@ -12258,6 +13179,7 @@ char *xberg_extracted_image_source_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_image_image_kind(XbergHandle handle);
 
 /**
@@ -12265,6 +13187,7 @@ XbergHandle xberg_extracted_image_image_kind(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_extracted_image_kind_confidence(XbergHandle handle);
 
 /**
@@ -12278,6 +13201,7 @@ float xberg_extracted_image_kind_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_image_has_kind_confidence(XbergHandle handle);
 
 /**
@@ -12285,6 +13209,7 @@ int32_t xberg_extracted_image_has_kind_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_extracted_image_cluster_id(XbergHandle handle);
 
 /**
@@ -12298,6 +13223,7 @@ uint32_t xberg_extracted_image_cluster_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_image_has_cluster_id(XbergHandle handle);
 
 /**
@@ -12307,6 +13233,7 @@ int32_t xberg_extracted_image_has_cluster_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_image_caption(XbergHandle handle);
 
 /**
@@ -12316,6 +13243,7 @@ char *xberg_extracted_image_caption(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_image_qr_codes(XbergHandle handle);
 
 /**
@@ -12323,6 +13251,7 @@ char *xberg_extracted_image_qr_codes(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extracted_image_qr_codes_len(XbergHandle handle);
 
 /**
@@ -12333,6 +13262,7 @@ uintptr_t xberg_extracted_image_qr_codes_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_image_qr_codes_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -12341,6 +13271,7 @@ XbergHandle xberg_extracted_image_qr_codes_get(XbergHandle handle, uintptr_t ind
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_extracted_uri_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_uri_from_json(const char *json);
 
 /**
@@ -12349,6 +13280,7 @@ XbergHandle xberg_extracted_uri_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extracted_uri_to_json(XbergHandle handle);
 
 /**
@@ -12356,6 +13288,7 @@ char *xberg_extracted_uri_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extracted_uri_free(XbergHandle handle);
 
 /**
@@ -12365,6 +13298,7 @@ void xberg_extracted_uri_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_uri_url(XbergHandle handle);
 
 /**
@@ -12374,6 +13308,7 @@ char *xberg_extracted_uri_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extracted_uri_label(XbergHandle handle);
 
 /**
@@ -12381,6 +13316,7 @@ char *xberg_extracted_uri_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_extracted_uri_page(XbergHandle handle);
 
 /**
@@ -12394,6 +13330,7 @@ uint32_t xberg_extracted_uri_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extracted_uri_has_page(XbergHandle handle);
 
 /**
@@ -12403,6 +13340,7 @@ int32_t xberg_extracted_uri_has_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extracted_uri_kind(XbergHandle handle);
 
 /**
@@ -12411,6 +13349,7 @@ XbergHandle xberg_extracted_uri_kind(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_extraction_confidence_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_confidence_from_json(const char *json);
 
 /**
@@ -12419,6 +13358,7 @@ XbergHandle xberg_extraction_confidence_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extraction_confidence_to_json(XbergHandle handle);
 
 /**
@@ -12426,6 +13366,7 @@ char *xberg_extraction_confidence_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extraction_confidence_free(XbergHandle handle);
 
 /**
@@ -12433,6 +13374,7 @@ void xberg_extraction_confidence_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_extraction_confidence_text_coverage(XbergHandle handle);
 
 /**
@@ -12440,6 +13382,7 @@ float xberg_extraction_confidence_text_coverage(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_extraction_confidence_ocr_aggregate(XbergHandle handle);
 
 /**
@@ -12453,6 +13396,7 @@ float xberg_extraction_confidence_ocr_aggregate(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_confidence_has_ocr_aggregate(XbergHandle handle);
 
 /**
@@ -12462,6 +13406,7 @@ int32_t xberg_extraction_confidence_has_ocr_aggregate(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_confidence_schema_compliance(XbergHandle handle);
 
 /**
@@ -12469,6 +13414,7 @@ XbergHandle xberg_extraction_confidence_schema_compliance(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_extraction_confidence_combined(XbergHandle handle);
 
 /**
@@ -12501,6 +13447,7 @@ void xberg_extraction_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_mime_detection_policy(XbergHandle handle);
 
 /**
@@ -12508,6 +13455,7 @@ XbergHandle xberg_extraction_config_mime_detection_policy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_use_cache(XbergHandle handle);
 
 /**
@@ -12515,6 +13463,7 @@ int32_t xberg_extraction_config_use_cache(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_enable_quality_processing(XbergHandle handle);
 
 /**
@@ -12524,6 +13473,7 @@ int32_t xberg_extraction_config_enable_quality_processing(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_ocr(XbergHandle handle);
 
 /**
@@ -12533,6 +13483,7 @@ XbergHandle xberg_extraction_config_ocr(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_tessdata_model(XbergHandle handle);
 
 /**
@@ -12542,6 +13493,7 @@ XbergHandle xberg_extraction_config_tessdata_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_ocr_mode(XbergHandle handle);
 
 /**
@@ -12549,6 +13501,7 @@ XbergHandle xberg_extraction_config_ocr_mode(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_ocr_near_empty_fallback(XbergHandle handle);
 
 /**
@@ -12562,6 +13515,7 @@ int32_t xberg_extraction_config_ocr_near_empty_fallback(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_has_ocr_near_empty_fallback(XbergHandle handle);
 
 /**
@@ -12569,6 +13523,7 @@ int32_t xberg_extraction_config_has_ocr_near_empty_fallback(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_ocr_scanned_page_quality_gate(XbergHandle handle);
 
 /**
@@ -12582,6 +13537,7 @@ int32_t xberg_extraction_config_ocr_scanned_page_quality_gate(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_has_ocr_scanned_page_quality_gate(XbergHandle handle);
 
 /**
@@ -12589,6 +13545,7 @@ int32_t xberg_extraction_config_has_ocr_scanned_page_quality_gate(XbergHandle ha
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_ocr_embedded_images(XbergHandle handle);
 
 /**
@@ -12602,6 +13559,7 @@ int32_t xberg_extraction_config_ocr_embedded_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_has_ocr_embedded_images(XbergHandle handle);
 
 /**
@@ -12611,6 +13569,7 @@ int32_t xberg_extraction_config_has_ocr_embedded_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_chunking(XbergHandle handle);
 
 /**
@@ -12620,6 +13579,7 @@ XbergHandle xberg_extraction_config_chunking(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_content_filter(XbergHandle handle);
 
 /**
@@ -12629,6 +13589,7 @@ XbergHandle xberg_extraction_config_content_filter(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_images(XbergHandle handle);
 
 /**
@@ -12638,6 +13599,7 @@ XbergHandle xberg_extraction_config_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_pdf_options(XbergHandle handle);
 
 /**
@@ -12647,6 +13609,7 @@ XbergHandle xberg_extraction_config_pdf_options(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_token_reduction(XbergHandle handle);
 
 /**
@@ -12656,6 +13619,7 @@ XbergHandle xberg_extraction_config_token_reduction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_language_detection(XbergHandle handle);
 
 /**
@@ -12665,6 +13629,7 @@ XbergHandle xberg_extraction_config_language_detection(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_pages(XbergHandle handle);
 
 /**
@@ -12674,6 +13639,7 @@ XbergHandle xberg_extraction_config_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_keywords(XbergHandle handle);
 
 /**
@@ -12683,6 +13649,7 @@ XbergHandle xberg_extraction_config_keywords(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_postprocessor(XbergHandle handle);
 
 /**
@@ -12692,6 +13659,7 @@ XbergHandle xberg_extraction_config_postprocessor(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_html_options(XbergHandle handle);
 
 /**
@@ -12701,6 +13669,7 @@ XbergHandle xberg_extraction_config_html_options(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_html_output(XbergHandle handle);
 
 /**
@@ -12708,6 +13677,7 @@ XbergHandle xberg_extraction_config_html_output(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_extraction_config_extraction_timeout_secs(XbergHandle handle);
 
 /**
@@ -12715,6 +13685,7 @@ uint64_t xberg_extraction_config_extraction_timeout_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_config_max_concurrent_extractions(XbergHandle handle);
 
 /**
@@ -12728,6 +13699,7 @@ uintptr_t xberg_extraction_config_max_concurrent_extractions(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_has_max_concurrent_extractions(XbergHandle handle);
 
 /**
@@ -12737,6 +13709,7 @@ int32_t xberg_extraction_config_has_max_concurrent_extractions(XbergHandle handl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_result_format(XbergHandle handle);
 
 /**
@@ -12746,6 +13719,7 @@ XbergHandle xberg_extraction_config_result_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_security_limits(XbergHandle handle);
 
 /**
@@ -12753,6 +13727,7 @@ XbergHandle xberg_extraction_config_security_limits(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_extraction_config_max_embedded_file_bytes(XbergHandle handle);
 
 /**
@@ -12766,6 +13741,7 @@ uint64_t xberg_extraction_config_max_embedded_file_bytes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_has_max_embedded_file_bytes(XbergHandle handle);
 
 /**
@@ -12775,6 +13751,7 @@ int32_t xberg_extraction_config_has_max_embedded_file_bytes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_output_format(XbergHandle handle);
 
 /**
@@ -12782,6 +13759,7 @@ XbergHandle xberg_extraction_config_output_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_escape_markdown(XbergHandle handle);
 
 /**
@@ -12789,6 +13767,7 @@ int32_t xberg_extraction_config_escape_markdown(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_table_anchors(XbergHandle handle);
 
 /**
@@ -12798,6 +13777,7 @@ int32_t xberg_extraction_config_table_anchors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_jupyter_cell_rendering(XbergHandle handle);
 
 /**
@@ -12805,6 +13785,7 @@ XbergHandle xberg_extraction_config_jupyter_cell_rendering(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_apply_notebook_cell_tags(XbergHandle handle);
 
 /**
@@ -12814,6 +13795,7 @@ int32_t xberg_extraction_config_apply_notebook_cell_tags(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_layout(XbergHandle handle);
 
 /**
@@ -12823,6 +13805,7 @@ XbergHandle xberg_extraction_config_layout(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_transcription(XbergHandle handle);
 
 /**
@@ -12830,6 +13813,7 @@ XbergHandle xberg_extraction_config_transcription(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_use_layout_for_markdown(XbergHandle handle);
 
 /**
@@ -12837,6 +13821,7 @@ int32_t xberg_extraction_config_use_layout_for_markdown(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_include_document_structure(XbergHandle handle);
 
 /**
@@ -12844,6 +13829,7 @@ int32_t xberg_extraction_config_include_document_structure(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_strict_parse(XbergHandle handle);
 
 /**
@@ -12853,6 +13839,7 @@ int32_t xberg_extraction_config_strict_parse(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_acceleration(XbergHandle handle);
 
 /**
@@ -12862,6 +13849,7 @@ XbergHandle xberg_extraction_config_acceleration(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_config_cache_namespace(XbergHandle handle);
 
 /**
@@ -12869,6 +13857,7 @@ char *xberg_extraction_config_cache_namespace(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_extraction_config_cache_ttl_secs(XbergHandle handle);
 
 /**
@@ -12882,6 +13871,7 @@ uint64_t xberg_extraction_config_cache_ttl_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_has_cache_ttl_secs(XbergHandle handle);
 
 /**
@@ -12891,6 +13881,7 @@ int32_t xberg_extraction_config_has_cache_ttl_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_email(XbergHandle handle);
 
 /**
@@ -12900,6 +13891,7 @@ XbergHandle xberg_extraction_config_email(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_csv(XbergHandle handle);
 
 /**
@@ -12909,6 +13901,7 @@ XbergHandle xberg_extraction_config_csv(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_geojson(XbergHandle handle);
 
 /**
@@ -12918,6 +13911,7 @@ XbergHandle xberg_extraction_config_geojson(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_url(XbergHandle handle);
 
 /**
@@ -12925,6 +13919,7 @@ XbergHandle xberg_extraction_config_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_config_max_archive_depth(XbergHandle handle);
 
 /**
@@ -12934,6 +13929,7 @@ uintptr_t xberg_extraction_config_max_archive_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_tree_sitter(XbergHandle handle);
 
 /**
@@ -12943,6 +13939,7 @@ XbergHandle xberg_extraction_config_tree_sitter(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_structured_extraction(XbergHandle handle);
 
 /**
@@ -12952,6 +13949,7 @@ XbergHandle xberg_extraction_config_structured_extraction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_ner(XbergHandle handle);
 
 /**
@@ -12961,6 +13959,7 @@ XbergHandle xberg_extraction_config_ner(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_redaction(XbergHandle handle);
 
 /**
@@ -12970,6 +13969,7 @@ XbergHandle xberg_extraction_config_redaction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_summarization(XbergHandle handle);
 
 /**
@@ -12979,6 +13979,7 @@ XbergHandle xberg_extraction_config_summarization(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_translation(XbergHandle handle);
 
 /**
@@ -12988,6 +13989,7 @@ XbergHandle xberg_extraction_config_translation(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_page_classification(XbergHandle handle);
 
 /**
@@ -12997,6 +13999,7 @@ XbergHandle xberg_extraction_config_page_classification(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_chunk_classification(XbergHandle handle);
 
 /**
@@ -13006,6 +14009,7 @@ XbergHandle xberg_extraction_config_chunk_classification(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_captioning(XbergHandle handle);
 
 /**
@@ -13015,6 +14019,7 @@ XbergHandle xberg_extraction_config_captioning(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_image_classification(XbergHandle handle);
 
 /**
@@ -13022,6 +14027,7 @@ XbergHandle xberg_extraction_config_image_classification(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_qr_codes(XbergHandle handle);
 
 /**
@@ -13035,6 +14041,7 @@ int32_t xberg_extraction_config_qr_codes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_has_qr_codes(XbergHandle handle);
 
 /**
@@ -13044,6 +14051,7 @@ int32_t xberg_extraction_config_has_qr_codes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_spreadsheet_options(XbergHandle handle);
 
 /**
@@ -13051,6 +14059,7 @@ XbergHandle xberg_extraction_config_spreadsheet_options(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_allow_raw_html(XbergHandle handle);
 
 /**
@@ -13061,6 +14070,7 @@ int32_t xberg_extraction_config_allow_raw_html(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_config_default_archive_depth(void);
 
 /**
@@ -13075,6 +14085,7 @@ uintptr_t xberg_extraction_config_default_archive_depth(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uint64_t xberg_extraction_config_default_max_embedded_file_bytes(void);
 
 /**
@@ -13088,6 +14099,7 @@ uint64_t xberg_extraction_config_default_max_embedded_file_bytes(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_default_max_embedded_file_bytes_has_result(void);
 
 /**
@@ -13105,12 +14117,14 @@ int32_t xberg_extraction_config_default_max_embedded_file_bytes_has_result(void)
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uint64_t xberg_extraction_config_default_extraction_timeout(void);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_default(void);
 
 /**
@@ -13119,6 +14133,7 @@ XbergHandle xberg_extraction_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_config_effective_tessdata_model(XbergHandle this_);
 
 /**
@@ -13170,6 +14185,7 @@ XbergHandle xberg_extraction_config_effective_tessdata_model(XbergHandle this_);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_validate(XbergHandle this_);
 
 /**
@@ -13203,6 +14219,7 @@ int32_t xberg_extraction_config_validate(XbergHandle this_);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_needs_image_data(XbergHandle this_);
 
 /**
@@ -13229,6 +14246,7 @@ int32_t xberg_extraction_config_needs_image_data(XbergHandle this_);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_runs_ocr_on_embedded_images(XbergHandle this_);
 
 /**
@@ -13247,6 +14265,7 @@ int32_t xberg_extraction_config_runs_ocr_on_embedded_images(XbergHandle this_);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_wants_own_bytes_in_result(XbergHandle this_);
 
 /**
@@ -13260,6 +14279,7 @@ int32_t xberg_extraction_config_wants_own_bytes_in_result(XbergHandle this_);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_config_needs_image_processing(XbergHandle this_);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -13269,6 +14289,7 @@ int32_t xberg_extraction_config_needs_image_processing(XbergHandle this_);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_extraction_diff_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_diff_from_json(const char *json);
 #endif
 
@@ -13279,6 +14300,7 @@ XbergHandle xberg_extraction_diff_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extraction_diff_to_json(XbergHandle handle);
 #endif
 
@@ -13288,6 +14310,7 @@ char *xberg_extraction_diff_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extraction_diff_free(XbergHandle handle);
 #endif
 
@@ -13299,6 +14322,7 @@ void xberg_extraction_diff_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_diff_content_diff(XbergHandle handle);
 #endif
 
@@ -13307,6 +14331,7 @@ char *xberg_extraction_diff_content_diff(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_diff_content_diff_len(XbergHandle handle);
 
 /**
@@ -13317,6 +14342,7 @@ uintptr_t xberg_extraction_diff_content_diff_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_diff_content_diff_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -13327,6 +14353,7 @@ XbergHandle xberg_extraction_diff_content_diff_get(XbergHandle handle, uintptr_t
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_diff_tables_added(XbergHandle handle);
 #endif
 
@@ -13335,6 +14362,7 @@ char *xberg_extraction_diff_tables_added(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_diff_tables_added_len(XbergHandle handle);
 
 /**
@@ -13345,6 +14373,7 @@ uintptr_t xberg_extraction_diff_tables_added_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_diff_tables_added_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -13355,6 +14384,7 @@ XbergHandle xberg_extraction_diff_tables_added_get(XbergHandle handle, uintptr_t
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_diff_tables_removed(XbergHandle handle);
 #endif
 
@@ -13363,6 +14393,7 @@ char *xberg_extraction_diff_tables_removed(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_diff_tables_removed_len(XbergHandle handle);
 
 /**
@@ -13373,6 +14404,7 @@ uintptr_t xberg_extraction_diff_tables_removed_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_diff_tables_removed_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -13383,6 +14415,7 @@ XbergHandle xberg_extraction_diff_tables_removed_get(XbergHandle handle, uintptr
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_diff_tables_changed(XbergHandle handle);
 #endif
 
@@ -13391,6 +14424,7 @@ char *xberg_extraction_diff_tables_changed(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_diff_tables_changed_len(XbergHandle handle);
 
 /**
@@ -13401,6 +14435,7 @@ uintptr_t xberg_extraction_diff_tables_changed_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_diff_tables_changed_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -13411,6 +14446,7 @@ XbergHandle xberg_extraction_diff_tables_changed_get(XbergHandle handle, uintptr
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_diff_metadata_changed(XbergHandle handle);
 #endif
 
@@ -13419,6 +14455,7 @@ char *xberg_extraction_diff_metadata_changed(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_diff_metadata_changed_len(XbergHandle handle);
 
 /**
@@ -13429,6 +14466,7 @@ uintptr_t xberg_extraction_diff_metadata_changed_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_diff_metadata_changed_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -13439,6 +14477,7 @@ XbergHandle xberg_extraction_diff_metadata_changed_get(XbergHandle handle, uintp
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_diff_embedded_changes(XbergHandle handle);
 #endif
 
@@ -13448,6 +14487,7 @@ XbergHandle xberg_extraction_diff_embedded_changes(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_extraction_error_item_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_error_item_from_json(const char *json);
 
 /**
@@ -13456,6 +14496,7 @@ XbergHandle xberg_extraction_error_item_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extraction_error_item_to_json(XbergHandle handle);
 
 /**
@@ -13463,6 +14504,7 @@ char *xberg_extraction_error_item_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extraction_error_item_free(XbergHandle handle);
 
 /**
@@ -13470,6 +14512,7 @@ void xberg_extraction_error_item_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_error_item_index(XbergHandle handle);
 
 /**
@@ -13477,6 +14520,7 @@ uintptr_t xberg_extraction_error_item_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_extraction_error_item_code(XbergHandle handle);
 
 /**
@@ -13486,6 +14530,7 @@ uint32_t xberg_extraction_error_item_code(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_error_item_error_type(XbergHandle handle);
 
 /**
@@ -13495,6 +14540,7 @@ XbergHandle xberg_extraction_error_item_error_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_error_item_source(XbergHandle handle);
 
 /**
@@ -13504,6 +14550,7 @@ char *xberg_extraction_error_item_source(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_error_item_message(XbergHandle handle);
 
 /**
@@ -13536,6 +14583,7 @@ void xberg_extraction_result_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_result_results(XbergHandle handle);
 
 /**
@@ -13543,6 +14591,7 @@ char *xberg_extraction_result_results(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_result_results_len(XbergHandle handle);
 
 /**
@@ -13553,6 +14602,7 @@ uintptr_t xberg_extraction_result_results_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_result_results_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -13562,6 +14612,7 @@ XbergHandle xberg_extraction_result_results_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_result_errors(XbergHandle handle);
 
 /**
@@ -13569,6 +14620,7 @@ char *xberg_extraction_result_errors(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_result_errors_len(XbergHandle handle);
 
 /**
@@ -13579,6 +14631,7 @@ uintptr_t xberg_extraction_result_errors_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_result_errors_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -13588,6 +14641,7 @@ XbergHandle xberg_extraction_result_errors_get(XbergHandle handle, uintptr_t ind
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_result_summary(XbergHandle handle);
 
 /**
@@ -13597,6 +14651,7 @@ XbergHandle xberg_extraction_result_summary(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_result_crawl_final_urls(XbergHandle handle);
 
 /**
@@ -13604,6 +14659,7 @@ char *xberg_extraction_result_crawl_final_urls(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_result_crawl_redirect_count(XbergHandle handle);
 
 /**
@@ -13613,6 +14669,7 @@ uintptr_t xberg_extraction_result_crawl_redirect_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_extraction_result_crawl_unique_normalized_urls(XbergHandle handle);
 
 /**
@@ -13620,6 +14677,7 @@ char *xberg_extraction_result_crawl_unique_normalized_urls(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_result_single(XbergHandle result);
 
 /**
@@ -13628,6 +14686,7 @@ XbergHandle xberg_extraction_result_single(XbergHandle result);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_extraction_summary_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extraction_summary_from_json(const char *json);
 
 /**
@@ -13636,6 +14695,7 @@ XbergHandle xberg_extraction_summary_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extraction_summary_to_json(XbergHandle handle);
 
 /**
@@ -13643,6 +14703,7 @@ char *xberg_extraction_summary_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extraction_summary_free(XbergHandle handle);
 
 /**
@@ -13650,6 +14711,7 @@ void xberg_extraction_summary_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_summary_inputs(XbergHandle handle);
 
 /**
@@ -13657,6 +14719,7 @@ uintptr_t xberg_extraction_summary_inputs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_summary_results(XbergHandle handle);
 
 /**
@@ -13664,6 +14727,7 @@ uintptr_t xberg_extraction_summary_results(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_summary_errors(XbergHandle handle);
 
 /**
@@ -13671,6 +14735,7 @@ uintptr_t xberg_extraction_summary_errors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_summary_remote_urls(XbergHandle handle);
 
 /**
@@ -13678,6 +14743,7 @@ uintptr_t xberg_extraction_summary_remote_urls(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_summary_pages_crawled(XbergHandle handle);
 
 /**
@@ -13685,6 +14751,7 @@ uintptr_t xberg_extraction_summary_pages_crawled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_extraction_summary_documents_downloaded(XbergHandle handle);
 
 /**
@@ -13693,6 +14760,7 @@ uintptr_t xberg_extraction_summary_documents_downloaded(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_fiction_book_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_fiction_book_metadata_from_json(const char *json);
 
 /**
@@ -13701,6 +14769,7 @@ XbergHandle xberg_fiction_book_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_fiction_book_metadata_to_json(XbergHandle handle);
 
 /**
@@ -13708,6 +14777,7 @@ char *xberg_fiction_book_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_fiction_book_metadata_free(XbergHandle handle);
 
 /**
@@ -13717,6 +14787,7 @@ void xberg_fiction_book_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_fiction_book_metadata_genres(XbergHandle handle);
 
 /**
@@ -13726,6 +14797,7 @@ char *xberg_fiction_book_metadata_genres(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_fiction_book_metadata_sequences(XbergHandle handle);
 
 /**
@@ -13735,6 +14807,7 @@ char *xberg_fiction_book_metadata_sequences(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_fiction_book_metadata_annotation(XbergHandle handle);
 
 /**
@@ -13743,6 +14816,7 @@ char *xberg_fiction_book_metadata_annotation(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_file_extraction_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_from_json(const char *json);
 
 /**
@@ -13751,6 +14825,7 @@ XbergHandle xberg_file_extraction_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_file_extraction_config_to_json(XbergHandle handle);
 
 /**
@@ -13758,6 +14833,7 @@ char *xberg_file_extraction_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_file_extraction_config_free(XbergHandle handle);
 
 /**
@@ -13767,6 +14843,7 @@ void xberg_file_extraction_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_mime_detection_policy(XbergHandle handle);
 
 /**
@@ -13774,6 +14851,7 @@ XbergHandle xberg_file_extraction_config_mime_detection_policy(XbergHandle handl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_enable_quality_processing(XbergHandle handle);
 
 /**
@@ -13787,6 +14865,7 @@ int32_t xberg_file_extraction_config_enable_quality_processing(XbergHandle handl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_enable_quality_processing(XbergHandle handle);
 
 /**
@@ -13796,6 +14875,7 @@ int32_t xberg_file_extraction_config_has_enable_quality_processing(XbergHandle h
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_ocr(XbergHandle handle);
 
 /**
@@ -13805,6 +14885,7 @@ XbergHandle xberg_file_extraction_config_ocr(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_ocr_mode(XbergHandle handle);
 
 /**
@@ -13814,6 +14895,7 @@ XbergHandle xberg_file_extraction_config_ocr_mode(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_chunking(XbergHandle handle);
 
 /**
@@ -13823,6 +14905,7 @@ XbergHandle xberg_file_extraction_config_chunking(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_content_filter(XbergHandle handle);
 
 /**
@@ -13832,6 +14915,7 @@ XbergHandle xberg_file_extraction_config_content_filter(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_images(XbergHandle handle);
 
 /**
@@ -13841,6 +14925,7 @@ XbergHandle xberg_file_extraction_config_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_pdf_options(XbergHandle handle);
 
 /**
@@ -13850,6 +14935,7 @@ XbergHandle xberg_file_extraction_config_pdf_options(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_token_reduction(XbergHandle handle);
 
 /**
@@ -13859,6 +14945,7 @@ XbergHandle xberg_file_extraction_config_token_reduction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_language_detection(XbergHandle handle);
 
 /**
@@ -13868,6 +14955,7 @@ XbergHandle xberg_file_extraction_config_language_detection(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_pages(XbergHandle handle);
 
 /**
@@ -13877,6 +14965,7 @@ XbergHandle xberg_file_extraction_config_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_keywords(XbergHandle handle);
 
 /**
@@ -13886,6 +14975,7 @@ XbergHandle xberg_file_extraction_config_keywords(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_postprocessor(XbergHandle handle);
 
 /**
@@ -13895,6 +14985,7 @@ XbergHandle xberg_file_extraction_config_postprocessor(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_html_options(XbergHandle handle);
 
 /**
@@ -13904,6 +14995,7 @@ XbergHandle xberg_file_extraction_config_html_options(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_html_output(XbergHandle handle);
 
 /**
@@ -13913,6 +15005,7 @@ XbergHandle xberg_file_extraction_config_html_output(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_result_format(XbergHandle handle);
 
 /**
@@ -13922,6 +15015,7 @@ XbergHandle xberg_file_extraction_config_result_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_output_format(XbergHandle handle);
 
 /**
@@ -13929,6 +15023,7 @@ XbergHandle xberg_file_extraction_config_output_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_include_document_structure(XbergHandle handle);
 
 /**
@@ -13942,6 +15037,7 @@ int32_t xberg_file_extraction_config_include_document_structure(XbergHandle hand
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_include_document_structure(XbergHandle handle);
 
 /**
@@ -13949,6 +15045,7 @@ int32_t xberg_file_extraction_config_has_include_document_structure(XbergHandle 
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_strict_parse(XbergHandle handle);
 
 /**
@@ -13962,6 +15059,7 @@ int32_t xberg_file_extraction_config_strict_parse(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_strict_parse(XbergHandle handle);
 
 /**
@@ -13971,6 +15069,7 @@ int32_t xberg_file_extraction_config_has_strict_parse(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_layout(XbergHandle handle);
 
 /**
@@ -13980,6 +15079,7 @@ XbergHandle xberg_file_extraction_config_layout(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_transcription(XbergHandle handle);
 
 /**
@@ -13987,6 +15087,7 @@ XbergHandle xberg_file_extraction_config_transcription(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_file_extraction_config_extraction_timeout_secs(XbergHandle handle);
 
 /**
@@ -14000,6 +15101,7 @@ uint64_t xberg_file_extraction_config_extraction_timeout_secs(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_extraction_timeout_secs(XbergHandle handle);
 
 /**
@@ -14009,6 +15111,7 @@ int32_t xberg_file_extraction_config_has_extraction_timeout_secs(XbergHandle han
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_tree_sitter(XbergHandle handle);
 
 /**
@@ -14018,6 +15121,7 @@ XbergHandle xberg_file_extraction_config_tree_sitter(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_structured_extraction(XbergHandle handle);
 
 /**
@@ -14027,6 +15131,7 @@ XbergHandle xberg_file_extraction_config_structured_extraction(XbergHandle handl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_url(XbergHandle handle);
 
 /**
@@ -14036,6 +15141,7 @@ XbergHandle xberg_file_extraction_config_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_ner(XbergHandle handle);
 
 /**
@@ -14045,6 +15151,7 @@ XbergHandle xberg_file_extraction_config_ner(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_redaction(XbergHandle handle);
 
 /**
@@ -14054,6 +15161,7 @@ XbergHandle xberg_file_extraction_config_redaction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_summarization(XbergHandle handle);
 
 /**
@@ -14063,6 +15171,7 @@ XbergHandle xberg_file_extraction_config_summarization(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_translation(XbergHandle handle);
 
 /**
@@ -14072,6 +15181,7 @@ XbergHandle xberg_file_extraction_config_translation(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_page_classification(XbergHandle handle);
 
 /**
@@ -14081,6 +15191,7 @@ XbergHandle xberg_file_extraction_config_page_classification(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_chunk_classification(XbergHandle handle);
 
 /**
@@ -14090,6 +15201,7 @@ XbergHandle xberg_file_extraction_config_chunk_classification(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_captioning(XbergHandle handle);
 
 /**
@@ -14097,6 +15209,7 @@ XbergHandle xberg_file_extraction_config_captioning(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_qr_codes(XbergHandle handle);
 
 /**
@@ -14110,6 +15223,7 @@ int32_t xberg_file_extraction_config_qr_codes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_qr_codes(XbergHandle handle);
 
 /**
@@ -14119,6 +15233,7 @@ int32_t xberg_file_extraction_config_has_qr_codes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_spreadsheet_options(XbergHandle handle);
 
 /**
@@ -14128,6 +15243,7 @@ XbergHandle xberg_file_extraction_config_spreadsheet_options(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_image_classification(XbergHandle handle);
 
 /**
@@ -14135,6 +15251,7 @@ XbergHandle xberg_file_extraction_config_image_classification(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_ocr_near_empty_fallback(XbergHandle handle);
 
 /**
@@ -14148,6 +15265,7 @@ int32_t xberg_file_extraction_config_ocr_near_empty_fallback(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_ocr_near_empty_fallback(XbergHandle handle);
 
 /**
@@ -14155,6 +15273,7 @@ int32_t xberg_file_extraction_config_has_ocr_near_empty_fallback(XbergHandle han
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_ocr_scanned_page_quality_gate(XbergHandle handle);
 
 /**
@@ -14168,6 +15287,7 @@ int32_t xberg_file_extraction_config_ocr_scanned_page_quality_gate(XbergHandle h
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_ocr_scanned_page_quality_gate(XbergHandle handle);
 
 /**
@@ -14175,6 +15295,7 @@ int32_t xberg_file_extraction_config_has_ocr_scanned_page_quality_gate(XbergHand
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_ocr_embedded_images(XbergHandle handle);
 
 /**
@@ -14188,6 +15309,7 @@ int32_t xberg_file_extraction_config_ocr_embedded_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_ocr_embedded_images(XbergHandle handle);
 
 /**
@@ -14195,6 +15317,7 @@ int32_t xberg_file_extraction_config_has_ocr_embedded_images(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_escape_markdown(XbergHandle handle);
 
 /**
@@ -14208,6 +15331,7 @@ int32_t xberg_file_extraction_config_escape_markdown(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_escape_markdown(XbergHandle handle);
 
 /**
@@ -14215,6 +15339,7 @@ int32_t xberg_file_extraction_config_has_escape_markdown(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_table_anchors(XbergHandle handle);
 
 /**
@@ -14228,6 +15353,7 @@ int32_t xberg_file_extraction_config_table_anchors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_table_anchors(XbergHandle handle);
 
 /**
@@ -14237,6 +15363,7 @@ int32_t xberg_file_extraction_config_has_table_anchors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_jupyter_cell_rendering(XbergHandle handle);
 
 /**
@@ -14244,6 +15371,7 @@ XbergHandle xberg_file_extraction_config_jupyter_cell_rendering(XbergHandle hand
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_apply_notebook_cell_tags(XbergHandle handle);
 
 /**
@@ -14257,6 +15385,7 @@ int32_t xberg_file_extraction_config_apply_notebook_cell_tags(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_file_extraction_config_has_apply_notebook_cell_tags(XbergHandle handle);
 
 /**
@@ -14266,6 +15395,7 @@ int32_t xberg_file_extraction_config_has_apply_notebook_cell_tags(XbergHandle ha
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_email(XbergHandle handle);
 
 /**
@@ -14275,6 +15405,7 @@ XbergHandle xberg_file_extraction_config_email(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_csv(XbergHandle handle);
 
 /**
@@ -14284,6 +15415,7 @@ XbergHandle xberg_file_extraction_config_csv(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_file_extraction_config_geojson(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_MARKDOWN_FOOTNOTES)
@@ -14293,6 +15425,7 @@ XbergHandle xberg_file_extraction_config_geojson(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_footnote_anchor_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_footnote_anchor_from_json(const char *json);
 #endif
 
@@ -14303,6 +15436,7 @@ XbergHandle xberg_footnote_anchor_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_footnote_anchor_to_json(XbergHandle handle);
 #endif
 
@@ -14312,6 +15446,7 @@ char *xberg_footnote_anchor_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_footnote_anchor_free(XbergHandle handle);
 #endif
 
@@ -14323,6 +15458,7 @@ void xberg_footnote_anchor_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_footnote_anchor_label(XbergHandle handle);
 #endif
 
@@ -14332,6 +15468,7 @@ char *xberg_footnote_anchor_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_footnote_anchor_offset(XbergHandle handle);
 #endif
 
@@ -14342,6 +15479,7 @@ uintptr_t xberg_footnote_anchor_offset(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_footnote_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_footnote_config_from_json(const char *json);
 #endif
 
@@ -14352,6 +15490,7 @@ XbergHandle xberg_footnote_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_footnote_config_to_json(XbergHandle handle);
 #endif
 
@@ -14361,6 +15500,7 @@ char *xberg_footnote_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_footnote_config_free(XbergHandle handle);
 #endif
 
@@ -14370,6 +15510,7 @@ void xberg_footnote_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_footnote_config_parse_citations(XbergHandle handle);
 #endif
 
@@ -14378,6 +15519,7 @@ int32_t xberg_footnote_config_parse_citations(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_footnote_config_default(void);
 #endif
 
@@ -14387,6 +15529,7 @@ XbergHandle xberg_footnote_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_footnote_config_with_parse_citations(XbergHandle this_, int32_t enabled);
 #endif
 
@@ -14397,6 +15540,7 @@ XbergHandle xberg_footnote_config_with_parse_citations(XbergHandle this_, int32_
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_footnote_definition_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_footnote_definition_from_json(const char *json);
 #endif
 
@@ -14407,6 +15551,7 @@ XbergHandle xberg_footnote_definition_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_footnote_definition_to_json(XbergHandle handle);
 #endif
 
@@ -14416,6 +15561,7 @@ char *xberg_footnote_definition_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_footnote_definition_free(XbergHandle handle);
 #endif
 
@@ -14427,6 +15573,7 @@ void xberg_footnote_definition_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_footnote_definition_label(XbergHandle handle);
 #endif
 
@@ -14438,6 +15585,7 @@ char *xberg_footnote_definition_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_footnote_definition_content(XbergHandle handle);
 #endif
 
@@ -14447,6 +15595,7 @@ char *xberg_footnote_definition_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_footnote_definition_offset(XbergHandle handle);
 #endif
 
@@ -14456,6 +15605,7 @@ uintptr_t xberg_footnote_definition_offset(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_formula_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_formula_from_json(const char *json);
 
 /**
@@ -14464,6 +15614,7 @@ XbergHandle xberg_formula_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_formula_to_json(XbergHandle handle);
 
 /**
@@ -14471,6 +15622,7 @@ char *xberg_formula_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_formula_free(XbergHandle handle);
 
 /**
@@ -14480,6 +15632,7 @@ void xberg_formula_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_formula_latex(XbergHandle handle);
 
 /**
@@ -14489,6 +15642,7 @@ char *xberg_formula_latex(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_formula_bbox(XbergHandle handle);
 
 /**
@@ -14496,6 +15650,7 @@ XbergHandle xberg_formula_bbox(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_formula_page(XbergHandle handle);
 
 /**
@@ -14509,6 +15664,7 @@ uint32_t xberg_formula_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_formula_has_page(XbergHandle handle);
 
 /**
@@ -14517,6 +15673,7 @@ int32_t xberg_formula_has_page(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_geo_json_extraction_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_geo_json_extraction_config_from_json(const char *json);
 
 /**
@@ -14525,6 +15682,7 @@ XbergHandle xberg_geo_json_extraction_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_geo_json_extraction_config_to_json(XbergHandle handle);
 
 /**
@@ -14532,6 +15690,7 @@ char *xberg_geo_json_extraction_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_geo_json_extraction_config_free(XbergHandle handle);
 
 /**
@@ -14539,6 +15698,7 @@ void xberg_geo_json_extraction_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_geo_json_extraction_config_include_full_coordinates(XbergHandle handle);
 
 /**
@@ -14547,6 +15707,7 @@ int32_t xberg_geo_json_extraction_config_include_full_coordinates(XbergHandle ha
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_geo_json_geometry_types_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_geo_json_geometry_types_from_json(const char *json);
 
 /**
@@ -14555,6 +15716,7 @@ XbergHandle xberg_geo_json_geometry_types_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_geo_json_geometry_types_to_json(XbergHandle handle);
 
 /**
@@ -14562,6 +15724,7 @@ char *xberg_geo_json_geometry_types_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_geo_json_geometry_types_free(XbergHandle handle);
 
 /**
@@ -14569,6 +15732,7 @@ void xberg_geo_json_geometry_types_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_geometry_types_point(XbergHandle handle);
 
 /**
@@ -14576,6 +15740,7 @@ uint64_t xberg_geo_json_geometry_types_point(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_geometry_types_multi_point(XbergHandle handle);
 
 /**
@@ -14583,6 +15748,7 @@ uint64_t xberg_geo_json_geometry_types_multi_point(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_geometry_types_line_string(XbergHandle handle);
 
 /**
@@ -14590,6 +15756,7 @@ uint64_t xberg_geo_json_geometry_types_line_string(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_geometry_types_multi_line_string(XbergHandle handle);
 
 /**
@@ -14597,6 +15764,7 @@ uint64_t xberg_geo_json_geometry_types_multi_line_string(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_geometry_types_polygon(XbergHandle handle);
 
 /**
@@ -14604,6 +15772,7 @@ uint64_t xberg_geo_json_geometry_types_polygon(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_geometry_types_multi_polygon(XbergHandle handle);
 
 /**
@@ -14611,6 +15780,7 @@ uint64_t xberg_geo_json_geometry_types_multi_polygon(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_geometry_types_geometry_collection(XbergHandle handle);
 
 /**
@@ -14618,6 +15788,7 @@ uint64_t xberg_geo_json_geometry_types_geometry_collection(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_geometry_types_unknown(XbergHandle handle);
 
 /**
@@ -14626,6 +15797,7 @@ uint64_t xberg_geo_json_geometry_types_unknown(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_geo_json_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_geo_json_metadata_from_json(const char *json);
 
 /**
@@ -14634,6 +15806,7 @@ XbergHandle xberg_geo_json_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_geo_json_metadata_to_json(XbergHandle handle);
 
 /**
@@ -14641,6 +15814,7 @@ char *xberg_geo_json_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_geo_json_metadata_free(XbergHandle handle);
 
 /**
@@ -14650,6 +15824,7 @@ void xberg_geo_json_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_json_metadata_document_type(XbergHandle handle);
 
 /**
@@ -14659,6 +15834,7 @@ char *xberg_geo_json_metadata_document_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_json_metadata_name(XbergHandle handle);
 
 /**
@@ -14666,6 +15842,7 @@ char *xberg_geo_json_metadata_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_geo_json_metadata_name_truncated(XbergHandle handle);
 
 /**
@@ -14673,6 +15850,7 @@ int32_t xberg_geo_json_metadata_name_truncated(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_metadata_feature_count(XbergHandle handle);
 
 /**
@@ -14680,6 +15858,7 @@ uint64_t xberg_geo_json_metadata_feature_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_metadata_geometry_count(XbergHandle handle);
 
 /**
@@ -14687,6 +15866,7 @@ uint64_t xberg_geo_json_metadata_geometry_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_metadata_null_geometry_count(XbergHandle handle);
 
 /**
@@ -14694,6 +15874,7 @@ uint64_t xberg_geo_json_metadata_null_geometry_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_metadata_invalid_geometry_count(XbergHandle handle);
 
 /**
@@ -14701,6 +15882,7 @@ uint64_t xberg_geo_json_metadata_invalid_geometry_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_metadata_invalid_feature_count(XbergHandle handle);
 
 /**
@@ -14710,6 +15892,7 @@ uint64_t xberg_geo_json_metadata_invalid_feature_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_geo_json_metadata_geometry_types(XbergHandle handle);
 
 /**
@@ -14717,6 +15900,7 @@ XbergHandle xberg_geo_json_metadata_geometry_types(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_metadata_property_count(XbergHandle handle);
 
 /**
@@ -14726,6 +15910,7 @@ uint64_t xberg_geo_json_metadata_property_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_json_metadata_property_keys(XbergHandle handle);
 
 /**
@@ -14733,6 +15918,7 @@ char *xberg_geo_json_metadata_property_keys(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_geo_json_metadata_property_keys_truncated(XbergHandle handle);
 
 /**
@@ -14740,6 +15926,7 @@ int32_t xberg_geo_json_metadata_property_keys_truncated(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_metadata_position_count(XbergHandle handle);
 
 /**
@@ -14747,6 +15934,7 @@ uint64_t xberg_geo_json_metadata_position_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_metadata_malformed_position_array_count(XbergHandle handle);
 
 /**
@@ -14754,6 +15942,7 @@ uint64_t xberg_geo_json_metadata_malformed_position_array_count(XbergHandle hand
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_json_metadata_empty_coordinate_array_count(XbergHandle handle);
 
 /**
@@ -14763,6 +15952,7 @@ uint64_t xberg_geo_json_metadata_empty_coordinate_array_count(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_json_metadata_bounds(XbergHandle handle);
 
 /**
@@ -14772,6 +15962,7 @@ char *xberg_geo_json_metadata_bounds(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_json_metadata_discarded_categories(XbergHandle handle);
 
 /**
@@ -14780,6 +15971,7 @@ char *xberg_geo_json_metadata_discarded_categories(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_geo_tiff_bounds_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_geo_tiff_bounds_from_json(const char *json);
 
 /**
@@ -14788,6 +15980,7 @@ XbergHandle xberg_geo_tiff_bounds_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_geo_tiff_bounds_to_json(XbergHandle handle);
 
 /**
@@ -14795,6 +15988,7 @@ char *xberg_geo_tiff_bounds_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_geo_tiff_bounds_free(XbergHandle handle);
 
 /**
@@ -14802,6 +15996,7 @@ void xberg_geo_tiff_bounds_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_geo_tiff_bounds_min_x(XbergHandle handle);
 
 /**
@@ -14809,6 +16004,7 @@ double xberg_geo_tiff_bounds_min_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_geo_tiff_bounds_min_y(XbergHandle handle);
 
 /**
@@ -14816,6 +16012,7 @@ double xberg_geo_tiff_bounds_min_y(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_geo_tiff_bounds_max_x(XbergHandle handle);
 
 /**
@@ -14823,6 +16020,7 @@ double xberg_geo_tiff_bounds_max_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_geo_tiff_bounds_max_y(XbergHandle handle);
 
 /**
@@ -14831,6 +16029,7 @@ double xberg_geo_tiff_bounds_max_y(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_geo_tiff_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_geo_tiff_metadata_from_json(const char *json);
 
 /**
@@ -14839,6 +16038,7 @@ XbergHandle xberg_geo_tiff_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_geo_tiff_metadata_to_json(XbergHandle handle);
 
 /**
@@ -14846,6 +16046,7 @@ char *xberg_geo_tiff_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_geo_tiff_metadata_free(XbergHandle handle);
 
 /**
@@ -14855,6 +16056,7 @@ void xberg_geo_tiff_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_tiff_metadata_model_type(XbergHandle handle);
 
 /**
@@ -14864,6 +16066,7 @@ char *xberg_geo_tiff_metadata_model_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_tiff_metadata_raster_type(XbergHandle handle);
 
 /**
@@ -14871,6 +16074,7 @@ char *xberg_geo_tiff_metadata_raster_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_geo_tiff_metadata_crs_epsg(XbergHandle handle);
 
 /**
@@ -14884,6 +16088,7 @@ uint32_t xberg_geo_tiff_metadata_crs_epsg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_geo_tiff_metadata_has_crs_epsg(XbergHandle handle);
 
 /**
@@ -14891,6 +16096,7 @@ int32_t xberg_geo_tiff_metadata_has_crs_epsg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_geo_tiff_metadata_projected_crs_epsg(XbergHandle handle);
 
 /**
@@ -14904,6 +16110,7 @@ uint32_t xberg_geo_tiff_metadata_projected_crs_epsg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_geo_tiff_metadata_has_projected_crs_epsg(XbergHandle handle);
 
 /**
@@ -14911,6 +16118,7 @@ int32_t xberg_geo_tiff_metadata_has_projected_crs_epsg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_geo_tiff_metadata_geographic_crs_epsg(XbergHandle handle);
 
 /**
@@ -14924,6 +16132,7 @@ uint32_t xberg_geo_tiff_metadata_geographic_crs_epsg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_geo_tiff_metadata_has_geographic_crs_epsg(XbergHandle handle);
 
 /**
@@ -14931,6 +16140,7 @@ int32_t xberg_geo_tiff_metadata_has_geographic_crs_epsg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_geo_tiff_metadata_vertical_crs_epsg(XbergHandle handle);
 
 /**
@@ -14944,6 +16154,7 @@ uint32_t xberg_geo_tiff_metadata_vertical_crs_epsg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_geo_tiff_metadata_has_vertical_crs_epsg(XbergHandle handle);
 
 /**
@@ -14953,6 +16164,7 @@ int32_t xberg_geo_tiff_metadata_has_vertical_crs_epsg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_tiff_metadata_citation(XbergHandle handle);
 
 /**
@@ -14962,6 +16174,7 @@ char *xberg_geo_tiff_metadata_citation(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_tiff_metadata_pixel_scale(XbergHandle handle);
 
 /**
@@ -14969,6 +16182,7 @@ char *xberg_geo_tiff_metadata_pixel_scale(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_geo_tiff_metadata_tiepoint_count(XbergHandle handle);
 
 /**
@@ -14982,6 +16196,7 @@ uint64_t xberg_geo_tiff_metadata_tiepoint_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_geo_tiff_metadata_has_tiepoint_count(XbergHandle handle);
 
 /**
@@ -14991,6 +16206,7 @@ int32_t xberg_geo_tiff_metadata_has_tiepoint_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_tiff_metadata_tiepoints(XbergHandle handle);
 
 /**
@@ -15000,6 +16216,7 @@ char *xberg_geo_tiff_metadata_tiepoints(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_geo_tiff_metadata_transformation(XbergHandle handle);
 
 /**
@@ -15009,6 +16226,7 @@ char *xberg_geo_tiff_metadata_transformation(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_geo_tiff_metadata_bounds(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_CANDLE_OCR)
@@ -15018,6 +16236,7 @@ XbergHandle xberg_geo_tiff_metadata_bounds(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_glm_ocr_backend_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_glm_ocr_backend_options_from_json(const char *json);
 #endif
 
@@ -15028,6 +16247,7 @@ XbergHandle xberg_glm_ocr_backend_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_glm_ocr_backend_options_to_json(XbergHandle handle);
 #endif
 
@@ -15037,6 +16257,7 @@ char *xberg_glm_ocr_backend_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_glm_ocr_backend_options_free(XbergHandle handle);
 #endif
 
@@ -15048,6 +16269,7 @@ void xberg_glm_ocr_backend_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_glm_ocr_backend_options_task(XbergHandle handle);
 #endif
 
@@ -15059,6 +16281,7 @@ XbergHandle xberg_glm_ocr_backend_options_task(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_glm_ocr_backend_options_device(XbergHandle handle);
 #endif
 
@@ -15070,6 +16293,7 @@ XbergHandle xberg_glm_ocr_backend_options_device(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_glm_ocr_backend_options_layout_mode(XbergHandle handle);
 #endif
 
@@ -15079,6 +16303,7 @@ XbergHandle xberg_glm_ocr_backend_options_layout_mode(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_glm_ocr_backend_options_enable_chart_understanding(XbergHandle handle);
 #endif
 
@@ -15094,6 +16319,7 @@ int32_t xberg_glm_ocr_backend_options_enable_chart_understanding(XbergHandle han
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_glm_ocr_backend_options_has_enable_chart_understanding(XbergHandle handle);
 #endif
 
@@ -15105,6 +16331,7 @@ int32_t xberg_glm_ocr_backend_options_has_enable_chart_understanding(XbergHandle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_glm_ocr_backend_options_cache_dir(XbergHandle handle);
 #endif
 
@@ -15114,6 +16341,7 @@ char *xberg_glm_ocr_backend_options_cache_dir(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_gml_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_gml_metadata_from_json(const char *json);
 
 /**
@@ -15122,6 +16350,7 @@ XbergHandle xberg_gml_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_gml_metadata_to_json(XbergHandle handle);
 
 /**
@@ -15129,6 +16358,7 @@ char *xberg_gml_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_gml_metadata_free(XbergHandle handle);
 
 /**
@@ -15138,6 +16368,7 @@ void xberg_gml_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_gml_metadata_root_element(XbergHandle handle);
 
 /**
@@ -15147,6 +16378,7 @@ char *xberg_gml_metadata_root_element(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_gml_metadata_reference_systems(XbergHandle handle);
 
 /**
@@ -15156,6 +16388,7 @@ char *xberg_gml_metadata_reference_systems(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_gml_metadata_envelope_reference_system(XbergHandle handle);
 
 /**
@@ -15165,6 +16398,7 @@ char *xberg_gml_metadata_envelope_reference_system(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_gml_metadata_bounds(XbergHandle handle);
 
 /**
@@ -15172,6 +16406,7 @@ char *xberg_gml_metadata_bounds(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_gml_metadata_feature_count(XbergHandle handle);
 
 /**
@@ -15181,6 +16416,7 @@ uint64_t xberg_gml_metadata_feature_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_gml_metadata_feature_types(XbergHandle handle);
 
 /**
@@ -15190,6 +16426,7 @@ char *xberg_gml_metadata_feature_types(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_gml_metadata_geometry_types(XbergHandle handle);
 
 /**
@@ -15198,6 +16435,7 @@ char *xberg_gml_metadata_geometry_types(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_gpx_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_gpx_metadata_from_json(const char *json);
 
 /**
@@ -15206,6 +16444,7 @@ XbergHandle xberg_gpx_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_gpx_metadata_to_json(XbergHandle handle);
 
 /**
@@ -15213,6 +16452,7 @@ char *xberg_gpx_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_gpx_metadata_free(XbergHandle handle);
 
 /**
@@ -15222,6 +16462,7 @@ void xberg_gpx_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_gpx_metadata_version(XbergHandle handle);
 
 /**
@@ -15231,6 +16472,7 @@ char *xberg_gpx_metadata_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_gpx_metadata_creator(XbergHandle handle);
 
 /**
@@ -15238,6 +16480,7 @@ char *xberg_gpx_metadata_creator(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_gpx_metadata_waypoint_count(XbergHandle handle);
 
 /**
@@ -15245,6 +16488,7 @@ uint64_t xberg_gpx_metadata_waypoint_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_gpx_metadata_route_count(XbergHandle handle);
 
 /**
@@ -15252,6 +16496,7 @@ uint64_t xberg_gpx_metadata_route_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_gpx_metadata_track_count(XbergHandle handle);
 
 /**
@@ -15259,6 +16504,7 @@ uint64_t xberg_gpx_metadata_track_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_gpx_metadata_track_segment_count(XbergHandle handle);
 
 /**
@@ -15266,6 +16512,7 @@ uint64_t xberg_gpx_metadata_track_segment_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_gpx_metadata_position_count(XbergHandle handle);
 
 /**
@@ -15273,6 +16520,7 @@ uint64_t xberg_gpx_metadata_position_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_gpx_metadata_invalid_point_count(XbergHandle handle);
 
 /**
@@ -15282,6 +16530,7 @@ uint64_t xberg_gpx_metadata_invalid_point_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_gpx_metadata_bounds(XbergHandle handle);
 
 /**
@@ -15290,6 +16539,7 @@ char *xberg_gpx_metadata_bounds(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_grid_cell_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_grid_cell_from_json(const char *json);
 
 /**
@@ -15298,6 +16548,7 @@ XbergHandle xberg_grid_cell_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_grid_cell_to_json(XbergHandle handle);
 
 /**
@@ -15305,6 +16556,7 @@ char *xberg_grid_cell_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_grid_cell_free(XbergHandle handle);
 
 /**
@@ -15314,6 +16566,7 @@ void xberg_grid_cell_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_grid_cell_content(XbergHandle handle);
 
 /**
@@ -15321,6 +16574,7 @@ char *xberg_grid_cell_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_grid_cell_row(XbergHandle handle);
 
 /**
@@ -15328,6 +16582,7 @@ uint32_t xberg_grid_cell_row(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_grid_cell_col(XbergHandle handle);
 
 /**
@@ -15335,6 +16590,7 @@ uint32_t xberg_grid_cell_col(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_grid_cell_row_span(XbergHandle handle);
 
 /**
@@ -15342,6 +16598,7 @@ uint32_t xberg_grid_cell_row_span(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_grid_cell_col_span(XbergHandle handle);
 
 /**
@@ -15349,6 +16606,7 @@ uint32_t xberg_grid_cell_col_span(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_grid_cell_is_header(XbergHandle handle);
 
 /**
@@ -15358,6 +16616,7 @@ int32_t xberg_grid_cell_is_header(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_grid_cell_bbox(XbergHandle handle);
 
 /**
@@ -15365,6 +16624,7 @@ XbergHandle xberg_grid_cell_bbox(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint8_t xberg_grid_cell_heading_level(XbergHandle handle);
 
 /**
@@ -15378,6 +16638,7 @@ uint8_t xberg_grid_cell_heading_level(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_grid_cell_has_heading_level(XbergHandle handle);
 
 /**
@@ -15387,6 +16648,7 @@ int32_t xberg_grid_cell_has_heading_level(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_grid_cell_style_name(XbergHandle handle);
 
 /**
@@ -15395,6 +16657,7 @@ char *xberg_grid_cell_style_name(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_header_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_header_metadata_from_json(const char *json);
 
 /**
@@ -15403,6 +16666,7 @@ XbergHandle xberg_header_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_header_metadata_to_json(XbergHandle handle);
 
 /**
@@ -15410,6 +16674,7 @@ char *xberg_header_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_header_metadata_free(XbergHandle handle);
 
 /**
@@ -15417,6 +16682,7 @@ void xberg_header_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint8_t xberg_header_metadata_level(XbergHandle handle);
 
 /**
@@ -15426,6 +16692,7 @@ uint8_t xberg_header_metadata_level(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_header_metadata_text(XbergHandle handle);
 
 /**
@@ -15435,6 +16702,7 @@ char *xberg_header_metadata_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_header_metadata_id(XbergHandle handle);
 
 /**
@@ -15442,6 +16710,7 @@ char *xberg_header_metadata_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_header_metadata_depth(XbergHandle handle);
 
 /**
@@ -15449,6 +16718,7 @@ uint32_t xberg_header_metadata_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_header_metadata_html_offset(XbergHandle handle);
 
 /**
@@ -15457,6 +16727,7 @@ uint32_t xberg_header_metadata_html_offset(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_heading_context_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_heading_context_from_json(const char *json);
 
 /**
@@ -15465,6 +16736,7 @@ XbergHandle xberg_heading_context_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_heading_context_to_json(XbergHandle handle);
 
 /**
@@ -15472,6 +16744,7 @@ char *xberg_heading_context_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_heading_context_free(XbergHandle handle);
 
 /**
@@ -15481,6 +16754,7 @@ void xberg_heading_context_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_heading_context_headings(XbergHandle handle);
 
 /**
@@ -15488,6 +16762,7 @@ char *xberg_heading_context_headings(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_heading_context_headings_len(XbergHandle handle);
 
 /**
@@ -15498,6 +16773,7 @@ uintptr_t xberg_heading_context_headings_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_heading_context_headings_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -15506,6 +16782,7 @@ XbergHandle xberg_heading_context_headings_get(XbergHandle handle, uintptr_t ind
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_heading_level_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_heading_level_from_json(const char *json);
 
 /**
@@ -15514,6 +16791,7 @@ XbergHandle xberg_heading_level_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_heading_level_to_json(XbergHandle handle);
 
 /**
@@ -15521,6 +16799,7 @@ char *xberg_heading_level_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_heading_level_free(XbergHandle handle);
 
 /**
@@ -15528,6 +16807,7 @@ void xberg_heading_level_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint8_t xberg_heading_level_level(XbergHandle handle);
 
 /**
@@ -15537,6 +16817,7 @@ uint8_t xberg_heading_level_level(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_heading_level_text(XbergHandle handle);
 
 /**
@@ -15545,6 +16826,7 @@ char *xberg_heading_level_text(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_hierarchical_block_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_hierarchical_block_from_json(const char *json);
 
 /**
@@ -15553,6 +16835,7 @@ XbergHandle xberg_hierarchical_block_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_hierarchical_block_to_json(XbergHandle handle);
 
 /**
@@ -15560,6 +16843,7 @@ char *xberg_hierarchical_block_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_hierarchical_block_free(XbergHandle handle);
 
 /**
@@ -15569,6 +16853,7 @@ void xberg_hierarchical_block_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_hierarchical_block_text(XbergHandle handle);
 
 /**
@@ -15576,6 +16861,7 @@ char *xberg_hierarchical_block_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_hierarchical_block_font_size(XbergHandle handle);
 
 /**
@@ -15585,6 +16871,7 @@ float xberg_hierarchical_block_font_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_hierarchical_block_level(XbergHandle handle);
 
 /**
@@ -15594,6 +16881,7 @@ char *xberg_hierarchical_block_level(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_hierarchical_block_bbox(XbergHandle handle);
 
 /**
@@ -15602,6 +16890,7 @@ XbergHandle xberg_hierarchical_block_bbox(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_hierarchical_bounding_box_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_hierarchical_bounding_box_from_json(const char *json);
 
 /**
@@ -15610,6 +16899,7 @@ XbergHandle xberg_hierarchical_bounding_box_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_hierarchical_bounding_box_to_json(XbergHandle handle);
 
 /**
@@ -15617,6 +16907,7 @@ char *xberg_hierarchical_bounding_box_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_hierarchical_bounding_box_free(XbergHandle handle);
 
 /**
@@ -15624,6 +16915,7 @@ void xberg_hierarchical_bounding_box_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_hierarchical_bounding_box_left(XbergHandle handle);
 
 /**
@@ -15631,6 +16923,7 @@ float xberg_hierarchical_bounding_box_left(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_hierarchical_bounding_box_top(XbergHandle handle);
 
 /**
@@ -15638,6 +16931,7 @@ float xberg_hierarchical_bounding_box_top(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_hierarchical_bounding_box_right(XbergHandle handle);
 
 /**
@@ -15645,6 +16939,7 @@ float xberg_hierarchical_bounding_box_right(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_hierarchical_bounding_box_bottom(XbergHandle handle);
 
 /**
@@ -15653,6 +16948,7 @@ float xberg_hierarchical_bounding_box_bottom(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_hierarchy_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_hierarchy_config_from_json(const char *json);
 
 /**
@@ -15661,6 +16957,7 @@ XbergHandle xberg_hierarchy_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_hierarchy_config_to_json(XbergHandle handle);
 
 /**
@@ -15668,6 +16965,7 @@ char *xberg_hierarchy_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_hierarchy_config_free(XbergHandle handle);
 
 /**
@@ -15675,6 +16973,7 @@ void xberg_hierarchy_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_hierarchy_config_enabled(XbergHandle handle);
 
 /**
@@ -15682,6 +16981,7 @@ int32_t xberg_hierarchy_config_enabled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_hierarchy_config_k_clusters(XbergHandle handle);
 
 /**
@@ -15689,12 +16989,14 @@ uintptr_t xberg_hierarchy_config_k_clusters(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_hierarchy_config_include_bbox(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_hierarchy_config_default(void);
 
 /**
@@ -15703,6 +17005,7 @@ XbergHandle xberg_hierarchy_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_html_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_html_metadata_from_json(const char *json);
 
 /**
@@ -15711,6 +17014,7 @@ XbergHandle xberg_html_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_to_json(XbergHandle handle);
 
 /**
@@ -15718,6 +17022,7 @@ char *xberg_html_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_html_metadata_free(XbergHandle handle);
 
 /**
@@ -15727,6 +17032,7 @@ void xberg_html_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_title(XbergHandle handle);
 
 /**
@@ -15736,6 +17042,7 @@ char *xberg_html_metadata_title(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_description(XbergHandle handle);
 
 /**
@@ -15745,6 +17052,7 @@ char *xberg_html_metadata_description(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_keywords(XbergHandle handle);
 
 /**
@@ -15754,6 +17062,7 @@ char *xberg_html_metadata_keywords(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_author(XbergHandle handle);
 
 /**
@@ -15763,6 +17072,7 @@ char *xberg_html_metadata_author(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_canonical_url(XbergHandle handle);
 
 /**
@@ -15772,6 +17082,7 @@ char *xberg_html_metadata_canonical_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_base_href(XbergHandle handle);
 
 /**
@@ -15781,6 +17092,7 @@ char *xberg_html_metadata_base_href(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_language(XbergHandle handle);
 
 /**
@@ -15790,6 +17102,7 @@ char *xberg_html_metadata_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_html_metadata_text_direction(XbergHandle handle);
 
 /**
@@ -15799,6 +17112,7 @@ XbergHandle xberg_html_metadata_text_direction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_open_graph(XbergHandle handle);
 
 /**
@@ -15808,6 +17122,7 @@ char *xberg_html_metadata_open_graph(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_twitter_card(XbergHandle handle);
 
 /**
@@ -15817,6 +17132,7 @@ char *xberg_html_metadata_twitter_card(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_meta_tags(XbergHandle handle);
 
 /**
@@ -15826,6 +17142,7 @@ char *xberg_html_metadata_meta_tags(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_headers(XbergHandle handle);
 
 /**
@@ -15833,6 +17150,7 @@ char *xberg_html_metadata_headers(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_html_metadata_headers_len(XbergHandle handle);
 
 /**
@@ -15843,6 +17161,7 @@ uintptr_t xberg_html_metadata_headers_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_html_metadata_headers_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -15852,6 +17171,7 @@ XbergHandle xberg_html_metadata_headers_get(XbergHandle handle, uintptr_t index)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_links(XbergHandle handle);
 
 /**
@@ -15859,6 +17179,7 @@ char *xberg_html_metadata_links(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_html_metadata_links_len(XbergHandle handle);
 
 /**
@@ -15869,6 +17190,7 @@ uintptr_t xberg_html_metadata_links_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_html_metadata_links_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -15878,6 +17200,7 @@ XbergHandle xberg_html_metadata_links_get(XbergHandle handle, uintptr_t index);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_images(XbergHandle handle);
 
 /**
@@ -15885,6 +17208,7 @@ char *xberg_html_metadata_images(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_html_metadata_images_len(XbergHandle handle);
 
 /**
@@ -15895,6 +17219,7 @@ uintptr_t xberg_html_metadata_images_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_html_metadata_images_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -15904,6 +17229,7 @@ XbergHandle xberg_html_metadata_images_get(XbergHandle handle, uintptr_t index);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_metadata_structured_data(XbergHandle handle);
 
 /**
@@ -15911,6 +17237,7 @@ char *xberg_html_metadata_structured_data(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_html_metadata_structured_data_len(XbergHandle handle);
 
 /**
@@ -15921,6 +17248,7 @@ uintptr_t xberg_html_metadata_structured_data_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_html_metadata_structured_data_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -15929,6 +17257,7 @@ XbergHandle xberg_html_metadata_structured_data_get(XbergHandle handle, uintptr_
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_html_output_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_html_output_config_from_json(const char *json);
 
 /**
@@ -15937,6 +17266,7 @@ XbergHandle xberg_html_output_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_html_output_config_to_json(XbergHandle handle);
 
 /**
@@ -15944,6 +17274,7 @@ char *xberg_html_output_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_html_output_config_free(XbergHandle handle);
 
 /**
@@ -15953,6 +17284,7 @@ void xberg_html_output_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_output_config_css(XbergHandle handle);
 
 /**
@@ -15962,6 +17294,7 @@ char *xberg_html_output_config_css(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_output_config_css_file(XbergHandle handle);
 
 /**
@@ -15971,6 +17304,7 @@ char *xberg_html_output_config_css_file(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_html_output_config_theme(XbergHandle handle);
 
 /**
@@ -15980,6 +17314,7 @@ XbergHandle xberg_html_output_config_theme(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_html_output_config_class_prefix(XbergHandle handle);
 
 /**
@@ -15987,12 +17322,14 @@ char *xberg_html_output_config_class_prefix(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_html_output_config_embed_css(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_html_output_config_default(void);
 
 /**
@@ -16001,6 +17338,7 @@ XbergHandle xberg_html_output_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ifc_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ifc_metadata_from_json(const char *json);
 
 /**
@@ -16009,6 +17347,7 @@ XbergHandle xberg_ifc_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ifc_metadata_to_json(XbergHandle handle);
 
 /**
@@ -16016,6 +17355,7 @@ char *xberg_ifc_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ifc_metadata_free(XbergHandle handle);
 
 /**
@@ -16025,6 +17365,7 @@ void xberg_ifc_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ifc_metadata_schemas(XbergHandle handle);
 
 /**
@@ -16032,6 +17373,7 @@ char *xberg_ifc_metadata_schemas(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_ifc_metadata_entity_count(XbergHandle handle);
 
 /**
@@ -16041,6 +17383,7 @@ uint64_t xberg_ifc_metadata_entity_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ifc_metadata_entity_types(XbergHandle handle);
 
 /**
@@ -16050,6 +17393,7 @@ char *xberg_ifc_metadata_entity_types(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ifc_metadata_units(XbergHandle handle);
 
 /**
@@ -16057,6 +17401,7 @@ char *xberg_ifc_metadata_units(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_ifc_metadata_spatial_element_count(XbergHandle handle);
 
 /**
@@ -16064,6 +17409,7 @@ uint64_t xberg_ifc_metadata_spatial_element_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_ifc_metadata_element_count(XbergHandle handle);
 
 /**
@@ -16071,6 +17417,7 @@ uint64_t xberg_ifc_metadata_element_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_ifc_metadata_property_count(XbergHandle handle);
 
 /**
@@ -16078,6 +17425,7 @@ uint64_t xberg_ifc_metadata_property_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_ifc_metadata_product_count(XbergHandle handle);
 
 /**
@@ -16085,6 +17433,7 @@ uint64_t xberg_ifc_metadata_product_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_ifc_metadata_assembly_count(XbergHandle handle);
 
 /**
@@ -16093,6 +17442,7 @@ uint64_t xberg_ifc_metadata_assembly_count(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_iges_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_iges_metadata_from_json(const char *json);
 
 /**
@@ -16101,6 +17451,7 @@ XbergHandle xberg_iges_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_iges_metadata_to_json(XbergHandle handle);
 
 /**
@@ -16108,6 +17459,7 @@ char *xberg_iges_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_iges_metadata_free(XbergHandle handle);
 
 /**
@@ -16117,6 +17469,7 @@ void xberg_iges_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_iges_metadata_product(XbergHandle handle);
 
 /**
@@ -16126,6 +17479,7 @@ char *xberg_iges_metadata_product(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_iges_metadata_file_name(XbergHandle handle);
 
 /**
@@ -16135,6 +17489,7 @@ char *xberg_iges_metadata_file_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_iges_metadata_system(XbergHandle handle);
 
 /**
@@ -16144,6 +17499,7 @@ char *xberg_iges_metadata_system(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_iges_metadata_units(XbergHandle handle);
 
 /**
@@ -16153,6 +17509,7 @@ char *xberg_iges_metadata_units(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_iges_metadata_units_name(XbergHandle handle);
 
 /**
@@ -16162,6 +17519,7 @@ char *xberg_iges_metadata_units_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_iges_metadata_author(XbergHandle handle);
 
 /**
@@ -16171,6 +17529,7 @@ char *xberg_iges_metadata_author(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_iges_metadata_organization(XbergHandle handle);
 
 /**
@@ -16178,6 +17537,7 @@ char *xberg_iges_metadata_organization(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_iges_metadata_entity_count(XbergHandle handle);
 
 /**
@@ -16187,6 +17547,7 @@ uint64_t xberg_iges_metadata_entity_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_iges_metadata_entity_types(XbergHandle handle);
 
 /**
@@ -16194,6 +17555,7 @@ char *xberg_iges_metadata_entity_types(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_iges_metadata_text_entity_count(XbergHandle handle);
 
 /**
@@ -16202,6 +17564,7 @@ uint64_t xberg_iges_metadata_text_entity_count(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_image_classification_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_classification_config_from_json(const char *json);
 
 /**
@@ -16210,6 +17573,7 @@ XbergHandle xberg_image_classification_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_classification_config_to_json(XbergHandle handle);
 
 /**
@@ -16217,6 +17581,7 @@ char *xberg_image_classification_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_classification_config_free(XbergHandle handle);
 
 /**
@@ -16226,6 +17591,7 @@ void xberg_image_classification_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_classification_config_llm(XbergHandle handle);
 
 /**
@@ -16235,6 +17601,7 @@ XbergHandle xberg_image_classification_config_llm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_classification_config_labels(XbergHandle handle);
 
 /**
@@ -16244,6 +17611,7 @@ char *xberg_image_classification_config_labels(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_classification_config_prompt(XbergHandle handle);
 
 /**
@@ -16251,6 +17619,7 @@ char *xberg_image_classification_config_prompt(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_image_classification_config_min_image_area(XbergHandle handle);
 
 /**
@@ -16258,12 +17627,14 @@ uint32_t xberg_image_classification_config_min_image_area(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_image_classification_config_classify_below_confidence(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_classification_config_default(void);
 
 /**
@@ -16274,6 +17645,7 @@ XbergHandle xberg_image_classification_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_image_classification_config_default_labels(void);
 
 /**
@@ -16284,6 +17656,7 @@ char *xberg_image_classification_config_default_labels(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uint32_t xberg_image_classification_config_default_min_image_area(void);
 
 /**
@@ -16294,6 +17667,7 @@ uint32_t xberg_image_classification_config_default_min_image_area(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 float xberg_image_classification_config_default_classify_below_confidence(void);
 
 /**
@@ -16302,6 +17676,7 @@ float xberg_image_classification_config_default_classify_below_confidence(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_image_dimensions_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_dimensions_from_json(const char *json);
 
 /**
@@ -16310,6 +17685,7 @@ XbergHandle xberg_image_dimensions_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_dimensions_to_json(XbergHandle handle);
 
 /**
@@ -16317,6 +17693,7 @@ char *xberg_image_dimensions_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_dimensions_free(XbergHandle handle);
 
 /**
@@ -16324,6 +17701,7 @@ void xberg_image_dimensions_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_image_dimensions_width(XbergHandle handle);
 
 /**
@@ -16331,6 +17709,7 @@ uint32_t xberg_image_dimensions_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_image_dimensions_height(XbergHandle handle);
 
 /**
@@ -16339,6 +17718,7 @@ uint32_t xberg_image_dimensions_height(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_image_dpi_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_dpi_from_json(const char *json);
 
 /**
@@ -16347,6 +17727,7 @@ XbergHandle xberg_image_dpi_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_dpi_to_json(XbergHandle handle);
 
 /**
@@ -16354,6 +17735,7 @@ char *xberg_image_dpi_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_dpi_free(XbergHandle handle);
 
 /**
@@ -16361,6 +17743,7 @@ void xberg_image_dpi_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_image_dpi_horizontal(XbergHandle handle);
 
 /**
@@ -16368,6 +17751,7 @@ double xberg_image_dpi_horizontal(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_image_dpi_vertical(XbergHandle handle);
 
 /**
@@ -16376,6 +17760,7 @@ double xberg_image_dpi_vertical(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_image_extraction_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_extraction_config_from_json(const char *json);
 
 /**
@@ -16384,6 +17769,7 @@ XbergHandle xberg_image_extraction_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_extraction_config_to_json(XbergHandle handle);
 
 /**
@@ -16391,6 +17777,7 @@ char *xberg_image_extraction_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_extraction_config_free(XbergHandle handle);
 
 /**
@@ -16398,6 +17785,7 @@ void xberg_image_extraction_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_extract_images(XbergHandle handle);
 
 /**
@@ -16405,6 +17793,7 @@ int32_t xberg_image_extraction_config_extract_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_target_dpi(XbergHandle handle);
 
 /**
@@ -16418,6 +17807,7 @@ int32_t xberg_image_extraction_config_target_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_has_target_dpi(XbergHandle handle);
 
 /**
@@ -16425,6 +17815,7 @@ int32_t xberg_image_extraction_config_has_target_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_image_extraction_config_max_image_dimension(XbergHandle handle);
 
 /**
@@ -16438,6 +17829,7 @@ uint32_t xberg_image_extraction_config_max_image_dimension(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_has_max_image_dimension(XbergHandle handle);
 
 /**
@@ -16445,6 +17837,7 @@ int32_t xberg_image_extraction_config_has_max_image_dimension(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_inject_placeholders(XbergHandle handle);
 
 /**
@@ -16452,6 +17845,7 @@ int32_t xberg_image_extraction_config_inject_placeholders(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_auto_adjust_dpi(XbergHandle handle);
 
 /**
@@ -16465,6 +17859,7 @@ int32_t xberg_image_extraction_config_auto_adjust_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_has_auto_adjust_dpi(XbergHandle handle);
 
 /**
@@ -16472,6 +17867,7 @@ int32_t xberg_image_extraction_config_has_auto_adjust_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_min_dpi(XbergHandle handle);
 
 /**
@@ -16485,6 +17881,7 @@ int32_t xberg_image_extraction_config_min_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_has_min_dpi(XbergHandle handle);
 
 /**
@@ -16492,6 +17889,7 @@ int32_t xberg_image_extraction_config_has_min_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_max_dpi(XbergHandle handle);
 
 /**
@@ -16505,6 +17903,7 @@ int32_t xberg_image_extraction_config_max_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_has_max_dpi(XbergHandle handle);
 
 /**
@@ -16512,6 +17911,7 @@ int32_t xberg_image_extraction_config_has_max_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_image_extraction_config_max_images_per_page(XbergHandle handle);
 
 /**
@@ -16525,6 +17925,7 @@ uint32_t xberg_image_extraction_config_max_images_per_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_has_max_images_per_page(XbergHandle handle);
 
 /**
@@ -16532,6 +17933,7 @@ int32_t xberg_image_extraction_config_has_max_images_per_page(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_classify(XbergHandle handle);
 
 /**
@@ -16539,6 +17941,7 @@ int32_t xberg_image_extraction_config_classify(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_include_page_rasters(XbergHandle handle);
 
 /**
@@ -16546,6 +17949,7 @@ int32_t xberg_image_extraction_config_include_page_rasters(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_run_ocr_on_images(XbergHandle handle);
 
 /**
@@ -16553,6 +17957,7 @@ int32_t xberg_image_extraction_config_run_ocr_on_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_ocr_text_only(XbergHandle handle);
 
 /**
@@ -16560,6 +17965,7 @@ int32_t xberg_image_extraction_config_ocr_text_only(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_append_ocr_text(XbergHandle handle);
 
 /**
@@ -16569,6 +17975,7 @@ int32_t xberg_image_extraction_config_append_ocr_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_extraction_config_output_format(XbergHandle handle);
 
 /**
@@ -16578,6 +17985,7 @@ XbergHandle xberg_image_extraction_config_output_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_extraction_config_svg(XbergHandle handle);
 
 /**
@@ -16587,6 +17995,7 @@ XbergHandle xberg_image_extraction_config_svg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_extraction_config_text_layer_image_policy(XbergHandle handle);
 
 /**
@@ -16594,6 +18003,7 @@ XbergHandle xberg_image_extraction_config_text_layer_image_policy(XbergHandle ha
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_image_extraction_config_text_layer_max_image_dimension(XbergHandle handle);
 
 /**
@@ -16607,12 +18017,14 @@ uint32_t xberg_image_extraction_config_text_layer_max_image_dimension(XbergHandl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_extraction_config_has_text_layer_max_image_dimension(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_extraction_config_default(void);
 
 /**
@@ -16621,6 +18033,7 @@ XbergHandle xberg_image_extraction_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_image_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_metadata_from_json(const char *json);
 
 /**
@@ -16629,6 +18042,7 @@ XbergHandle xberg_image_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_metadata_to_json(XbergHandle handle);
 
 /**
@@ -16636,6 +18050,7 @@ char *xberg_image_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_metadata_free(XbergHandle handle);
 
 /**
@@ -16643,6 +18058,7 @@ void xberg_image_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_image_metadata_width(XbergHandle handle);
 
 /**
@@ -16650,6 +18066,7 @@ uint32_t xberg_image_metadata_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_image_metadata_height(XbergHandle handle);
 
 /**
@@ -16659,6 +18076,7 @@ uint32_t xberg_image_metadata_height(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_metadata_format(XbergHandle handle);
 
 /**
@@ -16668,6 +18086,7 @@ char *xberg_image_metadata_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_metadata_exif(XbergHandle handle);
 
 /**
@@ -16677,6 +18096,7 @@ char *xberg_image_metadata_exif(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_metadata_georeferencing(XbergHandle handle);
 
 /**
@@ -16685,6 +18105,7 @@ XbergHandle xberg_image_metadata_georeferencing(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_image_metadata_type_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_metadata_type_from_json(const char *json);
 
 /**
@@ -16693,6 +18114,7 @@ XbergHandle xberg_image_metadata_type_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_metadata_type_to_json(XbergHandle handle);
 
 /**
@@ -16700,6 +18122,7 @@ char *xberg_image_metadata_type_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_metadata_type_free(XbergHandle handle);
 
 /**
@@ -16709,6 +18132,7 @@ void xberg_image_metadata_type_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_metadata_type_src(XbergHandle handle);
 
 /**
@@ -16718,6 +18142,7 @@ char *xberg_image_metadata_type_src(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_metadata_type_alt(XbergHandle handle);
 
 /**
@@ -16727,6 +18152,7 @@ char *xberg_image_metadata_type_alt(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_metadata_type_title(XbergHandle handle);
 
 /**
@@ -16736,6 +18162,7 @@ char *xberg_image_metadata_type_title(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_metadata_type_dimensions(XbergHandle handle);
 
 /**
@@ -16745,6 +18172,7 @@ XbergHandle xberg_image_metadata_type_dimensions(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_metadata_type_image_type(XbergHandle handle);
 
 /**
@@ -16754,6 +18182,7 @@ XbergHandle xberg_image_metadata_type_image_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_metadata_type_attributes(XbergHandle handle);
 
 /**
@@ -16761,6 +18190,7 @@ char *xberg_image_metadata_type_attributes(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_image_metadata_type_attributes_len(XbergHandle handle);
 
 /**
@@ -16771,6 +18201,7 @@ uintptr_t xberg_image_metadata_type_attributes_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_metadata_type_attributes_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -16779,6 +18210,7 @@ XbergHandle xberg_image_metadata_type_attributes_get(XbergHandle handle, uintptr
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_image_preprocessing_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_preprocessing_config_from_json(const char *json);
 
 /**
@@ -16787,6 +18219,7 @@ XbergHandle xberg_image_preprocessing_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_preprocessing_config_to_json(XbergHandle handle);
 
 /**
@@ -16794,6 +18227,7 @@ char *xberg_image_preprocessing_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_preprocessing_config_free(XbergHandle handle);
 
 /**
@@ -16801,6 +18235,7 @@ void xberg_image_preprocessing_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_config_target_dpi(XbergHandle handle);
 
 /**
@@ -16808,6 +18243,7 @@ int32_t xberg_image_preprocessing_config_target_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_config_deskew(XbergHandle handle);
 
 /**
@@ -16815,6 +18251,7 @@ int32_t xberg_image_preprocessing_config_deskew(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_config_denoise(XbergHandle handle);
 
 /**
@@ -16822,6 +18259,7 @@ int32_t xberg_image_preprocessing_config_denoise(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_config_contrast_enhance(XbergHandle handle);
 
 /**
@@ -16831,6 +18269,7 @@ int32_t xberg_image_preprocessing_config_contrast_enhance(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_preprocessing_config_binarization_method(XbergHandle handle);
 
 /**
@@ -16838,6 +18277,7 @@ char *xberg_image_preprocessing_config_binarization_method(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_config_invert_colors(XbergHandle handle);
 
 /**
@@ -16845,6 +18285,7 @@ int32_t xberg_image_preprocessing_config_invert_colors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_config_normalize_shaded_rows(XbergHandle handle);
 
 /**
@@ -16852,12 +18293,14 @@ int32_t xberg_image_preprocessing_config_normalize_shaded_rows(XbergHandle handl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_config_skip_upscale(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_preprocessing_config_default(void);
 
 /**
@@ -16866,6 +18309,7 @@ XbergHandle xberg_image_preprocessing_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_image_preprocessing_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_preprocessing_metadata_from_json(const char *json);
 
 /**
@@ -16874,6 +18318,7 @@ XbergHandle xberg_image_preprocessing_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_preprocessing_metadata_to_json(XbergHandle handle);
 
 /**
@@ -16881,6 +18326,7 @@ char *xberg_image_preprocessing_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_preprocessing_metadata_free(XbergHandle handle);
 
 /**
@@ -16890,6 +18336,7 @@ void xberg_image_preprocessing_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_preprocessing_metadata_original_dimensions(XbergHandle handle);
 
 /**
@@ -16899,6 +18346,7 @@ XbergHandle xberg_image_preprocessing_metadata_original_dimensions(XbergHandle h
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_preprocessing_metadata_original_dpi(XbergHandle handle);
 
 /**
@@ -16906,6 +18354,7 @@ XbergHandle xberg_image_preprocessing_metadata_original_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_metadata_target_dpi(XbergHandle handle);
 
 /**
@@ -16913,6 +18362,7 @@ int32_t xberg_image_preprocessing_metadata_target_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_image_preprocessing_metadata_scale_factor(XbergHandle handle);
 
 /**
@@ -16920,6 +18370,7 @@ double xberg_image_preprocessing_metadata_scale_factor(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_metadata_auto_adjusted(XbergHandle handle);
 
 /**
@@ -16927,6 +18378,7 @@ int32_t xberg_image_preprocessing_metadata_auto_adjusted(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_metadata_final_dpi(XbergHandle handle);
 
 /**
@@ -16936,6 +18388,7 @@ int32_t xberg_image_preprocessing_metadata_final_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_image_preprocessing_metadata_new_dimensions(XbergHandle handle);
 
 /**
@@ -16945,6 +18398,7 @@ XbergHandle xberg_image_preprocessing_metadata_new_dimensions(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_preprocessing_metadata_resample_method(XbergHandle handle);
 
 /**
@@ -16952,6 +18406,7 @@ char *xberg_image_preprocessing_metadata_resample_method(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_metadata_dimension_clamped(XbergHandle handle);
 
 /**
@@ -16959,6 +18414,7 @@ int32_t xberg_image_preprocessing_metadata_dimension_clamped(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_metadata_calculated_dpi(XbergHandle handle);
 
 /**
@@ -16972,6 +18428,7 @@ int32_t xberg_image_preprocessing_metadata_calculated_dpi(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_metadata_has_calculated_dpi(XbergHandle handle);
 
 /**
@@ -16979,6 +18436,7 @@ int32_t xberg_image_preprocessing_metadata_has_calculated_dpi(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_image_preprocessing_metadata_skipped_resize(XbergHandle handle);
 
 /**
@@ -16988,6 +18446,7 @@ int32_t xberg_image_preprocessing_metadata_skipped_resize(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_image_preprocessing_metadata_resize_error(XbergHandle handle);
 
 /**
@@ -16996,6 +18455,7 @@ char *xberg_image_preprocessing_metadata_resize_error(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_jats_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_jats_metadata_from_json(const char *json);
 
 /**
@@ -17004,6 +18464,7 @@ XbergHandle xberg_jats_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_jats_metadata_to_json(XbergHandle handle);
 
 /**
@@ -17011,6 +18472,7 @@ char *xberg_jats_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_jats_metadata_free(XbergHandle handle);
 
 /**
@@ -17020,6 +18482,7 @@ void xberg_jats_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_jats_metadata_copyright(XbergHandle handle);
 
 /**
@@ -17029,6 +18492,7 @@ char *xberg_jats_metadata_copyright(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_jats_metadata_license(XbergHandle handle);
 
 /**
@@ -17038,6 +18502,7 @@ char *xberg_jats_metadata_license(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_jats_metadata_history_dates(XbergHandle handle);
 
 /**
@@ -17047,6 +18512,7 @@ char *xberg_jats_metadata_history_dates(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_jats_metadata_contributor_roles(XbergHandle handle);
 
 /**
@@ -17054,6 +18520,7 @@ char *xberg_jats_metadata_contributor_roles(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_jats_metadata_contributor_roles_len(XbergHandle handle);
 
 /**
@@ -17064,6 +18531,7 @@ uintptr_t xberg_jats_metadata_contributor_roles_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_jats_metadata_contributor_roles_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -17072,6 +18540,7 @@ XbergHandle xberg_jats_metadata_contributor_roles_get(XbergHandle handle, uintpt
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_key_value_attribute_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_key_value_attribute_from_json(const char *json);
 
 /**
@@ -17080,6 +18549,7 @@ XbergHandle xberg_key_value_attribute_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_key_value_attribute_to_json(XbergHandle handle);
 
 /**
@@ -17087,6 +18557,7 @@ char *xberg_key_value_attribute_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_key_value_attribute_free(XbergHandle handle);
 
 /**
@@ -17096,6 +18567,7 @@ void xberg_key_value_attribute_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_key_value_attribute_key(XbergHandle handle);
 
 /**
@@ -17105,6 +18577,7 @@ char *xberg_key_value_attribute_key(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_key_value_attribute_value(XbergHandle handle);
 
 /**
@@ -17113,6 +18586,7 @@ char *xberg_key_value_attribute_value(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_keyword_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_keyword_from_json(const char *json);
 
 /**
@@ -17121,6 +18595,7 @@ XbergHandle xberg_keyword_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_keyword_to_json(XbergHandle handle);
 
 /**
@@ -17128,6 +18603,7 @@ char *xberg_keyword_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_keyword_free(XbergHandle handle);
 
 /**
@@ -17137,6 +18613,7 @@ void xberg_keyword_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_keyword_text(XbergHandle handle);
 
 /**
@@ -17144,6 +18621,7 @@ char *xberg_keyword_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_keyword_score(XbergHandle handle);
 
 /**
@@ -17153,6 +18631,7 @@ float xberg_keyword_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_keyword_algorithm(XbergHandle handle);
 
 /**
@@ -17162,6 +18641,7 @@ XbergHandle xberg_keyword_algorithm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_keyword_positions(XbergHandle handle);
 
 /**
@@ -17170,6 +18650,7 @@ char *xberg_keyword_positions(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_keyword_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_keyword_config_from_json(const char *json);
 
 /**
@@ -17178,6 +18659,7 @@ XbergHandle xberg_keyword_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_keyword_config_to_json(XbergHandle handle);
 
 /**
@@ -17185,6 +18667,7 @@ char *xberg_keyword_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_keyword_config_free(XbergHandle handle);
 
 /**
@@ -17194,6 +18677,7 @@ void xberg_keyword_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_keyword_config_algorithm(XbergHandle handle);
 
 /**
@@ -17201,6 +18685,7 @@ XbergHandle xberg_keyword_config_algorithm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_keyword_config_max_keywords(XbergHandle handle);
 
 /**
@@ -17208,6 +18693,7 @@ uintptr_t xberg_keyword_config_max_keywords(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_keyword_config_max_input_bytes(XbergHandle handle);
 
 /**
@@ -17215,6 +18701,7 @@ uintptr_t xberg_keyword_config_max_input_bytes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_keyword_config_min_score(XbergHandle handle);
 
 /**
@@ -17224,6 +18711,7 @@ float xberg_keyword_config_min_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_keyword_config_ngram_range(XbergHandle handle);
 
 /**
@@ -17233,6 +18721,7 @@ XbergHandle xberg_keyword_config_ngram_range(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_keyword_config_language(XbergHandle handle);
 
 /**
@@ -17242,6 +18731,7 @@ char *xberg_keyword_config_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_keyword_config_yake_params(XbergHandle handle);
 
 /**
@@ -17251,12 +18741,14 @@ XbergHandle xberg_keyword_config_yake_params(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_keyword_config_rake_params(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_keyword_config_default(void);
 
 /**
@@ -17265,6 +18757,7 @@ XbergHandle xberg_keyword_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_language_confidence_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_language_confidence_from_json(const char *json);
 
 /**
@@ -17273,6 +18766,7 @@ XbergHandle xberg_language_confidence_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_language_confidence_to_json(XbergHandle handle);
 
 /**
@@ -17280,6 +18774,7 @@ char *xberg_language_confidence_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_language_confidence_free(XbergHandle handle);
 
 /**
@@ -17289,6 +18784,7 @@ void xberg_language_confidence_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_language_confidence_language(XbergHandle handle);
 
 /**
@@ -17296,6 +18792,7 @@ char *xberg_language_confidence_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_language_confidence_confidence(XbergHandle handle);
 
 /**
@@ -17303,6 +18800,7 @@ double xberg_language_confidence_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_language_confidence_proportion(XbergHandle handle);
 
 /**
@@ -17312,6 +18810,7 @@ double xberg_language_confidence_proportion(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_language_confidence_script(XbergHandle handle);
 
 /**
@@ -17319,6 +18818,7 @@ char *xberg_language_confidence_script(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_language_confidence_reliable(XbergHandle handle);
 
 /**
@@ -17327,6 +18827,7 @@ int32_t xberg_language_confidence_reliable(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_language_detection_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_language_detection_config_from_json(const char *json);
 
 /**
@@ -17335,6 +18836,7 @@ XbergHandle xberg_language_detection_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_language_detection_config_to_json(XbergHandle handle);
 
 /**
@@ -17342,6 +18844,7 @@ char *xberg_language_detection_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_language_detection_config_free(XbergHandle handle);
 
 /**
@@ -17349,6 +18852,7 @@ void xberg_language_detection_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_language_detection_config_enabled(XbergHandle handle);
 
 /**
@@ -17356,6 +18860,7 @@ int32_t xberg_language_detection_config_enabled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_language_detection_config_min_confidence(XbergHandle handle);
 
 /**
@@ -17363,12 +18868,14 @@ double xberg_language_detection_config_min_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_language_detection_config_detect_multiple(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_language_detection_config_default(void);
 
 /**
@@ -17377,6 +18884,7 @@ XbergHandle xberg_language_detection_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_late_interaction_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_late_interaction_config_from_json(const char *json);
 
 /**
@@ -17385,6 +18893,7 @@ XbergHandle xberg_late_interaction_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_config_to_json(XbergHandle handle);
 
 /**
@@ -17392,6 +18901,7 @@ char *xberg_late_interaction_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_late_interaction_config_free(XbergHandle handle);
 
 /**
@@ -17401,6 +18911,7 @@ void xberg_late_interaction_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_late_interaction_config_model(XbergHandle handle);
 
 /**
@@ -17408,6 +18919,7 @@ XbergHandle xberg_late_interaction_config_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_late_interaction_config_batch_size(XbergHandle handle);
 
 /**
@@ -17415,6 +18927,7 @@ uintptr_t xberg_late_interaction_config_batch_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_late_interaction_config_max_length(XbergHandle handle);
 
 /**
@@ -17422,6 +18935,7 @@ uintptr_t xberg_late_interaction_config_max_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_late_interaction_config_query_max_length(XbergHandle handle);
 
 /**
@@ -17429,6 +18943,7 @@ uintptr_t xberg_late_interaction_config_query_max_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_late_interaction_config_show_download_progress(XbergHandle handle);
 
 /**
@@ -17438,6 +18953,7 @@ int32_t xberg_late_interaction_config_show_download_progress(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_config_cache_dir(XbergHandle handle);
 
 /**
@@ -17447,6 +18963,7 @@ char *xberg_late_interaction_config_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_late_interaction_config_acceleration(XbergHandle handle);
 
 /**
@@ -17454,12 +18971,14 @@ XbergHandle xberg_late_interaction_config_acceleration(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_late_interaction_config_embed_timeout_secs(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_late_interaction_config_default(void);
 
 /**
@@ -17468,6 +18987,7 @@ XbergHandle xberg_late_interaction_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_late_interaction_match_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_late_interaction_match_from_json(const char *json);
 
 /**
@@ -17476,6 +18996,7 @@ XbergHandle xberg_late_interaction_match_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_match_to_json(XbergHandle handle);
 
 /**
@@ -17483,6 +19004,7 @@ char *xberg_late_interaction_match_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_late_interaction_match_free(XbergHandle handle);
 
 /**
@@ -17490,6 +19012,7 @@ void xberg_late_interaction_match_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_late_interaction_match_index(XbergHandle handle);
 
 /**
@@ -17497,6 +19020,7 @@ uintptr_t xberg_late_interaction_match_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_late_interaction_match_score(XbergHandle handle);
 
 /**
@@ -17505,6 +19029,7 @@ float xberg_late_interaction_match_score(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_late_interaction_preset_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_late_interaction_preset_from_json(const char *json);
 
 /**
@@ -17513,6 +19038,7 @@ XbergHandle xberg_late_interaction_preset_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_preset_to_json(XbergHandle handle);
 
 /**
@@ -17520,6 +19046,7 @@ char *xberg_late_interaction_preset_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_late_interaction_preset_free(XbergHandle handle);
 
 /**
@@ -17529,6 +19056,7 @@ void xberg_late_interaction_preset_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_preset_name(XbergHandle handle);
 
 /**
@@ -17538,6 +19066,7 @@ char *xberg_late_interaction_preset_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_preset_model_repo(XbergHandle handle);
 
 /**
@@ -17547,6 +19076,7 @@ char *xberg_late_interaction_preset_model_repo(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_preset_model_file(XbergHandle handle);
 
 /**
@@ -17556,6 +19086,7 @@ char *xberg_late_interaction_preset_model_file(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_preset_additional_files(XbergHandle handle);
 
 /**
@@ -17563,6 +19094,7 @@ char *xberg_late_interaction_preset_additional_files(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_late_interaction_preset_max_length(XbergHandle handle);
 
 /**
@@ -17570,6 +19102,7 @@ uintptr_t xberg_late_interaction_preset_max_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_late_interaction_preset_query_max_length(XbergHandle handle);
 
 /**
@@ -17577,6 +19110,7 @@ uintptr_t xberg_late_interaction_preset_query_max_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_late_interaction_preset_dim(XbergHandle handle);
 
 /**
@@ -17586,6 +19120,7 @@ uintptr_t xberg_late_interaction_preset_dim(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_preset_description(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -17595,6 +19130,7 @@ char *xberg_late_interaction_preset_description(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_layout_detection_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_from_json(const char *json);
 #endif
 
@@ -17605,6 +19141,7 @@ XbergHandle xberg_layout_detection_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_layout_detection_to_json(XbergHandle handle);
 #endif
 
@@ -17614,6 +19151,7 @@ char *xberg_layout_detection_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_layout_detection_free(XbergHandle handle);
 #endif
 
@@ -17625,6 +19163,7 @@ void xberg_layout_detection_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_class_name(XbergHandle handle);
 #endif
 
@@ -17634,6 +19173,7 @@ XbergHandle xberg_layout_detection_class_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_layout_detection_confidence(XbergHandle handle);
 #endif
 
@@ -17645,6 +19185,7 @@ float xberg_layout_detection_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_bbox(XbergHandle handle);
 #endif
 
@@ -17656,6 +19197,7 @@ XbergHandle xberg_layout_detection_bbox(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_layout_detection_quad(XbergHandle handle);
 #endif
 
@@ -17665,6 +19207,7 @@ char *xberg_layout_detection_quad(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_layout_detection_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_config_from_json(const char *json);
 
 /**
@@ -17673,6 +19216,7 @@ XbergHandle xberg_layout_detection_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_layout_detection_config_to_json(XbergHandle handle);
 
 /**
@@ -17680,6 +19224,7 @@ char *xberg_layout_detection_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_layout_detection_config_free(XbergHandle handle);
 
 /**
@@ -17689,6 +19234,7 @@ void xberg_layout_detection_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_config_strategy(XbergHandle handle);
 
 /**
@@ -17696,6 +19242,7 @@ XbergHandle xberg_layout_detection_config_strategy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_layout_detection_config_confidence_threshold(XbergHandle handle);
 
 /**
@@ -17709,6 +19256,7 @@ float xberg_layout_detection_config_confidence_threshold(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_detection_config_has_confidence_threshold(XbergHandle handle);
 
 /**
@@ -17716,6 +19264,7 @@ int32_t xberg_layout_detection_config_has_confidence_threshold(XbergHandle handl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_detection_config_apply_heuristics(XbergHandle handle);
 
 /**
@@ -17725,6 +19274,7 @@ int32_t xberg_layout_detection_config_apply_heuristics(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_config_table_model(XbergHandle handle);
 
 /**
@@ -17734,6 +19284,7 @@ XbergHandle xberg_layout_detection_config_table_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_config_formula_model(XbergHandle handle);
 
 /**
@@ -17743,6 +19294,7 @@ XbergHandle xberg_layout_detection_config_formula_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_config_table_overlap_preference(XbergHandle handle);
 
 /**
@@ -17752,6 +19304,7 @@ XbergHandle xberg_layout_detection_config_table_overlap_preference(XbergHandle h
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_config_acceleration(XbergHandle handle);
 
 /**
@@ -17759,6 +19312,7 @@ XbergHandle xberg_layout_detection_config_acceleration(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_detection_config_enable_chart_understanding(XbergHandle handle);
 
 /**
@@ -17766,6 +19320,7 @@ int32_t xberg_layout_detection_config_enable_chart_understanding(XbergHandle han
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_detection_config_rectify_pages(XbergHandle handle);
 
 /**
@@ -17775,6 +19330,7 @@ int32_t xberg_layout_detection_config_rectify_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_config_model(XbergHandle handle);
 
 /**
@@ -17782,6 +19338,7 @@ XbergHandle xberg_layout_detection_config_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_detection_config_auto_graphics_pages(XbergHandle handle);
 
 /**
@@ -17791,12 +19348,14 @@ int32_t xberg_layout_detection_config_auto_graphics_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_config_vlm_regions(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_detection_config_default(void);
 
 /**
@@ -17805,6 +19364,7 @@ XbergHandle xberg_layout_detection_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_layout_region_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_region_from_json(const char *json);
 
 /**
@@ -17813,6 +19373,7 @@ XbergHandle xberg_layout_region_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_layout_region_to_json(XbergHandle handle);
 
 /**
@@ -17820,6 +19381,7 @@ char *xberg_layout_region_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_layout_region_free(XbergHandle handle);
 
 /**
@@ -17829,6 +19391,7 @@ void xberg_layout_region_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_layout_region_class_name(XbergHandle handle);
 
 /**
@@ -17836,6 +19399,7 @@ char *xberg_layout_region_class_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_layout_region_confidence(XbergHandle handle);
 
 /**
@@ -17845,6 +19409,7 @@ double xberg_layout_region_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_layout_region_bounding_box(XbergHandle handle);
 
 /**
@@ -17852,6 +19417,7 @@ XbergHandle xberg_layout_region_bounding_box(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_layout_region_area_fraction(XbergHandle handle);
 
 /**
@@ -17860,6 +19426,7 @@ double xberg_layout_region_area_fraction(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_link_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_link_metadata_from_json(const char *json);
 
 /**
@@ -17868,6 +19435,7 @@ XbergHandle xberg_link_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_link_metadata_to_json(XbergHandle handle);
 
 /**
@@ -17875,6 +19443,7 @@ char *xberg_link_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_link_metadata_free(XbergHandle handle);
 
 /**
@@ -17884,6 +19453,7 @@ void xberg_link_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_link_metadata_href(XbergHandle handle);
 
 /**
@@ -17893,6 +19463,7 @@ char *xberg_link_metadata_href(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_link_metadata_text(XbergHandle handle);
 
 /**
@@ -17902,6 +19473,7 @@ char *xberg_link_metadata_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_link_metadata_title(XbergHandle handle);
 
 /**
@@ -17911,6 +19483,7 @@ char *xberg_link_metadata_title(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_link_metadata_link_type(XbergHandle handle);
 
 /**
@@ -17920,6 +19493,7 @@ XbergHandle xberg_link_metadata_link_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_link_metadata_rel(XbergHandle handle);
 
 /**
@@ -17929,6 +19503,7 @@ char *xberg_link_metadata_rel(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_link_metadata_attributes(XbergHandle handle);
 
 /**
@@ -17936,6 +19511,7 @@ char *xberg_link_metadata_attributes(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_link_metadata_attributes_len(XbergHandle handle);
 
 /**
@@ -17946,6 +19522,7 @@ uintptr_t xberg_link_metadata_attributes_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_link_metadata_attributes_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -17954,6 +19531,7 @@ XbergHandle xberg_link_metadata_attributes_get(XbergHandle handle, uintptr_t ind
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_llm_budget_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_budget_config_from_json(const char *json);
 
 /**
@@ -17962,6 +19540,7 @@ XbergHandle xberg_llm_budget_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_llm_budget_config_to_json(XbergHandle handle);
 
 /**
@@ -17969,6 +19548,7 @@ char *xberg_llm_budget_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_llm_budget_config_free(XbergHandle handle);
 
 /**
@@ -17976,6 +19556,7 @@ void xberg_llm_budget_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_llm_budget_config_global_limit(XbergHandle handle);
 
 /**
@@ -17989,6 +19570,7 @@ double xberg_llm_budget_config_global_limit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_budget_config_has_global_limit(XbergHandle handle);
 
 /**
@@ -17998,6 +19580,7 @@ int32_t xberg_llm_budget_config_has_global_limit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_budget_config_model_limits(XbergHandle handle);
 
 /**
@@ -18007,6 +19590,7 @@ char *xberg_llm_budget_config_model_limits(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_budget_config_enforcement(XbergHandle handle);
 
 /**
@@ -18015,6 +19599,7 @@ char *xberg_llm_budget_config_enforcement(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_llm_cache_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_cache_config_from_json(const char *json);
 
 /**
@@ -18023,6 +19608,7 @@ XbergHandle xberg_llm_cache_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_llm_cache_config_to_json(XbergHandle handle);
 
 /**
@@ -18030,6 +19616,7 @@ char *xberg_llm_cache_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_llm_cache_config_free(XbergHandle handle);
 
 /**
@@ -18037,6 +19624,7 @@ void xberg_llm_cache_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_llm_cache_config_max_entries(XbergHandle handle);
 
 /**
@@ -18050,6 +19638,7 @@ uintptr_t xberg_llm_cache_config_max_entries(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_cache_config_has_max_entries(XbergHandle handle);
 
 /**
@@ -18057,6 +19646,7 @@ int32_t xberg_llm_cache_config_has_max_entries(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_cache_config_ttl_seconds(XbergHandle handle);
 
 /**
@@ -18070,6 +19660,7 @@ uint64_t xberg_llm_cache_config_ttl_seconds(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_cache_config_has_ttl_seconds(XbergHandle handle);
 
 /**
@@ -18079,6 +19670,7 @@ int32_t xberg_llm_cache_config_has_ttl_seconds(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_cache_config_backend(XbergHandle handle);
 
 /**
@@ -18088,6 +19680,7 @@ char *xberg_llm_cache_config_backend(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_cache_config_backend_config(XbergHandle handle);
 
 /**
@@ -18096,6 +19689,7 @@ char *xberg_llm_cache_config_backend_config(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_llm_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_config_from_json(const char *json);
 
 /**
@@ -18104,6 +19698,7 @@ XbergHandle xberg_llm_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_llm_config_to_json(XbergHandle handle);
 
 /**
@@ -18111,6 +19706,7 @@ char *xberg_llm_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_llm_config_free(XbergHandle handle);
 
 /**
@@ -18120,6 +19716,7 @@ void xberg_llm_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_config_model(XbergHandle handle);
 
 /**
@@ -18129,6 +19726,7 @@ char *xberg_llm_config_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_config_api_key(XbergHandle handle);
 
 /**
@@ -18138,6 +19736,7 @@ char *xberg_llm_config_api_key(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_config_base_url(XbergHandle handle);
 
 /**
@@ -18145,6 +19744,7 @@ char *xberg_llm_config_base_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_config_timeout_secs(XbergHandle handle);
 
 /**
@@ -18158,6 +19758,7 @@ uint64_t xberg_llm_config_timeout_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_timeout_secs(XbergHandle handle);
 
 /**
@@ -18165,6 +19766,7 @@ int32_t xberg_llm_config_has_timeout_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_llm_config_max_retries(XbergHandle handle);
 
 /**
@@ -18178,6 +19780,7 @@ uint32_t xberg_llm_config_max_retries(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_max_retries(XbergHandle handle);
 
 /**
@@ -18185,6 +19788,7 @@ int32_t xberg_llm_config_has_max_retries(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_llm_config_temperature(XbergHandle handle);
 
 /**
@@ -18198,6 +19802,7 @@ double xberg_llm_config_temperature(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_temperature(XbergHandle handle);
 
 /**
@@ -18205,6 +19810,7 @@ int32_t xberg_llm_config_has_temperature(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_config_max_tokens(XbergHandle handle);
 
 /**
@@ -18218,6 +19824,7 @@ uint64_t xberg_llm_config_max_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_max_tokens(XbergHandle handle);
 
 /**
@@ -18225,6 +19832,7 @@ int32_t xberg_llm_config_has_max_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_llm_config_top_p(XbergHandle handle);
 
 /**
@@ -18238,6 +19846,7 @@ double xberg_llm_config_top_p(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_top_p(XbergHandle handle);
 
 /**
@@ -18247,6 +19856,7 @@ int32_t xberg_llm_config_has_top_p(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_config_stop(XbergHandle handle);
 
 /**
@@ -18254,6 +19864,7 @@ char *xberg_llm_config_stop(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int64_t xberg_llm_config_seed(XbergHandle handle);
 
 /**
@@ -18267,6 +19878,7 @@ int64_t xberg_llm_config_seed(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_seed(XbergHandle handle);
 
 /**
@@ -18274,6 +19886,7 @@ int32_t xberg_llm_config_has_seed(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_llm_config_presence_penalty(XbergHandle handle);
 
 /**
@@ -18287,6 +19900,7 @@ double xberg_llm_config_presence_penalty(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_presence_penalty(XbergHandle handle);
 
 /**
@@ -18294,6 +19908,7 @@ int32_t xberg_llm_config_has_presence_penalty(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_llm_config_frequency_penalty(XbergHandle handle);
 
 /**
@@ -18307,6 +19922,7 @@ double xberg_llm_config_frequency_penalty(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_frequency_penalty(XbergHandle handle);
 
 /**
@@ -18316,6 +19932,7 @@ int32_t xberg_llm_config_has_frequency_penalty(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_config_reasoning_effort(XbergHandle handle);
 
 /**
@@ -18325,6 +19942,7 @@ char *xberg_llm_config_reasoning_effort(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_config_extra_body(XbergHandle handle);
 
 /**
@@ -18332,6 +19950,7 @@ char *xberg_llm_config_extra_body(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_load_env(XbergHandle handle);
 
 /**
@@ -18345,6 +19964,7 @@ int32_t xberg_llm_config_load_env(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_load_env(XbergHandle handle);
 
 /**
@@ -18354,6 +19974,7 @@ int32_t xberg_llm_config_has_load_env(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_config_headers(XbergHandle handle);
 
 /**
@@ -18363,6 +19984,7 @@ char *xberg_llm_config_headers(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_config_providers(XbergHandle handle);
 
 /**
@@ -18370,6 +19992,7 @@ char *xberg_llm_config_providers(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_llm_config_providers_len(XbergHandle handle);
 
 /**
@@ -18380,6 +20003,7 @@ uintptr_t xberg_llm_config_providers_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_config_providers_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -18389,6 +20013,7 @@ XbergHandle xberg_llm_config_providers_get(XbergHandle handle, uintptr_t index);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_config_cache(XbergHandle handle);
 
 /**
@@ -18398,6 +20023,7 @@ XbergHandle xberg_llm_config_cache(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_config_budget(XbergHandle handle);
 
 /**
@@ -18407,6 +20033,7 @@ XbergHandle xberg_llm_config_budget(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_config_rate_limit(XbergHandle handle);
 
 /**
@@ -18414,6 +20041,7 @@ XbergHandle xberg_llm_config_rate_limit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_cost_tracking(XbergHandle handle);
 
 /**
@@ -18427,6 +20055,7 @@ int32_t xberg_llm_config_cost_tracking(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_cost_tracking(XbergHandle handle);
 
 /**
@@ -18434,6 +20063,7 @@ int32_t xberg_llm_config_has_cost_tracking(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_tracing(XbergHandle handle);
 
 /**
@@ -18447,6 +20077,7 @@ int32_t xberg_llm_config_tracing(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_tracing(XbergHandle handle);
 
 /**
@@ -18454,6 +20085,7 @@ int32_t xberg_llm_config_has_tracing(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_config_cooldown_secs(XbergHandle handle);
 
 /**
@@ -18467,6 +20099,7 @@ uint64_t xberg_llm_config_cooldown_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_cooldown_secs(XbergHandle handle);
 
 /**
@@ -18474,6 +20107,7 @@ int32_t xberg_llm_config_has_cooldown_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_config_health_check_secs(XbergHandle handle);
 
 /**
@@ -18487,6 +20121,7 @@ uint64_t xberg_llm_config_health_check_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_health_check_secs(XbergHandle handle);
 
 /**
@@ -18496,6 +20131,7 @@ int32_t xberg_llm_config_has_health_check_secs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_config_bedrock(XbergHandle handle);
 
 /**
@@ -18505,6 +20141,7 @@ XbergHandle xberg_llm_config_bedrock(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_config_credential_provider(XbergHandle handle);
 
 /**
@@ -18512,6 +20149,7 @@ XbergHandle xberg_llm_config_credential_provider(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_llm_config_max_concurrency(XbergHandle handle);
 
 /**
@@ -18525,6 +20163,7 @@ uintptr_t xberg_llm_config_max_concurrency(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_max_concurrency(XbergHandle handle);
 
 /**
@@ -18532,6 +20171,7 @@ int32_t xberg_llm_config_has_max_concurrency(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_llm_config_max_response_bytes(XbergHandle handle);
 
 /**
@@ -18545,6 +20185,7 @@ uintptr_t xberg_llm_config_max_response_bytes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_has_max_response_bytes(XbergHandle handle);
 
 /**
@@ -18559,6 +20200,7 @@ int32_t xberg_llm_config_has_max_response_bytes(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_config_validate(XbergHandle this_);
 
 /**
@@ -18567,6 +20209,7 @@ int32_t xberg_llm_config_validate(XbergHandle this_);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_llm_provider_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_provider_config_from_json(const char *json);
 
 /**
@@ -18575,6 +20218,7 @@ XbergHandle xberg_llm_provider_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_llm_provider_config_to_json(XbergHandle handle);
 
 /**
@@ -18582,6 +20226,7 @@ char *xberg_llm_provider_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_llm_provider_config_free(XbergHandle handle);
 
 /**
@@ -18591,6 +20236,7 @@ void xberg_llm_provider_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_provider_config_name(XbergHandle handle);
 
 /**
@@ -18600,6 +20246,7 @@ char *xberg_llm_provider_config_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_provider_config_base_url(XbergHandle handle);
 
 /**
@@ -18609,6 +20256,7 @@ char *xberg_llm_provider_config_base_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_provider_config_auth_header(XbergHandle handle);
 
 /**
@@ -18618,6 +20266,7 @@ char *xberg_llm_provider_config_auth_header(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_provider_config_model_prefixes(XbergHandle handle);
 
 /**
@@ -18626,6 +20275,7 @@ char *xberg_llm_provider_config_model_prefixes(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_llm_rate_limit_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_rate_limit_config_from_json(const char *json);
 
 /**
@@ -18634,6 +20284,7 @@ XbergHandle xberg_llm_rate_limit_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_llm_rate_limit_config_to_json(XbergHandle handle);
 
 /**
@@ -18641,6 +20292,7 @@ char *xberg_llm_rate_limit_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_llm_rate_limit_config_free(XbergHandle handle);
 
 /**
@@ -18648,6 +20300,7 @@ void xberg_llm_rate_limit_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_llm_rate_limit_config_rpm(XbergHandle handle);
 
 /**
@@ -18661,6 +20314,7 @@ uint32_t xberg_llm_rate_limit_config_rpm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_rate_limit_config_has_rpm(XbergHandle handle);
 
 /**
@@ -18668,6 +20322,7 @@ int32_t xberg_llm_rate_limit_config_has_rpm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_rate_limit_config_tpm(XbergHandle handle);
 
 /**
@@ -18681,6 +20336,7 @@ uint64_t xberg_llm_rate_limit_config_tpm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_rate_limit_config_has_tpm(XbergHandle handle);
 
 /**
@@ -18688,6 +20344,7 @@ int32_t xberg_llm_rate_limit_config_has_tpm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_rate_limit_config_window_seconds(XbergHandle handle);
 
 /**
@@ -18701,6 +20358,7 @@ uint64_t xberg_llm_rate_limit_config_window_seconds(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_rate_limit_config_has_window_seconds(XbergHandle handle);
 
 /**
@@ -18709,6 +20367,7 @@ int32_t xberg_llm_rate_limit_config_has_window_seconds(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_llm_usage_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_llm_usage_from_json(const char *json);
 
 /**
@@ -18717,6 +20376,7 @@ XbergHandle xberg_llm_usage_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_llm_usage_to_json(XbergHandle handle);
 
 /**
@@ -18724,6 +20384,7 @@ char *xberg_llm_usage_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_llm_usage_free(XbergHandle handle);
 
 /**
@@ -18733,6 +20394,7 @@ void xberg_llm_usage_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_usage_model(XbergHandle handle);
 
 /**
@@ -18742,6 +20404,7 @@ char *xberg_llm_usage_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_usage_source(XbergHandle handle);
 
 /**
@@ -18749,6 +20412,7 @@ char *xberg_llm_usage_source(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_usage_input_tokens(XbergHandle handle);
 
 /**
@@ -18762,6 +20426,7 @@ uint64_t xberg_llm_usage_input_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_usage_has_input_tokens(XbergHandle handle);
 
 /**
@@ -18769,6 +20434,7 @@ int32_t xberg_llm_usage_has_input_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_usage_output_tokens(XbergHandle handle);
 
 /**
@@ -18782,6 +20448,7 @@ uint64_t xberg_llm_usage_output_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_usage_has_output_tokens(XbergHandle handle);
 
 /**
@@ -18789,6 +20456,7 @@ int32_t xberg_llm_usage_has_output_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_llm_usage_total_tokens(XbergHandle handle);
 
 /**
@@ -18802,6 +20470,7 @@ uint64_t xberg_llm_usage_total_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_usage_has_total_tokens(XbergHandle handle);
 
 /**
@@ -18809,6 +20478,7 @@ int32_t xberg_llm_usage_has_total_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_llm_usage_estimated_cost(XbergHandle handle);
 
 /**
@@ -18822,6 +20492,7 @@ double xberg_llm_usage_estimated_cost(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_llm_usage_has_estimated_cost(XbergHandle handle);
 
 /**
@@ -18831,6 +20502,7 @@ int32_t xberg_llm_usage_has_estimated_cost(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_llm_usage_finish_reason(XbergHandle handle);
 
 /**
@@ -18839,6 +20511,7 @@ char *xberg_llm_usage_finish_reason(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_map_result_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_map_result_from_json(const char *json);
 
 /**
@@ -18847,6 +20520,7 @@ XbergHandle xberg_map_result_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_map_result_to_json(XbergHandle handle);
 
 /**
@@ -18854,6 +20528,7 @@ char *xberg_map_result_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_map_result_free(XbergHandle handle);
 
 /**
@@ -18863,6 +20538,7 @@ void xberg_map_result_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_map_result_urls(XbergHandle handle);
 
 /**
@@ -18870,6 +20546,7 @@ char *xberg_map_result_urls(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_map_result_urls_len(XbergHandle handle);
 
 /**
@@ -18880,6 +20557,7 @@ uintptr_t xberg_map_result_urls_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_map_result_urls_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -18888,6 +20566,7 @@ XbergHandle xberg_map_result_urls_get(XbergHandle handle, uintptr_t index);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_markdown_code_block_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_markdown_code_block_from_json(const char *json);
 
 /**
@@ -18896,6 +20575,7 @@ XbergHandle xberg_markdown_code_block_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_markdown_code_block_to_json(XbergHandle handle);
 
 /**
@@ -18903,6 +20583,7 @@ char *xberg_markdown_code_block_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_markdown_code_block_free(XbergHandle handle);
 
 /**
@@ -18912,6 +20593,7 @@ void xberg_markdown_code_block_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_markdown_code_block_language(XbergHandle handle);
 
 /**
@@ -18921,6 +20603,7 @@ char *xberg_markdown_code_block_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_markdown_code_block_code(XbergHandle handle);
 
 /**
@@ -18929,6 +20612,7 @@ char *xberg_markdown_code_block_code(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_markdown_link_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_markdown_link_from_json(const char *json);
 
 /**
@@ -18937,6 +20621,7 @@ XbergHandle xberg_markdown_link_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_markdown_link_to_json(XbergHandle handle);
 
 /**
@@ -18944,6 +20629,7 @@ char *xberg_markdown_link_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_markdown_link_free(XbergHandle handle);
 
 /**
@@ -18953,6 +20639,7 @@ void xberg_markdown_link_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_markdown_link_text(XbergHandle handle);
 
 /**
@@ -18962,6 +20649,7 @@ char *xberg_markdown_link_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_markdown_link_url(XbergHandle handle);
 
 /**
@@ -18970,6 +20658,7 @@ char *xberg_markdown_link_url(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_measure_data_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_measure_data_from_json(const char *json);
 
 /**
@@ -18978,6 +20667,7 @@ XbergHandle xberg_measure_data_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_to_json(XbergHandle handle);
 
 /**
@@ -18985,6 +20675,7 @@ char *xberg_measure_data_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_measure_data_free(XbergHandle handle);
 
 /**
@@ -18994,6 +20685,7 @@ void xberg_measure_data_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_subtype(XbergHandle handle);
 
 /**
@@ -19003,6 +20695,7 @@ char *xberg_measure_data_subtype(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_scale_ratio(XbergHandle handle);
 
 /**
@@ -19012,6 +20705,7 @@ char *xberg_measure_data_scale_ratio(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_x(XbergHandle handle);
 
 /**
@@ -19021,6 +20715,7 @@ char *xberg_measure_data_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_y(XbergHandle handle);
 
 /**
@@ -19030,6 +20725,7 @@ char *xberg_measure_data_y(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_distance(XbergHandle handle);
 
 /**
@@ -19039,6 +20735,7 @@ char *xberg_measure_data_distance(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_area(XbergHandle handle);
 
 /**
@@ -19048,6 +20745,7 @@ char *xberg_measure_data_area(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_angle(XbergHandle handle);
 
 /**
@@ -19057,6 +20755,7 @@ char *xberg_measure_data_angle(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_slope(XbergHandle handle);
 
 /**
@@ -19066,6 +20765,7 @@ char *xberg_measure_data_slope(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_measure_data_origin(XbergHandle handle);
 
 /**
@@ -19074,6 +20774,7 @@ char *xberg_measure_data_origin(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_metadata_from_json(const char *json);
 
 /**
@@ -19082,6 +20783,7 @@ XbergHandle xberg_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_metadata_to_json(XbergHandle handle);
 
 /**
@@ -19089,6 +20791,7 @@ char *xberg_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_metadata_free(XbergHandle handle);
 
 /**
@@ -19098,6 +20801,7 @@ void xberg_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_title(XbergHandle handle);
 
 /**
@@ -19107,6 +20811,7 @@ char *xberg_metadata_title(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_subject(XbergHandle handle);
 
 /**
@@ -19116,6 +20821,7 @@ char *xberg_metadata_subject(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_authors(XbergHandle handle);
 
 /**
@@ -19125,6 +20831,7 @@ char *xberg_metadata_authors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_keywords(XbergHandle handle);
 
 /**
@@ -19134,6 +20841,7 @@ char *xberg_metadata_keywords(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_language(XbergHandle handle);
 
 /**
@@ -19143,6 +20851,7 @@ char *xberg_metadata_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_created_at(XbergHandle handle);
 
 /**
@@ -19152,6 +20861,7 @@ char *xberg_metadata_created_at(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_modified_at(XbergHandle handle);
 
 /**
@@ -19161,6 +20871,7 @@ char *xberg_metadata_modified_at(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_created_by(XbergHandle handle);
 
 /**
@@ -19170,6 +20881,7 @@ char *xberg_metadata_created_by(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_modified_by(XbergHandle handle);
 
 /**
@@ -19179,6 +20891,7 @@ char *xberg_metadata_modified_by(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_metadata_pages(XbergHandle handle);
 
 /**
@@ -19188,6 +20901,7 @@ XbergHandle xberg_metadata_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_metadata_format(XbergHandle handle);
 
 /**
@@ -19197,6 +20911,7 @@ XbergHandle xberg_metadata_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_metadata_image_preprocessing(XbergHandle handle);
 
 /**
@@ -19204,6 +20919,7 @@ XbergHandle xberg_metadata_image_preprocessing(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_metadata_extraction_duration_ms(XbergHandle handle);
 
 /**
@@ -19217,6 +20933,7 @@ uint64_t xberg_metadata_extraction_duration_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_metadata_has_extraction_duration_ms(XbergHandle handle);
 
 /**
@@ -19226,6 +20943,7 @@ int32_t xberg_metadata_has_extraction_duration_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_category(XbergHandle handle);
 
 /**
@@ -19235,6 +20953,7 @@ char *xberg_metadata_category(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_tags(XbergHandle handle);
 
 /**
@@ -19244,6 +20963,7 @@ char *xberg_metadata_tags(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_document_version(XbergHandle handle);
 
 /**
@@ -19253,6 +20973,7 @@ char *xberg_metadata_document_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_abstract_text(XbergHandle handle);
 
 /**
@@ -19262,6 +20983,7 @@ char *xberg_metadata_abstract_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_output_format(XbergHandle handle);
 
 /**
@@ -19269,6 +20991,7 @@ char *xberg_metadata_output_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_metadata_ocr_used(XbergHandle handle);
 
 /**
@@ -19278,6 +21001,7 @@ int32_t xberg_metadata_ocr_used(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_metadata_source(XbergHandle handle);
 
 /**
@@ -19287,6 +21011,7 @@ XbergHandle xberg_metadata_source(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_additional(XbergHandle handle);
 
 /**
@@ -19295,6 +21020,7 @@ char *xberg_metadata_additional(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_metadata_is_empty(XbergHandle this_);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -19304,6 +21030,7 @@ int32_t xberg_metadata_is_empty(XbergHandle this_);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_metadata_change_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_metadata_change_from_json(const char *json);
 #endif
 
@@ -19314,6 +21041,7 @@ XbergHandle xberg_metadata_change_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_metadata_change_to_json(XbergHandle handle);
 #endif
 
@@ -19323,6 +21051,7 @@ char *xberg_metadata_change_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_metadata_change_free(XbergHandle handle);
 #endif
 
@@ -19334,6 +21063,7 @@ void xberg_metadata_change_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_change_field(XbergHandle handle);
 #endif
 
@@ -19345,6 +21075,7 @@ char *xberg_metadata_change_field(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_change_before(XbergHandle handle);
 #endif
 
@@ -19356,6 +21087,7 @@ char *xberg_metadata_change_before(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_metadata_change_after(XbergHandle handle);
 #endif
 
@@ -19365,6 +21097,7 @@ char *xberg_metadata_change_after(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_model_paths_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_model_paths_from_json(const char *json);
 
 /**
@@ -19373,6 +21106,7 @@ XbergHandle xberg_model_paths_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_model_paths_to_json(XbergHandle handle);
 
 /**
@@ -19380,6 +21114,7 @@ char *xberg_model_paths_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_model_paths_free(XbergHandle handle);
 
 /**
@@ -19389,6 +21124,7 @@ void xberg_model_paths_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_model_paths_det_model(XbergHandle handle);
 
 /**
@@ -19398,6 +21134,7 @@ char *xberg_model_paths_det_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_model_paths_cls_model(XbergHandle handle);
 
 /**
@@ -19407,6 +21144,7 @@ char *xberg_model_paths_cls_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_model_paths_rec_model(XbergHandle handle);
 
 /**
@@ -19416,6 +21154,7 @@ char *xberg_model_paths_rec_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_model_paths_dict_file(XbergHandle handle);
 
 /**
@@ -19424,6 +21163,7 @@ char *xberg_model_paths_dict_file(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_multi_vector_embedding_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_multi_vector_embedding_from_json(const char *json);
 
 /**
@@ -19432,6 +21172,7 @@ XbergHandle xberg_multi_vector_embedding_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_multi_vector_embedding_to_json(XbergHandle handle);
 
 /**
@@ -19439,6 +21180,7 @@ char *xberg_multi_vector_embedding_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_multi_vector_embedding_free(XbergHandle handle);
 
 /**
@@ -19446,6 +21188,7 @@ void xberg_multi_vector_embedding_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_multi_vector_embedding_num_tokens(XbergHandle handle);
 
 /**
@@ -19453,6 +21196,7 @@ uint32_t xberg_multi_vector_embedding_num_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_multi_vector_embedding_dim(XbergHandle handle);
 
 /**
@@ -19462,6 +21206,7 @@ uint32_t xberg_multi_vector_embedding_dim(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_multi_vector_embedding_data(XbergHandle handle);
 
 /**
@@ -19478,6 +21223,7 @@ char *xberg_multi_vector_embedding_data(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_multi_vector_embedding_is_well_formed(XbergHandle this_);
 
 #if defined(XBERG_FEATURE_HEURISTICS)
@@ -19487,6 +21233,7 @@ int32_t xberg_multi_vector_embedding_is_well_formed(XbergHandle this_);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_multidoc_input_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_multidoc_input_from_json(const char *json);
 #endif
 
@@ -19497,6 +21244,7 @@ XbergHandle xberg_multidoc_input_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_multidoc_input_to_json(XbergHandle handle);
 #endif
 
@@ -19506,6 +21254,7 @@ char *xberg_multidoc_input_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_multidoc_input_free(XbergHandle handle);
 #endif
 
@@ -19515,6 +21264,7 @@ void xberg_multidoc_input_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_multidoc_input_page_count(XbergHandle handle);
 #endif
 
@@ -19526,6 +21276,7 @@ uint32_t xberg_multidoc_input_page_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_multidoc_input_pages(XbergHandle handle);
 #endif
 
@@ -19534,6 +21285,7 @@ char *xberg_multidoc_input_pages(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_multidoc_input_pages_len(XbergHandle handle);
 
 /**
@@ -19544,6 +21296,7 @@ uintptr_t xberg_multidoc_input_pages_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_multidoc_input_pages_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_HEURISTICS)
@@ -19553,6 +21306,7 @@ XbergHandle xberg_multidoc_input_pages_get(XbergHandle handle, uintptr_t index);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_multidoc_thresholds_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_multidoc_thresholds_from_json(const char *json);
 #endif
 
@@ -19563,6 +21317,7 @@ XbergHandle xberg_multidoc_thresholds_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_multidoc_thresholds_to_json(XbergHandle handle);
 #endif
 
@@ -19572,6 +21327,7 @@ char *xberg_multidoc_thresholds_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_multidoc_thresholds_free(XbergHandle handle);
 #endif
 
@@ -19581,6 +21337,7 @@ void xberg_multidoc_thresholds_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_multidoc_thresholds_density_shift_threshold(XbergHandle handle);
 #endif
 
@@ -19590,6 +21347,7 @@ float xberg_multidoc_thresholds_density_shift_threshold(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_multidoc_thresholds_bigram_overlap_min(XbergHandle handle);
 #endif
 
@@ -19598,6 +21356,7 @@ float xberg_multidoc_thresholds_bigram_overlap_min(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_multidoc_thresholds_default(void);
 #endif
 
@@ -19607,6 +21366,7 @@ XbergHandle xberg_multidoc_thresholds_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ner_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ner_config_from_json(const char *json);
 
 /**
@@ -19615,6 +21375,7 @@ XbergHandle xberg_ner_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ner_config_to_json(XbergHandle handle);
 
 /**
@@ -19622,6 +21383,7 @@ char *xberg_ner_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ner_config_free(XbergHandle handle);
 
 /**
@@ -19631,6 +21393,7 @@ void xberg_ner_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ner_config_backend(XbergHandle handle);
 
 /**
@@ -19640,6 +21403,7 @@ XbergHandle xberg_ner_config_backend(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ner_config_categories(XbergHandle handle);
 
 /**
@@ -19649,6 +21413,7 @@ char *xberg_ner_config_categories(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ner_config_model(XbergHandle handle);
 
 /**
@@ -19658,6 +21423,7 @@ char *xberg_ner_config_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ner_config_llm(XbergHandle handle);
 
 /**
@@ -19667,6 +21433,7 @@ XbergHandle xberg_ner_config_llm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ner_config_custom_labels(XbergHandle handle);
 
 /**
@@ -19676,6 +21443,7 @@ char *xberg_ner_config_custom_labels(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ner_config_acceleration(XbergHandle handle);
 
 /**
@@ -19685,6 +21453,7 @@ XbergHandle xberg_ner_config_acceleration(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ner_config_cache_dir(XbergHandle handle);
 
 /**
@@ -19693,6 +21462,7 @@ char *xberg_ner_config_cache_dir(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ngram_range_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ngram_range_from_json(const char *json);
 
 /**
@@ -19701,6 +21471,7 @@ XbergHandle xberg_ngram_range_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ngram_range_to_json(XbergHandle handle);
 
 /**
@@ -19708,6 +21479,7 @@ char *xberg_ngram_range_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ngram_range_free(XbergHandle handle);
 
 /**
@@ -19715,6 +21487,7 @@ void xberg_ngram_range_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ngram_range_min(XbergHandle handle);
 
 /**
@@ -19722,12 +21495,14 @@ uintptr_t xberg_ngram_range_min(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ngram_range_max(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ngram_range_default(void);
 
 /**
@@ -19736,6 +21511,7 @@ XbergHandle xberg_ngram_range_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_backend_capabilities_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_backend_capabilities_from_json(const char *json);
 
 /**
@@ -19744,6 +21520,7 @@ XbergHandle xberg_ocr_backend_capabilities_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_backend_capabilities_to_json(XbergHandle handle);
 
 /**
@@ -19751,6 +21528,7 @@ char *xberg_ocr_backend_capabilities_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_backend_capabilities_free(XbergHandle handle);
 
 /**
@@ -19760,6 +21538,7 @@ void xberg_ocr_backend_capabilities_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_backend_capabilities_name(XbergHandle handle);
 
 /**
@@ -19769,6 +21548,7 @@ char *xberg_ocr_backend_capabilities_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_backend_capabilities_supported_languages(XbergHandle handle);
 
 /**
@@ -19777,6 +21557,7 @@ char *xberg_ocr_backend_capabilities_supported_languages(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_confidence_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_confidence_from_json(const char *json);
 
 /**
@@ -19785,6 +21566,7 @@ XbergHandle xberg_ocr_confidence_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_confidence_to_json(XbergHandle handle);
 
 /**
@@ -19792,6 +21574,7 @@ char *xberg_ocr_confidence_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_confidence_free(XbergHandle handle);
 
 /**
@@ -19799,6 +21582,7 @@ void xberg_ocr_confidence_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_confidence_detection(XbergHandle handle);
 
 /**
@@ -19812,6 +21596,7 @@ double xberg_ocr_confidence_detection(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_confidence_has_detection(XbergHandle handle);
 
 /**
@@ -19819,6 +21604,7 @@ int32_t xberg_ocr_confidence_has_detection(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_confidence_recognition(XbergHandle handle);
 
 /**
@@ -19827,6 +21613,7 @@ double xberg_ocr_confidence_recognition(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_from_json(const char *json);
 
 /**
@@ -19835,6 +21622,7 @@ XbergHandle xberg_ocr_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_config_to_json(XbergHandle handle);
 
 /**
@@ -19842,6 +21630,7 @@ char *xberg_ocr_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_config_free(XbergHandle handle);
 
 /**
@@ -19849,6 +21638,7 @@ void xberg_ocr_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_config_enabled(XbergHandle handle);
 
 /**
@@ -19858,6 +21648,7 @@ int32_t xberg_ocr_config_enabled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_config_backend(XbergHandle handle);
 
 /**
@@ -19867,6 +21658,7 @@ char *xberg_ocr_config_backend(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_config_language(XbergHandle handle);
 
 /**
@@ -19876,6 +21668,7 @@ char *xberg_ocr_config_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_tesseract_config(XbergHandle handle);
 
 /**
@@ -19885,6 +21678,7 @@ XbergHandle xberg_ocr_config_tesseract_config(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_preprocessing(XbergHandle handle);
 
 /**
@@ -19894,6 +21688,7 @@ XbergHandle xberg_ocr_config_preprocessing(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_output_format(XbergHandle handle);
 
 /**
@@ -19903,6 +21698,7 @@ XbergHandle xberg_ocr_config_output_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_paddle_ocr_settings(XbergHandle handle);
 
 /**
@@ -19912,6 +21708,7 @@ XbergHandle xberg_ocr_config_paddle_ocr_settings(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_config_backend_options(XbergHandle handle);
 
 /**
@@ -19921,6 +21718,7 @@ char *xberg_ocr_config_backend_options(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_element_config(XbergHandle handle);
 
 /**
@@ -19930,6 +21728,7 @@ XbergHandle xberg_ocr_config_element_config(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_quality_thresholds(XbergHandle handle);
 
 /**
@@ -19939,6 +21738,7 @@ XbergHandle xberg_ocr_config_quality_thresholds(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_pipeline(XbergHandle handle);
 
 /**
@@ -19946,6 +21746,7 @@ XbergHandle xberg_ocr_config_pipeline(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_config_auto_rotate(XbergHandle handle);
 
 /**
@@ -19959,6 +21760,7 @@ int32_t xberg_ocr_config_auto_rotate(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_config_has_auto_rotate(XbergHandle handle);
 
 /**
@@ -19968,6 +21770,7 @@ int32_t xberg_ocr_config_has_auto_rotate(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_vlm_fallback(XbergHandle handle);
 
 /**
@@ -19975,6 +21778,7 @@ XbergHandle xberg_ocr_config_vlm_fallback(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_config_vlm_escalation_max_pages(XbergHandle handle);
 
 /**
@@ -19988,6 +21792,7 @@ uintptr_t xberg_ocr_config_vlm_escalation_max_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_config_has_vlm_escalation_max_pages(XbergHandle handle);
 
 /**
@@ -19997,6 +21802,7 @@ int32_t xberg_ocr_config_has_vlm_escalation_max_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_vlm_config(XbergHandle handle);
 
 /**
@@ -20006,6 +21812,7 @@ XbergHandle xberg_ocr_config_vlm_config(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_config_vlm_prompt(XbergHandle handle);
 
 /**
@@ -20015,6 +21822,7 @@ char *xberg_ocr_config_vlm_prompt(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_config_tessdata_path(XbergHandle handle);
 
 /**
@@ -20024,6 +21832,7 @@ char *xberg_ocr_config_tessdata_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_tessdata_model(XbergHandle handle);
 
 /**
@@ -20031,6 +21840,7 @@ XbergHandle xberg_ocr_config_tessdata_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_config_numeric_repair(XbergHandle handle);
 
 /**
@@ -20038,12 +21848,14 @@ int32_t xberg_ocr_config_numeric_repair(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_config_image_paddle_fallback(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_default(void);
 
 /**
@@ -20053,6 +21865,7 @@ XbergHandle xberg_ocr_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_config_effective_tessdata_model(XbergHandle this_);
 
 /**
@@ -20061,6 +21874,7 @@ XbergHandle xberg_ocr_config_effective_tessdata_model(XbergHandle this_);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_element_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_element_from_json(const char *json);
 
 /**
@@ -20069,6 +21883,7 @@ XbergHandle xberg_ocr_element_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_element_to_json(XbergHandle handle);
 
 /**
@@ -20076,6 +21891,7 @@ char *xberg_ocr_element_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_element_free(XbergHandle handle);
 
 /**
@@ -20085,6 +21901,7 @@ void xberg_ocr_element_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_element_text(XbergHandle handle);
 
 /**
@@ -20094,6 +21911,7 @@ char *xberg_ocr_element_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_element_geometry(XbergHandle handle);
 
 /**
@@ -20103,6 +21921,7 @@ XbergHandle xberg_ocr_element_geometry(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_element_confidence(XbergHandle handle);
 
 /**
@@ -20112,6 +21931,7 @@ XbergHandle xberg_ocr_element_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_element_level(XbergHandle handle);
 
 /**
@@ -20121,6 +21941,7 @@ XbergHandle xberg_ocr_element_level(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_element_rotation(XbergHandle handle);
 
 /**
@@ -20128,6 +21949,7 @@ XbergHandle xberg_ocr_element_rotation(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_element_page_number(XbergHandle handle);
 
 /**
@@ -20137,6 +21959,7 @@ uint32_t xberg_ocr_element_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_element_parent_id(XbergHandle handle);
 
 /**
@@ -20146,6 +21969,7 @@ char *xberg_ocr_element_parent_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_element_backend_metadata(XbergHandle handle);
 
 /**
@@ -20154,6 +21978,7 @@ char *xberg_ocr_element_backend_metadata(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_element_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_element_config_from_json(const char *json);
 
 /**
@@ -20162,6 +21987,7 @@ XbergHandle xberg_ocr_element_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_element_config_to_json(XbergHandle handle);
 
 /**
@@ -20169,6 +21995,7 @@ char *xberg_ocr_element_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_element_config_free(XbergHandle handle);
 
 /**
@@ -20176,6 +22003,7 @@ void xberg_ocr_element_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_element_config_include_elements(XbergHandle handle);
 
 /**
@@ -20185,6 +22013,7 @@ int32_t xberg_ocr_element_config_include_elements(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_element_config_min_level(XbergHandle handle);
 
 /**
@@ -20192,6 +22021,7 @@ XbergHandle xberg_ocr_element_config_min_level(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_element_config_min_confidence(XbergHandle handle);
 
 /**
@@ -20199,6 +22029,7 @@ double xberg_ocr_element_config_min_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_element_config_build_hierarchy(XbergHandle handle);
 
 /**
@@ -20207,6 +22038,7 @@ int32_t xberg_ocr_element_config_build_hierarchy(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_extraction_result_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_extraction_result_from_json(const char *json);
 
 /**
@@ -20215,6 +22047,7 @@ XbergHandle xberg_ocr_extraction_result_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_extraction_result_to_json(XbergHandle handle);
 
 /**
@@ -20222,6 +22055,7 @@ char *xberg_ocr_extraction_result_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_extraction_result_free(XbergHandle handle);
 
 /**
@@ -20231,6 +22065,7 @@ void xberg_ocr_extraction_result_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_extraction_result_content(XbergHandle handle);
 
 /**
@@ -20240,6 +22075,7 @@ char *xberg_ocr_extraction_result_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_extraction_result_mime_type(XbergHandle handle);
 
 /**
@@ -20249,6 +22085,7 @@ char *xberg_ocr_extraction_result_mime_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_extraction_result_metadata(XbergHandle handle);
 
 /**
@@ -20258,6 +22095,7 @@ char *xberg_ocr_extraction_result_metadata(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_extraction_result_tables(XbergHandle handle);
 
 /**
@@ -20265,6 +22103,7 @@ char *xberg_ocr_extraction_result_tables(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_extraction_result_tables_len(XbergHandle handle);
 
 /**
@@ -20275,6 +22114,7 @@ uintptr_t xberg_ocr_extraction_result_tables_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_extraction_result_tables_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -20284,6 +22124,7 @@ XbergHandle xberg_ocr_extraction_result_tables_get(XbergHandle handle, uintptr_t
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_extraction_result_ocr_elements(XbergHandle handle);
 
 /**
@@ -20291,6 +22132,7 @@ char *xberg_ocr_extraction_result_ocr_elements(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_extraction_result_ocr_elements_len(XbergHandle handle);
 
 /**
@@ -20301,6 +22143,7 @@ uintptr_t xberg_ocr_extraction_result_ocr_elements_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_extraction_result_ocr_elements_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -20309,6 +22152,7 @@ XbergHandle xberg_ocr_extraction_result_ocr_elements_get(XbergHandle handle, uin
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_metadata_from_json(const char *json);
 
 /**
@@ -20317,6 +22161,7 @@ XbergHandle xberg_ocr_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_metadata_to_json(XbergHandle handle);
 
 /**
@@ -20324,6 +22169,7 @@ char *xberg_ocr_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_metadata_free(XbergHandle handle);
 
 /**
@@ -20333,6 +22179,7 @@ void xberg_ocr_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_metadata_language(XbergHandle handle);
 
 /**
@@ -20340,6 +22187,7 @@ char *xberg_ocr_metadata_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_metadata_psm(XbergHandle handle);
 
 /**
@@ -20349,6 +22197,7 @@ int32_t xberg_ocr_metadata_psm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_metadata_output_format(XbergHandle handle);
 
 /**
@@ -20356,6 +22205,7 @@ char *xberg_ocr_metadata_output_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_metadata_table_count(XbergHandle handle);
 
 /**
@@ -20363,6 +22213,7 @@ uint32_t xberg_ocr_metadata_table_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_metadata_table_rows(XbergHandle handle);
 
 /**
@@ -20376,6 +22227,7 @@ uint32_t xberg_ocr_metadata_table_rows(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_metadata_has_table_rows(XbergHandle handle);
 
 /**
@@ -20383,6 +22235,7 @@ int32_t xberg_ocr_metadata_has_table_rows(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_metadata_table_cols(XbergHandle handle);
 
 /**
@@ -20396,6 +22249,7 @@ uint32_t xberg_ocr_metadata_table_cols(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_metadata_has_table_cols(XbergHandle handle);
 
 /**
@@ -20404,6 +22258,7 @@ int32_t xberg_ocr_metadata_has_table_cols(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_page_coordinate_frame_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_page_coordinate_frame_from_json(const char *json);
 
 /**
@@ -20412,6 +22267,7 @@ XbergHandle xberg_ocr_page_coordinate_frame_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_page_coordinate_frame_to_json(XbergHandle handle);
 
 /**
@@ -20419,6 +22275,7 @@ char *xberg_ocr_page_coordinate_frame_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_page_coordinate_frame_free(XbergHandle handle);
 
 /**
@@ -20426,6 +22283,7 @@ void xberg_ocr_page_coordinate_frame_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_page_coordinate_frame_page_number(XbergHandle handle);
 
 /**
@@ -20433,6 +22291,7 @@ uint32_t xberg_ocr_page_coordinate_frame_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_page_coordinate_frame_width(XbergHandle handle);
 
 /**
@@ -20440,6 +22299,7 @@ uint32_t xberg_ocr_page_coordinate_frame_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_page_coordinate_frame_height(XbergHandle handle);
 
 /**
@@ -20449,6 +22309,7 @@ uint32_t xberg_ocr_page_coordinate_frame_height(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_page_coordinate_frame_unit(XbergHandle handle);
 
 /**
@@ -20458,6 +22319,7 @@ XbergHandle xberg_ocr_page_coordinate_frame_unit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_page_coordinate_frame_origin(XbergHandle handle);
 
 /**
@@ -20466,6 +22328,7 @@ XbergHandle xberg_ocr_page_coordinate_frame_origin(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_page_failure_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_page_failure_from_json(const char *json);
 
 /**
@@ -20474,6 +22337,7 @@ XbergHandle xberg_ocr_page_failure_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_page_failure_to_json(XbergHandle handle);
 
 /**
@@ -20481,6 +22345,7 @@ char *xberg_ocr_page_failure_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_page_failure_free(XbergHandle handle);
 
 /**
@@ -20488,6 +22353,7 @@ void xberg_ocr_page_failure_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_page_failure_page(XbergHandle handle);
 
 /**
@@ -20497,6 +22363,7 @@ uint32_t xberg_ocr_page_failure_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_page_failure_error(XbergHandle handle);
 
 /**
@@ -20504,6 +22371,7 @@ char *xberg_ocr_page_failure_error(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_page_failure_recovered(XbergHandle handle);
 
 /**
@@ -20512,6 +22380,7 @@ int32_t xberg_ocr_page_failure_recovered(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_pipeline_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_pipeline_config_from_json(const char *json);
 
 /**
@@ -20520,6 +22389,7 @@ XbergHandle xberg_ocr_pipeline_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_pipeline_config_to_json(XbergHandle handle);
 
 /**
@@ -20527,6 +22397,7 @@ char *xberg_ocr_pipeline_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_pipeline_config_free(XbergHandle handle);
 
 /**
@@ -20536,6 +22407,7 @@ void xberg_ocr_pipeline_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_pipeline_config_stages(XbergHandle handle);
 
 /**
@@ -20543,6 +22415,7 @@ char *xberg_ocr_pipeline_config_stages(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_pipeline_config_stages_len(XbergHandle handle);
 
 /**
@@ -20553,6 +22426,7 @@ uintptr_t xberg_ocr_pipeline_config_stages_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_pipeline_config_stages_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -20562,6 +22436,7 @@ XbergHandle xberg_ocr_pipeline_config_stages_get(XbergHandle handle, uintptr_t i
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_pipeline_config_quality_thresholds(XbergHandle handle);
 
 /**
@@ -20570,6 +22445,7 @@ XbergHandle xberg_ocr_pipeline_config_quality_thresholds(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_pipeline_stage_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_pipeline_stage_from_json(const char *json);
 
 /**
@@ -20578,6 +22454,7 @@ XbergHandle xberg_ocr_pipeline_stage_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_pipeline_stage_to_json(XbergHandle handle);
 
 /**
@@ -20585,6 +22462,7 @@ char *xberg_ocr_pipeline_stage_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_pipeline_stage_free(XbergHandle handle);
 
 /**
@@ -20594,6 +22472,7 @@ void xberg_ocr_pipeline_stage_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_pipeline_stage_backend(XbergHandle handle);
 
 /**
@@ -20601,6 +22480,7 @@ char *xberg_ocr_pipeline_stage_backend(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_pipeline_stage_priority(XbergHandle handle);
 
 /**
@@ -20610,6 +22490,7 @@ uint32_t xberg_ocr_pipeline_stage_priority(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_pipeline_stage_language(XbergHandle handle);
 
 /**
@@ -20619,6 +22500,7 @@ char *xberg_ocr_pipeline_stage_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_pipeline_stage_tesseract_config(XbergHandle handle);
 
 /**
@@ -20628,6 +22510,7 @@ XbergHandle xberg_ocr_pipeline_stage_tesseract_config(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_pipeline_stage_preprocessing(XbergHandle handle);
 
 /**
@@ -20637,6 +22520,7 @@ XbergHandle xberg_ocr_pipeline_stage_preprocessing(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_pipeline_stage_paddle_ocr_settings(XbergHandle handle);
 
 /**
@@ -20646,6 +22530,7 @@ XbergHandle xberg_ocr_pipeline_stage_paddle_ocr_settings(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_pipeline_stage_vlm_config(XbergHandle handle);
 
 /**
@@ -20655,6 +22540,7 @@ XbergHandle xberg_ocr_pipeline_stage_vlm_config(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_pipeline_stage_backend_options(XbergHandle handle);
 
 /**
@@ -20662,6 +22548,7 @@ char *xberg_ocr_pipeline_stage_backend_options(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_pipeline_stage_default(void);
 
 /**
@@ -20670,6 +22557,7 @@ XbergHandle xberg_ocr_pipeline_stage_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_point_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_point_from_json(const char *json);
 
 /**
@@ -20678,6 +22566,7 @@ XbergHandle xberg_ocr_point_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_point_to_json(XbergHandle handle);
 
 /**
@@ -20685,6 +22574,7 @@ char *xberg_ocr_point_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_point_free(XbergHandle handle);
 
 /**
@@ -20692,6 +22582,7 @@ void xberg_ocr_point_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_point_x(XbergHandle handle);
 
 /**
@@ -20699,6 +22590,7 @@ uint32_t xberg_ocr_point_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_point_y(XbergHandle handle);
 
 /**
@@ -20707,6 +22599,7 @@ uint32_t xberg_ocr_point_y(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_quality_thresholds_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_quality_thresholds_from_json(const char *json);
 
 /**
@@ -20715,6 +22608,7 @@ XbergHandle xberg_ocr_quality_thresholds_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_quality_thresholds_to_json(XbergHandle handle);
 
 /**
@@ -20722,6 +22616,7 @@ char *xberg_ocr_quality_thresholds_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_quality_thresholds_free(XbergHandle handle);
 
 /**
@@ -20729,6 +22624,7 @@ void xberg_ocr_quality_thresholds_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_quality_thresholds_min_total_non_whitespace(XbergHandle handle);
 
 /**
@@ -20736,6 +22632,7 @@ uintptr_t xberg_ocr_quality_thresholds_min_total_non_whitespace(XbergHandle hand
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_min_non_whitespace_per_page(XbergHandle handle);
 
 /**
@@ -20743,6 +22640,7 @@ double xberg_ocr_quality_thresholds_min_non_whitespace_per_page(XbergHandle hand
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_quality_thresholds_min_meaningful_word_len(XbergHandle handle);
 
 /**
@@ -20750,6 +22648,7 @@ uintptr_t xberg_ocr_quality_thresholds_min_meaningful_word_len(XbergHandle handl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_quality_thresholds_min_meaningful_words(XbergHandle handle);
 
 /**
@@ -20757,6 +22656,7 @@ uintptr_t xberg_ocr_quality_thresholds_min_meaningful_words(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_min_alnum_ratio(XbergHandle handle);
 
 /**
@@ -20764,6 +22664,7 @@ double xberg_ocr_quality_thresholds_min_alnum_ratio(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_quality_thresholds_min_garbage_chars(XbergHandle handle);
 
 /**
@@ -20771,6 +22672,7 @@ uintptr_t xberg_ocr_quality_thresholds_min_garbage_chars(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_max_fragmented_word_ratio(XbergHandle handle);
 
 /**
@@ -20778,6 +22680,7 @@ double xberg_ocr_quality_thresholds_max_fragmented_word_ratio(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_critical_fragmented_word_ratio(XbergHandle handle);
 
 /**
@@ -20785,6 +22688,7 @@ double xberg_ocr_quality_thresholds_critical_fragmented_word_ratio(XbergHandle h
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_max_ocr_output_fragmented_word_ratio(XbergHandle handle);
 
 /**
@@ -20792,6 +22696,7 @@ double xberg_ocr_quality_thresholds_max_ocr_output_fragmented_word_ratio(XbergHa
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_min_ocr_mean_confidence(XbergHandle handle);
 
 /**
@@ -20799,6 +22704,7 @@ double xberg_ocr_quality_thresholds_min_ocr_mean_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_quality_thresholds_min_words_for_ocr_output_check(XbergHandle handle);
 
 /**
@@ -20806,6 +22712,7 @@ uintptr_t xberg_ocr_quality_thresholds_min_words_for_ocr_output_check(XbergHandl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_max_ocr_output_dict_invalid_word_ratio(XbergHandle handle);
 
 /**
@@ -20813,6 +22720,7 @@ double xberg_ocr_quality_thresholds_max_ocr_output_dict_invalid_word_ratio(Xberg
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_quality_thresholds_discard_suspected_ocr_noise(XbergHandle handle);
 
 /**
@@ -20820,6 +22728,7 @@ int32_t xberg_ocr_quality_thresholds_discard_suspected_ocr_noise(XbergHandle han
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_quality_thresholds_prune_symbol_noise_lines(XbergHandle handle);
 
 /**
@@ -20827,6 +22736,7 @@ int32_t xberg_ocr_quality_thresholds_prune_symbol_noise_lines(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_min_avg_word_length(XbergHandle handle);
 
 /**
@@ -20834,6 +22744,7 @@ double xberg_ocr_quality_thresholds_min_avg_word_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_quality_thresholds_min_words_for_avg_length_check(XbergHandle handle);
 
 /**
@@ -20841,6 +22752,7 @@ uintptr_t xberg_ocr_quality_thresholds_min_words_for_avg_length_check(XbergHandl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_min_consecutive_repeat_ratio(XbergHandle handle);
 
 /**
@@ -20848,6 +22760,7 @@ double xberg_ocr_quality_thresholds_min_consecutive_repeat_ratio(XbergHandle han
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_quality_thresholds_min_words_for_repeat_check(XbergHandle handle);
 
 /**
@@ -20855,6 +22768,7 @@ uintptr_t xberg_ocr_quality_thresholds_min_words_for_repeat_check(XbergHandle ha
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_quality_thresholds_substantive_min_chars(XbergHandle handle);
 
 /**
@@ -20862,6 +22776,7 @@ uintptr_t xberg_ocr_quality_thresholds_substantive_min_chars(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ocr_quality_thresholds_non_text_min_chars(XbergHandle handle);
 
 /**
@@ -20869,6 +22784,7 @@ uintptr_t xberg_ocr_quality_thresholds_non_text_min_chars(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_alnum_ws_ratio_threshold(XbergHandle handle);
 
 /**
@@ -20876,6 +22792,7 @@ double xberg_ocr_quality_thresholds_alnum_ws_ratio_threshold(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_pipeline_min_quality(XbergHandle handle);
 
 /**
@@ -20883,6 +22800,7 @@ double xberg_ocr_quality_thresholds_pipeline_min_quality(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_min_undecodable_ratio(XbergHandle handle);
 
 /**
@@ -20890,6 +22808,7 @@ double xberg_ocr_quality_thresholds_min_undecodable_ratio(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_quality_thresholds_enable_provenance_ocr_routing(XbergHandle handle);
 
 /**
@@ -20897,6 +22816,7 @@ int32_t xberg_ocr_quality_thresholds_enable_provenance_ocr_routing(XbergHandle h
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_min_provenance_fallback_ratio(XbergHandle handle);
 
 /**
@@ -20904,6 +22824,7 @@ double xberg_ocr_quality_thresholds_min_provenance_fallback_ratio(XbergHandle ha
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_quality_thresholds_enable_plausibility_ocr_routing(XbergHandle handle);
 
 /**
@@ -20911,12 +22832,14 @@ int32_t xberg_ocr_quality_thresholds_enable_plausibility_ocr_routing(XbergHandle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_quality_thresholds_min_reliable_language_chunk_ratio(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_quality_thresholds_default(void);
 
 /**
@@ -20925,6 +22848,7 @@ XbergHandle xberg_ocr_quality_thresholds_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_rotation_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_rotation_from_json(const char *json);
 
 /**
@@ -20933,6 +22857,7 @@ XbergHandle xberg_ocr_rotation_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_rotation_to_json(XbergHandle handle);
 
 /**
@@ -20940,6 +22865,7 @@ char *xberg_ocr_rotation_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_rotation_free(XbergHandle handle);
 
 /**
@@ -20947,6 +22873,7 @@ void xberg_ocr_rotation_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_rotation_angle_degrees(XbergHandle handle);
 
 /**
@@ -20954,6 +22881,7 @@ double xberg_ocr_rotation_angle_degrees(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_ocr_rotation_confidence(XbergHandle handle);
 
 /**
@@ -20967,6 +22895,7 @@ double xberg_ocr_rotation_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_rotation_has_confidence(XbergHandle handle);
 
 /**
@@ -20975,6 +22904,7 @@ int32_t xberg_ocr_rotation_has_confidence(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_table_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_table_from_json(const char *json);
 
 /**
@@ -20983,6 +22913,7 @@ XbergHandle xberg_ocr_table_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_table_to_json(XbergHandle handle);
 
 /**
@@ -20990,6 +22921,7 @@ char *xberg_ocr_table_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_table_free(XbergHandle handle);
 
 /**
@@ -20999,6 +22931,7 @@ void xberg_ocr_table_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_table_cells(XbergHandle handle);
 
 /**
@@ -21008,6 +22941,7 @@ char *xberg_ocr_table_cells(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ocr_table_markdown(XbergHandle handle);
 
 /**
@@ -21015,6 +22949,7 @@ char *xberg_ocr_table_markdown(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_table_page_number(XbergHandle handle);
 
 /**
@@ -21024,6 +22959,7 @@ uint32_t xberg_ocr_table_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_table_bounding_box(XbergHandle handle);
 
 /**
@@ -21032,6 +22968,7 @@ XbergHandle xberg_ocr_table_bounding_box(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ocr_table_bounding_box_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ocr_table_bounding_box_from_json(const char *json);
 
 /**
@@ -21040,6 +22977,7 @@ XbergHandle xberg_ocr_table_bounding_box_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_table_bounding_box_to_json(XbergHandle handle);
 
 /**
@@ -21047,6 +22985,7 @@ char *xberg_ocr_table_bounding_box_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_table_bounding_box_free(XbergHandle handle);
 
 /**
@@ -21054,6 +22993,7 @@ void xberg_ocr_table_bounding_box_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_table_bounding_box_left(XbergHandle handle);
 
 /**
@@ -21061,6 +23001,7 @@ uint32_t xberg_ocr_table_bounding_box_left(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_table_bounding_box_top(XbergHandle handle);
 
 /**
@@ -21068,6 +23009,7 @@ uint32_t xberg_ocr_table_bounding_box_top(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_table_bounding_box_right(XbergHandle handle);
 
 /**
@@ -21075,6 +23017,7 @@ uint32_t xberg_ocr_table_bounding_box_right(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_ocr_table_bounding_box_bottom(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_AUTO_ROTATE_TYPES)
@@ -21084,6 +23027,7 @@ uint32_t xberg_ocr_table_bounding_box_bottom(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_orientation_result_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_orientation_result_from_json(const char *json);
 #endif
 
@@ -21094,6 +23038,7 @@ XbergHandle xberg_orientation_result_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_orientation_result_to_json(XbergHandle handle);
 #endif
 
@@ -21103,6 +23048,7 @@ char *xberg_orientation_result_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_orientation_result_free(XbergHandle handle);
 #endif
 
@@ -21112,6 +23058,7 @@ void xberg_orientation_result_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_orientation_result_degrees(XbergHandle handle);
 #endif
 
@@ -21121,6 +23068,7 @@ uint32_t xberg_orientation_result_degrees(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_orientation_result_confidence(XbergHandle handle);
 #endif
 
@@ -21130,6 +23078,7 @@ float xberg_orientation_result_confidence(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ort_session_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ort_session_options_from_json(const char *json);
 
 /**
@@ -21138,6 +23087,7 @@ XbergHandle xberg_ort_session_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ort_session_options_to_json(XbergHandle handle);
 
 /**
@@ -21145,6 +23095,7 @@ char *xberg_ort_session_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ort_session_options_free(XbergHandle handle);
 
 /**
@@ -21152,6 +23103,7 @@ void xberg_ort_session_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ort_session_options_memory_pattern(XbergHandle handle);
 
 /**
@@ -21159,6 +23111,7 @@ int32_t xberg_ort_session_options_memory_pattern(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ort_session_options_cpu_arena(XbergHandle handle);
 
 /**
@@ -21166,6 +23119,7 @@ int32_t xberg_ort_session_options_cpu_arena(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ort_session_options_max_threads(XbergHandle handle);
 
 /**
@@ -21179,12 +23133,14 @@ int32_t xberg_ort_session_options_max_threads(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ort_session_options_has_max_threads(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ort_session_options_default(void);
 
 /**
@@ -21193,6 +23149,7 @@ XbergHandle xberg_ort_session_options_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_paddle_ocr_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_from_json(const char *json);
 
 /**
@@ -21201,6 +23158,7 @@ XbergHandle xberg_paddle_ocr_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_config_to_json(XbergHandle handle);
 
 /**
@@ -21208,6 +23166,7 @@ char *xberg_paddle_ocr_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_paddle_ocr_config_free(XbergHandle handle);
 
 /**
@@ -21217,6 +23176,7 @@ void xberg_paddle_ocr_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_config_language(XbergHandle handle);
 
 /**
@@ -21226,6 +23186,7 @@ char *xberg_paddle_ocr_config_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_config_cache_dir(XbergHandle handle);
 
 /**
@@ -21233,6 +23194,7 @@ char *xberg_paddle_ocr_config_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_paddle_ocr_config_use_angle_cls(XbergHandle handle);
 
 /**
@@ -21240,6 +23202,7 @@ int32_t xberg_paddle_ocr_config_use_angle_cls(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_paddle_ocr_config_enable_table_detection(XbergHandle handle);
 
 /**
@@ -21247,6 +23210,7 @@ int32_t xberg_paddle_ocr_config_enable_table_detection(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_paddle_ocr_config_det_db_thresh(XbergHandle handle);
 
 /**
@@ -21254,6 +23218,7 @@ float xberg_paddle_ocr_config_det_db_thresh(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_paddle_ocr_config_det_db_box_thresh(XbergHandle handle);
 
 /**
@@ -21261,6 +23226,7 @@ float xberg_paddle_ocr_config_det_db_box_thresh(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_paddle_ocr_config_det_db_unclip_ratio(XbergHandle handle);
 
 /**
@@ -21268,6 +23234,7 @@ float xberg_paddle_ocr_config_det_db_unclip_ratio(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_paddle_ocr_config_det_limit_side_len(XbergHandle handle);
 
 /**
@@ -21275,6 +23242,7 @@ uint32_t xberg_paddle_ocr_config_det_limit_side_len(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_paddle_ocr_config_rec_batch_num(XbergHandle handle);
 
 /**
@@ -21282,6 +23250,7 @@ uint32_t xberg_paddle_ocr_config_rec_batch_num(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_paddle_ocr_config_padding(XbergHandle handle);
 
 /**
@@ -21289,6 +23258,7 @@ uint32_t xberg_paddle_ocr_config_padding(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_paddle_ocr_config_drop_score(XbergHandle handle);
 
 /**
@@ -21298,6 +23268,7 @@ float xberg_paddle_ocr_config_drop_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_config_model_tier(XbergHandle handle);
 
 /**
@@ -21307,6 +23278,7 @@ char *xberg_paddle_ocr_config_model_tier(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_config_model_version(XbergHandle handle);
 
 /**
@@ -21316,6 +23288,7 @@ char *xberg_paddle_ocr_config_model_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_inference_backend(XbergHandle handle);
 
 /**
@@ -21331,6 +23304,7 @@ XbergHandle xberg_paddle_ocr_config_inference_backend(XbergHandle handle);
  *     .with_cache_dir(PathBuf::from("/tmp/paddle-cache"));
  * \endcode
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_cache_dir(XbergHandle this_, const char *path);
 
 /**
@@ -21345,6 +23319,7 @@ XbergHandle xberg_paddle_ocr_config_with_cache_dir(XbergHandle this_, const char
  *     .with_table_detection(true);
  * \endcode
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_table_detection(XbergHandle this_, int32_t enable);
 
 /**
@@ -21353,6 +23328,7 @@ XbergHandle xberg_paddle_ocr_config_with_table_detection(XbergHandle this_, int3
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_angle_cls(XbergHandle this_, int32_t enable);
 
 /**
@@ -21361,6 +23337,7 @@ XbergHandle xberg_paddle_ocr_config_with_angle_cls(XbergHandle this_, int32_t en
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_det_db_thresh(XbergHandle this_, float threshold);
 
 /**
@@ -21369,6 +23346,7 @@ XbergHandle xberg_paddle_ocr_config_with_det_db_thresh(XbergHandle this_, float 
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_det_db_box_thresh(XbergHandle this_, float threshold);
 
 /**
@@ -21377,6 +23355,7 @@ XbergHandle xberg_paddle_ocr_config_with_det_db_box_thresh(XbergHandle this_, fl
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_det_db_unclip_ratio(XbergHandle this_, float ratio);
 
 /**
@@ -21387,6 +23366,7 @@ XbergHandle xberg_paddle_ocr_config_with_det_db_unclip_ratio(XbergHandle this_, 
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_det_limit_side_len(XbergHandle this_, uint32_t length);
 
 /**
@@ -21395,6 +23375,7 @@ XbergHandle xberg_paddle_ocr_config_with_det_limit_side_len(XbergHandle this_, u
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_rec_batch_num(XbergHandle this_, uint32_t batch_size);
 
 /**
@@ -21403,6 +23384,7 @@ XbergHandle xberg_paddle_ocr_config_with_rec_batch_num(XbergHandle this_, uint32
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_drop_score(XbergHandle this_, float score);
 
 /**
@@ -21411,6 +23393,7 @@ XbergHandle xberg_paddle_ocr_config_with_drop_score(XbergHandle this_, float sco
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_padding(XbergHandle this_, uint32_t padding);
 
 /**
@@ -21420,6 +23403,7 @@ XbergHandle xberg_paddle_ocr_config_with_padding(XbergHandle this_, uint32_t pad
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_model_tier(XbergHandle this_, const char *tier);
 
 /**
@@ -21429,6 +23413,7 @@ XbergHandle xberg_paddle_ocr_config_with_model_tier(XbergHandle this_, const cha
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_with_model_version(XbergHandle this_, const char *version);
 
 /**
@@ -21436,6 +23421,7 @@ XbergHandle xberg_paddle_ocr_config_with_model_version(XbergHandle this_, const 
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_config_default(void);
 
 #if defined(XBERG_FEATURE_CANDLE_OCR)
@@ -21445,6 +23431,7 @@ XbergHandle xberg_paddle_ocr_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_paddle_ocr_vl_backend_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_vl_backend_options_from_json(const char *json);
 #endif
 
@@ -21455,6 +23442,7 @@ XbergHandle xberg_paddle_ocr_vl_backend_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_vl_backend_options_to_json(XbergHandle handle);
 #endif
 
@@ -21464,6 +23452,7 @@ char *xberg_paddle_ocr_vl_backend_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_paddle_ocr_vl_backend_options_free(XbergHandle handle);
 #endif
 
@@ -21475,6 +23464,7 @@ void xberg_paddle_ocr_vl_backend_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_vl_backend_options_task(XbergHandle handle);
 #endif
 
@@ -21486,6 +23476,7 @@ XbergHandle xberg_paddle_ocr_vl_backend_options_task(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_vl_backend_options_model_path(XbergHandle handle);
 #endif
 
@@ -21497,6 +23488,7 @@ char *xberg_paddle_ocr_vl_backend_options_model_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_vl_backend_options_model_id(XbergHandle handle);
 #endif
 
@@ -21508,6 +23500,7 @@ char *xberg_paddle_ocr_vl_backend_options_model_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_vl_backend_options_hf_revision(XbergHandle handle);
 #endif
 
@@ -21519,6 +23512,7 @@ char *xberg_paddle_ocr_vl_backend_options_hf_revision(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_vl_backend_options_cache_dir(XbergHandle handle);
 #endif
 
@@ -21530,6 +23524,7 @@ char *xberg_paddle_ocr_vl_backend_options_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_paddle_ocr_vl_backend_options_device(XbergHandle handle);
 #endif
 
@@ -21539,6 +23534,7 @@ XbergHandle xberg_paddle_ocr_vl_backend_options_device(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_boundary_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_boundary_from_json(const char *json);
 
 /**
@@ -21547,6 +23543,7 @@ XbergHandle xberg_page_boundary_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_boundary_to_json(XbergHandle handle);
 
 /**
@@ -21554,6 +23551,7 @@ char *xberg_page_boundary_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_boundary_free(XbergHandle handle);
 
 /**
@@ -21561,6 +23559,7 @@ void xberg_page_boundary_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_boundary_byte_start(XbergHandle handle);
 
 /**
@@ -21568,6 +23567,7 @@ uintptr_t xberg_page_boundary_byte_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_boundary_byte_end(XbergHandle handle);
 
 /**
@@ -21575,6 +23575,7 @@ uintptr_t xberg_page_boundary_byte_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_boundary_page_number(XbergHandle handle);
 
 /**
@@ -21583,6 +23584,7 @@ uint32_t xberg_page_boundary_page_number(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_classification_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_classification_from_json(const char *json);
 
 /**
@@ -21591,6 +23593,7 @@ XbergHandle xberg_page_classification_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_classification_to_json(XbergHandle handle);
 
 /**
@@ -21598,6 +23601,7 @@ char *xberg_page_classification_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_classification_free(XbergHandle handle);
 
 /**
@@ -21605,6 +23609,7 @@ void xberg_page_classification_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_classification_page_number(XbergHandle handle);
 
 /**
@@ -21614,6 +23619,7 @@ uint32_t xberg_page_classification_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_classification_labels(XbergHandle handle);
 
 /**
@@ -21621,6 +23627,7 @@ char *xberg_page_classification_labels(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_classification_labels_len(XbergHandle handle);
 
 /**
@@ -21631,6 +23638,7 @@ uintptr_t xberg_page_classification_labels_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_classification_labels_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -21639,6 +23647,7 @@ XbergHandle xberg_page_classification_labels_get(XbergHandle handle, uintptr_t i
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_classification_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_classification_config_from_json(const char *json);
 
 /**
@@ -21647,6 +23656,7 @@ XbergHandle xberg_page_classification_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_classification_config_to_json(XbergHandle handle);
 
 /**
@@ -21654,6 +23664,7 @@ char *xberg_page_classification_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_classification_config_free(XbergHandle handle);
 
 /**
@@ -21663,6 +23674,7 @@ void xberg_page_classification_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_classification_config_prompt_template(XbergHandle handle);
 
 /**
@@ -21672,6 +23684,7 @@ char *xberg_page_classification_config_prompt_template(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_classification_config_labels(XbergHandle handle);
 
 /**
@@ -21679,6 +23692,7 @@ char *xberg_page_classification_config_labels(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_classification_config_multi_label(XbergHandle handle);
 
 /**
@@ -21686,6 +23700,7 @@ int32_t xberg_page_classification_config_multi_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_classification_config_max_pages(XbergHandle handle);
 
 /**
@@ -21699,6 +23714,7 @@ uintptr_t xberg_page_classification_config_max_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_classification_config_has_max_pages(XbergHandle handle);
 
 /**
@@ -21708,6 +23724,7 @@ int32_t xberg_page_classification_config_has_max_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_classification_config_llm(XbergHandle handle);
 
 /**
@@ -21716,6 +23733,7 @@ XbergHandle xberg_page_classification_config_llm(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_config_from_json(const char *json);
 
 /**
@@ -21724,6 +23742,7 @@ XbergHandle xberg_page_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_config_to_json(XbergHandle handle);
 
 /**
@@ -21731,6 +23750,7 @@ char *xberg_page_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_config_free(XbergHandle handle);
 
 /**
@@ -21738,6 +23758,7 @@ void xberg_page_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_config_extract_pages(XbergHandle handle);
 
 /**
@@ -21745,6 +23766,7 @@ int32_t xberg_page_config_extract_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_config_insert_page_markers(XbergHandle handle);
 
 /**
@@ -21754,6 +23776,7 @@ int32_t xberg_page_config_insert_page_markers(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_config_marker_format(XbergHandle handle);
 
 /**
@@ -21761,12 +23784,14 @@ char *xberg_page_config_marker_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_config_keep_native_content(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_config_default(void);
 
 /**
@@ -21775,6 +23800,7 @@ XbergHandle xberg_page_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_content_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_content_from_json(const char *json);
 
 /**
@@ -21783,6 +23809,7 @@ XbergHandle xberg_page_content_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_content_to_json(XbergHandle handle);
 
 /**
@@ -21790,6 +23817,7 @@ char *xberg_page_content_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_content_free(XbergHandle handle);
 
 /**
@@ -21797,6 +23825,7 @@ void xberg_page_content_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_content_page_number(XbergHandle handle);
 
 /**
@@ -21806,6 +23835,7 @@ uint32_t xberg_page_content_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_content_content(XbergHandle handle);
 
 /**
@@ -21815,6 +23845,7 @@ char *xberg_page_content_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_content_tables(XbergHandle handle);
 
 /**
@@ -21822,6 +23853,7 @@ char *xberg_page_content_tables(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_content_tables_len(XbergHandle handle);
 
 /**
@@ -21832,6 +23864,7 @@ uintptr_t xberg_page_content_tables_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_content_tables_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -21841,6 +23874,7 @@ XbergHandle xberg_page_content_tables_get(XbergHandle handle, uintptr_t index);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_content_image_indices(XbergHandle handle);
 
 /**
@@ -21850,6 +23884,7 @@ char *xberg_page_content_image_indices(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_content_image_preprocessing(XbergHandle handle);
 
 /**
@@ -21859,6 +23894,7 @@ XbergHandle xberg_page_content_image_preprocessing(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_content_hierarchy(XbergHandle handle);
 
 /**
@@ -21866,6 +23902,7 @@ XbergHandle xberg_page_content_hierarchy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_content_is_blank(XbergHandle handle);
 
 /**
@@ -21879,6 +23916,7 @@ int32_t xberg_page_content_is_blank(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_content_has_is_blank(XbergHandle handle);
 
 /**
@@ -21888,6 +23926,7 @@ int32_t xberg_page_content_has_is_blank(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_content_layout_regions(XbergHandle handle);
 
 /**
@@ -21895,6 +23934,7 @@ char *xberg_page_content_layout_regions(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_content_layout_regions_len(XbergHandle handle);
 
 /**
@@ -21905,6 +23945,7 @@ uintptr_t xberg_page_content_layout_regions_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_content_layout_regions_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -21914,6 +23955,7 @@ XbergHandle xberg_page_content_layout_regions_get(XbergHandle handle, uintptr_t 
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_content_speaker_notes(XbergHandle handle);
 
 /**
@@ -21923,6 +23965,7 @@ char *xberg_page_content_speaker_notes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_content_section_name(XbergHandle handle);
 
 /**
@@ -21932,6 +23975,7 @@ char *xberg_page_content_section_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_content_sheet_name(XbergHandle handle);
 
 /**
@@ -21941,6 +23985,7 @@ char *xberg_page_content_sheet_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_content_ocr_confidence(XbergHandle handle);
 
 /**
@@ -21950,6 +23995,7 @@ XbergHandle xberg_page_content_ocr_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_content_native_content(XbergHandle handle);
 
 /**
@@ -21959,6 +24005,7 @@ char *xberg_page_content_native_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_content_geometry(XbergHandle handle);
 
 /**
@@ -21968,6 +24015,7 @@ XbergHandle xberg_page_content_geometry(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_content_viewports(XbergHandle handle);
 
 /**
@@ -21975,6 +24023,7 @@ char *xberg_page_content_viewports(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_content_viewports_len(XbergHandle handle);
 
 /**
@@ -21985,6 +24034,7 @@ uintptr_t xberg_page_content_viewports_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_content_viewports_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -21994,6 +24044,7 @@ XbergHandle xberg_page_content_viewports_get(XbergHandle handle, uintptr_t index
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_deformation_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_deformation_from_json(const char *json);
 #endif
 
@@ -22004,6 +24055,7 @@ XbergHandle xberg_page_deformation_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_deformation_to_json(XbergHandle handle);
 #endif
 
@@ -22013,6 +24065,7 @@ char *xberg_page_deformation_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_deformation_free(XbergHandle handle);
 #endif
 
@@ -22022,6 +24075,7 @@ void xberg_page_deformation_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_page_deformation_roll_degrees(XbergHandle handle);
 #endif
 
@@ -22031,6 +24085,7 @@ float xberg_page_deformation_roll_degrees(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_page_deformation_quadrant_confidence(XbergHandle handle);
 #endif
 
@@ -22040,6 +24095,7 @@ float xberg_page_deformation_quadrant_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_page_deformation_shear_degrees(XbergHandle handle);
 #endif
 
@@ -22049,6 +24105,7 @@ float xberg_page_deformation_shear_degrees(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_page_deformation_keystone_x(XbergHandle handle);
 #endif
 
@@ -22058,6 +24115,7 @@ float xberg_page_deformation_keystone_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_page_deformation_keystone_y(XbergHandle handle);
 #endif
 
@@ -22067,6 +24125,7 @@ float xberg_page_deformation_keystone_y(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_dimensions_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_dimensions_from_json(const char *json);
 
 /**
@@ -22075,6 +24134,7 @@ XbergHandle xberg_page_dimensions_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_dimensions_to_json(XbergHandle handle);
 
 /**
@@ -22082,6 +24142,7 @@ char *xberg_page_dimensions_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_dimensions_free(XbergHandle handle);
 
 /**
@@ -22089,6 +24150,7 @@ void xberg_page_dimensions_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_page_dimensions_width(XbergHandle handle);
 
 /**
@@ -22096,6 +24158,7 @@ double xberg_page_dimensions_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_page_dimensions_height(XbergHandle handle);
 
 /**
@@ -22104,6 +24167,7 @@ double xberg_page_dimensions_height(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_geometry_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_geometry_from_json(const char *json);
 
 /**
@@ -22112,6 +24176,7 @@ XbergHandle xberg_page_geometry_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_geometry_to_json(XbergHandle handle);
 
 /**
@@ -22119,6 +24184,7 @@ char *xberg_page_geometry_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_geometry_free(XbergHandle handle);
 
 /**
@@ -22128,6 +24194,7 @@ void xberg_page_geometry_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_geometry_paths(XbergHandle handle);
 
 /**
@@ -22135,6 +24202,7 @@ char *xberg_page_geometry_paths(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_geometry_paths_len(XbergHandle handle);
 
 /**
@@ -22145,6 +24213,7 @@ uintptr_t xberg_page_geometry_paths_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_geometry_paths_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -22154,6 +24223,7 @@ XbergHandle xberg_page_geometry_paths_get(XbergHandle handle, uintptr_t index);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_geometry_regions(XbergHandle handle);
 
 /**
@@ -22161,6 +24231,7 @@ char *xberg_page_geometry_regions(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_geometry_regions_len(XbergHandle handle);
 
 /**
@@ -22171,6 +24242,7 @@ uintptr_t xberg_page_geometry_regions_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_geometry_regions_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -22179,6 +24251,7 @@ XbergHandle xberg_page_geometry_regions_get(XbergHandle handle, uintptr_t index)
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_hierarchy_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_hierarchy_from_json(const char *json);
 
 /**
@@ -22187,6 +24260,7 @@ XbergHandle xberg_page_hierarchy_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_hierarchy_to_json(XbergHandle handle);
 
 /**
@@ -22194,6 +24268,7 @@ char *xberg_page_hierarchy_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_hierarchy_free(XbergHandle handle);
 
 /**
@@ -22201,6 +24276,7 @@ void xberg_page_hierarchy_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_hierarchy_block_count(XbergHandle handle);
 
 /**
@@ -22210,6 +24286,7 @@ uint32_t xberg_page_hierarchy_block_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_hierarchy_blocks(XbergHandle handle);
 
 /**
@@ -22217,6 +24294,7 @@ char *xberg_page_hierarchy_blocks(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_hierarchy_blocks_len(XbergHandle handle);
 
 /**
@@ -22227,6 +24305,7 @@ uintptr_t xberg_page_hierarchy_blocks_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_hierarchy_blocks_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -22235,6 +24314,7 @@ XbergHandle xberg_page_hierarchy_blocks_get(XbergHandle handle, uintptr_t index)
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_info_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_info_from_json(const char *json);
 
 /**
@@ -22243,6 +24323,7 @@ XbergHandle xberg_page_info_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_info_to_json(XbergHandle handle);
 
 /**
@@ -22250,6 +24331,7 @@ char *xberg_page_info_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_info_free(XbergHandle handle);
 
 /**
@@ -22257,6 +24339,7 @@ void xberg_page_info_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_info_number(XbergHandle handle);
 
 /**
@@ -22266,6 +24349,7 @@ uint32_t xberg_page_info_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_info_title(XbergHandle handle);
 
 /**
@@ -22275,6 +24359,7 @@ char *xberg_page_info_title(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_info_dimensions(XbergHandle handle);
 
 /**
@@ -22282,6 +24367,7 @@ XbergHandle xberg_page_info_dimensions(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_info_image_count(XbergHandle handle);
 
 /**
@@ -22295,6 +24381,7 @@ uint32_t xberg_page_info_image_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_info_has_image_count(XbergHandle handle);
 
 /**
@@ -22302,6 +24389,7 @@ int32_t xberg_page_info_has_image_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_info_table_count(XbergHandle handle);
 
 /**
@@ -22315,6 +24403,7 @@ uint32_t xberg_page_info_table_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_info_has_table_count(XbergHandle handle);
 
 /**
@@ -22322,6 +24411,7 @@ int32_t xberg_page_info_has_table_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_info_hidden(XbergHandle handle);
 
 /**
@@ -22335,6 +24425,7 @@ int32_t xberg_page_info_hidden(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_info_has_hidden(XbergHandle handle);
 
 /**
@@ -22342,6 +24433,7 @@ int32_t xberg_page_info_has_hidden(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_info_is_blank(XbergHandle handle);
 
 /**
@@ -22355,6 +24447,7 @@ int32_t xberg_page_info_is_blank(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_info_has_is_blank(XbergHandle handle);
 
 /**
@@ -22362,6 +24455,7 @@ int32_t xberg_page_info_has_is_blank(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_info_has_vector_graphics(XbergHandle handle);
 
 /**
@@ -22370,6 +24464,7 @@ int32_t xberg_page_info_has_vector_graphics(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_ocr_confidence_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_ocr_confidence_from_json(const char *json);
 
 /**
@@ -22378,6 +24473,7 @@ XbergHandle xberg_page_ocr_confidence_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_ocr_confidence_to_json(XbergHandle handle);
 
 /**
@@ -22385,6 +24481,7 @@ char *xberg_page_ocr_confidence_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_ocr_confidence_free(XbergHandle handle);
 
 /**
@@ -22392,6 +24489,7 @@ void xberg_page_ocr_confidence_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_page_ocr_confidence_score(XbergHandle handle);
 
 /**
@@ -22405,6 +24503,7 @@ double xberg_page_ocr_confidence_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_ocr_confidence_has_score(XbergHandle handle);
 
 /**
@@ -22412,6 +24511,7 @@ int32_t xberg_page_ocr_confidence_has_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_ocr_confidence_word_count(XbergHandle handle);
 
 /**
@@ -22421,6 +24521,7 @@ uint32_t xberg_page_ocr_confidence_word_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_ocr_confidence_backend(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_HEURISTICS)
@@ -22430,6 +24531,7 @@ char *xberg_page_ocr_confidence_backend(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_signals_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_signals_from_json(const char *json);
 #endif
 
@@ -22440,6 +24542,7 @@ XbergHandle xberg_page_signals_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_signals_to_json(XbergHandle handle);
 #endif
 
@@ -22449,6 +24552,7 @@ char *xberg_page_signals_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_signals_free(XbergHandle handle);
 #endif
 
@@ -22458,6 +24562,7 @@ void xberg_page_signals_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_signals_page_number(XbergHandle handle);
 #endif
 
@@ -22469,6 +24574,7 @@ uint32_t xberg_page_signals_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_signals_text_excerpt(XbergHandle handle);
 #endif
 
@@ -22478,6 +24584,7 @@ char *xberg_page_signals_text_excerpt(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_signals_starts_with_letterhead_like(XbergHandle handle);
 #endif
 
@@ -22487,6 +24594,7 @@ int32_t xberg_page_signals_starts_with_letterhead_like(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_signals_has_page_number_one_marker(XbergHandle handle);
 #endif
 
@@ -22496,6 +24604,7 @@ int32_t xberg_page_signals_has_page_number_one_marker(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_page_signals_has_signature_block(XbergHandle handle);
 #endif
 
@@ -22505,6 +24614,7 @@ int32_t xberg_page_signals_has_signature_block(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_page_signals_layout_text_density(XbergHandle handle);
 #endif
 
@@ -22524,6 +24634,7 @@ float xberg_page_signals_layout_text_density(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_signals_from_page_text(uint32_t page_number, const char *text,
                                               float layout_text_density);
 #endif
@@ -22534,6 +24645,7 @@ XbergHandle xberg_page_signals_from_page_text(uint32_t page_number, const char *
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_span_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_span_from_json(const char *json);
 
 /**
@@ -22542,6 +24654,7 @@ XbergHandle xberg_page_span_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_span_to_json(XbergHandle handle);
 
 /**
@@ -22549,6 +24662,7 @@ char *xberg_page_span_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_span_free(XbergHandle handle);
 
 /**
@@ -22556,6 +24670,7 @@ void xberg_page_span_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_span_page(XbergHandle handle);
 
 /**
@@ -22565,6 +24680,7 @@ uint32_t xberg_page_span_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_span_bbox(XbergHandle handle);
 
 /**
@@ -22573,6 +24689,7 @@ XbergHandle xberg_page_span_bbox(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_structure_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_structure_from_json(const char *json);
 
 /**
@@ -22581,6 +24698,7 @@ XbergHandle xberg_page_structure_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_structure_to_json(XbergHandle handle);
 
 /**
@@ -22588,6 +24706,7 @@ char *xberg_page_structure_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_structure_free(XbergHandle handle);
 
 /**
@@ -22595,6 +24714,7 @@ void xberg_page_structure_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_page_structure_total_count(XbergHandle handle);
 
 /**
@@ -22604,6 +24724,7 @@ uint32_t xberg_page_structure_total_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_structure_unit_type(XbergHandle handle);
 
 /**
@@ -22613,6 +24734,7 @@ XbergHandle xberg_page_structure_unit_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_structure_boundaries(XbergHandle handle);
 
 /**
@@ -22620,6 +24742,7 @@ char *xberg_page_structure_boundaries(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_structure_boundaries_len(XbergHandle handle);
 
 /**
@@ -22630,6 +24753,7 @@ uintptr_t xberg_page_structure_boundaries_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_structure_boundaries_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -22639,6 +24763,7 @@ XbergHandle xberg_page_structure_boundaries_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_structure_pages(XbergHandle handle);
 
 /**
@@ -22646,6 +24771,7 @@ char *xberg_page_structure_pages(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_page_structure_pages_len(XbergHandle handle);
 
 /**
@@ -22656,6 +24782,7 @@ uintptr_t xberg_page_structure_pages_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_structure_pages_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -22664,6 +24791,7 @@ XbergHandle xberg_page_structure_pages_get(XbergHandle handle, uintptr_t index);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_page_viewport_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_viewport_from_json(const char *json);
 
 /**
@@ -22672,6 +24800,7 @@ XbergHandle xberg_page_viewport_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_viewport_to_json(XbergHandle handle);
 
 /**
@@ -22679,6 +24808,7 @@ char *xberg_page_viewport_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_viewport_free(XbergHandle handle);
 
 /**
@@ -22688,6 +24818,7 @@ void xberg_page_viewport_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_viewport_bounding_box(XbergHandle handle);
 
 /**
@@ -22697,6 +24828,7 @@ XbergHandle xberg_page_viewport_bounding_box(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_page_viewport_name(XbergHandle handle);
 
 /**
@@ -22706,6 +24838,7 @@ char *xberg_page_viewport_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_page_viewport_measure(XbergHandle handle);
 
 /**
@@ -22713,6 +24846,7 @@ XbergHandle xberg_page_viewport_measure(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_parsed_dimension_free(XbergHandle handle);
 
 /**
@@ -22722,6 +24856,7 @@ void xberg_parsed_dimension_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_parsed_dimension_text(XbergHandle handle);
 
 /**
@@ -22729,6 +24864,7 @@ char *xberg_parsed_dimension_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_parsed_dimension_inches(XbergHandle handle);
 
 /**
@@ -22738,6 +24874,7 @@ double xberg_parsed_dimension_inches(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_parsed_dimension_position(XbergHandle handle);
 
 /**
@@ -22746,6 +24883,7 @@ XbergHandle xberg_parsed_dimension_position(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_parsed_scale_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_parsed_scale_from_json(const char *json);
 
 /**
@@ -22754,6 +24892,7 @@ XbergHandle xberg_parsed_scale_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_parsed_scale_to_json(XbergHandle handle);
 
 /**
@@ -22761,6 +24900,7 @@ char *xberg_parsed_scale_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_parsed_scale_free(XbergHandle handle);
 
 /**
@@ -22768,6 +24908,7 @@ void xberg_parsed_scale_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_parsed_scale_drawing_inches(XbergHandle handle);
 
 /**
@@ -22781,6 +24922,7 @@ double xberg_parsed_scale_drawing_inches(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_parsed_scale_has_drawing_inches(XbergHandle handle);
 
 /**
@@ -22788,6 +24930,7 @@ int32_t xberg_parsed_scale_has_drawing_inches(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_parsed_scale_real_inches(XbergHandle handle);
 
 /**
@@ -22801,6 +24944,7 @@ double xberg_parsed_scale_real_inches(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_parsed_scale_has_real_inches(XbergHandle handle);
 
 /**
@@ -22808,6 +24952,7 @@ int32_t xberg_parsed_scale_has_real_inches(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_parsed_scale_ratio(XbergHandle handle);
 
 /**
@@ -22816,6 +24961,7 @@ double xberg_parsed_scale_ratio(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pattern_match_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pattern_match_from_json(const char *json);
 
 /**
@@ -22824,6 +24970,7 @@ XbergHandle xberg_pattern_match_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pattern_match_to_json(XbergHandle handle);
 
 /**
@@ -22831,6 +24978,7 @@ char *xberg_pattern_match_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pattern_match_free(XbergHandle handle);
 
 /**
@@ -22838,6 +24986,7 @@ void xberg_pattern_match_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_pattern_match_start(XbergHandle handle);
 
 /**
@@ -22845,6 +24994,7 @@ uintptr_t xberg_pattern_match_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_pattern_match_end(XbergHandle handle);
 
 /**
@@ -22854,6 +25004,7 @@ uintptr_t xberg_pattern_match_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pattern_match_category(XbergHandle handle);
 
 /**
@@ -22863,6 +25014,7 @@ XbergHandle xberg_pattern_match_category(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pattern_match_text(XbergHandle handle);
 
 /**
@@ -22872,6 +25024,7 @@ char *xberg_pattern_match_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pattern_match_country(XbergHandle handle);
 
 /**
@@ -22881,6 +25034,7 @@ char *xberg_pattern_match_country(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pattern_match_identifier(XbergHandle handle);
 
 /**
@@ -22889,6 +25043,7 @@ char *xberg_pattern_match_identifier(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pdf_annotation_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_annotation_from_json(const char *json);
 
 /**
@@ -22897,6 +25052,7 @@ XbergHandle xberg_pdf_annotation_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_to_json(XbergHandle handle);
 
 /**
@@ -22904,6 +25060,7 @@ char *xberg_pdf_annotation_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pdf_annotation_free(XbergHandle handle);
 
 /**
@@ -22913,6 +25070,7 @@ void xberg_pdf_annotation_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_annotation_annotation_type(XbergHandle handle);
 
 /**
@@ -22922,6 +25080,7 @@ XbergHandle xberg_pdf_annotation_annotation_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_content(XbergHandle handle);
 
 /**
@@ -22929,6 +25088,7 @@ char *xberg_pdf_annotation_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_pdf_annotation_page_number(XbergHandle handle);
 
 /**
@@ -22938,6 +25098,7 @@ uint32_t xberg_pdf_annotation_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_annotation_bounding_box(XbergHandle handle);
 
 /**
@@ -22947,6 +25108,7 @@ XbergHandle xberg_pdf_annotation_bounding_box(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_author(XbergHandle handle);
 
 /**
@@ -22956,6 +25118,7 @@ char *xberg_pdf_annotation_author(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_modified(XbergHandle handle);
 
 /**
@@ -22965,6 +25128,7 @@ char *xberg_pdf_annotation_modified(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_color(XbergHandle handle);
 
 /**
@@ -22974,6 +25138,7 @@ char *xberg_pdf_annotation_color(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_subject(XbergHandle handle);
 
 /**
@@ -22983,6 +25148,7 @@ char *xberg_pdf_annotation_subject(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_quad_points(XbergHandle handle);
 
 /**
@@ -22992,6 +25158,7 @@ char *xberg_pdf_annotation_quad_points(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_marked_text(XbergHandle handle);
 
 /**
@@ -23001,6 +25168,7 @@ char *xberg_pdf_annotation_marked_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_vertices(XbergHandle handle);
 
 /**
@@ -23010,6 +25178,7 @@ char *xberg_pdf_annotation_vertices(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_ink_list(XbergHandle handle);
 
 /**
@@ -23019,6 +25188,7 @@ char *xberg_pdf_annotation_ink_list(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_annotation_measure(XbergHandle handle);
 
 /**
@@ -23027,6 +25197,7 @@ XbergHandle xberg_pdf_annotation_measure(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pdf_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_config_from_json(const char *json);
 
 /**
@@ -23035,6 +25206,7 @@ XbergHandle xberg_pdf_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pdf_config_to_json(XbergHandle handle);
 
 /**
@@ -23042,6 +25214,7 @@ char *xberg_pdf_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pdf_config_free(XbergHandle handle);
 
 /**
@@ -23049,6 +25222,7 @@ void xberg_pdf_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_extract_images(XbergHandle handle);
 
 /**
@@ -23056,6 +25230,7 @@ int32_t xberg_pdf_config_extract_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_extract_tables(XbergHandle handle);
 
 /**
@@ -23065,6 +25240,7 @@ int32_t xberg_pdf_config_extract_tables(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_config_passwords(XbergHandle handle);
 
 /**
@@ -23072,6 +25248,7 @@ char *xberg_pdf_config_passwords(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_extract_metadata(XbergHandle handle);
 
 /**
@@ -23081,6 +25258,7 @@ int32_t xberg_pdf_config_extract_metadata(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_config_hierarchy(XbergHandle handle);
 
 /**
@@ -23088,6 +25266,7 @@ XbergHandle xberg_pdf_config_hierarchy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_extract_annotations(XbergHandle handle);
 
 /**
@@ -23095,6 +25274,7 @@ int32_t xberg_pdf_config_extract_annotations(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_pdf_config_top_margin_fraction(XbergHandle handle);
 
 /**
@@ -23108,6 +25288,7 @@ float xberg_pdf_config_top_margin_fraction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_has_top_margin_fraction(XbergHandle handle);
 
 /**
@@ -23115,6 +25296,7 @@ int32_t xberg_pdf_config_has_top_margin_fraction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_pdf_config_bottom_margin_fraction(XbergHandle handle);
 
 /**
@@ -23128,6 +25310,7 @@ float xberg_pdf_config_bottom_margin_fraction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_has_bottom_margin_fraction(XbergHandle handle);
 
 /**
@@ -23135,6 +25318,7 @@ int32_t xberg_pdf_config_has_bottom_margin_fraction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_allow_single_column_tables(XbergHandle handle);
 
 /**
@@ -23142,6 +25326,7 @@ int32_t xberg_pdf_config_allow_single_column_tables(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_ocr_inline_images(XbergHandle handle);
 
 /**
@@ -23149,6 +25334,7 @@ int32_t xberg_pdf_config_ocr_inline_images(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_extract_form_fields(XbergHandle handle);
 
 /**
@@ -23156,6 +25342,7 @@ int32_t xberg_pdf_config_extract_form_fields(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_reading_order(XbergHandle handle);
 
 /**
@@ -23165,6 +25352,7 @@ int32_t xberg_pdf_config_reading_order(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_config_backend(XbergHandle handle);
 
 /**
@@ -23172,6 +25360,7 @@ XbergHandle xberg_pdf_config_backend(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_extract_vector_geometry(XbergHandle handle);
 
 /**
@@ -23181,6 +25370,7 @@ int32_t xberg_pdf_config_extract_vector_geometry(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_config_plan_regions(XbergHandle handle);
 
 /**
@@ -23188,6 +25378,7 @@ XbergHandle xberg_pdf_config_plan_regions(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_keep_white_text(XbergHandle handle);
 
 /**
@@ -23195,12 +25386,14 @@ int32_t xberg_pdf_config_keep_white_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_annotations_in_content(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_config_default(void);
 
 /**
@@ -23212,6 +25405,7 @@ XbergHandle xberg_pdf_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_config_validate(XbergHandle this_);
 
 /**
@@ -23220,6 +25414,7 @@ int32_t xberg_pdf_config_validate(XbergHandle this_);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pdf_form_field_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_form_field_from_json(const char *json);
 
 /**
@@ -23228,6 +25423,7 @@ XbergHandle xberg_pdf_form_field_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pdf_form_field_to_json(XbergHandle handle);
 
 /**
@@ -23235,6 +25431,7 @@ char *xberg_pdf_form_field_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pdf_form_field_free(XbergHandle handle);
 
 /**
@@ -23244,6 +25441,7 @@ void xberg_pdf_form_field_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_form_field_name(XbergHandle handle);
 
 /**
@@ -23253,6 +25451,7 @@ char *xberg_pdf_form_field_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_form_field_full_name(XbergHandle handle);
 
 /**
@@ -23262,6 +25461,7 @@ char *xberg_pdf_form_field_full_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_form_field_field_type(XbergHandle handle);
 
 /**
@@ -23271,6 +25471,7 @@ XbergHandle xberg_pdf_form_field_field_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_form_field_value(XbergHandle handle);
 
 /**
@@ -23280,6 +25481,7 @@ char *xberg_pdf_form_field_value(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_form_field_default_value(XbergHandle handle);
 
 /**
@@ -23287,6 +25489,7 @@ char *xberg_pdf_form_field_default_value(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_pdf_form_field_flags(XbergHandle handle);
 
 /**
@@ -23294,6 +25497,7 @@ uint32_t xberg_pdf_form_field_flags(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_pdf_form_field_page(XbergHandle handle);
 
 /**
@@ -23307,6 +25511,7 @@ uint32_t xberg_pdf_form_field_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_form_field_has_page(XbergHandle handle);
 
 /**
@@ -23316,6 +25521,7 @@ int32_t xberg_pdf_form_field_has_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_form_field_bbox(XbergHandle handle);
 
 /**
@@ -23323,6 +25529,7 @@ XbergHandle xberg_pdf_form_field_bbox(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_pdf_form_field_max_length(XbergHandle handle);
 
 /**
@@ -23336,6 +25543,7 @@ uint32_t xberg_pdf_form_field_max_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_form_field_has_max_length(XbergHandle handle);
 
 /**
@@ -23345,6 +25553,7 @@ int32_t xberg_pdf_form_field_has_max_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_form_field_tooltip(XbergHandle handle);
 
 /**
@@ -23353,6 +25562,7 @@ char *xberg_pdf_form_field_tooltip(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pdf_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_metadata_from_json(const char *json);
 
 /**
@@ -23361,6 +25571,7 @@ XbergHandle xberg_pdf_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pdf_metadata_to_json(XbergHandle handle);
 
 /**
@@ -23368,6 +25579,7 @@ char *xberg_pdf_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pdf_metadata_free(XbergHandle handle);
 
 /**
@@ -23377,6 +25589,7 @@ void xberg_pdf_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_metadata_pdf_version(XbergHandle handle);
 
 /**
@@ -23386,6 +25599,7 @@ char *xberg_pdf_metadata_pdf_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_metadata_producer(XbergHandle handle);
 
 /**
@@ -23393,6 +25607,7 @@ char *xberg_pdf_metadata_producer(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_metadata_is_encrypted(XbergHandle handle);
 
 /**
@@ -23406,6 +25621,7 @@ int32_t xberg_pdf_metadata_is_encrypted(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_metadata_has_is_encrypted(XbergHandle handle);
 
 /**
@@ -23413,6 +25629,7 @@ int32_t xberg_pdf_metadata_has_is_encrypted(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int64_t xberg_pdf_metadata_width(XbergHandle handle);
 
 /**
@@ -23426,6 +25643,7 @@ int64_t xberg_pdf_metadata_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_metadata_has_width(XbergHandle handle);
 
 /**
@@ -23433,6 +25651,7 @@ int32_t xberg_pdf_metadata_has_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int64_t xberg_pdf_metadata_height(XbergHandle handle);
 
 /**
@@ -23446,6 +25665,7 @@ int64_t xberg_pdf_metadata_height(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_metadata_has_height(XbergHandle handle);
 
 /**
@@ -23453,6 +25673,7 @@ int32_t xberg_pdf_metadata_has_height(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_pdf_metadata_page_count(XbergHandle handle);
 
 /**
@@ -23466,6 +25687,7 @@ uint32_t xberg_pdf_metadata_page_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_metadata_has_page_count(XbergHandle handle);
 
 /**
@@ -23473,6 +25695,7 @@ int32_t xberg_pdf_metadata_has_page_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_pdf_metadata_scanned_confidence(XbergHandle handle);
 
 /**
@@ -23486,6 +25709,7 @@ float xberg_pdf_metadata_scanned_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_metadata_has_scanned_confidence(XbergHandle handle);
 
 /**
@@ -23495,6 +25719,7 @@ int32_t xberg_pdf_metadata_has_scanned_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_metadata_scanned_pages(XbergHandle handle);
 
 /**
@@ -23504,6 +25729,7 @@ char *xberg_pdf_metadata_scanned_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_metadata_fabricated_text_pages(XbergHandle handle);
 
 /**
@@ -23513,6 +25739,7 @@ char *xberg_pdf_metadata_fabricated_text_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_metadata_implausible_text_pages(XbergHandle handle);
 
 /**
@@ -23522,6 +25749,7 @@ char *xberg_pdf_metadata_implausible_text_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_metadata_layout_gated_pages(XbergHandle handle);
 
 /**
@@ -23531,6 +25759,7 @@ char *xberg_pdf_metadata_layout_gated_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pdf_metadata_layout_gate_reasons(XbergHandle handle);
 
 /**
@@ -23539,6 +25768,7 @@ char *xberg_pdf_metadata_layout_gate_reasons(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pdf_page_coordinate_frame_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_page_coordinate_frame_from_json(const char *json);
 
 /**
@@ -23547,6 +25777,7 @@ XbergHandle xberg_pdf_page_coordinate_frame_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pdf_page_coordinate_frame_to_json(XbergHandle handle);
 
 /**
@@ -23554,6 +25785,7 @@ char *xberg_pdf_page_coordinate_frame_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pdf_page_coordinate_frame_free(XbergHandle handle);
 
 /**
@@ -23561,6 +25793,7 @@ void xberg_pdf_page_coordinate_frame_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_pdf_page_coordinate_frame_page_number(XbergHandle handle);
 
 /**
@@ -23568,6 +25801,7 @@ uint32_t xberg_pdf_page_coordinate_frame_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_pdf_page_coordinate_frame_origin_x(XbergHandle handle);
 
 /**
@@ -23575,6 +25809,7 @@ float xberg_pdf_page_coordinate_frame_origin_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_pdf_page_coordinate_frame_origin_y(XbergHandle handle);
 
 /**
@@ -23582,6 +25817,7 @@ float xberg_pdf_page_coordinate_frame_origin_y(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_pdf_page_coordinate_frame_width(XbergHandle handle);
 
 /**
@@ -23589,6 +25825,7 @@ float xberg_pdf_page_coordinate_frame_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_pdf_page_coordinate_frame_height(XbergHandle handle);
 
 /**
@@ -23598,6 +25835,7 @@ float xberg_pdf_page_coordinate_frame_height(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_page_coordinate_frame_unit(XbergHandle handle);
 
 /**
@@ -23607,6 +25845,7 @@ XbergHandle xberg_pdf_page_coordinate_frame_unit(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_page_coordinate_frame_origin(XbergHandle handle);
 
 /**
@@ -23614,6 +25853,7 @@ XbergHandle xberg_pdf_page_coordinate_frame_origin(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_page_coordinate_frame_clockwise_rotation(XbergHandle handle);
 
 /**
@@ -23627,6 +25867,7 @@ int32_t xberg_pdf_page_coordinate_frame_clockwise_rotation(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pdf_page_coordinate_frame_from_media_box(uint32_t page_number, float llx,
                                                            float lly, float urx, float ury,
                                                            int32_t clockwise_rotation);
@@ -23637,6 +25878,7 @@ XbergHandle xberg_pdf_page_coordinate_frame_from_media_box(uint32_t page_number,
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pixel_dimensions_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pixel_dimensions_from_json(const char *json);
 
 /**
@@ -23645,6 +25887,7 @@ XbergHandle xberg_pixel_dimensions_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pixel_dimensions_to_json(XbergHandle handle);
 
 /**
@@ -23652,6 +25895,7 @@ char *xberg_pixel_dimensions_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pixel_dimensions_free(XbergHandle handle);
 
 /**
@@ -23659,6 +25903,7 @@ void xberg_pixel_dimensions_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_pixel_dimensions_width(XbergHandle handle);
 
 /**
@@ -23666,6 +25911,7 @@ uintptr_t xberg_pixel_dimensions_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_pixel_dimensions_height(XbergHandle handle);
 
 /**
@@ -23674,6 +25920,7 @@ uintptr_t xberg_pixel_dimensions_height(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_plan_region_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_plan_region_from_json(const char *json);
 
 /**
@@ -23682,6 +25929,7 @@ XbergHandle xberg_plan_region_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_plan_region_to_json(XbergHandle handle);
 
 /**
@@ -23689,6 +25937,7 @@ char *xberg_plan_region_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_plan_region_free(XbergHandle handle);
 
 /**
@@ -23698,6 +25947,7 @@ void xberg_plan_region_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_plan_region_polygon(XbergHandle handle);
 
 /**
@@ -23705,6 +25955,7 @@ char *xberg_plan_region_polygon(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_plan_region_area(XbergHandle handle);
 
 /**
@@ -23714,6 +25965,7 @@ double xberg_plan_region_area(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_plan_region_bounding_box(XbergHandle handle);
 
 /**
@@ -23723,6 +25975,7 @@ XbergHandle xberg_plan_region_bounding_box(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_plan_region_text(XbergHandle handle);
 
 /**
@@ -23731,6 +25984,7 @@ char *xberg_plan_region_text(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_plan_region_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_plan_region_config_from_json(const char *json);
 
 /**
@@ -23739,6 +25993,7 @@ XbergHandle xberg_plan_region_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_plan_region_config_to_json(XbergHandle handle);
 
 /**
@@ -23746,6 +26001,7 @@ char *xberg_plan_region_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_plan_region_config_free(XbergHandle handle);
 
 /**
@@ -23753,6 +26009,7 @@ void xberg_plan_region_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_plan_region_config_enabled(XbergHandle handle);
 
 /**
@@ -23760,6 +26017,7 @@ int32_t xberg_plan_region_config_enabled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_plan_region_config_snap_tolerance(XbergHandle handle);
 
 /**
@@ -23767,6 +26025,7 @@ float xberg_plan_region_config_snap_tolerance(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_plan_region_config_gap_tolerance(XbergHandle handle);
 
 /**
@@ -23774,12 +26033,14 @@ float xberg_plan_region_config_gap_tolerance(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_plan_region_config_max_segments(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_plan_region_config_default(void);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -23789,6 +26050,7 @@ XbergHandle xberg_plan_region_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_point2_d_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_point2_d_from_json(const char *json);
 #endif
 
@@ -23799,6 +26061,7 @@ XbergHandle xberg_point2_d_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_point2_d_to_json(XbergHandle handle);
 #endif
 
@@ -23808,6 +26071,7 @@ char *xberg_point2_d_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_point2_d_free(XbergHandle handle);
 #endif
 
@@ -23817,6 +26081,7 @@ void xberg_point2_d_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_point2_d_x(XbergHandle handle);
 #endif
 
@@ -23826,6 +26091,7 @@ float xberg_point2_d_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_point2_d_y(XbergHandle handle);
 #endif
 
@@ -23836,6 +26102,7 @@ float xberg_point2_d_y(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_polygon_annotation_input_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_polygon_annotation_input_from_json(const char *json);
 #endif
 
@@ -23846,6 +26113,7 @@ XbergHandle xberg_polygon_annotation_input_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_polygon_annotation_input_to_json(XbergHandle handle);
 #endif
 
@@ -23855,6 +26123,7 @@ char *xberg_polygon_annotation_input_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_polygon_annotation_input_free(XbergHandle handle);
 #endif
 
@@ -23866,6 +26135,7 @@ void xberg_polygon_annotation_input_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_polygon_annotation_input_vertices(XbergHandle handle);
 #endif
 
@@ -23877,6 +26147,7 @@ char *xberg_polygon_annotation_input_vertices(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_polygon_annotation_input_rect(XbergHandle handle);
 #endif
 
@@ -23888,6 +26159,7 @@ XbergHandle xberg_polygon_annotation_input_rect(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_polygon_annotation_input_contents(XbergHandle handle);
 #endif
 
@@ -23899,6 +26171,7 @@ char *xberg_polygon_annotation_input_contents(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_polygon_annotation_input_subject(XbergHandle handle);
 #endif
 
@@ -23910,6 +26183,7 @@ char *xberg_polygon_annotation_input_subject(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_polygon_annotation_input_measure(XbergHandle handle);
 #endif
 
@@ -23921,6 +26195,7 @@ XbergHandle xberg_polygon_annotation_input_measure(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_polygon_annotation_input_color(XbergHandle handle);
 #endif
 
@@ -23931,6 +26206,7 @@ char *xberg_polygon_annotation_input_color(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_polygon_annotation_placement_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_polygon_annotation_placement_from_json(const char *json);
 #endif
 
@@ -23941,6 +26217,7 @@ XbergHandle xberg_polygon_annotation_placement_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_polygon_annotation_placement_to_json(XbergHandle handle);
 #endif
 
@@ -23950,6 +26227,7 @@ char *xberg_polygon_annotation_placement_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_polygon_annotation_placement_free(XbergHandle handle);
 #endif
 
@@ -23959,6 +26237,7 @@ void xberg_polygon_annotation_placement_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_polygon_annotation_placement_page_index(XbergHandle handle);
 #endif
 
@@ -23970,6 +26249,7 @@ uintptr_t xberg_polygon_annotation_placement_page_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_polygon_annotation_placement_annotation(XbergHandle handle);
 #endif
 
@@ -23979,6 +26259,7 @@ XbergHandle xberg_polygon_annotation_placement_annotation(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_post_processor_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_post_processor_config_from_json(const char *json);
 
 /**
@@ -23987,6 +26268,7 @@ XbergHandle xberg_post_processor_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_post_processor_config_to_json(XbergHandle handle);
 
 /**
@@ -23994,6 +26276,7 @@ char *xberg_post_processor_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_post_processor_config_free(XbergHandle handle);
 
 /**
@@ -24001,6 +26284,7 @@ void xberg_post_processor_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_post_processor_config_enabled(XbergHandle handle);
 
 /**
@@ -24010,6 +26294,7 @@ int32_t xberg_post_processor_config_enabled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_post_processor_config_enabled_processors(XbergHandle handle);
 
 /**
@@ -24019,12 +26304,14 @@ char *xberg_post_processor_config_enabled_processors(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_post_processor_config_disabled_processors(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_post_processor_config_default(void);
 
 /**
@@ -24033,6 +26320,7 @@ XbergHandle xberg_post_processor_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pptx_app_properties_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pptx_app_properties_from_json(const char *json);
 
 /**
@@ -24041,6 +26329,7 @@ XbergHandle xberg_pptx_app_properties_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pptx_app_properties_to_json(XbergHandle handle);
 
 /**
@@ -24048,6 +26337,7 @@ char *xberg_pptx_app_properties_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pptx_app_properties_free(XbergHandle handle);
 
 /**
@@ -24057,6 +26347,7 @@ void xberg_pptx_app_properties_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pptx_app_properties_application(XbergHandle handle);
 
 /**
@@ -24066,6 +26357,7 @@ char *xberg_pptx_app_properties_application(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pptx_app_properties_app_version(XbergHandle handle);
 
 /**
@@ -24073,6 +26365,7 @@ char *xberg_pptx_app_properties_app_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_total_time(XbergHandle handle);
 
 /**
@@ -24086,6 +26379,7 @@ int32_t xberg_pptx_app_properties_total_time(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_total_time(XbergHandle handle);
 
 /**
@@ -24095,6 +26389,7 @@ int32_t xberg_pptx_app_properties_has_total_time(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pptx_app_properties_company(XbergHandle handle);
 
 /**
@@ -24102,6 +26397,7 @@ char *xberg_pptx_app_properties_company(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_doc_security(XbergHandle handle);
 
 /**
@@ -24115,6 +26411,7 @@ int32_t xberg_pptx_app_properties_doc_security(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_doc_security(XbergHandle handle);
 
 /**
@@ -24122,6 +26419,7 @@ int32_t xberg_pptx_app_properties_has_doc_security(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_scale_crop(XbergHandle handle);
 
 /**
@@ -24135,6 +26433,7 @@ int32_t xberg_pptx_app_properties_scale_crop(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_scale_crop(XbergHandle handle);
 
 /**
@@ -24142,6 +26441,7 @@ int32_t xberg_pptx_app_properties_has_scale_crop(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_links_up_to_date(XbergHandle handle);
 
 /**
@@ -24155,6 +26455,7 @@ int32_t xberg_pptx_app_properties_links_up_to_date(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_links_up_to_date(XbergHandle handle);
 
 /**
@@ -24162,6 +26463,7 @@ int32_t xberg_pptx_app_properties_has_links_up_to_date(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_shared_doc(XbergHandle handle);
 
 /**
@@ -24175,6 +26477,7 @@ int32_t xberg_pptx_app_properties_shared_doc(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_shared_doc(XbergHandle handle);
 
 /**
@@ -24182,6 +26485,7 @@ int32_t xberg_pptx_app_properties_has_shared_doc(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_hyperlinks_changed(XbergHandle handle);
 
 /**
@@ -24195,6 +26499,7 @@ int32_t xberg_pptx_app_properties_hyperlinks_changed(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_hyperlinks_changed(XbergHandle handle);
 
 /**
@@ -24202,6 +26507,7 @@ int32_t xberg_pptx_app_properties_has_hyperlinks_changed(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_slides(XbergHandle handle);
 
 /**
@@ -24215,6 +26521,7 @@ int32_t xberg_pptx_app_properties_slides(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_slides(XbergHandle handle);
 
 /**
@@ -24222,6 +26529,7 @@ int32_t xberg_pptx_app_properties_has_slides(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_notes(XbergHandle handle);
 
 /**
@@ -24235,6 +26543,7 @@ int32_t xberg_pptx_app_properties_notes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_notes(XbergHandle handle);
 
 /**
@@ -24242,6 +26551,7 @@ int32_t xberg_pptx_app_properties_has_notes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_hidden_slides(XbergHandle handle);
 
 /**
@@ -24255,6 +26565,7 @@ int32_t xberg_pptx_app_properties_hidden_slides(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_hidden_slides(XbergHandle handle);
 
 /**
@@ -24262,6 +26573,7 @@ int32_t xberg_pptx_app_properties_has_hidden_slides(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_multimedia_clips(XbergHandle handle);
 
 /**
@@ -24275,6 +26587,7 @@ int32_t xberg_pptx_app_properties_multimedia_clips(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_app_properties_has_multimedia_clips(XbergHandle handle);
 
 /**
@@ -24284,6 +26597,7 @@ int32_t xberg_pptx_app_properties_has_multimedia_clips(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pptx_app_properties_presentation_format(XbergHandle handle);
 
 /**
@@ -24293,6 +26607,7 @@ char *xberg_pptx_app_properties_presentation_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pptx_app_properties_slide_titles(XbergHandle handle);
 
 /**
@@ -24301,6 +26616,7 @@ char *xberg_pptx_app_properties_slide_titles(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pptx_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pptx_metadata_from_json(const char *json);
 
 /**
@@ -24309,6 +26625,7 @@ XbergHandle xberg_pptx_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pptx_metadata_to_json(XbergHandle handle);
 
 /**
@@ -24316,6 +26633,7 @@ char *xberg_pptx_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pptx_metadata_free(XbergHandle handle);
 
 /**
@@ -24323,6 +26641,7 @@ void xberg_pptx_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_pptx_metadata_slide_count(XbergHandle handle);
 
 /**
@@ -24332,6 +26651,7 @@ uint32_t xberg_pptx_metadata_slide_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_pptx_metadata_slide_names(XbergHandle handle);
 
 /**
@@ -24339,6 +26659,7 @@ char *xberg_pptx_metadata_slide_names(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_pptx_metadata_image_count(XbergHandle handle);
 
 /**
@@ -24352,6 +26673,7 @@ uint32_t xberg_pptx_metadata_image_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_metadata_has_image_count(XbergHandle handle);
 
 /**
@@ -24359,6 +26681,7 @@ int32_t xberg_pptx_metadata_has_image_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_pptx_metadata_table_count(XbergHandle handle);
 
 /**
@@ -24372,6 +26695,7 @@ uint32_t xberg_pptx_metadata_table_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_pptx_metadata_has_table_count(XbergHandle handle);
 
 /**
@@ -24380,6 +26704,7 @@ int32_t xberg_pptx_metadata_has_table_count(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_preprocessing_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_preprocessing_options_from_json(const char *json);
 
 /**
@@ -24388,6 +26713,7 @@ XbergHandle xberg_preprocessing_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_preprocessing_options_to_json(XbergHandle handle);
 
 /**
@@ -24395,6 +26721,7 @@ char *xberg_preprocessing_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_preprocessing_options_free(XbergHandle handle);
 
 /**
@@ -24402,6 +26729,7 @@ void xberg_preprocessing_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_preprocessing_options_enabled(XbergHandle handle);
 
 /**
@@ -24411,6 +26739,7 @@ int32_t xberg_preprocessing_options_enabled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_preprocessing_options_preset(XbergHandle handle);
 
 /**
@@ -24418,6 +26747,7 @@ XbergHandle xberg_preprocessing_options_preset(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_preprocessing_options_remove_navigation(XbergHandle handle);
 
 /**
@@ -24425,6 +26755,7 @@ int32_t xberg_preprocessing_options_remove_navigation(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_preprocessing_options_remove_forms(XbergHandle handle);
 
 /**
@@ -24433,6 +26764,7 @@ int32_t xberg_preprocessing_options_remove_forms(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_processing_warning_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_processing_warning_from_json(const char *json);
 
 /**
@@ -24441,6 +26773,7 @@ XbergHandle xberg_processing_warning_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_processing_warning_to_json(XbergHandle handle);
 
 /**
@@ -24448,6 +26781,7 @@ char *xberg_processing_warning_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_processing_warning_free(XbergHandle handle);
 
 /**
@@ -24457,6 +26791,7 @@ void xberg_processing_warning_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_processing_warning_source(XbergHandle handle);
 
 /**
@@ -24466,6 +26801,7 @@ char *xberg_processing_warning_source(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_processing_warning_message(XbergHandle handle);
 
 /**
@@ -24474,6 +26810,7 @@ char *xberg_processing_warning_message(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_property_change_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_property_change_from_json(const char *json);
 
 /**
@@ -24482,6 +26819,7 @@ XbergHandle xberg_property_change_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_property_change_to_json(XbergHandle handle);
 
 /**
@@ -24489,6 +26827,7 @@ char *xberg_property_change_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_property_change_free(XbergHandle handle);
 
 /**
@@ -24498,6 +26837,7 @@ void xberg_property_change_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_property_change_name(XbergHandle handle);
 
 /**
@@ -24507,6 +26847,7 @@ char *xberg_property_change_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_property_change_from(XbergHandle handle);
 
 /**
@@ -24516,6 +26857,7 @@ char *xberg_property_change_from(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_property_change_to(XbergHandle handle);
 
 /**
@@ -24524,6 +26866,7 @@ char *xberg_property_change_to(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_proxy_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_proxy_config_from_json(const char *json);
 
 /**
@@ -24532,6 +26875,7 @@ XbergHandle xberg_proxy_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_proxy_config_to_json(XbergHandle handle);
 
 /**
@@ -24539,6 +26883,7 @@ char *xberg_proxy_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_proxy_config_free(XbergHandle handle);
 
 /**
@@ -24548,6 +26893,7 @@ void xberg_proxy_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_proxy_config_url(XbergHandle handle);
 
 /**
@@ -24557,6 +26903,7 @@ char *xberg_proxy_config_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_proxy_config_username(XbergHandle handle);
 
 /**
@@ -24566,6 +26913,7 @@ char *xberg_proxy_config_username(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_proxy_config_password(XbergHandle handle);
 
 /**
@@ -24574,6 +26922,7 @@ char *xberg_proxy_config_password(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_pst_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_pst_metadata_from_json(const char *json);
 
 /**
@@ -24582,6 +26931,7 @@ XbergHandle xberg_pst_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pst_metadata_to_json(XbergHandle handle);
 
 /**
@@ -24589,6 +26939,7 @@ char *xberg_pst_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pst_metadata_free(XbergHandle handle);
 
 /**
@@ -24596,6 +26947,7 @@ void xberg_pst_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_pst_metadata_message_count(XbergHandle handle);
 
 /**
@@ -24604,6 +26956,7 @@ uintptr_t xberg_pst_metadata_message_count(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_qr_bounding_box_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_qr_bounding_box_from_json(const char *json);
 
 /**
@@ -24612,6 +26965,7 @@ XbergHandle xberg_qr_bounding_box_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_qr_bounding_box_to_json(XbergHandle handle);
 
 /**
@@ -24619,6 +26973,7 @@ char *xberg_qr_bounding_box_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_qr_bounding_box_free(XbergHandle handle);
 
 /**
@@ -24626,6 +26981,7 @@ void xberg_qr_bounding_box_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_qr_bounding_box_x(XbergHandle handle);
 
 /**
@@ -24633,6 +26989,7 @@ uint32_t xberg_qr_bounding_box_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_qr_bounding_box_y(XbergHandle handle);
 
 /**
@@ -24640,6 +26997,7 @@ uint32_t xberg_qr_bounding_box_y(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_qr_bounding_box_width(XbergHandle handle);
 
 /**
@@ -24647,6 +27005,7 @@ uint32_t xberg_qr_bounding_box_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_qr_bounding_box_height(XbergHandle handle);
 
 /**
@@ -24655,6 +27014,7 @@ uint32_t xberg_qr_bounding_box_height(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_qr_code_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_qr_code_from_json(const char *json);
 
 /**
@@ -24663,6 +27023,7 @@ XbergHandle xberg_qr_code_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_qr_code_to_json(XbergHandle handle);
 
 /**
@@ -24670,6 +27031,7 @@ char *xberg_qr_code_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_qr_code_free(XbergHandle handle);
 
 /**
@@ -24679,6 +27041,7 @@ void xberg_qr_code_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_qr_code_payload(XbergHandle handle);
 
 /**
@@ -24686,6 +27049,7 @@ char *xberg_qr_code_payload(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_qr_code_confidence(XbergHandle handle);
 
 /**
@@ -24699,6 +27063,7 @@ float xberg_qr_code_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_qr_code_has_confidence(XbergHandle handle);
 
 /**
@@ -24708,6 +27073,7 @@ int32_t xberg_qr_code_has_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_qr_code_bbox(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_KEYWORDS_RAKE)
@@ -24717,6 +27083,7 @@ XbergHandle xberg_qr_code_bbox(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_rake_params_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_rake_params_from_json(const char *json);
 #endif
 
@@ -24727,6 +27094,7 @@ XbergHandle xberg_rake_params_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_rake_params_to_json(XbergHandle handle);
 #endif
 
@@ -24736,6 +27104,7 @@ char *xberg_rake_params_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_rake_params_free(XbergHandle handle);
 #endif
 
@@ -24745,6 +27114,7 @@ void xberg_rake_params_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_rake_params_min_word_length(XbergHandle handle);
 #endif
 
@@ -24754,6 +27124,7 @@ uintptr_t xberg_rake_params_min_word_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_rake_params_max_words_per_phrase(XbergHandle handle);
 #endif
 
@@ -24762,6 +27133,7 @@ uintptr_t xberg_rake_params_max_words_per_phrase(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_rake_params_default(void);
 #endif
 
@@ -24772,6 +27144,7 @@ XbergHandle xberg_rake_params_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_recognized_table_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_recognized_table_from_json(const char *json);
 #endif
 
@@ -24782,6 +27155,7 @@ XbergHandle xberg_recognized_table_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_recognized_table_to_json(XbergHandle handle);
 #endif
 
@@ -24791,6 +27165,7 @@ char *xberg_recognized_table_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_recognized_table_free(XbergHandle handle);
 #endif
 
@@ -24802,6 +27177,7 @@ void xberg_recognized_table_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_recognized_table_detection_bbox(XbergHandle handle);
 #endif
 
@@ -24813,6 +27189,7 @@ XbergHandle xberg_recognized_table_detection_bbox(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_recognized_table_cells(XbergHandle handle);
 #endif
 
@@ -24824,6 +27201,7 @@ char *xberg_recognized_table_cells(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_recognized_table_markdown(XbergHandle handle);
 #endif
 
@@ -24833,6 +27211,7 @@ char *xberg_recognized_table_markdown(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_redaction_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_config_from_json(const char *json);
 
 /**
@@ -24841,6 +27220,7 @@ XbergHandle xberg_redaction_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_redaction_config_to_json(XbergHandle handle);
 
 /**
@@ -24848,6 +27228,7 @@ char *xberg_redaction_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_redaction_config_free(XbergHandle handle);
 
 /**
@@ -24857,6 +27238,7 @@ void xberg_redaction_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_config_categories(XbergHandle handle);
 
 /**
@@ -24866,6 +27248,7 @@ char *xberg_redaction_config_categories(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_config_strategy(XbergHandle handle);
 
 /**
@@ -24875,6 +27258,7 @@ XbergHandle xberg_redaction_config_strategy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_config_ner(XbergHandle handle);
 
 /**
@@ -24882,6 +27266,7 @@ XbergHandle xberg_redaction_config_ner(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_redaction_config_preserve_offsets(XbergHandle handle);
 
 /**
@@ -24891,6 +27276,7 @@ int32_t xberg_redaction_config_preserve_offsets(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_config_custom_terms(XbergHandle handle);
 
 /**
@@ -24898,6 +27284,7 @@ char *xberg_redaction_config_custom_terms(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_redaction_config_custom_terms_len(XbergHandle handle);
 
 /**
@@ -24908,6 +27295,7 @@ uintptr_t xberg_redaction_config_custom_terms_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_config_custom_terms_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -24917,6 +27305,7 @@ XbergHandle xberg_redaction_config_custom_terms_get(XbergHandle handle, uintptr_
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_config_custom_patterns(XbergHandle handle);
 
 /**
@@ -24924,6 +27313,7 @@ char *xberg_redaction_config_custom_patterns(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_redaction_config_custom_patterns_len(XbergHandle handle);
 
 /**
@@ -24934,6 +27324,7 @@ uintptr_t xberg_redaction_config_custom_patterns_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_config_custom_patterns_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -24943,6 +27334,7 @@ XbergHandle xberg_redaction_config_custom_patterns_get(XbergHandle handle, uintp
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_config_findings(XbergHandle handle);
 
 /**
@@ -24950,6 +27342,7 @@ char *xberg_redaction_config_findings(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_redaction_config_findings_len(XbergHandle handle);
 
 /**
@@ -24960,6 +27353,7 @@ uintptr_t xberg_redaction_config_findings_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_config_findings_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -24967,6 +27361,7 @@ XbergHandle xberg_redaction_config_findings_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_redaction_config_min_score(XbergHandle handle);
 
 /**
@@ -24980,6 +27375,7 @@ float xberg_redaction_config_min_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_redaction_config_has_min_score(XbergHandle handle);
 
 /**
@@ -24989,6 +27385,7 @@ int32_t xberg_redaction_config_has_min_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_config_findings_path(XbergHandle handle);
 
 /**
@@ -24998,6 +27395,7 @@ char *xberg_redaction_config_findings_path(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_config_findings_offset_encoding(XbergHandle handle);
 
 /**
@@ -25007,12 +27405,14 @@ XbergHandle xberg_redaction_config_findings_offset_encoding(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_config_countries(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_config_default(void);
 
 /**
@@ -25026,6 +27426,7 @@ XbergHandle xberg_redaction_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_redaction_config_validate(XbergHandle this_);
 
 /**
@@ -25034,6 +27435,7 @@ int32_t xberg_redaction_config_validate(XbergHandle this_);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_redaction_finding_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_finding_from_json(const char *json);
 
 /**
@@ -25042,6 +27444,7 @@ XbergHandle xberg_redaction_finding_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_redaction_finding_to_json(XbergHandle handle);
 
 /**
@@ -25049,6 +27452,7 @@ char *xberg_redaction_finding_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_redaction_finding_free(XbergHandle handle);
 
 /**
@@ -25056,6 +27460,7 @@ void xberg_redaction_finding_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_redaction_finding_start(XbergHandle handle);
 
 /**
@@ -25063,6 +27468,7 @@ uint32_t xberg_redaction_finding_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_redaction_finding_end(XbergHandle handle);
 
 /**
@@ -25072,6 +27478,7 @@ uint32_t xberg_redaction_finding_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_finding_category(XbergHandle handle);
 
 /**
@@ -25081,6 +27488,7 @@ XbergHandle xberg_redaction_finding_category(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_finding_strategy(XbergHandle handle);
 
 /**
@@ -25090,6 +27498,7 @@ XbergHandle xberg_redaction_finding_strategy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_finding_replacement_token(XbergHandle handle);
 
 /**
@@ -25099,6 +27508,7 @@ char *xberg_redaction_finding_replacement_token(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_finding_country(XbergHandle handle);
 
 /**
@@ -25108,6 +27518,7 @@ char *xberg_redaction_finding_country(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_finding_identifier(XbergHandle handle);
 
 /**
@@ -25117,6 +27528,7 @@ char *xberg_redaction_finding_identifier(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_finding_surface(XbergHandle handle);
 
 /**
@@ -25125,6 +27537,7 @@ char *xberg_redaction_finding_surface(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_redaction_pattern_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_pattern_from_json(const char *json);
 
 /**
@@ -25133,6 +27546,7 @@ XbergHandle xberg_redaction_pattern_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_redaction_pattern_to_json(XbergHandle handle);
 
 /**
@@ -25140,6 +27554,7 @@ char *xberg_redaction_pattern_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_redaction_pattern_free(XbergHandle handle);
 
 /**
@@ -25149,6 +27564,7 @@ void xberg_redaction_pattern_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_pattern_label(XbergHandle handle);
 
 /**
@@ -25158,6 +27574,7 @@ char *xberg_redaction_pattern_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_pattern_pattern(XbergHandle handle);
 
 /**
@@ -25165,6 +27582,7 @@ char *xberg_redaction_pattern_pattern(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_redaction_pattern_case_sensitive(XbergHandle handle);
 
 /**
@@ -25172,6 +27590,7 @@ int32_t xberg_redaction_pattern_case_sensitive(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_pattern_labeled(const char *label, const char *pattern);
 
 /**
@@ -25180,6 +27599,7 @@ XbergHandle xberg_redaction_pattern_labeled(const char *label, const char *patte
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_redaction_report_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_report_from_json(const char *json);
 
 /**
@@ -25188,6 +27608,7 @@ XbergHandle xberg_redaction_report_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_redaction_report_to_json(XbergHandle handle);
 
 /**
@@ -25195,6 +27616,7 @@ char *xberg_redaction_report_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_redaction_report_free(XbergHandle handle);
 
 /**
@@ -25204,6 +27626,7 @@ void xberg_redaction_report_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_report_findings(XbergHandle handle);
 
 /**
@@ -25211,6 +27634,7 @@ char *xberg_redaction_report_findings(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_redaction_report_findings_len(XbergHandle handle);
 
 /**
@@ -25221,6 +27645,7 @@ uintptr_t xberg_redaction_report_findings_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_report_findings_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -25228,6 +27653,7 @@ XbergHandle xberg_redaction_report_findings_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_redaction_report_total_redacted(XbergHandle handle);
 
 /**
@@ -25236,6 +27662,7 @@ uint32_t xberg_redaction_report_total_redacted(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_redaction_term_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_term_from_json(const char *json);
 
 /**
@@ -25244,6 +27671,7 @@ XbergHandle xberg_redaction_term_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_redaction_term_to_json(XbergHandle handle);
 
 /**
@@ -25251,6 +27679,7 @@ char *xberg_redaction_term_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_redaction_term_free(XbergHandle handle);
 
 /**
@@ -25260,6 +27689,7 @@ void xberg_redaction_term_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_term_label(XbergHandle handle);
 
 /**
@@ -25269,6 +27699,7 @@ char *xberg_redaction_term_label(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_redaction_term_value(XbergHandle handle);
 
 /**
@@ -25276,6 +27707,7 @@ char *xberg_redaction_term_value(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_redaction_term_case_sensitive(XbergHandle handle);
 
 /**
@@ -25285,6 +27717,7 @@ int32_t xberg_redaction_term_case_sensitive(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_term_literal(const char *value);
 
 /**
@@ -25292,6 +27725,7 @@ XbergHandle xberg_redaction_term_literal(const char *value);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redaction_term_labeled(const char *label, const char *value);
 
 /**
@@ -25300,6 +27734,7 @@ XbergHandle xberg_redaction_term_labeled(const char *label, const char *value);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_renderer_capabilities_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_renderer_capabilities_from_json(const char *json);
 
 /**
@@ -25308,6 +27743,7 @@ XbergHandle xberg_renderer_capabilities_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_renderer_capabilities_to_json(XbergHandle handle);
 
 /**
@@ -25315,6 +27751,7 @@ char *xberg_renderer_capabilities_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_renderer_capabilities_free(XbergHandle handle);
 
 /**
@@ -25322,6 +27759,7 @@ void xberg_renderer_capabilities_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_renderer_capabilities_paragraph_text(XbergHandle handle);
 
 /**
@@ -25329,6 +27767,7 @@ int32_t xberg_renderer_capabilities_paragraph_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_renderer_capabilities_picture_text(XbergHandle handle);
 
 /**
@@ -25336,12 +27775,14 @@ int32_t xberg_renderer_capabilities_picture_text(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_renderer_capabilities_page_content(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_renderer_capabilities_default(void);
 
 /**
@@ -25350,6 +27791,7 @@ XbergHandle xberg_renderer_capabilities_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_reranked_document_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_reranked_document_from_json(const char *json);
 
 /**
@@ -25358,6 +27800,7 @@ XbergHandle xberg_reranked_document_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_reranked_document_to_json(XbergHandle handle);
 
 /**
@@ -25365,6 +27808,7 @@ char *xberg_reranked_document_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_reranked_document_free(XbergHandle handle);
 
 /**
@@ -25372,6 +27816,7 @@ void xberg_reranked_document_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_reranked_document_index(XbergHandle handle);
 
 /**
@@ -25379,6 +27824,7 @@ uintptr_t xberg_reranked_document_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_reranked_document_score(XbergHandle handle);
 
 /**
@@ -25388,6 +27834,7 @@ float xberg_reranked_document_score(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_reranked_document_document(XbergHandle handle);
 
 /**
@@ -25396,6 +27843,7 @@ char *xberg_reranked_document_document(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_reranker_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_reranker_config_from_json(const char *json);
 
 /**
@@ -25404,6 +27852,7 @@ XbergHandle xberg_reranker_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_reranker_config_to_json(XbergHandle handle);
 
 /**
@@ -25411,6 +27860,7 @@ char *xberg_reranker_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_reranker_config_free(XbergHandle handle);
 
 /**
@@ -25420,6 +27870,7 @@ void xberg_reranker_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_reranker_config_model(XbergHandle handle);
 
 /**
@@ -25427,6 +27878,7 @@ XbergHandle xberg_reranker_config_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_reranker_config_top_k(XbergHandle handle);
 
 /**
@@ -25440,6 +27892,7 @@ uintptr_t xberg_reranker_config_top_k(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_reranker_config_has_top_k(XbergHandle handle);
 
 /**
@@ -25447,6 +27900,7 @@ int32_t xberg_reranker_config_has_top_k(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_reranker_config_batch_size(XbergHandle handle);
 
 /**
@@ -25454,6 +27908,7 @@ uintptr_t xberg_reranker_config_batch_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_reranker_config_show_download_progress(XbergHandle handle);
 
 /**
@@ -25463,6 +27918,7 @@ int32_t xberg_reranker_config_show_download_progress(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_reranker_config_cache_dir(XbergHandle handle);
 
 /**
@@ -25472,6 +27928,7 @@ char *xberg_reranker_config_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_reranker_config_acceleration(XbergHandle handle);
 
 /**
@@ -25479,12 +27936,14 @@ XbergHandle xberg_reranker_config_acceleration(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_reranker_config_rerank_timeout_secs(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_reranker_config_default(void);
 
 /**
@@ -25493,6 +27952,7 @@ XbergHandle xberg_reranker_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_revision_delta_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_revision_delta_from_json(const char *json);
 
 /**
@@ -25501,6 +27961,7 @@ XbergHandle xberg_revision_delta_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_revision_delta_to_json(XbergHandle handle);
 
 /**
@@ -25508,6 +27969,7 @@ char *xberg_revision_delta_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_revision_delta_free(XbergHandle handle);
 
 /**
@@ -25517,6 +27979,7 @@ void xberg_revision_delta_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_revision_delta_content(XbergHandle handle);
 
 /**
@@ -25526,6 +27989,7 @@ char *xberg_revision_delta_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_revision_delta_table_changes(XbergHandle handle);
 
 /**
@@ -25533,6 +27997,7 @@ char *xberg_revision_delta_table_changes(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_revision_delta_table_changes_len(XbergHandle handle);
 
 /**
@@ -25543,6 +28008,7 @@ uintptr_t xberg_revision_delta_table_changes_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_revision_delta_table_changes_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -25552,6 +28018,7 @@ XbergHandle xberg_revision_delta_table_changes_get(XbergHandle handle, uintptr_t
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_revision_delta_property_changes(XbergHandle handle);
 
 /**
@@ -25559,6 +28026,7 @@ char *xberg_revision_delta_property_changes(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_revision_delta_property_changes_len(XbergHandle handle);
 
 /**
@@ -25569,6 +28037,7 @@ uintptr_t xberg_revision_delta_property_changes_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_revision_delta_property_changes_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -25577,6 +28046,7 @@ XbergHandle xberg_revision_delta_property_changes_get(XbergHandle handle, uintpt
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_security_limits_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_security_limits_from_json(const char *json);
 
 /**
@@ -25585,6 +28055,7 @@ XbergHandle xberg_security_limits_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_security_limits_to_json(XbergHandle handle);
 
 /**
@@ -25592,6 +28063,7 @@ char *xberg_security_limits_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_security_limits_free(XbergHandle handle);
 
 /**
@@ -25599,6 +28071,7 @@ void xberg_security_limits_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_archive_size(XbergHandle handle);
 
 /**
@@ -25606,6 +28079,7 @@ uintptr_t xberg_security_limits_max_archive_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_compression_ratio(XbergHandle handle);
 
 /**
@@ -25613,6 +28087,7 @@ uintptr_t xberg_security_limits_max_compression_ratio(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_files_in_archive(XbergHandle handle);
 
 /**
@@ -25620,6 +28095,7 @@ uintptr_t xberg_security_limits_max_files_in_archive(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_nesting_depth(XbergHandle handle);
 
 /**
@@ -25627,6 +28103,7 @@ uintptr_t xberg_security_limits_max_nesting_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_entity_length(XbergHandle handle);
 
 /**
@@ -25634,6 +28111,7 @@ uintptr_t xberg_security_limits_max_entity_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_content_size(XbergHandle handle);
 
 /**
@@ -25641,6 +28119,7 @@ uintptr_t xberg_security_limits_max_content_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_iterations(XbergHandle handle);
 
 /**
@@ -25648,6 +28127,7 @@ uintptr_t xberg_security_limits_max_iterations(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_xml_depth(XbergHandle handle);
 
 /**
@@ -25655,6 +28135,7 @@ uintptr_t xberg_security_limits_max_xml_depth(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_table_cells(XbergHandle handle);
 
 /**
@@ -25662,6 +28143,7 @@ uintptr_t xberg_security_limits_max_table_cells(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_pages(XbergHandle handle);
 
 /**
@@ -25675,6 +28157,7 @@ uintptr_t xberg_security_limits_max_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_security_limits_has_max_pages(XbergHandle handle);
 
 /**
@@ -25682,12 +28165,14 @@ int32_t xberg_security_limits_has_max_pages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_security_limits_max_html_elements(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_security_limits_default(void);
 
 #if defined(XBERG_FEATURE_API_TYPES)
@@ -25697,6 +28182,7 @@ XbergHandle xberg_security_limits_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_server_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_server_config_from_json(const char *json);
 #endif
 
@@ -25707,6 +28193,7 @@ XbergHandle xberg_server_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_server_config_to_json(XbergHandle handle);
 #endif
 
@@ -25716,6 +28203,7 @@ char *xberg_server_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_server_config_free(XbergHandle handle);
 #endif
 
@@ -25727,6 +28215,7 @@ void xberg_server_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_server_config_host(XbergHandle handle);
 #endif
 
@@ -25736,6 +28225,7 @@ char *xberg_server_config_host(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint16_t xberg_server_config_port(XbergHandle handle);
 #endif
 
@@ -25747,6 +28237,7 @@ uint16_t xberg_server_config_port(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_server_config_cors_origins(XbergHandle handle);
 #endif
 
@@ -25756,6 +28247,7 @@ char *xberg_server_config_cors_origins(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_server_config_max_request_body_bytes(XbergHandle handle);
 #endif
 
@@ -25765,6 +28257,7 @@ uintptr_t xberg_server_config_max_request_body_bytes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_server_config_max_multipart_field_bytes(XbergHandle handle);
 #endif
 
@@ -25774,6 +28267,7 @@ uintptr_t xberg_server_config_max_multipart_field_bytes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_server_config_job_timeout_secs(XbergHandle handle);
 #endif
 
@@ -25782,6 +28276,7 @@ uint64_t xberg_server_config_job_timeout_secs(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_server_config_default(void);
 #endif
 
@@ -25797,6 +28292,7 @@ XbergHandle xberg_server_config_default(void);
  * assert_eq!(config.listen_addr(), "127.0.0.1:8000");
  * \endcode
  */
+XBERG_INTERNAL
 char *xberg_server_config_listen_addr(XbergHandle this_);
 #endif
 
@@ -25818,6 +28314,7 @@ char *xberg_server_config_listen_addr(XbergHandle this_);
  * assert!(config.cors_allows_all());
  * \endcode
  */
+XBERG_INTERNAL
 int32_t xberg_server_config_cors_allows_all(XbergHandle this_);
 #endif
 
@@ -25842,6 +28339,7 @@ int32_t xberg_server_config_cors_allows_all(XbergHandle this_);
  * assert!(!config.is_origin_allowed("https://denied.com"));
  * \endcode
  */
+XBERG_INTERNAL
 int32_t xberg_server_config_is_origin_allowed(XbergHandle this_, const char *origin);
 #endif
 
@@ -25857,6 +28355,7 @@ int32_t xberg_server_config_is_origin_allowed(XbergHandle this_, const char *ori
  * assert_eq!(config.max_request_body_mb(), 100);
  * \endcode
  */
+XBERG_INTERNAL
 uintptr_t xberg_server_config_max_request_body_mb(XbergHandle this_);
 #endif
 
@@ -25872,6 +28371,7 @@ uintptr_t xberg_server_config_max_request_body_mb(XbergHandle this_);
  * assert_eq!(config.max_multipart_field_mb(), 100);
  * \endcode
  */
+XBERG_INTERNAL
 uintptr_t xberg_server_config_max_multipart_field_mb(XbergHandle this_);
 #endif
 
@@ -25881,6 +28381,7 @@ uintptr_t xberg_server_config_max_multipart_field_mb(XbergHandle this_);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_shapefile_attributes_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_attributes_from_json(const char *json);
 
 /**
@@ -25889,6 +28390,7 @@ XbergHandle xberg_shapefile_attributes_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_attributes_to_json(XbergHandle handle);
 
 /**
@@ -25896,6 +28398,7 @@ char *xberg_shapefile_attributes_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_shapefile_attributes_free(XbergHandle handle);
 
 /**
@@ -25903,6 +28406,7 @@ void xberg_shapefile_attributes_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_shapefile_attributes_record_count(XbergHandle handle);
 
 /**
@@ -25910,6 +28414,7 @@ uint64_t xberg_shapefile_attributes_record_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_shapefile_attributes_deleted_record_count(XbergHandle handle);
 
 /**
@@ -25919,6 +28424,7 @@ uint64_t xberg_shapefile_attributes_deleted_record_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_attributes_fields(XbergHandle handle);
 
 /**
@@ -25926,6 +28432,7 @@ char *xberg_shapefile_attributes_fields(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_shapefile_attributes_fields_len(XbergHandle handle);
 
 /**
@@ -25936,6 +28443,7 @@ uintptr_t xberg_shapefile_attributes_fields_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_attributes_fields_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -25944,6 +28452,7 @@ XbergHandle xberg_shapefile_attributes_fields_get(XbergHandle handle, uintptr_t 
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_shapefile_bounds_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_bounds_from_json(const char *json);
 
 /**
@@ -25952,6 +28461,7 @@ XbergHandle xberg_shapefile_bounds_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_bounds_to_json(XbergHandle handle);
 
 /**
@@ -25959,6 +28469,7 @@ char *xberg_shapefile_bounds_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_shapefile_bounds_free(XbergHandle handle);
 
 /**
@@ -25968,6 +28479,7 @@ void xberg_shapefile_bounds_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_bounds_x(XbergHandle handle);
 
 /**
@@ -25977,6 +28489,7 @@ char *xberg_shapefile_bounds_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_bounds_y(XbergHandle handle);
 
 /**
@@ -25986,6 +28499,7 @@ char *xberg_shapefile_bounds_y(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_bounds_z(XbergHandle handle);
 
 /**
@@ -25995,6 +28509,7 @@ char *xberg_shapefile_bounds_z(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_bounds_m(XbergHandle handle);
 
 /**
@@ -26003,6 +28518,7 @@ char *xberg_shapefile_bounds_m(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_shapefile_crs_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_crs_from_json(const char *json);
 
 /**
@@ -26011,6 +28527,7 @@ XbergHandle xberg_shapefile_crs_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_crs_to_json(XbergHandle handle);
 
 /**
@@ -26018,6 +28535,7 @@ char *xberg_shapefile_crs_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_shapefile_crs_free(XbergHandle handle);
 
 /**
@@ -26027,6 +28545,7 @@ void xberg_shapefile_crs_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_crs_kind(XbergHandle handle);
 
 /**
@@ -26036,6 +28555,7 @@ char *xberg_shapefile_crs_kind(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_crs_name(XbergHandle handle);
 
 /**
@@ -26043,6 +28563,7 @@ char *xberg_shapefile_crs_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_shapefile_crs_epsg(XbergHandle handle);
 
 /**
@@ -26056,6 +28577,7 @@ uint32_t xberg_shapefile_crs_epsg(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_shapefile_crs_has_epsg(XbergHandle handle);
 
 /**
@@ -26064,6 +28586,7 @@ int32_t xberg_shapefile_crs_has_epsg(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_shapefile_field_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_field_from_json(const char *json);
 
 /**
@@ -26072,6 +28595,7 @@ XbergHandle xberg_shapefile_field_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_field_to_json(XbergHandle handle);
 
 /**
@@ -26079,6 +28603,7 @@ char *xberg_shapefile_field_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_shapefile_field_free(XbergHandle handle);
 
 /**
@@ -26088,6 +28613,7 @@ void xberg_shapefile_field_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_field_name(XbergHandle handle);
 
 /**
@@ -26097,6 +28623,7 @@ char *xberg_shapefile_field_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_field_field_type(XbergHandle handle);
 
 /**
@@ -26104,6 +28631,7 @@ char *xberg_shapefile_field_field_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_shapefile_field_length(XbergHandle handle);
 
 /**
@@ -26111,6 +28639,7 @@ uint64_t xberg_shapefile_field_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_shapefile_field_decimals(XbergHandle handle);
 
 /**
@@ -26119,6 +28648,7 @@ uint32_t xberg_shapefile_field_decimals(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_shapefile_geometry_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_geometry_from_json(const char *json);
 
 /**
@@ -26127,6 +28657,7 @@ XbergHandle xberg_shapefile_geometry_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_geometry_to_json(XbergHandle handle);
 
 /**
@@ -26134,6 +28665,7 @@ char *xberg_shapefile_geometry_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_shapefile_geometry_free(XbergHandle handle);
 
 /**
@@ -26143,6 +28675,7 @@ void xberg_shapefile_geometry_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_geometry_geometry_type(XbergHandle handle);
 
 /**
@@ -26150,6 +28683,7 @@ char *xberg_shapefile_geometry_geometry_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_shapefile_geometry_feature_count(XbergHandle handle);
 
 /**
@@ -26157,6 +28691,7 @@ uint64_t xberg_shapefile_geometry_feature_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_shapefile_geometry_null_feature_count(XbergHandle handle);
 
 /**
@@ -26164,6 +28699,7 @@ uint64_t xberg_shapefile_geometry_null_feature_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_shapefile_geometry_point_count(XbergHandle handle);
 
 /**
@@ -26173,6 +28709,7 @@ uint64_t xberg_shapefile_geometry_point_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_geometry_bounds(XbergHandle handle);
 
 /**
@@ -26181,6 +28718,7 @@ XbergHandle xberg_shapefile_geometry_bounds(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_shapefile_layer_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_layer_from_json(const char *json);
 
 /**
@@ -26189,6 +28727,7 @@ XbergHandle xberg_shapefile_layer_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_layer_to_json(XbergHandle handle);
 
 /**
@@ -26196,6 +28735,7 @@ char *xberg_shapefile_layer_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_shapefile_layer_free(XbergHandle handle);
 
 /**
@@ -26205,6 +28745,7 @@ void xberg_shapefile_layer_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_layer_shp(XbergHandle handle);
 
 /**
@@ -26214,6 +28755,7 @@ char *xberg_shapefile_layer_shp(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_layer_dbf(XbergHandle handle);
 
 /**
@@ -26223,6 +28765,7 @@ char *xberg_shapefile_layer_dbf(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_layer_geometry(XbergHandle handle);
 
 /**
@@ -26232,6 +28775,7 @@ XbergHandle xberg_shapefile_layer_geometry(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_layer_crs(XbergHandle handle);
 
 /**
@@ -26241,6 +28785,7 @@ XbergHandle xberg_shapefile_layer_crs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_layer_attributes(XbergHandle handle);
 
 /**
@@ -26249,6 +28794,7 @@ XbergHandle xberg_shapefile_layer_attributes(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_shapefile_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_metadata_from_json(const char *json);
 
 /**
@@ -26257,6 +28803,7 @@ XbergHandle xberg_shapefile_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_metadata_to_json(XbergHandle handle);
 
 /**
@@ -26264,6 +28811,7 @@ char *xberg_shapefile_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_shapefile_metadata_free(XbergHandle handle);
 
 /**
@@ -26273,6 +28821,7 @@ void xberg_shapefile_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_metadata_geometry(XbergHandle handle);
 
 /**
@@ -26282,6 +28831,7 @@ XbergHandle xberg_shapefile_metadata_geometry(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_shapefile_metadata_layers(XbergHandle handle);
 
 /**
@@ -26289,6 +28839,7 @@ char *xberg_shapefile_metadata_layers(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_shapefile_metadata_layers_len(XbergHandle handle);
 
 /**
@@ -26299,6 +28850,7 @@ uintptr_t xberg_shapefile_metadata_layers_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_shapefile_metadata_layers_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -26307,6 +28859,7 @@ XbergHandle xberg_shapefile_metadata_layers_get(XbergHandle handle, uintptr_t in
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_sheet_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_sheet_metadata_from_json(const char *json);
 
 /**
@@ -26315,6 +28868,7 @@ XbergHandle xberg_sheet_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_sheet_metadata_to_json(XbergHandle handle);
 
 /**
@@ -26322,6 +28876,7 @@ char *xberg_sheet_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_sheet_metadata_free(XbergHandle handle);
 
 /**
@@ -26331,6 +28886,7 @@ void xberg_sheet_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sheet_metadata_sheet_number(XbergHandle handle);
 
 /**
@@ -26340,6 +28896,7 @@ char *xberg_sheet_metadata_sheet_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sheet_metadata_title(XbergHandle handle);
 
 /**
@@ -26349,6 +28906,7 @@ char *xberg_sheet_metadata_title(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sheet_metadata_revision(XbergHandle handle);
 
 /**
@@ -26357,6 +28915,7 @@ char *xberg_sheet_metadata_revision(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_sitemap_url_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_sitemap_url_from_json(const char *json);
 
 /**
@@ -26365,6 +28924,7 @@ XbergHandle xberg_sitemap_url_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_sitemap_url_to_json(XbergHandle handle);
 
 /**
@@ -26372,6 +28932,7 @@ char *xberg_sitemap_url_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_sitemap_url_free(XbergHandle handle);
 
 /**
@@ -26381,6 +28942,7 @@ void xberg_sitemap_url_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sitemap_url_url(XbergHandle handle);
 
 /**
@@ -26390,6 +28952,7 @@ char *xberg_sitemap_url_url(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sitemap_url_lastmod(XbergHandle handle);
 
 /**
@@ -26399,6 +28962,7 @@ char *xberg_sitemap_url_lastmod(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sitemap_url_changefreq(XbergHandle handle);
 
 /**
@@ -26408,6 +28972,7 @@ char *xberg_sitemap_url_changefreq(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sitemap_url_priority(XbergHandle handle);
 
 /**
@@ -26416,6 +28981,7 @@ char *xberg_sitemap_url_priority(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_source_info_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_source_info_from_json(const char *json);
 
 /**
@@ -26424,6 +28990,7 @@ XbergHandle xberg_source_info_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_source_info_to_json(XbergHandle handle);
 
 /**
@@ -26431,6 +28998,7 @@ char *xberg_source_info_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_source_info_free(XbergHandle handle);
 
 /**
@@ -26438,6 +29006,7 @@ void xberg_source_info_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_source_info_index(XbergHandle handle);
 
 /**
@@ -26447,6 +29016,7 @@ uint64_t xberg_source_info_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_source_info_uri(XbergHandle handle);
 
 /**
@@ -26456,6 +29026,7 @@ char *xberg_source_info_uri(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_source_info_kind(XbergHandle handle);
 
 /**
@@ -26465,6 +29036,7 @@ char *xberg_source_info_kind(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_source_info_final_uri(XbergHandle handle);
 
 /**
@@ -26473,6 +29045,7 @@ char *xberg_source_info_final_uri(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_sparse_embedding_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_sparse_embedding_from_json(const char *json);
 
 /**
@@ -26481,6 +29054,7 @@ XbergHandle xberg_sparse_embedding_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_to_json(XbergHandle handle);
 
 /**
@@ -26488,6 +29062,7 @@ char *xberg_sparse_embedding_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_sparse_embedding_free(XbergHandle handle);
 
 /**
@@ -26497,6 +29072,7 @@ void xberg_sparse_embedding_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_indices(XbergHandle handle);
 
 /**
@@ -26506,6 +29082,7 @@ char *xberg_sparse_embedding_indices(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_values(XbergHandle handle);
 
 /**
@@ -26514,6 +29091,7 @@ char *xberg_sparse_embedding_values(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_sparse_embedding_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_sparse_embedding_config_from_json(const char *json);
 
 /**
@@ -26522,6 +29100,7 @@ XbergHandle xberg_sparse_embedding_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_config_to_json(XbergHandle handle);
 
 /**
@@ -26529,6 +29108,7 @@ char *xberg_sparse_embedding_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_sparse_embedding_config_free(XbergHandle handle);
 
 /**
@@ -26538,6 +29118,7 @@ void xberg_sparse_embedding_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_sparse_embedding_config_model(XbergHandle handle);
 
 /**
@@ -26545,6 +29126,7 @@ XbergHandle xberg_sparse_embedding_config_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_sparse_embedding_config_batch_size(XbergHandle handle);
 
 /**
@@ -26552,6 +29134,7 @@ uintptr_t xberg_sparse_embedding_config_batch_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_sparse_embedding_config_max_length(XbergHandle handle);
 
 /**
@@ -26559,6 +29142,7 @@ uintptr_t xberg_sparse_embedding_config_max_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_sparse_embedding_config_show_download_progress(XbergHandle handle);
 
 /**
@@ -26568,6 +29152,7 @@ int32_t xberg_sparse_embedding_config_show_download_progress(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_config_cache_dir(XbergHandle handle);
 
 /**
@@ -26577,6 +29162,7 @@ char *xberg_sparse_embedding_config_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_sparse_embedding_config_acceleration(XbergHandle handle);
 
 /**
@@ -26584,12 +29170,14 @@ XbergHandle xberg_sparse_embedding_config_acceleration(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_sparse_embedding_config_embed_timeout_secs(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_sparse_embedding_config_default(void);
 
 /**
@@ -26598,6 +29186,7 @@ XbergHandle xberg_sparse_embedding_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_sparse_embedding_preset_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_sparse_embedding_preset_from_json(const char *json);
 
 /**
@@ -26606,6 +29195,7 @@ XbergHandle xberg_sparse_embedding_preset_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_preset_to_json(XbergHandle handle);
 
 /**
@@ -26613,6 +29203,7 @@ char *xberg_sparse_embedding_preset_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_sparse_embedding_preset_free(XbergHandle handle);
 
 /**
@@ -26622,6 +29213,7 @@ void xberg_sparse_embedding_preset_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_preset_name(XbergHandle handle);
 
 /**
@@ -26631,6 +29223,7 @@ char *xberg_sparse_embedding_preset_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_preset_model_repo(XbergHandle handle);
 
 /**
@@ -26640,6 +29233,7 @@ char *xberg_sparse_embedding_preset_model_repo(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_preset_model_file(XbergHandle handle);
 
 /**
@@ -26649,6 +29243,7 @@ char *xberg_sparse_embedding_preset_model_file(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_preset_additional_files(XbergHandle handle);
 
 /**
@@ -26656,6 +29251,7 @@ char *xberg_sparse_embedding_preset_additional_files(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_sparse_embedding_preset_max_length(XbergHandle handle);
 
 /**
@@ -26665,6 +29261,7 @@ uintptr_t xberg_sparse_embedding_preset_max_length(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_preset_description(XbergHandle handle);
 
 /**
@@ -26673,6 +29270,7 @@ char *xberg_sparse_embedding_preset_description(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_spreadsheet_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_spreadsheet_config_from_json(const char *json);
 
 /**
@@ -26681,6 +29279,7 @@ XbergHandle xberg_spreadsheet_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_spreadsheet_config_to_json(XbergHandle handle);
 
 /**
@@ -26688,6 +29287,7 @@ char *xberg_spreadsheet_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_spreadsheet_config_free(XbergHandle handle);
 
 /**
@@ -26695,6 +29295,7 @@ void xberg_spreadsheet_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_spreadsheet_config_final_view(XbergHandle handle);
 
 /**
@@ -26703,6 +29304,7 @@ int32_t xberg_spreadsheet_config_final_view(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_ssrf_policy_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ssrf_policy_from_json(const char *json);
 
 /**
@@ -26711,6 +29313,7 @@ XbergHandle xberg_ssrf_policy_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ssrf_policy_to_json(XbergHandle handle);
 
 /**
@@ -26718,6 +29321,7 @@ char *xberg_ssrf_policy_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ssrf_policy_free(XbergHandle handle);
 
 /**
@@ -26725,6 +29329,7 @@ void xberg_ssrf_policy_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_ssrf_policy_deny_private(XbergHandle handle);
 
 /**
@@ -26734,6 +29339,7 @@ int32_t xberg_ssrf_policy_deny_private(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ssrf_policy_allowlist(XbergHandle handle);
 
 /**
@@ -26743,6 +29349,7 @@ char *xberg_ssrf_policy_allowlist(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ssrf_policy_denylist(XbergHandle handle);
 
 /**
@@ -26750,6 +29357,7 @@ char *xberg_ssrf_policy_denylist(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint8_t xberg_ssrf_policy_max_redirects(XbergHandle handle);
 
 /**
@@ -26759,6 +29367,7 @@ uint8_t xberg_ssrf_policy_max_redirects(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_ssrf_policy_scheme_allowlist(XbergHandle handle);
 
 /**
@@ -26767,6 +29376,7 @@ char *xberg_ssrf_policy_scheme_allowlist(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_structured_data_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_structured_data_from_json(const char *json);
 
 /**
@@ -26775,6 +29385,7 @@ XbergHandle xberg_structured_data_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_to_json(XbergHandle handle);
 
 /**
@@ -26782,6 +29393,7 @@ char *xberg_structured_data_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_structured_data_free(XbergHandle handle);
 
 /**
@@ -26791,6 +29403,7 @@ void xberg_structured_data_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_structured_data_data_type(XbergHandle handle);
 
 /**
@@ -26800,6 +29413,7 @@ XbergHandle xberg_structured_data_data_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_raw_json(XbergHandle handle);
 
 /**
@@ -26809,6 +29423,7 @@ char *xberg_structured_data_raw_json(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_schema_type(XbergHandle handle);
 
 /**
@@ -26817,6 +29432,7 @@ char *xberg_structured_data_schema_type(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_structured_data_result_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_structured_data_result_from_json(const char *json);
 
 /**
@@ -26825,6 +29441,7 @@ XbergHandle xberg_structured_data_result_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_result_to_json(XbergHandle handle);
 
 /**
@@ -26832,6 +29449,7 @@ char *xberg_structured_data_result_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_structured_data_result_free(XbergHandle handle);
 
 /**
@@ -26841,6 +29459,7 @@ void xberg_structured_data_result_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_result_content(XbergHandle handle);
 
 /**
@@ -26850,6 +29469,7 @@ char *xberg_structured_data_result_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_result_format(XbergHandle handle);
 
 /**
@@ -26859,6 +29479,7 @@ char *xberg_structured_data_result_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_result_metadata(XbergHandle handle);
 
 /**
@@ -26866,6 +29487,7 @@ char *xberg_structured_data_result_metadata(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_structured_data_result_text_field_count(XbergHandle handle);
 
 /**
@@ -26875,6 +29497,7 @@ uintptr_t xberg_structured_data_result_text_field_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_result_value(XbergHandle handle);
 
 /**
@@ -26883,6 +29506,7 @@ char *xberg_structured_data_result_value(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_structured_extraction_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_structured_extraction_config_from_json(const char *json);
 
 /**
@@ -26891,6 +29515,7 @@ XbergHandle xberg_structured_extraction_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_structured_extraction_config_to_json(XbergHandle handle);
 
 /**
@@ -26898,6 +29523,7 @@ char *xberg_structured_extraction_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_structured_extraction_config_free(XbergHandle handle);
 
 /**
@@ -26907,6 +29533,7 @@ void xberg_structured_extraction_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_extraction_config_schema(XbergHandle handle);
 
 /**
@@ -26916,6 +29543,7 @@ char *xberg_structured_extraction_config_schema(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_extraction_config_schema_name(XbergHandle handle);
 
 /**
@@ -26925,6 +29553,7 @@ char *xberg_structured_extraction_config_schema_name(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_extraction_config_schema_description(XbergHandle handle);
 
 /**
@@ -26932,6 +29561,7 @@ char *xberg_structured_extraction_config_schema_description(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_structured_extraction_config_strict(XbergHandle handle);
 
 /**
@@ -26941,6 +29571,7 @@ int32_t xberg_structured_extraction_config_strict(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_structured_extraction_config_prompt(XbergHandle handle);
 
 /**
@@ -26950,12 +29581,14 @@ char *xberg_structured_extraction_config_prompt(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_structured_extraction_config_llm(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_structured_extraction_config_default(void);
 
 /**
@@ -26966,6 +29599,7 @@ XbergHandle xberg_structured_extraction_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_structured_extraction_config_default_schema_name(void);
 
 /**
@@ -26974,6 +29608,7 @@ char *xberg_structured_extraction_config_default_schema_name(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_summarization_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_summarization_config_from_json(const char *json);
 
 /**
@@ -26982,6 +29617,7 @@ XbergHandle xberg_summarization_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_summarization_config_to_json(XbergHandle handle);
 
 /**
@@ -26989,6 +29625,7 @@ char *xberg_summarization_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_summarization_config_free(XbergHandle handle);
 
 /**
@@ -26998,6 +29635,7 @@ void xberg_summarization_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_summarization_config_strategy(XbergHandle handle);
 
 /**
@@ -27005,6 +29643,7 @@ XbergHandle xberg_summarization_config_strategy(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_summarization_config_max_tokens(XbergHandle handle);
 
 /**
@@ -27018,6 +29657,7 @@ uint32_t xberg_summarization_config_max_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_summarization_config_has_max_tokens(XbergHandle handle);
 
 /**
@@ -27027,6 +29667,7 @@ int32_t xberg_summarization_config_has_max_tokens(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_summarization_config_llm(XbergHandle handle);
 
 /**
@@ -27035,6 +29676,7 @@ XbergHandle xberg_summarization_config_llm(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_supported_format_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_supported_format_from_json(const char *json);
 
 /**
@@ -27043,6 +29685,7 @@ XbergHandle xberg_supported_format_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_supported_format_to_json(XbergHandle handle);
 
 /**
@@ -27050,6 +29693,7 @@ char *xberg_supported_format_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_supported_format_free(XbergHandle handle);
 
 /**
@@ -27059,6 +29703,7 @@ void xberg_supported_format_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_supported_format_extension(XbergHandle handle);
 
 /**
@@ -27068,6 +29713,7 @@ char *xberg_supported_format_extension(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_supported_format_mime_type(XbergHandle handle);
 
 /**
@@ -27077,6 +29723,7 @@ char *xberg_supported_format_mime_type(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_supported_format_aliases(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_SVG)
@@ -27086,6 +29733,7 @@ char *xberg_supported_format_aliases(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_svg_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_svg_options_from_json(const char *json);
 #endif
 
@@ -27096,6 +29744,7 @@ XbergHandle xberg_svg_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_svg_options_to_json(XbergHandle handle);
 #endif
 
@@ -27105,6 +29754,7 @@ char *xberg_svg_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_svg_options_free(XbergHandle handle);
 #endif
 
@@ -27114,6 +29764,7 @@ void xberg_svg_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_svg_options_sanitize(XbergHandle handle);
 #endif
 
@@ -27123,6 +29774,7 @@ int32_t xberg_svg_options_sanitize(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_svg_options_render_dpi(XbergHandle handle);
 #endif
 
@@ -27131,6 +29783,7 @@ float xberg_svg_options_render_dpi(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_svg_options_default(void);
 #endif
 
@@ -27140,6 +29793,7 @@ XbergHandle xberg_svg_options_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_table_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_from_json(const char *json);
 
 /**
@@ -27148,6 +29802,7 @@ XbergHandle xberg_table_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_to_json(XbergHandle handle);
 
 /**
@@ -27155,6 +29810,7 @@ char *xberg_table_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_table_free(XbergHandle handle);
 
 /**
@@ -27164,6 +29820,7 @@ void xberg_table_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_table_cells(XbergHandle handle);
 
 /**
@@ -27171,6 +29828,7 @@ char *xberg_table_cells(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_table_page_number(XbergHandle handle);
 
 /**
@@ -27180,6 +29838,7 @@ uint32_t xberg_table_page_number(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_bounding_box(XbergHandle handle);
 
 /**
@@ -27189,6 +29848,7 @@ XbergHandle xberg_table_bounding_box(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_table_table_id(XbergHandle handle);
 
 /**
@@ -27198,6 +29858,7 @@ char *xberg_table_table_id(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_table_cell_styles(XbergHandle handle);
 
 /**
@@ -27205,6 +29866,7 @@ char *xberg_table_cell_styles(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_table_cell_styles_len(XbergHandle handle);
 
 /**
@@ -27215,6 +29877,7 @@ uintptr_t xberg_table_cell_styles_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_cell_styles_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -27224,6 +29887,7 @@ XbergHandle xberg_table_cell_styles_get(XbergHandle handle, uintptr_t index);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_table_columns(XbergHandle handle);
 
 /**
@@ -27231,6 +29895,7 @@ char *xberg_table_columns(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_table_has_header(XbergHandle handle);
 
 /**
@@ -27240,6 +29905,7 @@ int32_t xberg_table_has_header(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_table_cell_annotations(XbergHandle handle);
 
 /**
@@ -27247,6 +29913,7 @@ char *xberg_table_cell_annotations(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_table_cell_annotations_len(XbergHandle handle);
 
 /**
@@ -27257,12 +29924,14 @@ uintptr_t xberg_table_cell_annotations_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_cell_annotations_get(XbergHandle handle, uintptr_t index);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_default(void);
 
 /**
@@ -27271,6 +29940,7 @@ XbergHandle xberg_table_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_table_cell_annotation_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_cell_annotation_from_json(const char *json);
 
 /**
@@ -27279,6 +29949,7 @@ XbergHandle xberg_table_cell_annotation_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_cell_annotation_to_json(XbergHandle handle);
 
 /**
@@ -27286,6 +29957,7 @@ char *xberg_table_cell_annotation_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_table_cell_annotation_free(XbergHandle handle);
 
 /**
@@ -27293,6 +29965,7 @@ void xberg_table_cell_annotation_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_table_cell_annotation_row(XbergHandle handle);
 
 /**
@@ -27300,6 +29973,7 @@ uint32_t xberg_table_cell_annotation_row(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_table_cell_annotation_col(XbergHandle handle);
 
 /**
@@ -27309,6 +29983,7 @@ uint32_t xberg_table_cell_annotation_col(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_cell_annotation_annotation(XbergHandle handle);
 
 /**
@@ -27317,6 +29992,7 @@ XbergHandle xberg_table_cell_annotation_annotation(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_table_cell_style_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_cell_style_from_json(const char *json);
 
 /**
@@ -27325,6 +30001,7 @@ XbergHandle xberg_table_cell_style_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_cell_style_to_json(XbergHandle handle);
 
 /**
@@ -27332,6 +30009,7 @@ char *xberg_table_cell_style_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_table_cell_style_free(XbergHandle handle);
 
 /**
@@ -27339,6 +30017,7 @@ void xberg_table_cell_style_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_table_cell_style_row(XbergHandle handle);
 
 /**
@@ -27346,6 +30025,7 @@ uint32_t xberg_table_cell_style_row(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_table_cell_style_col(XbergHandle handle);
 
 /**
@@ -27353,6 +30033,7 @@ uint32_t xberg_table_cell_style_col(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint8_t xberg_table_cell_style_heading_level(XbergHandle handle);
 
 /**
@@ -27366,6 +30047,7 @@ uint8_t xberg_table_cell_style_heading_level(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_table_cell_style_has_heading_level(XbergHandle handle);
 
 /**
@@ -27375,6 +30057,7 @@ int32_t xberg_table_cell_style_has_heading_level(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_table_cell_style_style_name(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_DIFF)
@@ -27384,6 +30067,7 @@ char *xberg_table_cell_style_style_name(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_table_diff_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_diff_from_json(const char *json);
 #endif
 
@@ -27394,6 +30078,7 @@ XbergHandle xberg_table_diff_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_diff_to_json(XbergHandle handle);
 #endif
 
@@ -27403,6 +30088,7 @@ char *xberg_table_diff_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_table_diff_free(XbergHandle handle);
 #endif
 
@@ -27412,6 +30098,7 @@ void xberg_table_diff_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_table_diff_from_index(XbergHandle handle);
 #endif
 
@@ -27423,6 +30110,7 @@ uintptr_t xberg_table_diff_from_index(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_table_diff_cell_changes(XbergHandle handle);
 #endif
 
@@ -27431,6 +30119,7 @@ char *xberg_table_diff_cell_changes(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_table_diff_cell_changes_len(XbergHandle handle);
 
 /**
@@ -27441,6 +30130,7 @@ uintptr_t xberg_table_diff_cell_changes_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_diff_cell_changes_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -27449,6 +30139,7 @@ XbergHandle xberg_table_diff_cell_changes_get(XbergHandle handle, uintptr_t inde
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_table_grid_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_grid_from_json(const char *json);
 
 /**
@@ -27457,6 +30148,7 @@ XbergHandle xberg_table_grid_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_grid_to_json(XbergHandle handle);
 
 /**
@@ -27464,6 +30156,7 @@ char *xberg_table_grid_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_table_grid_free(XbergHandle handle);
 
 /**
@@ -27471,6 +30164,7 @@ void xberg_table_grid_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_table_grid_rows(XbergHandle handle);
 
 /**
@@ -27478,6 +30172,7 @@ uint32_t xberg_table_grid_rows(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_table_grid_cols(XbergHandle handle);
 
 /**
@@ -27487,6 +30182,7 @@ uint32_t xberg_table_grid_cols(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_table_grid_cells(XbergHandle handle);
 
 /**
@@ -27494,6 +30190,7 @@ char *xberg_table_grid_cells(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_table_grid_cells_len(XbergHandle handle);
 
 /**
@@ -27504,6 +30201,7 @@ uintptr_t xberg_table_grid_cells_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_table_grid_cells_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -27512,6 +30210,7 @@ XbergHandle xberg_table_grid_cells_get(XbergHandle handle, uintptr_t index);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_tesseract_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_tesseract_config_from_json(const char *json);
 
 /**
@@ -27520,6 +30219,7 @@ XbergHandle xberg_tesseract_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_tesseract_config_to_json(XbergHandle handle);
 
 /**
@@ -27527,6 +30227,7 @@ char *xberg_tesseract_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_tesseract_config_free(XbergHandle handle);
 
 /**
@@ -27534,6 +30235,7 @@ void xberg_tesseract_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_psm(XbergHandle handle);
 
 /**
@@ -27547,6 +30249,7 @@ int32_t xberg_tesseract_config_psm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_has_psm(XbergHandle handle);
 
 /**
@@ -27556,6 +30259,7 @@ int32_t xberg_tesseract_config_has_psm(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_tesseract_config_output_format(XbergHandle handle);
 
 /**
@@ -27563,6 +30267,7 @@ XbergHandle xberg_tesseract_config_output_format(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_oem(XbergHandle handle);
 
 /**
@@ -27570,6 +30275,7 @@ int32_t xberg_tesseract_config_oem(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_tesseract_config_min_confidence(XbergHandle handle);
 
 /**
@@ -27577,6 +30283,7 @@ double xberg_tesseract_config_min_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_enable_table_detection(XbergHandle handle);
 
 /**
@@ -27584,6 +30291,7 @@ int32_t xberg_tesseract_config_enable_table_detection(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_tesseract_config_table_min_confidence(XbergHandle handle);
 
 /**
@@ -27591,6 +30299,7 @@ double xberg_tesseract_config_table_min_confidence(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_table_column_threshold(XbergHandle handle);
 
 /**
@@ -27598,6 +30307,7 @@ int32_t xberg_tesseract_config_table_column_threshold(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 double xberg_tesseract_config_table_row_threshold_ratio(XbergHandle handle);
 
 /**
@@ -27605,6 +30315,7 @@ double xberg_tesseract_config_table_row_threshold_ratio(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_classify_use_pre_adapted_templates(XbergHandle handle);
 
 /**
@@ -27612,6 +30323,7 @@ int32_t xberg_tesseract_config_classify_use_pre_adapted_templates(XbergHandle ha
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_language_model_ngram_on(XbergHandle handle);
 
 /**
@@ -27619,6 +30331,7 @@ int32_t xberg_tesseract_config_language_model_ngram_on(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_tessedit_dont_blkrej_good_wds(XbergHandle handle);
 
 /**
@@ -27626,6 +30339,7 @@ int32_t xberg_tesseract_config_tessedit_dont_blkrej_good_wds(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_tessedit_dont_rowrej_good_wds(XbergHandle handle);
 
 /**
@@ -27633,6 +30347,7 @@ int32_t xberg_tesseract_config_tessedit_dont_rowrej_good_wds(XbergHandle handle)
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_tessedit_enable_dict_correction(XbergHandle handle);
 
 /**
@@ -27642,6 +30357,7 @@ int32_t xberg_tesseract_config_tessedit_enable_dict_correction(XbergHandle handl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_tesseract_config_tessedit_char_whitelist(XbergHandle handle);
 
 /**
@@ -27651,6 +30367,7 @@ char *xberg_tesseract_config_tessedit_char_whitelist(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_tesseract_config_tessedit_char_blacklist(XbergHandle handle);
 
 /**
@@ -27658,6 +30375,7 @@ char *xberg_tesseract_config_tessedit_char_blacklist(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_tessedit_use_primary_params_model(XbergHandle handle);
 
 /**
@@ -27665,6 +30383,7 @@ int32_t xberg_tesseract_config_tessedit_use_primary_params_model(XbergHandle han
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_textord_space_size_is_variable(XbergHandle handle);
 
 /**
@@ -27672,12 +30391,14 @@ int32_t xberg_tesseract_config_textord_space_size_is_variable(XbergHandle handle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_config_thresholding_method(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_tesseract_config_default(void);
 
 /**
@@ -27686,6 +30407,7 @@ XbergHandle xberg_tesseract_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_text_annotation_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_text_annotation_from_json(const char *json);
 
 /**
@@ -27694,6 +30416,7 @@ XbergHandle xberg_text_annotation_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_text_annotation_to_json(XbergHandle handle);
 
 /**
@@ -27701,6 +30424,7 @@ char *xberg_text_annotation_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_text_annotation_free(XbergHandle handle);
 
 /**
@@ -27708,6 +30432,7 @@ void xberg_text_annotation_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_text_annotation_start(XbergHandle handle);
 
 /**
@@ -27715,6 +30440,7 @@ uint32_t xberg_text_annotation_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_text_annotation_end(XbergHandle handle);
 
 /**
@@ -27724,6 +30450,7 @@ uint32_t xberg_text_annotation_end(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_text_annotation_kind(XbergHandle handle);
 
 /**
@@ -27732,6 +30459,7 @@ XbergHandle xberg_text_annotation_kind(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_text_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_text_metadata_from_json(const char *json);
 
 /**
@@ -27740,6 +30468,7 @@ XbergHandle xberg_text_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_text_metadata_to_json(XbergHandle handle);
 
 /**
@@ -27747,6 +30476,7 @@ char *xberg_text_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_text_metadata_free(XbergHandle handle);
 
 /**
@@ -27754,6 +30484,7 @@ void xberg_text_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_text_metadata_line_count(XbergHandle handle);
 
 /**
@@ -27761,6 +30492,7 @@ uint32_t xberg_text_metadata_line_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_text_metadata_word_count(XbergHandle handle);
 
 /**
@@ -27768,6 +30500,7 @@ uint32_t xberg_text_metadata_word_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_text_metadata_character_count(XbergHandle handle);
 
 /**
@@ -27777,6 +30510,7 @@ uint32_t xberg_text_metadata_character_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_text_metadata_headers(XbergHandle handle);
 
 /**
@@ -27786,6 +30520,7 @@ char *xberg_text_metadata_headers(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_text_metadata_links(XbergHandle handle);
 
 /**
@@ -27793,6 +30528,7 @@ char *xberg_text_metadata_links(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_text_metadata_links_len(XbergHandle handle);
 
 /**
@@ -27803,6 +30539,7 @@ uintptr_t xberg_text_metadata_links_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_text_metadata_links_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -27812,6 +30549,7 @@ XbergHandle xberg_text_metadata_links_get(XbergHandle handle, uintptr_t index);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_text_metadata_code_blocks(XbergHandle handle);
 
 /**
@@ -27819,6 +30557,7 @@ char *xberg_text_metadata_code_blocks(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_text_metadata_code_blocks_len(XbergHandle handle);
 
 /**
@@ -27829,6 +30568,7 @@ uintptr_t xberg_text_metadata_code_blocks_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_text_metadata_code_blocks_get(XbergHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_REDACTION)
@@ -27837,10 +30577,12 @@ XbergHandle xberg_text_metadata_code_blocks_get(XbergHandle handle, uintptr_t in
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_token_counter_free(XbergHandle handle);
 #endif
 
 #if defined(XBERG_FEATURE_REDACTION)
+XBERG_INTERNAL
 XbergHandle xberg_token_counter_new(void);
 #endif
 
@@ -27850,6 +30592,7 @@ XbergHandle xberg_token_counter_new(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_token_reduction_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_token_reduction_options_from_json(const char *json);
 
 /**
@@ -27858,6 +30601,7 @@ XbergHandle xberg_token_reduction_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_token_reduction_options_to_json(XbergHandle handle);
 
 /**
@@ -27865,6 +30609,7 @@ char *xberg_token_reduction_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_token_reduction_options_free(XbergHandle handle);
 
 /**
@@ -27874,6 +30619,7 @@ void xberg_token_reduction_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_token_reduction_options_mode(XbergHandle handle);
 
 /**
@@ -27881,12 +30627,14 @@ XbergHandle xberg_token_reduction_options_mode(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_token_reduction_options_preserve_important_words(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_token_reduction_options_default(void);
 
 /**
@@ -27895,6 +30643,7 @@ XbergHandle xberg_token_reduction_options_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_transcription_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_transcription_config_from_json(const char *json);
 
 /**
@@ -27903,6 +30652,7 @@ XbergHandle xberg_transcription_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_transcription_config_to_json(XbergHandle handle);
 
 /**
@@ -27910,6 +30660,7 @@ char *xberg_transcription_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_transcription_config_free(XbergHandle handle);
 
 /**
@@ -27917,6 +30668,7 @@ void xberg_transcription_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_transcription_config_enabled(XbergHandle handle);
 
 /**
@@ -27926,6 +30678,7 @@ int32_t xberg_transcription_config_enabled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_transcription_config_model(XbergHandle handle);
 
 /**
@@ -27935,6 +30688,7 @@ XbergHandle xberg_transcription_config_model(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_transcription_config_language(XbergHandle handle);
 
 /**
@@ -27942,6 +30696,7 @@ char *xberg_transcription_config_language(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_transcription_config_timestamps(XbergHandle handle);
 
 /**
@@ -27949,6 +30704,7 @@ int32_t xberg_transcription_config_timestamps(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_transcription_config_max_duration_ms(XbergHandle handle);
 
 /**
@@ -27962,6 +30718,7 @@ uint64_t xberg_transcription_config_max_duration_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_transcription_config_has_max_duration_ms(XbergHandle handle);
 
 /**
@@ -27969,6 +30726,7 @@ int32_t xberg_transcription_config_has_max_duration_ms(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_transcription_config_max_bytes(XbergHandle handle);
 
 /**
@@ -27982,6 +30740,7 @@ uint64_t xberg_transcription_config_max_bytes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_transcription_config_has_max_bytes(XbergHandle handle);
 
 /**
@@ -27989,6 +30748,7 @@ int32_t xberg_transcription_config_has_max_bytes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint64_t xberg_transcription_config_transcription_timeout_secs(XbergHandle handle);
 
 /**
@@ -27998,6 +30758,7 @@ uint64_t xberg_transcription_config_transcription_timeout_secs(XbergHandle handl
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_transcription_config_model_cache_dir(XbergHandle handle);
 
 /**
@@ -28005,6 +30766,7 @@ char *xberg_transcription_config_model_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_transcription_config_allow_network(XbergHandle handle);
 
 /**
@@ -28012,12 +30774,14 @@ int32_t xberg_transcription_config_allow_network(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_transcription_config_verify_hash(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_transcription_config_default(void);
 
 /**
@@ -28026,6 +30790,7 @@ XbergHandle xberg_transcription_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_translation_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_translation_from_json(const char *json);
 
 /**
@@ -28034,6 +30799,7 @@ XbergHandle xberg_translation_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_translation_to_json(XbergHandle handle);
 
 /**
@@ -28041,6 +30807,7 @@ char *xberg_translation_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_translation_free(XbergHandle handle);
 
 /**
@@ -28050,6 +30817,7 @@ void xberg_translation_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_translation_target_lang(XbergHandle handle);
 
 /**
@@ -28059,6 +30827,7 @@ char *xberg_translation_target_lang(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_translation_source_lang(XbergHandle handle);
 
 /**
@@ -28068,6 +30837,7 @@ char *xberg_translation_source_lang(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_translation_content(XbergHandle handle);
 
 /**
@@ -28077,6 +30847,7 @@ char *xberg_translation_content(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_translation_formatted_content(XbergHandle handle);
 
 /**
@@ -28085,6 +30856,7 @@ char *xberg_translation_formatted_content(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_translation_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_translation_config_from_json(const char *json);
 
 /**
@@ -28093,6 +30865,7 @@ XbergHandle xberg_translation_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_translation_config_to_json(XbergHandle handle);
 
 /**
@@ -28100,6 +30873,7 @@ char *xberg_translation_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_translation_config_free(XbergHandle handle);
 
 /**
@@ -28109,6 +30883,7 @@ void xberg_translation_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_translation_config_target_lang(XbergHandle handle);
 
 /**
@@ -28118,6 +30893,7 @@ char *xberg_translation_config_target_lang(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_translation_config_source_lang(XbergHandle handle);
 
 /**
@@ -28125,6 +30901,7 @@ char *xberg_translation_config_source_lang(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_translation_config_preserve_markup(XbergHandle handle);
 
 /**
@@ -28132,6 +30909,7 @@ int32_t xberg_translation_config_preserve_markup(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_translation_config_max_segment_chars(XbergHandle handle);
 
 /**
@@ -28141,6 +30919,7 @@ uintptr_t xberg_translation_config_max_segment_chars(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_translation_config_llm(XbergHandle handle);
 
 /**
@@ -28148,6 +30927,7 @@ XbergHandle xberg_translation_config_llm(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uintptr_t xberg_translation_config_default_max_segment_chars(void);
 
 /**
@@ -28156,6 +30936,7 @@ uintptr_t xberg_translation_config_default_max_segment_chars(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_tree_sitter_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_tree_sitter_config_from_json(const char *json);
 
 /**
@@ -28164,6 +30945,7 @@ XbergHandle xberg_tree_sitter_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_tree_sitter_config_to_json(XbergHandle handle);
 
 /**
@@ -28171,6 +30953,7 @@ char *xberg_tree_sitter_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_tree_sitter_config_free(XbergHandle handle);
 
 /**
@@ -28178,6 +30961,7 @@ void xberg_tree_sitter_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_config_enabled(XbergHandle handle);
 
 /**
@@ -28187,6 +30971,7 @@ int32_t xberg_tree_sitter_config_enabled(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_tree_sitter_config_cache_dir(XbergHandle handle);
 
 /**
@@ -28196,6 +30981,7 @@ char *xberg_tree_sitter_config_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_tree_sitter_config_languages(XbergHandle handle);
 
 /**
@@ -28205,6 +30991,7 @@ char *xberg_tree_sitter_config_languages(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_tree_sitter_config_groups(XbergHandle handle);
 
 /**
@@ -28214,12 +31001,14 @@ char *xberg_tree_sitter_config_groups(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_tree_sitter_config_process(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_tree_sitter_config_default(void);
 
 /**
@@ -28228,6 +31017,7 @@ XbergHandle xberg_tree_sitter_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_tree_sitter_process_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_tree_sitter_process_config_from_json(const char *json);
 
 /**
@@ -28236,6 +31026,7 @@ XbergHandle xberg_tree_sitter_process_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_tree_sitter_process_config_to_json(XbergHandle handle);
 
 /**
@@ -28243,6 +31034,7 @@ char *xberg_tree_sitter_process_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_tree_sitter_process_config_free(XbergHandle handle);
 
 /**
@@ -28250,6 +31042,7 @@ void xberg_tree_sitter_process_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_process_config_structure(XbergHandle handle);
 
 /**
@@ -28257,6 +31050,7 @@ int32_t xberg_tree_sitter_process_config_structure(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_process_config_imports(XbergHandle handle);
 
 /**
@@ -28264,6 +31058,7 @@ int32_t xberg_tree_sitter_process_config_imports(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_process_config_exports(XbergHandle handle);
 
 /**
@@ -28271,6 +31066,7 @@ int32_t xberg_tree_sitter_process_config_exports(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_process_config_comments(XbergHandle handle);
 
 /**
@@ -28278,6 +31074,7 @@ int32_t xberg_tree_sitter_process_config_comments(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_process_config_docstrings(XbergHandle handle);
 
 /**
@@ -28285,6 +31082,7 @@ int32_t xberg_tree_sitter_process_config_docstrings(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_process_config_symbols(XbergHandle handle);
 
 /**
@@ -28292,6 +31090,7 @@ int32_t xberg_tree_sitter_process_config_symbols(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_process_config_diagnostics(XbergHandle handle);
 
 /**
@@ -28299,6 +31098,7 @@ int32_t xberg_tree_sitter_process_config_diagnostics(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_process_config_data_extraction(XbergHandle handle);
 
 /**
@@ -28306,6 +31106,7 @@ int32_t xberg_tree_sitter_process_config_data_extraction(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_tree_sitter_process_config_chunk_max_size(XbergHandle handle);
 
 /**
@@ -28319,6 +31120,7 @@ uintptr_t xberg_tree_sitter_process_config_chunk_max_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_tree_sitter_process_config_has_chunk_max_size(XbergHandle handle);
 
 /**
@@ -28328,12 +31130,14 @@ int32_t xberg_tree_sitter_process_config_has_chunk_max_size(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_tree_sitter_process_config_content_mode(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_tree_sitter_process_config_default(void);
 
 #if defined(XBERG_FEATURE_CANDLE_OCR)
@@ -28343,6 +31147,7 @@ XbergHandle xberg_tree_sitter_process_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_trocr_backend_options_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_trocr_backend_options_from_json(const char *json);
 #endif
 
@@ -28353,6 +31158,7 @@ XbergHandle xberg_trocr_backend_options_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_trocr_backend_options_to_json(XbergHandle handle);
 #endif
 
@@ -28362,6 +31168,7 @@ char *xberg_trocr_backend_options_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_trocr_backend_options_free(XbergHandle handle);
 #endif
 
@@ -28373,6 +31180,7 @@ void xberg_trocr_backend_options_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_trocr_backend_options_variant(XbergHandle handle);
 #endif
 
@@ -28384,6 +31192,7 @@ XbergHandle xberg_trocr_backend_options_variant(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_trocr_backend_options_device(XbergHandle handle);
 #endif
 
@@ -28395,6 +31204,7 @@ XbergHandle xberg_trocr_backend_options_device(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_trocr_backend_options_cache_dir(XbergHandle handle);
 #endif
 
@@ -28406,6 +31216,7 @@ char *xberg_trocr_backend_options_cache_dir(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_trocr_backend_options_hf_revision(XbergHandle handle);
 #endif
 
@@ -28415,6 +31226,7 @@ char *xberg_trocr_backend_options_hf_revision(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_trocr_backend_options_full_page(XbergHandle handle);
 #endif
 
@@ -28430,6 +31242,7 @@ int32_t xberg_trocr_backend_options_full_page(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_trocr_backend_options_has_full_page(XbergHandle handle);
 #endif
 
@@ -28439,6 +31252,7 @@ int32_t xberg_trocr_backend_options_has_full_page(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_url_extraction_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_url_extraction_config_from_json(const char *json);
 
 /**
@@ -28447,6 +31261,7 @@ XbergHandle xberg_url_extraction_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_url_extraction_config_to_json(XbergHandle handle);
 
 /**
@@ -28454,6 +31269,7 @@ char *xberg_url_extraction_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_url_extraction_config_free(XbergHandle handle);
 
 /**
@@ -28463,6 +31279,7 @@ void xberg_url_extraction_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_url_extraction_config_mode(XbergHandle handle);
 
 /**
@@ -28472,6 +31289,7 @@ XbergHandle xberg_url_extraction_config_mode(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_url_extraction_config_crawl(XbergHandle handle);
 
 /**
@@ -28481,6 +31299,7 @@ XbergHandle xberg_url_extraction_config_crawl(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_url_extraction_config_document_url_pattern(XbergHandle handle);
 
 /**
@@ -28488,6 +31307,7 @@ char *xberg_url_extraction_config_document_url_pattern(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_url_extraction_config_max_document_urls_per_result(XbergHandle handle);
 
 /**
@@ -28501,6 +31321,7 @@ uint32_t xberg_url_extraction_config_max_document_urls_per_result(XbergHandle ha
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_url_extraction_config_has_max_document_urls_per_result(XbergHandle handle);
 
 /**
@@ -28508,6 +31329,7 @@ int32_t xberg_url_extraction_config_has_max_document_urls_per_result(XbergHandle
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_url_extraction_config_max_total_urls(XbergHandle handle);
 
 /**
@@ -28521,6 +31343,7 @@ uint32_t xberg_url_extraction_config_max_total_urls(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_url_extraction_config_has_max_total_urls(XbergHandle handle);
 
 /**
@@ -28528,6 +31351,7 @@ int32_t xberg_url_extraction_config_has_max_total_urls(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_url_extraction_config_allow_local_file_inputs(XbergHandle handle);
 
 /**
@@ -28535,12 +31359,14 @@ int32_t xberg_url_extraction_config_allow_local_file_inputs(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_url_extraction_config_allow_file_uris(XbergHandle handle);
 
 /**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_url_extraction_config_default(void);
 
 #if (defined(XBERG_FEATURE_URL_INGESTION) || defined(XBERG_FEATURE_URL_CONFIG_TYPES))
@@ -28552,6 +31378,7 @@ XbergHandle xberg_url_extraction_config_default(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_url_extraction_config_default_xberg_crawl_config(void);
 #endif
 
@@ -28561,6 +31388,7 @@ XbergHandle xberg_url_extraction_config_default_xberg_crawl_config(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_vector_color_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_color_from_json(const char *json);
 
 /**
@@ -28569,6 +31397,7 @@ XbergHandle xberg_vector_color_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_color_to_json(XbergHandle handle);
 
 /**
@@ -28576,6 +31405,7 @@ char *xberg_vector_color_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vector_color_free(XbergHandle handle);
 
 /**
@@ -28583,6 +31413,7 @@ void xberg_vector_color_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_vector_color_r(XbergHandle handle);
 
 /**
@@ -28590,6 +31421,7 @@ float xberg_vector_color_r(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_vector_color_g(XbergHandle handle);
 
 /**
@@ -28597,6 +31429,7 @@ float xberg_vector_color_g(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_vector_color_b(XbergHandle handle);
 
 /**
@@ -28605,6 +31438,7 @@ float xberg_vector_color_b(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_vector_dash_pattern_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_dash_pattern_from_json(const char *json);
 
 /**
@@ -28613,6 +31447,7 @@ XbergHandle xberg_vector_dash_pattern_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_dash_pattern_to_json(XbergHandle handle);
 
 /**
@@ -28620,6 +31455,7 @@ char *xberg_vector_dash_pattern_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vector_dash_pattern_free(XbergHandle handle);
 
 /**
@@ -28629,6 +31465,7 @@ void xberg_vector_dash_pattern_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_vector_dash_pattern_dashes(XbergHandle handle);
 
 /**
@@ -28636,6 +31473,7 @@ char *xberg_vector_dash_pattern_dashes(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_vector_dash_pattern_phase(XbergHandle handle);
 
 /**
@@ -28644,6 +31482,7 @@ float xberg_vector_dash_pattern_phase(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_vector_path_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_path_from_json(const char *json);
 
 /**
@@ -28652,6 +31491,7 @@ XbergHandle xberg_vector_path_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_path_to_json(XbergHandle handle);
 
 /**
@@ -28659,6 +31499,7 @@ char *xberg_vector_path_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vector_path_free(XbergHandle handle);
 
 /**
@@ -28668,6 +31509,7 @@ void xberg_vector_path_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_vector_path_subpaths(XbergHandle handle);
 
 /**
@@ -28675,6 +31517,7 @@ char *xberg_vector_path_subpaths(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_vector_path_subpaths_len(XbergHandle handle);
 
 /**
@@ -28685,6 +31528,7 @@ uintptr_t xberg_vector_path_subpaths_len(XbergHandle handle);
  * # Safety
  * `handle` must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_path_subpaths_get(XbergHandle handle, uintptr_t index);
 
 /**
@@ -28694,6 +31538,7 @@ XbergHandle xberg_vector_path_subpaths_get(XbergHandle handle, uintptr_t index);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_path_bounding_box(XbergHandle handle);
 
 /**
@@ -28703,6 +31548,7 @@ XbergHandle xberg_vector_path_bounding_box(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_path_fill_color(XbergHandle handle);
 
 /**
@@ -28712,6 +31558,7 @@ XbergHandle xberg_vector_path_fill_color(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_path_stroke(XbergHandle handle);
 
 /**
@@ -28721,6 +31568,7 @@ XbergHandle xberg_vector_path_stroke(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_vector_path_layer(XbergHandle handle);
 
 /**
@@ -28729,6 +31577,7 @@ char *xberg_vector_path_layer(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_vector_point_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_point_from_json(const char *json);
 
 /**
@@ -28737,6 +31586,7 @@ XbergHandle xberg_vector_point_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_point_to_json(XbergHandle handle);
 
 /**
@@ -28744,6 +31594,7 @@ char *xberg_vector_point_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vector_point_free(XbergHandle handle);
 
 /**
@@ -28751,6 +31602,7 @@ void xberg_vector_point_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_vector_point_x(XbergHandle handle);
 
 /**
@@ -28758,6 +31610,7 @@ float xberg_vector_point_x(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_vector_point_y(XbergHandle handle);
 
 /**
@@ -28766,6 +31619,7 @@ float xberg_vector_point_y(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_vector_stroke_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_stroke_from_json(const char *json);
 
 /**
@@ -28774,6 +31628,7 @@ XbergHandle xberg_vector_stroke_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_stroke_to_json(XbergHandle handle);
 
 /**
@@ -28781,6 +31636,7 @@ char *xberg_vector_stroke_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vector_stroke_free(XbergHandle handle);
 
 /**
@@ -28790,6 +31646,7 @@ void xberg_vector_stroke_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_stroke_color(XbergHandle handle);
 
 /**
@@ -28797,6 +31654,7 @@ XbergHandle xberg_vector_stroke_color(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 float xberg_vector_stroke_width(XbergHandle handle);
 
 /**
@@ -28806,6 +31664,7 @@ float xberg_vector_stroke_width(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_stroke_dash_pattern(XbergHandle handle);
 
 /**
@@ -28815,6 +31674,7 @@ XbergHandle xberg_vector_stroke_dash_pattern(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_stroke_line_cap(XbergHandle handle);
 
 /**
@@ -28824,6 +31684,7 @@ XbergHandle xberg_vector_stroke_line_cap(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_stroke_line_join(XbergHandle handle);
 
 /**
@@ -28832,6 +31693,7 @@ XbergHandle xberg_vector_stroke_line_join(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_vector_subpath_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_subpath_from_json(const char *json);
 
 /**
@@ -28840,6 +31702,7 @@ XbergHandle xberg_vector_subpath_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_subpath_to_json(XbergHandle handle);
 
 /**
@@ -28847,6 +31710,7 @@ char *xberg_vector_subpath_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vector_subpath_free(XbergHandle handle);
 
 /**
@@ -28856,6 +31720,7 @@ void xberg_vector_subpath_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vector_subpath_start(XbergHandle handle);
 
 /**
@@ -28865,6 +31730,7 @@ XbergHandle xberg_vector_subpath_start(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_vector_subpath_segments(XbergHandle handle);
 
 /**
@@ -28872,6 +31738,7 @@ char *xberg_vector_subpath_segments(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_vector_subpath_closed(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -28881,6 +31748,7 @@ int32_t xberg_vector_subpath_closed(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_vlm_region_config_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vlm_region_config_from_json(const char *json);
 #endif
 
@@ -28891,6 +31759,7 @@ XbergHandle xberg_vlm_region_config_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vlm_region_config_to_json(XbergHandle handle);
 #endif
 
@@ -28900,6 +31769,7 @@ char *xberg_vlm_region_config_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vlm_region_config_free(XbergHandle handle);
 #endif
 
@@ -28909,6 +31779,7 @@ void xberg_vlm_region_config_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_vlm_region_config_tables(XbergHandle handle);
 #endif
 
@@ -28918,6 +31789,7 @@ int32_t xberg_vlm_region_config_tables(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_vlm_region_config_figures(XbergHandle handle);
 #endif
 
@@ -28929,6 +31801,7 @@ int32_t xberg_vlm_region_config_figures(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_vlm_region_config_table_prompt(XbergHandle handle);
 #endif
 
@@ -28940,6 +31813,7 @@ char *xberg_vlm_region_config_table_prompt(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_vlm_region_config_formula_prompt(XbergHandle handle);
 #endif
 
@@ -28948,6 +31822,7 @@ char *xberg_vlm_region_config_formula_prompt(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_vlm_region_config_default(void);
 #endif
 
@@ -28957,6 +31832,7 @@ XbergHandle xberg_vlm_region_config_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_xlsx_app_properties_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_xlsx_app_properties_from_json(const char *json);
 
 /**
@@ -28965,6 +31841,7 @@ XbergHandle xberg_xlsx_app_properties_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_xlsx_app_properties_to_json(XbergHandle handle);
 
 /**
@@ -28972,6 +31849,7 @@ char *xberg_xlsx_app_properties_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_xlsx_app_properties_free(XbergHandle handle);
 
 /**
@@ -28981,6 +31859,7 @@ void xberg_xlsx_app_properties_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_xlsx_app_properties_application(XbergHandle handle);
 
 /**
@@ -28990,6 +31869,7 @@ char *xberg_xlsx_app_properties_application(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_xlsx_app_properties_app_version(XbergHandle handle);
 
 /**
@@ -28997,6 +31877,7 @@ char *xberg_xlsx_app_properties_app_version(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_doc_security(XbergHandle handle);
 
 /**
@@ -29010,6 +31891,7 @@ int32_t xberg_xlsx_app_properties_doc_security(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_has_doc_security(XbergHandle handle);
 
 /**
@@ -29017,6 +31899,7 @@ int32_t xberg_xlsx_app_properties_has_doc_security(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_scale_crop(XbergHandle handle);
 
 /**
@@ -29030,6 +31913,7 @@ int32_t xberg_xlsx_app_properties_scale_crop(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_has_scale_crop(XbergHandle handle);
 
 /**
@@ -29037,6 +31921,7 @@ int32_t xberg_xlsx_app_properties_has_scale_crop(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_links_up_to_date(XbergHandle handle);
 
 /**
@@ -29050,6 +31935,7 @@ int32_t xberg_xlsx_app_properties_links_up_to_date(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_has_links_up_to_date(XbergHandle handle);
 
 /**
@@ -29057,6 +31943,7 @@ int32_t xberg_xlsx_app_properties_has_links_up_to_date(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_shared_doc(XbergHandle handle);
 
 /**
@@ -29070,6 +31957,7 @@ int32_t xberg_xlsx_app_properties_shared_doc(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_has_shared_doc(XbergHandle handle);
 
 /**
@@ -29077,6 +31965,7 @@ int32_t xberg_xlsx_app_properties_has_shared_doc(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_hyperlinks_changed(XbergHandle handle);
 
 /**
@@ -29090,6 +31979,7 @@ int32_t xberg_xlsx_app_properties_hyperlinks_changed(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_xlsx_app_properties_has_hyperlinks_changed(XbergHandle handle);
 
 /**
@@ -29099,6 +31989,7 @@ int32_t xberg_xlsx_app_properties_has_hyperlinks_changed(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_xlsx_app_properties_company(XbergHandle handle);
 
 /**
@@ -29108,6 +31999,7 @@ char *xberg_xlsx_app_properties_company(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_xlsx_app_properties_worksheet_names(XbergHandle handle);
 
 /**
@@ -29116,6 +32008,7 @@ char *xberg_xlsx_app_properties_worksheet_names(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_xml_metadata_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_xml_metadata_from_json(const char *json);
 
 /**
@@ -29124,6 +32017,7 @@ XbergHandle xberg_xml_metadata_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_xml_metadata_to_json(XbergHandle handle);
 
 /**
@@ -29131,6 +32025,7 @@ char *xberg_xml_metadata_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_xml_metadata_free(XbergHandle handle);
 
 /**
@@ -29138,6 +32033,7 @@ void xberg_xml_metadata_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_xml_metadata_element_count(XbergHandle handle);
 
 /**
@@ -29147,6 +32043,7 @@ uint32_t xberg_xml_metadata_element_count(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_xml_metadata_unique_elements(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_KEYWORDS_YAKE)
@@ -29156,6 +32053,7 @@ char *xberg_xml_metadata_unique_elements(XbergHandle handle);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_yake_params_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_yake_params_from_json(const char *json);
 #endif
 
@@ -29166,6 +32064,7 @@ XbergHandle xberg_yake_params_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_yake_params_to_json(XbergHandle handle);
 #endif
 
@@ -29175,6 +32074,7 @@ char *xberg_yake_params_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_yake_params_free(XbergHandle handle);
 #endif
 
@@ -29184,6 +32084,7 @@ void xberg_yake_params_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uintptr_t xberg_yake_params_window_size(XbergHandle handle);
 #endif
 
@@ -29192,6 +32093,7 @@ uintptr_t xberg_yake_params_window_size(XbergHandle handle);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_yake_params_default(void);
 #endif
 
@@ -29201,6 +32103,7 @@ XbergHandle xberg_yake_params_default(void);
  * JSON string must be valid UTF-8 and null-terminated.
  * Returned handle must be freed with `xberg_year_range_free`.
  */
+XBERG_INTERNAL
 XbergHandle xberg_year_range_from_json(const char *json);
 
 /**
@@ -29209,6 +32112,7 @@ XbergHandle xberg_year_range_from_json(const char *json);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_year_range_to_json(XbergHandle handle);
 
 /**
@@ -29216,6 +32120,7 @@ char *xberg_year_range_to_json(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_year_range_free(XbergHandle handle);
 
 /**
@@ -29223,6 +32128,7 @@ void xberg_year_range_free(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_year_range_min(XbergHandle handle);
 
 /**
@@ -29236,6 +32142,7 @@ uint32_t xberg_year_range_min(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_year_range_has_min(XbergHandle handle);
 
 /**
@@ -29243,6 +32150,7 @@ int32_t xberg_year_range_has_min(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 uint32_t xberg_year_range_max(XbergHandle handle);
 
 /**
@@ -29256,6 +32164,7 @@ uint32_t xberg_year_range_max(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 int32_t xberg_year_range_has_max(XbergHandle handle);
 
 /**
@@ -29265,6 +32174,7 @@ int32_t xberg_year_range_has_max(XbergHandle handle);
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
+XBERG_INTERNAL
 char *xberg_year_range_years(XbergHandle handle);
 
 /**
@@ -29273,12 +32183,14 @@ char *xberg_year_range_years(XbergHandle handle);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_annotation_kind_from_i32(int32_t value);
 
 /**
  * Convert a `AnnotationKind` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_annotation_kind_from_str(const char *name);
 
 /**
@@ -29287,12 +32199,14 @@ int32_t xberg_annotation_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_asset_category_from_i32(int32_t value);
 
 /**
  * Convert a `AssetCategory` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_asset_category_from_str(const char *name);
 
 /**
@@ -29301,12 +32215,14 @@ int32_t xberg_asset_category_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_auth_config_from_i32(int32_t value);
 
 /**
  * Convert a `AuthConfig` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_auth_config_from_str(const char *name);
 
 /**
@@ -29315,12 +32231,14 @@ int32_t xberg_auth_config_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_boundary_reason_from_i32(int32_t value);
 
 /**
  * Convert a `BoundaryReason` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_boundary_reason_from_str(const char *name);
 
 /**
@@ -29329,12 +32247,14 @@ int32_t xberg_boundary_reason_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_backend_from_i32(int32_t value);
 
 /**
  * Convert a `BrowserBackend` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_backend_from_str(const char *name);
 
 /**
@@ -29343,12 +32263,14 @@ int32_t xberg_browser_backend_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_mode_from_i32(int32_t value);
 
 /**
  * Convert a `BrowserMode` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_mode_from_str(const char *name);
 
 /**
@@ -29357,12 +32279,14 @@ int32_t xberg_browser_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_wait_from_i32(int32_t value);
 
 /**
  * Convert a `BrowserWait` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_browser_wait_from_str(const char *name);
 
 /**
@@ -29371,12 +32295,14 @@ int32_t xberg_browser_wait_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_call_mode_from_i32(int32_t value);
 
 /**
  * Convert a `CallMode` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_call_mode_from_str(const char *name);
 
 /**
@@ -29385,6 +32311,7 @@ int32_t xberg_call_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_candle_deepseek_ocr_dtype_from_i32(int32_t value);
 
 /**
@@ -29392,6 +32319,7 @@ int32_t xberg_candle_deepseek_ocr_dtype_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_candle_deepseek_ocr_dtype_from_str(const char *name);
 
 /**
@@ -29400,6 +32328,7 @@ int32_t xberg_candle_deepseek_ocr_dtype_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_candle_device_preference_from_i32(int32_t value);
 
 /**
@@ -29407,6 +32336,7 @@ int32_t xberg_candle_device_preference_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_candle_device_preference_from_str(const char *name);
 
 /**
@@ -29415,12 +32345,14 @@ int32_t xberg_candle_device_preference_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_candle_trocr_variant_from_i32(int32_t value);
 
 /**
  * Convert a `CandleTrocrVariant` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_candle_trocr_variant_from_str(const char *name);
 
 /**
@@ -29429,12 +32361,14 @@ int32_t xberg_candle_trocr_variant_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_caption_alt_text_mode_from_i32(int32_t value);
 
 /**
  * Convert a `CaptionAltTextMode` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_caption_alt_text_mode_from_str(const char *name);
 
 /**
@@ -29443,12 +32377,14 @@ int32_t xberg_caption_alt_text_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_chunk_sizing_from_i32(int32_t value);
 
 /**
  * Convert a `ChunkSizing` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_chunk_sizing_from_str(const char *name);
 
 /**
@@ -29457,12 +32393,14 @@ int32_t xberg_chunk_sizing_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_chunk_type_from_i32(int32_t value);
 
 /**
  * Convert a `ChunkType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_chunk_type_from_str(const char *name);
 
 /**
@@ -29471,12 +32409,14 @@ int32_t xberg_chunk_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_chunker_type_from_i32(int32_t value);
 
 /**
  * Convert a `ChunkerType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_chunker_type_from_str(const char *name);
 
 /**
@@ -29485,12 +32425,14 @@ int32_t xberg_chunker_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_code_block_style_from_i32(int32_t value);
 
 /**
  * Convert a `CodeBlockStyle` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_code_block_style_from_str(const char *name);
 
 /**
@@ -29499,12 +32441,14 @@ int32_t xberg_code_block_style_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_code_content_mode_from_i32(int32_t value);
 
 /**
  * Convert a `CodeContentMode` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_code_content_mode_from_str(const char *name);
 
 /**
@@ -29513,12 +32457,14 @@ int32_t xberg_code_content_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_code_data_node_kind_from_i32(int32_t value);
 
 /**
  * Convert a `CodeDataNodeKind` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_code_data_node_kind_from_str(const char *name);
 
 /**
@@ -29527,12 +32473,14 @@ int32_t xberg_code_data_node_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_confidence_semantics_from_i32(int32_t value);
 
 /**
  * Convert a `ConfidenceSemantics` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_confidence_semantics_from_str(const char *name);
 
 /**
@@ -29541,12 +32489,14 @@ int32_t xberg_confidence_semantics_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_content_filter_kind_from_i32(int32_t value);
 
 /**
  * Convert a `ContentFilterKind` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_content_filter_kind_from_str(const char *name);
 
 /**
@@ -29555,12 +32505,14 @@ int32_t xberg_content_filter_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_content_layer_from_i32(int32_t value);
 
 /**
  * Convert a `ContentLayer` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_content_layer_from_str(const char *name);
 
 /**
@@ -29569,12 +32521,14 @@ int32_t xberg_content_layer_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_coordinate_origin_from_i32(int32_t value);
 
 /**
  * Convert a `CoordinateOrigin` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_coordinate_origin_from_str(const char *name);
 
 /**
@@ -29583,12 +32537,14 @@ int32_t xberg_coordinate_origin_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_coordinate_unit_from_i32(int32_t value);
 
 /**
  * Convert a `CoordinateUnit` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_coordinate_unit_from_str(const char *name);
 
 /**
@@ -29597,12 +32553,14 @@ int32_t xberg_coordinate_unit_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_strategy_kind_from_i32(int32_t value);
 
 /**
  * Convert a `CrawlStrategyKind` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_crawl_strategy_kind_from_str(const char *name);
 
 /**
@@ -29611,6 +32569,7 @@ int32_t xberg_crawl_strategy_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_credential_provider_config_from_i32(int32_t value);
 
 /**
@@ -29618,6 +32577,7 @@ int32_t xberg_credential_provider_config_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_credential_provider_config_from_str(const char *name);
 
 /**
@@ -29626,12 +32586,14 @@ int32_t xberg_credential_provider_config_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_diff_line_from_i32(int32_t value);
 
 /**
  * Convert a `DiffLine` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_diff_line_from_str(const char *name);
 
 /**
@@ -29640,6 +32602,7 @@ int32_t xberg_diff_line_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_document_content_encoding_from_i32(int32_t value);
 
 /**
@@ -29647,6 +32610,7 @@ int32_t xberg_document_content_encoding_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_document_content_encoding_from_str(const char *name);
 
 /**
@@ -29655,12 +32619,14 @@ int32_t xberg_document_content_encoding_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_element_type_from_i32(int32_t value);
 
 /**
  * Convert a `ElementType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_element_type_from_str(const char *name);
 
 /**
@@ -29669,12 +32635,14 @@ int32_t xberg_element_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_embed_role_from_i32(int32_t value);
 
 /**
  * Convert a `EmbedRole` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_embed_role_from_str(const char *name);
 
 /**
@@ -29683,12 +32651,14 @@ int32_t xberg_embed_role_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_embedding_model_type_from_i32(int32_t value);
 
 /**
  * Convert a `EmbeddingModelType` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_embedding_model_type_from_str(const char *name);
 
 /**
@@ -29697,6 +32667,7 @@ int32_t xberg_embedding_model_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_embeddings_embedding_backend_from_i32(int32_t value);
 
 /**
@@ -29704,6 +32675,7 @@ int32_t xberg_embeddings_embedding_backend_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_embeddings_embedding_backend_from_str(const char *name);
 
 /**
@@ -29712,12 +32684,14 @@ int32_t xberg_embeddings_embedding_backend_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_entity_category_from_i32(int32_t value);
 
 /**
  * Convert a `EntityCategory` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_entity_category_from_str(const char *name);
 
 /**
@@ -29726,6 +32700,7 @@ int32_t xberg_entity_category_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_execution_provider_type_from_i32(int32_t value);
 
 /**
@@ -29733,6 +32708,7 @@ int32_t xberg_execution_provider_type_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_execution_provider_type_from_str(const char *name);
 
 /**
@@ -29741,12 +32717,14 @@ int32_t xberg_execution_provider_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_extract_input_kind_from_i32(int32_t value);
 
 /**
  * Convert a `ExtractInputKind` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_extract_input_kind_from_str(const char *name);
 
 /**
@@ -29755,12 +32733,14 @@ int32_t xberg_extract_input_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_error_type_from_i32(int32_t value);
 
 /**
  * Convert a `ExtractionErrorType` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_error_type_from_str(const char *name);
 
 /**
@@ -29769,12 +32749,14 @@ int32_t xberg_extraction_error_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_method_from_i32(int32_t value);
 
 /**
  * Convert a `ExtractionMethod` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_extraction_method_from_str(const char *name);
 
 /**
@@ -29783,12 +32765,14 @@ int32_t xberg_extraction_method_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_form_field_type_from_i32(int32_t value);
 
 /**
  * Convert a `FormFieldType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_form_field_type_from_str(const char *name);
 
 /**
@@ -29797,12 +32781,14 @@ int32_t xberg_form_field_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_format_metadata_from_i32(int32_t value);
 
 /**
  * Convert a `FormatMetadata` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_format_metadata_from_str(const char *name);
 
 /**
@@ -29811,12 +32797,14 @@ int32_t xberg_format_metadata_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_formula_model_from_i32(int32_t value);
 
 /**
  * Convert a `FormulaModel` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_formula_model_from_str(const char *name);
 
 /**
@@ -29825,12 +32813,14 @@ int32_t xberg_formula_model_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_glm_ocr_layout_mode_from_i32(int32_t value);
 
 /**
  * Convert a `GlmOcrLayoutMode` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_glm_ocr_layout_mode_from_str(const char *name);
 
 /**
@@ -29839,12 +32829,14 @@ int32_t xberg_glm_ocr_layout_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_glm_ocr_task_kind_from_i32(int32_t value);
 
 /**
  * Convert a `GlmOcrTaskKind` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_glm_ocr_task_kind_from_str(const char *name);
 
 /**
@@ -29853,12 +32845,14 @@ int32_t xberg_glm_ocr_task_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_heading_style_from_i32(int32_t value);
 
 /**
  * Convert a `HeadingStyle` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_heading_style_from_str(const char *name);
 
 /**
@@ -29867,12 +32861,14 @@ int32_t xberg_heading_style_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_hidden_content_from_i32(int32_t value);
 
 /**
  * Convert a `HiddenContent` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_hidden_content_from_str(const char *name);
 
 /**
@@ -29881,12 +32877,14 @@ int32_t xberg_hidden_content_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_highlight_style_from_i32(int32_t value);
 
 /**
  * Convert a `HighlightStyle` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_highlight_style_from_str(const char *name);
 
 /**
@@ -29895,12 +32893,14 @@ int32_t xberg_highlight_style_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_host_matcher_from_i32(int32_t value);
 
 /**
  * Convert a `HostMatcher` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_host_matcher_from_str(const char *name);
 
 /**
@@ -29909,12 +32909,14 @@ int32_t xberg_host_matcher_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_html_theme_from_i32(int32_t value);
 
 /**
  * Convert a `HtmlTheme` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_html_theme_from_str(const char *name);
 
 /**
@@ -29923,6 +32925,7 @@ int32_t xberg_html_theme_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_html_to_markdown_rs_output_format_from_i32(int32_t value);
 
 /**
@@ -29930,6 +32933,7 @@ int32_t xberg_html_to_markdown_rs_output_format_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_html_to_markdown_rs_output_format_from_str(const char *name);
 
 /**
@@ -29938,12 +32942,14 @@ int32_t xberg_html_to_markdown_rs_output_format_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_image_kind_from_i32(int32_t value);
 
 /**
  * Convert a `ImageKind` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_image_kind_from_str(const char *name);
 
 /**
@@ -29952,12 +32958,14 @@ int32_t xberg_image_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_image_output_format_from_i32(int32_t value);
 
 /**
  * Convert a `ImageOutputFormat` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_image_output_format_from_str(const char *name);
 
 /**
@@ -29966,12 +32974,14 @@ int32_t xberg_image_output_format_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_image_type_from_i32(int32_t value);
 
 /**
  * Convert a `ImageType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_image_type_from_str(const char *name);
 
 /**
@@ -29980,12 +32990,14 @@ int32_t xberg_image_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_inline_data_media_from_i32(int32_t value);
 
 /**
  * Convert a `InlineDataMedia` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_inline_data_media_from_str(const char *name);
 
 /**
@@ -29994,12 +33006,14 @@ int32_t xberg_inline_data_media_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_jupyter_cell_rendering_from_i32(int32_t value);
 
 /**
  * Convert a `JupyterCellRendering` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_jupyter_cell_rendering_from_str(const char *name);
 
 /**
@@ -30008,12 +33022,14 @@ int32_t xberg_jupyter_cell_rendering_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_keyword_algorithm_from_i32(int32_t value);
 
 /**
  * Convert a `KeywordAlgorithm` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_keyword_algorithm_from_str(const char *name);
 
 /**
@@ -30022,6 +33038,7 @@ int32_t xberg_keyword_algorithm_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_late_interaction_model_type_from_i32(int32_t value);
 
 /**
@@ -30029,6 +33046,7 @@ int32_t xberg_late_interaction_model_type_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_late_interaction_model_type_from_str(const char *name);
 
 /**
@@ -30037,12 +33055,14 @@ int32_t xberg_late_interaction_model_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_class_from_i32(int32_t value);
 
 /**
  * Convert a `LayoutClass` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_class_from_str(const char *name);
 
 /**
@@ -30051,12 +33071,14 @@ int32_t xberg_layout_class_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_detection_model_from_i32(int32_t value);
 
 /**
  * Convert a `LayoutDetectionModel` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_detection_model_from_str(const char *name);
 
 /**
@@ -30065,12 +33087,14 @@ int32_t xberg_layout_detection_model_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_strategy_from_i32(int32_t value);
 
 /**
  * Convert a `LayoutStrategy` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_layout_strategy_from_str(const char *name);
 
 /**
@@ -30079,12 +33103,14 @@ int32_t xberg_layout_strategy_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_link_style_from_i32(int32_t value);
 
 /**
  * Convert a `LinkStyle` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_link_style_from_str(const char *name);
 
 /**
@@ -30093,12 +33119,14 @@ int32_t xberg_link_style_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_link_type_from_i32(int32_t value);
 
 /**
  * Convert a `LinkType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_link_type_from_str(const char *name);
 
 /**
@@ -30107,12 +33135,14 @@ int32_t xberg_link_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_list_indent_type_from_i32(int32_t value);
 
 /**
  * Convert a `ListIndentType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_list_indent_type_from_str(const char *name);
 
 /**
@@ -30121,12 +33151,14 @@ int32_t xberg_list_indent_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_list_type_from_i32(int32_t value);
 
 /**
  * Convert a `ListType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_list_type_from_str(const char *name);
 
 /**
@@ -30135,12 +33167,14 @@ int32_t xberg_list_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_merge_mode_from_i32(int32_t value);
 
 /**
  * Convert a `MergeMode` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_merge_mode_from_str(const char *name);
 
 /**
@@ -30149,12 +33183,14 @@ int32_t xberg_merge_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_mime_detection_policy_from_i32(int32_t value);
 
 /**
  * Convert a `MimeDetectionPolicy` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_mime_detection_policy_from_str(const char *name);
 
 /**
@@ -30163,12 +33199,14 @@ int32_t xberg_mime_detection_policy_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_ner_backend_kind_from_i32(int32_t value);
 
 /**
  * Convert a `NerBackendKind` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_ner_backend_kind_from_str(const char *name);
 
 /**
@@ -30177,12 +33215,14 @@ int32_t xberg_ner_backend_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_newline_style_from_i32(int32_t value);
 
 /**
  * Convert a `NewlineStyle` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_newline_style_from_str(const char *name);
 
 /**
@@ -30191,12 +33231,14 @@ int32_t xberg_newline_style_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_node_content_from_i32(int32_t value);
 
 /**
  * Convert a `NodeContent` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_node_content_from_str(const char *name);
 
 /**
@@ -30205,12 +33247,14 @@ int32_t xberg_node_content_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_backend_type_from_i32(int32_t value);
 
 /**
  * Convert a `OcrBackendType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_backend_type_from_str(const char *name);
 
 /**
@@ -30219,12 +33263,14 @@ int32_t xberg_ocr_backend_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_bounding_geometry_from_i32(int32_t value);
 
 /**
  * Convert a `OcrBoundingGeometry` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_bounding_geometry_from_str(const char *name);
 
 /**
@@ -30233,12 +33279,14 @@ int32_t xberg_ocr_bounding_geometry_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_element_level_from_i32(int32_t value);
 
 /**
  * Convert a `OcrElementLevel` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_element_level_from_str(const char *name);
 
 /**
@@ -30247,12 +33295,14 @@ int32_t xberg_ocr_element_level_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_mode_from_i32(int32_t value);
 
 /**
  * Convert a `OcrMode` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_mode_from_str(const char *name);
 
 /**
@@ -30261,12 +33311,14 @@ int32_t xberg_ocr_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_strategy_from_i32(int32_t value);
 
 /**
  * Convert a `OcrStrategy` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_strategy_from_str(const char *name);
 
 /**
@@ -30275,12 +33327,14 @@ int32_t xberg_ocr_strategy_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_output_format_from_i32(int32_t value);
 
 /**
  * Convert a `OutputFormat` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_output_format_from_str(const char *name);
 
 /**
@@ -30289,12 +33343,14 @@ int32_t xberg_output_format_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_psm_mode_from_i32(int32_t value);
 
 /**
  * Convert a `PSMMode` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_psm_mode_from_str(const char *name);
 
 /**
@@ -30303,6 +33359,7 @@ int32_t xberg_psm_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_paddle_inference_backend_from_i32(int32_t value);
 
 /**
@@ -30310,6 +33367,7 @@ int32_t xberg_paddle_inference_backend_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_paddle_inference_backend_from_str(const char *name);
 
 /**
@@ -30318,12 +33376,14 @@ int32_t xberg_paddle_inference_backend_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_paddle_language_from_i32(int32_t value);
 
 /**
  * Convert a `PaddleLanguage` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_paddle_language_from_str(const char *name);
 
 /**
@@ -30332,12 +33392,14 @@ int32_t xberg_paddle_language_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_paddle_ocr_vl_task_kind_from_i32(int32_t value);
 
 /**
  * Convert a `PaddleOcrVlTaskKind` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_paddle_ocr_vl_task_kind_from_str(const char *name);
 
 /**
@@ -30346,6 +33408,7 @@ int32_t xberg_paddle_ocr_vl_task_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_page_orientation_handling_from_i32(int32_t value);
 
 /**
@@ -30353,6 +33416,7 @@ int32_t xberg_page_orientation_handling_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_page_orientation_handling_from_str(const char *name);
 
 /**
@@ -30361,12 +33425,14 @@ int32_t xberg_page_orientation_handling_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_page_unit_type_from_i32(int32_t value);
 
 /**
  * Convert a `PageUnitType` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_page_unit_type_from_str(const char *name);
 
 /**
@@ -30375,12 +33441,14 @@ int32_t xberg_page_unit_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_annotation_type_from_i32(int32_t value);
 
 /**
  * Convert a `PdfAnnotationType` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_annotation_type_from_str(const char *name);
 
 /**
@@ -30389,12 +33457,14 @@ int32_t xberg_pdf_annotation_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_backend_from_i32(int32_t value);
 
 /**
  * Convert a `PdfBackend` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_pdf_backend_from_str(const char *name);
 
 /**
@@ -30403,12 +33473,14 @@ int32_t xberg_pdf_backend_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_pii_category_from_i32(int32_t value);
 
 /**
  * Convert a `PiiCategory` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_pii_category_from_str(const char *name);
 
 /**
@@ -30417,12 +33489,14 @@ int32_t xberg_pii_category_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_preprocessing_preset_from_i32(int32_t value);
 
 /**
  * Convert a `PreprocessingPreset` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_preprocessing_preset_from_str(const char *name);
 
 /**
@@ -30431,12 +33505,14 @@ int32_t xberg_preprocessing_preset_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_probe_status_from_i32(int32_t value);
 
 /**
  * Convert a `ProbeStatus` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_probe_status_from_str(const char *name);
 
 /**
@@ -30445,12 +33521,14 @@ int32_t xberg_probe_status_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_processing_stage_from_i32(int32_t value);
 
 /**
  * Convert a `ProcessingStage` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_processing_stage_from_str(const char *name);
 
 /**
@@ -30459,6 +33537,7 @@ int32_t xberg_processing_stage_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_redaction_offset_encoding_from_i32(int32_t value);
 
 /**
@@ -30466,6 +33545,7 @@ int32_t xberg_redaction_offset_encoding_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_redaction_offset_encoding_from_str(const char *name);
 
 /**
@@ -30474,12 +33554,14 @@ int32_t xberg_redaction_offset_encoding_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_redaction_strategy_from_i32(int32_t value);
 
 /**
  * Convert a `RedactionStrategy` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_redaction_strategy_from_str(const char *name);
 
 /**
@@ -30488,12 +33570,14 @@ int32_t xberg_redaction_strategy_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_reduction_level_from_i32(int32_t value);
 
 /**
  * Convert a `ReductionLevel` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_reduction_level_from_str(const char *name);
 
 /**
@@ -30502,12 +33586,14 @@ int32_t xberg_reduction_level_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_region_kind_from_i32(int32_t value);
 
 /**
  * Convert a `RegionKind` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_region_kind_from_str(const char *name);
 
 /**
@@ -30516,12 +33602,14 @@ int32_t xberg_region_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_relationship_kind_from_i32(int32_t value);
 
 /**
  * Convert a `RelationshipKind` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_relationship_kind_from_str(const char *name);
 
 /**
@@ -30530,12 +33618,14 @@ int32_t xberg_relationship_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_reranker_head_from_i32(int32_t value);
 
 /**
  * Convert a `RerankerHead` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_reranker_head_from_str(const char *name);
 
 /**
@@ -30544,12 +33634,14 @@ int32_t xberg_reranker_head_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_reranker_model_type_from_i32(int32_t value);
 
 /**
  * Convert a `RerankerModelType` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_reranker_model_type_from_str(const char *name);
 
 /**
@@ -30558,12 +33650,14 @@ int32_t xberg_reranker_model_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_result_format_from_i32(int32_t value);
 
 /**
  * Convert a `ResultFormat` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_result_format_from_str(const char *name);
 
 /**
@@ -30572,12 +33666,14 @@ int32_t xberg_result_format_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_revision_anchor_from_i32(int32_t value);
 
 /**
  * Convert a `RevisionAnchor` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_revision_anchor_from_str(const char *name);
 
 /**
@@ -30586,12 +33682,14 @@ int32_t xberg_revision_anchor_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_revision_kind_from_i32(int32_t value);
 
 /**
  * Convert a `RevisionKind` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_revision_kind_from_str(const char *name);
 
 /**
@@ -30600,12 +33698,14 @@ int32_t xberg_revision_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_schema_compliance_from_i32(int32_t value);
 
 /**
  * Convert a `SchemaCompliance` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_schema_compliance_from_str(const char *name);
 
 /**
@@ -30614,6 +33714,7 @@ int32_t xberg_schema_compliance_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_sparse_embedding_model_type_from_i32(int32_t value);
 
 /**
@@ -30621,6 +33722,7 @@ int32_t xberg_sparse_embedding_model_type_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_sparse_embedding_model_type_from_str(const char *name);
 
 /**
@@ -30629,12 +33731,14 @@ int32_t xberg_sparse_embedding_model_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_structured_data_type_from_i32(int32_t value);
 
 /**
  * Convert a `StructuredDataType` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_structured_data_type_from_str(const char *name);
 
 /**
@@ -30643,12 +33747,14 @@ int32_t xberg_structured_data_type_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_summary_strategy_from_i32(int32_t value);
 
 /**
  * Convert a `SummaryStrategy` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_summary_strategy_from_str(const char *name);
 
 /**
@@ -30657,12 +33763,14 @@ int32_t xberg_summary_strategy_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_table_chunking_mode_from_i32(int32_t value);
 
 /**
  * Convert a `TableChunkingMode` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_table_chunking_mode_from_str(const char *name);
 
 /**
@@ -30671,12 +33779,14 @@ int32_t xberg_table_chunking_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_table_model_from_i32(int32_t value);
 
 /**
  * Convert a `TableModel` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_table_model_from_str(const char *name);
 
 /**
@@ -30685,6 +33795,7 @@ int32_t xberg_table_model_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_table_overlap_preference_from_i32(int32_t value);
 
 /**
@@ -30692,6 +33803,7 @@ int32_t xberg_table_overlap_preference_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_table_overlap_preference_from_str(const char *name);
 
 /**
@@ -30700,12 +33812,14 @@ int32_t xberg_table_overlap_preference_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_tessdata_model_from_i32(int32_t value);
 
 /**
  * Convert a `TessdataModel` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_tessdata_model_from_str(const char *name);
 
 /**
@@ -30714,6 +33828,7 @@ int32_t xberg_tessdata_model_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_output_format_from_i32(int32_t value);
 
 /**
@@ -30721,6 +33836,7 @@ int32_t xberg_tesseract_output_format_from_i32(int32_t value);
  * Returns -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char`
  * or null.
  */
+XBERG_INTERNAL
 int32_t xberg_tesseract_output_format_from_str(const char *name);
 
 /**
@@ -30729,12 +33845,14 @@ int32_t xberg_tesseract_output_format_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_text_direction_from_i32(int32_t value);
 
 /**
  * Convert a `TextDirection` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_text_direction_from_str(const char *name);
 
 /**
@@ -30743,12 +33861,14 @@ int32_t xberg_text_direction_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_text_layer_image_policy_from_i32(int32_t value);
 
 /**
  * Convert a `TextLayerImagePolicy` serde wire value (C string) to its integer discriminant. Returns
  * -1 on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_text_layer_image_policy_from_str(const char *name);
 
 /**
@@ -30757,12 +33877,14 @@ int32_t xberg_text_layer_image_policy_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_tier_strategy_from_i32(int32_t value);
 
 /**
  * Convert a `TierStrategy` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_tier_strategy_from_str(const char *name);
 
 /**
@@ -30771,12 +33893,14 @@ int32_t xberg_tier_strategy_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_uri_kind_from_i32(int32_t value);
 
 /**
  * Convert a `UriKind` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_uri_kind_from_str(const char *name);
 
 /**
@@ -30785,12 +33909,14 @@ int32_t xberg_uri_kind_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_url_escape_style_from_i32(int32_t value);
 
 /**
  * Convert a `UrlEscapeStyle` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_url_escape_style_from_str(const char *name);
 
 /**
@@ -30799,12 +33925,14 @@ int32_t xberg_url_escape_style_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_url_extraction_mode_from_i32(int32_t value);
 
 /**
  * Convert a `UrlExtractionMode` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_url_extraction_mode_from_str(const char *name);
 
 /**
@@ -30813,12 +33941,14 @@ int32_t xberg_url_extraction_mode_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_vector_line_cap_from_i32(int32_t value);
 
 /**
  * Convert a `VectorLineCap` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_vector_line_cap_from_str(const char *name);
 
 /**
@@ -30827,12 +33957,14 @@ int32_t xberg_vector_line_cap_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_vector_line_join_from_i32(int32_t value);
 
 /**
  * Convert a `VectorLineJoin` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_vector_line_join_from_str(const char *name);
 
 /**
@@ -30841,12 +33973,14 @@ int32_t xberg_vector_line_join_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_vector_segment_from_i32(int32_t value);
 
 /**
  * Convert a `VectorSegment` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_vector_segment_from_str(const char *name);
 
 /**
@@ -30855,12 +33989,14 @@ int32_t xberg_vector_segment_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_vlm_fallback_policy_from_i32(int32_t value);
 
 /**
  * Convert a `VlmFallbackPolicy` serde wire value (C string) to its integer discriminant. Returns -1
  * on invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_vlm_fallback_policy_from_str(const char *name);
 
 /**
@@ -30869,12 +34005,14 @@ int32_t xberg_vlm_fallback_policy_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_whisper_model_from_i32(int32_t value);
 
 /**
  * Convert a `WhisperModel` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_whisper_model_from_str(const char *name);
 
 /**
@@ -30883,12 +34021,14 @@ int32_t xberg_whisper_model_from_str(const char *name);
  * Caller must ensure all pointer arguments are valid or null.
  * Returned pointers must be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_whitespace_mode_from_i32(int32_t value);
 
 /**
  * Convert a `WhitespaceMode` serde wire value (C string) to its integer discriminant. Returns -1 on
  * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
  */
+XBERG_INTERNAL
 int32_t xberg_whitespace_mode_from_str(const char *name);
 
 /**
@@ -30896,6 +34036,7 @@ int32_t xberg_whitespace_mode_from_str(const char *name);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_annotation_kind_free(XbergHandle handle);
 
 /**
@@ -30904,6 +34045,7 @@ void xberg_annotation_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_annotation_kind_to_json(XbergHandle handle);
 
 /**
@@ -30914,6 +34056,7 @@ char *xberg_annotation_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_annotation_kind_to_string(XbergHandle handle);
 
 /**
@@ -30921,6 +34064,7 @@ char *xberg_annotation_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_auth_config_free(XbergHandle handle);
 
 /**
@@ -30929,6 +34073,7 @@ void xberg_auth_config_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_auth_config_to_json(XbergHandle handle);
 
 /**
@@ -30939,6 +34084,7 @@ char *xberg_auth_config_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_auth_config_to_string(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_HEURISTICS)
@@ -30947,6 +34093,7 @@ char *xberg_auth_config_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_boundary_reason_free(XbergHandle handle);
 #endif
 
@@ -30957,6 +34104,7 @@ void xberg_boundary_reason_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_boundary_reason_to_json(XbergHandle handle);
 #endif
 
@@ -30969,6 +34117,7 @@ char *xberg_boundary_reason_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_boundary_reason_to_string(XbergHandle handle);
 #endif
 
@@ -30977,6 +34126,7 @@ char *xberg_boundary_reason_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_browser_backend_free(XbergHandle handle);
 
 /**
@@ -30985,6 +34135,7 @@ void xberg_browser_backend_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_browser_backend_to_json(XbergHandle handle);
 
 /**
@@ -30995,6 +34146,7 @@ char *xberg_browser_backend_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_browser_backend_to_string(XbergHandle handle);
 
 /**
@@ -31002,6 +34154,7 @@ char *xberg_browser_backend_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_browser_mode_free(XbergHandle handle);
 
 /**
@@ -31010,6 +34163,7 @@ void xberg_browser_mode_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_browser_mode_to_json(XbergHandle handle);
 
 /**
@@ -31020,6 +34174,7 @@ char *xberg_browser_mode_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_browser_mode_to_string(XbergHandle handle);
 
 /**
@@ -31027,6 +34182,7 @@ char *xberg_browser_mode_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_browser_wait_free(XbergHandle handle);
 
 /**
@@ -31035,6 +34191,7 @@ void xberg_browser_wait_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_browser_wait_to_json(XbergHandle handle);
 
 /**
@@ -31045,6 +34202,7 @@ char *xberg_browser_wait_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_browser_wait_to_string(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_CANDLE_OCR)
@@ -31053,6 +34211,7 @@ char *xberg_browser_wait_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_candle_deepseek_ocr_dtype_free(XbergHandle handle);
 #endif
 
@@ -31063,6 +34222,7 @@ void xberg_candle_deepseek_ocr_dtype_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_candle_deepseek_ocr_dtype_to_json(XbergHandle handle);
 #endif
 
@@ -31075,6 +34235,7 @@ char *xberg_candle_deepseek_ocr_dtype_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_candle_deepseek_ocr_dtype_to_string(XbergHandle handle);
 #endif
 
@@ -31084,6 +34245,7 @@ char *xberg_candle_deepseek_ocr_dtype_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_candle_device_preference_free(XbergHandle handle);
 #endif
 
@@ -31094,6 +34256,7 @@ void xberg_candle_device_preference_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_candle_device_preference_to_json(XbergHandle handle);
 #endif
 
@@ -31106,6 +34269,7 @@ char *xberg_candle_device_preference_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_candle_device_preference_to_string(XbergHandle handle);
 #endif
 
@@ -31115,6 +34279,7 @@ char *xberg_candle_device_preference_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_candle_trocr_variant_free(XbergHandle handle);
 #endif
 
@@ -31125,6 +34290,7 @@ void xberg_candle_trocr_variant_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_candle_trocr_variant_to_json(XbergHandle handle);
 #endif
 
@@ -31137,6 +34303,7 @@ char *xberg_candle_trocr_variant_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_candle_trocr_variant_to_string(XbergHandle handle);
 #endif
 
@@ -31145,6 +34312,7 @@ char *xberg_candle_trocr_variant_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_caption_alt_text_mode_free(XbergHandle handle);
 
 /**
@@ -31153,6 +34321,7 @@ void xberg_caption_alt_text_mode_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_caption_alt_text_mode_to_json(XbergHandle handle);
 
 /**
@@ -31163,6 +34332,7 @@ char *xberg_caption_alt_text_mode_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_caption_alt_text_mode_to_string(XbergHandle handle);
 
 /**
@@ -31170,6 +34340,7 @@ char *xberg_caption_alt_text_mode_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_chunk_sizing_free(XbergHandle handle);
 
 /**
@@ -31178,6 +34349,7 @@ void xberg_chunk_sizing_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunk_sizing_to_json(XbergHandle handle);
 
 /**
@@ -31188,6 +34360,7 @@ char *xberg_chunk_sizing_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunk_sizing_to_string(XbergHandle handle);
 
 /**
@@ -31195,6 +34368,7 @@ char *xberg_chunk_sizing_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_chunk_type_free(XbergHandle handle);
 
 /**
@@ -31203,6 +34377,7 @@ void xberg_chunk_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunk_type_to_json(XbergHandle handle);
 
 /**
@@ -31213,6 +34388,7 @@ char *xberg_chunk_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunk_type_to_string(XbergHandle handle);
 
 /**
@@ -31220,6 +34396,7 @@ char *xberg_chunk_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_chunker_type_free(XbergHandle handle);
 
 /**
@@ -31228,6 +34405,7 @@ void xberg_chunker_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunker_type_to_json(XbergHandle handle);
 
 /**
@@ -31238,6 +34416,7 @@ char *xberg_chunker_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_chunker_type_to_string(XbergHandle handle);
 
 /**
@@ -31245,6 +34424,7 @@ char *xberg_chunker_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_code_block_style_free(XbergHandle handle);
 
 /**
@@ -31252,6 +34432,7 @@ void xberg_code_block_style_free(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_code_content_mode_free(XbergHandle handle);
 
 /**
@@ -31260,6 +34441,7 @@ void xberg_code_content_mode_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_code_content_mode_to_json(XbergHandle handle);
 
 /**
@@ -31270,6 +34452,7 @@ char *xberg_code_content_mode_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_code_content_mode_to_string(XbergHandle handle);
 
 /**
@@ -31277,6 +34460,7 @@ char *xberg_code_content_mode_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_code_data_node_kind_free(XbergHandle handle);
 
 /**
@@ -31285,6 +34469,7 @@ void xberg_code_data_node_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_code_data_node_kind_to_json(XbergHandle handle);
 
 /**
@@ -31295,6 +34480,7 @@ char *xberg_code_data_node_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_code_data_node_kind_to_string(XbergHandle handle);
 
 /**
@@ -31302,6 +34488,7 @@ char *xberg_code_data_node_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_content_filter_kind_free(XbergHandle handle);
 
 /**
@@ -31310,6 +34497,7 @@ void xberg_content_filter_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_content_filter_kind_to_json(XbergHandle handle);
 
 /**
@@ -31320,6 +34508,7 @@ char *xberg_content_filter_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_content_filter_kind_to_string(XbergHandle handle);
 
 /**
@@ -31327,6 +34516,7 @@ char *xberg_content_filter_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_content_layer_free(XbergHandle handle);
 
 /**
@@ -31335,6 +34525,7 @@ void xberg_content_layer_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_content_layer_to_json(XbergHandle handle);
 
 /**
@@ -31345,6 +34536,7 @@ char *xberg_content_layer_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_content_layer_to_string(XbergHandle handle);
 
 /**
@@ -31352,6 +34544,7 @@ char *xberg_content_layer_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_coordinate_origin_free(XbergHandle handle);
 
 /**
@@ -31360,6 +34553,7 @@ void xberg_coordinate_origin_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_coordinate_origin_to_json(XbergHandle handle);
 
 /**
@@ -31370,6 +34564,7 @@ char *xberg_coordinate_origin_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_coordinate_origin_to_string(XbergHandle handle);
 
 /**
@@ -31377,6 +34572,7 @@ char *xberg_coordinate_origin_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_coordinate_unit_free(XbergHandle handle);
 
 /**
@@ -31385,6 +34581,7 @@ void xberg_coordinate_unit_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_coordinate_unit_to_json(XbergHandle handle);
 
 /**
@@ -31395,6 +34592,7 @@ char *xberg_coordinate_unit_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_coordinate_unit_to_string(XbergHandle handle);
 
 /**
@@ -31402,6 +34600,7 @@ char *xberg_coordinate_unit_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_crawl_strategy_kind_free(XbergHandle handle);
 
 /**
@@ -31410,6 +34609,7 @@ void xberg_crawl_strategy_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_crawl_strategy_kind_to_json(XbergHandle handle);
 
 /**
@@ -31420,6 +34620,7 @@ char *xberg_crawl_strategy_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_crawl_strategy_kind_to_string(XbergHandle handle);
 
 /**
@@ -31427,6 +34628,7 @@ char *xberg_crawl_strategy_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_credential_provider_config_free(XbergHandle handle);
 
 /**
@@ -31435,6 +34637,7 @@ void xberg_credential_provider_config_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_credential_provider_config_to_json(XbergHandle handle);
 
 /**
@@ -31445,6 +34648,7 @@ char *xberg_credential_provider_config_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_credential_provider_config_to_string(XbergHandle handle);
 
 /**
@@ -31452,6 +34656,7 @@ char *xberg_credential_provider_config_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_document_content_encoding_free(XbergHandle handle);
 
 /**
@@ -31460,6 +34665,7 @@ void xberg_document_content_encoding_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_document_content_encoding_to_json(XbergHandle handle);
 
 /**
@@ -31470,6 +34676,7 @@ char *xberg_document_content_encoding_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_document_content_encoding_to_string(XbergHandle handle);
 
 /**
@@ -31477,6 +34684,7 @@ char *xberg_document_content_encoding_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_element_type_free(XbergHandle handle);
 
 /**
@@ -31485,6 +34693,7 @@ void xberg_element_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_element_type_to_json(XbergHandle handle);
 
 /**
@@ -31495,6 +34704,7 @@ char *xberg_element_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_element_type_to_string(XbergHandle handle);
 
 /**
@@ -31502,6 +34712,7 @@ char *xberg_element_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_embedding_model_type_free(XbergHandle handle);
 
 /**
@@ -31510,6 +34721,7 @@ void xberg_embedding_model_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_embedding_model_type_to_json(XbergHandle handle);
 
 /**
@@ -31520,6 +34732,7 @@ char *xberg_embedding_model_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_embedding_model_type_to_string(XbergHandle handle);
 
 /**
@@ -31527,6 +34740,7 @@ char *xberg_embedding_model_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_entity_category_free(XbergHandle handle);
 
 /**
@@ -31535,6 +34749,7 @@ void xberg_entity_category_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_entity_category_to_json(XbergHandle handle);
 
 /**
@@ -31545,6 +34760,7 @@ char *xberg_entity_category_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_entity_category_to_string(XbergHandle handle);
 
 /**
@@ -31552,6 +34768,7 @@ char *xberg_entity_category_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_execution_provider_type_free(XbergHandle handle);
 
 /**
@@ -31560,6 +34777,7 @@ void xberg_execution_provider_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_execution_provider_type_to_json(XbergHandle handle);
 
 /**
@@ -31570,6 +34788,7 @@ char *xberg_execution_provider_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_execution_provider_type_to_string(XbergHandle handle);
 
 /**
@@ -31577,6 +34796,7 @@ char *xberg_execution_provider_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extract_input_kind_free(XbergHandle handle);
 
 /**
@@ -31585,6 +34805,7 @@ void xberg_extract_input_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extract_input_kind_to_json(XbergHandle handle);
 
 /**
@@ -31595,6 +34816,7 @@ char *xberg_extract_input_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extract_input_kind_to_string(XbergHandle handle);
 
 /**
@@ -31602,6 +34824,7 @@ char *xberg_extract_input_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extraction_error_type_free(XbergHandle handle);
 
 /**
@@ -31610,6 +34833,7 @@ void xberg_extraction_error_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extraction_error_type_to_json(XbergHandle handle);
 
 /**
@@ -31620,6 +34844,7 @@ char *xberg_extraction_error_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extraction_error_type_to_string(XbergHandle handle);
 
 /**
@@ -31627,6 +34852,7 @@ char *xberg_extraction_error_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_extraction_method_free(XbergHandle handle);
 
 /**
@@ -31635,6 +34861,7 @@ void xberg_extraction_method_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extraction_method_to_json(XbergHandle handle);
 
 /**
@@ -31645,6 +34872,7 @@ char *xberg_extraction_method_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_extraction_method_to_string(XbergHandle handle);
 
 /**
@@ -31652,6 +34880,7 @@ char *xberg_extraction_method_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_form_field_type_free(XbergHandle handle);
 
 /**
@@ -31660,6 +34889,7 @@ void xberg_form_field_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_form_field_type_to_json(XbergHandle handle);
 
 /**
@@ -31670,6 +34900,7 @@ char *xberg_form_field_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_form_field_type_to_string(XbergHandle handle);
 
 /**
@@ -31677,6 +34908,7 @@ char *xberg_form_field_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_format_metadata_free(XbergHandle handle);
 
 /**
@@ -31685,6 +34917,7 @@ void xberg_format_metadata_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_format_metadata_to_json(XbergHandle handle);
 
 /**
@@ -31695,6 +34928,7 @@ char *xberg_format_metadata_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_format_metadata_to_string(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -31703,6 +34937,7 @@ char *xberg_format_metadata_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_formula_model_free(XbergHandle handle);
 #endif
 
@@ -31713,6 +34948,7 @@ void xberg_formula_model_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_formula_model_to_json(XbergHandle handle);
 #endif
 
@@ -31725,6 +34961,7 @@ char *xberg_formula_model_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_formula_model_to_string(XbergHandle handle);
 #endif
 
@@ -31734,6 +34971,7 @@ char *xberg_formula_model_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_glm_ocr_layout_mode_free(XbergHandle handle);
 #endif
 
@@ -31744,6 +34982,7 @@ void xberg_glm_ocr_layout_mode_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_glm_ocr_layout_mode_to_json(XbergHandle handle);
 #endif
 
@@ -31756,6 +34995,7 @@ char *xberg_glm_ocr_layout_mode_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_glm_ocr_layout_mode_to_string(XbergHandle handle);
 #endif
 
@@ -31765,6 +35005,7 @@ char *xberg_glm_ocr_layout_mode_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_glm_ocr_task_kind_free(XbergHandle handle);
 #endif
 
@@ -31775,6 +35016,7 @@ void xberg_glm_ocr_task_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_glm_ocr_task_kind_to_json(XbergHandle handle);
 #endif
 
@@ -31787,6 +35029,7 @@ char *xberg_glm_ocr_task_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_glm_ocr_task_kind_to_string(XbergHandle handle);
 #endif
 
@@ -31795,6 +35038,7 @@ char *xberg_glm_ocr_task_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_heading_style_free(XbergHandle handle);
 
 /**
@@ -31802,6 +35046,7 @@ void xberg_heading_style_free(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_hidden_content_free(XbergHandle handle);
 
 /**
@@ -31810,6 +35055,7 @@ void xberg_hidden_content_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_hidden_content_to_json(XbergHandle handle);
 
 /**
@@ -31820,6 +35066,7 @@ char *xberg_hidden_content_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_hidden_content_to_string(XbergHandle handle);
 
 /**
@@ -31827,6 +35074,7 @@ char *xberg_hidden_content_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_highlight_style_free(XbergHandle handle);
 
 /**
@@ -31834,6 +35082,7 @@ void xberg_highlight_style_free(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_html_theme_free(XbergHandle handle);
 
 /**
@@ -31842,6 +35091,7 @@ void xberg_html_theme_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_html_theme_to_json(XbergHandle handle);
 
 /**
@@ -31852,6 +35102,7 @@ char *xberg_html_theme_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_html_theme_to_string(XbergHandle handle);
 
 /**
@@ -31859,6 +35110,7 @@ char *xberg_html_theme_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_html_to_markdown_rs_output_format_free(XbergHandle handle);
 
 /**
@@ -31866,6 +35118,7 @@ void xberg_html_to_markdown_rs_output_format_free(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_kind_free(XbergHandle handle);
 
 /**
@@ -31874,6 +35127,7 @@ void xberg_image_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_kind_to_json(XbergHandle handle);
 
 /**
@@ -31884,6 +35138,7 @@ char *xberg_image_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_kind_to_string(XbergHandle handle);
 
 /**
@@ -31891,6 +35146,7 @@ char *xberg_image_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_output_format_free(XbergHandle handle);
 
 /**
@@ -31899,6 +35155,7 @@ void xberg_image_output_format_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_output_format_to_json(XbergHandle handle);
 
 /**
@@ -31909,6 +35166,7 @@ char *xberg_image_output_format_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_output_format_to_string(XbergHandle handle);
 
 /**
@@ -31916,6 +35174,7 @@ char *xberg_image_output_format_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_image_type_free(XbergHandle handle);
 
 /**
@@ -31924,6 +35183,7 @@ void xberg_image_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_type_to_json(XbergHandle handle);
 
 /**
@@ -31934,6 +35194,7 @@ char *xberg_image_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_image_type_to_string(XbergHandle handle);
 
 /**
@@ -31941,6 +35202,7 @@ char *xberg_image_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_inline_data_media_free(XbergHandle handle);
 
 /**
@@ -31948,6 +35210,7 @@ void xberg_inline_data_media_free(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_jupyter_cell_rendering_free(XbergHandle handle);
 
 /**
@@ -31956,6 +35219,7 @@ void xberg_jupyter_cell_rendering_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_jupyter_cell_rendering_to_json(XbergHandle handle);
 
 /**
@@ -31966,6 +35230,7 @@ char *xberg_jupyter_cell_rendering_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_jupyter_cell_rendering_to_string(XbergHandle handle);
 
 /**
@@ -31973,6 +35238,7 @@ char *xberg_jupyter_cell_rendering_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_keyword_algorithm_free(XbergHandle handle);
 
 /**
@@ -31981,6 +35247,7 @@ void xberg_keyword_algorithm_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_keyword_algorithm_to_json(XbergHandle handle);
 
 /**
@@ -31991,6 +35258,7 @@ char *xberg_keyword_algorithm_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_keyword_algorithm_to_string(XbergHandle handle);
 
 /**
@@ -31998,6 +35266,7 @@ char *xberg_keyword_algorithm_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_late_interaction_model_type_free(XbergHandle handle);
 
 /**
@@ -32006,6 +35275,7 @@ void xberg_late_interaction_model_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_model_type_to_json(XbergHandle handle);
 
 /**
@@ -32016,6 +35286,7 @@ char *xberg_late_interaction_model_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_late_interaction_model_type_to_string(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -32024,6 +35295,7 @@ char *xberg_late_interaction_model_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_layout_class_free(XbergHandle handle);
 #endif
 
@@ -32034,6 +35306,7 @@ void xberg_layout_class_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_layout_class_to_json(XbergHandle handle);
 #endif
 
@@ -32046,6 +35319,7 @@ char *xberg_layout_class_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_layout_class_to_string(XbergHandle handle);
 #endif
 
@@ -32054,6 +35328,7 @@ char *xberg_layout_class_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_layout_detection_model_free(XbergHandle handle);
 
 /**
@@ -32062,6 +35337,7 @@ void xberg_layout_detection_model_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_layout_detection_model_to_json(XbergHandle handle);
 
 /**
@@ -32072,6 +35348,7 @@ char *xberg_layout_detection_model_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_layout_detection_model_to_string(XbergHandle handle);
 
 /**
@@ -32079,6 +35356,7 @@ char *xberg_layout_detection_model_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_layout_strategy_free(XbergHandle handle);
 
 /**
@@ -32087,6 +35365,7 @@ void xberg_layout_strategy_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_layout_strategy_to_json(XbergHandle handle);
 
 /**
@@ -32097,6 +35376,7 @@ char *xberg_layout_strategy_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_layout_strategy_to_string(XbergHandle handle);
 
 /**
@@ -32104,6 +35384,7 @@ char *xberg_layout_strategy_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_link_style_free(XbergHandle handle);
 
 /**
@@ -32111,6 +35392,7 @@ void xberg_link_style_free(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_link_type_free(XbergHandle handle);
 
 /**
@@ -32119,6 +35401,7 @@ void xberg_link_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_link_type_to_json(XbergHandle handle);
 
 /**
@@ -32129,6 +35412,7 @@ char *xberg_link_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_link_type_to_string(XbergHandle handle);
 
 /**
@@ -32136,6 +35420,7 @@ char *xberg_link_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_list_indent_type_free(XbergHandle handle);
 
 /**
@@ -32143,6 +35428,7 @@ void xberg_list_indent_type_free(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_mime_detection_policy_free(XbergHandle handle);
 
 /**
@@ -32151,6 +35437,7 @@ void xberg_mime_detection_policy_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_mime_detection_policy_to_json(XbergHandle handle);
 
 /**
@@ -32161,6 +35448,7 @@ char *xberg_mime_detection_policy_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_mime_detection_policy_to_string(XbergHandle handle);
 
 /**
@@ -32168,6 +35456,7 @@ char *xberg_mime_detection_policy_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ner_backend_kind_free(XbergHandle handle);
 
 /**
@@ -32176,6 +35465,7 @@ void xberg_ner_backend_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ner_backend_kind_to_json(XbergHandle handle);
 
 /**
@@ -32186,6 +35476,7 @@ char *xberg_ner_backend_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ner_backend_kind_to_string(XbergHandle handle);
 
 /**
@@ -32193,6 +35484,7 @@ char *xberg_ner_backend_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_newline_style_free(XbergHandle handle);
 
 /**
@@ -32200,6 +35492,7 @@ void xberg_newline_style_free(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_node_content_free(XbergHandle handle);
 
 /**
@@ -32208,6 +35501,7 @@ void xberg_node_content_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_node_content_to_json(XbergHandle handle);
 
 /**
@@ -32218,6 +35512,7 @@ char *xberg_node_content_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_node_content_to_string(XbergHandle handle);
 
 /**
@@ -32225,6 +35520,7 @@ char *xberg_node_content_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_bounding_geometry_free(XbergHandle handle);
 
 /**
@@ -32233,6 +35529,7 @@ void xberg_ocr_bounding_geometry_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_bounding_geometry_to_json(XbergHandle handle);
 
 /**
@@ -32243,6 +35540,7 @@ char *xberg_ocr_bounding_geometry_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_bounding_geometry_to_string(XbergHandle handle);
 
 /**
@@ -32250,6 +35548,7 @@ char *xberg_ocr_bounding_geometry_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_element_level_free(XbergHandle handle);
 
 /**
@@ -32258,6 +35557,7 @@ void xberg_ocr_element_level_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_element_level_to_json(XbergHandle handle);
 
 /**
@@ -32268,6 +35568,7 @@ char *xberg_ocr_element_level_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_element_level_to_string(XbergHandle handle);
 
 /**
@@ -32275,6 +35576,7 @@ char *xberg_ocr_element_level_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_ocr_mode_free(XbergHandle handle);
 
 /**
@@ -32283,6 +35585,7 @@ void xberg_ocr_mode_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_mode_to_json(XbergHandle handle);
 
 /**
@@ -32293,6 +35596,7 @@ char *xberg_ocr_mode_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_ocr_mode_to_string(XbergHandle handle);
 
 /**
@@ -32300,6 +35604,7 @@ char *xberg_ocr_mode_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_output_format_free(XbergHandle handle);
 
 /**
@@ -32308,6 +35613,7 @@ void xberg_output_format_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_output_format_to_json(XbergHandle handle);
 
 /**
@@ -32318,6 +35624,7 @@ char *xberg_output_format_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_output_format_to_string(XbergHandle handle);
 
 /**
@@ -32325,6 +35632,7 @@ char *xberg_output_format_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_paddle_inference_backend_free(XbergHandle handle);
 
 /**
@@ -32333,6 +35641,7 @@ void xberg_paddle_inference_backend_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_paddle_inference_backend_to_json(XbergHandle handle);
 
 /**
@@ -32343,6 +35652,7 @@ char *xberg_paddle_inference_backend_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_paddle_inference_backend_to_string(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_CANDLE_OCR)
@@ -32351,6 +35661,7 @@ char *xberg_paddle_inference_backend_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_paddle_ocr_vl_task_kind_free(XbergHandle handle);
 #endif
 
@@ -32361,6 +35672,7 @@ void xberg_paddle_ocr_vl_task_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_vl_task_kind_to_json(XbergHandle handle);
 #endif
 
@@ -32373,6 +35685,7 @@ char *xberg_paddle_ocr_vl_task_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_paddle_ocr_vl_task_kind_to_string(XbergHandle handle);
 #endif
 
@@ -32381,6 +35694,7 @@ char *xberg_paddle_ocr_vl_task_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_page_unit_type_free(XbergHandle handle);
 
 /**
@@ -32389,6 +35703,7 @@ void xberg_page_unit_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_unit_type_to_json(XbergHandle handle);
 
 /**
@@ -32399,6 +35714,7 @@ char *xberg_page_unit_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_page_unit_type_to_string(XbergHandle handle);
 
 /**
@@ -32406,6 +35722,7 @@ char *xberg_page_unit_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pdf_annotation_type_free(XbergHandle handle);
 
 /**
@@ -32414,6 +35731,7 @@ void xberg_pdf_annotation_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_type_to_json(XbergHandle handle);
 
 /**
@@ -32424,6 +35742,7 @@ char *xberg_pdf_annotation_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pdf_annotation_type_to_string(XbergHandle handle);
 
 /**
@@ -32431,6 +35750,7 @@ char *xberg_pdf_annotation_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pdf_backend_free(XbergHandle handle);
 
 /**
@@ -32439,6 +35759,7 @@ void xberg_pdf_backend_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pdf_backend_to_json(XbergHandle handle);
 
 /**
@@ -32449,6 +35770,7 @@ char *xberg_pdf_backend_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pdf_backend_to_string(XbergHandle handle);
 
 /**
@@ -32456,6 +35778,7 @@ char *xberg_pdf_backend_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_pii_category_free(XbergHandle handle);
 
 /**
@@ -32464,6 +35787,7 @@ void xberg_pii_category_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pii_category_to_json(XbergHandle handle);
 
 /**
@@ -32474,6 +35798,7 @@ char *xberg_pii_category_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_pii_category_to_string(XbergHandle handle);
 
 /**
@@ -32481,6 +35806,7 @@ char *xberg_pii_category_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_preprocessing_preset_free(XbergHandle handle);
 
 /**
@@ -32489,6 +35815,7 @@ void xberg_preprocessing_preset_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_preprocessing_preset_to_json(XbergHandle handle);
 
 /**
@@ -32499,6 +35826,7 @@ char *xberg_preprocessing_preset_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_preprocessing_preset_to_string(XbergHandle handle);
 
 /**
@@ -32506,6 +35834,7 @@ char *xberg_preprocessing_preset_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_probe_status_free(XbergHandle handle);
 
 /**
@@ -32514,6 +35843,7 @@ void xberg_probe_status_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_probe_status_to_json(XbergHandle handle);
 
 /**
@@ -32524,6 +35854,7 @@ char *xberg_probe_status_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_probe_status_to_string(XbergHandle handle);
 
 /**
@@ -32531,6 +35862,7 @@ char *xberg_probe_status_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_redaction_offset_encoding_free(XbergHandle handle);
 
 /**
@@ -32539,6 +35871,7 @@ void xberg_redaction_offset_encoding_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_redaction_offset_encoding_to_json(XbergHandle handle);
 
 /**
@@ -32549,6 +35882,7 @@ char *xberg_redaction_offset_encoding_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_redaction_offset_encoding_to_string(XbergHandle handle);
 
 /**
@@ -32556,6 +35890,7 @@ char *xberg_redaction_offset_encoding_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_redaction_strategy_free(XbergHandle handle);
 
 /**
@@ -32564,6 +35899,7 @@ void xberg_redaction_strategy_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_redaction_strategy_to_json(XbergHandle handle);
 
 /**
@@ -32574,6 +35910,7 @@ char *xberg_redaction_strategy_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_redaction_strategy_to_string(XbergHandle handle);
 
 /**
@@ -32581,6 +35918,7 @@ char *xberg_redaction_strategy_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_reduction_level_free(XbergHandle handle);
 
 /**
@@ -32589,6 +35927,7 @@ void xberg_reduction_level_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_reduction_level_to_json(XbergHandle handle);
 
 /**
@@ -32599,6 +35938,7 @@ char *xberg_reduction_level_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_reduction_level_to_string(XbergHandle handle);
 
 /**
@@ -32606,6 +35946,7 @@ char *xberg_reduction_level_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_relationship_kind_free(XbergHandle handle);
 
 /**
@@ -32614,6 +35955,7 @@ void xberg_relationship_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_relationship_kind_to_json(XbergHandle handle);
 
 /**
@@ -32624,6 +35966,7 @@ char *xberg_relationship_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_relationship_kind_to_string(XbergHandle handle);
 
 /**
@@ -32631,6 +35974,7 @@ char *xberg_relationship_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_reranker_model_type_free(XbergHandle handle);
 
 /**
@@ -32639,6 +35983,7 @@ void xberg_reranker_model_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_reranker_model_type_to_json(XbergHandle handle);
 
 /**
@@ -32649,6 +35994,7 @@ char *xberg_reranker_model_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_reranker_model_type_to_string(XbergHandle handle);
 
 /**
@@ -32656,6 +36002,7 @@ char *xberg_reranker_model_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_result_format_free(XbergHandle handle);
 
 /**
@@ -32664,6 +36011,7 @@ void xberg_result_format_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_result_format_to_json(XbergHandle handle);
 
 /**
@@ -32674,6 +36022,7 @@ char *xberg_result_format_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_result_format_to_string(XbergHandle handle);
 
 /**
@@ -32681,6 +36030,7 @@ char *xberg_result_format_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_revision_anchor_free(XbergHandle handle);
 
 /**
@@ -32689,6 +36039,7 @@ void xberg_revision_anchor_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_revision_anchor_to_json(XbergHandle handle);
 
 /**
@@ -32699,6 +36050,7 @@ char *xberg_revision_anchor_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_revision_anchor_to_string(XbergHandle handle);
 
 /**
@@ -32706,6 +36058,7 @@ char *xberg_revision_anchor_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_revision_kind_free(XbergHandle handle);
 
 /**
@@ -32714,6 +36067,7 @@ void xberg_revision_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_revision_kind_to_json(XbergHandle handle);
 
 /**
@@ -32724,6 +36078,7 @@ char *xberg_revision_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_revision_kind_to_string(XbergHandle handle);
 
 /**
@@ -32731,6 +36086,7 @@ char *xberg_revision_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_schema_compliance_free(XbergHandle handle);
 
 /**
@@ -32739,6 +36095,7 @@ void xberg_schema_compliance_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_schema_compliance_to_json(XbergHandle handle);
 
 /**
@@ -32749,6 +36106,7 @@ char *xberg_schema_compliance_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_schema_compliance_to_string(XbergHandle handle);
 
 /**
@@ -32756,6 +36114,7 @@ char *xberg_schema_compliance_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_sparse_embedding_model_type_free(XbergHandle handle);
 
 /**
@@ -32764,6 +36123,7 @@ void xberg_sparse_embedding_model_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_model_type_to_json(XbergHandle handle);
 
 /**
@@ -32774,6 +36134,7 @@ char *xberg_sparse_embedding_model_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_sparse_embedding_model_type_to_string(XbergHandle handle);
 
 /**
@@ -32781,6 +36142,7 @@ char *xberg_sparse_embedding_model_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_structured_data_type_free(XbergHandle handle);
 
 /**
@@ -32789,6 +36151,7 @@ void xberg_structured_data_type_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_type_to_json(XbergHandle handle);
 
 /**
@@ -32799,6 +36162,7 @@ char *xberg_structured_data_type_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_structured_data_type_to_string(XbergHandle handle);
 
 /**
@@ -32806,6 +36170,7 @@ char *xberg_structured_data_type_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_summary_strategy_free(XbergHandle handle);
 
 /**
@@ -32814,6 +36179,7 @@ void xberg_summary_strategy_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_summary_strategy_to_json(XbergHandle handle);
 
 /**
@@ -32824,6 +36190,7 @@ char *xberg_summary_strategy_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_summary_strategy_to_string(XbergHandle handle);
 
 /**
@@ -32831,6 +36198,7 @@ char *xberg_summary_strategy_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_table_chunking_mode_free(XbergHandle handle);
 
 /**
@@ -32839,6 +36207,7 @@ void xberg_table_chunking_mode_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_chunking_mode_to_json(XbergHandle handle);
 
 /**
@@ -32849,6 +36218,7 @@ char *xberg_table_chunking_mode_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_chunking_mode_to_string(XbergHandle handle);
 
 /**
@@ -32856,6 +36226,7 @@ char *xberg_table_chunking_mode_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_table_model_free(XbergHandle handle);
 
 /**
@@ -32864,6 +36235,7 @@ void xberg_table_model_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_model_to_json(XbergHandle handle);
 
 /**
@@ -32874,6 +36246,7 @@ char *xberg_table_model_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_model_to_string(XbergHandle handle);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
@@ -32882,6 +36255,7 @@ char *xberg_table_model_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_table_overlap_preference_free(XbergHandle handle);
 #endif
 
@@ -32892,6 +36266,7 @@ void xberg_table_overlap_preference_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_overlap_preference_to_json(XbergHandle handle);
 #endif
 
@@ -32904,6 +36279,7 @@ char *xberg_table_overlap_preference_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_table_overlap_preference_to_string(XbergHandle handle);
 #endif
 
@@ -32912,6 +36288,7 @@ char *xberg_table_overlap_preference_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_tessdata_model_free(XbergHandle handle);
 
 /**
@@ -32920,6 +36297,7 @@ void xberg_tessdata_model_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_tessdata_model_to_json(XbergHandle handle);
 
 /**
@@ -32930,6 +36308,7 @@ char *xberg_tessdata_model_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_tessdata_model_to_string(XbergHandle handle);
 
 /**
@@ -32937,6 +36316,7 @@ char *xberg_tessdata_model_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_tesseract_output_format_free(XbergHandle handle);
 
 /**
@@ -32945,6 +36325,7 @@ void xberg_tesseract_output_format_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_tesseract_output_format_to_json(XbergHandle handle);
 
 /**
@@ -32955,6 +36336,7 @@ char *xberg_tesseract_output_format_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_tesseract_output_format_to_string(XbergHandle handle);
 
 /**
@@ -32962,6 +36344,7 @@ char *xberg_tesseract_output_format_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_text_direction_free(XbergHandle handle);
 
 /**
@@ -32970,6 +36353,7 @@ void xberg_text_direction_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_text_direction_to_json(XbergHandle handle);
 
 /**
@@ -32980,6 +36364,7 @@ char *xberg_text_direction_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_text_direction_to_string(XbergHandle handle);
 
 /**
@@ -32987,6 +36372,7 @@ char *xberg_text_direction_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_text_layer_image_policy_free(XbergHandle handle);
 
 /**
@@ -32995,6 +36381,7 @@ void xberg_text_layer_image_policy_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_text_layer_image_policy_to_json(XbergHandle handle);
 
 /**
@@ -33005,6 +36392,7 @@ char *xberg_text_layer_image_policy_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_text_layer_image_policy_to_string(XbergHandle handle);
 
 /**
@@ -33012,6 +36400,7 @@ char *xberg_text_layer_image_policy_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_tier_strategy_free(XbergHandle handle);
 
 /**
@@ -33020,6 +36409,7 @@ void xberg_tier_strategy_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_tier_strategy_to_json(XbergHandle handle);
 
 /**
@@ -33030,6 +36420,7 @@ char *xberg_tier_strategy_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_tier_strategy_to_string(XbergHandle handle);
 
 /**
@@ -33037,6 +36428,7 @@ char *xberg_tier_strategy_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_uri_kind_free(XbergHandle handle);
 
 /**
@@ -33045,6 +36437,7 @@ void xberg_uri_kind_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_uri_kind_to_json(XbergHandle handle);
 
 /**
@@ -33055,6 +36448,7 @@ char *xberg_uri_kind_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_uri_kind_to_string(XbergHandle handle);
 
 /**
@@ -33062,6 +36456,7 @@ char *xberg_uri_kind_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_url_escape_style_free(XbergHandle handle);
 
 /**
@@ -33069,6 +36464,7 @@ void xberg_url_escape_style_free(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_url_extraction_mode_free(XbergHandle handle);
 
 /**
@@ -33077,6 +36473,7 @@ void xberg_url_extraction_mode_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_url_extraction_mode_to_json(XbergHandle handle);
 
 /**
@@ -33087,6 +36484,7 @@ char *xberg_url_extraction_mode_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_url_extraction_mode_to_string(XbergHandle handle);
 
 /**
@@ -33094,6 +36492,7 @@ char *xberg_url_extraction_mode_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vector_line_cap_free(XbergHandle handle);
 
 /**
@@ -33102,6 +36501,7 @@ void xberg_vector_line_cap_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_line_cap_to_json(XbergHandle handle);
 
 /**
@@ -33112,6 +36512,7 @@ char *xberg_vector_line_cap_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_line_cap_to_string(XbergHandle handle);
 
 /**
@@ -33119,6 +36520,7 @@ char *xberg_vector_line_cap_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vector_line_join_free(XbergHandle handle);
 
 /**
@@ -33127,6 +36529,7 @@ void xberg_vector_line_join_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_line_join_to_json(XbergHandle handle);
 
 /**
@@ -33137,6 +36540,7 @@ char *xberg_vector_line_join_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vector_line_join_to_string(XbergHandle handle);
 
 /**
@@ -33144,6 +36548,7 @@ char *xberg_vector_line_join_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_vlm_fallback_policy_free(XbergHandle handle);
 
 /**
@@ -33152,6 +36557,7 @@ void xberg_vlm_fallback_policy_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vlm_fallback_policy_to_json(XbergHandle handle);
 
 /**
@@ -33162,6 +36568,7 @@ char *xberg_vlm_fallback_policy_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_vlm_fallback_policy_to_string(XbergHandle handle);
 
 /**
@@ -33169,6 +36576,7 @@ char *xberg_vlm_fallback_policy_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_whisper_model_free(XbergHandle handle);
 
 /**
@@ -33177,6 +36585,7 @@ void xberg_whisper_model_free(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_whisper_model_to_json(XbergHandle handle);
 
 /**
@@ -33187,6 +36596,7 @@ char *xberg_whisper_model_to_json(XbergHandle handle);
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
+XBERG_INTERNAL
 char *xberg_whisper_model_to_string(XbergHandle handle);
 
 /**
@@ -33194,6 +36604,7 @@ char *xberg_whisper_model_to_string(XbergHandle handle);
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
+XBERG_INTERNAL
 void xberg_whitespace_mode_free(XbergHandle handle);
 
 /**
@@ -33248,6 +36659,7 @@ void xberg_cancel_token_free(XbergHandle token);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_append_polygon_annotation(const uint8_t *pdf, uintptr_t pdf_len, uintptr_t page_index,
                                         XbergHandle annotation, uint8_t **out_ptr,
                                         uintptr_t *out_len, uintptr_t *out_cap);
@@ -33264,6 +36676,7 @@ int32_t xberg_append_polygon_annotation(const uint8_t *pdf, uintptr_t pdf_len, u
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_append_polygon_annotations(const uint8_t *pdf, uintptr_t pdf_len,
                                          const char *annotations, uint8_t **out_ptr,
                                          uintptr_t *out_len, uintptr_t *out_cap);
@@ -33301,6 +36714,7 @@ uintptr_t xberg_canonical_mime_type_len(const char *_mime_type);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_classify_chunks_owned(XbergHandle result, XbergHandle config);
 #endif
 
@@ -33320,6 +36734,7 @@ XbergHandle xberg_classify_chunks_owned(XbergHandle result, XbergHandle config);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_classify_chunks_owned_cancellable(XbergHandle result, XbergHandle config,
                                                     XbergHandle cancel_token);
 #endif
@@ -33339,6 +36754,7 @@ XbergHandle xberg_classify_chunks_owned_cancellable(XbergHandle result, XbergHan
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uintptr_t xberg_clear_engine_caches(void);
 
 /**
@@ -33372,6 +36788,7 @@ uintptr_t xberg_detect_file_mime_type_len(const char *_path, XbergHandle _limits
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_doctor(XbergHandle config);
 
 #if defined(XBERG_FEATURE_LATE_INTERACTION)
@@ -33391,6 +36808,7 @@ XbergHandle xberg_doctor(XbergHandle config);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_embed_multi_vector(const char *texts, XbergHandle config, int32_t role);
 #endif
 
@@ -33402,6 +36820,7 @@ char *xberg_embed_multi_vector(const char *texts, XbergHandle config, int32_t ro
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_embed_multi_vector`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embed_multi_vector_len(const char *_texts, XbergHandle _config, int32_t _role);
 #endif
 
@@ -33412,6 +36831,7 @@ uintptr_t xberg_embed_multi_vector_len(const char *_texts, XbergHandle _config, 
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_embed_multi_vector_async(const char *texts, XbergHandle config, int32_t role);
 #endif
 
@@ -33428,6 +36848,7 @@ char *xberg_embed_multi_vector_async(const char *texts, XbergHandle config, int3
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_embed_multi_vector_async_cancellable(const char *texts, XbergHandle config,
                                                  int32_t role, XbergHandle cancel_token);
 #endif
@@ -33440,6 +36861,7 @@ char *xberg_embed_multi_vector_async_cancellable(const char *texts, XbergHandle 
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_embed_multi_vector_async`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embed_multi_vector_async_len(const char *_texts, XbergHandle _config,
                                              int32_t _role);
 #endif
@@ -33525,6 +36947,7 @@ uintptr_t xberg_embed_texts_len(const char *_texts, XbergHandle _config, int32_t
  * ).await?;
  * \endcode
  */
+XBERG_INTERNAL
 char *xberg_embed_texts_async(const char *texts, XbergHandle config, int32_t role);
 #endif
 
@@ -33566,6 +36989,7 @@ char *xberg_embed_texts_async(const char *texts, XbergHandle config, int32_t rol
  * ).await?;
  * \endcode
  */
+XBERG_INTERNAL
 char *xberg_embed_texts_async_cancellable(const char *texts, XbergHandle config, int32_t role,
                                           XbergHandle cancel_token);
 #endif
@@ -33579,6 +37003,7 @@ char *xberg_embed_texts_async_cancellable(const char *texts, XbergHandle config,
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_embed_texts_async`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_embed_texts_async_len(const char *_texts, XbergHandle _config, int32_t _role);
 #endif
 
@@ -33624,6 +37049,7 @@ XbergHandle xberg_extract_cancellable(XbergHandle input, XbergHandle config,
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_owned_cancellable(XbergHandle *input, XbergHandle config,
                                             XbergHandle cancel_token);
 
@@ -33672,6 +37098,7 @@ XbergHandle xberg_extract_batch_cancellable(const char *inputs, XbergHandle conf
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_batch_owned_cancellable(XbergHandle *inputs, uintptr_t inputs_len,
                                                   XbergHandle config, XbergHandle cancel_token);
 
@@ -33761,6 +37188,7 @@ XbergHandle xberg_extract_batch_json_cancellable(const char *inputs_json, XbergH
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_with_external_redaction(XbergHandle input, XbergHandle config,
                                                   const char *findings_json,
                                                   const char *offset_encoding,
@@ -33783,6 +37211,7 @@ XbergHandle xberg_extract_with_external_redaction(XbergHandle input, XbergHandle
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_with_external_redaction_owned(XbergHandle *input, XbergHandle config,
                                                         const char *findings_json,
                                                         const char *offset_encoding,
@@ -33808,6 +37237,7 @@ XbergHandle xberg_extract_with_external_redaction_owned(XbergHandle *input, Xber
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_with_external_redaction_cancellable(XbergHandle input, XbergHandle config,
                                                               const char *findings_json,
                                                               const char *offset_encoding,
@@ -33834,6 +37264,7 @@ XbergHandle xberg_extract_with_external_redaction_cancellable(XbergHandle input,
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_with_external_redaction_owned_cancellable(
     XbergHandle *input, XbergHandle config, const char *findings_json, const char *offset_encoding,
     uint32_t max_findings, XbergHandle cancel_token);
@@ -33850,6 +37281,7 @@ XbergHandle xberg_extract_with_external_redaction_owned_cancellable(
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_with_layout_pages(XbergHandle input, XbergHandle config,
                                             const char *pages);
 #endif
@@ -33868,6 +37300,7 @@ XbergHandle xberg_extract_with_layout_pages(XbergHandle input, XbergHandle confi
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_with_layout_pages_owned(XbergHandle *input, XbergHandle config,
                                                   const char *pages);
 #endif
@@ -33889,6 +37322,7 @@ XbergHandle xberg_extract_with_layout_pages_owned(XbergHandle *input, XbergHandl
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_with_layout_pages_cancellable(XbergHandle input, XbergHandle config,
                                                         const char *pages,
                                                         XbergHandle cancel_token);
@@ -33911,6 +37345,7 @@ XbergHandle xberg_extract_with_layout_pages_cancellable(XbergHandle input, Xberg
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_extract_with_layout_pages_owned_cancellable(XbergHandle *input,
                                                               XbergHandle config, const char *pages,
                                                               XbergHandle cancel_token);
@@ -33941,6 +37376,7 @@ XbergHandle xberg_extract_with_layout_pages_owned_cancellable(XbergHandle *input
  * assert!(unmarked[0].contains("without citation"));
  * \endcode
  */
+XBERG_INTERNAL
 char *xberg_find_unmarked_claims(const char *markdown);
 #endif
 
@@ -33952,6 +37388,7 @@ char *xberg_find_unmarked_claims(const char *markdown);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_find_unmarked_claims`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_find_unmarked_claims_len(const char *_markdown);
 #endif
 
@@ -33969,6 +37406,7 @@ char *xberg_list_document_extractors(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_document_extractors`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_document_extractors_len(void);
 
 /**
@@ -33988,6 +37426,7 @@ char *xberg_list_embedding_backends(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_embedding_backends`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_embedding_backends_len(void);
 
 /**
@@ -34022,6 +37461,7 @@ uintptr_t xberg_list_embedding_backends_len(void);
  * }
  * \endcode
  */
+XBERG_INTERNAL
 char *xberg_list_ocr_backend_capabilities(void);
 
 /**
@@ -34032,6 +37472,7 @@ char *xberg_list_ocr_backend_capabilities(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_ocr_backend_capabilities`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_ocr_backend_capabilities_len(void);
 
 /**
@@ -34044,6 +37485,7 @@ uintptr_t xberg_list_ocr_backend_capabilities_len(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_list_ocr_backend_capabilities_for(XbergHandle config);
 
 /**
@@ -34054,6 +37496,7 @@ char *xberg_list_ocr_backend_capabilities_for(XbergHandle config);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_ocr_backend_capabilities_for`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_ocr_backend_capabilities_for_len(XbergHandle _config);
 
 /**
@@ -34081,6 +37524,7 @@ char *xberg_list_ocr_backends(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_ocr_backends`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_ocr_backends_len(void);
 
 /**
@@ -34110,6 +37554,7 @@ char *xberg_list_post_processors(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_post_processors`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_post_processors_len(void);
 
 /**
@@ -34127,6 +37572,7 @@ char *xberg_list_renderers(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_renderers`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_renderers_len(void);
 
 /**
@@ -34146,6 +37592,7 @@ char *xberg_list_reranker_backends(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_reranker_backends`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_reranker_backends_len(void);
 
 /**
@@ -34177,6 +37624,7 @@ uintptr_t xberg_list_reranker_backends_len(void);
  * assert!(!formats.is_empty());
  * \endcode
  */
+XBERG_INTERNAL
 char *xberg_list_supported_formats(void);
 
 /**
@@ -34186,6 +37634,7 @@ char *xberg_list_supported_formats(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_supported_formats`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_supported_formats_len(void);
 
 /**
@@ -34205,6 +37654,7 @@ char *xberg_list_tokenizer_backends(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_tokenizer_backends`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_tokenizer_backends_len(void);
 
 /**
@@ -34221,6 +37671,7 @@ char *xberg_list_validators(void);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_list_validators`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_list_validators_len(void);
 
 #if defined(XBERG_FEATURE_URL_INGESTION)
@@ -34240,6 +37691,7 @@ uintptr_t xberg_list_validators_len(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_map_url(const char *uri, XbergHandle config);
 #endif
 
@@ -34266,6 +37718,7 @@ XbergHandle xberg_map_url(const char *uri, XbergHandle config);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_map_url_cancellable(const char *uri, XbergHandle config,
                                       XbergHandle cancel_token);
 #endif
@@ -34283,6 +37736,7 @@ XbergHandle xberg_map_url_cancellable(const char *uri, XbergHandle config,
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_max_sim_rank(XbergHandle query, const char *docs);
 #endif
 
@@ -34296,6 +37750,7 @@ char *xberg_max_sim_rank(XbergHandle query, const char *docs);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_max_sim_rank`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_max_sim_rank_len(XbergHandle _query, const char *_docs);
 #endif
 
@@ -34316,6 +37771,7 @@ uintptr_t xberg_max_sim_rank_len(XbergHandle _query, const char *_docs);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 double xberg_max_sim_score(XbergHandle query, XbergHandle doc);
 #endif
 
@@ -34339,6 +37795,7 @@ double xberg_max_sim_score(XbergHandle query, XbergHandle doc);
  * let supported = ocr_backend_supports_language("tesseract", "eng")?;
  * \endcode
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_backend_supports_language(const char *backend, const char *language);
 
 /**
@@ -34350,6 +37807,7 @@ int32_t xberg_ocr_backend_supports_language(const char *backend, const char *lan
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 int32_t xberg_ocr_backend_supports_language_for(const char *backend, const char *language,
                                                 XbergHandle config);
 
@@ -34358,6 +37816,7 @@ int32_t xberg_ocr_backend_supports_language_for(const char *backend, const char 
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_ort_session_options(void);
 
 /**
@@ -34367,6 +37826,7 @@ XbergHandle xberg_ort_session_options(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uintptr_t xberg_ort_sessions_per_model(void);
 
 #if defined(XBERG_FEATURE_PDF)
@@ -34383,6 +37843,7 @@ uintptr_t xberg_ort_sessions_per_model(void);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 uintptr_t xberg_pdf_page_count(const uint8_t *pdf_bytes, uintptr_t pdf_bytes_len,
                                const char *password);
 #endif
@@ -34400,6 +37861,7 @@ uintptr_t xberg_pdf_page_count(const uint8_t *pdf_bytes, uintptr_t pdf_bytes_len
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redact_external(XbergHandle document, XbergHandle config,
                                   const char *findings_json, const char *offset_encoding,
                                   uint32_t max_findings);
@@ -34424,6 +37886,7 @@ XbergHandle xberg_redact_external(XbergHandle document, XbergHandle config,
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 XbergHandle xberg_redact_external_cancellable(XbergHandle document, XbergHandle config,
                                               const char *findings_json,
                                               const char *offset_encoding, uint32_t max_findings,
@@ -34450,6 +37913,7 @@ XbergHandle xberg_redact_external_cancellable(XbergHandle document, XbergHandle 
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_rerank(const char *query, const char *documents, XbergHandle config);
 #endif
 
@@ -34461,6 +37925,7 @@ char *xberg_rerank(const char *query, const char *documents, XbergHandle config)
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_rerank`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_rerank_len(const char *_query, const char *_documents, XbergHandle _config);
 #endif
 
@@ -34477,6 +37942,7 @@ uintptr_t xberg_rerank_len(const char *_query, const char *_documents, XbergHand
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_rerank_async(const char *query, const char *documents, XbergHandle config);
 #endif
 
@@ -34499,6 +37965,7 @@ char *xberg_rerank_async(const char *query, const char *documents, XbergHandle c
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_rerank_async_cancellable(const char *query, const char *documents, XbergHandle config,
                                      XbergHandle cancel_token);
 #endif
@@ -34511,6 +37978,7 @@ char *xberg_rerank_async_cancellable(const char *query, const char *documents, X
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_rerank_async`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_rerank_async_len(const char *_query, const char *_documents, XbergHandle _config);
 #endif
 
@@ -34528,6 +37996,7 @@ uintptr_t xberg_rerank_async_len(const char *_query, const char *_documents, Xbe
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 void xberg_set_engine_cache_limit(uint32_t max_resident);
 #endif
 
@@ -34541,6 +38010,7 @@ void xberg_set_engine_cache_limit(uint32_t max_resident);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 void xberg_set_ort_session_options(XbergHandle options);
 
 /**
@@ -34562,6 +38032,7 @@ void xberg_set_ort_session_options(XbergHandle options);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 void xberg_set_ort_sessions_per_model(int32_t sessions);
 
 /**
@@ -34579,6 +38050,7 @@ void xberg_set_ort_sessions_per_model(int32_t sessions);
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
+XBERG_INTERNAL
 char *xberg_table_to_markdown(XbergHandle table);
 
 /**
@@ -34588,6 +38060,7 @@ char *xberg_table_to_markdown(XbergHandle table);
  * \note SAFETY: Pointer arguments are ignored and are present only to keep the companion ABI
  * aligned with `xberg_table_to_markdown`.
  */
+XBERG_INTERNAL
 uintptr_t xberg_table_to_markdown_len(XbergHandle _table);
 
 #if defined(XBERG_FEATURE_MARKDOWN_FOOTNOTES)
@@ -34613,6 +38086,7 @@ uintptr_t xberg_table_to_markdown_len(XbergHandle _table);
  * assert!(verify_excerpt(excerpt2, source2));
  * \endcode
  */
+XBERG_INTERNAL
 int32_t xberg_verify_excerpt(const char *excerpt, const char *source_text);
 #endif
 
@@ -34622,12 +38096,14 @@ int32_t xberg_verify_excerpt(const char *excerpt, const char *source_text);
  * The caller must free the returned pointer with `xberg_xberg_error_error_type_free`.
  * Returns a null pointer if `err` is null.
  */
+XBERG_INTERNAL
 char *xberg_xberg_error_error_type(const XbergError *err);
 
 /**
  * Free a string previously returned by `xberg_xberg_error_error_type`.
  * Passing a null pointer is a no-op.
  */
+XBERG_INTERNAL
 void xberg_xberg_error_error_type_free(char *ptr);
 
 /**

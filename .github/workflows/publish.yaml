@@ -3022,13 +3022,13 @@ jobs:
           fetch-depth: 0
 
           submodules: false
-      # Zig is used only by the linux-gnu legs' glibc 2.28 floor build; one setup-mise call per
+      # Zig builds at the glibc 2.28 floor and Go checks startup from the GNU archive. One setup-mise call per
       # job keeps the mise cache for this key from carrying tools another call installed. ~keep
-      - name: Set up mise and install Zig for GNU targets
+      - name: Set up mise and install Zig and Go for GNU targets
         uses: xberg-io/actions/setup-mise@v1
         with:
           install: ${{ contains(matrix.target, '-linux-gnu') && 'true' || 'false' }}
-          install-args: zig
+          install-args: zig go
           config-ref: ${{ github.sha }}
 
       - uses: xberg-io/actions/setup-rust@v1
@@ -3178,6 +3178,16 @@ jobs:
           [ "${#archives[@]}" = 1 ] || { echo "::error::expected one Go FFI archive, found ${#archives[@]}"; exit 1; }
           bash .smoke-tools/scripts/ci/smoke-test-ffi.sh "${archives[0]}" "$IMAGE"
 
+      - name: Start a Go executable using the final GNU archive
+        if: contains(matrix.target, '-linux-gnu')
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/go-ffi/*.tar.gz)
+          [ "${#archives[@]}" = 1 ] || { echo "::error::expected one Go FFI archive, found ${#archives[@]}"; exit 1; }
+          mise exec go -- python3 .smoke-tools/scripts/ci/smoke-test-go-linux-gnu.py "${archives[0]}"
+
       - uses: actions/upload-artifact@v7
         with:
           name: go-ffi-${{ matrix.platform }}
@@ -3325,6 +3335,9 @@ jobs:
             exit 1
           fi
           cp crates/xberg-ffi/include/xberg.h "$STAGE/include/"
+          if [[ "$TARGET" == *-linux-gnu ]] && grep -q '^#define XBERG_ABI_VERSION ' "$STAGE/include/xberg.h"; then
+            bash scripts/ci/stage-ffi-soname.sh "$STAGE"
+          fi
           python3 scripts/ci/package-notices.py stage "$STAGE"
           if [[ "$TARGET" == *-pc-windows-msvc ]]; then
             ORT_RUNTIME_DLL="$(cygpath -u "${ORT_DYLIB_PATH:?}")"
