@@ -222,6 +222,55 @@ fn repeated_text_form_respects_paint_on_both_sides_of_the_show() {
 }
 
 #[test]
+fn a_clipped_or_transparent_form_redraw_does_not_cover_intervening_text() {
+    let intervening = "Label painted between Form draws";
+    let between = text_lines_stream(&[intervening.to_string()], 20, 100);
+    let form = format!("{FORM_FILL}0 g\n{}", target_at(100));
+    let resources = "/ExtGState << /Off << /ca 0 /CA 0 >> >>";
+    for hidden_draw in [
+        "q 0 400 600 400 re W n /Fm Do Q\n",
+        "q /Off gs /Fm Do Q\n",
+    ] {
+        let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{between}{hidden_draw}")));
+        let pdf = build_pages_pdf(
+            &[("[0 0 600 800]", &stream)],
+            &[("Fm", "[0 0 600 800]", &form)],
+            "",
+            resources,
+        );
+        let text = text_of(pdf);
+        assert_count(&text, HIDDEN, 1);
+        assert_count(&text, intervening, 1);
+    }
+}
+
+#[test]
+fn a_text_form_at_a_different_placement_remains_independent() {
+    let form = format!("{FORM_FILL}0 g\n{}", target_at(100));
+    let mut second_y = None;
+    for (cover_first, expected) in [("", 2), ("1 g 0 80 500 40 re f\n", 1)] {
+        let stream = format!(
+            "{}{}",
+            body(),
+            placed(&format!("/Fm Do\n{cover_first}q 1 0 0 1 0 300 cm /Fm Do Q\n"))
+        );
+        let pdf = build_forms_pdf(&stream, &[("Fm", "[0 0 600 800]", &form)]);
+        let spans = open(pdf)
+            .extract_spans_with_reading_order(0, ReadingOrder::TopToBottom)
+            .unwrap();
+        let mut positions: Vec<_> = spans.iter().filter(|span| span.text.contains(HIDDEN)).map(|span| span.bbox.y).collect();
+        positions.sort_by(f32::total_cmp);
+        assert_eq!(positions.len(), expected, "{spans:?}");
+        if expected == 2 {
+            assert!((positions[1] - positions[0]).abs() > 250.0, "{positions:?}");
+            second_y = Some(positions[1]);
+        } else {
+            assert_eq!(Some(positions[0]), second_y);
+        }
+    }
+}
+
+#[test]
 fn repeated_text_form_keeps_each_show_on_its_own_side_of_a_fill() {
     let later = "Label painted after fill";
     let intervening = "Label painted between Form draws";
