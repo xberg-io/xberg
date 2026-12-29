@@ -162,10 +162,8 @@ pub(crate) async fn read_file_async(path: impl AsRef<Path>) -> Result<Vec<u8>> {
     }
 }
 
-/// Parses file bytes into the pipeline representation.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-pub(crate) type ParseBytes =
-    fn(&[u8], &str, &crate::core::config::ExtractionConfig) -> Result<crate::types::internal::InternalDocument>;
+/// Parses file bytes for a CPU-bound extractor.
+pub(crate) type ParseBytes<T> = fn(&[u8], &str, &crate::core::config::ExtractionConfig) -> Result<T>;
 
 /// Open `path` and run the CPU-bound `parse` on a blocking-pool thread.
 ///
@@ -174,12 +172,12 @@ pub(crate) type ParseBytes =
 // Unused when no feature that routes a path extractor through it is enabled. ~keep
 #[allow(dead_code)]
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-pub(crate) async fn extract_path_blocking(
+pub(crate) async fn extract_path_blocking<T: Send + 'static>(
     path: &Path,
     mime_type: &str,
     config: &crate::core::config::ExtractionConfig,
-    parse: ParseBytes,
-) -> Result<crate::types::internal::InternalDocument> {
+    parse: ParseBytes<T>,
+) -> Result<T> {
     let path = path.to_path_buf();
     let mime_type = mime_type.to_owned();
     let config = config.clone();
@@ -225,12 +223,12 @@ pub(crate) fn owned_or_copy(owned: Option<bytes::Bytes>, content: &[u8]) -> byte
 /// Inputs at or above [`crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES`] are copied and parsed off
 /// the async worker; smaller inputs, foreign runtimes, wasm32 and builds without `tokio-runtime`
 /// parse inline, so every path yields the same document.
-pub(crate) async fn extract_bytes_offloaded(
+pub(crate) async fn extract_bytes_offloaded<T: Send + 'static>(
     content: &[u8],
     mime_type: &str,
     config: &crate::core::config::ExtractionConfig,
-    parse: fn(&[u8], &str, &crate::core::config::ExtractionConfig) -> Result<crate::types::internal::InternalDocument>,
-) -> Result<crate::types::internal::InternalDocument> {
+    parse: ParseBytes<T>,
+) -> Result<T> {
     crate::core::runtime::offload_cpu(
         content.len(),
         || {
@@ -245,12 +243,12 @@ pub(crate) async fn extract_bytes_offloaded(
 
 /// [`extract_bytes_offloaded`] for a payload the caller holds as shared [`bytes::Bytes`]: the
 /// blocking task takes a handle on the buffer instead of a copy of it.
-pub(crate) async fn extract_shared_offloaded(
+pub(crate) async fn extract_shared_offloaded<T: Send + 'static>(
     content: bytes::Bytes,
     mime_type: &str,
     config: &crate::core::config::ExtractionConfig,
-    parse: fn(&[u8], &str, &crate::core::config::ExtractionConfig) -> Result<crate::types::internal::InternalDocument>,
-) -> Result<crate::types::internal::InternalDocument> {
+    parse: ParseBytes<T>,
+) -> Result<T> {
     crate::core::runtime::offload_cpu(
         content.len(),
         || {

@@ -88,7 +88,7 @@ cbc = "0.2"
 encoding_rs = "0.8"
 fast_image_resize = "6"
 fax = "0.3"
-flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+flate2 = { version = "1.2", default-features = false, features = ["zlib-rs"] }
 # Default features: `memmap` keeps the system-font scan from reading every font file whole. ~keep
 fontdb = "0.24.0"
 getrandom = "0.4"
