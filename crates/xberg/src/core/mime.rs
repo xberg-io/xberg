@@ -342,6 +342,8 @@ const STEP_MAGIC: &[u8] = b"ISO-10303-21;";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
 pub(crate) const VSDX_MIME_TYPE: &str = "application/vnd.ms-visio.drawing";
+pub(crate) const XPS_MIME_TYPE: &str = "application/vnd.ms-xpsdocument";
+pub(crate) const OXPS_MIME_TYPE: &str = "application/oxps";
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 pub(crate) const ODT_MIME_TYPE: &str = "application/vnd.oasis.opendocument.text";
 pub(crate) const ODP_MIME_TYPE: &str = "application/vnd.oasis.opendocument.presentation";
@@ -511,6 +513,16 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["vsdx"],
         mime_type: VSDX_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["xps"],
+        mime_type: XPS_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["oxps"],
+        mime_type: OXPS_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -2806,7 +2818,9 @@ fn detect_zip_package<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) ->
 
     let declared = detect_zip_mimetype_entry(&mut archive);
     #[cfg(feature = "office")]
-    let declared = declared.or_else(|| detect_ooxml_content_type(&mut archive));
+    let declared = declared
+        .or_else(|| detect_ooxml_content_type(&mut archive))
+        .or_else(|| crate::extractors::xps::sniff_package(&mut archive));
     declared.or_else(|| detect_office_format_from_archive(&mut archive))
 }
 

@@ -1,0 +1,62 @@
+{
+  "id": "format_oxps",
+  "category": "format_specific",
+  "description": "Extract stored Unicode text from synthetic OXPS fixed pages",
+  "docs": {
+    "topic": "format_specific",
+    "title": "OXPS stored Unicode text extraction",
+    "description": "Read stored Glyphs UnicodeString values in package and XML order. No rendered position or glyph-index decoding is used.",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "format_specific",
+    "oxps",
+    "text_extraction"
+  ],
+  "call": "extract",
+  "skip": {
+    "languages": [
+      "c",
+      "python",
+      "node",
+      "go",
+      "ruby",
+      "elixir",
+      "wasm",
+      "java",
+      "csharp",
+      "php",
+      "dart",
+      "kotlin_android",
+      "swift",
+      "zig",
+      "homebrew"
+    ],
+    "reason": "The fixture uses the Rust suite's local checkout and explicit office feature"
+  },
+  "input": {
+    "kind": "uri",
+    "uri": "../../crates/xberg/tests/fixtures/office/ordered-glyphs.oxps"
+  },
+  "config": {},
+  "assertions": [
+    {
+      "type": "not_error"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Orchard & garden"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Nested label"
+    },
+    {
+      "type": "contains",
+      "field": "results[0].content",
+      "value": "Harbor inventory"
+    }
+  ]
+}
