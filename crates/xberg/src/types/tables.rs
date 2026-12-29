@@ -196,7 +196,20 @@ impl Default for Table {
     }
 }
 
-pub use crate::rendering::table_to_markdown;
+/// Render a table as a GitHub-flavoured Markdown pipe table.
+///
+/// A pure function of the serialized [`Table`] fields (`cells`, `has_header` and
+/// `cell_annotations`), so it returns the same text before and after a JSON round trip. Every row
+/// is padded to the widest row, and `|` and line breaks inside a cell are escaped. An empty grid
+/// renders as the empty string.
+///
+/// A table with `cell_annotations` is written by the document renderer, which also escapes
+/// Markdown punctuation in its cells, whatever `ExtractionConfig::escape_markdown` was.
+/// Annotations of other kinds than the ones [`Table::cell_annotations`] lists, and ranges that do
+/// not fit their cell, are not applied.
+pub fn table_to_markdown(table: &Table) -> String {
+    crate::rendering::table_to_markdown(table)
+}
 
 impl Table {
     /// Drop the annotations of cells whose text differs from `before`: their byte ranges no
