@@ -91,3 +91,35 @@ pub(crate) fn build_style_map(root: roxmltree::Node) -> AHashMap<String, OdtStyl
     }
     styles
 }
+
+/// Build a map from `text:list-style` name to whether that style is ordered
+/// (numbered) or unordered (bulleted).
+///
+/// A list style is ordered if any of its level definitions is a
+/// `text:list-level-style-number`; a style containing only
+/// `text:list-level-style-bullet` levels is unordered. Scans
+/// `office:automatic-styles` and `office:styles`, mirroring
+/// [`build_style_map`], since a list style directly applied to a `text:list`
+/// commonly lives in content.xml's automatic-styles while a shared/named one
+/// lives in styles.xml's `office:styles` (#104: previously every ODT list was
+/// hardcoded unordered regardless of its actual style).
+pub(crate) fn build_list_style_map(root: roxmltree::Node) -> AHashMap<String, bool> {
+    let mut styles = AHashMap::new();
+    for child in root.children() {
+        if child.tag_name().name() == "automatic-styles" || child.tag_name().name() == "styles" {
+            for style_node in child.children() {
+                if style_node.tag_name().name() == "list-style"
+                    && let Some(name) = style_node
+                        .attribute(("urn:oasis:names:tc:opendocument:xmlns:style:1.0", "name"))
+                        .or_else(|| style_node.attribute("style:name"))
+                {
+                    let ordered = style_node
+                        .children()
+                        .any(|level| level.tag_name().name() == "list-level-style-number");
+                    styles.insert(name.to_string(), ordered);
+                }
+            }
+        }
+    }
+    styles
+}
