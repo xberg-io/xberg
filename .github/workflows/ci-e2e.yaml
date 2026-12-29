@@ -18,6 +18,7 @@ on:
       - "scripts/ci/ruby-binding-coverage.rb"
       - "scripts/ci/php/**"
       - "scripts/e2e/**"
+      - "scripts/ci/report-swift-binding-coverage.py"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
       - ".github/workflows/ci-e2e.yaml"
@@ -666,6 +667,7 @@ jobs:
         run: scripts/ci/wasm/run-crate-tests.sh
 
       - name: Run e2e tests (swift, instrumented)
+        id: run-swift-e2e
         if: matrix.lang == 'swift'
         shell: bash
         env:
@@ -673,6 +675,7 @@ jobs:
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+          XBERG_SWIFT_BINDING_COVERAGE: "1"
           SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes,interactive=no,symbolicate=full,threads=all,registers=all,images=all,demangle=yes"
         run: |
           mkdir -p /tmp/swift-crash
@@ -765,3 +768,20 @@ jobs:
             e2e/java/target/surefire-reports/*.dumpstream
           if-no-files-found: ignore
           retention-days: 7
+
+      # SwiftPM exports coverage JSON only after a successful suite.
+      - name: Report Swift managed binding coverage
+        if: ${{ matrix.lang == 'swift' && steps.run-swift-e2e.outcome == 'success' }}
+        shell: bash
+        run: |
+          report="$(cd e2e/swift_e2e && swift test --show-codecov-path)"
+          python3 scripts/ci/report-swift-binding-coverage.py "$report" "$RUNNER_TEMP/swift-binding.json" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Swift managed binding coverage
+        if: matrix.lang == 'swift'
+        uses: actions/upload-artifact@v7
+        with:
+          name: swift-binding-coverage
+          path: ${{ runner.temp }}/swift-binding.json
+          if-no-files-found: error
