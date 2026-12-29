@@ -7,7 +7,7 @@ const DRAW_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 
 /// Resolve an internal package link without allowing external URLs or path traversal.
-fn package_path(href: &str) -> Option<String> {
+pub(in crate::extractors) fn package_path(href: &str) -> Option<String> {
     let decoded = urlencoding::decode(href).ok()?;
     let path = decoded.strip_prefix("./").unwrap_or(&decoded);
     if path.is_empty()
@@ -22,7 +22,10 @@ fn package_path(href: &str) -> Option<String> {
 }
 
 /// Keep the first occurrence of each referenced object in document order.
-pub(super) fn referenced_objects(root: roxmltree::Node<'_, '_>, config: &ExtractionConfig) -> Vec<String> {
+pub(in crate::extractors) fn referenced_objects(
+    root: roxmltree::Node<'_, '_>,
+    config: &ExtractionConfig,
+) -> Vec<String> {
     let limits = config.security_limits.clone().unwrap_or_default();
     if config.max_archive_depth == 0
         || limits.max_files_in_archive == 0

@@ -28,7 +28,7 @@ use roxmltree::Document;
 use std::borrow::Cow;
 use std::io::Cursor;
 
-mod embedded_ole;
+pub(super) mod embedded_ole;
 
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const ODT_WARNING_SOURCE: &str = "odt";
