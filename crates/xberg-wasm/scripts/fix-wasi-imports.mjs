@@ -117,6 +117,7 @@ const __wasi_stubs__ = {
     fd_fdstat_set_flags: (fd, flags) => 0,
     fd_prestat_get: (fd, prestat_ptr) => 8, // EBADF - no preopened dirs
     fd_prestat_dir_name: (fd, path_ptr, path_len) => 8, // EBADF
+    fd_readdir: (fd, buf_ptr, buf_len, cookie, bufused_ptr) => 8, // EBADF - no directory descriptors
     environ_get: (environ_ptr, environ_buf_ptr) => 0,
     environ_sizes_get: (count_ptr, buf_size_ptr) => {
         const v = __wasi_view();
@@ -133,9 +134,10 @@ const __wasi_stubs__ = {
         }
         return 0;
     },
-    path_create_directory: (fd, path_ptr, path_len) => 63, // ENOSYS
+    path_create_directory: (fd, path_ptr, path_len) => 63, // EPERM
     path_filestat_get: (fd, flags, path_ptr, path_len, filestat_ptr) => 63,
     path_open: (dirfd, dirflags, path_ptr, path_len, oflags, fs_rights_base_lo, fs_rights_base_hi, fs_rights_inheriting_lo, fs_rights_inheriting_hi, fdflags, fd_ptr) => 63,
+    path_readlink: (fd, path_ptr, path_len, buf_ptr, buf_len, bufused_ptr) => 52, // ENOSYS
     path_remove_directory: (fd, path_ptr, path_len) => 63,
     path_unlink_file: (fd, path_ptr, path_len) => 63,
     proc_exit: (code) => { throw new Error(\`WASM proc_exit called with code \${code}\`); },

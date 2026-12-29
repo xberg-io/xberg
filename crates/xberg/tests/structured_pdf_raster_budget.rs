@@ -4,9 +4,9 @@ use std::io::Cursor;
 
 use bytes::Bytes;
 use lopdf::{Document, Object, Stream, dictionary};
-use xberg::engine::structured::rasterize::{RasterizeError, pages_for_call_with_security_limits};
 use xberg::extractors::security::SecurityLimits;
 use xberg::heuristics::StructuredCallMode;
+use xberg::structured::rasterize::{RasterizeError, pages_for_call_with_security_limits};
 
 const PDF_MIME: &str = "application/pdf";
 const DPI: u32 = 72;
