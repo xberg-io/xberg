@@ -1,6 +1,6 @@
 use super::*;
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_keep_the_title_first_when_the_extractor_runs_ocr_on_the_whole_document() {
     use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
@@ -50,7 +50,7 @@ async fn should_keep_the_title_first_when_the_extractor_runs_ocr_on_the_whole_do
 /// A page the caller forced to OCR is replaced by definition: it keeps no text layer, however
 /// short and readable. The same call without the forced page list puts the title first, which
 /// shows the OCR text is judged noise in this test. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_give_a_forced_page_the_ocr_text_without_the_text_layer() {
     use super::super::pipeline::extract_mixed_ocr_native;
@@ -159,7 +159,7 @@ fn should_not_put_a_layer_on_a_page_the_noise_gate_discarded() {
 /// page stays byte for byte whatever its layer. This pins the result a discarded page must give.
 /// It passes with or without the discarded-page check that sits before the layer step in the
 /// route, because the empty text is refused as a replacement first. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_keep_the_native_page_when_the_noise_gate_discards_its_ocr_text() {
     use super::super::pipeline::extract_mixed_ocr_native;
@@ -211,7 +211,7 @@ async fn should_keep_the_native_page_when_the_noise_gate_discards_its_ocr_text()
 
 /// The page-by-page run of a whole document, used for the default classical pipeline, hands the
 /// layers of its hints to its pages: a noise page keeps its title first. ~keep
-#[cfg(all(paddle_ocr, feature = "pdf", feature = "ocr"))]
+#[cfg(all(paddle_ocr, feature = "ocr"))]
 #[tokio::test]
 async fn should_keep_the_title_first_in_the_page_by_page_whole_document_pipeline() {
     use super::super::pipeline::{PageOcrHints, extract_full_document_ocr_pipeline_per_page};
@@ -287,7 +287,7 @@ fn should_confirm_a_layer_when_the_ocr_text_reads_most_of_its_words() {
 /// six lines. The replacement keeps the two lines the OCR text lacks, first, so every word of the
 /// layer stays. A wrong-letter layer gets the OCR text alone, as before. Both the single-backend
 /// route and the pipeline route are driven. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_keep_every_layer_word_when_page_ocr_confirms_the_layer_and_reads_less() {
     use super::super::pipeline::extract_mixed_ocr_native;
@@ -585,7 +585,7 @@ fn should_not_drop_an_exact_ocr_line_as_the_copy_of_its_near_twin_in_the_layer()
 /// page whose layer is correct, OCR reads ten of its fifteen lines plus one line the layer lacks,
 /// and the OCR text replaces the page. The content and the page text keep every word of the
 /// layer, and the OCR line joins them. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_keep_every_layer_word_of_a_page_the_language_check_sends_to_ocr() {
     use super::super::plausibility::{PlausibilityVerdict, evaluate_text_plausibility};
@@ -653,7 +653,7 @@ async fn should_keep_every_layer_word_of_a_page_the_language_check_sends_to_ocr(
 /// reads four of the six lines of a correct layer, so the two other lines go first. The
 /// per-page quality check reads the thresholds of the run's config: a config that makes the
 /// layer fail that check gets the OCR text alone. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_put_a_confirmed_layer_first_on_the_accepted_stage_of_a_pipeline_run() {
     use super::super::pipeline::{PageOcrHints, run_ocr_pipeline_for_page};

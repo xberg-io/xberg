@@ -15,6 +15,9 @@ on:
       - "mise-tasks/**"
       - "pnpm-workspace.yaml"
       - "scripts/ci/wasm/**"
+      - "scripts/ci/ruby-binding-coverage.rb"
+      - "scripts/ci/php/**"
+      - "scripts/e2e/**"
       - "scripts/ci/report-swift-binding-coverage.py"
       - "scripts/ci/install-system-deps/**"
       - ".github/actions/install-system-deps/**"
@@ -386,6 +389,7 @@ jobs:
         with:
           php-version: ${{ matrix.php-version }}
           tools: composer
+          coverage: pcov
 
       # BEAM stays on its setup action until mise's Erlang/Elixir install is evaluated. ~keep
       - name: Setup Elixir
@@ -464,8 +468,12 @@ jobs:
           nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
 
       - name: Run e2e tests
+        id: run-e2e
         if: matrix.lang != 'swift'
         run: |
+          if [ "${{ matrix.lang }}" = "go" ]; then
+            export GO_BINDING_COVERPROFILE="$RUNNER_TEMP/go-binding.coverprofile"
+          fi
           if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
             # The runner is killed at ~69m before the post steps run, so the artifact never
             # uploads; a heartbeat in the step's own stdout is the only evidence that survives. ~keep
@@ -475,15 +483,158 @@ jobs:
               done ) &
             trap 'kill $!' EXIT
             timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+          elif [ "${{ matrix.lang }}" = "python" ]; then
+            # The generated E2E uv project syncs its own environment. Expose only
+            # the coverage tools already installed from the root dev lock, so the
+            # suite still imports the Xberg package built by its normal setup.
+            tools="$RUNNER_TEMP/python-binding-coverage-tools"
+            mkdir -p "$tools"
+            .venv/bin/python - "$tools" <<'PYCODE'
+          import importlib.util
+          from pathlib import Path
+          import sys
+
+          for package in ("coverage", "pytest_cov"):
+              spec = importlib.util.find_spec(package)
+              if spec is None or spec.origin is None:
+                  raise SystemExit(f"missing root coverage dependency: {package}")
+              (Path(sys.argv[1]) / package).symlink_to(Path(spec.origin).parent, target_is_directory=True)
+          PYCODE
+            export PYTHONPATH="$tools${PYTHONPATH:+:$PYTHONPATH}"
+            printf '[run]\n' > "$RUNNER_TEMP/python-binding.coveragerc"
+            export COVERAGE_FILE="$RUNNER_TEMP/python-binding.coverage"
+            PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p no:pytest_cov -p pytest_cov.plugin --cov=xberg --cov-append"
+            PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-config='$RUNNER_TEMP/python-binding.coveragerc'"
+            PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=json:'$RUNNER_TEMP/python-binding.json'"
+            export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=lcov:'$RUNNER_TEMP/python-binding.lcov'"
+            mise run python:e2e
           else
             mise run ${{ matrix.lang }}:e2e
           fi
         shell: bash
         env:
+          XBERG_PHP_COVERAGE: ${{ matrix.lang == 'php' && '1' || '' }}
           PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
+          XBERG_RUBY_COVERAGE: ${{ matrix.lang == 'ruby' && format('{0}/ruby-binding.info', runner.temp) || '' }}
+
+      # The collector writes the report only after checking its binding scope and hits.
+      # Keep the report when RSpec fails while retaining the failed test step.
+      - name: Check Ruby binding coverage report
+        id: ruby-coverage-report
+        if: ${{ !cancelled() && matrix.lang == 'ruby' }}
+        shell: bash
+        run: |
+          if [[ -s "$RUNNER_TEMP/ruby-binding.info" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Ruby binding line coverage
+        if: ${{ !cancelled() && matrix.lang == 'ruby' && steps.ruby-coverage-report.outputs.available == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ruby-binding-coverage
+          path: ${{ runner.temp }}/ruby-binding.info
+          if-no-files-found: error
+
+      - name: Report Python binding E2E coverage
+        id: python-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'python' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        env:
+          PYTHON_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          report="$RUNNER_TEMP/python-binding.json"
+          profile="$RUNNER_TEMP/python-binding.lcov"
+          if [[ ! -s "$report" || ! -s "$profile" ]]; then
+            if [[ "$PYTHON_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Python E2E run did not produce both coverage reports"
+              exit 1
+            fi
+            exit 0
+          fi
+          python3 - "$report" <<'PYCODE'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          coverage = json.loads(Path(sys.argv[1]).read_text())
+          totals = coverage["totals"]
+          total = totals["num_statements"]
+          covered = totals["covered_lines"]
+          if not coverage["files"] or total <= 0 or covered <= 0:
+              raise SystemExit("Python coverage report contains no executed binding lines")
+
+          outcome = os.environ["PYTHON_E2E_OUTCOME"]
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+              summary.write(
+                  "### Python binding E2E coverage\n\n"
+                  f"Python wrapper line coverage: **{covered / total:.1%}** ({covered}/{total}).\n\n"
+                  f"E2E outcome: {outcome}. Scope: installed `xberg` Python modules exercised by the existing "
+                  "E2E invocation, including its callback regression. The native PyO3/Rust extension "
+                  "and the later binding-test step are outside this measurement.\n"
+              )
+          PYCODE
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Python binding E2E coverage
+        if: ${{ !cancelled() && matrix.lang == 'python' && steps.python-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-binding-coverage
+          path: ${{ runner.temp }}/python-binding.lcov
+          if-no-files-found: error
+
+      - name: Upload PHP facade coverage
+        if: ${{ always() && matrix.lang == 'php' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: php-facade-coverage
+          path: e2e/php/coverage/clover.xml
+          if-no-files-found: warn
+
+      - name: Report Go binding coverage
+        id: go-binding-coverage
+        if: >-
+          ${{ !cancelled() && matrix.lang == 'go' &&
+              (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
+        shell: bash
+        working-directory: e2e/go
+        env:
+          GO_E2E_OUTCOME: ${{ steps.run-e2e.outcome }}
+        run: |
+          profile="$RUNNER_TEMP/go-binding.coverprofile"
+          if [[ ! -s "$profile" ]]; then
+            if [[ "$GO_E2E_OUTCOME" == success ]]; then
+              echo "::error::Successful Go E2E run did not produce a coverage profile"
+              exit 1
+            fi
+            exit 0
+          fi
+          echo "profile-present=true" >> "$GITHUB_OUTPUT"
+          if ! grep -q '^github[.]com/xberg-io/xberg/packages/go/v2/' "$profile"; then
+            echo "::error::Go coverage profile contains no binding statements"
+            exit 1
+          fi
+          coverage="$(mise exec go -- go tool cover -func="$profile" | awk '$1 == "total:" {print $NF}')"
+          if [[ -z "$coverage" ]]; then
+            echo "::error::Go coverage report has no statement total"
+            exit 1
+          fi
+          printf '### Go binding E2E coverage\n\nStatement coverage for %s is **%s**\n' 'packages/go' "$coverage" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Go binding coverage profile
+        if: ${{ !cancelled() && matrix.lang == 'go' && steps.go-binding-coverage.outputs.profile-present == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-binding-coverage
+          path: ${{ runner.temp }}/go-binding.coverprofile
+          if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
       - name: Run Node binding tests

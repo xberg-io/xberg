@@ -104,6 +104,7 @@ jobs:
     needs: [smoke]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       issues: write
     steps:
       - name: Open the issue
@@ -112,6 +113,19 @@ jobs:
           VERSION: ${{ inputs.version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          set -euo pipefail
+          created_at=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')
+          marker="<!-- registry-smoke-run: $GITHUB_RUN_ID -->"
+          existing=$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/issues?state=all&since=$created_at&per_page=100" \
+            --jq ".[] | select(.pull_request == null and ((.body // \"\") | contains(\"$marker\"))) | .number")
+          if [[ -n "$existing" ]]; then
+            echo "Issue already filed for this run: $existing"
+            exit 0
+          fi
           gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "Registry install smoke failed for ${VERSION}" \
-            --body "At least one language could not install ${VERSION} from its registry and extract a document: ${RUN_URL}"
+            --title "ci(release): registry install smoke failed for ${VERSION}" \
+            --label bug --label ci --assignee Goldziher \
+            --body "At least one language could not install ${VERSION} from its registry and extract a document: ${RUN_URL}
+
+          $marker"

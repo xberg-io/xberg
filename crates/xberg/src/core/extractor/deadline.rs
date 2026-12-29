@@ -17,7 +17,7 @@ pub(super) type TimedWork<'a> = Pin<Box<dyn Future<Output = Result<ExtractedDocu
 ///
 /// `config` must be the one `time_limit::for_entry_point` built, whose token the grace
 /// signals.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(super) async fn run_with_time_limit(
     config: &ExtractionConfig,
     mut work: TimedWork<'_>,

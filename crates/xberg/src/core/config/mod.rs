@@ -83,7 +83,7 @@ pub use ocr::{
 };
 // Crate-internal only: the best-effort pipeline selection policy is derived from `OcrConfig`
 // and threaded through OCR internals, deliberately not part of the public/binding-facing API (#1341).
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) use ocr::OcrPipelineSelection;
 pub use page::PageConfig;
 pub use pdf::{HierarchyConfig, PdfBackend, PdfConfig, PlanRegionConfig};

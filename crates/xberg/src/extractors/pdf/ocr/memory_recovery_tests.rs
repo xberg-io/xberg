@@ -278,7 +278,7 @@ async fn run_case_with_thresholds(
             document,
             #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
             stored_scan: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             orientation_retry: None,
         }),
     ))
@@ -516,7 +516,7 @@ async fn run_case_with_explicit_caps(
             document: doc,
             #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
             stored_scan: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             orientation_retry: None,
         }),
     ))

@@ -142,7 +142,7 @@ fn should_classify_openai_endpoints_by_hostname() {
 /// hint for OpenAI's own hostname, and that hint through the same `ManagedClient` puts the bare
 /// model on the wire. Only the transport is redirected to the loopback mock, after the hint is
 /// chosen.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn should_send_the_bare_model_when_an_openai_endpoint_selects_the_openai_hint() {
     use liter_llm::{ChatCompletionRequest, LlmClient, Message, UserContent, UserMessage};

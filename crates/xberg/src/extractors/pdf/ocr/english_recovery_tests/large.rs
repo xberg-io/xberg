@@ -66,7 +66,7 @@ async fn extract(route: &str, source: &source::Source, config: &ExtractionConfig
                 document: &source.document,
                 #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
                 stored_scan: None,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 orientation_retry: None,
             }),
         )

@@ -773,7 +773,7 @@ fn wordperfect_header_table_keeps_its_place_among_the_header_paragraphs() {
     assert!(table < caption, "table before the caption that follows it");
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn extract_path_matches_extract_content_on_fixtures() {
     use crate::core::config::ExtractionConfig;
@@ -809,7 +809,7 @@ async fn extract_path_matches_extract_content_on_fixtures() {
     assert_eq!(compared, 4);
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn extract_path_enforces_the_size_limit_and_reports_a_missing_file() {
     use crate::core::config::ExtractionConfig;

@@ -36,6 +36,26 @@ fn main() {
     configure_static_pdfium();
     println!("cargo::rustc-check-cfg=cfg(coverage)");
 
+    // Alef evaluates Cargo feature gates when generating bindings. Keep the explicit
+    // feature and target predicates on public and binding-annotated items.
+    println!("cargo::rustc-check-cfg=cfg(ocr_native)");
+    if std::env::var_os("CARGO_FEATURE_OCR").is_some()
+        && std::env::var_os("CARGO_CFG_TARGET_ARCH").is_some_and(|arch| arch != "wasm32")
+    {
+        println!("cargo::rustc-cfg=ocr_native");
+    }
+
+    println!("cargo::rustc-check-cfg=cfg(async_native)");
+    if std::env::var_os("CARGO_FEATURE_TOKIO_RUNTIME").is_some()
+        && std::env::var_os("CARGO_CFG_TARGET_ARCH").is_some_and(|arch| arch != "wasm32")
+    {
+        println!("cargo::rustc-cfg=async_native");
+    }
+    println!("cargo::rustc-check-cfg=cfg(pdf_ocr)");
+    if std::env::var_os("CARGO_FEATURE_PDF").is_some() && std::env::var_os("CARGO_FEATURE_OCR_PIPELINE").is_some() {
+        println!("cargo::rustc-cfg=pdf_ocr");
+    }
+
     println!("cargo::rustc-check-cfg=cfg(inference_ort)");
     if std::env::var_os("CARGO_FEATURE_ORT_BUNDLED").is_some()
         || std::env::var_os("CARGO_FEATURE_ORT_DYNAMIC").is_some()

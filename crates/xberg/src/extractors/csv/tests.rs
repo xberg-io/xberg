@@ -667,7 +667,7 @@ async fn quoted_csv_output_is_pinned() {
     assert_eq!(crate::rendering::render_plain(&result), PINNED_QUOTED_PLAIN);
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn csv_from_a_path_matches_the_in_memory_extraction() {
     let directory = tempfile::tempdir().unwrap();
@@ -752,7 +752,7 @@ fn test_non_utf8_bom_is_stripped_once() {
     assert!(!decoded.starts_with('\u{FEFF}'), "{decoded:?}");
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn test_extract_shared_matches_extract_content() {
     let mut csv = String::from("id,name\n");

@@ -82,7 +82,7 @@ async fn run_extractive(
 ) -> Result<()> {
     // The time limit can fire while the summary is computed off the async worker; counting as a page
     // loop makes it wait for the document instead of discarding it.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let _stoppable = config
         .runtime
         .cancel_token
@@ -224,7 +224,7 @@ mod tests {
         Deep learning is a subset of machine learning. \
         Neural networks are inspired by the human brain.";
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn large_text_summarized_off_the_worker_matches_the_inline_summary() {
         let content = format!("{PARAGRAPH} ").repeat(400);
