@@ -1,4 +1,7 @@
-//! Archive extractors for ZIP, TAR, 7z, and GZIP formats.
+//! Archive extractors for ZIP, TAR, 7z, GZIP, and stored RAR5.
+
+mod rar;
+pub(crate) use rar::Rar5Extractor;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;

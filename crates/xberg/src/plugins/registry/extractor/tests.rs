@@ -975,6 +975,7 @@ mod offload {
         "pdf-extractor",
         "plain-text-extractor",
         "pst-extractor",
+        "rar5-extractor",
         "rtf-extractor",
         "shapefile-bundle-extractor",
         "sqlite-extractor",

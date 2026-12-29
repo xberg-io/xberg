@@ -369,6 +369,9 @@ const ODF_OFFICE_NAMESPACE: &str = "urn:oasis:names:tc:opendocument:xmlns:office
 #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
 const ZIP_MIME_TYPE: &str = "application/zip";
 
+pub(crate) const RAR_MIME_TYPE: &str = "application/vnd.rar";
+pub(crate) const RAR5_SIGNATURE: &[u8] = b"Rar!\x1a\x07\x01\x00";
+
 #[cfg(feature = "hwpx")]
 pub(crate) const HWPX_MIME_TYPE: &str = "application/haansofthwpx";
 pub(crate) const IWORK_PAGES_MIME_TYPE: &str = "application/x-iwork-pages-sffpages";
@@ -955,6 +958,11 @@ static FORMATS: &[FormatEntry] = &[
         extensions: &["tzst"],
         mime_type: TAR_ZSTD_MIME_TYPE,
         aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["rar"],
+        mime_type: RAR_MIME_TYPE,
+        aliases: &["application/x-rar-compressed", "application/x-rar"],
     },
     FormatEntry {
         extensions: &["7z"],
@@ -2241,6 +2249,9 @@ fn detect_mime_type_from_bytes_with_inspection(
 ) -> Result<String> {
     if content.len() >= 18 && content.starts_with(b"ARROW1") && content.ends_with(b"ARROW1") {
         return Ok("application/vnd.apache.arrow.file".to_string());
+    }
+    if content.starts_with(RAR5_SIGNATURE) {
+        return Ok(RAR_MIME_TYPE.to_owned());
     }
     if content.starts_with(b"ITSF") {
         return Ok("application/vnd.ms-htmlhelp".to_string());
