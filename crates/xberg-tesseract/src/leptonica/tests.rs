@@ -663,3 +663,24 @@ fn gray_from_raw_rgb_rejects_what_from_raw_rgb_rejects() {
         assert!(matches!(err, TesseractError::InvalidImageData), "{width}x{height}");
     }
 }
+
+#[test]
+fn cancellable_grayscale_copy_respects_size_and_row_cancellation() {
+    use std::cell::Cell;
+
+    let image = Pix::from_grayscale_bytes(&[10, 20, 30, 40, 50, 60], 3, 2).expect("gray raster");
+    assert!(image.grayscale_bytes_cancellable(5, &|| false).is_err());
+    assert_eq!(
+        image.grayscale_bytes_cancellable(6, &|| false).expect("copy"),
+        Some(vec![10, 20, 30, 40, 50, 60])
+    );
+    let checks = Cell::new(0);
+    let stopped = || {
+        checks.set(checks.get() + 1);
+        checks.get() >= 3
+    };
+    assert_eq!(
+        image.grayscale_bytes_cancellable(6, &stopped).expect("cancelled copy"),
+        None
+    );
+}

@@ -85,32 +85,32 @@ url = "https://github.com/Goldziher/adrlint/releases/download/v0.5.5/adrlint-x86
 url_api = "https://api.github.com/repos/Goldziher/adrlint/releases/assets/917543142"
 
 [[tools."github:Goldziher/poly"]]
-version = "0.40.0"
+version = "0.40.1"
 backend = "github:Goldziher/poly"
-specifiers = ["0.40.0"]
+specifiers = ["0.40.1"]
 
 [tools."github:Goldziher/poly"."platforms.linux-arm64"]
-checksum = "sha256:19ef795013307d39c01ee4a8b647a91c5401ba613c601bf2ccb806a01a53c799"
-url = "https://github.com/Goldziher/poly/releases/download/v0.40.0/poly-0.40.0-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/939985374"
+checksum = "sha256:ce09926b29890758d5112888c327bf55388548962ef880422beecca84e8a9965"
+url = "https://github.com/Goldziher/poly/releases/download/v0.40.1/poly-0.40.1-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/942921695"
 provenance = "github-attestations"
 
 [tools."github:Goldziher/poly"."platforms.linux-x64"]
-checksum = "sha256:5f499534e740351b9bfbf93c59b8cfee163f04b355cd34a82726021633bf8f70"
-url = "https://github.com/Goldziher/poly/releases/download/v0.40.0/poly-0.40.0-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/939997315"
+checksum = "sha256:4a8edabb553c0e722722ff27587b0681a14a072006dc6bfd2ccd96f4aa28e5fe"
+url = "https://github.com/Goldziher/poly/releases/download/v0.40.1/poly-0.40.1-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/942898086"
 provenance = "github-attestations"
 
 [tools."github:Goldziher/poly"."platforms.macos-arm64"]
-checksum = "sha256:ff491803ccc9c9fe8a0075036c47f7b831cfe5fddc66ca92053f09f4b7cfbbb7"
-url = "https://github.com/Goldziher/poly/releases/download/v0.40.0/poly-0.40.0-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/940031038"
+checksum = "sha256:57f5a55fdcbf3e29afe84484fca0a40b09956f1ce8af599a3686ecaac8dd3ddf"
+url = "https://github.com/Goldziher/poly/releases/download/v0.40.1/poly-0.40.1-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/942902546"
 provenance = "github-attestations"
 
 [tools."github:Goldziher/poly"."platforms.windows-x64"]
-checksum = "sha256:875a9eba56aa3ce461766215bef3d7a3270898232af3c8faac4014b6c4c7c00e"
-url = "https://github.com/Goldziher/poly/releases/download/v0.40.0/poly-0.40.0-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/940007796"
+checksum = "sha256:9c0fc42c26c88283f45ef82d91d1944365641f65b14ccbedb6109483532b80db"
+url = "https://github.com/Goldziher/poly/releases/download/v0.40.1/poly-0.40.1-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/942913186"
 provenance = "github-attestations"
 
 [[tools."github:rust-fuzz/cargo-fuzz"]]
@@ -346,32 +346,32 @@ checksum = "sha256:d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37d
 url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip"
 
 [[tools.pnpm]]
-version = "12.30.1"
+version = "12.31.0"
 backend = "aqua:pnpm/pnpm"
-specifiers = ["12.30.1"]
+specifiers = ["12.31.0"]
 
 [tools.pnpm."platforms.linux-arm64"]
-checksum = "sha256:678a1e17b3c7e2c47222b6b0c64e461bac9aa5a392c093fe86842591a9c48322"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/894790867"
+checksum = "sha256:5bc2b54b4840527a9490445953c73c15613042f90a17a046aa80d01ea7677327"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.31.0/pnpm-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/937693180"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.linux-x64"]
-checksum = "sha256:49bb526fbc273538be733746d044ac016f20b12c74bf57dd35f5296c433ca2c2"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/894790856"
+checksum = "sha256:d944b01e5fd762fef32b70e8ffcfbf52ff59d3c4d68f3c0b0122a4d24ca07c6a"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.31.0/pnpm-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/937693412"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.macos-arm64"]
-checksum = "sha256:b122680cd2a0c6278567d03318348d4bc7236f59d51b4e875ee433386a6df747"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-darwin-arm64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/894790862"
+checksum = "sha256:c8163d4856716a7bd40c0048901d6203e139da62bc113339182fdfdeed9270f9"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.31.0/pnpm-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/937693178"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.windows-x64"]
-checksum = "sha256:90e7697be80a6ccc0d34cdd5cf69594060979a920553e4e0f8459edb44cd05ac"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.30.1/pnpm-win32-x64.zip"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/894790860"
+checksum = "sha256:2ea653d3624705a915eb0e3b142909c54fd0fd49ab0398e3e5fff78f464bff31"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.31.0/pnpm-win32-x64.zip"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/937693541"
 provenance = "github-attestations"
 
 [[tools.python]]

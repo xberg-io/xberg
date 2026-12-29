@@ -205,7 +205,7 @@ where
 {
     let extraction = crate::core::extractor::cacheability::inherit(extraction);
     let extraction = crate::core::extractor::inherit_slot(extraction);
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let extraction = crate::engine::seams::inherit_progress(extraction);
     let handle = runtime.clone();
     crate::core::runtime::run_blocking(&runtime, config.runtime.cancel_token.as_ref(), move |_| {

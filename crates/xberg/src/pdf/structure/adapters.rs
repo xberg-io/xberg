@@ -3,7 +3,7 @@
 // `types` is used by the OCR conversion helpers (`feature = "ocr"`) and by the
 // unused when only `ocr-pipeline` is on without `layout-detection`, as in the
 // WASM `ocr-wasm` feature set.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 use super::types;
 
 /// Separate points-per-pixel scale factors for [`resolve_ocr_font_size_pt`]'s two
@@ -32,7 +32,7 @@ use super::types;
 /// DPI's points-per-pixel ratio (~2.08x at 150 DPI) and pushing ordinary intra-line
 /// ascender/descender variance over the heading heuristic's `MIN_HEADING_FONT_GAP`,
 /// breaking paragraphs mid physical line.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OcrFontSizeScale {
     bbox_points_per_pixel: f32,
@@ -41,10 +41,10 @@ pub(crate) struct OcrFontSizeScale {
 
 /// Scale to apply to a value that is already in the target unit (PDF points): a
 /// genuine no-op, not a magic number picked for effect.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const NO_OP_POINTS_PER_PIXEL: f32 = 1.0;
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 impl OcrFontSizeScale {
     /// `element.bbox` and `element.ocr_geometry` are both still in the same unit
     /// space (raw OCR raster pixels on the pure-OCR route, or already-uniform test
@@ -79,7 +79,7 @@ impl OcrFontSizeScale {
 ///
 /// Coordinates are in image-space (y=0 at top) and are flipped to PDF-space
 /// (y=0 at bottom) using `page_height_px`.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[allow(dead_code)]
 pub(crate) fn ocr_doc_to_paragraphs(
     doc: &crate::types::internal::InternalDocument,
@@ -138,12 +138,12 @@ pub(crate) fn ocr_doc_to_paragraphs(
 /// Largest gap between two lines of one caption, as a share of the upper line's height. A sparse
 /// read sets the lines of docling page 9's Figure 4 caption 0.18 line heights apart; a paragraph
 /// break is at least a blank line. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const MAX_CAPTION_LINE_GAP: f32 = 0.6;
 
 /// Largest left-edge offset, and largest height difference, between two lines of one caption, as
 /// a share of the upper line's height.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const MAX_CAPTION_LINE_DRIFT: f32 = 0.5;
 
 /// The box of a lone OCR line that opens a figure or table caption (`Figure 4: ...`).
@@ -151,7 +151,7 @@ const MAX_CAPTION_LINE_DRIFT: f32 = 0.5;
 /// A read that gives each line its own block (a sparse Tesseract read, PSM 11, does so for every
 /// line) has nothing else to join a caption's wrapped lines into one paragraph, so this applies to
 /// any lone-line block. A block that already holds several lines keeps its own grouping. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn opens_ocr_caption(paragraph: &types::PdfParagraph) -> Option<(f32, f32, f32, f32)> {
     (!paragraph.text.contains('\n')
         && !paragraph.is_list_item
@@ -164,7 +164,7 @@ fn opens_ocr_caption(paragraph: &types::PdfParagraph) -> Option<(f32, f32, f32, 
 /// a lone line set at the caption's left edge and size, directly beneath it, that opens no caption
 /// or list item of its own. A list block split into items leaves `is_list_item` unset, so the
 /// marker itself is checked.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn caption_continuation(above: (f32, f32, f32, f32), below: &types::PdfParagraph) -> Option<(f32, f32, f32, f32)> {
     let line = below.block_bbox?;
     let height = above.3 - above.1;
@@ -183,7 +183,7 @@ fn caption_continuation(above: (f32, f32, f32, f32), below: &types::PdfParagraph
 
 /// hOCR `x_fsize` attribute key, mirroring `ocr::hocr_parser::HOCR_FONT_SIZE_ATTRIBUTE`
 /// (not imported directly to keep this module's feature-gate surface self-contained).
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const HOCR_FONT_SIZE_ATTRIBUTE: &str = "x_fsize";
 
 /// hOCR bold/italic fraction attribute keys, mirroring
@@ -196,22 +196,22 @@ const HOCR_FONT_SIZE_ATTRIBUTE: &str = "x_fsize";
 /// Each value is the fraction (0.0-1.0) of words in the hOCR block that Tesseract
 /// reported as bold/italic, not a boolean -- a block is a mix of words, not a single
 /// style.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const HOCR_BOLD_FRACTION_ATTRIBUTE: &str = "x_bold_fraction";
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const HOCR_ITALIC_FRACTION_ATTRIBUTE: &str = "x_italic_fraction";
 
 /// A block counts as bold/italic once more than half its words carry that style,
 /// mirroring the majority-vote convention already used for native-PDF segments
 /// (`pdf::structure::pipeline`'s `is_bold = ... .count() > segments.len() / 2`).
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const STYLE_MAJORITY_FRACTION: f32 = 0.5;
 
 /// Resolve block-level bold/italic flags for an OCR-produced text element from its
 /// hOCR fraction attributes, defaulting to `(false, false)` when the attribute is
 /// absent (sceptre, paddle) or unparseable (defensive: never panics on a malformed
 /// value).
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn resolve_ocr_style_flags(element: &crate::types::internal::InternalElement) -> (bool, bool) {
     let attrs = element.attributes.as_ref();
     let is_majority = |attribute: &str| {
@@ -229,7 +229,7 @@ fn resolve_ocr_style_flags(element: &crate::types::internal::InternalElement) ->
 
 /// Fallback font size (points) when neither an `x_fsize` attribute nor a usable
 /// bbox height is available. Matches the constant every call site hardcoded before.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const DEFAULT_OCR_FONT_SIZE_PT: f32 = 12.0;
 
 /// A/B switch for the block-median font-size resolution described on
@@ -255,14 +255,14 @@ const DEFAULT_OCR_FONT_SIZE_PT: f32 = 12.0;
 /// `true` and [`ocr_block_median_font_sizes`] resumes producing entries, so
 /// every element goes back through the block-median path -- no other line of
 /// this module needs to change, and no call site does either.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const RESOLVE_OCR_FONT_SIZE_PER_BLOCK: bool = false;
 
 /// A block needs at least this many measurable fragments before a median is worth
 /// taking. At one sample the median is the sample, so the entry would be an exact
 /// identity; requiring two keeps "nothing to stabilise" structurally distinct from
 /// "stabilised" instead of relying on that identity holding.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const MIN_BLOCK_FRAGMENTS_FOR_MEDIAN: usize = 2;
 
 /// The hOCR `x_fsize` font size (points) an element carries, if any.
@@ -271,7 +271,7 @@ const MIN_BLOCK_FRAGMENTS_FOR_MEDIAN: usize = 2;
 /// writes one value per `ocr_par`, so every fragment of a Tesseract block already
 /// reports the *same* number. That is exactly the within-block stability the median
 /// below manufactures for the geometric backends.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn hocr_font_size_pt(element: &crate::types::internal::InternalElement) -> Option<f32> {
     element
         .attributes
@@ -290,7 +290,7 @@ fn hocr_font_size_pt(element: &crate::types::internal::InternalElement) -> Optio
 /// sizes, not over raw pixel heights, so the two are directly comparable and the
 /// `None` case is excluded from the sample set rather than entering it as
 /// [`DEFAULT_OCR_FONT_SIZE_PT`].
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn geometric_ocr_font_size_pt(
     element: &crate::types::internal::InternalElement,
     block_bbox: Option<(f32, f32, f32, f32)>,
@@ -337,7 +337,7 @@ fn geometric_ocr_font_size_pt(
 /// this map. Elements with no `hocr_block_id` (and blocks under
 /// [`MIN_BLOCK_FRAGMENTS_FOR_MEDIAN`] measurable fragments) produce no entry, and
 /// their callers fall back to the unchanged per-fragment resolution.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn ocr_block_median_font_sizes(
     doc: &crate::types::internal::InternalDocument,
     page_height: f32,
@@ -379,7 +379,7 @@ fn ocr_block_median_font_sizes(
 /// an even count. Sorted with `f32::total_cmp` rather than `partial_cmp`: the input
 /// is already filtered to finite positives, and `total_cmp` is a total order, so
 /// this cannot panic on a stray NaN reaching it through a future edit.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn median_font_size_pt(values: &mut [f32]) -> Option<f32> {
     if values.is_empty() {
         return None;
@@ -420,7 +420,7 @@ fn median_font_size_pt(values: &mut [f32]) -> Option<f32> {
 /// pixel-space value would either swamp that constant into irrelevance (high-DPI
 /// rasters) or make it dominate spuriously (low-DPI rasters), silently mis-tuning
 /// heading promotion either way.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn resolve_ocr_font_size_pt(
     element: &crate::types::internal::InternalElement,
     block_bbox: Option<(f32, f32, f32, f32)>,
@@ -461,7 +461,7 @@ fn resolve_ocr_font_size_pt(
 /// Returns `None` for `OcrBoundingGeometry::Rectangle` (already axis-aligned by
 /// construction; Tesseract's proxy path already used `block_bbox` directly and is
 /// unaffected) so callers fall back to the existing `block_bbox`-height proxy.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn quad_edge_height_px(geometry: &crate::types::OcrBoundingGeometry) -> Option<f32> {
     let crate::types::OcrBoundingGeometry::Quadrilateral { points } = geometry else {
         return None;
@@ -475,7 +475,7 @@ fn quad_edge_height_px(geometry: &crate::types::OcrBoundingGeometry) -> Option<f
     (height.is_finite() && height > 0.0).then_some(height)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn point_distance(a: (u32, u32), b: (u32, u32)) -> f32 {
     let dx = a.0 as f32 - b.0 as f32;
     let dy = a.1 as f32 - b.1 as f32;
@@ -490,7 +490,7 @@ fn point_distance(a: (u32, u32), b: (u32, u32)) -> f32 {
 /// from the raw `InternalDocument`: every [`types::PdfLine`] built by the functions in
 /// this module carries exactly one `SegmentData` (see `make_ocr_pdf_line`), so this is
 /// a plain extraction, not a second conversion path.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn segments_from_ocr_pages(
     pages: &[Vec<types::PdfParagraph>],
 ) -> Vec<Vec<crate::pdf::hierarchy::SegmentData>> {
@@ -530,7 +530,7 @@ pub(crate) fn segments_from_ocr_pages(
         .collect()
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn hocr_block_id(element: &crate::types::internal::InternalElement) -> Option<&str> {
     const HOCR_BLOCK_ID_ATTRIBUTE: &str = "hocr_block_id";
     const MAX_HOCR_BLOCK_FRAGMENT_LINES: usize = 6;
@@ -547,7 +547,7 @@ fn hocr_block_id(element: &crate::types::internal::InternalElement) -> Option<&s
         .filter(|block_id| !block_id.is_empty())
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn merge_ocr_block_paragraph(current: &mut types::PdfParagraph, next: types::PdfParagraph) {
     current.text.push('\n');
     let offset = current.text.len();
@@ -573,7 +573,7 @@ fn merge_ocr_block_paragraph(current: &mut types::PdfParagraph, next: types::Pdf
 /// The VLM backend returns the model's markdown verbatim out of an HTTP JSON body
 /// (`crate::llm::vlm_ocr`), which routinely carries `\r\n`, and nothing on the way
 /// here rewrites it. Splitting raw would fold a whole page into one paragraph (#316).
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn ocr_text_to_paragraphs(text: &str) -> Vec<types::PdfParagraph> {
     crate::extraction::transform::normalize_line_endings(text)
         .split("\n\n")
@@ -688,7 +688,7 @@ fn permute_ocr_lines<T>(items: Vec<T>, order: &[usize]) -> Vec<T> {
         .collect()
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
+#[cfg(all(feature = "ocr-pipeline", feature = "layout-detection"))]
 pub(crate) fn promote_anchored_ordered_list_sequences(pages: &mut [Vec<types::PdfParagraph>]) {
     const MAX_INTERVENING_PARAGRAPHS: usize = 8;
 
@@ -733,7 +733,7 @@ pub(crate) fn promote_anchored_ordered_list_sequences(pages: &mut [Vec<types::Pd
     }
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
+#[cfg(all(feature = "ocr-pipeline", feature = "layout-detection"))]
 fn nonempty_paragraph_positions(pages: &[Vec<types::PdfParagraph>]) -> Vec<(usize, usize)> {
     pages
         .iter()
@@ -748,12 +748,12 @@ fn nonempty_paragraph_positions(pages: &[Vec<types::PdfParagraph>]) -> Vec<(usiz
         .collect()
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
+#[cfg(all(feature = "ocr-pipeline", feature = "layout-detection"))]
 fn anchored_numeric_list_value(paragraph: &types::PdfParagraph) -> Option<u16> {
     paragraph.is_list_item.then(|| numeric_list_value(paragraph)).flatten()
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
+#[cfg(all(feature = "ocr-pipeline", feature = "layout-detection"))]
 fn numeric_list_value(paragraph: &types::PdfParagraph) -> Option<u16> {
     let marker = super::list_marker::parse_ordered_list_marker(&paragraph.text)?;
     (marker.has_content && marker.has_separator)
@@ -761,7 +761,7 @@ fn numeric_list_value(paragraph: &types::PdfParagraph) -> Option<u16> {
         .flatten()
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
+#[cfg(all(feature = "ocr-pipeline", feature = "layout-detection"))]
 fn find_ordered_list_successor(
     pages: &[Vec<types::PdfParagraph>],
     positions: &[(usize, usize)],
@@ -784,7 +784,7 @@ fn find_ordered_list_successor(
     None
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
+#[cfg(all(feature = "ocr-pipeline", feature = "layout-detection"))]
 fn is_ordered_list_candidate(paragraph: &types::PdfParagraph) -> bool {
     paragraph.heading_level.is_none()
         && !paragraph.is_list_item
@@ -912,7 +912,7 @@ fn promote_second_line_to_title(lines: &mut [types::PdfParagraph], hint_indices:
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn trace_conversion(
     route: &'static str,
     doc: &crate::types::internal::InternalDocument,
@@ -980,7 +980,7 @@ fn trace_conversion(
 /// / `build_body_paragraph` construction already used by the layout route (including its
 /// marker-led space-join -- see `join_body_segment_text`'s doc comment for why that
 /// matters for rendering).
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn make_ocr_block_paragraphs(
     element: &crate::types::internal::InternalElement,
     page_height: f32,
@@ -1013,7 +1013,7 @@ fn make_ocr_block_paragraphs(
         .collect()
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn make_ocr_line_paragraphs(
     element: &crate::types::internal::InternalElement,
     page_height: f32,
@@ -1065,7 +1065,7 @@ fn make_ocr_line_paragraphs(
 /// The text the heading map counts for one line of an element of a merged page, or `None` when the
 /// element counts its own text. An element whose recorded text has another line count than the element
 /// counts its own text. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn heading_text_of_line(
     element: &crate::types::internal::InternalElement,
     line_index: usize,
@@ -1083,7 +1083,7 @@ fn heading_text_of_line(
     (line_index + 1 + lines.count() == line_count).then(|| Box::from(line))
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn pdf_block_bbox(element: &crate::types::internal::InternalElement, page_height: f32) -> Option<(f32, f32, f32, f32)> {
     element.bbox.as_ref().map(|bbox| {
         (
@@ -1095,7 +1095,7 @@ fn pdf_block_bbox(element: &crate::types::internal::InternalElement, page_height
     })
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn make_ocr_line_paragraph(
     text: &str,
     line_index: usize,
@@ -1342,7 +1342,7 @@ fn has_structural_override(paragraph: &types::PdfParagraph) -> bool {
 /// route (`make_ocr_block_paragraphs`): the layout-detection feature requirement was
 /// incidental, not deliberate -- this predicate is pure text, needs no layout input,
 /// and #713 found the non-layout OCR routes had no marker-splitting at all.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const MIN_LIST_MARKERS_TO_SPLIT: usize = 2;
 
 /// Flush an accumulated run of OCR-line paragraphs from the same layout region.
@@ -1378,7 +1378,7 @@ fn push_body_group(result: &mut Vec<types::PdfParagraph>, lines: Vec<types::PdfP
 /// belongs to. Below the threshold, `lines` is returned unsplit as the sole
 /// segment. Segments are built forward into a `Vec<Vec<_>>` in original order --
 /// no reversal, no `split_off`.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn split_body_group_at_list_markers(lines: Vec<types::PdfParagraph>) -> Vec<Vec<types::PdfParagraph>> {
     let marker_indices = lines
         .iter()
@@ -1427,7 +1427,7 @@ fn split_body_group_at_list_markers(lines: Vec<types::PdfParagraph>) -> Vec<Vec<
 /// Each line is trimmed before joining, and empty lines are dropped, so a line
 /// with trailing/leading whitespace (or a rare interior blank line) can't turn
 /// into a double space.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn join_body_segment_text(lines: &[types::PdfParagraph]) -> String {
     let marker_led = lines
         .first()
@@ -1454,7 +1454,7 @@ fn join_body_segment_text(lines: &[types::PdfParagraph]) -> String {
 /// produces: `pdf_lines` is collected only from this segment's lines, `block_bbox`
 /// unions only this segment's boxes, and `layout_class` takes the first non-`None`
 /// value within this segment (not the whole original group).
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn build_body_paragraph(lines: Vec<types::PdfParagraph>) -> Option<types::PdfParagraph> {
     let text = join_body_segment_text(&lines);
     if text.trim().is_empty() {
@@ -1553,7 +1553,7 @@ fn trim_blank_boundaries(mut lines: Vec<types::PdfParagraph>) -> Vec<types::PdfP
     lines
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn union_bboxes(lines: &[types::PdfParagraph]) -> Option<(f32, f32, f32, f32)> {
     lines
         .iter()
@@ -1852,7 +1852,7 @@ pub(crate) fn reattach_ocr_layout_list_markers(paragraphs: &mut Vec<types::PdfPa
 /// `heuristically_restructured_ocr_pages`'s "already structured" gate or regress
 /// heading detection: callers run it entirely outside that gate, as a fallback
 /// pass alongside `apply_ocr_text_list_fallback`, never before it.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn reattach_detached_ocr_list_markers(
     paragraphs: &mut Vec<types::PdfParagraph>,
     page_rotation_degrees: u32,
@@ -1951,7 +1951,7 @@ fn accepts_marker_run_body(paragraph: &types::PdfParagraph) -> bool {
     body_words >= super::pipeline::DETACHED_MARKER_MIN_BODY_WORDS
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn make_ocr_paragraph(
     text: String,
     lines: Vec<types::PdfLine>,
@@ -1977,7 +1977,7 @@ fn make_ocr_paragraph(
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[allow(clippy::too_many_arguments)]
 fn make_ocr_pdf_line(
     text: &str,

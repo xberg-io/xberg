@@ -1282,7 +1282,7 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
 /// through `run_ocr_pipeline` to the stage's OCR call, the `RequiresUpright` backend
 /// receives the raw landscape MediaBox raster (width > height, per the #530 invariant) and
 /// no `page_rotation_degrees` in `backend_options`, so both assertions below fail.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[tokio::test]
 async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_backend() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
@@ -1442,7 +1442,7 @@ async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_ba
     );
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[tokio::test]
 async fn selected_page_pipeline_keeps_whole_document_scan_hints() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
@@ -1574,7 +1574,7 @@ async fn selected_page_pipeline_keeps_whole_document_scan_hints() {
 /// font sizes vary across the page (`dominant_font_size` was hardcoded to `12.0`
 /// for every OCR paragraph). This must fail against that code: it asserts both a
 /// `Heading` and a `ListItem` element are present.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn heuristically_restructured_ocr_pages_promotes_headings_and_lists_for_markdown() {
     let pages = heading_and_list_ocr_pages();
@@ -1606,7 +1606,7 @@ fn heuristically_restructured_ocr_pages_promotes_headings_and_lists_for_markdown
 /// its pre-existing, unstructured assembly and Plain-format output stays
 /// byte-identical to before WP-A. A version of the fix that forgot the
 /// `output_format` gate (ran the heuristic unconditionally) would fail this.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn heuristically_restructured_ocr_pages_is_noop_for_plain_output() {
     let pages = heading_and_list_ocr_pages();
@@ -1618,7 +1618,7 @@ fn heuristically_restructured_ocr_pages_is_noop_for_plain_output() {
     assert!(heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &config).is_none());
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn heuristically_restructured_ocr_pages_applies_explicit_content_filter_to_plain_output() {
     let pages = heading_and_list_ocr_pages();
@@ -1637,7 +1637,7 @@ fn heuristically_restructured_ocr_pages_applies_explicit_content_filter_to_plain
 /// instead of adding to it (the ML-layout OCR route already measures correct
 /// headings on the reference fixture; this test only pins the *skip*, not that
 /// route's own output).
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn heuristically_restructured_ocr_pages_skips_when_already_layout_classified() {
     let mut pages = heading_and_list_ocr_pages();
@@ -1648,7 +1648,7 @@ fn heuristically_restructured_ocr_pages_skips_when_already_layout_classified() {
     assert!(heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &config).is_none());
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn heuristically_restructured_ocr_pages_filters_already_classified_pages_when_requested() {
     let mut pages = heading_and_list_ocr_pages();
@@ -1666,7 +1666,7 @@ fn heuristically_restructured_ocr_pages_filters_already_classified_pages_when_re
 /// numbers, and the retention gate, which needs every OCR character back, then discarded the
 /// pass and all 22 headings it found. OCR text keeps its page numbers, so the headings stay.
 /// The native control proves the folios sit where page-number validation deletes them.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn heuristically_restructured_ocr_pages_keeps_folios_and_the_headings_found() {
     let pages = folio_footed_ocr_pages();
@@ -1714,7 +1714,7 @@ fn heuristically_restructured_ocr_pages_keeps_folios_and_the_headings_found() {
 /// the caller's fallback, discarding every paragraph of prose the page actually
 /// had. This must fail against that code: it asserts the prose surrounding the
 /// table survives whenever this function accepts its own restructured document.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn heuristically_restructured_ocr_pages_preserves_prose_around_a_bare_text_table() {
     let page_text = "Before the table, prose explains what follows.\n\n\
@@ -1773,7 +1773,7 @@ fn heuristically_restructured_ocr_pages_preserves_prose_around_a_bare_text_table
 /// makes the combined reconstruction non-empty, so accepting it would silently discard
 /// only the second page's prose. The heuristic must decline the combined reconstruction
 /// and let the caller's per-page text fallback preserve both pages. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn heuristically_restructured_ocr_pages_rejects_mixed_document_when_one_page_loses_prose() {
     let structured_page = heading_and_list_ocr_pages().remove(0);

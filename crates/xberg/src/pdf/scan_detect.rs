@@ -172,7 +172,7 @@ const POINTS_PER_INCH: f64 = 72.0;
 ///
 /// Overlapping images are summed, not unioned, so this is an upper bound: it may
 /// over-select a page for inspection, never under-select one.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn image_coverage(doc: &PdfDocument, page_index: usize) -> Option<f32> {
     page_raster_geometry(doc, page_index).map(|raster| raster.coverage)
 }
@@ -234,7 +234,7 @@ pub(crate) fn full_page_raster_density(doc: &PdfDocument, page_index: usize) -> 
 /// Whether the page's rasters cover at least [`OCR_SCAN_COVERAGE_MIN`] of it, the least a scan
 /// covers, inset or whole-page. The text layer is not consulted: a page that carries a scan is
 /// a scan to the OCR engine whatever text is drawn over it. No pixel data is decoded.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn carries_scan_raster(doc: &PdfDocument, page_index: usize) -> bool {
     image_coverage(doc, page_index).is_some_and(|coverage| coverage >= OCR_SCAN_COVERAGE_MIN)
 }

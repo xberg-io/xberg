@@ -23,7 +23,7 @@ sha256_of() {
 
 # Same precedence as hf-hub's cache discovery, which resolves the layout model offline. ~keep
 hub="${HF_HUB_CACHE:-${HUGGINGFACE_HUB_CACHE:-${HF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/huggingface}/hub}}"
-model="$hub/models--xberg-io--layout-models/snapshots/c6bf493e2f7b0b9a29a5870da9880c14e20ff0a3/rtdetr/model.onnx"
+model="$hub/models--xberg-io--layout-models/snapshots/127e2b5effb43c3fdcae9e5764019b92f67c9c92/rtdetr/model.onnx"
 if [[ ! -s $model ]]; then
   echo "Missing pinned RT-DETR model at $model. Stage it as in fixtures/repros/tall-scan-strips/README.md." >&2
   exit 1

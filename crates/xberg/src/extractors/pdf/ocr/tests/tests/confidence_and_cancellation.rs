@@ -3,7 +3,7 @@ use super::*;
 /// Supporting unit test for the ink sentinel (not a regression test -- the function is
 /// new in #1444). Pins the two contracts the guard depends on: an all-white raster reads
 /// as blank, and a raster carrying even a small mark does not.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn page_raster_is_blank_distinguishes_an_empty_raster_from_an_inked_one() {
     fn encode_png(img: &image::RgbImage) -> Vec<u8> {
@@ -51,7 +51,7 @@ fn page_raster_is_blank_distinguishes_an_empty_raster_from_an_inked_one() {
 }
 
 /// GH#1826: the warning must name the cause the trigger actually measured.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn xobject_fallback_warning_blames_the_rasterizer_only_when_the_raster_was_blank() {
     assert_eq!(
@@ -69,7 +69,7 @@ fn xobject_fallback_warning_blames_the_rasterizer_only_when_the_raster_was_blank
 /// GH#1826: the retry fires for a page carrying up to `MAX_INK_PROBE_TEXT_CHARS` of real
 /// text, so adopting its output on non-emptiness alone let one character of noise overwrite
 /// text the page OCR had already read.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn xobject_retry_text_is_adopted_only_when_it_reads_more_than_the_page_did() {
     assert!(!should_adopt_xobject_retry_text("Invoice 4471 total due", ""));
@@ -740,7 +740,7 @@ fn carry_page_ocr_payload_forward_keeps_the_frame() {
 
 /// GH#2064: a route-level failure gives one record for each page it was asked to read, and
 /// `recovered` follows the native text of that page.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn route_level_failure_reports_recovered_from_the_native_text_of_each_page() {
     use crate::types::{OcrPageFailure, PageBoundary};
@@ -779,7 +779,7 @@ fn route_level_failure_reports_recovered_from_the_native_text_of_each_page() {
 
 /// Repeated failures on one page make one record: the first error stays, and the page is
 /// recovered when any of its failures was.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
 #[test]
 fn repeated_failures_on_one_page_merge_into_one_record() {
     use crate::types::OcrPageFailure;

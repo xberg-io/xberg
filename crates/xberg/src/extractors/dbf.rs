@@ -4,7 +4,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::{SecurityError, SecurityLimits};
+use crate::extractors::security::{SecurityError, SecurityLimits, TableValidator};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -113,19 +113,19 @@ fn field_type_name(value: &dbase::FieldValue) -> &'static str {
 /// filesystem access to find it. A document with memo fields but no sidecar
 /// fails outright (matches the underlying `dbase` crate's behavior). Reading
 /// from a real path goes through [`parse_dbf_with_memo`] instead (#109).
-fn parse_dbf(content: &[u8]) -> Result<DbfParsed> {
+fn parse_dbf(content: &[u8], limits: &SecurityLimits) -> Result<DbfParsed> {
     let reader = dbase::Reader::new(Cursor::new(content))
         .map_err(|e| crate::XbergError::parsing(format!("Failed to open dBASE file: {e}")))?;
-    parse_dbf_records(reader)
+    parse_dbf_records(reader, limits)
 }
 
 /// Parse a dBASE file together with its memo sidecar, resolving `Memo` fields
 /// to their actual text instead of failing on `MissingMemoFile` (#109).
-fn parse_dbf_with_memo(content: &[u8], memo: &[u8]) -> Result<DbfParsed> {
+fn parse_dbf_with_memo(content: &[u8], memo: &[u8], limits: &SecurityLimits) -> Result<DbfParsed> {
     let reader = dbase::ReaderBuilder::new()
         .build_with_memo(Cursor::new(content), Cursor::new(memo))
         .map_err(|e| crate::XbergError::parsing(format!("Failed to open dBASE file with memo: {e}")))?;
-    parse_dbf_records(reader)
+    parse_dbf_records(reader, limits)
 }
 
 /// One record's values in field-declaration order.
@@ -150,30 +150,31 @@ impl dbase::ReadableRecord for OrderedRecord {
 }
 
 /// Shared record-reading logic for both the memo-less and memo-aware readers.
-fn parse_dbf_records<T: Read + Seek>(mut reader: dbase::Reader<T>) -> Result<DbfParsed> {
+fn parse_dbf_records<T: Read + Seek>(mut reader: dbase::Reader<T>, limits: &SecurityLimits) -> Result<DbfParsed> {
+    let mut budget = TableValidator::new(limits.max_table_cells);
+    let field_count = reader.fields().len();
+    budget.add_cells(field_count)?;
     let field_names: Vec<String> = reader.fields().iter().map(|f| f.name().to_string()).collect();
-
-    let records = reader
-        .iter_records_as::<OrderedRecord>()
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|e| crate::XbergError::parsing(format!("Failed to read dBASE records: {e}")))?;
-
-    let record_count = records.len();
-
-    let mut field_types: Vec<String> = vec!["Unknown".to_string(); field_names.len()];
-    let mut rows: Vec<Vec<String>> = Vec::with_capacity(records.len());
-    let mut first_row = true;
-
-    for OrderedRecord(values) in records {
-        let mut row = Vec::with_capacity(field_names.len());
+    let mut field_types: Vec<String> = vec!["Unknown".to_string(); field_count];
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut record_count = 0;
+    for record in reader.iter_records_as::<OrderedRecord>() {
+        let OrderedRecord(values) =
+            record.map_err(|e| crate::XbergError::parsing(format!("Failed to read dBASE records: {e}")))?;
+        if field_count == 0 {
+            record_count += 1;
+            continue;
+        }
+        budget.add_cells(field_count)?;
+        let mut row = Vec::with_capacity(field_count);
         for (col_idx, v) in values.into_iter().enumerate() {
-            if first_row && col_idx < field_types.len() {
+            if record_count == 0 && col_idx < field_types.len() {
                 field_types[col_idx] = field_type_name(&v).to_string();
             }
             row.push(field_value_to_string(&v));
         }
         rows.push(row);
-        first_row = false;
+        record_count += 1;
     }
 
     Ok(DbfParsed {
@@ -273,9 +274,10 @@ impl InternalDocumentExtractor for DbfExtractor {
         &self,
         content: &[u8],
         mime_type: &str,
-        _config: &ExtractionConfig,
+        config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let parsed = parse_dbf(content)?;
+        let limits = config.security_limits.clone().unwrap_or_default();
+        let parsed = parse_dbf(content, &limits)?;
         Ok(finish_dbf_document(&parsed, mime_type))
     }
 
@@ -291,9 +293,9 @@ impl InternalDocumentExtractor for DbfExtractor {
             Some(memo) => {
                 // The cache key describes the table file, not the sidecar beside it. ~keep
                 crate::core::extractor::cacheability::block_outer_result_publication();
-                parse_dbf_with_memo(&dbf_bytes, memo)?
+                parse_dbf_with_memo(&dbf_bytes, memo, &limits)?
             }
-            None => parse_dbf(&dbf_bytes)?,
+            None => parse_dbf(&dbf_bytes, &limits)?,
         };
         Ok(finish_dbf_document(&parsed, mime_type))
     }
@@ -431,7 +433,7 @@ mod tests {
         }
         let dbf_bytes = cursor.into_inner();
 
-        let parsed = parse_dbf(&dbf_bytes).unwrap();
+        let parsed = parse_dbf(&dbf_bytes, &SecurityLimits::default()).unwrap();
 
         assert_eq!(parsed.field_types, vec!["DateTime".to_string()]);
         assert_eq!(parsed.rows, vec![vec!["2024-03-15 09:30:05".to_string()]]);
@@ -479,7 +481,7 @@ mod tests {
     fn should_resolve_memo_text_when_sidecar_bytes_are_supplied() {
         let (dbf_bytes, dbt_bytes) = dbf_with_memo_fixture(b"This is the long memo body.");
 
-        let parsed = parse_dbf_with_memo(&dbf_bytes, &dbt_bytes).unwrap();
+        let parsed = parse_dbf_with_memo(&dbf_bytes, &dbt_bytes, &SecurityLimits::default()).unwrap();
 
         assert_eq!(parsed.field_types, vec!["Memo".to_string()]);
         assert_eq!(parsed.rows, vec![vec!["This is the long memo body.".to_string()]]);
@@ -492,7 +494,7 @@ mod tests {
     fn parse_dbf_without_memo_sidecar_fails_on_a_memo_field() {
         let (dbf_bytes, _dbt_bytes) = dbf_with_memo_fixture(b"unreachable");
 
-        assert!(parse_dbf(&dbf_bytes).is_err());
+        assert!(parse_dbf(&dbf_bytes, &SecurityLimits::default()).is_err());
     }
 
     /// Regression for #1968: `dbase::Record` stores a row in a freshly seeded
@@ -500,7 +502,7 @@ mod tests {
     /// from the header.
     #[test]
     fn should_keep_every_row_in_field_declaration_order() {
-        let parsed = parse_dbf(&stations_dbf()).unwrap();
+        let parsed = parse_dbf(&stations_dbf(), &SecurityLimits::default()).unwrap();
 
         assert_eq!(parsed.field_names, vec!["NAME", "RIDERS", "OPEN", "OPENED"]);
         let expected_rows: Vec<Vec<String>> = (1..=STATION_COUNT).map(expected_station_row).collect();
@@ -509,8 +511,26 @@ mod tests {
 
     #[test]
     fn should_report_field_types_in_field_declaration_order() {
-        let parsed = parse_dbf(&stations_dbf()).unwrap();
+        let parsed = parse_dbf(&stations_dbf(), &SecurityLimits::default()).unwrap();
 
+        assert_eq!(parsed.field_types, vec!["Character", "Numeric", "Logical", "Date"]);
+    }
+
+    #[test]
+    fn should_charge_header_and_active_records_to_the_table_budget() {
+        let mut bytes = stations_dbf();
+        let first_record = usize::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+        bytes[first_record] = b'*';
+        let limits = |max_table_cells| SecurityLimits {
+            max_table_cells,
+            ..SecurityLimits::default()
+        };
+
+        assert!(matches!(parse_dbf(&bytes, &limits(79)), Err(crate::XbergError::Security { .. })));
+        let parsed = parse_dbf(&bytes, &limits(80)).unwrap();
+        assert_eq!(parsed.record_count, 19);
+        assert_eq!(parsed.rows.len(), 19);
+        assert_eq!(parsed.rows[0], expected_station_row(2));
         assert_eq!(parsed.field_types, vec!["Character", "Numeric", "Logical", "Date"]);
     }
 
@@ -531,7 +551,7 @@ mod tests {
             }],
         );
 
-        let parsed = parse_dbf(&dbf_bytes).unwrap();
+        let parsed = parse_dbf(&dbf_bytes, &SecurityLimits::default()).unwrap();
 
         assert_eq!(parsed.field_names, vec!["CODE", "CODE"]);
         assert_eq!(parsed.rows, vec![vec!["first".to_string(), "second".to_string()]]);

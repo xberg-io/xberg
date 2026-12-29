@@ -85,7 +85,8 @@ async fn retry_order_read(
     }
     match read {
         Some(Ok(candidate)) if !stop_retry(cancel) => {
-            if regroup::regroup(plugins, &mut baseline, &candidate, backend, frame) {
+            if let Some(plan) = regroup::plan(plugins, &baseline, &candidate, backend, frame) {
+                plan.apply(&mut baseline);
                 return Ok((baseline, None));
             }
             if let Some(order) = ordering::plan(plugins, &baseline, &candidate, backend, frame, cancel) {

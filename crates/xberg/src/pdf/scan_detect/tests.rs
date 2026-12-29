@@ -864,7 +864,7 @@ fn inset_raster_with_more_than_four_hundred_mapped_artifact_glyphs_is_a_figure()
 /// A page carries a scan when its rasters cover at least a quarter of it, whatever its text
 /// layer: a whole-page raster, an inset one, one covering exactly a quarter, and an inset one
 /// under twenty lines of mapped text all do; a raster under a quarter of the page and a page without images do not.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn carries_scan_raster_reads_raster_coverage_only() {
     let page = |coverage: f32, text_lines: usize| {
