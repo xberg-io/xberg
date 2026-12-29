@@ -201,11 +201,19 @@ pub(super) fn line_stands_apart(current: &PdfParagraph, next: &PdfParagraph) -> 
             .filter(|segment| !segment.text.trim().is_empty())
             .all(|segment| (segment.font_size - size).abs() <= SAME_SIZE_TOLERANCE_PT)
     });
+    let line_has_phrase = line
+        .segments
+        .iter()
+        .flat_map(|segment| segment.text.split_whitespace())
+        .filter(|word| word.chars().any(char::is_alphabetic))
+        .take(2)
+        .count()
+        == 2;
     pitch > 0.0
         && baseline - first_baseline >= pitch * APART_PITCH_FACTOR
         && line_words >= 2
         && line_has_letter
         && next_opens_with_letter
-        && line_single_size
+        && (line_single_size || line_has_phrase)
         && (left - next_left >= size * APART_INDENT_FONT_FACTOR || right + word_width <= first_right.max(second_right))
 }
