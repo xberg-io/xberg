@@ -26,7 +26,10 @@ SH
 }
 
 @test "linux OCR stack should_reject_corrupt_archive_before_tar_or_cmake" {
-	xberg_stub curl 'while [ "$1" != -o ]; do shift; done; printf corrupt >"$2"'
+	xberg_stub curl \
+		'if [ "$*" = "--retry-all-errors --version" ]; then exit 2; fi' \
+		'[ "$*" = "--retry 8 --retry-max-time 300 --max-time 300 -fsSL -o $XBERG_WORK/fake.tar.gz https://example.invalid/source" ] || exit 98' \
+		'printf corrupt >"$9"'
 	xberg_stub tar 'touch "$XBERG_WORK/extracted"'
 	xberg_stub cmake 'touch "$XBERG_WORK/compiled"'
 	run bash -euo pipefail -c 'source "$1"; work_dir="$2"; ocr_build_source fake 1 https://example.invalid/source 0000000000000000000000000000000000000000000000000000000000000000' _ "$SCRIPT" "$XBERG_WORK"
@@ -37,7 +40,10 @@ SH
 }
 
 @test "linux OCR stack should_stop_before_cmake_when_the_layout_patch_does_not_apply" {
-	xberg_stub curl 'while [ "$1" != -o ]; do shift; done; printf archive >"$2"'
+	xberg_stub curl \
+		'if [ "$*" = "--retry-all-errors --version" ]; then exit 0; fi' \
+		'[ "$*" = "--retry 8 --retry-max-time 300 --retry-all-errors --max-time 300 -fsSL -o $XBERG_WORK/tesseract.tar.gz https://example.invalid/source" ] || exit 98' \
+		'printf archive >"${10}"'
 	xberg_stub sha256sum 'cat >/dev/null'
 	xberg_stub tar 'mkdir -p "$XBERG_WORK/tesseract-5.5.6/src/textord"; echo changed >"$XBERG_WORK/tesseract-5.5.6/src/textord/ccnontextdetect.cpp"'
 	xberg_stub cmake 'touch "$XBERG_WORK/compiled"'

@@ -1,7 +1,7 @@
 //! Model dependencies shared by OCR result caching and native handle ownership.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use super::script_retry::{self, HanModels, RetryModels, hash_language_models, hash_model_file};
 use super::validation::{SearchDir, TessdataEnv, resolve_tessdata_path_in, retry_search_dirs};
@@ -29,6 +29,7 @@ pub(super) struct ModelContext {
     primary: Option<PrimaryModels>,
     retry: Option<RetryContext>,
     invalidated: Arc<AtomicBool>,
+    fast_english: Arc<OnceLock<bool>>,
     han_cache_invalidated: Arc<AtomicBool>,
     vertical_cache_invalidated: Arc<AtomicBool>,
     khmer_cache_invalidated: Arc<AtomicBool>,
@@ -307,6 +308,39 @@ impl ModelContext {
         false
     }
 
+    /// Only the pinned fast English model has been measured for pale-stroke recovery.
+    pub(super) fn is_pinned_fast_english(&self) -> bool {
+        *self.fast_english.get_or_init(|| {
+            let Some(&(_, expected, size)) =
+                crate::ocr::tessdata_download::pinned_packs(crate::core::config::TessdataModel::Fast)
+                    .iter()
+                    .find(|&&(language, _, _)| language == "eng")
+            else {
+                return false;
+            };
+            let path = std::path::Path::new(&self.directory).join("eng.traineddata");
+            match std::fs::metadata(&path) {
+                Ok(metadata) if metadata.len() != size => return false,
+                Ok(_) => {}
+                Err(_) => {
+                    self.invalidate_preprocessing();
+                    return false;
+                }
+            }
+            let Some(digest) = crate::ocr::tessdata_download::content_sha256(&path) else {
+                self.invalidate_preprocessing();
+                return false;
+            };
+            digest == expected
+        })
+    }
+
+    /// A transient preprocessing failure must not publish the fallback OCR or its parent result.
+    pub(super) fn invalidate_preprocessing(&self) {
+        self.invalidated.store(true, Ordering::Release);
+        crate::core::extractor::cacheability::invalidate_current();
+    }
+
     pub(super) fn invalidate_retry(&self, error: &OcrError) {
         self.invalidated.store(true, Ordering::Release);
         crate::core::extractor::cacheability::invalidate_current();
@@ -489,6 +523,7 @@ impl ModelContext {
             primary: None,
             retry: None,
             invalidated: Arc::new(AtomicBool::new(false)),
+            fast_english: Arc::new(OnceLock::new()),
             han_cache_invalidated: Arc::new(AtomicBool::new(false)),
             vertical_cache_invalidated: Arc::new(AtomicBool::new(false)),
             khmer_cache_invalidated: Arc::new(AtomicBool::new(false)),
@@ -1393,6 +1428,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         };
         let lookup = |context: &ModelContext| {
             cache
@@ -1460,6 +1496,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         };
         cache
             .set_cached_result("page", "tesseract", &before.result_key(&config), None, &result)
@@ -1504,6 +1541,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         };
         std::fs::write(&osd, b"revision two").unwrap();
         let published = before

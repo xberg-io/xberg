@@ -4,6 +4,10 @@ All notable changes to crewai-xberg will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Both extraction tools accept `ocr_mode` to select automatic OCR, force OCR, or disable OCR.
+
 ### Changed
 
 - Python 3.11 is now the minimum supported version; Python 3.10 reached end of life.

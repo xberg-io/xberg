@@ -1,5 +1,7 @@
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use crate::core::config::OcrQualityThresholds;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+use ahash::{AHashMap, AHashSet};
 
 /// Minimum average non-whitespace characters per page for extracted text to be treated as
 /// substantive. At or above this, prose-tuned quality checks (fragmentation, avg word length,
@@ -50,6 +52,10 @@ pub struct NativeTextStats {
     /// Lost-glyph markers that fill an entire multi-character word, such as unreadable table
     /// cells, rather than markers embedded in a word with readable characters. ~keep
     pub whole_word_garbage_char_count: usize,
+    /// Whole lost words that stand in prose: a marker word between readable words of a line, or
+    /// a marker-only line of several words. Standalone labels and line-edge labels are picture
+    /// noise, not prose. ~keep
+    pub prose_whole_word_garbage_char_count: usize,
     /// Markers in uncorroborated whole-token runs such as contents dot leaders: decoration, not
     /// missing words, so they do not count toward the unreadable share. ~keep
     pub decorative_garbage_char_count: usize,
@@ -214,11 +220,34 @@ fn header_word(word: &str) -> String {
         .collect()
 }
 
+/// Record the sole line containing each normalized word, or `None` when it occurs on multiple
+/// lines. Repetitions within one line do not make a word non-unique. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn header_word_lines(lines: &[Vec<&str>]) -> AHashMap<String, Option<usize>> {
+    let mut owners: AHashMap<String, Option<usize>> = AHashMap::new();
+    for (index, words) in lines.iter().enumerate() {
+        for word in words {
+            let key = header_word(word);
+            if !key.is_empty() {
+                owners
+                    .entry(key)
+                    .and_modify(|owner| {
+                        if *owner != Some(index) {
+                            *owner = None;
+                        }
+                    })
+                    .or_insert(Some(index));
+            }
+        }
+    }
+    owners
+}
+
 /// Whether a clean line is a table header: every word holds a letter and no digit, and most of its
 /// words appear nowhere else on the page. A title row names its own columns whatever language or
 /// wording it uses, while a repeated prose line (`Alpha beta gamma`) is not a header. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn is_table_header(words: &[&str], index: usize, lines: &[Vec<&str>]) -> bool {
+fn is_table_header(words: &[&str], index: usize, owners: &AHashMap<String, Option<usize>>) -> bool {
     if words.len() < 2
         || !words
             .iter()
@@ -230,13 +259,74 @@ fn is_table_header(words: &[&str], index: usize, lines: &[Vec<&str>]) -> bool {
         .iter()
         .filter(|word| {
             let key = header_word(word);
-            !key.is_empty()
-                && !lines.iter().enumerate().any(|(other_index, other)| {
-                    other_index != index && other.iter().any(|other_word| header_word(other_word) == key)
-                })
+            !key.is_empty() && owners.get(&key) == Some(&Some(index))
         })
         .count();
     unique * 2 > words.len()
+}
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+mod header_word_tests {
+    use super::{EdgeColumns, header_word, header_word_lines, is_table_header, word_garbage_counts};
+
+    #[test]
+    fn indexed_header_matches_cross_line_word_scan() {
+        let cases = [
+            vec!["Alpha Alpha Beta", "Other words", "123"],
+            vec!["Alpha, BETA gamma", "alpha! delta", "GAMMA 2"],
+            vec!["Étage étage Straße", "ÉTAGE", "---", "数値 123"],
+            vec!["Alpha beta", "Alpha beta", "unshared heading"],
+            vec!["", "single", "... !", "lost \u{ffff} marker"],
+        ];
+        for case in cases {
+            let lines: Vec<Vec<&str>> = case.iter().map(|line| line.split_whitespace().collect()).collect();
+            let owners = header_word_lines(&lines);
+            for (index, words) in lines.iter().enumerate() {
+                let expected = words.len() >= 2
+                    && words
+                        .iter()
+                        .all(|word| !word.chars().any(char::is_numeric) && word.chars().any(char::is_alphabetic))
+                    && words
+                        .iter()
+                        .filter(|word| {
+                            let key = header_word(word);
+                            !key.is_empty()
+                                && !lines.iter().enumerate().any(|(other_index, other)| {
+                                    other_index != index
+                                        && other.iter().any(|other_word| header_word(other_word) == key)
+                                })
+                        })
+                        .count()
+                        * 2
+                        > words.len();
+                assert_eq!(
+                    is_table_header(words, index, &owners),
+                    expected,
+                    "line {index} in {case:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_header_lengths_match_header_rows() {
+        let rows = ["Alpha Beta", "Gamma Delta Epsilon", "Alpha Beta", "Other Label"];
+        let lines: Vec<Vec<&str>> = rows.iter().map(|line| line.split_whitespace().collect()).collect();
+        let owners = header_word_lines(&lines);
+        let columns = EdgeColumns::of(&lines);
+        for length in 0..=5 {
+            let expected = lines
+                .iter()
+                .enumerate()
+                .any(|(index, words)| words.len() == length && is_table_header(words, index, &owners));
+            assert_eq!(columns.header_matches(length), expected);
+        }
+    }
+
+    #[test]
+    fn readable_text_has_no_lost_glyph_counts() {
+        assert_eq!(word_garbage_counts("Heading\nPlain text 123"), (0, 0, 0, 0, 0, 0));
+    }
 }
 
 /// Evidence for the edge columns of a page where clean lines carry a value a lost marker at the
@@ -244,18 +334,19 @@ fn is_table_header(words: &[&str], index: usize, lines: &[Vec<&str>]) -> bool {
 /// do not change the edge column, so rows need not share a token count. A header row covers a
 /// table whose values are all lost, whatever the column is called. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-struct EdgeColumns<'a> {
+struct EdgeColumns {
     leading_numeric: bool,
     trailing_numeric: bool,
-    headers: Vec<Vec<&'a str>>,
+    header_lengths: AHashSet<usize>,
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-impl<'a> EdgeColumns<'a> {
-    fn of(lines: &[Vec<&'a str>]) -> Self {
+impl EdgeColumns {
+    fn of(lines: &[Vec<&str>]) -> Self {
+        let word_lines = header_word_lines(lines);
         let mut leading_numeric = false;
         let mut trailing_numeric = false;
-        let mut headers = Vec::new();
+        let mut header_lengths = AHashSet::new();
         for (index, words) in lines.iter().enumerate() {
             if words
                 .iter()
@@ -267,14 +358,14 @@ impl<'a> EdgeColumns<'a> {
                 leading_numeric |= is_digit_token(words[0]);
                 trailing_numeric |= is_digit_token(words[words.len() - 1]);
             }
-            if is_table_header(words, index, lines) {
-                headers.push(words.clone());
+            if is_table_header(words, index, &word_lines) {
+                header_lengths.insert(words.len());
             }
         }
         Self {
             leading_numeric,
             trailing_numeric,
-            headers,
+            header_lengths,
         }
     }
 
@@ -284,11 +375,11 @@ impl<'a> EdgeColumns<'a> {
         } else {
             self.trailing_numeric
         };
-        numeric || self.headers.iter().any(|header| header.len() == line.len())
+        numeric || self.header_lengths.contains(&line.len())
     }
 
     fn header_matches(&self, line_len: usize) -> bool {
-        self.headers.iter().any(|header| header.len() == line_len)
+        self.header_lengths.contains(&line_len)
     }
 }
 
@@ -314,12 +405,45 @@ fn is_contents_dot_leader(words: &[&str], index: usize, line_readable: bool, mar
         && words[index].chars().all(super::super::unmapped_glyphs::is_lost_glyph)
 }
 
+/// Whole-word marker tokens in one line, each with at least two lost glyphs and no readable letter. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
+fn whole_marker_tokens(words: &[&str]) -> usize {
+    words
+        .iter()
+        .filter(|word| {
+            let markers = word
+                .chars()
+                .filter(|c| super::super::unmapped_glyphs::is_lost_glyph(*c))
+                .count();
+            markers >= 2 && !word.chars().any(char::is_alphanumeric)
+        })
+        .count()
+}
+
+/// Whether a whole lost word at `index` stands in prose: a lone marker word between readable
+/// words of a line, or a marker-only line that holds several words. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn whole_word_in_prose(words: &[&str], index: usize, line_readable: bool, whole_tokens: usize) -> bool {
+    if !line_readable {
+        return words.len() >= 2;
+    }
+    whole_tokens == 1
+        && index > 0
+        && index + 1 < words.len()
+        && words[index - 1].chars().any(char::is_alphanumeric)
+        && words[index + 1].chars().any(char::is_alphanumeric)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize, usize) {
+    if !text.chars().any(super::super::unmapped_glyphs::is_lost_glyph) {
+        return (0, 0, 0, 0, 0, 0);
+    }
     let lines: Vec<Vec<&str>> = text.lines().map(|line| line.split_whitespace().collect()).collect();
     let columns = EdgeColumns::of(&lines);
     let mut isolated = 0usize;
     let mut whole_word = 0usize;
+    let mut prose_whole_word = 0usize;
     let mut broken_words = 0usize;
     let mut decorative = 0usize;
     let mut decorative_runs = 0usize;
@@ -327,6 +451,7 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
         let line_readable = words.iter().any(|word| word.chars().any(char::is_alphanumeric));
         let shape = words.len();
         let table_row = columns.header_matches(shape);
+        let whole_tokens = whole_marker_tokens(words);
         for (index, word) in words.iter().enumerate() {
             let (markers, runs, readable, content_singles, content_markers) = word_marker_stats(word, table_row);
             if markers == 0 {
@@ -343,6 +468,9 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
                     decorative_runs += runs;
                 } else {
                     whole_word += markers;
+                    if whole_word_in_prose(words, index, line_readable, whole_tokens) {
+                        prose_whole_word += markers;
+                    }
                 }
             } else {
                 let edge = if index == 0 {
@@ -366,7 +494,14 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize) {
             }
         }
     }
-    (isolated, whole_word, broken_words, decorative, decorative_runs)
+    (
+        isolated,
+        whole_word,
+        prose_whole_word,
+        broken_words,
+        decorative,
+        decorative_runs,
+    )
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -402,6 +537,7 @@ impl NativeTextStats {
         let (
             isolated_garbage_char_count,
             whole_word_garbage_char_count,
+            prose_whole_word_garbage_char_count,
             broken_word_count,
             decorative_garbage_char_count,
             decorative_garbage_run_count,
@@ -478,6 +614,7 @@ impl NativeTextStats {
             isolated_garbage_char_count,
             garbage_run_count,
             whole_word_garbage_char_count,
+            prose_whole_word_garbage_char_count,
             decorative_garbage_char_count,
             decorative_garbage_run_count,
             broken_word_count,
@@ -514,7 +651,8 @@ pub(crate) fn evaluate_native_text_for_ocr(
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 const MIN_ONE_RUN_GARBAGE_PERCENT: usize = 1;
 /// Unreadable whole words are missing content, not picture noise, when they cover a noticeable
-/// share of a short page; one lost word or a contents dot leader in long prose stays native. ~keep
+/// share of a short page or stand inside prose; a lone picture label or contents dot leader on a
+/// long readable page stays native. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 const MIN_WHOLE_WORD_GARBAGE_PERCENT: usize = 5;
 /// A page with losses inside this share of its words is too damaged to keep native text. ~keep
@@ -533,8 +671,9 @@ const MIN_DOT_LEADER_MARKERS: usize = 8;
 /// A stray marker or two on readable text is not a broken layer: the absolute count fails a
 /// page when unreadable characters are at least a fifth of its non-whitespace text, when most
 /// losses are isolated single glyphs (a broken text layer), when whole words are unreadable, when
-/// losses sit inside a noticeable share of words, or when one run still covers a noticeable
-/// share. Long runs spread over a readable page, such as tiny text in pictures, stay native. ~keep
+/// losses sit inside a noticeable share of words, when lost whole words stand in prose, or when
+/// one run still covers a noticeable share. Long runs spread over a readable page, such as tiny
+/// text in pictures, stay native. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn has_excessive_garbage(
     stats: &NativeTextStats,
@@ -557,6 +696,7 @@ fn has_excessive_garbage(
     let whole_word_losses = stats.whole_word_garbage_char_count >= min_garbage
         && stats.whole_word_garbage_char_count.saturating_mul(100)
             >= stats.non_whitespace * MIN_WHOLE_WORD_GARBAGE_PERCENT;
+    let prose_whole_word_losses = stats.prose_whole_word_garbage_char_count >= min_garbage;
     let broken_words = stats.broken_word_count >= MIN_BROKEN_WORD_COUNT
         && stats.broken_word_count.saturating_mul(100) >= stats.word_count * MIN_BROKEN_WORD_PERCENT;
     apply_absolute_garbage_threshold
@@ -565,6 +705,7 @@ fn has_excessive_garbage(
             || isolated_losses
             || one_run
             || whole_word_losses
+            || prose_whole_word_losses
             || broken_words)
 }
 
@@ -632,6 +773,7 @@ pub(super) fn evaluate_native_text_for_ocr_with_garbage_threshold(
             isolated_garbage_char_count: 0,
             garbage_run_count: 0,
             whole_word_garbage_char_count: 0,
+            prose_whole_word_garbage_char_count: 0,
             decorative_garbage_char_count: 0,
             decorative_garbage_run_count: 0,
             broken_word_count: 0,

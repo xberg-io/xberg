@@ -718,6 +718,10 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
             }
         }
     }
+    #[cfg(feature = "hwp")]
+    if handles(crate::extractors::HwpExtractor::new().supported_mime_types()) {
+        return true;
+    }
     #[cfg(feature = "email")]
     {
         use crate::extractors::{EmailExtractor, PstExtractor};
@@ -729,6 +733,7 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     {
         use crate::extractors::{docx::DocxExtractor, ppt::PptExtractor, pptx::PptxExtractor};
         if handles(DocxExtractor.supported_mime_types())
+            || handles(crate::extractors::EpubExtractor.supported_mime_types())
             || handles(PptxExtractor.supported_mime_types())
             || handles(PptExtractor.supported_mime_types())
         {

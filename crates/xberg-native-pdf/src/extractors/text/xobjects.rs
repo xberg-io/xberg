@@ -268,13 +268,11 @@ impl<'doc> TextExtractor<'doc> {
     /// Charge one walk of a Form to the page's content budget. `false` when it does not fit, which
     /// is reported once and ends Form walking for the page.
     fn charge_form_content(&mut self, doc: &crate::document::PdfDocument, len: usize) -> bool {
-        // Keeps the number of walks bounded when the Forms are tiny. ~keep
-        const MIN_FORM_CHARGE: usize = 4_096;
         let limit = doc.limits().max_form_content_bytes;
         if limit == 0 {
             return true;
         }
-        let cost = len.max(MIN_FORM_CHARGE);
+        let cost = len.max(crate::limits::MIN_FORM_CONTENT_CHARGE);
         if cost <= limit.saturating_sub(self.form_content_bytes) {
             self.form_content_bytes += cost;
             return true;
@@ -330,9 +328,17 @@ impl<'doc> TextExtractor<'doc> {
 
         // A containing form skipped this text because of an earlier paint on this
         // page, so its partial result must not enter the shared cache. ~keep
-        if !self.processed_xobjects.insert(xobj_key) {
+        let repeated = !self.processed_xobjects.insert(xobj_key);
+        if repeated {
             self.page_bound_forms += 1;
-            return Ok(());
+            // Replay only Forms already proven unable to emit text or recurse.
+            // Use this invocation's graphics state and charge the full walk below.
+            if !self.placed_paint.track || !self.paint_only_forms.contains(&xobject_ref) {
+                if self.placed_paint.track && self.document.is_some_and(|doc| !doc.is_form_xobject(xobject_ref)) {
+                    self.cover_with_image();
+                }
+                return Ok(());
+            }
         }
 
         if self.xobject_depth != 0 {
@@ -346,7 +352,7 @@ impl<'doc> TextExtractor<'doc> {
             None => return Ok(()),
         };
 
-        if doc.xobject_text_free_cache.lock_or_recover().contains(&xobject_ref) {
+        if !self.placed_paint.track && doc.xobject_text_free_cache.lock_or_recover().contains(&xobject_ref) {
             return Ok(());
         }
 
@@ -354,6 +360,9 @@ impl<'doc> TextExtractor<'doc> {
         // Image XObjects can be megabytes of compressed pixel data — loading them
         // just to discover Subtype=Image is a major bottleneck (10-15ms per image). ~keep
         if !doc.is_form_xobject(xobject_ref) {
+            if self.placed_paint.track {
+                self.cover_with_image();
+            }
             return Ok(());
         }
 
@@ -385,7 +394,8 @@ impl<'doc> TextExtractor<'doc> {
             && !has_filters
             && !self.verdict_run
             && !self.inside_placed_pdf
-            && self.current_mcid.is_none();
+            && self.current_mcid.is_none()
+            && !self.placed_paint.track;
         if span_cache_open {
             let max_form_depth = self.max_form_depth();
             let cached_spans = doc
@@ -451,7 +461,8 @@ impl<'doc> TextExtractor<'doc> {
                     {
                         let has_font = res_dict.contains_key("Font");
                         let has_xobject = res_dict.contains_key("XObject");
-                        if !has_font && !has_xobject {
+                        // A form of fills alone can cover placed text. ~keep
+                        if !has_font && !has_xobject && !self.placed_paint.track {
                             tracing::debug!(target: LOG_TARGET, "Skipping Form XObject '{}': no Font/XObject in Resources", name);
                             doc.xobject_text_free_cache.lock_or_recover().insert(xobject_ref);
                             return Ok(());
@@ -485,7 +496,7 @@ impl<'doc> TextExtractor<'doc> {
                     }
                 };
 
-                if !crate::document::PdfDocument::may_contain_text(&stream_data) {
+                if !self.placed_paint.track && !crate::document::PdfDocument::may_contain_text(&stream_data) {
                     tracing::debug!(target: LOG_TARGET,
                         "Skipping text-free Form XObject '{}' ({} bytes)",
                         name,
@@ -560,14 +571,28 @@ impl<'doc> TextExtractor<'doc> {
                 // marks `extract_text` correctly dropped. ~keep
                 let chars_before = self.chars.len();
 
+                let has_placed_tag = Self::has_placed_tag(&stream_data, self.max_operators(), self.interrupt());
+                let tracked = self.placed_paint.track;
+                self.placed_paint.track |=
+                    has_placed_tag && self.document.is_some_and(|d| d.judges_placed_visibility(true));
+
                 // Save graphics state (implicit q per ISO 32000-1 §8.10.1). The form's own
                 // `q`, `Q` and marked content must not change its caller's. ~keep
                 let state_frame = self.state_stack.enter_isolated();
                 let marked_depth = self.marked_content_stack.len();
                 let enclosing_marked_floor = std::mem::replace(&mut self.marked_content_floor, marked_depth);
+                let paint_frame = self.placed_paint.enter_isolated();
+                // The read of shown text must not give the text of a form whose layer is off. The form is
+                // still read: its glyphs take part in the verdict of their group. ~keep
+                self.placed_paint.state.off |= doc.judges_placed_visibility(false)
+                    && xobject_dict.get("OC").is_some_and(|layer| {
+                        crate::optional_content::annotation_is_excluded_in(layer, doc, &self.excluded_layers)
+                    });
 
                 let state = self.state_stack.current_mut();
                 state.ctm = form_matrix.multiply(&state.ctm);
+                let ctm = self.state_stack.current().ctm;
+                self.placed_paint.enter_form(form_bbox, &ctm);
 
                 // Effective form→page transform used for every span drawn inside
                 // the form; the /BBox clip below maps the BBox through this same
@@ -583,7 +608,6 @@ impl<'doc> TextExtractor<'doc> {
                 self.mcid_scope_stack
                     .push(crate::structure::McidScope::Form(xobject_ref));
 
-                let has_placed_tag = Self::has_placed_tag(&stream_data, self.max_operators(), self.interrupt());
                 let enclosing_hold = self.placed_hold;
                 // The page pre-scan cannot count text behind a Do operator. ~keep
                 let inherits_unheld_placed_scope =
@@ -607,7 +631,7 @@ impl<'doc> TextExtractor<'doc> {
 
                 let parent_subtree_depth = self.xobject_subtree_depth.replace(0);
                 self.xobject_depth += 1;
-                let parse_result = self.run_content_stream(&stream_data);
+                let parse_result = self.walk_form_content_stream(&stream_data);
                 self.xobject_depth -= 1;
                 // A run the form left open belongs to the form's state and scope. ~keep
                 self.flush_tj_span_buffer()?;
@@ -627,17 +651,23 @@ impl<'doc> TextExtractor<'doc> {
                 // success so the parent stream's scope is correctly
                 // restored even on errors. ~keep
                 self.mcid_scope_stack.pop();
-                if let Err(error) = parse_result {
-                    if matches!(error, Error::Cancelled) {
-                        return Err(error);
+                match parse_result {
+                    Ok(true) => {
+                        self.paint_only_forms.insert(xobject_ref);
                     }
-                    crate::diagnostics::diag_warn!(
-                        target: crate::LOG_TARGET_ROOT,
-                        operation = "parse_form_content",
-                        error_code = error.telemetry_code(),
-                        error_offset = ?error.telemetry_offset(),
-                        "returning partial form text after parse failure"
-                    );
+                    Ok(false) => {}
+                    Err(error) => {
+                        if matches!(error, Error::Cancelled) {
+                            return Err(error);
+                        }
+                        crate::diagnostics::diag_warn!(
+                            target: crate::LOG_TARGET_ROOT,
+                            operation = "parse_form_content",
+                            error_code = error.telemetry_code(),
+                            error_offset = ?error.telemetry_offset(),
+                            "returning partial form text after parse failure"
+                        );
+                    }
                 }
 
                 // Apply the Form XObject /BBox clip (ISO 32000-1:2008 §8.10.1): a
@@ -741,6 +771,8 @@ impl<'doc> TextExtractor<'doc> {
 
                 // Restore graphics state (implicit Q per ISO 32000-1 §8.10.1) ~keep
                 self.state_stack.leave_isolated(state_frame);
+                self.placed_paint.leave_isolated(paint_frame);
+                self.placed_paint.track = tracked;
                 self.forget_drawn_end();
                 if let Some(mut fonts) = saved_fonts {
                     // Carry this form's keyed fonts to the caller for span merging; a

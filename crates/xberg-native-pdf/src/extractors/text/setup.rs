@@ -51,12 +51,14 @@ impl<'doc> TextExtractor<'doc> {
             skip_nonpainting_text: false,
             invisible_text_page: None,
             invisible_spans: Vec::new(),
+            placed_paint: PlacedPaint::default(),
             char_painted_regions: None,
             chars: Vec::new(),
             after_ligature: false,
             resources: None,
             document: None,
             processed_xobjects: HashSet::new(),
+            paint_only_forms: HashSet::new(),
             nested_xobject_placements: Vec::new(),
             cached_xobject_refs: HashMap::new(),
             xobject_depth: 0,
@@ -239,6 +241,7 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Set the document reference for loading XObjects.
     pub fn set_document(&mut self, document: &'doc crate::document::PdfDocument) {
+        self.paint_only_forms.clear();
         self.document = Some(document);
         self.page_area = None;
     }
