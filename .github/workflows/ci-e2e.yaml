@@ -234,6 +234,52 @@ jobs:
           fi
           exit "$status"
 
+      - name: Verify Swift before hook through mise and sh
+        shell: bash
+        env:
+          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          RUST_LOG: info
+        run: |
+          log=$(mktemp "$RUNNER_TEMP/swift-hook.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          status=0
+          mise exec -- sh -c 'cargo build --release -p xberg-swift' >"$log" 2>&1 || status=$?
+          echo "Swift hook shell status: $status"
+          if (( status != 0 )); then
+            python3 - "$log" <<'PYTHON'
+          import collections
+          import re
+          import sys
+
+          labels = {
+              "missing-tool": r"command not found|executable file not found|unable to find utility",
+              "cargo-lock": r"lock ?file.*(?:updated|locked)|needs to be updated",
+              "cargo-resolution": r"failed to (?:select a version|resolve|download|load|parse)|no matching package named",
+              "compiler": r"error\[E[0-9]{4}\]|could not compile|failed to run custom build command",
+              "linker": r"linking with .* failed|linker command failed|undefined symbols?|symbol\(s\) not found",
+              "native-library": r"library not found|framework not found|dyld.*(?:not loaded|not found)",
+              "sdk": r"invalid active developer path|cannot find SDK|xcrun: error",
+              "wrapper": r"sccache|could not execute process",
+              "resource": r"no space left|cannot allocate memory|signal: [0-9]+|permission denied",
+              "warnings-denied": r"warnings (?:treated as|turned into) errors|requested on the command line",
+              "cargo-error": r"^\s*error:",
+          }
+          counts = collections.Counter()
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  for label, pattern in labels.items():
+                      if re.search(pattern, line, re.I):
+                          counts[label] += 1
+          for label, count in sorted(counts.items()):
+              print(f"Swift hook diagnostic {label}: {count}")
+          if not counts:
+              print("Swift hook has no recognized sanitized classification")
+          PYTHON
+          fi
+          exit "$status"
+
       - name: Run e2e tests (swift, instrumented)
         id: run-swift-e2e
         shell: bash
