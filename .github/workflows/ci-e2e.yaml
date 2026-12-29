@@ -106,6 +106,26 @@ jobs:
         id: run-e2e
         run: |
           set +e
+          # Request Gradle's exception details for local classification only. Never publish
+          # the log or its stack traces. Configure the host test task for diagnostics.
+          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_dir"
+          diagnostic_init=$(mktemp "$init_dir/xberg-kotlin-diagnostic-XXXXXX.gradle")
+          trap 'rm -f "$diagnostic_init"' EXIT
+          cat > "$diagnostic_init" <<'GRADLE'
+          import org.gradle.api.logging.configuration.ShowStacktrace
+          import org.gradle.api.tasks.testing.Test
+          gradle.startParameter.showStacktrace = ShowStacktrace.ALWAYS
+          gradle.projectsEvaluated {
+            gradle.rootProject.tasks.withType(Test).configureEach {
+              testLogging {
+                exceptionFormat = 'full'
+                showCauses = true
+                showStackTraces = true
+              }
+            }
+          }
+          GRADLE
           XBERG_KOTLIN_BINDING_COVERAGE="$RUNNER_TEMP/kotlin-binding.xml" \
             timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e >"$RUNNER_TEMP/kotlin-e2e.log" 2>&1
           status=$?
@@ -129,6 +149,13 @@ jobs:
               "Gradle failure summaries": r"BUILD FAILED",
               "test failure summaries": r"\b\d+ tests? failed\b",
               "native link errors": r"linking with .{0,80} failed",
+              "test worker startup failures": r"(?i)(?:process .{0,80}Gradle Test Executor.{0,80}(?:non-zero exit|finished with exit)|could not start .{0,50}Gradle Test Executor|test worker .{0,50}(?:failed|terminated))",
+              "test worker JVM initialization failures": r"(?i)(?:error occurred during initialization of vm|could not create the java virtual machine|unrecognized vm option|could not reserve enough space)",
+              "JaCoCo agent initialization failures": r"(?i)(?:agent library failed to init|failed to find premain-class|error opening zip file or jar manifest missing|jacoco.{0,100}(?:agent|instrumentation).{0,80}(?:error|failed))",
+              "JUnit platform startup failures": r"(?i)(?:failed to load junit platform|cannot create launcher without|junit platform.{0,80}(?:failed|not found)|testengine with id .{0,80}failed to discover)",
+              "native library load failures": r"(?:UnsatisfiedLinkError|ExceptionInInitializerError)",
+              "test class loading failures": r"(?:NoClassDefFoundError|ClassNotFoundException|UnsupportedClassVersionError)",
+              "JaCoCo report tasks": r"> Task :kotlinBindingCoverageReport\b",
               "task precondition failures": r"(?i)precondition (?:failed|not met)",
           }
           counts = dict.fromkeys(patterns, 0)
