@@ -59,6 +59,8 @@ pub(crate) trait SyncExtractor {
 #[cfg(feature = "tree-sitter")]
 pub mod code;
 
+#[cfg(feature = "arrow-ipc")]
+pub(crate) mod arrow_ipc;
 pub mod asciidoc;
 mod ass;
 #[cfg(feature = "avro")]
@@ -510,6 +512,8 @@ pub(crate) fn register_built_ins(registry: &mut crate::plugins::registry::Docume
 fn register_baseline_extractors(registry: &mut crate::plugins::registry::DocumentExtractorRegistry) -> Result<()> {
     #[cfg(feature = "avro")]
     registry.register_internal_if_absent(Arc::new(avro::AvroExtractor::new()))?;
+    #[cfg(feature = "arrow-ipc")]
+    registry.register_internal_if_absent(Arc::new(arrow_ipc::ArrowIpcExtractor))?;
     #[cfg(feature = "chm")]
     registry.register_internal_if_absent(Arc::new(chm::ChmExtractor))?;
     registry.register_internal_if_absent(Arc::new(PlainTextExtractor::new()))?;
