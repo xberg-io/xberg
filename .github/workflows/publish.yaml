@@ -1,4 +1,4 @@
-name: Paired count-only PDF page localization
+name: Diagnose paired PDF page localization
 
 on:
   workflow_dispatch:
@@ -21,6 +21,7 @@ env:
 
 jobs:
   compare:
+    if: github.ref == 'refs/heads/diagnostic/5028-paired-preflight'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -95,6 +96,20 @@ jobs:
           fi
           echo 'paired_fixture_fetch_ok=1'
 
+      - name: Download the exact reference
+        uses: actions/download-artifact@v8
+        with:
+          name: corpus-words
+          run-id: 52050433893
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/reference
+
+      - name: Check pinned inputs before building
+        run: |
+          python3 proof-tools/scripts/ci/probe_5028_pages.py --preflight \
+            --repo "$GITHUB_WORKSPACE" --old-src "$GITHUB_WORKSPACE/old-src" \
+            --corpus "$GITHUB_WORKSPACE/test_documents" --reference "$RUNNER_TEMP/reference"
+
       - name: Set up the shared Rust toolchain
         uses: xberg-io/actions/setup-rust@v1
         with:
@@ -119,11 +134,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/paired-clis"
-          cargo +1.100.1 build --locked --release -p xberg-cli --target-dir "$RUNNER_TEMP/target-new"
+          status=0
+          cargo +1.100.1 build --locked --release -p xberg-cli --target-dir "$RUNNER_TEMP/target-new" \
+            >"$RUNNER_TEMP/new-build-log" 2>&1 || status=$?
+          rm -f "$RUNNER_TEMP/new-build-log"
+          echo "new_build_exit=$status"
+          test "$status" -eq 0
           cp "$RUNNER_TEMP/target-new/release/xberg" "$RUNNER_TEMP/paired-clis/xberg-new"
           rm -rf -- "$RUNNER_TEMP/target-new"
+          status=0
           (cd old-src && cargo +1.100.1 build --locked --release -p xberg-cli \
-            --target-dir "$RUNNER_TEMP/target-old")
+            --target-dir "$RUNNER_TEMP/target-old") >"$RUNNER_TEMP/old-build-log" 2>&1 || status=$?
+          rm -f "$RUNNER_TEMP/old-build-log"
+          echo "old_build_exit=$status"
+          test "$status" -eq 0
           cp "$RUNNER_TEMP/target-old/release/xberg" "$RUNNER_TEMP/paired-clis/xberg-old"
           rm -rf -- "$RUNNER_TEMP/target-old"
 
@@ -131,14 +155,6 @@ jobs:
         run: |
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
-
-      - name: Download the exact reference
-        uses: actions/download-artifact@v8
-        with:
-          name: corpus-words
-          run-id: 52050433893
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/reference
 
       - name: Compare one document and emit numeric localization only
         run: |

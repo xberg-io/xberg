@@ -19,6 +19,12 @@ CORPUS = "e0c684de8beb8817b16d1ba451d56bdc38b7df72"
 REL = 'pdf/algebra_topology_differential_calculus_and_optimization_theory_for_computer_science_and_machine_learning_2019_math_deep.pdf'
 MAX_OUTPUT = 128 * 1024 * 1024
 TIMEOUT = 900
+STAGE = "startup"
+
+
+def stage(name):
+    global STAGE
+    STAGE = name
 
 
 def git(repo, *args):
@@ -32,10 +38,14 @@ def require(condition):
         raise ValueError("precondition")
 
 
-def run(exe, pdf, config, cache):
+def run(exe, pdf, config, cache, revision):
     env = dict(os.environ, RUST_BACKTRACE="0", OMP_THREAD_LIMIT="1", XBERG_CACHE_DIR=str(cache))
+    # The reference binary predates the paired boolean CLI switches.
+    cache_flags = ["--no-cache", "true", "--ocr-no-cache", "true"] if revision == OLD else [
+        "--no-cache", "--ocr-no-cache"
+    ]
     proc = subprocess.Popen(
-        [str(exe), "extract", str(pdf), "--config", str(config), "--format", "json", "--no-cache", "--ocr-no-cache"],
+        [str(exe), "extract", str(pdf), "--config", str(config), "--format", "json", *cache_flags],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, start_new_session=True,
     )
     buf = bytearray()
@@ -55,6 +65,9 @@ def run(exe, pdf, config, cache):
                         buf.extend(chunk)
         require(proc.wait(timeout=max(0.1, deadline - time.monotonic())) == 0)
         doc = json.loads(buf)["result"]
+        if isinstance(doc, list):
+            require(len(doc) == 1)
+            doc = doc[0]
         require(isinstance(doc["content"], str))
         return doc
     finally:
@@ -66,32 +79,52 @@ def run(exe, pdf, config, cache):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("repo", "old-src", "corpus", "reference", "old-cli", "new-cli"):
+    for name in ("repo", "old-src", "corpus", "reference"):
         parser.add_argument("--" + name, type=Path, required=True)
+    for name in ("old-cli", "new-cli"):
+        parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--preflight", action="store_true")
     args = parser.parse_args()
+    stage("new_revision")
     require(git(args.repo, "rev-parse", "HEAD") == NEW)
+    stage("old_revision")
     require(git(args.old_src, "rev-parse", "HEAD") == OLD)
+    stage("corpus_revision")
     require(git(args.corpus, "rev-parse", "HEAD") == CORPUS)
+    stage("corpus_lock")
     lock = json.loads(git(args.corpus, "show", f"{CORPUS}:corpus.lock.json"))
     entry = lock["objects"][REL]
     pdf = (args.corpus / REL).resolve()
+    stage("fixture_size")
     require(pdf.stat().st_size == entry["size"])
     import hashlib
     digest = hashlib.sha256()
     with pdf.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
+    stage("fixture_hash")
     require(digest.hexdigest() == entry["sha256"])
+    stage("reference_revision")
     require((args.reference / "commit.txt").read_text().strip() == OLD)
+    stage("reference_headers")
     manifest = (args.reference / "manifest.tsv").read_text(encoding="utf-8")
     require(f"# test_documents {CORPUS}" in manifest.splitlines())
     require("# tokenizer 2" in manifest.splitlines() and "# output-format plain" in manifest.splitlines())
     require(any(line.startswith(REL + "\t") and line.split("\t")[1] == "ok" for line in manifest.splitlines()))
+    stage("grader_version")
     grader = runpy.run_path(str(args.repo / "scripts/ci/corpus-baseline.py"))
     require(grader["TOKENIZER_VERSION"] == 2)
     words_of = grader["words_of"]
+    stage("reference_words")
     reference = grader["reference_words"](args.reference, REL)
     require(bool(reference))
+    stage("product_configs")
+    for source, rev in ((args.old_src, OLD), (args.repo, NEW)):
+        json.loads(git(source, "show", f"{rev}:scripts/ci/corpus-baseline/config.json"))
+    if args.preflight:
+        print("preflight_ok=1", flush=True)
+        return 0
+    require(args.old_cli is not None and args.new_cli is not None)
     with tempfile.TemporaryDirectory(prefix="xberg-paired-pages-") as tmp:
         tmp = Path(tmp)
         cache = tmp / "cache"
@@ -102,11 +135,14 @@ def main():
             cfg = json.loads(git(source, "show", f"{rev}:scripts/ci/corpus-baseline/config.json"))
             plain = tmp / (label + "-plain.json")
             plain.write_text(json.dumps(cfg))
-            whole = run(exe.resolve(), pdf, plain, cache)
+            stage(label + "_plain_extract")
+            whole = run(exe.resolve(), pdf, plain, cache, rev)
             cfg["pages"] = {"extract_pages": True}
             tracked = tmp / (label + "-pages.json")
             tracked.write_text(json.dumps(cfg))
-            paged = run(exe.resolve(), pdf, tracked, cache)
+            stage(label + "_tracked_extract")
+            paged = run(exe.resolve(), pdf, tracked, cache, rev)
+            stage(label + "_page_validation")
             pages = paged.get("pages", [])
             require(isinstance(pages, list) and pages)
             numbers = [p["page_number"] for p in pages]
@@ -144,5 +180,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
-        print("localization_status=precondition_or_extraction_failed")
+        print(f"localization_failed_stage={STAGE}")
         sys.exit(2)
