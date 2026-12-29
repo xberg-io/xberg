@@ -11,7 +11,7 @@ env:
 
 jobs:
   android-soname:
-    if: github.ref == 'refs/heads/proof/5676-android-boot-retry'
+    if: github.ref == 'refs/heads/proof/5676-android-runtime-script'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -83,6 +83,16 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Check out the runtime proof script
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: proof-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/android-ffi-runtime-proof.sh
+
       - name: Load the unversioned file on Android API 24
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
@@ -91,16 +101,4 @@ jobs:
           target: default
           disable-animations: true
           emulator-boot-timeout: 1200
-          script: |
-            adb get-state >/dev/null 2>&1 || { echo "android_ffi_device=unavailable"; exit 1; }
-            adb shell mkdir -p /data/local/tmp/xberg-ffi-smoke &&
-              adb push "$RUNNER_TEMP/ffi-target/x86_64-linux-android/release/libxberg_ffi.so" /data/local/tmp/xberg-ffi-smoke/ &&
-              adb push "$RUNNER_TEMP/load-ffi" /data/local/tmp/xberg-ffi-smoke/ &&
-              adb shell chmod 755 /data/local/tmp/xberg-ffi-smoke/load-ffi || { echo "android_ffi_device=staging_failed"; exit 1; }
-            if adb shell /data/local/tmp/xberg-ffi-smoke/load-ffi /data/local/tmp/xberg-ffi-smoke/libxberg_ffi.so; then
-              echo "android_ffi_runtime=passed"
-            else
-              status=$?
-              echo "android_ffi_runtime=failed exit=$status"
-              exit "$status"
-            fi
+          script: bash "$GITHUB_WORKSPACE/proof-tools/scripts/ci/android-ffi-runtime-proof.sh"
