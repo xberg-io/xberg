@@ -3888,9 +3888,9 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "liter-llm"
-version = "3.2.1"
+version = "3.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4bd4abe812458ae4cac066c313f2ab2e26946687c75e032ef2c8b2dd2275677"
+checksum = "44f84a8e5312d4be10573ec33a3e611d3a69201e1633dcb99c81bc0ddc15d63a"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -9104,6 +9104,7 @@ dependencies = [
  "cc",
  "cmake",
  "libc",
+ "miniz_oxide 0.9.1",
  "reqwest",
  "same-file",
  "sha2",
