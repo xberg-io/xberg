@@ -1236,6 +1236,49 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "transcription")]
+    #[test]
+    #[ignore = "network: downloads the pinned Whisper Tiny files from Hugging Face into an empty cache"]
+    fn warming_whisper_tiny_fetches_every_manifest_file() {
+        use crate::core::config::WhisperModel;
+        use crate::models::ModelFamily;
+        use crate::transcription::model::{hf_repo, hf_revision};
+
+        let cache = tempfile::tempdir().expect("temporary Hugging Face cache");
+        let model = WhisperModel::Tiny;
+        let repo = hf_repo(model);
+        let revision = hf_revision(model);
+        let entries: Vec<_> = crate::models::manifest()
+            .into_iter()
+            .filter(|entry| entry.family == ModelFamily::Whisper && entry.repo == repo && entry.revision == revision)
+            .collect();
+        assert_eq!(entries.len(), 5, "the registry must list the complete Tiny model");
+
+        let report = warm(&WarmOptions {
+            whisper_models: vec![model],
+            hf_cache_dir: Some(cache.path().to_path_buf()),
+            ..Default::default()
+        })
+        .expect("warm the pinned model into the requested cache");
+        let [warmed] = report.models.as_slice() else {
+            panic!("expected exactly one warmed model");
+        };
+        assert_eq!(warmed.label, "whisper (tiny)");
+        assert_eq!(warmed.status, WarmStatus::Available);
+
+        let snapshot = cache
+            .path()
+            .join(format!("models--{}", repo.replace('/', "--")))
+            .join("snapshots")
+            .join(revision);
+        for entry in entries {
+            let path = snapshot.join(entry.relative_path);
+            let metadata = path.metadata().unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            assert!(metadata.is_file(), "{}", path.display());
+            assert_eq!(metadata.len(), entry.size_bytes, "{}", path.display());
+        }
+    }
+
     #[cfg(all(feature = "transcription", any(feature = "api", feature = "mcp")))]
     #[test]
     fn a_server_warm_selects_whisper_models_by_their_configuration_names() {
