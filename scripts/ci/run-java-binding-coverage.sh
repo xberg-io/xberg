@@ -30,15 +30,26 @@ fi
 # environment hook carries the agent through the existing Alef test command.
 # Exclude the E2E package even though it shares the binding's namespace.
 agent_option="-javaagent:$agent=destfile=$scratch/java.exec,append=true,includes=io.xberg.*,excludes=io.xberg.e2e.*"
-JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$agent_option" mise run java:e2e
-test -s "$scratch/java.exec"
+# This lane measures binding execution. Publication still builds strict Javadocs.
+# Alef issue 1335 tracks raw Rust fences in generated Java exception docs.
+test_status=0
+JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }$agent_option -Dmaven.javadoc.skip=true" \
+  mise run java:e2e || test_status=$?
+if [[ ! -s "$scratch/java.exec" ]]; then
+  echo "Java E2E did not produce JaCoCo execution data" >&2
+  if ((test_status != 0)); then
+    exit "$test_status"
+  fi
+  exit 1
+fi
+mkdir -p coverage
+cp "$scratch/java.exec" coverage/java-binding.exec
 
 # Report against the exact package classes built by the E2E before hook.
 mvn -B -ntp -Dstyle.color=never -f packages/java/pom.xml "${plugin}:report" \
   "-Djacoco.dataFile=$scratch/java.exec"
 report=packages/java/target/site/jacoco/jacoco.xml
 test -s "$report"
-mkdir -p coverage
 cp "$report" coverage/java-binding.xml
 python3 - <<'PY'
 import os
@@ -63,3 +74,4 @@ if path := os.environ.get("GITHUB_STEP_SUMMARY"):
     with open(path, "a", encoding="utf-8") as output:
         output.write(summary)
 PY
+exit "$test_status"

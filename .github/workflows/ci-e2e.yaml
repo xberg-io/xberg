@@ -488,11 +488,13 @@ jobs:
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
 
       - name: Upload Java managed binding coverage
-        if: ${{ success() && matrix.lang == 'java' }}
+        if: ${{ always() && matrix.lang == 'java' && hashFiles('coverage/java-binding.exec') != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: java-binding-coverage
-          path: coverage/java-binding.xml
+          path: |
+            coverage/java-binding.exec
+            coverage/java-binding.xml
           if-no-files-found: error
 
       # Both use the binding the e2e task has just built. ~keep
