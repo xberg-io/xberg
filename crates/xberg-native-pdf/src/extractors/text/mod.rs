@@ -2757,6 +2757,8 @@ pub struct TextExtractor<'doc> {
     processed_xobjects: HashSet<crate::document::XObjectPlacement>,
     // Only Forms whose tracked operator walk cannot emit text or invoke another Form.
     paint_only_forms: HashSet<ObjectRef>,
+    /// Certified direct leaf Forms whose shown source spans can be reused on a replay.
+    mixed_form_replays: HashMap<crate::document::XObjectPlacement, form_replay::MixedFormReplay>,
     /// Placements visited below the current top-level invocation, in walk order.
     nested_xobject_placements: Vec<crate::document::XObjectPlacement>,
     /// Cached XObject name → ObjectRef mapping for current resources context.
@@ -3191,6 +3193,7 @@ mod marked_content;
 mod ocr_layer_rows;
 mod operators;
 pub(crate) use operators::ext_g_state_font;
+mod form_replay;
 mod ordering_snap;
 mod placed_paint;
 use placed_paint::PlacedPaint;
