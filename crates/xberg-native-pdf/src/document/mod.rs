@@ -210,6 +210,8 @@ pub(crate) struct CachedFormSpans {
     pub(crate) spans: Option<Vec<crate::layout::TextSpan>>,
     /// The spans among `spans` that start at the pen of the previous `TJ` array (GH#2664).
     pen_continuations: Vec<crate::extractors::text::SpanKey>,
+    /// Horizontal stretch factors keyed by sequence relative to the Form's first span.
+    stretched: Vec<(usize, f32)>,
     /// Nonpainting Form spans, relative to the Form's first sequence.
     nonpainting: Vec<usize>,
     caller_render_mode: u8,
@@ -264,6 +266,7 @@ impl CachedFormSpans {
             required_depth,
             spans,
             pen_continuations: Vec::new(),
+            stretched: Vec::new(),
             nonpainting: Vec::new(),
             caller_render_mode,
             invisible: Vec::new(),
@@ -303,12 +306,29 @@ impl CachedFormSpans {
         );
     }
 
+    pub(crate) fn with_stretched(mut self, spans: impl Iterator<Item = (usize, f32)>, sequence_start: usize) -> Self {
+        self.stretched = spans
+            .map(|(sequence, stretch)| (sequence - sequence_start, stretch))
+            .collect();
+        self
+    }
+
+    pub(crate) fn replay_stretched(&self, destination: &mut HashMap<usize, f32>, sequence_start: usize) {
+        destination.extend(
+            self.stretched
+                .iter()
+                .map(|&(sequence, stretch)| (sequence + sequence_start, stretch)),
+        );
+    }
+
     pub(crate) fn matches_render_mode(&self, render_mode: u8) -> bool {
         self.caller_render_mode == render_mode
     }
 
     pub(crate) fn with_nonpainting(mut self, sequences: impl Iterator<Item = usize>, sequence_start: usize) -> Self {
-        self.nonpainting = sequences.filter_map(|sequence| sequence.checked_sub(sequence_start)).collect();
+        self.nonpainting = sequences
+            .filter_map(|sequence| sequence.checked_sub(sequence_start))
+            .collect();
         self
     }
 
