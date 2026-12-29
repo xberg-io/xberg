@@ -4297,6 +4297,116 @@ mod tests {
         }
     }
 
+    /// A note can refer to one that is defined before or after it, also across the footnotes and
+    /// endnotes. What a deletion takes with it is the same in every order.
+    #[tokio::test]
+    async fn the_order_of_the_notes_does_not_decide_which_ones_a_deletion_takes() {
+        let mark = |kind: &str, id: u32| format!(r#"<w:r><w:{kind}Reference w:id="{id}"/></w:r>"#);
+        let deleted = |runs: &str| format!(r#"<w:del w:id="9" w:author="A">{runs}</w:del>"#);
+        for (target, other) in [
+            ("footnote", "footnote"),
+            ("footnote", "endnote"),
+            ("endnote", "footnote"),
+            ("endnote", "endnote"),
+        ] {
+            for (is_first, is_kept) in [(true, true), (true, false), (false, true), (false, false)] {
+                // The body deletes its reference to the target and the other note still has one, or
+                // the only reference to the target is deleted in the other note.
+                let (in_body, in_other) = if is_kept {
+                    (deleted(&mark(target, 1)), mark(target, 1))
+                } else {
+                    (String::new(), deleted(&mark(target, 1)))
+                };
+                let document = format!(
+                    r#"<w:document {PART_NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r>{}{in_body}</w:p></w:body></w:document>"#,
+                    mark(other, 2)
+                );
+                let mut notes = [
+                    (
+                        target,
+                        format!(
+                            r#"<w:{target} w:id="1"><w:p><w:r><w:t>Target note</w:t></w:r></w:p>{}</w:{target}>"#,
+                            picture_paragraph("rId1", "chart")
+                        ),
+                    ),
+                    (
+                        other,
+                        format!(
+                            r#"<w:{other} w:id="2"><w:p><w:r><w:t>Other note</w:t></w:r>{in_other}</w:p></w:{other}>"#
+                        ),
+                    ),
+                ];
+                if !is_first {
+                    notes.reverse();
+                }
+                let part = |kind: &str| {
+                    let notes: String = notes
+                        .iter()
+                        .filter(|(note_kind, _)| *note_kind == kind)
+                        .map(|(_, note)| note.as_str())
+                        .collect();
+                    format!("<w:{kind}s {PART_NS}>{notes}</w:{kind}s>")
+                };
+                let data = docx_package(&[
+                    ("word/document.xml", &document),
+                    ("word/footnotes.xml", &part("footnote")),
+                    ("word/endnotes.xml", &part("endnote")),
+                    (
+                        &format!("word/_rels/{target}s.xml.rels"),
+                        &rels_part(&[("rId1", "image", "media/chart.png")]),
+                    ),
+                    ("word/media/chart.png", "chart bytes"),
+                ]);
+
+                let extracted = extract_with_images(&data).await;
+
+                let case = format!("{target} in {other}, first: {is_first}, kept: {is_kept}");
+                let plain = crate::rendering::render_plain(&extracted);
+                assert_eq!(plain.contains("Target note"), is_kept, "{case}: {plain}");
+                assert!(plain.contains("Other note"), "{case}: {plain}");
+                assert_eq!(extracted.images.len(), usize::from(is_kept), "{case}");
+            }
+        }
+    }
+
+    /// The text of a text box does not show its references, but they count as well.
+    #[tokio::test]
+    async fn a_comment_that_a_text_box_still_refers_to_stays() {
+        const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape""#;
+        let mark = r#"<w:r><w:commentReference w:id="7"/></w:r>"#;
+        let deleted = |runs: &str| format!(r#"<w:del w:id="9" w:author="A">{runs}</w:del>"#);
+        let text_box = |runs: &str| {
+            let content = format!(r#"<w:txbxContent><w:p><w:r><w:t>Box</w:t></w:r>{runs}</w:p></w:txbxContent>"#);
+            [
+                format!(r#"<w:r><w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict></w:r>"#),
+                format!(r#"<w:r><w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing></w:r>"#),
+            ]
+        };
+        let comments = format!(
+            r#"<w:comments {NS}><w:comment w:id="7" w:author="A"><w:p><w:r><w:t>Remark</w:t></w:r></w:p></w:comment></w:comments>"#
+        );
+        for form in 0..2 {
+            for (runs, is_kept) in [
+                (format!("{}{}", deleted(mark), text_box(mark)[form]), true),
+                (format!("{}{}", deleted(mark), text_box("")[form]), false),
+                (text_box(&deleted(mark))[form].clone(), false),
+                (deleted(&text_box(mark)[form]), false),
+                (text_box(mark)[form].clone(), true),
+            ] {
+                let document = format!(
+                    r#"<w:document {NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r>{runs}</w:p></w:body></w:document>"#
+                );
+                let data = build_test_docx_with_files(&document, &[("word/comments.xml", &comments)]);
+                let internal = DocxExtractor::new()
+                    .extract_content(&data, DOCX_MIME, &ExtractionConfig::default())
+                    .await
+                    .unwrap();
+                let plain = crate::rendering::render_plain(&internal);
+                assert_eq!(plain.contains("Remark"), is_kept, "{runs}: {plain}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn test_footnote_and_endnote_with_the_same_id_stay_apart() {
         // Word numbers footnotes and endnotes independently. Keyed `fn1` alike,
