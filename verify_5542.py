@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Measure only issue #5542 case 2 against the pinned graded reference."""
+"""Compare bounded native and automatic reads for issue #5542 case 2."""
 
 import argparse
-import json
 import shlex
 import subprocess
 import sys
@@ -12,8 +11,9 @@ from pathlib import Path
 
 REFERENCE = "1c0f457ec35307984aee079fe07e6aa892f68e1f"
 DOCUMENT = 'pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf'
-ROUTES = (("native", 900), ("auto", 2700))
-SCAN_SECONDS = 240
+PREFIXES = (512, 1024)
+MODES = ("native", "auto")
+READ_SECONDS = 300
 
 
 def record(directory):
@@ -24,29 +24,22 @@ def record(directory):
     return None
 
 
-def count(value):
-    return value if type(value) is int and value >= 0 else None
-
-
-def grade(args, private, selection, mode, timeout, reference_words):
-    cli = args.cli.resolve()
-    if mode == "native":
-        wrapper = private / "native-only"
-        wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(str(cli))} "$@" --no-ocr\n')
-        wrapper.chmod(0o700)
-        cli = wrapper
-
-    out = private / mode
+def measure(args, private, selection, prefix, mode):
+    wrapper = private / f"{mode}-{prefix}-cli"
+    flags = f"--pdf-page-limit {prefix}" + (" --no-ocr" if mode == "native" else "")
+    wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(str(args.cli.resolve()))} "$@" {flags}\n')
+    wrapper.chmod(0o700)
+    out = private / f"{mode}-{prefix}"
     command = [
         sys.executable, str(args.repository.resolve() / "scripts/ci/corpus-baseline.py"), "run",
-        "--exe", str(cli), "--root", str(args.corpus.resolve()),
-        "--reference", str(args.reference.resolve()), "--require-reference",
+        "--exe", str(wrapper), "--root", str(args.corpus.resolve()),
         "--out", str(out), "--only", str(selection), "--jobs", "1",
-        "--timeout", str(timeout), "--retry-budget", "0", "--noise-passes", "1",
+        "--timeout", str(READ_SECONDS), "--retry-budget", "0", "--noise-passes", "1",
         "--ledger", str(private / "no-acceptances.tsv"),
-        "--time-limit", str(timeout), "--scan-limit", str(SCAN_SECONDS),
+        "--time-limit", str(READ_SECONDS), "--scan-limit", "0",
     ]
-    print(f"case=2 mode={mode} started=1 read_cap_seconds={timeout} passes=1 ledger_enabled=0", flush=True)
+    label = f"case=2 prefix={prefix} mode={mode}"
+    print(f"{label} started=1 read_cap_seconds={READ_SECONDS}", flush=True)
     begun = time.monotonic()
     result = subprocess.run(
         command, cwd=args.repository, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
@@ -54,31 +47,22 @@ def grade(args, private, selection, mode, timeout, reference_words):
     elapsed = round(time.monotonic() - begun)
     try:
         measured = record(out)
-        findings = json.loads((out / "findings.json").read_text(encoding="utf-8"))
         if measured is None:
             raise ValueError()
         status = {"ok": 0, "error": 1, "timeout": 2}.get(measured[1], 3)
         words, ocr, read_seconds = (int(measured[index]) for index in (2, 3, 5))
-        row = next((row for row in findings["rows"] if row["path"] == DOCUMENT), {})
-        words_graded = int(findings["words_graded"] is True)
-        lost = count(row.get("lost_real"))
-        numbers = count(row.get("lost_numbers"))
-        if not row and DOCUMENT in findings["ok"]:
-            lost = numbers = 0
-        graded = status == 0 and words_graded and lost is not None and numbers is not None
+        if min(words, ocr, read_seconds) < 0:
+            raise ValueError()
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        print(f"case=2 mode={mode} summary=0 grader_exit={result.returncode} seconds={elapsed}", flush=True)
+        print(f"{label} summary=0 runner_exit={result.returncode} seconds={elapsed}", flush=True)
         return False
 
     print(
-        f"case=2 mode={mode} summary=1 read_status={status} grader_exit={result.returncode} "
-        f"seconds={elapsed} read_seconds={read_seconds} reference_words={reference_words} "
-        f"words={words} ocr_used={ocr} graded={int(graded)}",
+        f"{label} summary=1 read_status={status} runner_exit={result.returncode} "
+        f"seconds={elapsed} read_seconds={read_seconds} words={words} ocr_used={ocr}",
         flush=True,
     )
-    if graded:
-        print(f"case=2 mode={mode} lost_words={lost} lost_numbers={numbers}", flush=True)
-    return graded
+    return status == 0 and result.returncode == 0
 
 
 def main():
@@ -103,11 +87,16 @@ def main():
         print("case=2 selected_documents=1 preflight=0")
         return 1
     print("case=2 selected_documents=1 reference_pin_ok=1 preflight=1", flush=True)
-    with tempfile.TemporaryDirectory(prefix="xberg-5542-full-") as directory:
+    with tempfile.TemporaryDirectory(prefix="xberg-5542-prefix-") as directory:
         private = Path(directory)
         selection = private / "only.txt"
         selection.write_text(DOCUMENT + "\n", encoding="utf-8")
-        results = [grade(args, private, selection, mode, timeout, int(reference[2])) for mode, timeout in ROUTES]
+        results = [
+            measure(args, private, selection, prefix, mode)
+            for prefix in PREFIXES
+            for mode in MODES
+        ]
+    print(f"case=2 attempts={len(results)} expected={len(PREFIXES) * len(MODES)}", flush=True)
     return int(not all(results))
 
 

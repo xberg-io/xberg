@@ -1,4 +1,4 @@
-name: Verify full-document case 2 for issue 5542
+name: Measure bounded prefixes for issue 5542
 
 on:
   workflow_dispatch:
@@ -105,11 +105,9 @@ jobs:
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
-      - name: Grade full native and automatic reads in sequence
-        # One attempt per mode. Native gets 15 minutes; automatic gets 45,
-        # beyond the previous 30-minute cap. The remaining step time allows
-        # both bounded corroboration scans and grading overhead.
-        timeout-minutes: 78
+      - name: Measure native and automatic prefix reads in sequence
+        # Four reads have a five-minute cap each, with room for runner overhead.
+        timeout-minutes: 30
         run: |
           export XBERG_CACHE_DIR="$RUNNER_TEMP/corpus-cache"
           "$RUNNER_TEMP/venv/bin/python" proof-tools/verify_5542.py \
