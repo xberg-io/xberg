@@ -104,6 +104,11 @@ pub(crate) fn extract_frontmatter_with_warning(
 
     let rest = &content[3..];
 
+    // Text after `---` on the opening line makes it ordinary content, as for `+++`. ~keep
+    if !rest.lines().next().unwrap_or_default().trim().is_empty() {
+        return (None, content.to_string(), None);
+    }
+
     let Some(end) = find_frontmatter_delimiter_end(rest) else {
         return (
             None,
@@ -760,6 +765,21 @@ tags: "tag1, tag2"
                 assert_eq!(remaining.replace("\r\n", "\n"), "\n# Changes\n", "{content:?}");
             }
         }
+    }
+
+    #[test]
+    fn should_keep_a_document_with_text_after_the_opening_dashes() {
+        for content in ["---Introduction\r\n---\r\nBody", "---Introduction\n---\nBody"] {
+            let (yaml, remaining, warning) = extract_frontmatter_with_warning(content);
+
+            assert!(yaml.is_none(), "{content:?}: {yaml:?}");
+            assert_eq!(remaining, content);
+            assert!(warning.is_none(), "{content:?}: {warning:?}");
+        }
+
+        let (yaml, remaining) = extract_frontmatter("---  \ntitle: Notes\n---\nBody");
+        assert!(yaml.is_some(), "spaces after the opening dashes are allowed");
+        assert_eq!(remaining, "Body");
     }
 
     #[test]
