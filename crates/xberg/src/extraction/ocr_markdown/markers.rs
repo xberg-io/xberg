@@ -96,7 +96,7 @@ fn resolve_text(text: &str, annotations: &[TextAnnotation]) -> (String, Vec<Text
     });
     let all: Vec<TextAnnotation> = moved.chain(scripts.into_iter().filter(|a| a.start < a.end)).collect();
     let trimmed = resolved.trim();
-    let all = crate::extractors::annotation_utils::adjust_annotations_for_trim(all, &resolved, trimmed);
+    let all = crate::extraction::annotation_utils::adjust_annotations_for_trim(all, &resolved, trimmed);
     (trimmed.to_string(), all)
 }
 

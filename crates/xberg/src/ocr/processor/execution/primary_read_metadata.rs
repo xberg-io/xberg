@@ -2,7 +2,7 @@ use super::{insert_dictionary_line_counts, insert_retained_word_confidence_metad
 use crate::ocr::error::OcrError;
 use crate::ocr::hocr_parser::RetainedWordConfidenceStats;
 use crate::ocr::types::TesseractConfig;
-use crate::ocr_receipt::{set_processed_size, set_psm};
+use crate::ocr_receipt::{OcrReadReceipt, set_processed_size, set_psm};
 use crate::types::ImagePreprocessingMetadata;
 use std::collections::HashMap;
 
@@ -21,8 +21,11 @@ pub(super) struct PrimaryRead<'a> {
     pub(super) detected_orientation: Option<(i32, f32)>,
 }
 
-pub(super) fn build(read: PrimaryRead<'_>) -> Result<HashMap<String, serde_json::Value>, OcrError> {
-    let (ocr_image_width, ocr_image_height) = read.dimensions;
+pub(super) fn build(read: PrimaryRead<'_>) -> Result<(HashMap<String, serde_json::Value>, OcrReadReceipt), OcrError> {
+    let receipt = OcrReadReceipt {
+        processed_size: Some(read.dimensions),
+        psm: Some(i32::from(read.config.psm)),
+    };
     let mut metadata: HashMap<String, serde_json::Value> = HashMap::new();
     if let Some(image_preprocessing) = read.image_preprocessing {
         let value = serde_json::to_value(image_preprocessing).map_err(|error| {
@@ -33,12 +36,16 @@ pub(super) fn build(read: PrimaryRead<'_>) -> Result<HashMap<String, serde_json:
             value,
         );
     }
-    set_processed_size(&mut metadata, ocr_image_width, ocr_image_height);
+    if let Some((width, height)) = receipt.processed_size {
+        set_processed_size(&mut metadata, width, height);
+    }
     metadata.insert(
         "language".to_string(),
         serde_json::Value::String(read.config.language.clone()),
     );
-    set_psm(&mut metadata, read.config.psm);
+    if let Some(psm) = receipt.psm {
+        set_psm(&mut metadata, psm);
+    }
     metadata.insert("table_count".to_string(), serde_json::Value::Number(0.into()));
     metadata.insert("tables_detected".to_string(), serde_json::Value::Number(0.into()));
     if read.config.output_format == "markdown" {
@@ -69,7 +76,7 @@ pub(super) fn build(read: PrimaryRead<'_>) -> Result<HashMap<String, serde_json:
         read.word_confidence_stats,
     );
     insert_orientation(&mut metadata, read.detected_orientation);
-    Ok(metadata)
+    Ok((metadata, receipt))
 }
 
 fn insert_initial_confidence(
@@ -186,7 +193,9 @@ mod tests {
             resize_error: None,
         });
         let expected_preprocessing = serde_json::to_value(read.image_preprocessing.as_ref().unwrap()).unwrap();
-        let values = build(read).unwrap();
+        let (values, receipt) = build(read).unwrap();
+        assert_eq!(receipt.processed_size, Some((400, 200)));
+        assert_eq!(values["psm"], json!(receipt.psm.unwrap().to_string()));
         assert_eq!(values[OCR_IMAGE_PREPROCESSING_METADATA_KEY], expected_preprocessing);
         assert_eq!(values[OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY], json!(400));
         assert_eq!(values[OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY], json!(200));
@@ -213,7 +222,7 @@ mod tests {
         read.retained_hocr_confidence_stats = Some(&stats);
         read.dictionary_line_counts = (3, 1);
         read.detected_orientation = Some((180, 0.75));
-        let values = build(read).unwrap();
+        let (values, _) = build(read).unwrap();
         assert_eq!(values["source_format"], json!("hocr"));
         assert_eq!(values["mean_text_conf"], json!(52));
         assert_eq!(values["median_word_conf"], json!(52));
@@ -237,7 +246,7 @@ mod tests {
             let mut read = primary_read(&config);
             read.auto_rotate_unavailable = true;
             read.detected_orientation = Some((180, MIN_ORIENTATION_CONFIDENCE));
-            let values = build(read).unwrap();
+            let (values, _) = build(read).unwrap();
             assert_eq!(values["mean_text_conf"], json!(80));
             assert_eq!(values["median_word_conf"], json!(71));
             assert_eq!(values["p10_word_conf"], json!(24));
@@ -258,7 +267,7 @@ mod tests {
         };
         let mut read = primary_read(&config);
         read.detected_orientation = Some((0, 0.9));
-        let values = build(read).unwrap();
+        let (values, _) = build(read).unwrap();
         assert_eq!(values[OCR_ORIENTATION_DEGREES_METADATA_KEY], json!(0));
         assert_eq!(
             values[OCR_ORIENTATION_CONFIDENCE_METADATA_KEY],
@@ -275,7 +284,7 @@ mod tests {
         };
         let mut read = primary_read(&config);
         read.mean_text_conf = -1;
-        let values = build(read).unwrap();
+        let (values, _) = build(read).unwrap();
         assert!(!values.contains_key("mean_text_conf"));
         assert_eq!(values["median_word_conf"], json!(71));
         assert_eq!(values["word_count"], json!(6));

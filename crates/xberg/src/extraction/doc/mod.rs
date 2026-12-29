@@ -17,6 +17,7 @@ const MAX_GROUP_BYTES: i16 = 0x3fa2;
 mod chpx;
 mod images;
 mod list_numbers;
+mod packages;
 mod papx;
 
 use crate::extraction::ole::{cp1252_to_char, read_office_stream as read_stream};
@@ -90,6 +91,7 @@ struct MainText {
     subdocuments: Vec<DocSubdocument>,
     picture_positions: Vec<images::PicturePosition>,
     unsupported_pictures: bool,
+    package_ids: Vec<i32>,
 }
 
 impl MainText {
@@ -102,6 +104,7 @@ impl MainText {
             subdocuments: Vec::new(),
             picture_positions: Vec::new(),
             unsupported_pictures: false,
+            package_ids: Vec::new(),
         }
     }
 }
@@ -185,12 +188,24 @@ pub(crate) fn extract_doc_with_images(
     extract_doc_with_limits(content, image_limits, image_limits.unwrap_or(&defaults), true, None)
 }
 
+#[cfg(test)]
 pub(crate) fn extract_doc_with_limits(
     content: &[u8],
     image_limits: Option<&crate::extractors::security::SecurityLimits>,
     limits: &crate::extractors::security::SecurityLimits,
     include_hidden_text: bool,
     cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<images::DocWithImages> {
+    extract_doc(content, image_limits, limits, include_hidden_text, cancel, None)
+}
+
+pub(crate) fn extract_doc(
+    content: &[u8],
+    image_limits: Option<&crate::extractors::security::SecurityLimits>,
+    limits: &crate::extractors::security::SecurityLimits,
+    include_hidden_text: bool,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+    child_config: Option<&crate::core::config::ExtractionConfig>,
 ) -> Result<images::DocWithImages> {
     let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits).with_cancel(cancel);
     let cursor = Cursor::new(content);
@@ -210,6 +225,7 @@ pub(crate) fn extract_doc_with_limits(
 
     let mut processing_warnings = Vec::new();
 
+    let child_config = child_config.filter(|_| flags_a & 0x8100 == 0 && comp.is_storage("/ObjectPool"));
     let main = extract_text_word97(
         &word_doc,
         &table_stream,
@@ -217,6 +233,7 @@ pub(crate) fn extract_doc_with_limits(
         &mut processing_warnings,
         image_limits,
         include_hidden_text,
+        child_config.is_some(),
         &mut budget,
     )?;
     let pictures = extract_main_pictures(
@@ -228,6 +245,10 @@ pub(crate) fn extract_doc_with_limits(
         &mut processing_warnings,
         cancel,
     )?;
+    let packages = match child_config {
+        Some(config) => packages::read_packages(&mut comp, main.package_ids, config, limits, &mut processing_warnings)?,
+        None => Vec::new(),
+    };
     Ok(images::DocWithImages {
         text: DocExtractionResult {
             content: main.content,
@@ -237,6 +258,7 @@ pub(crate) fn extract_doc_with_limits(
             subdocuments: main.subdocuments,
         },
         pictures,
+        packages,
     })
 }
 
@@ -310,6 +332,7 @@ fn extract_legacy_doc(
             subdocuments: Vec::new(),
         },
         pictures: Vec::new(),
+        packages: Vec::new(),
     })
 }
 
