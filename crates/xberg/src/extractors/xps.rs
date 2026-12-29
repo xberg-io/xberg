@@ -72,7 +72,10 @@ fn start_part(root: Node<'_, '_>) -> Result<(&'static str, String)> {
         return Err(XbergError::parsing("Invalid XPS package relationship root".to_string()));
     }
     let mut start = None;
-    for relation in root.children().filter(|node| node.has_tag_name((REL_NS, "Relationship"))) {
+    for relation in root
+        .children()
+        .filter(|node| node.has_tag_name((REL_NS, "Relationship")))
+    {
         let mime = match relation.attribute("Type") {
             Some(XPS_START_REL) => XPS_MIME_TYPE,
             Some(OXPS_START_REL) => OXPS_MIME_TYPE,
@@ -166,7 +169,9 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
     let rels = parse_xml(&rel_xml, (REL_NS, "Relationships"), &mut budget)?;
     let (declared_mime, sequence_path) = start_part(rels.root_element())?;
     if mime_type != declared_mime {
-        return Err(XbergError::parsing("XPS MIME type disagrees with the start relationship".to_string()));
+        return Err(XbergError::parsing(
+            "XPS MIME type disagrees with the start relationship".to_string(),
+        ));
     }
     let (namespace, source_format) = if declared_mime == OXPS_MIME_TYPE {
         (OXPS_NS, "oxps")
@@ -287,7 +292,9 @@ mod tests {
             for index in 0..input.len() {
                 let mut member = input.by_index(index).unwrap();
                 let name = member.name().unwrap().into_owned();
-                output.start_file(&name, zip::write::SimpleFileOptions::default()).unwrap();
+                output
+                    .start_file(&name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
                 if name == replacement {
                     let mut xml = String::new();
                     member.read_to_string(&mut xml).unwrap();
