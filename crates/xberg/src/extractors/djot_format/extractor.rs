@@ -2,7 +2,7 @@
 //!
 //! Implements the DocumentExtractor and Plugin traits for Djot markup files.
 
-use super::super::annotation_utils::adjust_annotations_for_trim;
+use crate::extraction::annotation_utils::adjust_annotations_for_trim;
 use super::super::markdown_utils::{FootnoteRefHolder, PendingFootnoteRefs};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
