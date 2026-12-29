@@ -222,6 +222,40 @@ fn repeated_text_form_respects_paint_on_both_sides_of_the_show() {
 }
 
 #[test]
+fn a_repeated_form_replays_disjoint_fragments_at_the_show_order() {
+    let form = "1 g 0 0 30 40 re f 0 g BT /F1 10 Tf 1 0 0 1 20 10 Tm (ABCD) Tj ET";
+    for (last_draw, expected_intervening) in [("", 1), ("/Fm Do\n", 0)] {
+        let stream = format!(
+            "{}{}",
+            body(),
+            placed(&format!("/Fm Do\nBT /F1 10 Tf 1 0 0 1 5 10 Tm (X) Tj ET\n{last_draw}"))
+        );
+        let pdf = pdf_from_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [5 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding \
+             /FirstChar 65 /LastChar 68 /Widths [600 2400 -2400 600] >>"
+                .to_string(),
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 30 40] \
+                 /Resources << /Font << /F1 3 0 R >> >> /Length {} >>\nstream\n{form}\nendstream",
+                form.len()
+            ),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 6 0 R \
+             /Resources << /Font << /F1 7 0 R >> /XObject << /Fm 4 0 R >> >> >>"
+                .to_string(),
+            format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+        ]);
+        let text = text_of(pdf);
+        assert_count(&text, "X", expected_intervening);
+        let mut letters: Vec<_> = text.chars().filter(|&c| matches!(c, 'A' | 'B' | 'C' | 'D')).collect();
+        letters.sort_unstable();
+        assert_eq!(letters, ['A', 'D'], "{text:?}");
+    }
+}
+
+#[test]
 fn a_clipped_or_transparent_form_redraw_does_not_cover_intervening_text() {
     let intervening = "Label painted between Form draws";
     let between = text_lines_stream(&[intervening.to_string()], 20, 100);

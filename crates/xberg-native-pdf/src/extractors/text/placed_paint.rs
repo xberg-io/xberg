@@ -308,7 +308,7 @@ impl VisibleFragment {
 pub(super) struct SpanPaint {
     rendering: Matrix,
     shape: Option<usize>,
-    draw_order: usize,
+    pub(super) draw_order: usize,
     pub(super) source: Option<FormGlyphSource>,
 }
 

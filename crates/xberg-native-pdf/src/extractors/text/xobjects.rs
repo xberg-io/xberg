@@ -750,7 +750,7 @@ impl<'doc> TextExtractor<'doc> {
                 }
 
                 // A direct leaf Form with its own fonts can reuse first-draw geometry only
-                // after every show has a unique, directly sourced (possibly clipped) span.
+                // after every surviving fragment is tied to its original show.
                 if parsed_mixed_candidate
                     && !xobject_dict.contains_key("Group")
                     && !xobject_dict.contains_key("OC")
