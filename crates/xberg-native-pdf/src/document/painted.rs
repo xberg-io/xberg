@@ -143,6 +143,7 @@ impl PdfDocument {
         }
         self.page_spans_cache.lock_or_recover().clear();
         self.page_chars_cache.lock_or_recover().clear();
+        self.invalidate_shown_reader();
     }
 
     /// Stamp every span with the style runs of its characters (fill colour and font), so a caller can
