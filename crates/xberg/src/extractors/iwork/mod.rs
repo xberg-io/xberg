@@ -30,11 +30,6 @@ use std::io::Cursor;
 /// Maximum size for an individual IWA file to guard against decompression bombs.
 const MAX_IWA_DECOMPRESSED_SIZE: usize = 64 * 1024 * 1024;
 
-/// The largest `Metadata/` member that is read, when tighter than the configured
-/// `SecurityLimits::max_content_size`. These are read for every iWork document regardless of
-/// configuration and hold at most a few kilobytes in any real document.
-const MAX_METADATA_MEMBER_SIZE: u64 = 16 * 1024 * 1024;
-
 /// `ProcessingWarning::source` used for every degradation reported by the iWork extractors.
 pub(crate) const IWORK_WARNING_SOURCE: &str = "iwork";
 
@@ -398,7 +393,7 @@ pub(crate) fn extract_metadata_from_zip(
     };
     let mut package = Package::validated(archive, limits);
     let mut read = |name: &str| -> Result<Option<String>> {
-        let bytes = optional(package.read_member_within(name, MAX_METADATA_MEMBER_SIZE))?.flatten();
+        let bytes = optional(package.read_member(name))?.flatten();
         Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
     };
 
@@ -648,6 +643,22 @@ mod tests {
         let error = extract_metadata_from_zip(&zipped, &limits).unwrap_err();
 
         assert!(matches!(error, XbergError::Security { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn metadata_members_can_exceed_the_old_cap_when_the_limit_allows_it() {
+        let mut plist = TEST_PROPERTIES_PLIST.as_bytes().to_vec();
+        plist.resize(16 * 1024 * 1024 + 1, b' ');
+        let zipped = build_zip_with_member("Metadata/Properties.plist", &plist);
+        let limits = SecurityLimits {
+            max_content_size: plist.len(),
+            ..SecurityLimits::default()
+        };
+
+        assert_eq!(
+            extract_metadata_from_zip(&zipped, &limits).unwrap().title.as_deref(),
+            Some("Forged Size Fixture")
+        );
     }
 
     #[test]
