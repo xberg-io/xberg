@@ -12,14 +12,65 @@ impl<'doc> TextExtractor<'doc> {
     /// The scope and the raw, increasing-x draw sequence are both required.
     /// Never reverse a whole page or infer table/column membership from text.
     pub(super) fn repair_reversed_glyph_runs(&mut self, start: usize, invisible_start: usize) {
-        use crate::text::rtl_detector::{is_rtl_diacritic, is_rtl_text};
         if start >= self.spans.len() {
             return;
         }
         // Preserve the scope identity through sorting, clipping and Form caching.
         // A repaired run retains the first glyph's sequence.
-        self.reversed_chars_sequences
-            .extend(self.spans[start..].iter().map(|span| span.sequence));
+        let scope = self.spans[start..]
+            .iter()
+            .find(|span| !self.reversed_chars_sequences.contains_key(&span.sequence))
+            .map(|span| span.sequence);
+        if let Some(scope) = scope {
+            for span in &self.spans[start..] {
+                // Keep the innermost scope when marked content nests.
+                self.reversed_chars_sequences.entry(span.sequence).or_insert(scope);
+            }
+        }
+        // The visibility verdict needs the original per-glyph paint records.
+        // On judged pages, repair only after the final clip/cover pass.
+        if self.document.is_some_and(|doc| doc.judges_placed_visibility(false)) {
+            return;
+        }
+        self.repair_reversed_glyph_runs_now(start, invisible_start);
+    }
+
+    /// Repair the surviving source glyphs after the placed-paint verdict.
+    pub(super) fn repair_visible_reversed_glyph_runs(&mut self) {
+        if !self.document.is_some_and(|doc| doc.judges_placed_visibility(false)) {
+            return;
+        }
+        if self.reversed_chars_sequences.is_empty() {
+            return;
+        }
+        let mut spans = std::mem::take(&mut self.spans).into_iter().peekable();
+        let holds = std::mem::take(&mut self.span_holds);
+        let has_holds = !holds.is_empty();
+        let mut holds = holds.into_iter();
+        while let Some(first) = spans.next() {
+            let scope = self.reversed_chars_sequences.get(&first.sequence).copied();
+            let start = self.spans.len();
+            self.spans.push(first);
+            if has_holds {
+                self.span_holds.push(holds.next().unwrap_or(0));
+            }
+            while spans.peek().is_some_and(|span| self.reversed_chars_sequences.get(&span.sequence).copied() == scope) {
+                self.spans.push(spans.next().expect("peeked span"));
+                if has_holds {
+                    self.span_holds.push(holds.next().unwrap_or(0));
+                }
+            }
+            if scope.is_some() {
+                self.repair_reversed_glyph_runs_now(start, 0);
+            }
+        }
+    }
+
+    fn repair_reversed_glyph_runs_now(&mut self, start: usize, invisible_start: usize) {
+        use crate::text::rtl_detector::{is_rtl_diacritic, is_rtl_text};
+        if start >= self.spans.len() {
+            return;
+        }
         let had_holds = !self.span_holds.is_empty();
         if had_holds {
             // Cached form replay can append spans without recording zero holds.

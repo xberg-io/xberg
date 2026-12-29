@@ -746,6 +746,7 @@ impl<'doc> TextExtractor<'doc> {
             let old_sequence = span.sequence;
             let old_key = SpanKey::of(&span);
             let old_bbox = span.bbox;
+            let reversed_scope = self.reversed_chars_sequences.remove(&old_sequence);
             let word_spaced = self.word_spaced_spans.remove(&old_sequence);
             let stretched = self.stretched_spans.remove(&old_sequence);
             let pen_continuation = self.pen_continuations.remove(&old_key);
@@ -761,6 +762,9 @@ impl<'doc> TextExtractor<'doc> {
                 } else {
                     piece.sequence = self.span_sequence_counter;
                     self.span_sequence_counter += 1;
+                }
+                if let Some(scope) = reversed_scope {
+                    self.reversed_chars_sequences.insert(piece.sequence, scope);
                 }
                 if word_spaced {
                     self.word_spaced_spans.insert(piece.sequence);
@@ -833,6 +837,25 @@ mod tests {
             ink_extent: None,
             style: None,
             inferred_space_offsets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn clipped_reversed_run_keeps_scope_on_every_new_sequence() {
+        let mut extractor = TextExtractor::new();
+        let mut input = span("אבגד12", Rect::new(0.0, 0.0, 35.0, 10.0), vec![5.0; 6]);
+        input.rtl_draw_logical = true;
+        input.sequence = 4;
+        // A clip retains two disjoint logical pieces in the source order.
+        input.char_x_offsets = vec![18.0, 12.0, 6.0, 0.0, 24.0, 30.0];
+        extractor.spans.push(input);
+        extractor.span_sequence_counter = 10;
+        extractor.reversed_chars_sequences.insert(4, 3);
+        let clip = FormBBoxClip::new([10.0, -1.0, 32.0, 12.0], &Matrix::identity()).expect("clip");
+        extractor.clip_form_spans_to_bbox(0, &clip);
+        assert!(extractor.spans.len() >= 2, "{:?}", extractor.spans);
+        for piece in &extractor.spans {
+            assert_eq!(extractor.reversed_chars_sequences.get(&piece.sequence), Some(&3));
         }
     }
 

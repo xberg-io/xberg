@@ -322,6 +322,41 @@ fn a_fill_over_a_part_of_a_placed_line_hides_that_part_only() {
 }
 
 /// A turned line in a flipped page lies inside the clip of its own place. ~keep
+/// A marked visual-order run must be judged at the drawn glyph positions before
+/// the surviving glyphs are repaired into logical order. ~keep
+#[test]
+fn a_clip_on_reversed_chars_uses_the_original_glyph_positions() {
+    use super::pdf_fixtures::build_catalog_test_pdf;
+
+    let mut shows = String::new();
+    for (index, code) in (b'A'..=b'I').enumerate() {
+        let x = 100 + index * 6;
+        // A scope boundary flushes each individually positioned show.
+        shows.push_str(&format!("/Span BMC 1 0 0 1 {x} 100 Tm <{code:02X}> Tj EMC\n"));
+    }
+    let stream = format!(
+        "{}q 130 90 100 30 re W n\n/PlacedPDF /MC0 BDC BT /F1 10 Tf /ReversedChars BMC\n         {shows}EMC ET EMC Q\n",
+        body().replace("/F1", "/F2"),
+    );
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n        1 begincodespacerange <00> <FF> endcodespacerange\n        9 beginbfchar <41> <05D3> <42> <05D2> <43> <05D1> <44> <05D0> <45> <0020>\n        <46> <05D7> <47> <05D6> <48> <05D5> <49> <05D4> endbfchar\n        endcmap CMapName currentdict /CMap defineresource pop end end";
+    let content = format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len());
+    let unicode = format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len());
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &[
+            (3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 7 0 R >> >> >>"),
+            (4, content.as_bytes()),
+            (5, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 73 /Widths [500 500 500 500 500 500 500 500 500] /ToUnicode 6 0 R >>"),
+            (6, unicode.as_bytes()),
+            (7, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        ],
+    );
+    let text = text_of(pdf);
+    assert!(text.contains("הוזח"), "{text:?}");
+    assert!(!text.contains("אבגד"), "{text:?}");
+}
+
 #[test]
 fn a_turned_line_in_a_flipped_page_inside_the_clip_is_printed() {
     let line = format!("BT /F1 10 Tf 0 -1 -1 0 500 592 Tm ({HIDDEN}) Tj ET\n");

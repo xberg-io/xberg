@@ -138,7 +138,7 @@ fn unmarked_logical_rtl_spans_merge_normally_on_a_page_with_a_marked_scope() {
             .collect();
         if with_marked_scope {
             // A separate marked run must not change this unmarked pair's folding.
-            extractor.reversed_chars_sequences.insert(99);
+            extractor.reversed_chars_sequences.insert(99, 99);
         }
         extractor.merge_adjacent_spans();
         extractor.spans
@@ -148,4 +148,31 @@ fn unmarked_logical_rtl_spans_merge_normally_on_a_page_with_a_marked_scope() {
     assert_eq!(control.len(), 1);
     assert_eq!(marked.len(), control.len());
     assert_eq!(marked[0].text, control[0].text);
+}
+
+
+#[test]
+fn arabic_spacing_uses_the_last_source_scope_after_an_unmarked_prefix() {
+    fn fold(scopes: &[(usize, usize)]) -> String {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = [0.0, 5.0, 14.0, 19.0]
+            .into_iter()
+            .enumerate()
+            .map(|(sequence, x)| TextSpan {
+                text: "ا".to_string(),
+                bbox: Rect::new(x, 700.0, 5.0, 10.0),
+                font_size: 10.0,
+                sequence,
+                char_widths: vec![5.0],
+                ..Default::default()
+            })
+            .collect();
+        extractor.reversed_chars_sequences.extend(scopes.iter().copied());
+        extractor.merge_adjacent_spans();
+        extractor.spans.iter().map(|span| span.text.as_str()).collect::<String>()
+    }
+    let one_scope = fold(&[(1, 1), (2, 1), (3, 1)]);
+    assert_eq!(one_scope, "اااا");
+    let separate_scopes = fold(&[(1, 1), (2, 2), (3, 2)]);
+    assert_ne!(separate_scopes, one_scope);
 }

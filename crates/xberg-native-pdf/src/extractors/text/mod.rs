@@ -2794,7 +2794,7 @@ pub struct TextExtractor<'doc> {
     marked_content_floor: usize,
     /// Original sequences inside /ReversedChars scopes. These remain scoped to
     /// their spans, including when a cached Form is replayed.
-    reversed_chars_sequences: HashSet<usize>,
+    reversed_chars_sequences: HashMap<usize, usize>,
     /// Whether we're currently inside an /Artifact marked content context
     ///
     /// Per PDF Spec Section 14.6, artifact content should be excluded from text extraction.

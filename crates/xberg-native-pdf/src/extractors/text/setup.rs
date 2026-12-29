@@ -79,7 +79,7 @@ impl<'doc> TextExtractor<'doc> {
             marked_content_stack: Vec::new(),
             reversed_chars_starts: Vec::new(),
             marked_content_floor: 0,
-            reversed_chars_sequences: HashSet::new(),
+            reversed_chars_sequences: HashMap::new(),
             inside_artifact: false,
             excluded_layers: crate::optional_content::ExcludedLayers::new(),
             inside_excluded_layer: false,
