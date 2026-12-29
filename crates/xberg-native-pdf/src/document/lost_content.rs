@@ -8,10 +8,16 @@ use super::*;
 fn ends_properly(bytes: &[u8]) -> bool {
     static OBJECT_HEADER: std::sync::LazyLock<Option<regex::bytes::Regex>> =
         std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"(?-u)\d+[ \t\r\n]+\d+[ \t\r\n]+obj\b").ok());
-    let after_marker = |marker: &[u8]| memchr::memmem::rfind(bytes, marker).map(|at| at + marker.len());
-    let Some(end) = after_marker(b"%%EOF").max(after_marker(b"startxref")) else {
+    let Some(startxref) = memchr::memmem::rfind(bytes, b"startxref") else {
         return false;
     };
+    let Some(eof) = memchr::memmem::rfind(bytes, b"%%EOF") else {
+        return false;
+    };
+    if eof < startxref + b"startxref".len() {
+        return false;
+    }
+    let end = eof + b"%%EOF".len();
     !OBJECT_HEADER
         .as_ref()
         .is_some_and(|header| header.is_match(&bytes[end..]))
@@ -24,7 +30,8 @@ fn zlib_ends_early(data: &[u8], limit: u64) -> bool {
         return false;
     };
     if method & 0x0f != 8 || u16::from_be_bytes([*method, *flags]) % 31 != 0 {
-        return false;
+        // The decoder also accepts raw deflate when there is no zlib wrapper.
+        return !matches!(inflate_reaches_end(data, false, limit), Ok(true));
     }
     match inflate_reaches_end(data, true, limit) {
         Ok(true) => false,
@@ -62,35 +69,33 @@ impl PdfDocument {
 
     /// The pages (0-indexed) read so far whose content is missing, undecodable or ends early.
     pub fn unreadable_content_pages(&self) -> Vec<usize> {
-        self.unreadable_content_pages
-            .lock_or_recover()
-            .iter()
-            .copied()
-            .collect()
+        self.page_content_cache.lock_or_recover().unreadable_pages()
     }
 
-    pub(super) fn note_unreadable_content(&self, page_index: usize) {
-        self.unreadable_content_pages.lock_or_recover().insert(page_index);
+    pub(super) fn note_unreadable_content(&self, page_index: usize, generation: u64) {
+        self.page_content_cache.lock_or_recover().note_unreadable(page_index, generation);
     }
 
     /// Records the page when one of its `/Contents` entries cannot be read in full.
     pub(super) fn check_page_content(
         &self,
         page_index: usize,
+        generation: u64,
         reference: Option<ObjectRef>,
         contents: &Object,
         decoded: bool,
     ) {
         let lost = match contents {
             // A reference to object 0 or to a freed object is a deliberate null. ~keep
-            Object::Null => {
-                reference.is_some_and(|r| r.id != 0 && self.xref.get(r.id).is_none_or(|entry| entry.in_use))
-            }
+            Object::Null => reference.is_some_and(|r| {
+                r.id != 0 && self.xref.get(r.id).is_none_or(|entry| entry.in_use) && !self.has_live_reference(r)
+            }),
+            Object::Dictionary(_) => true,
             Object::Stream { .. } => !decoded || self.flate_stream_ends_early(contents),
             _ => !decoded,
         };
         if lost {
-            self.note_unreadable_content(page_index);
+            self.note_unreadable_content(page_index, generation);
         }
     }
 
@@ -106,7 +111,10 @@ impl PdfDocument {
             .get("Filter")
             .map(crate::object::extract_filter_names)
             .unwrap_or_default();
-        let Some(flate) = filters.iter().position(|name| name == "FlateDecode" || name == "Fl") else {
+        let Some(flate) = filters
+            .iter()
+            .position(|name| matches!(crate::decoders::normalize_filter_name(name), Ok("FlateDecode")))
+        else {
             return false;
         };
         let limit = match self.limits.max_decompressed_size {

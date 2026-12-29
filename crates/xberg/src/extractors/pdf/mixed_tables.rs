@@ -6,7 +6,7 @@ use super::{InternalDocument, accepted_mixed_ocr_tables};
 /// alongside native table cells; mixed extraction does not guarantee agreement between the two.
 /// A native table goes only where a table of the read covers it: a read can find one of two tables, and
 /// specks at the edge of a scan can read as a table.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn merge_mixed_ocr_tables(
     tables: &mut Vec<crate::types::Table>,
     structured_pages: &ahash::AHashMap<u32, InternalDocument>,
@@ -26,7 +26,7 @@ pub(super) fn merge_mixed_ocr_tables(
 ///
 /// Both kinds of box are in page points. Without a box there is no place to compare, and any table that was
 /// read on the page counts. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) fn is_read_again<'a>(
     table: &crate::types::Table,
     read: impl IntoIterator<Item = &'a crate::types::Table>,

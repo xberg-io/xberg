@@ -400,7 +400,6 @@ impl PdfDocument {
             page_count_cache: Mutex::new(None),
             recovered_page_refs: Mutex::new(None),
             page_tree_reports: Mutex::new(HashSet::new()),
-            unreadable_content_pages: Default::default(),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
             scanned_generation_offsets: Default::default(),
             objstm_recovery_done: Mutex::new(false),
@@ -435,7 +434,7 @@ impl PdfDocument {
             dropped_white_text: Mutex::new(HashMap::new()),
             placed_text_by_visibility: AtomicBool::new(false),
             saw_placed_text: AtomicBool::new(false),
-            shown_reader: std::sync::OnceLock::new(),
+            shown_reader_state: Mutex::new(ShownReaderState::default()),
             small_painted_text: std::sync::OnceLock::new(),
             page_chars_cache: Mutex::new(BoundedEntryCache::new(PAGE_CHARS_CACHE_ENTRIES)),
             running_artifact_signatures: Mutex::new(None),
@@ -674,7 +673,7 @@ impl PdfDocument {
         )
     }
 
-    pub(super) fn decode_form_stream_with_limit(
+    pub(crate) fn decode_form_stream_with_limit(
         &self,
         stream_obj: &Object,
         obj_ref: ObjectRef,
@@ -1005,7 +1004,6 @@ impl PdfDocument {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
-            self.unreadable_content_pages.lock_or_recover().clear();
             self.placed_tag_forms.lock_or_recover().clear();
             self.icc_cache.clear();
             // A profile looked up before authentication was cached as absent. ~keep
@@ -1033,6 +1031,7 @@ impl PdfDocument {
             self.page_spans_cache.lock_or_recover().clear();
             self.page_chars_cache.lock_or_recover().clear();
             self.page_annotations_cache.lock_or_recover().clear();
+            self.invalidate_shown_reader();
             tracing::debug!(target: LOG_TARGET,
                 "authenticate(): object cache cleared after successful authentication \
                      to force re-decryption of any pre-auth cached objects"

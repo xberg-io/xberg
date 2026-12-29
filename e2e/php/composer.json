@@ -8,7 +8,10 @@
   },
   "autoload": {
     "psr-4": {
-      "Xberg\\": "../../packages/php/src/"
+      "Xberg\\": [
+        "../../crates/xberg-php/src/",
+        "../../packages/php/src/"
+      ]
     }
   },
   "autoload-dev": {

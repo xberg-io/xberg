@@ -25,6 +25,7 @@ mod form_budget;
 mod form_cache_depth;
 mod form_cache_page_context;
 mod form_cache_pen_continuation;
+mod form_cache_nonpainting;
 mod form_font_scope;
 mod form_image_cache;
 mod form_state_isolation;

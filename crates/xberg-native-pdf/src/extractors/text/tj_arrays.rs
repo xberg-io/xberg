@@ -152,7 +152,7 @@ impl<'doc> TextExtractor<'doc> {
         self.span_sequence_counter += 1;
 
         self.trim_offset_after_last_glyph(&mut span, offset_in_box, offset_in_widths);
-        self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering);
+        self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering, None);
         Ok(())
     }
 

@@ -143,7 +143,7 @@ pub trait StreamDecoder {
 /// Normalize a PDF filter name, handling spec abbreviations and case variations.
 ///
 /// PDF Spec: ISO 32000-1:2008, Table 6 — Standard filter abbreviations.
-fn normalize_filter_name(name: &str) -> Result<&'static str> {
+pub(crate) fn normalize_filter_name(name: &str) -> Result<&'static str> {
     match name {
         "FlateDecode" => return Ok("FlateDecode"),
         "ASCIIHexDecode" => return Ok("ASCIIHexDecode"),

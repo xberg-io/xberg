@@ -218,3 +218,38 @@ async fn sound_files_do_not_warn() {
         assert!(warnings.is_empty(), "{name}: {warnings:?}");
     }
 }
+
+#[tokio::test]
+async fn an_unfinished_xref_after_a_completed_revision_warns() {
+    let mut pdf = build_pdf(&three_pages());
+    pdf.extend_from_slice(b"\nstartxref\n");
+    let warnings = loss_warnings(pdf).await;
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert!(warnings[0].starts_with("pdf_truncated"), "got {warnings:?}");
+}
+
+#[tokio::test]
+async fn a_live_null_is_blank_and_a_dictionary_is_missing_content() {
+    let pages = vec![
+        Page { contents: "5 0 R".into(), stream: Some(b"null".to_vec()) },
+        Page { contents: "7 0 R".into(), stream: Some(b"<< /Length 0 >>".to_vec()) },
+        text_page(2),
+    ];
+    let warnings = loss_warnings(build_pdf(&pages)).await;
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert!(warnings[0].contains("page(s) 2;"), "got {warnings:?}");
+}
+
+#[tokio::test]
+async fn raw_deflate_and_case_folded_filters_report_only_incomplete_content() {
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(text_operators(1).as_bytes()).expect("compress");
+    let data = encoder.finish().expect("finish");
+    assert!(data.len() > 2);
+    let mut pages = three_pages();
+    pages[0].stream = Some(stream_object(&data, " /Filter /flatedecode"));
+    pages[1].stream = Some(stream_object(&data[..data.len() / 2], " /Filter /FLATEDECODE"));
+    let warnings = loss_warnings(build_pdf(&pages)).await;
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert!(warnings[0].contains("page(s) 2;"), "got {warnings:?}");
+}

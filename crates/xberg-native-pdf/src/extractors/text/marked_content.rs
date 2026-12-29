@@ -110,6 +110,7 @@ impl<'doc> TextExtractor<'doc> {
     /// hold no ASCII word opens a hold group for that text, judged by
     /// `span_verdicts` on the decoded text (#3921).
     pub(super) fn open_placed_page_verdict(&mut self, content_stream: &[u8]) {
+        self.mixed_form_replays.clear();
         let has_tag = Self::has_placed_tag(content_stream, self.max_operators(), self.interrupt());
         let by_visibility = self.document.is_some_and(|d| d.judges_placed_visibility(has_tag));
         self.placed_paint =
@@ -148,7 +149,14 @@ impl<'doc> TextExtractor<'doc> {
     /// `invisible` says the span paints no ink of its own ([`super::paints_invisible_text`]); such a
     /// span is noted so [`Self::drop_unpainted_invisible_text`] can drop it unless painted content
     /// lies under it.
-    pub(super) fn push_span(&mut self, mut span: TextSpan, render_mode: u8, invisible: bool, rendering: &Matrix) {
+    pub(super) fn push_span(
+        &mut self,
+        mut span: TextSpan,
+        render_mode: u8,
+        invisible: bool,
+        rendering: &Matrix,
+        source: Option<super::placed_paint::FormGlyphSource>,
+    ) {
         // ~keep Layout text that the page does not paint is decoration that no reader sees. Only here is the render
         // mode known, so the span is retyped: a raw read keeps it, and a filter on the type drops it. A blank run
         // shows nothing to hide and can be the only space between two words, so it keeps its type.
@@ -173,7 +181,7 @@ impl<'doc> TextExtractor<'doc> {
                 if !shows {
                     return;
                 }
-                self.placed_paint.note_span(span.sequence, rendering);
+                self.placed_paint.note_span(span.sequence, rendering, source);
             }
             self.push_shown_span(span, render_mode, invisible, hold);
         }
@@ -185,8 +193,10 @@ impl<'doc> TextExtractor<'doc> {
         if invisible {
             self.invisible_spans.push((span.sequence, span.bbox));
         }
-        if render_mode == 3 && self.xobject_depth == 0 {
+        if self.xobject_depth == 0 && render_mode == 3 {
             self.ocr_layer_spans.insert(SpanKey::of(&span));
+        } else if self.xobject_depth != 0 && matches!(render_mode, 3 | 7) {
+            self.nonpainting_form_spans.insert(span.sequence);
         }
         push_held(&mut self.spans, &mut self.span_holds, span, hold);
     }

@@ -603,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     fn large_content_gives_the_same_result_on_the_blocking_pool() {
         let sentence = "The quick brown fox jumps over the lazy dog while the cat sleeps quietly. ";
         let content = sentence.repeat(crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES / sentence.len() + 1);
