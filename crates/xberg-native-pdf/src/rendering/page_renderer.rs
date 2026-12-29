@@ -315,6 +315,7 @@ pub struct PageRenderer {
     /// Draw text in the invisible rendering modes (3, or 7 where it clips) so the raster shows
     /// everything on the page except glyph ink.
     text_ink_suppressed: bool,
+    suppress_type3_ink: bool,
     suppressed_text_font: Option<String>,
     /// Leave every image XObject, image mask and inline image unpainted.
     images_suppressed: bool,
