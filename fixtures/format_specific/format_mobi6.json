@@ -14,7 +14,8 @@
 		"ebook",
 		"text_extraction"
 	],
-	"call": "extract",
+	"call": "extract_with_explicit_config",
+	"config": {},
 	"input": {
 		"kind": "bytes",
 		"bytes": [
