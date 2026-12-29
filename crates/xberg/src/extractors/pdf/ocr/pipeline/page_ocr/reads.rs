@@ -334,7 +334,6 @@ impl PageOcrContext<'_> {
                     return Err(crate::XbergError::Cancelled.into());
                 }
                 let backend_clone = std::sync::Arc::clone(&backend);
-                #[cfg(feature = "pdf")]
                 let page_rotation_degrees = if page_rotation_override != 0 {
                     page_rotation_override
                 } else {
@@ -345,13 +344,10 @@ impl PageOcrContext<'_> {
                         .copied()
                         .unwrap_or(0)
                 };
-                #[cfg(not(feature = "pdf"))]
-                let page_rotation_degrees: u32 = 0;
                 // `lazy_pdf_render_state` marks the branch that rendered the pages itself (it is
                 // only opened when `images.is_none()`, see its `let` above). Pre-rendered images
                 // reach the same answer from the source document's MediaBox instead, and stay
                 // hint-free when they are not a whole-page render of it (#1753).
-                #[cfg(feature = "pdf")]
                 let source_dpi = page_ocr_hints.as_ref().and_then(|hints| hints.source_dpi).or_else(|| {
                     lazy_pdf_render_state
                         .as_ref()
@@ -362,9 +358,6 @@ impl PageOcrContext<'_> {
                                 .and_then(|dimensions| pre_rendered_page_source_dpi(*dimensions, *width, *height))
                         })
                 });
-                #[cfg(not(feature = "pdf"))]
-                let source_dpi: Option<f64> = None;
-                #[cfg(feature = "pdf")]
                 let whole_page_raster = page_ocr_hints
                     .as_ref()
                     .filter(|hints| hints.known_full_page_scan)
@@ -380,9 +373,6 @@ impl PageOcrContext<'_> {
                         },
                         |_| true,
                     );
-                #[cfg(not(feature = "pdf"))]
-                let whole_page_raster = false;
-                #[cfg(feature = "pdf")]
                 let prefer_single_block = single_block_for_ocr_page(
                     page_ocr_hints
                         .as_ref()
@@ -394,8 +384,6 @@ impl PageOcrContext<'_> {
                     &page_reopen,
                     *page_idx,
                 );
-                #[cfg(not(feature = "pdf"))]
-                let prefer_single_block = false;
                 let mut config_clone = ocr_config_with_page_rotation_hint(
                     config.plugins(),
                     &ocr_config_owned,
@@ -454,7 +442,6 @@ impl PageOcrContext<'_> {
                 let original_config = config.ocr_for_page(&ocr_config_owned, page_index_offset + *page_idx);
                 // No PDF `/Rotate` is ever known without the `pdf` feature (`page_rotation_degrees`
                 // is always `0` above in that build), so there is nothing to correct upright.
-                #[cfg(feature = "pdf")]
                 let (upright_data, upright_width, upright_height, correction_degrees) = upright_raster_for_backend(
                     image_data,
                     *width,
@@ -463,9 +450,6 @@ impl PageOcrContext<'_> {
                     orientation_handling,
                     config.security_limits.as_ref(),
                 )?;
-                #[cfg(not(feature = "pdf"))]
-                let (upright_data, upright_width, upright_height, correction_degrees) =
-                    (image_data.clone(), *width, *height, 0u32);
                 #[cfg(ocr_native)]
                 let retry = orientation_retry
                     .as_ref()
@@ -823,15 +807,10 @@ impl PageOcrContext<'_> {
             let mut abandon_at = None;
             loop {
                 // A page without a result when this loop ends is unread. ~keep
-                #[cfg(feature = "pdf")]
                 let join_result = match next_page_task(&mut join_set, stop_token, &mut abandon_at).await {
                     NextPageTask::Finished(join_result) => join_result,
                     NextPageTask::Cancelled => return Err(crate::XbergError::Cancelled.into()),
                     NextPageTask::Abandoned | NextPageTask::Drained => break,
-                };
-                #[cfg(not(feature = "pdf"))]
-                let Some(join_result) = join_set.join_next().await else {
-                    break;
                 };
                 let joined = join_result.map_err(crate::core::runtime::join_error)?;
                 #[cfg(feature = "pdf")]
@@ -969,7 +948,6 @@ impl PageOcrContext<'_> {
         #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
         {
             for (page_idx, image_data, width, height) in encoded {
-                #[cfg(feature = "pdf")]
                 let page_rotation_degrees = if page_rotation_override != 0 {
                     page_rotation_override
                 } else {
@@ -980,10 +958,7 @@ impl PageOcrContext<'_> {
                         .copied()
                         .unwrap_or(0)
                 };
-                #[cfg(not(feature = "pdf"))]
-                let page_rotation_degrees: u32 = 0;
                 // See the JoinSet branch above for both derivations.
-                #[cfg(feature = "pdf")]
                 let source_dpi = page_ocr_hints.as_ref().and_then(|hints| hints.source_dpi).or_else(|| {
                     lazy_pdf_render_state
                         .as_ref()
@@ -994,9 +969,6 @@ impl PageOcrContext<'_> {
                                 .and_then(|dimensions| pre_rendered_page_source_dpi(*dimensions, *width, *height))
                         })
                 });
-                #[cfg(not(feature = "pdf"))]
-                let source_dpi: Option<f64> = None;
-                #[cfg(feature = "pdf")]
                 let whole_page_raster = page_ocr_hints
                     .as_ref()
                     .filter(|hints| hints.known_full_page_scan)
@@ -1012,9 +984,6 @@ impl PageOcrContext<'_> {
                         },
                         |_| true,
                     );
-                #[cfg(not(feature = "pdf"))]
-                let whole_page_raster = false;
-                #[cfg(feature = "pdf")]
                 let prefer_single_block = single_block_for_ocr_page(
                     page_ocr_hints
                         .as_ref()
@@ -1026,8 +995,6 @@ impl PageOcrContext<'_> {
                     &page_reopen,
                     *page_idx,
                 );
-                #[cfg(not(feature = "pdf"))]
-                let prefer_single_block = false;
                 let config_for_page = ocr_config_with_page_rotation_hint(
                     config.plugins(),
                     &ocr_config_owned,
@@ -1043,7 +1010,6 @@ impl PageOcrContext<'_> {
                     u32::try_from(page_index_offset + *page_idx + 1).unwrap_or(u32::MAX),
                 );
                 config.stamp_ocr_call_allowance(config_for_page.to_mut(), page_index_offset + *page_idx);
-                #[cfg(feature = "pdf")]
                 let (upright_data, upright_width, upright_height, correction_degrees) = upright_raster_for_backend(
                     image_data,
                     *width,
@@ -1052,9 +1018,6 @@ impl PageOcrContext<'_> {
                     orientation_handling,
                     config.security_limits.as_ref(),
                 )?;
-                #[cfg(not(feature = "pdf"))]
-                let (upright_data, upright_width, upright_height, correction_degrees) =
-                    (image_data.clone(), *width, *height, 0u32);
                 // Route token cancellation through the same terminal result check as backend cancellation. ~keep
                 let ocr_result = if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
                     Err(crate::XbergError::Cancelled)

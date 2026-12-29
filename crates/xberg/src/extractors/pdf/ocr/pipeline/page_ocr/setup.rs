@@ -52,9 +52,6 @@ pub(super) async fn prepare<'a>(
 
     #[cfg(ocr_native)]
     let can_retry_orientation;
-    #[cfg(feature = "pdf")]
-    let no_admitted_images = false;
-    #[cfg(not(feature = "pdf"))]
     let no_admitted_images = false;
     #[cfg(all(feature = "pdf", not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))))]
     let can_prove_no_admitted_images = false;
@@ -62,19 +59,10 @@ pub(super) async fn prepare<'a>(
     let can_prove_no_admitted_images;
     #[cfg(ocr_native)]
     let forced_layout_frames: Option<&[bool]> = {
-        #[cfg(feature = "pdf")]
-        {
-            page_ocr_hints
-                .as_ref()
-                .filter(|_| {
-                    config.ocr_mode.forces_all() && has_layout_detections && base_ocr_config.auto_rotate.is_none()
-                })
-                .and_then(|hints| hints.layout_rasters_in_page_frame.as_deref())
-        }
-        #[cfg(not(feature = "pdf"))]
-        {
-            None
-        }
+        page_ocr_hints
+            .as_ref()
+            .filter(|_| config.ocr_mode.forces_all() && has_layout_detections && base_ocr_config.auto_rotate.is_none())
+            .and_then(|hints| hints.layout_rasters_in_page_frame.as_deref())
     };
     #[cfg(ocr_native)]
     let builtin_tesseract;
@@ -178,11 +166,7 @@ pub(super) async fn prepare<'a>(
     #[cfg(feature = "layout-detection")]
     let supports_doc = backend.capabilities().document_processing && layout_detections.is_none();
 
-    #[cfg(feature = "pdf")]
     let page_margins = crate::pdf::native::text::PageMarginFractions::from_extraction_config(Some(config));
-    #[cfg(not(feature = "pdf"))]
-    let use_document_processing = supports_doc && path.is_some();
-    #[cfg(feature = "pdf")]
     let use_document_processing = should_use_document_processing(supports_doc, path.is_some(), page_margins);
 
     if let Some(doc_path) = path
@@ -224,7 +208,6 @@ pub(super) async fn prepare<'a>(
         // warning loss this fixes. `None` still falls through to the caller's own
         // `flat_pdf_document(text, ..)`, built from the correctly page-joined `text`, so the
         // warning is the only thing still missing for a multi-page document-level result.
-        #[cfg(feature = "pdf")]
         let ocr_doc = if result.processing_warnings.is_empty() || page_texts.len() > 1 {
             None
         } else {
@@ -232,8 +215,6 @@ pub(super) async fn prepare<'a>(
             doc.processing_warnings = result.processing_warnings.clone();
             Some(doc)
         };
-        #[cfg(not(feature = "pdf"))]
-        let ocr_doc = None;
         let mut tables = crate::types::tables::into_owned_tables(result.tables);
         // Page numbers are 1-based; a backend that sets none leaves its table on the first page. ~keep
         for table in &mut tables {
@@ -283,12 +264,9 @@ pub(super) async fn prepare<'a>(
     } else {
         None
     };
-    #[cfg(feature = "pdf")]
     let lazy_pdf_page_count = lazy_pdf_render_state
         .as_ref()
         .map_or(0, |(_, page_count, _)| *page_count);
-    #[cfg(not(feature = "pdf"))]
-    let lazy_pdf_page_count = 0;
 
     #[allow(unused_imports)]
     use std::sync::Arc;
@@ -352,12 +330,9 @@ pub(super) async fn prepare<'a>(
     } else {
         lazy_pdf_page_count
     };
-    #[cfg(feature = "pdf")]
     let progress_total_pages = xobject_document
         .and_then(|document| document.page_count().ok())
         .unwrap_or(page_index_offset + total_pages);
-    #[cfg(not(feature = "pdf"))]
-    let progress_total_pages = page_index_offset + total_pages;
 
     // The layout-detection route hands in pre-rendered `images`, so `lazy_pdf_render_state`
     // above is never populated (it's gated on `images.is_none()`) and the page-rotation

@@ -768,7 +768,6 @@ impl PlainOcrRows {
     }
     /// The rows of the unannotated OCR text elements of `page` in `doc`, or of every page when
     /// `page` is `None`. `None` for `doc` is a page without a structured document. ~keep
-    #[cfg(feature = "pdf")]
     pub(crate) fn of_page(doc: Option<&crate::types::internal::InternalDocument>, page: Option<u32>) -> Self {
         let Some(doc) = doc else {
             return Self::every();
@@ -782,15 +781,6 @@ impl PlainOcrRows {
         Self {
             page,
             rows: Some(KeyCounts::new(keys)),
-        }
-    }
-    /// Without the `pdf` feature no element kind of a page is known as plain OCR text: no misread
-    /// row leaves. ~keep
-    #[cfg(not(feature = "pdf"))]
-    pub(crate) fn of_page(_: Option<&crate::types::internal::InternalDocument>, page: Option<u32>) -> Self {
-        Self {
-            page,
-            rows: Some(KeyCounts::new([])),
         }
     }
     /// Whether a plain OCR row has the key, which then spends that row. ~keep
@@ -1063,19 +1053,10 @@ fn no_ocr_rich_assets_besides_tables(doc: &crate::types::internal::InternalDocum
         && doc.uris_dropped == 0
 }
 
-/// Whether a misread OCR row may leave `element`: plain OCR text only (`PlainOcrRows`). Without
-/// the `pdf` feature no element kind is known as plain, and no misread row names an element. ~keep
+/// Whether a misread OCR row may leave `element`: plain OCR text only (`PlainOcrRows`). ~keep
 #[cfg(feature = "ocr-pipeline")]
 fn holds_plain_ocr_rows(element: &crate::types::internal::InternalElement) -> bool {
-    #[cfg(feature = "pdf")]
-    {
-        unannotated_ocr_text(element)
-    }
-    #[cfg(not(feature = "pdf"))]
-    {
-        let _ = element;
-        false
-    }
+    unannotated_ocr_text(element)
 }
 
 #[cfg(pdf_ocr)]
@@ -5316,21 +5297,13 @@ pub(super) fn ocr_points_per_pixel(
     page_idx: usize,
     page_height_px: u32,
 ) -> f32 {
-    #[cfg(feature = "pdf")]
-    {
-        if page_height_px == 0 {
-            return 1.0;
-        }
-        lazy_pdf_render_state
-            .map(|(doc, _, _)| page_dimensions_pt(doc, page_idx).1 / page_height_px as f32)
-            .filter(|scale| scale.is_finite() && *scale > 0.0)
-            .unwrap_or(1.0)
+    if page_height_px == 0 {
+        return 1.0;
     }
-    #[cfg(not(feature = "pdf"))]
-    {
-        let _ = (page_idx, page_height_px);
-        1.0
-    }
+    lazy_pdf_render_state
+        .map(|(doc, _, _)| page_dimensions_pt(doc, page_idx).1 / page_height_px as f32)
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .unwrap_or(1.0)
 }
 #[cfg(all(any(feature = "ocr", feature = "ocr-wasm"), feature = "layout-detection"))]
 pub(super) fn assemble_ocr_page_paragraphs(

@@ -849,7 +849,6 @@ impl PageOcrContext<'_> {
 
         if !ocr_result.ocr_elements.is_empty() {
             let elems = &mut ocr_result.ocr_elements;
-            #[cfg(feature = "pdf")]
             let public_elements = {
                 let (_, layout_height) = resolved_ocr_layout_dimensions(
                     &ocr_result.metadata,
@@ -870,13 +869,6 @@ impl PageOcrContext<'_> {
                     );
                 }
                 public_elements
-            };
-            #[cfg(not(feature = "pdf"))]
-            let public_elements = {
-                for elem in elems.iter_mut() {
-                    elem.page_number = document_page_number;
-                }
-                filter_public_ocr_elements(elems, base_ocr_config)
             };
             all_ocr_elements.extend(public_elements);
         }
@@ -1319,7 +1311,6 @@ impl PageOcrContext<'_> {
                 // an explicit override wins, otherwise the PDF's own known `/Rotate` for
                 // this page (falling back to the image-derived rotation when the render
                 // state was never opened), defaulting to `0` when nothing is known.
-                #[cfg(feature = "pdf")]
                 let page_rotation_degrees = if page_rotation_override != 0 {
                     page_rotation_override
                 } else {
@@ -1330,8 +1321,6 @@ impl PageOcrContext<'_> {
                         .copied()
                         .unwrap_or(0)
                 };
-                #[cfg(not(feature = "pdf"))]
-                let page_rotation_degrees: u32 = 0;
                 #[cfg(all(
                     feature = "ocr",
                     feature = "layout-detection",
@@ -1405,10 +1394,7 @@ impl PageOcrContext<'_> {
                     not(target_arch = "wasm32")
                 ))]
                 let turned_frame = turned_frame.filter(|_| column_order.is_none());
-                #[cfg(feature = "pdf")]
                 let mut paragraphs = super::half_turn::paragraphs_read_upright(ocr_doc, turned_frame, assemble);
-                #[cfg(not(feature = "pdf"))]
-                let mut paragraphs = assemble(ocr_doc);
                 #[cfg(all(
                     feature = "ocr",
                     feature = "layout-detection",
@@ -1567,10 +1553,7 @@ impl PageOcrContext<'_> {
                     ocr_margin_filter_capability_warning(),
                 );
             }
-            #[cfg(feature = "pdf")]
             let page_content = margin_filtered_content.unwrap_or(ocr_result.content);
-            #[cfg(not(feature = "pdf"))]
-            let page_content = ocr_result.content;
             let acceptance = accept_or_reject_ocr_page(
                 document_page_idx,
                 page_content,
@@ -1846,14 +1829,11 @@ impl PageOcrContext<'_> {
             let assemble = |doc: &crate::types::internal::InternalDocument| {
                 crate::pdf::structure::adapters::ocr_doc_to_paragraphs(doc, ocr_layout_height, font_size_scale)
             };
-            #[cfg(feature = "pdf")]
             let mut paragraphs = super::half_turn::paragraphs_read_upright(
                 ocr_doc,
                 (page_turns[page_idx] == 180).then_some(raster_px),
                 assemble,
             );
-            #[cfg(not(feature = "pdf"))]
-            let mut paragraphs = assemble(ocr_doc);
             apply_ocr_layout_content_filter(&mut paragraphs, config);
             #[cfg(feature = "pdf")]
             {
@@ -1914,10 +1894,7 @@ impl PageOcrContext<'_> {
                 ocr_margin_filter_capability_warning(),
             );
         }
-        #[cfg(feature = "pdf")]
         let page_content = margin_filtered_content.unwrap_or(ocr_result.content);
-        #[cfg(not(feature = "pdf"))]
-        let page_content = ocr_result.content;
         let acceptance = accept_or_reject_ocr_page(
             document_page_idx,
             page_content,
