@@ -1,4 +1,4 @@
-name: Compare bounded PDF extraction routes for issue 5542
+name: Verify full-document case 2 for issue 5542
 
 on:
   workflow_dispatch:
@@ -40,20 +40,28 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: verify_5542.py
 
-      - name: Select the original issue paths
-        id: scope
-        run: |
-          {
-            echo 'paths<<DOCUMENTS'
-            python3 proof-tools/verify_5542.py --list-paths
-            echo 'DOCUMENTS'
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Fetch only the selected test documents
-        uses: xberg-io/actions/fetch-test-documents@v1
+      - name: Check out the pinned corpus fetch tooling
+        uses: actions/checkout@v7
         with:
-          include: ${{ steps.scope.outputs.paths }}
-          cache: "false"
+          repository: xberg-io/actions
+          ref: 7ef98c395c362f4fa8786a93402efc4b28307251
+          path: fetch-tools
+          persist-credentials: false
+          sparse-checkout: fetch-test-documents/scripts
+
+      - name: Fetch case 2 without exposing the document selector
+        run: |
+          private=$(mktemp -d "$RUNNER_TEMP/5542-fetch.XXXXXX")
+          trap 'rm -rf "$private"' EXIT
+          python3 proof-tools/verify_5542.py --selection-file "$private/selection"
+          test -s "$private/selection"
+          status=0
+          INCLUDE_PATTERNS="$(cat "$private/selection")" \
+            BUCKET=xberg-test-documents CONCURRENCY=1 CACHE_DIR="$private/cache" GITHUB_OUTPUT="$private/counts" \
+            bash fetch-tools/fetch-test-documents/scripts/fetch.sh test_documents/corpus.lock.json test_documents \
+            >"$private/log" 2>&1 || status=$?
+          echo "case=2 fetch_exit=$status"
+          exit "$status"
 
       - uses: xberg-io/actions/setup-rust@v1
         with:
@@ -97,11 +105,15 @@ jobs:
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
-      - name: Compare selected documents and report counts
+      - name: Grade full native and automatic reads in sequence
+        # One attempt per mode. Native gets 15 minutes; automatic gets 45,
+        # beyond the previous 30-minute cap. The remaining step time allows
+        # both bounded corroboration scans and grading overhead.
+        timeout-minutes: 78
         run: |
           export XBERG_CACHE_DIR="$RUNNER_TEMP/corpus-cache"
           "$RUNNER_TEMP/venv/bin/python" proof-tools/verify_5542.py \
             --repository "$GITHUB_WORKSPACE" \
             --cli "$RUNNER_TEMP/corpus-cli/xberg" \
             --corpus test_documents \
-            --reference "$RUNNER_TEMP/reference"
+            --reference "$RUNNER_TEMP/reference" 2>/dev/null
