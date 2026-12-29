@@ -23,6 +23,10 @@ under the randomness hypothesis has the Χ<sup>2</sup>-distribution with N degre
 |  | = | 2 Χ | = igamc ( | , | ) . |
 | Γ( N /2)2 N / 2 |  | Γ( N /2) |  | 2 2 |  |
 
+− *u*
+
+*u*<sup>*N*</sup>
+
 **References for Test**
 
 - [1] Nick Maclaren, "Cryptographic Pseudo-random Numbers in Simulation," Cambridge Security Workshop on Fast Software Encryption. Dec. 1993. Cambridge, U.K.: R. Anderson, pp. 185-190.

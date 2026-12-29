@@ -207,7 +207,7 @@ fn parse_budgeted_csv(
 
     let mut widest_row = 0usize;
     let mut charged_cells = 0usize;
-    let rows = parse_csv_rows(&filtered_text, delimiter, |rows| {
+    let rows = parse_csv_rows(&filtered_text, delimiter, |rows, _| {
         budget.step()?;
         let row_count = rows.row_count();
         let row = rows.last_row_cells();
@@ -282,10 +282,17 @@ const DELIMITER_SAMPLE_LINES: usize = 50;
 /// Blank lines and `#`-prefixed comment lines are skipped when building the
 /// sample so spacer rows and leading comments don't dilute the consistency
 /// score used to pick the delimiter.
+///
+/// When no candidate splits the first row, it is taken for a title, and each
+/// candidate is scored from the first row it splits. The next row must agree
+/// with the first width or start a run of shorter records with omitted trailing
+/// fields. The earliest start wins. At that start, separators between quoted
+/// fields are stronger evidence than a wider split. Separators that are always
+/// followed by a space in data rows, as in `Lee K; Wu P`, are taken for prose.
 fn detect_delimiter(text: &str) -> char {
     const CANDIDATES: &[char] = &[',', '\t', '|', ';'];
     let mut best_delimiter = ',';
-    let mut best_score = 0usize;
+    let mut best_score = (std::cmp::Reverse(usize::MAX), 0, 0);
 
     let sample: String = text
         .lines()
@@ -297,18 +304,58 @@ fn detect_delimiter(text: &str) -> char {
         .collect::<Vec<_>>()
         .join("\n");
 
-    for &candidate in CANDIDATES {
-        let rows = parse_csv_flat(&sample, candidate);
-        if rows.row_count() < 2 {
+    let samples: Vec<Vec<(usize, DelimiterEvidence)>> = CANDIDATES
+        .iter()
+        .map(|&candidate| {
+            let mut rows = Vec::new();
+            parse_csv_rows(&sample, candidate, |parsed, evidence| {
+                rows.push((parsed.row_len(parsed.row_count() - 1), evidence));
+                Ok(())
+            })
+            .expect("unbudgeted CSV parsing cannot fail");
+            rows
+        })
+        .collect();
+    let first_row_splits = samples
+        .iter()
+        .any(|rows| rows.first().is_some_and(|(width, _)| *width > 1));
+
+    for (&candidate, rows) in CANDIDATES.iter().zip(&samples) {
+        let title_rows = if first_row_splits {
+            0
+        } else {
+            rows.iter().take_while(|(width, _)| *width <= 1).count()
+        };
+        let rows = &rows[title_rows..];
+        let [(first_count, _), (next_count, _), tail @ ..] = rows else {
+            continue;
+        };
+        if *first_count <= 1 {
             continue;
         }
-        let col_counts: Vec<usize> = (0..rows.row_count()).map(|r| rows.row_len(r)).collect();
-        let first_count = col_counts[0];
-        if first_count <= 1 {
-            continue;
+        let mut consistent_rows = rows.iter().filter(|(width, _)| width == first_count).count();
+        let mut quoted_rows = 0;
+        if title_rows > 0 {
+            if next_count != first_count {
+                let ragged_rows = tail.iter().filter(|(width, _)| width == next_count).count();
+                if *next_count <= 1 || next_count > first_count || ragged_rows == 0 {
+                    continue;
+                }
+                consistent_rows += 1 + ragged_rows;
+            }
+            if !rows.iter().any(|(_, evidence)| evidence.unspaced_separator) || consistent_rows * 2 < rows.len() {
+                continue;
+            }
+            quoted_rows = rows
+                .iter()
+                .filter(|(_, evidence)| evidence.separator_after_quote)
+                .count();
         }
-        let consistent_rows = col_counts.iter().filter(|&&c| c == first_count).count();
-        let score = consistent_rows * first_count;
+        let score = (
+            std::cmp::Reverse(title_rows),
+            quoted_rows,
+            consistent_rows * first_count,
+        );
         if score > best_score {
             best_score = score;
             best_delimiter = candidate;
@@ -468,8 +515,15 @@ fn parse_csv(text: &str, delimiter: char) -> Vec<Vec<String>> {
     parse_csv_flat(text, delimiter).into_rows()
 }
 
+#[cfg(test)]
 fn parse_csv_flat(text: &str, delimiter: char) -> FlatRows {
-    parse_csv_rows(text, delimiter, |_| Ok(())).expect("unbudgeted CSV parsing cannot fail")
+    parse_csv_rows(text, delimiter, |_, _| Ok(())).expect("unbudgeted CSV parsing cannot fail")
+}
+
+#[derive(Clone, Copy, Default)]
+struct DelimiterEvidence {
+    unspaced_separator: bool,
+    separator_after_quote: bool,
 }
 
 /// Parses `text` into a [`FlatRows`], calling `account_row` after each row is complete (the row
@@ -477,7 +531,7 @@ fn parse_csv_flat(text: &str, delimiter: char) -> FlatRows {
 fn parse_csv_rows(
     text: &str,
     delimiter: char,
-    mut account_row: impl FnMut(&FlatRows) -> Result<()>,
+    mut account_row: impl FnMut(&FlatRows, DelimiterEvidence) -> Result<()>,
 ) -> Result<FlatRows> {
     let mut rows = FlatRows {
         data: String::with_capacity(text.len()),
@@ -486,6 +540,8 @@ fn parse_csv_rows(
     let mut field_start = 0usize;
     let mut row_start_fields = 0usize;
     let mut in_quotes = false;
+    let mut after_quote = false;
+    let mut evidence = DelimiterEvidence::default();
     let mut chars = text.chars().peekable();
 
     macro_rules! end_field {
@@ -499,7 +555,7 @@ fn parse_csv_rows(
             end_field!();
             rows.row_ends.push(rows.ends.len());
             row_start_fields = rows.ends.len();
-            account_row(&rows)?;
+            account_row(&rows, std::mem::take(&mut evidence))?;
         }};
     }
 
@@ -511,16 +567,22 @@ fn parse_csv_rows(
                     chars.next();
                 } else {
                     in_quotes = false;
+                    after_quote = true;
                 }
             } else {
                 rows.data.push(c);
             }
         } else {
+            let separator_follows_quote = std::mem::take(&mut after_quote);
             match c {
                 '"' if rows.data.len() == field_start => {
                     in_quotes = true;
                 }
-                c if c == delimiter => end_field!(),
+                c if c == delimiter => {
+                    evidence.unspaced_separator |= chars.peek() != Some(&' ');
+                    evidence.separator_after_quote |= separator_follows_quote;
+                    end_field!();
+                }
                 '\r' => {
                     if chars.peek() == Some(&'\n') {
                         chars.next();
@@ -540,7 +602,7 @@ fn parse_csv_rows(
     if rows.data.len() > field_start || rows.ends.len() > row_start_fields {
         rows.ends.push(rows.data.len());
         rows.row_ends.push(rows.ends.len());
-        account_row(&rows)?;
+        account_row(&rows, evidence)?;
     }
 
     Ok(rows)

@@ -8,6 +8,8 @@ mod automatic_fallback;
 #[cfg(all(test, feature = "ocr-pipeline"))]
 mod automatic_fallback_tests;
 mod extraction;
+#[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
+mod incomplete_tests;
 #[cfg(ocr_native)]
 mod ink_probe;
 #[cfg(feature = "layout-detection")]

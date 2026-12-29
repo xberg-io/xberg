@@ -6349,6 +6349,19 @@ impl MixedOcrContext<'_> {
                     new_page_doc
                 }
             };
+            // The detached route may have turned a PDF /Rotate page upright for OCR
+            // and then returned its boxes to the MediaBox raster. This is separate
+            // from backend auto-rotation, and the whole-document finalizer does not
+            // run for detached pages. At this boundary both tables and text have
+            // been published in points, so compare them in the verified reading frame.
+            if !self.preserve_ordered_layout.contains(page_number)
+                && let Some(&raster) = self.ocr_raster_by_page.get(page_number)
+                && let Some(paragraphs) = self.ocr_page_paragraphs.get(page_number)
+                && let Some(turn) = super::half_turn::detached_route_turn(&existing.metadata, raster, paragraphs)
+            {
+                let page_box = PageBoxPt::from_pdf(&self.render_doc, page_number.saturating_sub(1) as usize);
+                super::half_turn::order_sideways_tables_in_points(&mut new_page_doc, *page_number, turn, page_box);
+            }
             super::document::recertify_scan_html_paragraph(existing, &mut new_page_doc);
             self.structured_ocr_pages.insert(*page_number, new_page_doc);
         }
@@ -6936,10 +6949,7 @@ pub(crate) async fn accepted_single_page_first_pass(
 
 /// Whether a first read clears the pipeline quality gate. The read is scored before symbol-noise
 /// pruning, so pruning cannot lift a noisy page over the gate and change the route (#2312).
-#[cfg(all(
-    feature = "ocr-pipeline",
-    any(paddle_ocr, all(test, feature = "ocr"))
-))]
+#[cfg(all(feature = "ocr-pipeline", any(paddle_ocr, all(test, feature = "ocr"))))]
 pub(super) fn first_pass_clears_quality_gate(
     text: &str,
     unpruned_text: Option<&str>,
@@ -7682,11 +7692,7 @@ fn type0_ocr_rejection() -> FailedOcrRun {
     .into()
 }
 
-#[cfg(all(
-    feature = "ocr-pipeline",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 struct PageRead<OrderedProof, CaptionProof> {
     page_idx: usize,
     correction_degrees: u32,
@@ -7710,11 +7716,7 @@ struct PageRead<OrderedProof, CaptionProof> {
     background: Option<super::symbol_noise_background::Evidence>,
 }
 
-#[cfg(all(
-    feature = "ocr-pipeline",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+#[cfg(all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 impl<OrderedProof, CaptionProof> PageRead<OrderedProof, CaptionProof> {
     fn failed(page_idx: usize, correction_degrees: u32, dimensions: (u32, u32), error: crate::XbergError) -> Self {
         Self {
@@ -11168,7 +11170,11 @@ pub(super) fn inject_layout_config_to_backend(
         if matches!(
             canonical_builtin_name(&config.backend),
             Some(CANDLE_TROCR | CANDLE_PADDLEOCR_VL | CANDLE_DEEPSEEK_OCR)
-        ) && extraction_config.plugins().ocr().read().reaches_builtin(&config.backend)
+        ) && extraction_config
+            .plugins()
+            .ocr()
+            .read()
+            .reaches_builtin(&config.backend)
         {
             return config;
         }
@@ -11252,10 +11258,13 @@ fn append_recognized_tables(
     outcome: &crate::ocr::layout_assembly::RecognizedTablesOutcome,
     page_number: u32,
     frame: RecognizedTableFrame,
+    engine_twin_candidate: Option<usize>,
     tables: &mut Vec<crate::types::Table>,
     grids: &mut Vec<crate::types::internal::table_grid::TableGridSidecar>,
 ) {
     let mut page_index = tables.iter().filter(|table| table.page_number == page_number).count();
+    // A one-to-one pairing keeps other tables, including same-origin repeats, out of arbitration.
+    let engine_twin_candidate = engine_twin_candidate.filter(|_| outcome.tables.len() == 1);
     for (index, recognized) in outcome.tables.iter().enumerate() {
         if recognized.markdown.is_empty() {
             continue;
@@ -11266,8 +11275,25 @@ fn append_recognized_tables(
             .map(|sidecar| sidecar.table.clone())
             .unwrap_or_else(|| recognized_table_to_public_table(recognized, page_number, page_index));
         table.table_id = Some(format!("table-{}", page_index + 1));
-        page_index += 1;
         frame.place(&mut table, sidecar.as_mut().map(|sidecar| &mut sidecar.grid));
+        // Refs #4825. Drop only the layout copy of an exact positioned table. Its grid, if
+        // present, may carry additional structure. Keep the engine's read and all paragraph text.
+        if sidecar.is_none()
+            && let Some(engine) = engine_twin_candidate.and_then(|index| tables.get(index))
+            && table.bounding_box.is_some_and(|bbox| {
+                [bbox.x0, bbox.y0, bbox.x1, bbox.y1].into_iter().all(f64::is_finite)
+                    && bbox.x0 < bbox.x1
+                    && bbox.y0 < bbox.y1
+            })
+            && table.cells.iter().flatten().any(|cell| !cell.trim().is_empty())
+        {
+            let layout_id = std::mem::replace(&mut table.table_id, engine.table_id.clone());
+            if table == *engine {
+                continue;
+            }
+            table.table_id = layout_id;
+        }
+        page_index += 1;
         if let Some(mut sidecar) = sidecar {
             sidecar.table = table.clone();
             grids.push(sidecar);
