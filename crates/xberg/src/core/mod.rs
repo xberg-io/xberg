@@ -42,7 +42,7 @@ pub(crate) mod image_encode;
 pub(crate) mod io;
 pub(crate) mod layout_pages;
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub(crate) mod layout_region_text;
+pub mod layout_region_text;
 #[cfg(feature = "api-types")]
 pub mod mcp_config;
 pub mod mime;
