@@ -134,7 +134,7 @@ and skip the two corpus commands.
   trap 'rm -rf "$scratch"' EXIT
   export HF_HOME="$scratch/hf" HF_HUB_CACHE="$scratch/hub" HUGGINGFACE_HUB_CACHE="$scratch/hub"
   export XDG_CACHE_HOME="$scratch/xdg"
-  revision=c6bf493e2f7b0b9a29a5870da9880c14e20ff0a3
+  revision=127e2b5effb43c3fdcae9e5764019b92f67c9c92
   model="$HF_HUB_CACHE/models--xberg-io--layout-models/snapshots/$revision/rtdetr/model.onnx"
   mkdir -p "$(dirname "$model")"
   curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 600 \

@@ -6,7 +6,7 @@ use crate::Result;
 use crate::core::config::{ExtractionConfig, OutputFormat};
 use crate::types::{PageBoundary, PageContent, PdfAnnotation};
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(feature = "layout-detection")]
 #[path = "extraction/layout_region_text.rs"]
 mod layout_region_text;
 
@@ -18,13 +18,10 @@ mod native_table_metadata_tests;
 #[path = "extraction/image_anchor_tests.rs"]
 mod image_anchor_tests;
 
-#[cfg(feature = "pdf")]
 use super::page_model::NativeExtraction;
-#[cfg(feature = "pdf")]
 use crate::types::Table;
 
 /// Pages the outline detector flagged, split by how OCR reads them.
-#[cfg(feature = "pdf")]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 #[derive(Default)]
 pub(crate) struct OutlinedPages {
@@ -34,13 +31,16 @@ pub(crate) struct OutlinedPages {
     pub(crate) margin_only: Vec<u32>,
     /// The margin-only pages that went to OCR: the OCR read of each keeps its native band lines.
     pub(crate) band_kept: Vec<u32>,
+    /// The original lines still visible on a page whose other margin text is covered.
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
+    pub(crate) visible_margin_layers: ahash::AHashMap<u32, String>,
     /// The margin-only pages whose whole text layer paints nothing over a picture of prose: the hidden-layer
     /// probe judges each of them before the band rule.
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    #[cfg_attr(not(ocr_native), allow(dead_code))]
     pub(crate) hidden_layer: Vec<u32>,
     /// Pages whose text layer is longer than the thin-layer limit, paints nothing over a picture of prose, and
     /// holds text: only the hidden-layer probe judges them, never the band rule.
-    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    #[cfg_attr(not(ocr_native), allow(dead_code))]
     pub(crate) long_hidden_layer: Vec<u32>,
     /// Pages whose painted native text leaves no visible glyph ink because later paint covers it, while
     /// the page shows prose as outlines or strokes: OCR reads the visible page and no route keeps the
@@ -49,10 +49,9 @@ pub(crate) struct OutlinedPages {
     pub(crate) covered_layer: Vec<u32>,
 }
 
-#[cfg(feature = "pdf")]
 impl OutlinedPages {
     /// Whether the detector flagged any page.
-    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
     pub(crate) fn has_pages(&self) -> bool {
         !(self.sparse_body.is_empty()
             && self.margin_only.is_empty()
@@ -61,14 +60,13 @@ impl OutlinedPages {
     }
 }
 
-#[cfg(feature = "pdf")]
 #[derive(Clone)]
 pub(crate) struct AnnotationTextFallback {
     native_pages: Vec<String>,
     annotation_pages: Vec<Vec<String>>,
 }
 
-#[cfg(all(feature = "pdf", test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 impl AnnotationTextFallback {
     pub(super) fn from_annotation_pages(annotation_pages: Vec<Vec<String>>) -> Self {
         Self {
@@ -78,7 +76,6 @@ impl AnnotationTextFallback {
     }
 }
 
-#[cfg(feature = "pdf")]
 pub(crate) struct AnnotationFallbackTarget<'a> {
     pub(crate) text: &'a mut String,
     pub(crate) page_contents: &'a mut Option<Vec<PageContent>>,
@@ -373,7 +370,6 @@ fn table_stage_failure_warning(stage: &str, error: &impl std::fmt::Display) -> c
     }
 }
 
-#[cfg(feature = "pdf")]
 /// The warning for white text dropped where no painted content lies under it, naming each page
 /// (1-indexed) with the spans it lost. `None` when nothing was dropped.
 fn dropped_white_text_warning(dropped: &[(usize, usize)]) -> Option<crate::types::ProcessingWarning> {
@@ -450,7 +446,6 @@ fn extract_annotations_with_empty_body_fallback(
     (None, fallback, warnings)
 }
 
-#[cfg(feature = "pdf")]
 fn page_has_usable_native_text(text: &str) -> bool {
     !crate::extraction::blank_detection::is_page_text_blank(text)
         && !text
@@ -458,16 +453,15 @@ fn page_has_usable_native_text(text: &str) -> bool {
             .all(|character| character.is_whitespace() || super::unmapped_glyphs::is_lost_glyph(character))
 }
 
-#[cfg(feature = "pdf")]
 struct PageTextLayerSignals<'a> {
     forced_pages: &'a [u32],
     scanned_pages: &'a [u32],
     fabricated_text_pages: &'a [u32],
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     implausible_text_pages: &'a [u32],
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     plausible_pages: &'a std::collections::HashSet<u32>,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     thresholds: &'a crate::core::config::OcrQualityThresholds,
 }
 
@@ -477,7 +471,6 @@ struct PageTextLayerSignals<'a> {
 /// scan pass), excludes scanned/fabricated/implausible and forced-OCR pages, and in OCR-capable
 /// builds requires the same per-page quality and language-plausibility verdicts the OCR gate
 /// uses. A page with too little prose for a verdict is treated conservatively as not usable.
-#[cfg(feature = "pdf")]
 fn page_has_usable_text_layer(page_number: u32, text: &str, signals: &PageTextLayerSignals<'_>) -> bool {
     if signals.forced_pages.contains(&page_number)
         || signals.scanned_pages.contains(&page_number)
@@ -485,7 +478,7 @@ fn page_has_usable_text_layer(page_number: u32, text: &str, signals: &PageTextLa
     {
         return false;
     }
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     if signals.implausible_text_pages.contains(&page_number)
         || !signals.plausible_pages.contains(&page_number)
         || super::ocr::evaluate_native_text_for_ocr(text, Some(1), signals.thresholds).fallback
@@ -501,7 +494,6 @@ fn page_has_usable_text_layer(page_number: u32, text: &str, signals: &PageTextLa
 /// signals the OCR routing uses. Returns an empty map when the policy cannot be scoped to pages
 /// or when grading metadata is unavailable, leaving the existing extraction behavior untouched.
 /// Forced-OCR pages (whole-document or listed pages) are never touched by the policy.
-#[cfg(feature = "pdf")]
 fn text_layer_image_actions_for(
     config: &ExtractionConfig,
     native_text: &str,
@@ -509,7 +501,7 @@ fn text_layer_image_actions_for(
     boundaries: Option<&[PageBoundary]>,
     page_count: Option<usize>,
     pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] plausibility_scan: Option<
+    #[cfg(feature = "ocr-pipeline")] plausibility_scan: Option<
         &crate::extractors::pdf::ocr::PlausibilityScan,
     >,
 ) -> crate::pdf::native::images::TextLayerImageActions {
@@ -540,9 +532,9 @@ fn text_layer_image_actions_for(
     if specific.scanned_confidence.is_none() {
         return TextLayerImageActions::new();
     }
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let thresholds = config.ocr_or_default().effective_thresholds();
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let (implausible_text_pages, plausible_pages) = {
         let Some(implausible_text_pages) = specific.implausible_text_pages.as_deref() else {
             return TextLayerImageActions::new();
@@ -568,11 +560,11 @@ fn text_layer_image_actions_for(
         forced_pages,
         scanned_pages,
         fabricated_text_pages,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         implausible_text_pages,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         plausible_pages: &plausible_pages,
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         thresholds: &thresholds,
     };
     page_texts
@@ -585,7 +577,6 @@ fn text_layer_image_actions_for(
         .collect()
 }
 
-#[cfg(feature = "pdf")]
 fn text_layer_image_policy_warning(
     policy: crate::core::config::TextLayerImagePolicy,
     actions: &crate::pdf::native::images::TextLayerImageActions,
@@ -625,7 +616,6 @@ fn text_layer_image_policy_warning(
     }
 }
 
-#[cfg(feature = "pdf")]
 fn native_page_texts<'a>(
     native_text: &'a str,
     page_contents: Option<&'a [PageContent]>,
@@ -651,7 +641,6 @@ fn native_page_texts<'a>(
     vec![native_text]
 }
 
-#[cfg(feature = "pdf")]
 fn annotation_text_by_page(annotations: &[PdfAnnotation], page_count: usize) -> (Vec<Vec<String>>, usize) {
     let mut pages = vec![Vec::new(); page_count];
     let mut recovered_count = 0;
@@ -677,7 +666,6 @@ fn annotation_text_by_page(annotations: &[PdfAnnotation], page_count: usize) -> 
     (pages, recovered_count)
 }
 
-#[cfg(feature = "pdf")]
 pub(crate) fn apply_annotation_text_fallback(
     fallback: &AnnotationTextFallback,
     ocr_page_texts: Option<&[String]>,
@@ -769,7 +757,6 @@ fn page_has_exact_text_block(page: &str, annotation: &str) -> bool {
         .any(|lines| lines == annotation_lines)
 }
 
-#[cfg(feature = "pdf")]
 pub(crate) fn append_annotation_fallback_elements(
     fallback: &AnnotationTextFallback,
     document: &mut crate::types::internal::InternalDocument,
@@ -793,7 +780,7 @@ pub(crate) fn append_annotation_fallback_elements(
     }
 }
 
-#[cfg(all(feature = "pdf", test))]
+#[cfg(test)]
 fn retain_segments_inside_page_margins(
     segments: &mut Vec<crate::pdf::hierarchy::SegmentData>,
     page_bottom: f32,
@@ -805,7 +792,6 @@ fn retain_segments_inside_page_margins(
     });
 }
 
-#[cfg(feature = "pdf")]
 fn cut_short_by_time_limit(config: &ExtractionConfig) -> bool {
     config
         .runtime
@@ -814,8 +800,7 @@ fn cut_short_by_time_limit(config: &ExtractionConfig) -> bool {
         .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit)
 }
 
-#[cfg(feature = "pdf")]
-fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergError {
+pub(super) fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergError {
     match error {
         crate::pdf::error::PdfError::Cancelled => crate::XbergError::Cancelled,
         // A malformed document is reported as itself, with the typed error as the source. ~keep
@@ -849,18 +834,12 @@ pub(super) struct NativeLayoutInput<'a> {
 ///   into `SegmentStructureConfig`; layout hints additionally drive reading-order reordering.
 /// - When output format is Markdown/Djot/HTML, the native hierarchy module extracts font
 ///   metrics and feeds them into the backend-agnostic structure pipeline for heading detection.
-#[cfg(feature = "pdf")]
 pub(crate) fn extract_all_from_native_document(
     doc: &mut crate::pdf::native::NativeDocument,
     config: &ExtractionConfig,
     outline_entries: &[crate::pdf::bookmarks::PdfOutlineEntry],
     truncated: bool,
-    #[cfg(all(
-        feature = "pdf",
-        feature = "ocr",
-        feature = "tokio-runtime",
-        not(target_arch = "wasm32")
-    ))]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     gap: &mut crate::extraction::image_ocr::pdf_gap::Published,
     #[cfg(feature = "layout-detection")] layout: NativeLayoutInput<'_>,
 ) -> Result<NativeExtraction> {
@@ -878,9 +857,9 @@ pub(crate) fn extract_all_from_native_document(
         .as_ref()
         .is_some_and(|options| options.extract_annotations);
     // The outline OCR search reads each page's text by its boundaries, so it needs them tracked too. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let outline_search_requested = super::outline_ocr::requested(config);
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     let outline_search_requested = false;
     let text_layer_image_policy_enabled = config
         .images
@@ -1220,7 +1199,7 @@ pub(crate) fn extract_all_from_native_document(
     // way too. ~keep
     let cut_in_tables = !cut_short && cut_short_by_time_limit(config);
     if cut_in_tables {
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        #[cfg(feature = "ocr-pipeline")]
         skipped_stages.push("scan grading");
         if tables_cut {
             skipped_stages.push("tables");
@@ -1266,7 +1245,7 @@ pub(crate) fn extract_all_from_native_document(
     if cut_short && (images_extraction_enabled || ocr_inline_images) {
         skipped_stages.push("images");
     }
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     let plausibility_scan = if !cut_short {
         Some(super::record_implausible_text_pages(
             config,
@@ -1287,7 +1266,7 @@ pub(crate) fn extract_all_from_native_document(
                 boundaries.as_deref(),
                 doc.doc.page_count().ok(),
                 &pdf_metadata,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+                #[cfg(feature = "ocr-pipeline")]
                 plausibility_scan.as_ref(),
             )
         } else {
@@ -1320,12 +1299,7 @@ pub(crate) fn extract_all_from_native_document(
         extraction_warnings.extend(image_warnings);
         // The pictures of a PDF page state the size they are painted at: the OCR read takes its
         // resolution from that size, so it is read here while the page handles are at hand. ~keep
-        #[cfg(all(
-            feature = "pdf",
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if config.runs_ocr_on_embedded_images() {
             gap.dpis = crate::pdf::native::proven_dpi::placed_picture_dpis(
                 &doc.doc,
@@ -1334,12 +1308,7 @@ pub(crate) fn extract_all_from_native_document(
             );
             gap.layer_words = crate::extraction::image_ocr::layer_words::words_under_pictures(&doc.doc, &extracted);
         }
-        #[cfg(all(
-            feature = "pdf",
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if crate::extraction::image_ocr::pdf_gap::eligible(config)
             && let [image] = extracted.as_slice()
         {
@@ -1627,7 +1596,7 @@ pub(crate) fn extract_all_from_native_document(
 
     repeated_schema_header::apply_splits(&verified_schemas, &mut tables, false);
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     let outlined_ocr_pages = if cut_short {
         if super::outline_ocr::requested(config) {
             skipped_stages.push("outline OCR candidates");
@@ -1641,7 +1610,7 @@ pub(crate) fn extract_all_from_native_document(
         }
         pages
     };
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     let outlined_ocr_pages = OutlinedPages::default();
 
     let form_fields_requested = config.pdf_options.as_ref().is_none_or(|opts| opts.extract_form_fields);
@@ -1979,7 +1948,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn annotation_fallback_pages_hold_no_lost_glyph_markers() {
         let fallback = super::AnnotationTextFallback {
@@ -2072,7 +2041,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn native_page_texts_borrows_page_text_instead_of_copying_it() {
         let page = |page_number: u32, content: &str| crate::types::PageContent {
@@ -2101,7 +2069,6 @@ mod tests {
         assert_eq!(texts[1].as_ptr(), pages[1].content.as_ptr());
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn native_page_texts_slices_boundaries_and_falls_back_to_the_whole_text() {
         let text = "one\n\ntwo";
@@ -2126,7 +2093,6 @@ mod tests {
         assert_eq!(super::native_page_texts(" \n", None, None, 3), ["", "", ""]);
     }
 
-    #[cfg(feature = "pdf")]
     #[test]
     fn usable_native_text_requires_non_blank_content_beyond_lost_glyphs() {
         assert!(!super::page_has_usable_native_text(""));
@@ -2136,7 +2102,7 @@ mod tests {
         assert!(super::page_has_usable_native_text("native text"));
     }
 
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     mod text_layer_policy_quality {
         use super::super::text_layer_image_actions_for;
         use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrMode, TextLayerImagePolicy};
@@ -2993,12 +2959,7 @@ mod tests {
             &config,
             &[],
             false,
-            #[cfg(all(
-                feature = "pdf",
-                feature = "ocr",
-                feature = "tokio-runtime",
-                not(target_arch = "wasm32")
-            ))]
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             &mut Default::default(),
             super::NativeLayoutInput {
                 hints: Some(&hints),

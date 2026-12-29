@@ -77,7 +77,7 @@ async fn a_stage_failure_ends_with_its_operation() {
     scope(async { assert!(can_publish_outer_result()) }).await;
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn a_failed_batch_item_marks_the_batch_but_not_its_siblings() {
     scope(async {
@@ -111,7 +111,7 @@ async fn a_failed_scoped_batch_item_marks_the_batch_but_not_its_sibling() {
 }
 
 /// A page task of one document shares that document's flag, unlike a batch item.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn an_inherited_task_marks_the_document_that_spawned_it() {
     scope(async {

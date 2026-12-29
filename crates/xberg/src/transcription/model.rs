@@ -184,11 +184,37 @@ pub(crate) fn remote_paths(model: WhisperModel) -> impl Iterator<Item = &'static
     model_files(model).into_iter().map(|(remote_path, _)| remote_path)
 }
 
+/// Internal resolution errors retain the download source for extraction error chains.
+/// The public resolver continues to return its established `WhisperModelError` variants.
 #[cfg(feature = "transcription")]
-fn download_error(error: crate::models::download::ModelDownloadError) -> WhisperModelError {
-    match error {
-        crate::models::download::ModelDownloadError::Checksum(_) => WhisperModelError::HashMismatch(error.to_string()),
-        _ => WhisperModelError::Download(error.to_string()),
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum WhisperResolutionError {
+    #[error(transparent)]
+    Public(#[from] WhisperModelError),
+    #[error("hf-hub download failed: {0}")]
+    Download(#[source] crate::models::download::ModelDownloadError),
+    #[error("Whisper model hash verification failed: {0}")]
+    Checksum(#[source] crate::models::download::ModelDownloadError),
+}
+
+#[cfg(feature = "transcription")]
+impl From<crate::models::download::ModelDownloadError> for WhisperResolutionError {
+    fn from(error: crate::models::download::ModelDownloadError) -> Self {
+        match error {
+            crate::models::download::ModelDownloadError::Checksum(_) => Self::Checksum(error),
+            _ => Self::Download(error),
+        }
+    }
+}
+
+#[cfg(feature = "transcription")]
+impl WhisperResolutionError {
+    fn into_public(self) -> WhisperModelError {
+        match self {
+            Self::Public(error) => error,
+            Self::Download(error) => WhisperModelError::Download(error.to_string()),
+            Self::Checksum(error) => WhisperModelError::HashMismatch(error.to_string()),
+        }
     }
 }
 
@@ -220,6 +246,17 @@ pub fn ensure_whisper_model(
     allow_network: bool,
     verify_hash: bool,
 ) -> Result<WhisperModelPaths, WhisperModelError> {
+    resolve_whisper_model(model, cache_dir, allow_network, verify_hash).map_err(WhisperResolutionError::into_public)
+}
+
+/// Resolve the same files while retaining the download error for extraction callers.
+#[cfg(feature = "transcription")]
+pub(crate) fn resolve_whisper_model(
+    model: WhisperModel,
+    cache_dir: Option<&Path>,
+    allow_network: bool,
+    verify_hash: bool,
+) -> Result<WhisperModelPaths, WhisperResolutionError> {
     let revision = hf_revision(model);
     let mut resolved = std::collections::HashMap::new();
     for (remote_path, local_name) in model_files(model) {
@@ -247,28 +284,25 @@ pub fn ensure_whisper_model(
                             remote_path,
                             Some(revision),
                             cache_dir,
-                        )
-                        .map_err(download_error)?
+                        )?
                     {
-                        crate::models::download::verify_sha256(&cached, expected, remote_path)
-                            .map_err(download_error)?;
+                        crate::models::download::verify_sha256(&cached, expected, remote_path)?;
                     }
-                    return Err(download_error(error));
+                    return Err(error.into());
                 }
             }
         } else {
-            let path = crate::models::download::hf_cached_file(hf_repo(model), remote_path, Some(revision), cache_dir)
-                .map_err(download_error)?
+            let path = crate::models::download::hf_cached_file(hf_repo(model), remote_path, Some(revision), cache_dir)?
                 .ok_or_else(|| WhisperModelError::ModelMissing(format!("{}@{revision}", hf_repo(model))))?;
             if let Some(expected) = expected {
-                crate::models::download::verify_sha256(&path, &expected, remote_path).map_err(download_error)?;
+                crate::models::download::verify_sha256(&path, &expected, remote_path)?;
             }
             path
         };
         resolved.insert(local_name, path);
     }
 
-    build_paths(model, resolved)
+    build_paths(model, resolved).map_err(Into::into)
 }
 
 /// Construct [`WhisperModelPaths`] from resolved hf-hub snapshot entries.
