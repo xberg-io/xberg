@@ -552,7 +552,7 @@ fn extract_text_from_piece_table(
 
     let mut main = assemble_main_text(&text, tables, warnings, budget)?;
     if let Some(table) = package_table {
-        main.package_ids = packages::live_ids(word_doc, table, plc_pcd, &text, budget)?;
+        main.package_ids = packages::live_ids(word_doc, table, plc_pcd, &text, budget, warnings)?;
     }
     Ok(main)
 }

@@ -44,6 +44,7 @@ pub(super) fn live_ids(
     piece: &[u8],
     text: &SubdocumentText,
     budget: &mut SecurityBudget,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> Result<Vec<i32>> {
     if piece.len() != 16 || integer(piece, 0) != Some(0) || piece[14..16] != [0, 0] {
         return Ok(Vec::new());
@@ -102,6 +103,11 @@ pub(super) fn live_ids(
                     has_separator = false;
                     object = None;
                 } else {
+                    crate::core::diagnostics::push_warning(
+                        warnings,
+                        super::DOC_WARNING_SOURCE,
+                        "Skipped DOC embedded Package extraction because the main story contains nested fields",
+                    );
                     return Ok(Vec::new());
                 }
                 depth += 1;
@@ -188,8 +194,16 @@ pub(super) fn read_packages(
             );
             continue;
         };
-        if let Some(budget) = &config.runtime.archive_budget {
-            budget.charge_decompressed(length)?;
+        if let Some(budget) = &config.runtime.archive_budget
+            && let Err(error) = budget.charge_decompressed(length)
+        {
+            crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
+            push_warning(
+                warnings,
+                super::DOC_WARNING_SOURCE,
+                format!("Skipped '{path}': shared embedded Package byte budget exceeded ({error})"),
+            );
+            continue;
         }
         let package = read_ole_package_stream(compound, &path, &mut reader, config);
         crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
@@ -207,11 +221,21 @@ mod tests {
     use crate::plugins::InternalDocumentExtractor;
     use std::io::{Cursor, Write};
 
-    fn document(prm: u16) -> Vec<u8> {
+    #[derive(Clone, Copy)]
+    enum Fields {
+        Duplicate,
+        Distinct,
+        Nested,
+    }
+
+    fn document(prm: u16, fields: Fields) -> Vec<u8> {
         use super::super::tests::{
             TestPiece, build_doc_ole, build_fib, build_plc_pcd, build_table_stream, test_rg_fc_lcb_offset, write_u32,
         };
-        let text = "Parent \x13 EMBED \x14first\x15 \x13 EMBED \x14second\x15 \x13 EMBED \x14third\x15\r";
+        let text = match fields {
+            Fields::Nested => "Parent \x13 EMBED \x14first\x15 \x13 EMBED \x14second \x13 EMBED \x14nested\x15\x15\r",
+            _ => "Parent \x13 EMBED \x14first\x15 \x13 EMBED \x14second\x15 \x13 EMBED \x14third\x15\r",
+        };
         let units: Vec<_> = text.encode_utf16().collect();
         let mut word = build_fib(2048, units.len() as u32, 0, 0, 0);
         let pairs = test_rg_fc_lcb_offset();
@@ -260,7 +284,11 @@ mod tests {
             runs.push(fc + 2);
             offsets.push(if marker == 0x14 {
                 separator += 1;
-                if separator == 3 { 88 } else { 72 }
+                match (fields, separator) {
+                    (_, 3) => 88,
+                    (Fields::Distinct, 2) => 104,
+                    _ => 72,
+                }
             } else {
                 64
             });
@@ -282,7 +310,7 @@ mod tests {
         page[runs.len() * 4..runs.len() * 4 + offsets.len()].copy_from_slice(&offsets);
         page[511] = offsets.len() as u8;
         page[128..132].copy_from_slice(&[3, 0x55, 0x08, 1]);
-        for (offset, id) in [(144, -17i32), (176, 21)] {
+        for (offset, id) in [(144, -17i32), (176, 21), (208, 23)] {
             page[offset..offset + 15].copy_from_slice(&[18, 0x55, 8, 1, 0x35, 8, 1, 0x0a, 8, 1, 0x56, 8, 1, 3, 0x6a]);
             page[offset + 15..offset + 19].copy_from_slice(&id.to_le_bytes());
         }
@@ -294,6 +322,7 @@ mod tests {
             (-17, "Live child text"),
             (21, "Zombie child text"),
             (22, "Unreferenced child text"),
+            (23, "Second child text"),
         ] {
             let storage = format!("/ObjectPool/_{id}");
             compound.create_storage(&storage).unwrap();
@@ -315,7 +344,7 @@ mod tests {
                 .await
                 .unwrap()
         };
-        let live_bytes = document(0);
+        let live_bytes = document(0, Fields::Duplicate);
         let live = extract(&live_bytes, &config).await;
         let children = live.children.as_ref().unwrap();
         assert_eq!(children.len(), 1);
@@ -335,7 +364,7 @@ mod tests {
             assert_eq!(children[0].result.content.trim(), "Live child text");
         }
 
-        let overrides = document(2);
+        let overrides = document(2, Fields::Duplicate);
         let disabled = ExtractionConfig {
             max_archive_depth: 0,
             ..config.clone()
@@ -352,5 +381,54 @@ mod tests {
                 live.elements.iter().map(|element| &element.text).collect::<Vec<_>>(),
             );
         }
+    }
+    #[tokio::test]
+    async fn warns_once_when_nested_fields_prevent_doc_package_extraction() {
+        let bytes = document(0, Fields::Nested);
+        let doc = DocExtractor::new()
+            .extract_content(&bytes, "application/msword", &ExtractionConfig::default())
+            .await
+            .unwrap();
+        assert!(doc.children.is_none());
+        assert!(doc.elements.iter().any(|element| element.text.contains("Parent")));
+        assert_eq!(
+            doc.processing_warnings
+                .iter()
+                .filter(|warning| warning.source == "doc" && warning.message.contains("contains nested fields"))
+                .count(),
+            1,
+        );
+    }
+
+    #[tokio::test]
+    async fn keeps_doc_parent_and_first_package_when_shared_byte_budget_is_exhausted() {
+        let bytes = document(0, Fields::Distinct);
+        let extractor = DocExtractor::new();
+        let full = extractor
+            .extract_content(&bytes, "application/msword", &ExtractionConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(full.children.as_ref().unwrap().len(), 2);
+
+        let config = ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_archive_size: 20,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let limited = extractor.extract_content(&bytes, "application/msword", &config).await.unwrap();
+        let children = limited.children.unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].result.content.trim(), "Live child text");
+        assert_eq!(
+            limited.elements.iter().map(|element| &element.text).collect::<Vec<_>>(),
+            full.elements.iter().map(|element| &element.text).collect::<Vec<_>>(),
+        );
+        assert!(limited.processing_warnings.iter().any(|warning| {
+            warning.source == "doc"
+                && warning.message.contains("/ObjectPool/_23/Package")
+                && warning.message.contains("shared embedded Package byte budget")
+        }));
     }
 }
