@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import tomllib
@@ -1782,11 +1783,39 @@ def test_extraction_smokes_run_from_the_workflow_revision_before_the_upload() ->
             continue
         [checkout] = [index for index, step in enumerate(steps) if step.get("with", {}).get("path") == ".smoke-tools"]
         assert steps[checkout]["with"]["ref"] == "${{ github.workflow_sha }}", name
-        assert steps[checkout]["with"]["sparse-checkout"] == "scripts/ci/", name
+        sparse_paths = steps[checkout]["with"]["sparse-checkout"].splitlines()
+        expected_paths = ["scripts/ci/"]
+        if name == "wasm-bindings":
+            expected_paths.append("fixtures/images/test_hello_world.png")
+        assert sparse_paths == expected_paths, name
         uploads = [index for index, step in enumerate(steps) if "actions/upload-artifact@" in step.get("uses", "")]
         assert checkout < smokes[0] < uploads[0], name
         checked += 1
     assert checked == 12
+
+
+def test_wasm_release_smoke_requires_ocr_for_compressed_tessdata() -> None:
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    steps = jobs["wasm-bindings"]["steps"]
+    [smoke] = [step for step in steps if "smoke_test_wasm.mjs" in step.get("run", "")]
+    model_source = Path("crates/xberg-tesseract/src/lib.rs")
+    marker = '"/eng.traineddata.zlib"'
+    source = (WORKFLOW.parents[2] / model_source).read_text(encoding="utf-8")
+    assert f'include_bytes!(concat!(env!("OUT_DIR"), {marker}))' in source
+
+    # A missing marker (git grep status 1) leaves only the bundle argument.
+    assert [line.strip() for line in smoke["run"].splitlines() if not line.lstrip().startswith("#")] == [
+        "smoke_args=(crates/xberg-wasm/pkg/web)",
+        f"if git grep -q -F '{marker}' HEAD -- {model_source.as_posix()}; then",
+        "smoke_args+=(.smoke-tools/fixtures/images/test_hello_world.png)",
+        "else",
+        "grep_status=$?",
+        'if [[ "$grep_status" -ne 1 ]]; then',
+        'exit "$grep_status"',
+        "fi",
+        "fi",
+        'node .smoke-tools/scripts/ci/smoke_test_wasm.mjs "${smoke_args[@]}"',
+    ]
 
 
 def test_php_smoke_checkout_carries_the_probe_and_fixture() -> None:
@@ -2408,7 +2437,9 @@ def test_republish_validates_versions_before_moving_the_tag() -> None:
         assert run(["bash", "-c", steps[read]["run"]], Path(directory), {**env, "TAG": ""}).returncode != 0
 
 
-def run_dry_run_gate(artifacts: list[dict], runs: dict[int, dict]) -> subprocess.CompletedProcess[str]:
+def run_dry_run_gate(
+    artifacts: list[dict], runs: dict[int, dict], *, tagged_checkout: bool = False
+) -> subprocess.CompletedProcess[str]:
     [step] = [
         s
         for s in release_jobs(WORKFLOW)["prepare"]["steps"]
@@ -2429,6 +2460,12 @@ def run_dry_run_gate(artifacts: list[dict], runs: dict[int, dict]) -> subprocess
             "esac\n"
         )
         gh.chmod(0o755)
+        if tagged_checkout:
+            git_executable = root / "git"
+            git_executable.write_text(
+                '#!/bin/sh\n[ "$*" = "rev-parse --quiet --verify refs/tags/v2.0.0^{commit}" ] || exit 3\necho abc123\n'
+            )
+            git_executable.chmod(0o755)
         env = {
             **os.environ,
             "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
@@ -2460,6 +2497,11 @@ def test_a_real_release_requires_a_green_dry_run_of_the_same_commit() -> None:
         result = run_dry_run_gate(artifacts, runs)
         assert result.returncode == 1, (case, result.stdout, result.stderr)
         assert command in result.stdout, case
+
+    tagged = run_dry_run_gate([], {}, tagged_checkout=True)
+    assert tagged.returncode == 1, tagged.stdout + tagged.stderr
+    assert "gh workflow run publish.yaml --ref v2.0.0 -f tag=v2.0.0 -f ref=abc123 -f dry_run=true" in tagged.stdout
+    assert "<v2.0.0>" not in tagged.stdout
 
 
 def test_the_dry_run_gate_precedes_every_tag_and_release_mutation() -> None:
@@ -2497,6 +2539,32 @@ def test_the_dry_run_gate_precedes_every_tag_and_release_mutation() -> None:
             "github": {"event": {"client_payload": {"targets": ""}}},
         }
         assert evaluate_condition(recorded, context) is expected, (dry_run, targets)
+
+
+def test_direct_pubdev_requires_same_dry_run_proof_before_publishing() -> None:
+    workflow = yaml.safe_load(PUBDEV_WORKFLOW.read_text())
+    assert workflow["permissions"]["actions"] == "read"
+    steps = workflow["jobs"]["publish-pub"]["steps"]
+    checkout = next(step for step in steps if step.get("id") == "release-source")
+    gate = next(step for step in steps if step.get("name") == "Require a green dry run of this commit")
+    dart = next(step for step in steps if step.get("uses") == "dart-lang/setup-dart@v1")
+    publisher = next(step for step in steps if step.get("uses") == "xberg-io/actions/publish-pub@v1")
+    assert steps.index(checkout) < steps.index(gate) < steps.index(dart) < steps.index(publisher)
+    assert checkout["uses"] == "actions/checkout@v7"
+    assert checkout["with"]["ref"] == "${{ inputs.ref || github.ref_name }}"
+    assert "if" not in gate
+    assert gate["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "COMMIT": "${{ steps.release-source.outputs.commit }}",
+        "TAG": "${{ github.ref_name }}",
+    }
+
+    [parent_gate] = [
+        step for step in release_jobs(WORKFLOW)["prepare"]["steps"] if step.get("name") == gate["name"]
+    ]
+    # The stubbed parent tests exercise this exact inline Bash body in both workflows.
+    assert gate["shell"] == parent_gate["shell"]
+    assert gate["run"] == parent_gate["run"]
 
 
 def test_a_dry_run_fails_unless_it_builds_the_commit_it_names() -> None:
@@ -3328,6 +3396,73 @@ def test_ruby_source_gem_name_is_derived_from_the_gemspec() -> None:
             assert result.stdout == "xberg-1.5.0.pre.rc.1.gem", result.stdout
 
 
+def test_windows_ruby_build_selects_wrapper_features_from_release_source() -> None:
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    job = jobs["ruby-gem"]
+    [windows] = [leg for leg in job["strategy"]["matrix"]["include"] if leg["gem_platform"] == "x64-mingw-ucrt"]
+    steps = job["steps"]
+    [checkout] = [
+        index
+        for index, step in enumerate(steps)
+        if "actions/checkout@" in step.get("uses", "")
+        and step["with"].get("ref") == "${{ needs.prepare.outputs.checkout_ref }}"
+    ]
+    [select] = [index for index, step in enumerate(steps) if step.get("name") == "Select Windows GNU Ruby wrapper features"]
+    [build] = [index for index, step in enumerate(steps) if "xberg-io/actions/build-ruby-gem@" in step.get("uses", "")]
+    [tools] = [index for index, step in enumerate(steps) if step.get("name") == "Checkout Ruby release tools"]
+    helper = "scripts/ci/select-ruby-windows-features.py"
+    assert checkout < tools < select < build
+    assert steps[tools]["with"]["ref"] == "${{ github.workflow_sha }}"
+    assert steps[tools]["with"]["path"] == ".release-tools"
+    assert steps[tools]["with"]["sparse-checkout"].splitlines() == ["scripts/ci/package-ruby-native-gem.rb", helper]
+    assert steps[select]["if"] == "runner.os == 'Windows'"
+    assert steps[select]["shell"] == "bash"
+    assert steps[select]["env"]["REQUIRED_RUBY_FEATURES"] == "${{ matrix.ruby_required_features }}"
+    assert steps[select]["run"].splitlines()[0] == f"python .release-tools/{helper} " + "\\"
+    assert steps[select]["run"].splitlines()[1].strip() == (
+        'packages/ruby/ext/xberg_rb/native/Cargo.toml "$REQUIRED_RUBY_FEATURES" --github-env'
+    )
+
+    relative_manifest = Path("packages/ruby/ext/xberg_rb/native/Cargo.toml")
+    current = (WORKFLOW.parents[2] / relative_manifest).read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as directory:
+        tmp_path = Path(directory)
+        manifest = tmp_path / relative_manifest
+        manifest.parent.mkdir(parents=True)
+        env_file = tmp_path / "github_env"
+        required = windows["ruby_required_features"].split(",")
+        legacy = [
+            "office", "paddle-ocr-types", "presets", "quality", "reranker-presets",
+            "sparse-embedding-presets", "transcription-types", "tree-sitter", "xml",
+        ]
+        declared = tomllib.loads(current)["features"]
+        historical_names = (declared.keys() - {"static-embeddings"}) | set(legacy)
+        historical = "[features]\n" + "".join(f"{name} = []\n" for name in sorted(historical_names))
+        cases = (
+            (current, required + ["static-embeddings"]),
+            (historical, required + legacy),
+            ("[features]\n", None),
+        )
+        for source, expected in cases:
+            manifest.write_text(source, encoding="utf-8")
+            env_file.write_text("", encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(WORKFLOW.parents[2] / helper), str(manifest), ",".join(required), "--github-env"],
+                env={**os.environ, "GITHUB_ENV": str(env_file)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            output = env_file.read_text(encoding="utf-8")
+            if expected is None:
+                assert result.returncode != 0
+                assert "Required Windows Ruby wrapper features missing:" in result.stderr
+                assert not output
+            else:
+                assert result.returncode == 0, result.stderr
+                assert output == "RB_SYS_EXTRA_CARGO_ARGS=--no-default-features --features " + ",".join(expected) + "\n"
+
+
 def test_ruby_gems_ship_every_supported_ruby_abi_in_one_gem_per_platform() -> None:
     text = WORKFLOW.read_text()
     build = job_block(text, "ruby-gem")
@@ -4122,8 +4257,10 @@ def test_the_registry_smoke_covers_every_language_the_task_knows() -> None:
         "zig",
         "swift",
     ]
+    assert workflow["permissions"] == {"contents": "read"}
+    assert all("permissions" not in job for name, job in workflow["jobs"].items() if name != "report")
     report = workflow["jobs"]["report"]
-    assert report["permissions"] == {"issues": "write"}
+    assert report["permissions"] == {"actions": "read", "issues": "write"}
     assert needs_of(report) == ["smoke"]
 
 

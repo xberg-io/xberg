@@ -10,9 +10,9 @@ pub(crate) mod byte_budget_tests;
 #[cfg(test)]
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 mod decode_skip_tests;
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 mod fallback_budget_tests;
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 mod fallback_page_bound_tests;
 #[cfg(test)]
 mod parallel_tests;
@@ -24,7 +24,7 @@ mod text_layer_policy_tests;
 
 use super::NativeDocument;
 use crate::cancellation::CancellationToken;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::pdf::error::{PdfError, Result};
 use bytes::Bytes;
 use image::{DynamicImage, ImageFormat};
@@ -370,7 +370,7 @@ fn truncated_alt_text_warning() -> crate::types::ProcessingWarning {
 /// internally; carrying them out lets the caller record provenance on the
 /// [`crate::types::ExtractedImage`] it builds for the recovered page (issue #1444)
 /// instead of throwing the distinction away.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum XObjectRecovery {
     /// `decode()` handed back an embedded JPEG stream; passed through untouched.
@@ -382,7 +382,7 @@ pub(crate) enum XObjectRecovery {
     RawCompressedStream,
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 impl XObjectRecovery {
     /// Stable, human-readable tag recorded on the recovered image's `description`.
     pub(crate) fn as_str(self) -> &'static str {
@@ -396,7 +396,7 @@ impl XObjectRecovery {
 
 /// One OCR-ready image recovered from a page's image XObjects, with the provenance
 /// needed to tag it in the extraction output.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[derive(Debug, Clone)]
 pub(crate) struct PageFallbackImage {
     /// Standalone image file bytes an OCR backend can decode directly.
@@ -429,11 +429,11 @@ impl PageFallbackImage {
 ///
 /// The request cap bounds the sum of stored stream bytes copied for this page.
 /// Pixel decoding remains the OCR backend's responsibility.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn page_ocr_fallback_image_bytes_with_limits(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> Vec<PageFallbackImage> {
     use xberg_native_pdf::PdfFilter;
 
@@ -470,14 +470,14 @@ pub(crate) fn page_ocr_fallback_image_bytes_with_limits(
 }
 
 /// Tracks the unique stored JPEG payloads retained by one whole-document OCR retry.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) struct StoredJpegRecoveryBudget {
     remaining: usize,
     admitted: std::collections::HashMap<xberg_native_pdf::object::ObjectRef, Bytes>,
     skipped_payload: bool,
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 impl StoredJpegRecoveryBudget {
     pub(crate) fn new(max_bytes: usize) -> Self {
         Self {
@@ -522,11 +522,11 @@ impl StoredJpegRecoveryBudget {
 }
 
 /// The most images of one page the OCR fallback reads.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 const MAX_FALLBACK_IMAGES_PER_PAGE: usize = 1024;
 
 /// [`page_ocr_fallback_image_bytes_bounded`] under the default limits.
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr-pipeline"))]
 pub(crate) fn page_ocr_fallback_image_bytes(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
@@ -560,7 +560,7 @@ pub(crate) fn page_ocr_fallback_image_bytes(
 // Available under `ocr-pipeline` too (not just `ocr`): its callers in
 // `crate::extractors::pdf::ocr` are gated `any(ocr, ocr-pipeline)`, and the `binstall`
 // CLI profile pulls `ocr-pipeline` (via `liter-llm`) without `ocr`. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(crate) fn page_ocr_fallback_image_bytes_bounded(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
@@ -664,7 +664,7 @@ pub(crate) fn page_ocr_fallback_image_bytes_bounded(
 /// Charge the image pushed at `index`, if any, against `remaining`. An image with the bytes of an
 /// earlier one shares that buffer and costs nothing. Returns `false`, dropping the image, when it
 /// does not fit.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn charge_fallback_image(
     out: &mut Vec<PageFallbackImage>,
     index: usize,
@@ -691,7 +691,7 @@ fn charge_fallback_image(
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 fn recover_raw_jpeg_or_jp2(
     handle: &xberg_native_pdf::PdfImageHandle<'_>,
     page_idx: usize,

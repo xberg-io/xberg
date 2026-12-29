@@ -12,9 +12,9 @@ use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrQualityThresholds};
 #[cfg(auto_rotate)]
 use crate::doc_orientation::detector::tesseract_detector;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 #[cfg(any(auto_rotate, test))]
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::ocr_metadata_keys::{OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY, OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY};
 use crate::plugins::{ConfidenceSemantics, OcrBackend};
 use crate::table_core::{HocrWord, detect_rows, find_row_index};
@@ -38,7 +38,7 @@ pub(crate) enum RecognitionRecovery {
     MixedPage {
         allow_prose: bool,
     },
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     ProseOnly,
 }
 
@@ -54,7 +54,7 @@ impl RecognitionRecovery {
 
     fn prose_only(self) -> bool {
         match self {
-            #[cfg(all(auto_rotate, feature = "pdf"))]
+            #[cfg(auto_rotate)]
             Self::ProseOnly => true,
             _ => false,
         }
@@ -62,7 +62,6 @@ impl RecognitionRecovery {
 }
 
 pub(super) struct OrientationRetry {
-    #[cfg(auto_rotate)]
     plugins: Arc<crate::plugins::set::PluginSet>,
     thresholds: OcrQualityThresholds,
     attempts: parking_lot::Mutex<SecurityBudget>,
@@ -77,7 +76,6 @@ pub(super) struct OrientationRetry {
 impl OrientationRetry {
     pub(super) fn new(config: &ExtractionConfig, thresholds: OcrQualityThresholds) -> Self {
         Self {
-            #[cfg(auto_rotate)]
             plugins: Arc::clone(config.plugins()),
             thresholds,
             attempts: parking_lot::Mutex::new(SecurityBudget::from_config(config)),
@@ -108,7 +106,6 @@ impl OrientationRetry {
     /// Marks the configs of the first read of a page that [`Self::after_ocr`] then checks. The read
     /// keeps the copy that the check needs, which `after_ocr` drops, and the word evidence the
     /// implicit retry judges it by.
-    #[cfg(feature = "pdf")]
     pub(super) fn capture_primary(&self, config: &OcrConfig, reads: [&mut OcrConfig; 2]) {
         #[cfg(auto_rotate)]
         {
@@ -238,7 +235,7 @@ impl OrientationRetry {
         }
     }
 
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     pub(super) async fn after_mixed_prose(
         &self,
         backend: &Arc<dyn OcrBackend>,
@@ -489,7 +486,7 @@ impl OrientationRetry {
             return Ok(original);
         }
         if !self.classifier_ready().await {
-            #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             crate::core::extractor::cacheability::invalidate_current();
             return Ok(original);
         }
@@ -549,14 +546,26 @@ impl OrientationRetry {
         // The half-turned page is upright, so it is read the way the primary was: the caller's page
         // segmentation and tessdata, not the recognition read's forced PSM 1 and OSD directory (PSM 1
         // would run orientation detection again). Eligible configs never set a PSM. ~keep
-        let candidate = backend
-            .process_image_owned(bytes::Bytes::from(half_turned), &recognition::capture_words(config))
-            .await;
+        let bytes = bytes::Bytes::from(half_turned);
+        let read_config = recognition::capture_words(config);
+        let builtin = self.plugins.ocr().read().is_builtin_tesseract(backend);
+        let candidate = if builtin {
+            backend
+                .process_page(bytes, &read_config)
+                .await
+                .map(|read| (read.document, read.processed_size))
+        } else {
+            backend
+                .process_image_owned(bytes, &read_config)
+                .await
+                .map(|document| (document, None))
+        };
         check_cancelled(cancel)?;
         match candidate {
-            Ok(candidate) => Ok(recognition::select_half_turned_optional(
+            Ok((candidate, processed_size)) => Ok(recognition::select_half_turned_optional(
                 original,
                 candidate,
+                processed_size,
                 &self.thresholds,
                 backend.capabilities().confidence_semantics,
                 config,
@@ -617,7 +626,8 @@ impl OrientationRetry {
         let text = if result.tables.is_empty() {
             &result.content
         } else {
-            let Some(text) = complete_table_text(result, row_threshold, table_matches_iterator_rows)
+            let Some(text) = processed_ocr_layout_dimensions(&result.metadata)
+                .and_then(|frame| complete_table_text(result, frame, row_threshold, table_matches_iterator_rows))
                 .or_else(|| prose::complete_text(result, row_threshold).map(|(text, _)| text))
             else {
                 return false;
@@ -699,7 +709,7 @@ pub(super) async fn wait_for_cancel(cancel: Option<&CancellationToken>) {
     }
 }
 
-fn half_turn(raster: &[u8], limits: &crate::extractors::security::SecurityLimits) -> Option<Vec<u8>> {
+fn half_turn(raster: &[u8], limits: &crate::security::SecurityLimits) -> Option<Vec<u8>> {
     let live_bytes = u64::try_from(raster.len()).ok()?;
     let mut rgb = crate::extraction::image_decode::decode_standard_rgb8_with_additional_live_bytes_and_security_limits(
         raster, limits, live_bytes,
@@ -746,14 +756,13 @@ fn raster_has_glyphs(raster: &[u8], limits: &SecurityLimits) -> bool {
         .is_some()
 }
 
-fn single_table(result: &ExtractedDocument) -> Option<(&Table, BoundingBox, (u32, u32))> {
+fn single_table(result: &ExtractedDocument, (width, height): (u32, u32)) -> Option<(&Table, BoundingBox)> {
     const MIN_ROWS: usize = 3;
     const MIN_COLUMNS: usize = 2;
     let [table] = result.tables.as_slice() else {
         return None;
     };
     let first = table.cells.first()?;
-    let (width, height) = processed_ocr_layout_dimensions(&result.metadata)?;
     let bbox = table.bounding_box?;
     if !(0.0 <= bbox.x0
         && bbox.x0 < bbox.x1
@@ -770,15 +779,16 @@ fn single_table(result: &ExtractedDocument) -> Option<(&Table, BoundingBox, (u32
     {
         return None;
     }
-    Some((table, bbox, (width, height)))
+    Some((table, bbox))
 }
 
 fn complete_table_text(
     result: &ExtractedDocument,
+    dimensions: (u32, u32),
     row_threshold: f64,
     matches: impl Fn(&[Vec<String>], &[OcrElement], BoundingBox, f64) -> bool,
 ) -> Option<String> {
-    let (table, bbox, _) = single_table(result)?;
+    let (table, bbox) = single_table(result, dimensions)?;
     let markdown = crate::table_to_markdown(table);
     let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
     if usize::try_from(word_count_of(&result.metadata.additional)?).ok()? != words.clone().count()
@@ -884,7 +894,7 @@ mod tests {
     mod half_turn;
 
     #[test]
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     fn only_an_otherwise_wordless_primary_read_is_asked_for_orientation_evidence() {
         use crate::ocr::tesseract_backend::orientation_evidence::Capture;
 
@@ -1009,7 +1019,7 @@ mod tests {
         assert!(matches!(result, Err(crate::XbergError::Cancelled)));
     }
 
-    #[cfg(all(auto_rotate, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
     mod first_use {
         use std::io::{Read, Write};
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1898,6 +1908,10 @@ mod tests {
             }
         }
 
+        async fn process_page(&self, _: bytes::Bytes, _: &OcrConfig) -> crate::Result<crate::plugins::OcrPageRead> {
+            panic!("orientation retries must keep the legacy method for custom backends");
+        }
+
         async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
             self.rasters.lock().push(image_bytes.to_vec());
             self.configs.lock().push(config.clone());
@@ -2238,7 +2252,7 @@ mod tests {
         assert_eq!(result.content, "zzq xkv");
     }
 
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     #[test]
     fn the_first_read_of_a_page_to_check_keeps_its_copy_with_and_without_an_ocr_block() {
         let explicit = ExtractionConfig {
@@ -2384,7 +2398,6 @@ mod tests {
             1,
             "the classifier read ran for the table primary"
         );
-        #[cfg(feature = "pdf")]
         assert!(matches!(
             scripted.configs.lock()[0].read_runtime.orientation_capture,
             Some(crate::ocr::tesseract_backend::orientation_evidence::Capture::TwoTableCandidate)
@@ -2498,7 +2511,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[cfg(auto_rotate)]
     async fn a_long_poor_read_of_a_prose_only_caller_is_not_read_again() {
         let mut primary = inverted_primary();
         primary.content = "zzq ".repeat(1025);

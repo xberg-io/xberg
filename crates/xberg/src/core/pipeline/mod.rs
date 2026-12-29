@@ -54,7 +54,7 @@ use initialization::{builtin_registration_error, initialize_processor_cache_for_
 
 /// Whether `len` bytes of text repay the thread hop to the blocking pool.
 fn worth_a_thread_hop(len: usize) -> bool {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         len >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES
     }
@@ -134,7 +134,7 @@ where
     T: Send + 'static,
     F: FnOnce(&mut ExtractedDocument, &ExtractionConfig) -> Result<T> + Send + 'static,
 {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     let _stoppable = config
         .runtime
         .cancel_token
@@ -181,7 +181,7 @@ pub(crate) mod offload_log {
 /// The stage keeps the caller's cacheability context and document slot. While it is off the async
 /// worker the time limit can fire, so it counts as a running page loop: the limit then asks the
 /// stages to stop and waits for the document instead of discarding it.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn run_stage<T, F>(
     result: &mut ExtractedDocument,
     config: &ExtractionConfig,
@@ -827,7 +827,7 @@ fn redaction_will_not_run_error() -> crate::XbergError {
 /// without this it fires only after the last phase. Two yields are needed: the first lets the
 /// runtime advance its clock, and the second lets the timer be polled before the next phase. ~keep
 async fn let_timer_fire(config: &ExtractionConfig) {
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     if config
         .runtime
         .cancel_token
@@ -1754,7 +1754,7 @@ fn apply_output_format_pass_with_security_limits(
     images: &mut [crate::types::ExtractedImage],
     warnings: &mut Vec<crate::types::ProcessingWarning>,
     config: &crate::core::config::extraction::ImageExtractionConfig,
-    security_limits: Option<&crate::extractors::security::SecurityLimits>,
+    security_limits: Option<&crate::security::SecurityLimits>,
 ) {
     use crate::core::config::extraction::ImageOutputFormat;
     use crate::core::image_encode::re_encode;
@@ -1769,7 +1769,7 @@ fn apply_output_format_pass_with_security_limits(
     }
 
     let target = config.output_format;
-    let default_security_limits = crate::extractors::security::SecurityLimits::default();
+    let default_security_limits = crate::security::SecurityLimits::default();
     let security_limits = security_limits.unwrap_or(&default_security_limits);
     for image in images {
         match re_encode(

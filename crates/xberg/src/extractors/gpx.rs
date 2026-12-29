@@ -11,7 +11,7 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::GPX_MIME_TYPE;
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::extractors::xml::XmlExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
@@ -397,7 +397,7 @@ fn build_document(content: &[u8], config: &ExtractionConfig) -> Result<InternalD
     let limits = match config.security_limits.as_ref() {
         Some(limits) => limits,
         None => {
-            default_limits = crate::extractors::security::SecurityLimits::default();
+            default_limits = crate::security::SecurityLimits::default();
             &default_limits
         }
     };
@@ -1011,7 +1011,7 @@ mod tests {
         }
         gpx.push_str("</gpx>");
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_xml_depth: 8,
                 ..Default::default()
             }),

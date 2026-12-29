@@ -1,4 +1,4 @@
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 use crate::types::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, NATIVE_TABLE_GRID_ATTRIBUTE};
 use crate::types::{Table, TableGrid};
@@ -31,14 +31,14 @@ fn identity(table: &Table) -> TableIdentity<'_> {
 
 pub(crate) fn retained_grid(table: &Table, attributes: Option<&ahash::AHashMap<String, String>>) -> Option<TableGrid> {
     let grid = crate::types::document_structure::decode_retained_grid(attributes)?;
-    crate::extraction::derive::native_grid_matches_table(table, &grid).then_some(grid)
+    crate::types::tables::native_grid_matches_table(table, &grid).then_some(grid)
 }
 
 fn matching_sources(sidecars: &[TableGridSidecar]) -> GridCandidates<'_> {
     let mut candidates = GridCandidates::default();
     for sidecar in sidecars {
         let candidate =
-            crate::extraction::derive::native_grid_matches_table(&sidecar.table, &sidecar.grid).then_some(sidecar);
+            crate::types::tables::native_grid_matches_table(&sidecar.table, &sidecar.grid).then_some(sidecar);
         // Multiple producers for one identity cannot prove which geometry survived deduplication. ~keep
         candidates
             .entry(identity(&sidecar.table))
@@ -137,7 +137,7 @@ fn synchronize_headers(document: &mut InternalDocument, updates: Vec<HeaderUpdat
     }
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 pub(crate) fn transform_retained_grid_bboxes(
     document: &mut InternalDocument,
     external_tables: &[impl std::borrow::Borrow<Table>],

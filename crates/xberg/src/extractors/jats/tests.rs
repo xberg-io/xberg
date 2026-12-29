@@ -9,6 +9,32 @@ fn jats_document(jats: &str) -> InternalDocument {
     build_jats_internal_document(jats, &mut SecurityBudget::with_defaults()).expect("parse")
 }
 
+#[test]
+fn should_validate_skipped_metadata_table_cells_like_read_cells() {
+    let xml = "<td>CO<sub>2</sub><p>first<![CDATA[ second ]]></p><break/>tail</td><td>after</td>";
+    for (max_content_size, expected_ok) in [(2, false), (100, true)] {
+        let limits = crate::security::SecurityLimits {
+            max_content_size,
+            ..Default::default()
+        };
+        let read_cell = |capture| {
+            let mut reader = EntityReader::from_str(xml);
+            assert!(matches!(reader.read_event(), Ok(Event::Start(_))));
+            let mut budget = SecurityBudget::from_limits(&limits);
+            let result = if capture {
+                parser::extract_text_content(&mut reader, &mut budget).map(|_| ())
+            } else {
+                parser::skip_text_content(&mut reader, &mut budget)
+            };
+            (result.is_ok(), format!("{:?}", reader.read_event()))
+        };
+        let read = read_cell(true);
+        let skipped = read_cell(false);
+        assert_eq!(read.0, expected_ok);
+        assert_eq!(skipped, read);
+    }
+}
+
 fn element_texts(jats: &str) -> Vec<(String, String)> {
     let mut budget = SecurityBudget::with_defaults();
     build_jats_internal_document(jats, &mut budget)
@@ -106,7 +132,7 @@ fn should_keep_the_column_of_a_self_closed_cell() {
 
 #[test]
 fn should_count_self_closed_cells_against_the_cell_limit() {
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 8,
         ..Default::default()
     };
@@ -117,11 +143,11 @@ fn should_count_self_closed_cells_against_the_cell_limit() {
 /// Both passes over an article follow the configured cell limit, and each counts on its own.
 #[tokio::test]
 async fn should_apply_the_configured_cell_limit_to_the_whole_extraction() {
-    let default_max = crate::extractors::security::SecurityLimits::default().max_table_cells;
+    let default_max = crate::security::SecurityLimits::default().max_table_cells;
     let row = "<td/>".repeat(default_max);
     let jats = format!("<article><body><table><tr><td>B</td>{row}</tr></table></body></article>");
     let config = |max_table_cells| ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells,
             ..Default::default()
         }),

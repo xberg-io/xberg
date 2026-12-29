@@ -26,9 +26,7 @@ mod crawl_handle;
 mod extract_impl;
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub(crate) mod layout_region_text;
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub use layout_region_text::{LayoutRegionText, LayoutRegionTextExtraction};
+pub use crate::core::layout_region_text::{LayoutRegionText, LayoutRegionTextExtraction};
 pub mod seams;
 
 /// Generic, MIT-clean structured-extraction mechanism (rasterize, chunk, schema,
@@ -122,7 +120,7 @@ impl Engine {
         options: &ExtractOptions,
     ) -> Result<ExtractionResult> {
         let config = self.call_config(options, config)?;
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         let result = {
             let work = crate::core::runtime::pin_boxed(|| {
                 let (engine, config) = (self.clone(), config.into_owned());
@@ -136,7 +134,7 @@ impl Engine {
             crate::core::runtime::run_on_large_stack(work).await?
         };
 
-        #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+        #[cfg(not(async_native))]
         let result = self.extract_on_current_stack(input, &config).await;
 
         result
@@ -222,13 +220,13 @@ impl Engine {
         options: &ExtractOptions,
     ) -> Result<LayoutRegionTextExtraction> {
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
-        let pending: layout_region_text::RegionTextCollector = Default::default();
+        let pending: crate::core::layout_pages::RegionTextCollector = Default::default();
         selection.region_text = Some(Arc::clone(&pending));
         let extraction =
             Box::pin(self.extract_with_layout_selection(input, &*self.call_config(options, config)?, &selection))
                 .await?;
         let pending = std::mem::take(&mut *pending.lock());
-        Ok(layout_region_text::finish(extraction, pending))
+        Ok(crate::core::layout_region_text::finish(extraction, pending))
     }
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -238,7 +236,7 @@ impl Engine {
         config: &ExtractionConfig,
         selection: &crate::core::layout_pages::LayoutPageSelection,
     ) -> Result<ExtractionResult> {
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         let result = {
             let (engine, config, selection) = (self.clone(), config.clone(), selection.clone());
             let work = async move {
@@ -252,7 +250,7 @@ impl Engine {
             crate::core::runtime::run_on_large_stack(work).await?
         };
 
-        #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+        #[cfg(not(async_native))]
         let result = self
             .extract_with_layout_selection_on_current_stack(input, config, selection)
             .await;
@@ -315,7 +313,7 @@ impl Engine {
         #[cfg(feature = "tokio-runtime")]
         {
             let max_findings = max_findings.unwrap_or(crate::text::redaction::external::DEFAULT_MAX_FINDINGS);
-            let default_limits = crate::extractors::security::SecurityLimits::default();
+            let default_limits = crate::security::SecurityLimits::default();
             let security_max = crate::text::redaction::external::security_finding_limit(
                 config.security_limits.as_ref().unwrap_or(&default_limits),
             );
@@ -393,7 +391,7 @@ impl Engine {
         options: &ExtractOptions,
     ) -> Result<ExtractionResult> {
         let config = self.call_config(options, config)?;
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        #[cfg(async_native)]
         let result = {
             let (engine, config) = (self.clone(), config.into_owned());
             let work = async move {
@@ -1104,7 +1102,7 @@ mod tests {
 
     // A current-thread runtime stands in for an FFI host thread: every await runs on the caller's own stack.
     // Reverting `Engine::extract` to call `extract_on_current_stack` directly makes the first assertion fail.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[test]
     fn extract_and_batch_run_on_the_large_stack_runtime_not_the_callers_thread() {
         let caller = std::thread::current().id();
@@ -1507,13 +1505,13 @@ mod tests {
     }
 
     /// A [`CacheBackend`] whose writes stall, counting the ones that finish.
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     struct StallingCacheBackend {
         stall: Duration,
         puts: AtomicUsize,
     }
 
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[async_trait::async_trait]
     impl CacheBackend for StallingCacheBackend {
         async fn get(&self, _key: &CacheKey<'_>) -> crate::Result<Option<bytes::Bytes>> {
@@ -1527,7 +1525,7 @@ mod tests {
     }
 
     // The stall outlasts the limit and its grace, which is also the batch item's timer. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     #[tokio::test]
     async fn a_stalled_cache_write_does_not_time_out_a_path_extraction() {
         const LIMIT_SECS: u64 = 3;

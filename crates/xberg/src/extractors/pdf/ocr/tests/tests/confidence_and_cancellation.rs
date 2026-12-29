@@ -3,7 +3,7 @@ use super::*;
 /// Supporting unit test for the ink sentinel (not a regression test -- the function is
 /// new in #1444). Pins the two contracts the guard depends on: an all-white raster reads
 /// as blank, and a raster carrying even a small mark does not.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[test]
 fn page_raster_is_blank_distinguishes_an_empty_raster_from_an_inked_one() {
     fn encode_png(img: &image::RgbImage) -> Vec<u8> {
@@ -16,7 +16,7 @@ fn page_raster_is_blank_distinguishes_an_empty_raster_from_an_inked_one() {
     }
 
     let white = image::RgbImage::from_pixel(400, 500, image::Rgb([255; 3]));
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     assert!(page_raster_is_blank(&encode_png(&white), &limits));
 
     let mut inked = white.clone();
@@ -51,7 +51,7 @@ fn page_raster_is_blank_distinguishes_an_empty_raster_from_an_inked_one() {
 }
 
 /// GH#1826: the warning must name the cause the trigger actually measured.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[test]
 fn xobject_fallback_warning_blames_the_rasterizer_only_when_the_raster_was_blank() {
     assert_eq!(
@@ -69,7 +69,7 @@ fn xobject_fallback_warning_blames_the_rasterizer_only_when_the_raster_was_blank
 /// GH#1826: the retry fires for a page carrying up to `MAX_INK_PROBE_TEXT_CHARS` of real
 /// text, so adopting its output on non-emptiness alone let one character of noise overwrite
 /// text the page OCR had already read.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[test]
 fn xobject_retry_text_is_adopted_only_when_it_reads_more_than_the_page_did() {
     assert!(!should_adopt_xobject_retry_text("Invoice 4471 total due", ""));
@@ -202,12 +202,12 @@ fn pipeline_accept_score_is_not_the_same_quantity_as_page_ocr_confidence() {
     );
 }
 
-#[cfg(all(feature = "ocr", feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 #[tokio::test]
 async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     use crate::core::config::OcrConfig;
     use crate::core::diagnostics::RenderWarnings;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -504,7 +504,6 @@ fn append_unrecognized_table_fallback_paragraphs_skips_text_already_present() {
 /// on the serialized JSON. Breaks if the capture reads a document-wide default instead
 /// of this call's own `image_width_px`/`image_height_px`, or if `unit`/`origin` are
 /// dropped from the record.
-#[cfg(feature = "pdf")]
 #[test]
 fn two_pages_expose_distinct_coordinate_frames() {
     let public_config = ocr_config_including_elements();
@@ -555,7 +554,6 @@ fn two_pages_expose_distinct_coordinate_frames() {
 /// Inserting pages out of order (3, then 1, then 2) pins that: removing the explicit
 /// sort would make this test flaky rather than reliably failing, which is itself
 /// evidence the sort is load-bearing.
-#[cfg(feature = "pdf")]
 #[test]
 fn coordinate_frames_are_ordered_by_page_number() {
     fn page_with_frame(page_number: u32, width: u32, height: u32) -> crate::types::internal::InternalDocument {
@@ -592,7 +590,6 @@ fn coordinate_frames_are_ordered_by_page_number() {
 ///     page-local processed metadata and the render raster are degenerate (0x0);
 /// (c) a page with a valid frame but no public elements is omitted -- nothing for a
 ///     consumer to join it to.
-#[cfg(feature = "pdf")]
 #[test]
 fn a_page_without_valid_dimensions_does_not_get_a_frame() {
     {
@@ -661,7 +658,6 @@ fn a_page_without_valid_dimensions_does_not_get_a_frame() {
 /// `image_width_px`/`image_height_px`, proving capture happens before that page-local
 /// metadata is discarded. Deliberately mismatched (1000x1400 processed vs 800x1000
 /// rendered) so reading the wrong source is distinguishable from reading the right one.
-#[cfg(feature = "pdf")]
 #[test]
 fn the_frame_comes_from_the_page_local_processed_raster_not_the_render_raster() {
     let mut result = backend_result_with_one_element(1);
@@ -702,7 +698,6 @@ fn the_frame_comes_from_the_page_local_processed_raster_not_the_render_raster() 
 /// (`prebuilt_ocr_elements`, `processing_warnings`) forward, silently dropping the
 /// coordinate frame on every non-`Plain` mixed-route output. `carry_page_ocr_payload_forward`
 /// is the single choke point both call sites now use.
-#[cfg(feature = "pdf")]
 #[test]
 fn carry_page_ocr_payload_forward_keeps_the_frame() {
     let mut existing = crate::types::internal::InternalDocument::new("pdf");
@@ -740,7 +735,7 @@ fn carry_page_ocr_payload_forward_keeps_the_frame() {
 
 /// GH#2064: a route-level failure gives one record for each page it was asked to read, and
 /// `recovered` follows the native text of that page.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[test]
 fn route_level_failure_reports_recovered_from_the_native_text_of_each_page() {
     use crate::types::{OcrPageFailure, PageBoundary};
@@ -779,7 +774,7 @@ fn route_level_failure_reports_recovered_from_the_native_text_of_each_page() {
 
 /// Repeated failures on one page make one record: the first error stays, and the page is
 /// recovered when any of its failures was.
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(pdf_ocr)]
 #[test]
 fn repeated_failures_on_one_page_merge_into_one_record() {
     use crate::types::OcrPageFailure;
@@ -807,7 +802,7 @@ fn repeated_failures_on_one_page_merge_into_one_record() {
     );
 }
 
-#[cfg(all(feature = "pdf", feature = "formula-recognition"))]
+#[cfg(feature = "formula-recognition")]
 #[test]
 fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
     use crate::core::config::LayoutDetectionConfig;

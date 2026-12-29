@@ -17,6 +17,7 @@ const MAX_GROUP_BYTES: i16 = 0x3fa2;
 mod chpx;
 mod images;
 mod list_numbers;
+mod packages;
 mod papx;
 
 use crate::extraction::ole::{cp1252_to_char, read_office_stream as read_stream};
@@ -90,6 +91,7 @@ struct MainText {
     subdocuments: Vec<DocSubdocument>,
     picture_positions: Vec<images::PicturePosition>,
     unsupported_pictures: bool,
+    package_ids: Vec<i32>,
 }
 
 impl MainText {
@@ -102,6 +104,7 @@ impl MainText {
             subdocuments: Vec::new(),
             picture_positions: Vec::new(),
             unsupported_pictures: false,
+            package_ids: Vec::new(),
         }
     }
 }
@@ -179,20 +182,32 @@ pub(crate) fn extract_doc_text(content: &[u8]) -> Result<DocExtractionResult> {
 #[cfg(test)]
 pub(crate) fn extract_doc_with_images(
     content: &[u8],
-    image_limits: Option<&crate::extractors::security::SecurityLimits>,
+    image_limits: Option<&crate::security::SecurityLimits>,
 ) -> Result<images::DocWithImages> {
     let defaults = Default::default();
     extract_doc_with_limits(content, image_limits, image_limits.unwrap_or(&defaults), true, None)
 }
 
+#[cfg(test)]
 pub(crate) fn extract_doc_with_limits(
     content: &[u8],
-    image_limits: Option<&crate::extractors::security::SecurityLimits>,
-    limits: &crate::extractors::security::SecurityLimits,
+    image_limits: Option<&crate::security::SecurityLimits>,
+    limits: &crate::security::SecurityLimits,
     include_hidden_text: bool,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<images::DocWithImages> {
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits).with_cancel(cancel);
+    extract_doc(content, image_limits, limits, include_hidden_text, cancel, None)
+}
+
+pub(crate) fn extract_doc(
+    content: &[u8],
+    image_limits: Option<&crate::security::SecurityLimits>,
+    limits: &crate::security::SecurityLimits,
+    include_hidden_text: bool,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+    child_config: Option<&crate::core::config::ExtractionConfig>,
+) -> Result<images::DocWithImages> {
+    let mut budget = crate::security::SecurityBudget::from_limits(limits).with_cancel(cancel);
     let cursor = Cursor::new(content);
     let mut comp = cfb::CompoundFile::open(cursor)
         .map_err(|e| XbergError::parsing(format!("Failed to open DOC as OLE container: {e}")))?;
@@ -210,6 +225,7 @@ pub(crate) fn extract_doc_with_limits(
 
     let mut processing_warnings = Vec::new();
 
+    let child_config = child_config.filter(|_| flags_a & 0x8100 == 0 && comp.is_storage("/ObjectPool"));
     let main = extract_text_word97(
         &word_doc,
         &table_stream,
@@ -217,6 +233,7 @@ pub(crate) fn extract_doc_with_limits(
         &mut processing_warnings,
         image_limits,
         include_hidden_text,
+        child_config.is_some(),
         &mut budget,
     )?;
     let pictures = extract_main_pictures(
@@ -228,6 +245,10 @@ pub(crate) fn extract_doc_with_limits(
         &mut processing_warnings,
         cancel,
     )?;
+    let packages = match child_config {
+        Some(config) => packages::read_packages(&mut comp, main.package_ids, config, limits, &mut processing_warnings)?,
+        None => Vec::new(),
+    };
     Ok(images::DocWithImages {
         text: DocExtractionResult {
             content: main.content,
@@ -237,6 +258,7 @@ pub(crate) fn extract_doc_with_limits(
             subdocuments: main.subdocuments,
         },
         pictures,
+        packages,
     })
 }
 
@@ -262,7 +284,7 @@ fn extract_main_pictures(
     word_doc: &[u8],
     table_stream: &[u8],
     main: &MainText,
-    image_limits: Option<&crate::extractors::security::SecurityLimits>,
+    image_limits: Option<&crate::security::SecurityLimits>,
     processing_warnings: &mut Vec<ProcessingWarning>,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<Vec<DocPicture>> {
@@ -310,6 +332,7 @@ fn extract_legacy_doc(
             subdocuments: Vec::new(),
         },
         pictures: Vec::new(),
+        packages: Vec::new(),
     })
 }
 
@@ -515,7 +538,7 @@ struct ParagraphBuffer {
 
 struct ParagraphContext<'a> {
     lists: &'a papx::ListTables,
-    picture_limits: Option<&'a crate::extractors::security::SecurityLimits>,
+    picture_limits: Option<&'a crate::security::SecurityLimits>,
     scripts: &'a [chpx::Script],
 }
 
@@ -549,7 +572,7 @@ impl ParagraphOutput {
         mark_fc_end: Option<u32>,
         table: Option<DocTableMark>,
         lists: &papx::ListTables,
-        budget: &mut crate::extractors::security::SecurityBudget,
+        budget: &mut crate::security::SecurityBudget,
     ) -> Result<()> {
         let index = self.paragraphs.len();
         // The mark's properties are resolved *before* the empty-text drop in
@@ -582,7 +605,7 @@ impl ParagraphOutput {
         is_markup: bool,
         position: (Option<u32>, Option<u32>, chpx::Script),
         context: &ParagraphContext<'_>,
-        budget: &mut crate::extractors::security::SecurityBudget,
+        budget: &mut crate::security::SecurityBudget,
     ) -> Result<bool> {
         let (fc_end, cp, script) = position;
         if value == PARAGRAPH_MARK || value == CELL_MARK {
@@ -640,7 +663,7 @@ fn split_paragraphs_and_pictures(
     main_fc_ends: &[u32],
     main_cps: &[u32],
     context: &ParagraphContext<'_>,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> Result<(Vec<DocParagraph>, Vec<images::PicturePosition>)> {
     let markup = field_markup_mask(main);
     let mut output = ParagraphOutput::default();
@@ -648,7 +671,7 @@ fn split_paragraphs_and_pictures(
     let mut char_count = 0usize;
     let mut picture_budget = context
         .picture_limits
-        .map(crate::extractors::security::SecurityBudget::from_limits);
+        .map(crate::security::SecurityBudget::from_limits);
     for (i, (c, is_markup)) in main.chars().zip(markup).enumerate() {
         char_count = i + 1;
         budget
@@ -688,7 +711,7 @@ fn push_paragraph(
     buffer: &ParagraphBuffer,
     mark: Option<ResolvedMark>,
     table: Option<DocTableMark>,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> Result<bool> {
     let (content, annotations) = chpx::normalize(&buffer.raw, &buffer.scripts, budget)?;
     let (list, heading_level, list_bound) = mark.map_or((None, None, false), |mark| {

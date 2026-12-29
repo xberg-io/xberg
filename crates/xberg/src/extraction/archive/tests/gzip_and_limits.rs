@@ -92,7 +92,7 @@ fn named_gzip(name: &str, data: &[u8]) -> Vec<u8> {
 fn should_decode_a_non_utf8_gzipped_text_file() {
     let latin1: &[u8] = b"Le caf\xe9 est tr\xe8s bon et la cr\xe8me br\xfbl\xe9e aussi.";
     let limits = default_limits();
-    let budget = crate::extractors::security::ArchiveBudget::new(&limits);
+    let budget = crate::security::ArchiveBudget::new(&limits);
 
     let (_, text, bytes) = extract_gzip_with_bytes(
         &named_gzip("notes.txt", latin1),
@@ -118,7 +118,7 @@ fn should_decode_a_non_utf8_gzipped_text_file_without_a_stored_name() {
         (latin1, Some("Le café est très bon et la crème brûlée aussi.")),
         (binary, None),
     ] {
-        let budget = crate::extractors::security::ArchiveBudget::new(&limits);
+        let budget = crate::security::ArchiveBudget::new(&limits);
         let (_, text, bytes) =
             extract_gzip_with_bytes(&gzip_stream(&[data]), &limits, &mut DecompressedBudget::shared(&budget)).unwrap();
 
@@ -134,7 +134,7 @@ fn should_apply_the_content_limit_to_a_gzipped_text_file() {
         ..Default::default()
     };
     for name in ["notes.txt", "notes"] {
-        let budget = crate::extractors::security::ArchiveBudget::new(&limits);
+        let budget = crate::security::ArchiveBudget::new(&limits);
         let result = extract_gzip_with_bytes(
             &named_gzip(name, b"five!"),
             &limits,

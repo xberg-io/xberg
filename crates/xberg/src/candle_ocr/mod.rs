@@ -14,7 +14,7 @@
 ))]
 async fn read_image_file(
     path: &std::path::Path,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
 ) -> crate::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt as _;
 
@@ -59,7 +59,6 @@ fn hub_files_cached(
 /// The warning for a page whose decode stopped before the model ended its answer.
 #[cfg(any(
     feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
         any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
@@ -76,7 +75,6 @@ fn truncation_warning(backend: &'static str) -> crate::types::ProcessingWarning 
 /// Adds [`truncation_warning`] to `warnings` when the engine reported a cut-off answer.
 #[cfg(any(
     feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
     all(
         not(target_arch = "wasm32"),
         any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
@@ -103,22 +101,22 @@ fn push_truncation_warning(
 mod cancellation {
     /// Carries the request's OCR cancellation context onto the blocking thread, so a decode loop
     /// can observe a cancelled or timed-out extraction. Without the `ocr` feature nothing sets one.
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) fn inherit_ocr_context<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {
         crate::core::extractor::cacheability::blocking(operation)
     }
 
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     pub(crate) fn inherit_ocr_context<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {
         operation
     }
 
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(crate) fn ocr_stop_requested() -> bool {
         crate::core::extractor::cacheability::ocr_stop_requested()
     }
 
-    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    #[cfg(not(ocr_native))]
     pub(crate) fn ocr_stop_requested() -> bool {
         false
     }
@@ -385,7 +383,6 @@ mod cancellation_tests {
     test,
     any(
         feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
         all(
             not(target_arch = "wasm32"),
             any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")

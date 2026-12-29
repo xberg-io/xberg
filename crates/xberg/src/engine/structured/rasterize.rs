@@ -21,7 +21,7 @@ use bytes::Bytes;
 use thiserror::Error;
 
 use crate::cancellation::CancellationToken;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::heuristics::StructuredCallMode;
 use crate::pdf::render::{BoundedPdfRenderSession, PdfPageRenderLimits, PdfRenderSessionLimits};
 
@@ -180,7 +180,7 @@ pub async fn pages_for_call_with_security_limits(
 /// ```no_run
 /// # use std::num::NonZeroU32;
 /// # use bytes::Bytes;
-/// # use xberg::engine::structured::rasterize::{PageImage, RasterizeError, RasterizeOptions, pages_for_call_with_options};
+/// # use xberg::structured::rasterize::{PageImage, RasterizeError, RasterizeOptions, pages_for_call_with_options};
 /// # use xberg::extractors::security::SecurityLimits;
 /// # use xberg::heuristics::StructuredCallMode;
 /// # async fn render(bytes: Bytes, max_page_edge: NonZeroU32) -> Result<Vec<PageImage>, RasterizeError> {

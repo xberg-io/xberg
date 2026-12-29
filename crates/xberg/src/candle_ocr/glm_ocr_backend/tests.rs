@@ -784,7 +784,7 @@ async fn should_reject_invalid_paired_image_before_loading_models() {
 #[test]
 fn should_clip_paired_crops_to_the_image_and_preserve_pixels() {
     let img = image::RgbImage::from_fn(2, 2, |x, y| image::Rgb([x as u8, y as u8, 123]));
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let crop = copy_paired_crop(&img, &crate::layout::BBox::new(-3.0, -4.0, 7.0, 8.0), &limits).unwrap();
     assert_eq!(crop, img);
     let crop = copy_paired_crop(&img, &crate::layout::BBox::new(9.0, 9.0, 10.0, 10.0), &limits).unwrap();
@@ -796,7 +796,7 @@ fn should_clip_paired_crops_to_the_image_and_preserve_pixels() {
 #[test]
 fn should_enforce_the_paired_crop_live_memory_budget_before_copying() {
     let img = image::RgbImage::new(2, 2);
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 12,
         ..Default::default()
     };

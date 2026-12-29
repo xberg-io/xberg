@@ -38,7 +38,7 @@ use std::path::Path;
 use crate::core::diagnostics::push_warning;
 use crate::error::{Result, XbergError};
 use crate::extraction::capacity;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::types::revisions::{DocumentRevision, RevisionDelta, RevisionKind};
 use crate::types::{ExcelSheet, ExcelWorkbook, ProcessingWarning};
 
@@ -126,10 +126,10 @@ thread_local! {
 }
 
 /// Restores the previous token of this thread's sheet loops when dropped.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) struct SheetCancelScope(Option<crate::cancellation::CancellationToken>);
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 impl Drop for SheetCancelScope {
     fn drop(&mut self) {
         SHEET_CANCEL.with(|slot| *slot.borrow_mut() = self.0.take());
@@ -139,7 +139,7 @@ impl Drop for SheetCancelScope {
 /// Makes the sheet loops on this thread stop with [`crate::XbergError::Cancelled`] once `token`
 /// is cancelled. A thread-local keeps the parser signatures unchanged: the workbook is parsed
 /// on one blocking worker thread.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) fn scope_sheet_cancel(token: Option<&crate::cancellation::CancellationToken>) -> SheetCancelScope {
     SheetCancelScope(SHEET_CANCEL.with(|slot| slot.replace(token.cloned())))
 }

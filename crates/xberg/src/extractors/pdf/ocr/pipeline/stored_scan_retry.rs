@@ -1,6 +1,6 @@
 use super::{DetachedOcrPage, OcrPipelineOutput, OcrRunResult, PageOcrHints};
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use std::sync::Arc;
 use xberg_native_pdf::PdfDocument;
 

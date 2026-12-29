@@ -1,18 +1,18 @@
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 mod composition;
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) use composition::{can_project_stored_jpeg_page, recover_page_text_from_bounded_image_xobjects};
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 use super::pipeline::XObjectRecoveryContext;
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 pub(super) type EncodedPage = (usize, PageSource, u32, u32);
 
 /// One rendered page as the OCR pipeline holds it: an encoded PNG or an uncompressed raster whose
 /// PNG form is produced only when a consumer asks for it (layout, XObject recovery, a plugin that
 /// reads encoded bytes, ...). A built-in backend reads the raster's pixels directly.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[derive(Clone, Debug)]
 pub(super) enum PageSource {
     /// An already encoded PNG, shared without copying (a stored scan; built in tests elsewhere).
@@ -22,7 +22,7 @@ pub(super) enum PageSource {
     Raster(std::sync::Arc<crate::plugins::OcrRaster>),
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 impl PageSource {
     /// The page's PNG bytes: the stored ones, or the raster's lazily encoded, shared PNG.
     ///
@@ -91,7 +91,7 @@ impl PageSource {
     /// A raw raster's RGB8 pixels are the page's decoded pixels, already covered by the
     /// normal read's working reservation; only its lazily encoded PNG form is added. A stored
     /// PNG has no pixel working copy, so all its bytes are charged. ~keep
-    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    #[cfg(ocr_native)]
     pub(super) fn retained_encoded_bytes(&self) -> usize {
         match self {
             Self::Png(png) => png.capacity(),
@@ -106,21 +106,21 @@ impl PageSource {
         )?)))
     }
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) type FullPdfRenderState = (std::sync::Arc<xberg_native_pdf::PdfDocument>, usize, Vec<u32>);
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 type RenderedPages = Vec<(usize, image::DynamicImage)>;
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 type PageRenderFailures = Vec<(usize, crate::XbergError)>;
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 mod raster_dpi;
-#[cfg(all(test, feature = "ocr", feature = "pdf", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
 #[path = "retained_read_metadata_tests.rs"]
 mod retained_read_metadata_tests;
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) use raster_dpi::PageRasterDpis;
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 use raster_dpi::{partition_page_render_outcomes, partition_raster_dpis};
 /// Render only specific PDF pages to images for OCR processing.
 ///
@@ -128,7 +128,7 @@ use raster_dpi::{partition_page_render_outcomes, partition_raster_dpis};
 /// returned as `(page_index, image)` pairs.
 // Gated to `ocr` rather than `any(ocr, ocr-pipeline)` to match its only
 // callers in the `#[cfg(all(test, feature = "ocr"))]` test module. ~keep
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(crate) fn render_selected_pages_for_ocr(
     content: &bytes::Bytes,
     page_indices: &[usize],
@@ -139,7 +139,7 @@ pub(crate) fn render_selected_pages_for_ocr(
         &doc,
         &page_rotations,
         &valid_indices,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     );
     if let Some((_, error)) = failures.into_iter().next() {
@@ -147,12 +147,12 @@ pub(crate) fn render_selected_pages_for_ocr(
     }
     Ok(pages)
 }
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) fn open_pdf_for_page_ocr(content: &bytes::Bytes) -> crate::Result<FullPdfRenderState> {
     open_pdf_for_page_ocr_limited(content, &crate::pdf::native::PdfReopen::default())
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn open_pdf_for_page_ocr_limited(
     content: &bytes::Bytes,
     reopen: &crate::pdf::native::PdfReopen,
@@ -178,7 +178,7 @@ pub(super) fn open_pdf_for_page_ocr_limited(
 /// logic on top of it that has no bearing on this file, and this needs only the
 /// two-line MediaBox read to convert OCR pixel bboxes back into the PDF page's own
 /// coordinate space (#1423).
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn page_dimensions_pt(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> (f32, f32) {
     let page_box = PageBoxPt::from_pdf(doc, page_index);
     (page_box.width(), page_box.height())
@@ -191,7 +191,7 @@ pub(super) fn page_dimensions_pt(doc: &xberg_native_pdf::PdfDocument, page_index
 /// which can be non-zero or negative. Conversions from OCR raster pixels must therefore
 /// map pixel `(0, 0)` to `(llx, ury)` rather than to `(0, height)`. A missing or degenerate
 /// MediaBox falls back to the US Letter box `(0, 0, 612, 792)`.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct PageBoxPt {
     pub(super) llx: f32,
@@ -200,7 +200,7 @@ pub(super) struct PageBoxPt {
     pub(super) ury: f32,
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 impl PageBoxPt {
     pub(super) fn from_pdf(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> Self {
         doc.get_page_media_box(page_index)
@@ -254,7 +254,7 @@ impl PageBoxPt {
     }
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 impl From<(f32, f32)> for PageBoxPt {
     fn from(size: (f32, f32)) -> Self {
         Self::from_size(size)
@@ -267,7 +267,7 @@ impl From<(f32, f32)> for PageBoxPt {
 /// One open serves both hints `ocr_config_with_page_rotation_hint` takes: the rotation and the
 /// `source_dpi` the raster width implies (#1753). An unreadable document yields the same
 /// hint-free result the route had before, not an error: neither hint is load-bearing. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) struct PreRenderedPageGeometry {
     /// One `/Rotate` value per page, zero-filled for a document that would not open.
     pub(super) rotations: Vec<u32>,
@@ -277,7 +277,7 @@ pub(super) struct PreRenderedPageGeometry {
     pub(super) dimensions_pt: Vec<(f32, f32)>,
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn pre_rendered_page_geometry(
     content: &bytes::Bytes,
     page_count: usize,
@@ -309,7 +309,7 @@ pub(super) fn pre_rendered_page_geometry(
 /// 90/270-rotated page, or a crop — disagrees on a non-square page and gets no hint at all,
 /// which leaves it on the preprocessor's 72-DPI assumption rather than a confidently wrong
 /// number. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn pre_rendered_page_source_dpi(
     page_dimensions_pt: (f32, f32),
     rendered_width_px: u32,
@@ -333,12 +333,12 @@ pub(super) fn pre_rendered_page_source_dpi(
     Some(width_dpi)
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 pub(super) fn open_pdf_for_full_ocr(content: &bytes::Bytes) -> crate::Result<FullPdfRenderState> {
     open_pdf_for_full_ocr_limited(content, &crate::pdf::native::PdfReopen::default())
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn open_pdf_for_full_ocr_limited(
     content: &bytes::Bytes,
     reopen: &crate::pdf::native::PdfReopen,
@@ -348,7 +348,7 @@ pub(super) fn open_pdf_for_full_ocr_limited(
     Ok((document, count, rotations))
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn open_pdf_for_full_ocr_unshared(
     content: &bytes::Bytes,
     reopen: &crate::pdf::native::PdfReopen,
@@ -358,7 +358,7 @@ fn open_pdf_for_full_ocr_unshared(
     Ok((doc, page_count, page_rotations))
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn full_ocr_open_error(error: crate::XbergError) -> crate::XbergError {
     crate::XbergError::Parsing {
         message: format!("Failed to open PDF for OCR streaming: {:?}", error),
@@ -367,7 +367,7 @@ fn full_ocr_open_error(error: crate::XbergError) -> crate::XbergError {
 }
 
 /// The page count and the `/Rotate` value of each page.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn full_ocr_page_facts(doc: &xberg_native_pdf::PdfDocument) -> crate::Result<(usize, Vec<u32>)> {
     let page_count = doc.page_count().map_err(|e| crate::XbergError::Parsing {
         message: format!("Failed to get document page count: {:?}", e),
@@ -379,19 +379,19 @@ fn full_ocr_page_facts(doc: &xberg_native_pdf::PdfDocument) -> crate::Result<(us
 ///
 /// Mid-gray, matching the `< 128` threshold the render-path glyph-ink assertions use
 /// (`crate::pdf::render`'s `dark_pixels_in_cell`).
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) const INK_LUMA_THRESHOLD: u8 = 128;
 /// Sample every Nth pixel on both axes when probing a page raster for ink.
 ///
 /// A blank-substituted page raster is uniformly white, so any subsample detects it;
 /// 4 keeps the probe at 1/16 of the pixels (≈131k samples for a 150-DPI Letter page).
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) const INK_PROBE_STRIDE: u32 = 4;
 /// Fraction of sampled pixels that must be ink for the raster to count as non-blank.
 ///
 /// 0.01% of a 150-DPI Letter page's subsample is ~13 pixels — below a single glyph's
 /// ink, but far above the zero a blank-substituted raster yields.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) const INK_BLANK_MAX_DARK_RATIO: f64 = 0.0001;
 /// Longest OCR text (in non-whitespace characters) that still justifies paying for an
 /// ink probe of the page raster.
@@ -401,15 +401,15 @@ pub(super) const INK_BLANK_MAX_DARK_RATIO: f64 = 0.0001;
 /// 3-character floor reads as content. Such answers are a sentence or two; a page that
 /// was genuinely transcribed runs far longer. Gating on length keeps the PNG decode off
 /// the hot path for real pages.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) const MAX_INK_PROBE_TEXT_CHARS: usize = 200;
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) use crate::image::dpi::{OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCODE_FIXED_BYTES};
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn validate_png_encode_batch_peak<'a>(
     images: impl IntoIterator<Item = &'a image::DynamicImage>,
     parallel: bool,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<()> {
     let mut dimensions = (1, 1);
     let mut source_bytes = 0_u64;
@@ -469,10 +469,10 @@ pub(super) fn validate_png_encode_batch_peak<'a>(
 /// concurrency adds on top -- callers whose encode step runs pages in parallel already bound
 /// that width separately (by memory, by the thread budget), and this only ever guards the
 /// per-page ceiling `max_content_size` actually documents. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn validate_png_encode_pages_individually<'a>(
     images: impl IntoIterator<Item = &'a image::DynamicImage>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<()> {
     for image in images {
         validate_png_encode_batch_peak(std::iter::once(image), false, security_limits)?;
@@ -480,25 +480,25 @@ pub(super) fn validate_png_encode_pages_individually<'a>(
     Ok(())
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod png_encode_peak_tests;
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod render_admission_tests;
 /// #1577: `render_full_pdf_ocr_batch` / `render_selected_pages_from_document` must render at
 /// the DPI `ImageExtractionConfig` requests, not the historical literal 150.
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod render_dpi_tests;
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod rgb_retention_tests;
 
 /// The RGB8 pixels to PNG-encode for `image`, borrowed when it already holds RGB8.
 ///
 /// The budget check charges the RGB copy either way, so a page is admitted or refused exactly as an
 /// owned copy would be. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn rgb_for_png_encode<'a>(
     image: &'a image::DynamicImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<std::borrow::Cow<'a, image::RgbImage>> {
     crate::extraction::image_decode::validate_dynamic_image_additional_live_bytes(
         image,
@@ -518,11 +518,11 @@ pub(super) fn rgb_for_png_encode<'a>(
 ///
 /// Admitted exactly as the PNG encode of the same page was ([`rgb_for_png_encode`]), so the raw
 /// route never takes a page the encoded route would refuse. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn raster_page_from_image(
     page_idx: usize,
     image: &image::DynamicImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<EncodedPage> {
     let rgb = rgb_for_png_encode(image, security_limits)?;
     let (width, height) = rgb.dimensions();
@@ -535,11 +535,11 @@ pub(super) fn raster_page_from_image(
 }
 
 /// [`raster_page_from_image`] for a page the caller is done with: RGB8 pixels move in uncopied.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn raster_page_from_owned_image(
     page_idx: usize,
     image: image::DynamicImage,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<EncodedPage> {
     drop(rgb_for_png_encode(&image, security_limits)?);
     let rgb = image.into_rgb8();
@@ -564,10 +564,10 @@ pub(super) fn raster_page_from_owned_image(
 /// evidence of blankness, and the caller must not escalate on a guess.
 ///
 /// [`is_page_text_blank`]: crate::extraction::blank_detection::is_page_text_blank
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn page_raster_is_blank(
     png_bytes: &[u8],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> bool {
     let Ok(luma) =
         crate::extraction::image_decode::decode_standard_luma8_with_security_limits(png_bytes, security_limits)
@@ -581,7 +581,7 @@ pub(super) fn page_raster_is_blank(
 
 /// [`page_raster_is_blank`] for raw RGB8 pixels: the same samples and the same threshold, read
 /// without encoding the page.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn rgb_raster_is_blank(rgb: &[u8], width: u32, height: u32) -> bool {
     sampled_ink_is_blank(width, height, |x, y| {
         let at = (y as usize * width as usize + x as usize) * 3;
@@ -592,7 +592,7 @@ pub(super) fn rgb_raster_is_blank(rgb: &[u8], width: u32, height: u32) -> bool {
     })
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn sampled_ink_is_blank(width: u32, height: u32, luma_at: impl Fn(u32, u32) -> u8) -> bool {
     if width == 0 || height == 0 {
         return true;
@@ -621,8 +621,8 @@ fn sampled_ink_is_blank(width: u32, height: u32, luma_at: impl Fn(u32, u32) -> u
 /// never pays for a PNG decode.
 ///
 /// [`is_page_text_blank`]: crate::extraction::blank_detection::is_page_text_blank
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(super) struct XObjectFallbackTrigger {
     pub(super) needs_fallback: bool,
     /// Whether the page raster itself came back blank -- the only evidence that the rasterizer
@@ -632,22 +632,22 @@ pub(super) struct XObjectFallbackTrigger {
     pub(super) draw_failed: bool,
 }
 
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) fn page_needs_xobject_fallback(
     ocr_text: &str,
     page_png: &[u8],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> XObjectFallbackTrigger {
     xobject_fallback_trigger(ocr_text, || page_raster_is_blank(page_png, security_limits))
 }
 
 /// [`page_needs_xobject_fallback`] for a page in either form: a raster is probed from its pixels,
 /// so the check never encodes it.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn page_source_needs_xobject_fallback(
     ocr_text: &str,
     page: &PageSource,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> XObjectFallbackTrigger {
     xobject_fallback_trigger(ocr_text, || match page {
         PageSource::Png(png) => page_raster_is_blank(png, security_limits),
@@ -655,7 +655,7 @@ pub(super) fn page_source_needs_xobject_fallback(
     })
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn xobject_fallback_trigger(ocr_text: &str, page_is_blank: impl FnOnce() -> bool) -> XObjectFallbackTrigger {
     let text_blank = crate::extraction::blank_detection::is_page_text_blank(ocr_text);
     let non_whitespace = ocr_text.chars().filter(|c| !c.is_whitespace()).count();
@@ -672,7 +672,7 @@ fn xobject_fallback_trigger(ocr_text: &str, page_is_blank: impl FnOnce() -> bool
     }
 }
 /// What one page's image-XObject OCR recovery attempt produced.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 #[derive(Debug)]
 pub(super) struct XObjectRecoveryOutcome {
     /// Concatenated OCR text of every embedded image that yielded any; empty when none did.
@@ -709,7 +709,7 @@ pub(super) struct XObjectRecoveryOutcome {
     /// read has no parsed document; the page then takes `text_outside_tables` as flat text (#3499).
     pub(super) document: Option<crate::types::internal::InternalDocument>,
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) async fn recover_image_xobjects(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     fallback_images: &[crate::pdf::native::images::PageFallbackImage],
@@ -849,7 +849,7 @@ pub(super) async fn recover_image_xobjects(
 /// kept, so the per-image "text was retained" warnings do not describe it; a caller that keeps the
 /// read keeps them all. A refused read that still adds tables keeps one of them, reworded to say
 /// the text was discarded and the tables kept.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn warnings_after_gate(
     read_is_noise: bool,
     adds_tables: bool,
@@ -876,7 +876,7 @@ pub(super) fn warnings_after_gate(
 
 /// One page document from the parsed documents of a page's images, in paint order. Table boxes are
 /// dropped: each is in its own image's pixels, not the page's.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn join_xobject_documents(
     documents: Vec<crate::types::internal::InternalDocument>,
 ) -> crate::types::internal::InternalDocument {
@@ -892,7 +892,7 @@ fn join_xobject_documents(
 }
 /// What one embedded image's accepted read adds to the page, held until the page's small reads are
 /// judged together.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 struct CollectedRead {
     text: String,
     /// `None` when the read has no table, so its text outside tables is `text`.
@@ -914,7 +914,7 @@ struct CollectedRead {
 /// images whose preparation left them possibly illegible, and the others. Several small reads of
 /// garbage cross the word minimum together. If the pool is rejected, only members that meet the
 /// fragmentation threshold themselves are dropped. A singleton keeps its original verdict.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn reject_pooled_noise(
     reads: Vec<CollectedRead>,
     page_idx: usize,
@@ -987,10 +987,10 @@ fn reject_pooled_noise(
         .filter(|_| !rejected.next().unwrap_or(false))
         .collect()
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn account_xobject_structured_output(
     result: &crate::types::ExtractedDocument,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::Result<()> {
     for table in &result.tables {
         budget.account_text(crate::table_to_markdown(table).len())?;
@@ -1020,10 +1020,10 @@ fn account_xobject_structured_output(
     Ok(())
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn account_xobject_preprocessing(
     metadata: Option<&crate::types::ImagePreprocessingMetadata>,
-    growth: &mut crate::extractors::security::StringGrowthValidator,
+    growth: &mut crate::security::StringGrowthValidator,
 ) -> crate::Result<()> {
     if let Some(metadata) = metadata {
         growth.check_append(metadata.resample_method.len())?;
@@ -1033,7 +1033,7 @@ fn account_xobject_preprocessing(
     }
     Ok(())
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 async fn collect_xobject_recovery_result(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     fallback: &crate::pdf::native::images::PageFallbackImage,
@@ -1092,7 +1092,7 @@ async fn collect_xobject_recovery_result(
     )))
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn judge_xobject_read(
     result: &crate::types::ExtractedDocument,
     used_proven_source_dpi: bool,
@@ -1125,7 +1125,7 @@ fn judge_xobject_read(
         })
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn into_collected_xobject_read(
     result: crate::types::ExtractedDocument,
     judged: Option<(String, Option<bool>)>,
@@ -1173,14 +1173,14 @@ fn into_collected_xobject_read(
 /// at 72 dpi and came back illegible; #2832's sheet is read at 120 dpi (a plain 0.4 downscale, not
 /// clamped) and stays legible. 100 sits between them. On the non-budget route `final_dpi` is the
 /// planned DPI and goes stale after a clamp, so the floor alone cannot stand in for the clamp flag.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) const MIN_LEGIBLE_PROVEN_DPI: i32 = 100;
 
 /// Whether the glyphs of a read may be illegible because of how the image was prepared: a
 /// dimension clamp, a shrink that left the effective resolution below [`MIN_LEGIBLE_PROVEN_DPI`],
 /// or no record of what was done. An unshrunk image keeps its own resolution, and a plain downscale
 /// at or above the floor is not suspect.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn read_may_be_illegible(metadata: Option<&crate::types::ImagePreprocessingMetadata>) -> bool {
     metadata.is_none_or(read_is_from_an_illegible_render)
 }
@@ -1188,16 +1188,16 @@ pub(super) fn read_may_be_illegible(metadata: Option<&crate::types::ImagePreproc
 /// [`read_may_be_illegible`] with a recorded preparation: a dimension clamp, or a shrink that left
 /// the effective resolution below [`MIN_LEGIBLE_PROVEN_DPI`]. A missing record is not judged here,
 /// because a caller that treats it as illegible would also discard tables read at full size.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn read_is_from_an_illegible_render(metadata: &crate::types::ImagePreprocessingMetadata) -> bool {
     // `final_dpi` is stale after a clamp on the non-budget route, so the clamp is judged on its own. ~keep
     metadata.dimension_clamped || (metadata.scale_factor < 1.0 && metadata.final_dpi < MIN_LEGIBLE_PROVEN_DPI)
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn append_xobject_text(
     page_text: &mut String,
     image_text: &str,
-    budget: &mut crate::extractors::security::SecurityBudget,
+    budget: &mut crate::security::SecurityBudget,
 ) -> crate::Result<()> {
     if image_text.trim().is_empty() {
         return Ok(());
@@ -1218,7 +1218,7 @@ fn append_xobject_text(
 /// because the standalone-image route prints no separate table. The PDF page prints the retry's
 /// tables itself, so its paragraphs come from this text; built from `content`, they would print
 /// each table twice. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn xobject_text_outside_tables(result: &crate::types::ExtractedDocument) -> std::borrow::Cow<'_, str> {
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"))]
     if !result.tables.is_empty()
@@ -1232,16 +1232,10 @@ fn xobject_text_outside_tables(result: &crate::types::ExtractedDocument) -> std:
 /// lines, blocks apart by a blank line, the grouping the PDF paragraph builder merges on. ~keep
 // ~keep hOCR, PaddleOCR, and Sceptre all emit this internal key, while the hOCR parser module is
 // ~keep unavailable to the `ocr-wasm` feature that also compiles this renderer.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"),
-    feature = "pdf"
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"))]
 const OCR_BLOCK_ID_ATTRIBUTE: &str = "hocr_block_id";
 
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"),
-    feature = "pdf"
-))]
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "liter-llm", feature = "candle-ocr"))]
 fn ocr_document_text(document: &crate::types::internal::InternalDocument) -> String {
     let mut text = String::new();
     let mut previous_block: Option<&str> = None;
@@ -1285,7 +1279,7 @@ fn ocr_document_text(document: &crate::types::internal::InternalDocument) -> Str
 /// `description`. This reuses the existing `source_path` convention (DOCX/ODT record
 /// `media/imageN.png` there) rather than adding a field to `ExtractedImage`, which would
 /// require regenerating every language binding.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) async fn recover_page_text_from_image_xobjects(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     render_doc: &xberg_native_pdf::PdfDocument,
@@ -1362,7 +1356,7 @@ pub(super) async fn recover_page_text_from_image_xobjects(
 /// the page's XObject table, so it gets its own handle rather than perturbing those
 /// lookups. Opening is deferred until a page actually comes back blank, so the common
 /// case pays nothing.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn fallback_render_document<'a>(
     memo: &'a mut Option<Option<xberg_native_pdf::PdfDocument>>,
     content: Option<&bytes::Bytes>,
@@ -1395,7 +1389,7 @@ pub(super) fn fallback_render_document<'a>(
 /// Falls back to the same lazily-opened, memoized handle the XObject recovery fallback uses
 /// just below in `extract_with_ocr_for_page`, for the same reason: nothing here needs anything
 /// `lazy_pdf_render_state` is indexed for beyond the page's own raster geometry. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn whole_page_raster_for_ocr_page(
     lazy_pdf_render_state: Option<&FullPdfRenderState>,
     fallback_pdf_state: &mut Option<Option<xberg_native_pdf::PdfDocument>>,
@@ -1416,7 +1410,7 @@ pub(super) fn whole_page_raster_for_ocr_page(
 /// such a page is vector text that block mode keeps on its rows (#1896). A scan with an unmapped
 /// text layer is still a scan: block mode loses the table reconstruction the scan's own
 /// segmentation mode gives it, so such a page keeps that mode.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn single_block_for_ocr_page(
     single_block_pages: Option<&std::collections::HashSet<u32>>,
     page_number: usize,
@@ -1434,7 +1428,7 @@ pub(super) fn single_block_for_ocr_page(
 
 /// The document the page-classification helpers above read: the render state when it is open,
 /// else the lazily opened fallback handle.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn ocr_page_document<'a>(
     lazy_pdf_render_state: Option<&'a FullPdfRenderState>,
     fallback_pdf_state: &'a mut Option<Option<xberg_native_pdf::PdfDocument>>,
@@ -1446,13 +1440,13 @@ fn ocr_page_document<'a>(
         None => fallback_render_document(fallback_pdf_state, content, page_reopen),
     }
 }
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 fn render_one_full_pdf_ocr_page(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_idx: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::Result<EncodedPage> {
     render_one_full_pdf_ocr_page_with_dpi(
@@ -1467,21 +1461,21 @@ fn render_one_full_pdf_ocr_page(
     .map(|(page, _)| page)
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 mod error_source;
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 mod source_dpi;
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) use error_source::SourceImageBudgetExceeded;
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 use error_source::render_error_source;
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_idx: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -1530,13 +1524,13 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
 /// the thread budget, leaving rasterization a floor no thread count could lower on this
 /// route even after #1666 fixed the sibling (#1796). `.par_iter().map(...).collect()` preserves
 /// `page_range`'s order, matching the previous sequential loop's output order exactly. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 pub(super) fn render_full_pdf_ocr_batch(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_range: std::ops::Range<usize>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::Result<Vec<EncodedPage>> {
     render_full_pdf_ocr_batch_with_dpi(
@@ -1553,19 +1547,19 @@ pub(super) fn render_full_pdf_ocr_batch(
 
 /// Adds the render warnings of the batch to `warnings` when every page rendered; a failed batch
 /// reports none.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn render_full_pdf_ocr_batch_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_range: std::ops::Range<usize>,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<(Vec<EncodedPage>, PageRasterDpis)> {
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so this falls back to a
     // sequential iterator there, matching `render_selected_pages_from_document`. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         let (rendered, batch_warnings) = crate::pdf::render::par_render_pages_collecting_warnings(
             page_range.collect(),
@@ -1605,7 +1599,7 @@ pub(super) fn render_full_pdf_ocr_batch_with_dpi(
     }
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn valid_page_indices(page_indices: &[usize], page_count: usize) -> Vec<usize> {
     page_indices
         .iter()
@@ -1629,12 +1623,12 @@ pub(super) fn valid_page_indices(page_indices: &[usize], page_count: usize) -> V
 /// Render one page: the per-page body `render_selected_pages_from_document` runs, either in
 /// parallel across the thread pool or sequentially on `wasm32` (which has no OS threads for
 /// rayon's work-stealing pool to use).
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn render_one_selected_page(
     doc: &xberg_native_pdf::PdfDocument,
     rotation: u32,
     idx: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -1671,12 +1665,12 @@ pub(super) fn render_one_selected_page(
 /// turn and re-encode charge (13 bytes a pixel) refused a 2550x3300 page the render planner had
 /// admitted (11 bytes a pixel at render time), so the same scanned page that OCR'd upright failed
 /// to OCR once the PDF declared `/Rotate`. ~keep
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn validate_page_turn(
     width: u32,
     height: u32,
     held: usize,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
 ) -> crate::Result<()> {
     let live = u64::try_from(held).unwrap_or(u64::MAX);
     let turned = u64::from(width).saturating_mul(u64::from(height)).saturating_mul(3);
@@ -1685,11 +1679,11 @@ pub(super) fn validate_page_turn(
 
 /// The rendered page as an upright RGB8 image: `xberg_native_pdf` has applied `/Rotate`, so the
 /// inverse quarter turn is applied once, admitted beside the rendered raster it copies.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 fn upright_rgb8_page(
     rendered: xberg_native_pdf::rendering::Rgb8Raster,
     rotation: u32,
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     idx: usize,
 ) -> crate::Result<image::DynamicImage> {
     let (width, height) = (rendered.width, rendered.height);
@@ -1718,13 +1712,13 @@ fn upright_rgb8_page(
 /// recognition and encode stages, leaving rasterization as a floor no thread count could lower
 /// (issue #1666). `.par_iter().map(...).collect()` preserves `page_indices`' order, matching
 /// the previous sequential loop's output order exactly.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 pub(super) fn render_selected_pages_from_document(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_indices: &[usize],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> (RenderedPages, PageRenderFailures) {
     let (pages, failures, _) =
@@ -1732,13 +1726,13 @@ pub(super) fn render_selected_pages_from_document(
     (pages, failures)
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[cfg(test)]
 pub(super) fn render_selected_pages_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_indices: &[usize],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
 ) -> (RenderedPages, PageRenderFailures, PageRasterDpis) {
@@ -1755,11 +1749,11 @@ pub(super) fn render_selected_pages_with_dpi(
 
 /// Filter `page_indices` through the configured render-admission hook before any raster is
 /// allocated. A page the hook skips is omitted; an unset hook returns every page unchanged.
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn admit_render_pages<'a>(
     doc: &xberg_native_pdf::PdfDocument,
     page_indices: &[usize],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: impl Fn(usize) -> Option<&'a crate::core::config::ImageExtractionConfig> + Sync,
     preprocessing_dpi: Option<i32>,
     admission_hook: Option<&crate::core::config::RenderAdmissionHook>,
@@ -1801,12 +1795,12 @@ pub(super) fn admit_render_pages<'a>(
         .collect()
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn render_selected_pages_with_image_config<'a>(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_indices: &[usize],
-    security_limits: &crate::extractors::security::SecurityLimits,
+    security_limits: &crate::security::SecurityLimits,
     images_config: impl Fn(usize) -> Option<&'a crate::core::config::ImageExtractionConfig> + Sync,
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -1814,7 +1808,7 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so this falls back to a
     // sequential iterator there, matching the same gate used for the PNG-encode parallel path
     // in `pipeline.rs`. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg(async_native)]
     {
         let (outcomes, page_warnings) =
             crate::pdf::render::par_render_pages_collecting_results(page_indices.to_vec(), |idx, page_warnings| {
@@ -1854,7 +1848,7 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
     }
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(super) fn share_rendered_page_images(
     page_images: Vec<(usize, image::DynamicImage)>,
 ) -> Vec<(usize, std::sync::Arc<image::DynamicImage>)> {
@@ -1865,13 +1859,13 @@ pub(super) fn share_rendered_page_images(
 }
 #[cfg(test)]
 mod thread_probe;
-#[cfg(all(test, feature = "liter-llm", feature = "pdf"))]
+#[cfg(all(test, feature = "liter-llm"))]
 mod vlm_xobject_tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 mod xobject_text_tests;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) use thread_probe::RENDER_CALL_THREAD_NAMES;
-#[cfg(all(test, feature = "ocr", feature = "pdf"))]
+#[cfg(all(test, feature = "ocr"))]
 pub(super) use thread_probe::clear_render_call_thread_ids;
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 use thread_probe::record_render_thread;

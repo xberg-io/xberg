@@ -293,14 +293,14 @@ fn should_show_that_the_existing_judgements_abstain_on_a_one_line_layer() {
 }
 
 /// An OCR backend that returns fixed text; a noisy one reports a low mean confidence.
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 struct StageBackend {
     name: &'static str,
     text: &'static str,
     noisy: bool,
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[async_trait::async_trait]
 impl crate::plugins::OcrBackend for StageBackend {
     fn backend_type(&self) -> crate::plugins::OcrBackendType {
@@ -334,7 +334,7 @@ impl crate::plugins::OcrBackend for StageBackend {
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 impl crate::plugins::Plugin for StageBackend {
     fn name(&self) -> &str {
         self.name
@@ -353,7 +353,7 @@ impl crate::plugins::Plugin for StageBackend {
 /// A pipeline scores every stage on its OCR text. A text layer put before noisy OCR text must not
 /// raise that stage above a better stage, so the winner is the one the base picks without any
 /// layer, and only the chosen stage gets its layer. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_pick_the_same_pipeline_stage_with_and_without_a_text_layer() {
     use super::pipeline::{PageOcrHints, run_ocr_pipeline_for_page};
@@ -479,7 +479,7 @@ async fn should_pick_the_same_pipeline_stage_with_and_without_a_text_layer() {
 /// though the layer put before the OCR text would pass the same check. A short layer that the
 /// check does not protect is replaced, with the layer first. Both the single-backend route and
 /// the pipeline route are driven. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_first() {
     use super::pipeline::extract_mixed_ocr_native;
@@ -583,7 +583,7 @@ async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_
 /// A whole-document run chooses its output on the OCR text, then puts the layer first on a noise
 /// page, in the flat text, the page text and the structured document. A page without a layer, and
 /// a layer whose words the OCR text already holds, stay as the OCR text. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[tokio::test]
 async fn should_put_the_layer_first_on_a_noise_page_of_a_single_backend_whole_document_run() {
     use super::pipeline::{PageOcrHints, extract_with_ocr_with_page_hints};
@@ -731,13 +731,13 @@ const HARBOUR_LAYER: [&str; 6] = [
 ];
 
 /// What the OCR backend of the page-route test reads: four of the six layer lines, or all six. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 const HARBOUR_PARTIAL_READ: &str = "\
     The committee met on Tuesday to review the annual budget for the harbour district.\n\
     Members agreed that the proposal was sound and asked for a revised timetable.\n\
     The treasurer will prepare the final report before the next quarterly meeting.\n\
     A public notice about the closure goes to every household along the coast road.";
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 const HARBOUR_FULL_READ: &str = "\
     The committee met on Tuesday to review the annual budget for the harbour district.\n\
     Members agreed that the proposal was sound and asked for a revised timetable.\n\
@@ -825,7 +825,7 @@ const LEDGER_LAYER: [&str; 6] = [
 
 /// A page of common nouns in no order that the language check calls implausible: a correct
 /// layer that the check sends to OCR (#2439). ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 const NOUN_LINES: [&str; 15] = [
     "Gather Pebble Lantern",
     "marble fiddle orchard sprocket ladle quiver tundra bramble",
@@ -846,7 +846,7 @@ const NOUN_LINES: [&str; 15] = [
 
 /// What the OCR backend of the extractor test reads: the first ten lines of [`NOUN_LINES`] and one
 /// line that the layer lacks. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 const NOUN_READ: &str = "Gather Pebble Lantern\n\
     marble fiddle orchard sprocket ladle quiver tundra bramble\n\
     pewter saddle cobbler thimble garnet basin hollow ferment\n\
@@ -863,7 +863,7 @@ const NOUN_READ: &str = "Gather Pebble Lantern\n\
 /// `OcrText { level: Line }` element per line of `text`, with its box in the pixels of a
 /// `width` by `height` raster of the page (top-left origin, as hOCR gives it), at the place the
 /// text layer draws that line. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 fn ocr_line_document(text: &str, width: f64, height: f64) -> crate::types::internal::InternalDocument {
     use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
     use crate::types::ocr_elements::OcrElementLevel;
@@ -891,7 +891,7 @@ fn ocr_line_document(text: &str, width: f64, height: f64) -> crate::types::inter
 }
 
 /// A one-page PDF whose text layer holds `lines`, one line each, in Helvetica. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 fn lines_pdf(lines: &[&str]) -> Vec<u8> {
     use lopdf::content::{Content, Operation};
     use lopdf::{Document, Object, Stream, dictionary};
@@ -944,12 +944,12 @@ fn lines_pdf(lines: &[&str]) -> Vec<u8> {
 
 /// An OCR backend that returns fixed text and its structured document with one line element per
 /// line, with its box in the pixels of the image it reads, as the built-in backends do. ~keep
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 struct StructuredBackend {
     name: &'static str,
     text: String,
 }
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 #[async_trait::async_trait]
 impl crate::plugins::OcrBackend for StructuredBackend {
     fn backend_type(&self) -> crate::plugins::OcrBackendType {
@@ -979,7 +979,7 @@ impl crate::plugins::OcrBackend for StructuredBackend {
         }
     }
 }
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 impl crate::plugins::Plugin for StructuredBackend {
     fn name(&self) -> &str {
         self.name
@@ -1040,7 +1040,7 @@ mod confirmed_layers;
 #[path = "photo_layer_tests/occurrence_retention.rs"]
 mod occurrence_retention;
 
-#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[cfg(feature = "ocr")]
 fn zero_quality_pipeline(backend: &str) -> crate::core::config::OcrPipelineConfig {
     use crate::core::config::{OcrPipelineConfig, OcrPipelineStage};
     OcrPipelineConfig {

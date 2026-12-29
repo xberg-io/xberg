@@ -5,7 +5,7 @@ use crate::core::config::ExtractionConfig;
 use crate::core::mime::{KML_MIME_TYPE, ODG_FLAT_MIME_TYPE};
 use crate::extraction::xml::{parse_xml, parse_xml_svg};
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, KML_FIELD_NAME_ATTRIBUTE};
 use crate::types::metadata::Metadata;
@@ -300,10 +300,10 @@ impl Plugin for XmlExtractor {
 impl SyncExtractor for XmlExtractor {
     fn extract_sync(&self, content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let default_limits;
-        let limits: &crate::extractors::security::SecurityLimits = if let Some(ref l) = config.security_limits {
+        let limits: &crate::security::SecurityLimits = if let Some(ref l) = config.security_limits {
             l
         } else {
-            default_limits = crate::extractors::security::SecurityLimits::default();
+            default_limits = crate::security::SecurityLimits::default();
             &default_limits
         };
         let xml_result = if mime_type == "image/svg+xml" {
@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn deeply_nested_xml_still_respects_configured_security_limit() {
         let content = nested_xml(256, false);
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_xml_depth: 255,
             max_nesting_depth: 255,
             ..Default::default()

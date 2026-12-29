@@ -501,6 +501,22 @@ mod ink_ownership {
         "Residents may send written comments before the end of the month.",
         "The treasurer reported that the reserve fund remained steady this year.",
     ];
+
+    #[test]
+    fn margin_rows_distinguish_faint_text_from_a_gray_cover() {
+        let faint = pdf_between("0.9 g", "");
+        let (rows, kept_white) =
+            native_margin_row_visibility(&faint, 0, WORKING_BYTES, false, &|| false).expect("faint rows");
+        assert!(!kept_white);
+        assert!(rows.iter().any(|(text, visible)| text == "mov eax, ebx" && *visible));
+
+        let covered = pdf_with("0.5 g 60 670 200 45 re f");
+        let (rows, kept_white) =
+            native_margin_row_visibility(&covered, 0, WORKING_BYTES, false, &|| false).expect("covered rows");
+        assert!(!kept_white);
+        assert!(rows.iter().any(|(text, visible)| text == "mov eax, ebx" && !*visible));
+        assert!(rows.iter().any(|(text, visible)| text == PROSE[0] && *visible));
+    }
     const LAYER: &str = concat!(
         "mov eax, ebx\n",
         "call puts\n",
@@ -1852,7 +1868,7 @@ mod redrawn_rows {
 }
 
 /// Only the page that the band pass keeps, and that is read from its whole raster, is proved for redrawn rows.
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[cfg(ocr_native)]
 #[test]
 fn only_a_page_kept_for_its_band_and_read_whole_is_proved_for_redrawn_rows() {
     use crate::core::config::PdfConfig;

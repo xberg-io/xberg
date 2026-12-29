@@ -5,7 +5,7 @@ use super::super::{
 };
 use super::support::{Observed, Records, TEXT, fixture};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
 use crate::types::ExtractedDocument;
@@ -281,7 +281,7 @@ async fn assert_preferred(detached: bool, matching: bool, unavailable: bool) {
             document: &frame.native,
             #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
             stored_scan: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             orientation_retry: None,
         }),
     )

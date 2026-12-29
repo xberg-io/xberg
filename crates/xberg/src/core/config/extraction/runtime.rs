@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicUsize;
 use super::super::render_admission::RenderAdmissionHook;
 use crate::cancellation::CancellationToken;
 use crate::core::diagnostics::RenderWarnings;
-use crate::extractors::security::{ArchiveBudget, OcrCallBudget, VlmEscalationBudget};
+use crate::security::{ArchiveBudget, OcrCallBudget, VlmEscalationBudget};
 use crate::plugins::set::PluginSet;
 
 /// Runtime state of one extraction, carried in [`ExtractionConfig::runtime`](super::ExtractionConfig::runtime).
@@ -59,7 +59,7 @@ pub struct ExtractionRuntime {
 
 impl ExtractionRuntime {
     /// Report the warnings of a page render to the document being extracted.
-    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[cfg(pdf_ocr)]
     pub(crate) fn record_render_warnings(&self, warnings: Vec<crate::types::ProcessingWarning>) {
         if let Some(sink) = &self.render_warnings {
             sink.extend(warnings);

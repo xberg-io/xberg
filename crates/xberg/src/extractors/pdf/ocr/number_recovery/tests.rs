@@ -159,6 +159,20 @@ fn should_keep_two_independently_verified_occurrences_on_one_line() {
 }
 
 #[test]
+fn should_plan_numeric_ownership_without_changing_the_read() {
+    let mut paragraphs = [paragraph("VOU", "VOU")];
+    let mut read = "VOU".to_owned();
+    let plan = plan_insert(vec![number("១", 60.0), number("០", 30.0)], &paragraphs, (1.0, 1.0), 100)
+        .expect("valid geometry should produce a plan");
+    assert_eq!(paragraphs[0].text, "VOU");
+    assert_eq!(paragraphs[0].lines[0].segments.len(), 1);
+    assert_eq!(read, "VOU");
+    assert!(plan.apply(&mut paragraphs, &mut read));
+    assert_eq!(paragraphs[0].text, "VOU ០ ១");
+    assert_eq!(read, "VOU ០ ១");
+}
+
+#[test]
 fn should_refuse_overlapping_claims_for_one_painted_occurrence() {
     let mut paragraphs = [paragraph("VOU", "VOU")];
     let mut shifted = number("០", 30.0);
@@ -656,7 +670,7 @@ fn rendered_integrity(source: &[u8]) -> crate::pdf::render::OcrRasterDpi {
         &document,
         0,
         None,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         &mut Vec::new(),
     )
     .unwrap()
@@ -969,22 +983,23 @@ async fn should_defer_missing_model_warnings_until_the_primary_page_is_accepted(
 
 async fn exercise_accepted_page_warnings<'a>(page: impl Fn() -> PreparedPage<'a>, directory: &std::path::Path) {
     let mut warnings = Vec::new();
-    let mut paragraphs = [paragraph("VOU", "VOU")];
-    let mut text = "VOU".to_owned();
+    let paragraphs = [paragraph("VOU", "VOU")];
+    let text = "VOU".to_owned();
     for (accepted, expected) in [(false, 0), (true, 1), (true, 1)] {
         assert!(
-            !page()
-                .apply(
+            page()
+                .plan(
                     AcceptedRead {
                         accepted,
-                        paragraphs: Some(&mut paragraphs),
-                        text: &mut text,
+                        paragraphs: Some(&paragraphs),
+                        text: &text,
                         warnings: &mut warnings
                     },
                     &[],
                     &[]
                 )
                 .await
+                .is_none()
         );
         assert_eq!(warnings.len(), expected, "warnings describe accepted pages once");
     }
@@ -992,18 +1007,19 @@ async fn exercise_accepted_page_warnings<'a>(page: impl Fn() -> PreparedPage<'a>
     std::fs::write(directory.join("khm.traineddata"), model).unwrap();
     for _ in 0..2 {
         assert!(
-            !page()
-                .apply(
+            page()
+                .plan(
                     AcceptedRead {
                         accepted: true,
-                        paragraphs: Some(&mut paragraphs),
-                        text: &mut text,
+                        paragraphs: Some(&paragraphs),
+                        text: &text,
                         warnings: &mut warnings
                     },
                     &[],
                     &[]
                 )
                 .await
+                .is_none()
         );
     }
     assert_eq!(

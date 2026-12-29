@@ -40,6 +40,9 @@ pub(crate) fn shared_image_bytes(data: &Arc<Vec<u8>>) -> Bytes {
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug)]
 pub struct OcrRaster {
+    #[cfg(paddle_ocr)]
+    rgb: Arc<image::RgbImage>,
+    #[cfg(not(paddle_ocr))]
     rgb: Arc<Vec<u8>>,
     width: u32,
     height: u32,
@@ -75,6 +78,10 @@ impl OcrRaster {
                 rgb.len()
             )));
         }
+        #[cfg(paddle_ocr)]
+        let rgb = image::RgbImage::from_raw(width, height, rgb)
+            .ok_or_else(|| crate::XbergError::validation("RGB8 raster does not match its dimensions"))?;
+
         Ok(Self {
             rgb: Arc::new(rgb),
             width,
@@ -106,7 +113,13 @@ impl OcrRaster {
 
     /// Tightly packed RGB8 pixels.
     pub fn rgb(&self) -> &[u8] {
-        self.rgb.as_slice()
+        &self.rgb
+    }
+
+    /// Shares the same pixels with the PaddleOCR worker.
+    #[cfg(paddle_ocr)]
+    pub(crate) fn shared_rgb_image(&self) -> Arc<image::RgbImage> {
+        Arc::clone(&self.rgb)
     }
 
     /// Raster width in pixels.
@@ -139,7 +152,7 @@ impl OcrRaster {
             return Ok(Arc::clone(png));
         }
         // A failed encode is not stored, so it cannot poison the raster for later consumers. ~keep
-        let png = encode_rgb8_png(&self.rgb, self.width, self.height).map_err(crate::XbergError::Other)?;
+        let png = encode_rgb8_png(self.rgb(), self.width, self.height).map_err(crate::XbergError::Other)?;
         Ok(Arc::clone(self.png.get_or_init(|| png)))
     }
 
@@ -155,7 +168,7 @@ impl OcrRaster {
     ///
     /// `XbergError::Other` when encoding fails or PNG encoding is not compiled in.
     pub fn encoded_png_for_output(&self) -> Result<Arc<Vec<u8>>> {
-        encode_rgb8_png_for_output(&self.rgb, self.width, self.height).map_err(crate::XbergError::Other)
+        encode_rgb8_png_for_output(self.rgb(), self.width, self.height).map_err(crate::XbergError::Other)
     }
 
     /// [`Self::encoded_png_for_output`] without stalling an async executor.
@@ -164,8 +177,8 @@ impl OcrRaster {
     ///
     /// As [`Self::encoded_png_for_output`], plus `XbergError::Other` if the blocking task fails.
     pub async fn encoded_png_for_output_async(self: &Arc<Self>) -> Result<Arc<Vec<u8>>> {
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
+        #[cfg(async_native)]
+        if self.rgb().len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png_for_output())
                 .await
@@ -184,8 +197,8 @@ impl OcrRaster {
         if let Some(png) = self.png.get() {
             return Ok(Arc::clone(png));
         }
-        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if self.rgb.len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
+        #[cfg(async_native)]
+        if self.rgb().len() >= BLOCKING_ENCODE_MIN_BYTES && tokio::runtime::Handle::try_current().is_ok() {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png())
                 .await
@@ -196,7 +209,7 @@ impl OcrRaster {
 }
 
 /// Rasters from this size up are PNG-encoded off the async executor.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 const BLOCKING_ENCODE_MIN_BYTES: usize = 256 * 1024;
 
 #[cfg(feature = "image-encode")]
@@ -633,8 +646,8 @@ pub trait OcrBackend: Plugin {
     /// Read one page image and return the document with its read receipt typed.
     ///
     /// The default calls [`Self::process_image_owned`] and takes the receipt from the document's
-    /// metadata. A backend publishes its receipt there: extraction reads it from the metadata and
-    /// does not call this method, so overriding it changes only what a direct caller receives.
+    /// metadata. The PDF region probe calls this method for the built-in Tesseract backend. Custom
+    /// backends publish their extraction receipts in the document metadata.
     ///
     /// Excluded from the polyglot binding surface, like [`Self::process_image_owned`].
     #[cfg_attr(alef, alef(skip))]

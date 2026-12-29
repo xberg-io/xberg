@@ -24,7 +24,7 @@ use crate::core::config::ExtractionConfig;
 #[cfg(feature = "office")]
 use crate::extraction::typst_math::{convert_typst_math_to_latex, parse_escape};
 #[cfg(feature = "office")]
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 #[cfg(feature = "office")]
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 #[cfg(feature = "office")]

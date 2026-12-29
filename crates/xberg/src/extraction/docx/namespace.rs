@@ -600,7 +600,7 @@ mod tests {
     }
 
     fn parse_with_rels(flavors: [Flavor; 5], rels: &str) -> String {
-        use crate::extractors::security::{SecurityBudget, SecurityLimits};
+        use crate::security::{SecurityBudget, SecurityLimits};
         let mut budget = SecurityBudget::with_defaults();
         let document = crate::extraction::docx::parser::parse_document(
             &build_package(flavors, rels),
@@ -786,7 +786,7 @@ mod tests {
 
     #[test]
     fn unreadable_alias_part_surfaces_a_warning() {
-        use crate::extractors::security::{SecurityBudget, SecurityLimits};
+        use crate::security::{SecurityBudget, SecurityLimits};
         let document = format!(
             r#"<x:document xmlns:x="{WML}"><x:body><x:p><x:r><x:t a=b>lost</x:t></x:r></x:p></x:body></x:document>"#
         );
@@ -803,7 +803,7 @@ mod tests {
 
     #[test]
     fn too_deep_part_has_the_same_outcome_whatever_the_prefix() {
-        use crate::extractors::security::{SecurityBudget, SecurityLimits};
+        use crate::security::{SecurityBudget, SecurityLimits};
         let outcome = |prefix: &str| {
             let open = format!("<{prefix}:p xmlns:n=\"urn:n\">").repeat(5000);
             let close = format!("</{prefix}:p>").repeat(5000);

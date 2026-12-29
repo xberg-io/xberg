@@ -154,7 +154,7 @@ fn test_per_page_ocr_non_char_boundary_offsets_skipped() {
 
 /// Same staleness in the mixed OCR/native merge: a boundary that does not
 /// land on char boundaries must leave the native text untouched.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn test_merge_non_char_boundary_offsets_skipped() {
     use crate::types::PageBoundary;
@@ -490,7 +490,7 @@ fn test_normalize_markdown_for_scoring_strips_ordered_list_markers() {
     assert!(out.contains("Tenth item"), "tenth item text kept: {out:?}");
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn test_should_replace_best_effort_result_highest_score_keeps_max() {
     use crate::core::config::OcrPipelineSelection;
@@ -534,7 +534,7 @@ fn test_should_replace_best_effort_result_highest_score_keeps_max() {
     ));
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn test_should_replace_best_effort_result_prefer_last_non_empty_overrides_lower_score() {
     use crate::core::config::OcrPipelineSelection;
@@ -558,7 +558,7 @@ fn test_should_replace_best_effort_result_prefer_last_non_empty_overrides_lower_
     ));
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn test_should_replace_best_effort_result_prefer_last_non_empty_keeps_prior_on_empty_candidate() {
     use crate::core::config::OcrPipelineSelection;
@@ -589,7 +589,7 @@ fn test_should_replace_best_effort_result_prefer_last_non_empty_keeps_prior_on_e
 /// F46: a `PreferLastNonEmpty` candidate that is materially worse than a dense
 /// incumbent must not replace it, even though the policy otherwise always
 /// prefers the later, non-empty stage.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn test_should_replace_best_effort_result_prefer_last_non_empty_rejects_degraded_candidate() {
     use crate::core::config::OcrPipelineSelection;
@@ -628,7 +628,7 @@ fn test_should_replace_best_effort_result_prefer_last_non_empty_rejects_degraded
 /// F46's guard is one-sided: an incumbent that was never dense in the first place
 /// has nothing worth protecting, so the later non-empty stage still wins by
 /// default even when its own density also falls under the floor.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn test_should_replace_best_effort_result_prefer_last_non_empty_low_density_incumbent_still_replaced() {
     use crate::core::config::OcrPipelineSelection;
@@ -657,7 +657,7 @@ fn test_should_replace_best_effort_result_prefer_last_non_empty_low_density_incu
 /// raw text instead let a runaway table-separator row (a known LLM repetition-loop failure)
 /// inflate the non-whitespace denominator while the meaningful-word count stayed flat,
 /// vetoing a candidate whose actual content was fine.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_markdown_candidates_table_scaffolding_does_not_count_against_its_density() {
     use crate::core::config::OcrPipelineSelection;
@@ -697,7 +697,7 @@ fn a_markdown_candidates_table_scaffolding_does_not_count_against_its_density() 
 /// Density is a ratio and so is blind to amount: a bare `"Page 12"` header scores far above
 /// the floor. An incumbent that short is not established content worth protecting, matching
 /// the token-floor convention `NativeTextStats::compute` already applies to its own ratios.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_too_short_incumbent_is_not_treated_as_dense_enough_to_protect() {
     use crate::core::config::OcrPipelineSelection;
@@ -730,7 +730,7 @@ fn a_too_short_incumbent_is_not_treated_as_dense_enough_to_protect() {
 
 /// The mirror case: an unjudgeably short candidate is not evidence of a better result, so a
 /// dense incumbent is kept rather than traded for a stub that a raw ratio would score high.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_too_short_candidate_does_not_replace_a_dense_incumbent() {
     use crate::core::config::OcrPipelineSelection;
@@ -758,7 +758,7 @@ fn a_too_short_candidate_does_not_replace_a_dense_incumbent() {
 
 /// F46's guard must not engage when there is no incumbent text to compare against
 /// (the first stage to produce anything becomes the best-effort result).
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn test_should_replace_best_effort_result_prefer_last_non_empty_no_incumbent_always_replaces() {
     use crate::core::config::OcrPipelineSelection;
@@ -781,7 +781,7 @@ fn test_should_replace_best_effort_result_prefer_last_non_empty_no_incumbent_alw
 /// how many ideographs it holds) collapses to a handful of tokens while `non_whitespace`
 /// still counts every character, so density craters even though the text is dense and
 /// correct. The guard must not treat that as a materially degraded replacement.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn a_correct_dense_cjk_candidate_is_not_treated_as_degraded() {
     use crate::core::config::OcrPipelineSelection;
@@ -1330,7 +1330,7 @@ async fn extraction_config_security_limits_reach_scanned_page_ocr_config() {
             backend: BACKEND_NAME.to_string(),
             ..Default::default()
         }),
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: configured_limit,
             ..Default::default()
         }),
@@ -1458,7 +1458,7 @@ async fn a_batch_wider_than_the_content_limit_still_ocrs_every_pre_rendered_page
             max_threads: Some(PAGE_COUNT),
             ..Default::default()
         },
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: 100 * 1024 * 1024,
             ..Default::default()
         }),

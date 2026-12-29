@@ -1,6 +1,6 @@
 use super::{ExtractionConfig, FailedOcrRun, OcrRunResult, WholeDirectOcrOutput};
 use crate::core::config::OcrConfig;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use xberg_native_pdf::PdfDocument;
 
 pub(super) async fn try_recovery(
@@ -85,7 +85,7 @@ fn certified_rgb_document(
 fn certified_rgb_page(
     document: &PdfDocument,
     page: usize,
-    limits: &crate::extractors::security::SecurityLimits,
+    limits: &crate::security::SecurityLimits,
     context: &mut super::XObjectRecoveryContext<'_>,
 ) -> crate::Result<bool> {
     let Ok(handles) = document.page_image_handles(page) else {
@@ -134,7 +134,7 @@ mod tests {
             let (document, pages, rotations) =
                 super::super::open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(PROGRESSIVE_SCAN)).unwrap();
             assert_eq!(pages, 1);
-            let limits = crate::extractors::security::SecurityLimits {
+            let limits = crate::security::SecurityLimits {
                 max_content_size: 80 * 1024 * 1024,
                 ..Default::default()
             };

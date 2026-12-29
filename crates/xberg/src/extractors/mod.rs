@@ -70,10 +70,21 @@ pub mod vtt;
 pub mod djot_format;
 pub mod frontmatter_utils;
 
-pub(crate) mod annotation_utils;
 pub(crate) mod markdown_utils;
 
-pub mod security;
+/// Security utilities for document extractors.
+pub mod security {
+    #[cfg(any(
+        feature = "archives",
+        feature = "hwpx",
+        feature = "iwork",
+        feature = "office",
+        feature = "excel",
+        feature = "excel-wasm"
+    ))]
+    pub use crate::security::ZipBombValidator;
+    pub use crate::security::{ArchiveBudget, SecurityError, SecurityLimits, VlmEscalationBudget};
+}
 #[cfg(test)]
 mod security_tests;
 

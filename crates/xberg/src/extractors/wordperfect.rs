@@ -6,7 +6,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::Metadata;
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
@@ -867,7 +867,7 @@ fn read_wordperfect(content: &[u8], limits: &SecurityLimits) -> Result<WpdDocume
 }
 
 /// Parse and build a document on the calling thread, for a file read off a path.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 fn extract_wordperfect_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
     check_wordperfect_input(content.len(), config)?;
     let doc = read_wordperfect(content, &config.security_limits.clone().unwrap_or_default())?;

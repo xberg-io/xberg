@@ -8,7 +8,7 @@ use crate::extraction::excel::{
     read_excel_bytes_with_options, read_excel_file_with_options, read_xlsx_family_file_with_options,
     read_xlsx_table_headers, utf16_file_parts_to_utf8, utf16_parts_to_utf8,
 };
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -520,7 +520,7 @@ impl ExcelExtractor {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 pub(crate) async fn run_excel_read<T: Send + 'static>(
     runtime: &tokio::runtime::Handle,
     cancel: Option<&crate::cancellation::CancellationToken>,
@@ -579,7 +579,7 @@ impl ExcelExtractor {
             let content = converted.as_deref().unwrap_or(content);
             let result = read_excel_bytes_with_options(content, extension, &security_limits, options)?;
             let table_headers = if ooxml {
-                read_xlsx_table_headers(std::io::Cursor::new(content), security_limits.max_archive_size)
+                read_xlsx_table_headers(std::io::Cursor::new(content), &security_limits)
             } else {
                 DeclaredTableHeaders::default()
             };
@@ -597,7 +597,7 @@ impl ExcelExtractor {
             Ok::<_, crate::XbergError>((result, table_headers, hidden_objects))
         };
         let ((workbook, read_warnings), table_headers, hidden_objects) = {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 let content = crate::core::io::owned_or_copy(owned, content);
                 run_excel_read(&runtime, cancel, move || read(&content)).await?
@@ -699,7 +699,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
                 #[cfg(not(feature = "office"))]
                 let hidden_objects = None::<std::collections::HashSet<String>>;
                 let table_headers = if ooxml {
-                    read_xlsx_table_headers(std::io::Cursor::new(data), security_limits.max_archive_size)
+                    read_xlsx_table_headers(std::io::Cursor::new(data), &security_limits)
                 } else {
                     DeclaredTableHeaders::default()
                 };
@@ -728,16 +728,16 @@ impl InternalDocumentExtractor for ExcelExtractor {
                     reader
                         .rewind()
                         .ok()
-                        .map(|()| read_xlsx_table_headers(&mut *reader, security_limits.max_archive_size))
+                        .map(|()| read_xlsx_table_headers(&mut *reader, &security_limits))
                 }
                 (true, None) => File::open(&path_str)
                     .ok()
-                    .map(|file| read_xlsx_table_headers(BufReader::new(file), security_limits.max_archive_size)),
+                    .map(|file| read_xlsx_table_headers(BufReader::new(file), &security_limits)),
             };
             Ok::<_, crate::XbergError>((result, table_headers.unwrap_or_default(), reader, hidden_objects))
         };
         let ((workbook, read_warnings), table_headers, reader, hidden_objects) = {
-            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            #[cfg(async_native)]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 run_excel_read(&runtime, cancel, read).await?
             } else {
@@ -2125,7 +2125,7 @@ mod tests {
         let data = build_test_xlsx(&[]);
         let extractor = ExcelExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 3,
                 ..Default::default()
             }),
@@ -2160,7 +2160,7 @@ mod tests {
         let data = build_test_xlsx(&[]);
         let extractor = ExcelExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_files_in_archive: 50,
                 ..Default::default()
             }),
@@ -2245,7 +2245,7 @@ mod tests {
         let data = build_test_xlsx(&[("xl/media/bomb.bin", &bomb_payload)]);
         let extractor = ExcelExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_compression_ratio: 5,
                 ..Default::default()
             }),
@@ -2289,7 +2289,7 @@ mod tests {
         let data = build_test_xlsx(&[("xl/media/big.bin", &payload)]);
         let extractor = ExcelExtractor::new();
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_archive_size: 1024,
                 max_compression_ratio: usize::MAX,
                 ..Default::default()
@@ -2350,7 +2350,7 @@ mod tests {
     #[cfg(feature = "excel")]
     #[tokio::test]
     async fn test_xlsx_extract_content_rejects_archive_over_default_entry_limit() {
-        let default_limit = crate::extractors::security::SecurityLimits::default().max_files_in_archive;
+        let default_limit = crate::security::SecurityLimits::default().max_files_in_archive;
         // `build_test_xlsx` writes five fixed parts of its own, so this alone already
         // exceeds the ceiling. Rebased onto the current helper, which takes the extra
         // parts as a slice rather than a count.

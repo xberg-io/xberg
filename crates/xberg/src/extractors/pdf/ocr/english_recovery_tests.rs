@@ -5,7 +5,7 @@ mod observer;
 
 use super::{PageOcrHints, run_ocr_pipeline_for_page};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use fixture::{assert_words, sha};
 use model::{MODEL_SHA, verified_model_directory};
 
@@ -81,7 +81,7 @@ async fn qualify(detached: bool) {
                     document: &fixture.doc,
                     #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
                     stored_scan: None,
-                    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                    #[cfg(ocr_native)]
                     orientation_retry: None,
                 }),
             )

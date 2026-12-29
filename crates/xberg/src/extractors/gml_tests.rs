@@ -177,7 +177,7 @@ async fn nesting_beyond_the_configured_depth_is_rejected() {
     }
     gml.push_str("</gml:FeatureCollection>");
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_xml_depth: 8,
             ..Default::default()
         }),

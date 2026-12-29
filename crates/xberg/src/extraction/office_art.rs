@@ -4,7 +4,7 @@
 //! record (MS-PPT 2.3.1) has the same 8-byte header, so the walkers here also serve the
 //! `PowerPoint Document` stream. ~keep
 
-use crate::extractors::security::{SecurityBudget, SecurityError};
+use crate::security::{SecurityBudget, SecurityError};
 use std::collections::HashMap;
 
 /// `OfficeArtBlip` record types for the raster formats (MS-ODRAW 2.2.23).
@@ -463,7 +463,7 @@ pub(crate) fn drawing_shapes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     fn record(rec_ver_instance: u16, rec_type: u16, content: &[u8]) -> Vec<u8> {
         let mut bytes = rec_ver_instance.to_le_bytes().to_vec();

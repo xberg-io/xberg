@@ -23,7 +23,7 @@ pub enum HwpError {
     /// A requested stream was not present in the compound file.
     NotFound(String),
     /// A configured security limit (decompressed size) was exceeded.
-    Security(crate::extractors::security::SecurityError),
+    Security(crate::security::SecurityError),
 }
 
 impl fmt::Display for HwpError {

@@ -12,7 +12,7 @@
 //! type, and returns them as `ArchiveEntry` values for recursive processing.
 
 #[cfg(feature = "tokio-runtime")]
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 #[cfg(feature = "tokio-runtime")]
 use crate::pdf::object_graph::{self, NativeObjectGraph, ObjectGraph};
 #[cfg(feature = "tokio-runtime")]
@@ -639,7 +639,7 @@ pub(crate) async fn process_embedded_files(
     };
 
     for source in sources {
-        if crate::extractors::security::is_cancelled(config) {
+        if crate::security::is_cancelled(config) {
             warnings.push(ProcessingWarning {
                 source: Cow::Borrowed("pdf_embedded_files"),
                 message: Cow::Borrowed("Extraction cancelled; remaining embedded files were not processed"),
@@ -700,7 +700,7 @@ async fn process_attachment(
 
     match crate::core::extractor::extract_bytes(&file.data, &mime, child_config).await {
         Ok(result) => {
-            if let Err(error) = crate::extractors::security::charge_child_output(child_config, result.content.len()) {
+            if let Err(error) = crate::security::charge_child_output(child_config, result.content.len()) {
                 warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("pdf_embedded_files"),
                     message: Cow::Owned(format!(
@@ -743,7 +743,7 @@ fn undeclared_mime_type(name: &str, data: &[u8], config: &crate::core::config::E
 }
 
 /// Run synchronous work on the blocking pool.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn run_blocking_work<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, tokio::task::JoinError> {

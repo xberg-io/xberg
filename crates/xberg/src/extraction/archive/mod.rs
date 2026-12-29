@@ -132,7 +132,7 @@ fn add_declared_size(total: u64, size: u64) -> crate::error::Result<u64> {
 
 pub(crate) struct DecompressedBudget<'a> {
     remaining: u64,
-    shared: Option<&'a crate::extractors::security::ArchiveBudget>,
+    shared: Option<&'a crate::security::ArchiveBudget>,
 }
 
 impl<'a> DecompressedBudget<'a> {
@@ -143,7 +143,7 @@ impl<'a> DecompressedBudget<'a> {
         }
     }
 
-    pub(crate) fn shared(budget: &'a crate::extractors::security::ArchiveBudget) -> Self {
+    pub(crate) fn shared(budget: &'a crate::security::ArchiveBudget) -> Self {
         Self {
             remaining: budget.remaining_decompressed() as u64,
             shared: Some(budget),

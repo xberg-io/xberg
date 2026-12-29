@@ -1172,7 +1172,7 @@ async fn a_region_reply_without_content_records_its_usage() {
 /// `ocr.vlm_fallback`'s region selection over `llm`, drawing from `budget`.
 pub(super) fn fallback_plan<'a>(
     llm: &'a LlmConfig,
-    budget: Option<&'a crate::extractors::security::VlmEscalationBudget>,
+    budget: Option<&'a crate::security::VlmEscalationBudget>,
 ) -> RegionPlan<'a> {
     RegionPlan {
         llm,
@@ -1293,7 +1293,7 @@ async fn should_send_regions_only_of_pages_the_escalation_budget_admits() {
         .mount(&server)
         .await;
     let (images, hints, detections) = three_region_pages();
-    let budget = crate::extractors::security::VlmEscalationBudget::new(2);
+    let budget = crate::security::VlmEscalationBudget::new(2);
     assert!(budget.try_admit(2), "an earlier OCR pass escalated the third page");
 
     let reads = extract_vlm_regions(
@@ -1326,7 +1326,7 @@ async fn should_send_no_region_under_a_zero_escalation_budget() {
         .mount(&server)
         .await;
     let (images, hints, detections) = three_region_pages();
-    let budget = crate::extractors::security::VlmEscalationBudget::new(0);
+    let budget = crate::security::VlmEscalationBudget::new(0);
 
     let reads = extract_vlm_regions(
         &images,

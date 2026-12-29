@@ -239,7 +239,7 @@ pub struct ExtractionConfig {
     /// that ingests user-controlled bytes.
     /// When `None`, default limits are used.
     #[serde(default)]
-    pub security_limits: Option<crate::extractors::security::SecurityLimits>,
+    pub security_limits: Option<crate::security::SecurityLimits>,
 
     /// Maximum uncompressed size in bytes for a single embedded file before
     /// recursive extraction is attempted (default: 50 MiB).
@@ -690,14 +690,14 @@ impl ExtractionConfig {
     // Callers are feature-gated, so a narrow build compiles this with no users. ~keep
     #[allow(dead_code)]
     pub(crate) fn install_ocr_call_budget(&mut self) {
-        let per_page = crate::extractors::security::OPTIONAL_READS_PER_PAGE;
+        let per_page = crate::security::OPTIONAL_READS_PER_PAGE;
         #[cfg(test)]
-        let per_page = crate::extractors::security::TEST_OPTIONAL_READS
+        let per_page = crate::security::TEST_OPTIONAL_READS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .filter(|(backend, _)| self.ocr.as_ref().is_some_and(|ocr| ocr.backend == *backend))
             .map_or(per_page, |(_, limit)| limit);
-        self.runtime.ocr_call_budget = Some(crate::extractors::security::OcrCallBudget::new(per_page));
+        self.runtime.ocr_call_budget = Some(crate::security::OcrCallBudget::new(per_page));
     }
 
     /// Make the optional reads made with `ocr` count against the zero-based document `page`.
@@ -742,7 +742,7 @@ impl ExtractionConfig {
         child.runtime.ocr_call_budget = None;
         if child.runtime.archive_budget.is_none() {
             let limits = self.security_limits.clone().unwrap_or_default();
-            child.runtime.archive_budget = Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+            child.runtime.archive_budget = Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(
                 &limits,
             )));
         }
@@ -843,7 +843,7 @@ impl ExtractionConfig {
     /// their own token for explicit cancellation.
     ///
     /// Gated like the time limit itself, which needs a native Tokio runtime.
-    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(any(test, async_native))]
     pub(crate) fn ensure_cancel_token(&mut self) {
         if self.extraction_timeout_secs > 0 && self.runtime.cancel_token.is_none() {
             self.runtime.cancel_token = Some(crate::cancellation::CancellationToken::default());

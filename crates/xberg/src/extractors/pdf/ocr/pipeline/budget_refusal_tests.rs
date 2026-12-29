@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::error::Error as _;
@@ -72,7 +72,7 @@ impl OcrBackend for CancellingBackend {
 #[tokio::test]
 async fn embedded_image_retry_propagates_backend_cancellation_without_a_token() {
     let backend: Arc<dyn OcrBackend> = Arc::new(CancellingBackend);
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&SecurityLimits::default());
+    let mut budget = crate::security::SecurityBudget::from_limits(&SecurityLimits::default());
     let outcome = super::super::rendering::recover_image_xobjects(
         &backend,
         &[crate::pdf::native::images::PageFallbackImage::placeholder_jpeg(0)],
@@ -98,7 +98,7 @@ async fn djot_budget_probe_does_not_call_custom_backend() {
     let error = render_full_pdf_ocr_batch_with_dpi(&document, &[0], 0..1, &limits, None, None, &mut Vec::new())
         .expect_err("tall JPEG must be refused");
     assert!(render_refused_by_source_image_budget(&error));
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&SecurityLimits::default());
+    let mut budget = crate::security::SecurityBudget::from_limits(&SecurityLimits::default());
     let refusal = diagnose_djot_budget_refusal(error, &document, &config, &backend, &OcrConfig::default(), &mut budget)
         .await
         .unwrap();
@@ -134,7 +134,7 @@ async fn read_refused_page(with_pipeline: bool) -> OcrRunResult<MixedOcrRun> {
         "",
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: &[1],
             single_block: &[],
@@ -144,7 +144,7 @@ async fn read_refused_page(with_pipeline: bool) -> OcrRunResult<MixedOcrRun> {
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis: None,
         },
@@ -242,7 +242,7 @@ async fn options_seen_by_the_backend(
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let backend: Arc<dyn OcrBackend> = Arc::new(RecordingBackend(seen.clone()));
     let (document, ..) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(TALL_JPEG)).unwrap();
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(&SecurityLimits::default());
+    let mut budget = crate::security::SecurityBudget::from_limits(&SecurityLimits::default());
     let ocr_config = OcrConfig {
         backend: "recording-retry-backend".to_string(),
         backend_options: caller_options,

@@ -3659,7 +3659,7 @@ mod output_format_pass_tests {
             output_format: ImageOutputFormat::Jpeg { quality: 85 },
             ..Default::default()
         };
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_content_size: 100,
             ..Default::default()
         };
@@ -4510,7 +4510,7 @@ fn should_let_enabled_processors_win_over_disabled_processors() {
     assert!(!super::execution::should_processor_run(&Some(&config), "unlisted"));
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[test]
 fn an_offloaded_stage_leaves_the_async_worker_and_returns_the_document() {
     use crate::cancellation::CancellationToken;
@@ -5007,7 +5007,7 @@ mod replaced_html_renderer_tests {
 
 /// Runs the pipeline under a timer whose limit passed before the first poll. Post-processing is off
 /// and the document has no pictures, so only `let_timer_fire` can suspend the run.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 async fn run_under_an_expired_timer(
     token: crate::cancellation::CancellationToken,
 ) -> std::result::Result<Result<ExtractedDocument>, tokio::time::error::Elapsed> {
@@ -5033,7 +5033,7 @@ async fn run_under_an_expired_timer(
     timed.await
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn the_timer_around_the_pipeline_fires_between_phases_once_the_deadline_passed() {
     let token = crate::cancellation::CancellationToken::new();
@@ -5047,7 +5047,7 @@ async fn the_timer_around_the_pipeline_fires_between_phases_once_the_deadline_pa
     );
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn the_pipeline_does_not_give_up_its_turn_before_the_deadline() {
     let token = crate::cancellation::CancellationToken::new();

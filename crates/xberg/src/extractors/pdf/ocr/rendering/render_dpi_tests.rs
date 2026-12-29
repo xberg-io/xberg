@@ -11,7 +11,7 @@ fn render_full_pdf_ocr_batch_defaults_to_150_dpi_without_images_config() {
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
     .expect("blank Letter page must render");
@@ -34,7 +34,7 @@ fn render_full_pdf_ocr_batch_renders_a_full_page_raster_at_its_own_density() {
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
     .expect("a full-page raster must render");
@@ -59,7 +59,7 @@ fn render_full_pdf_ocr_batch_keeps_the_default_dpi_for_a_page_with_a_figure() {
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
     .expect("a figure page must render");
@@ -83,7 +83,7 @@ fn render_full_pdf_ocr_batch_caps_a_letter_scan_at_the_ceiling_within_default_li
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
     .expect("a Letter scan at the ceiling must render inside the default limits");
@@ -109,7 +109,7 @@ fn render_full_pdf_ocr_batch_lets_a_configured_dpi_win_over_the_raster_density()
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         Some(&images_config),
     )
     .expect("a full-page raster must render");
@@ -140,7 +140,7 @@ fn render_full_pdf_ocr_batch_honours_configured_target_dpi() {
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         Some(&images_config),
     )
     .expect("blank Letter page must render");
@@ -168,7 +168,7 @@ fn render_full_pdf_ocr_batch_caps_dpi_to_the_png_encode_limit() {
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         Some(&images_config),
         None,
         &mut warnings,
@@ -196,7 +196,7 @@ fn render_full_pdf_ocr_batch_caps_fractional_media_box_with_renderer_dimensions(
         max_dpi: Some(600),
         ..Default::default()
     };
-    let security_limits = crate::extractors::security::SecurityLimits {
+    let security_limits = crate::security::SecurityLimits {
         // The older 11-byte estimate admits a 100x100 raster here. Native 12-byte
         // accounting instead admits 95x95 at 94 DPI, after rounding the fraction up. ~keep
         max_content_size: 100 * 100 * 11 + 256 * 1024,
@@ -220,7 +220,7 @@ fn render_full_pdf_ocr_batch_caps_a_legal_scan_under_default_limits() {
         &doc,
         &page_rotations,
         0..1,
-        &crate::extractors::security::SecurityLimits::default(),
+        &crate::security::SecurityLimits::default(),
         None,
     )
     .expect("the scan-density DPI must be lowered before a legal page exceeds the default limit");
@@ -263,11 +263,11 @@ fn assert_failed_ocr_render_keeps_only_prior_warning(
     render: impl Fn(
         &xberg_native_pdf::PdfDocument,
         &[u32],
-        &crate::extractors::security::SecurityLimits,
+        &crate::security::SecurityLimits,
         &mut Vec<crate::types::ProcessingWarning>,
     ) -> crate::Result<(Vec<EncodedPage>, PageRasterDpis)>,
 ) {
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     let doc = pdf_with_an_unrenderable_second_page();
     let rotation = crate::pdf::render::get_page_rotations(&doc, 2);
@@ -298,7 +298,7 @@ fn assert_failed_ocr_render_keeps_only_prior_warning(
     assert_eq!(warnings[0].message, "earlier page warning");
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[test]
 fn failed_ocr_render_does_not_leak_dpi_warning_from_rayon_worker() {
     let worker = rayon::ThreadPoolBuilder::new()
@@ -332,7 +332,7 @@ fn ocr_render_caps_dpi_to_the_actual_native_png_budget() {
         max_dpi: Some(600),
         ..Default::default()
     };
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 100 * 100 * 12 + 256 * 1024,
         ..Default::default()
     };
@@ -350,7 +350,7 @@ fn ocr_render_refuses_native_budget_overrun_at_safeguard_floor() {
         open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture PDF must open");
     // At the safeguard DPI the planner's 11 bytes a pixel fit this limit and the renderer's 12 do
     // not; under a smaller limit the planner lowers the DPI and the page renders. ~keep
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: 1_550_000,
         ..Default::default()
     };

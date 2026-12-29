@@ -130,7 +130,7 @@ fn first_page_budget_probe_accounts_for_configured_preprocessing_density() {
         xberg_native_pdf::PdfDocument::from_bytes(crate::pdf::render::build_minimal_pdf_with_mediabox(432.0, 216.0))
             .unwrap();
     let mut config = configuration();
-    config.security_limits = Some(crate::extractors::security::SecurityLimits {
+    config.security_limits = Some(crate::security::SecurityLimits {
         max_content_size: 8 * 1024 * 1024,
         ..Default::default()
     });
@@ -274,7 +274,7 @@ async fn replacement_tesseract_keeps_actual_source_render_at_150() {
     feature = "layout-detection"
 ))]
 fn prepared_layout_inputs(pdf: &[u8]) -> PreparedLayoutInputs {
-    let limits = crate::extractors::security::SecurityLimits::default();
+    let limits = crate::security::SecurityLimits::default();
     let document = xberg_native_pdf::PdfDocument::from_bytes(pdf.to_vec()).unwrap();
     let images = crate::core::config::ImageExtractionConfig {
         target_dpi: Some(crate::image::dpi::DEFAULT_PDF_RENDER_DPI),
@@ -328,9 +328,9 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             raster_dpis: None,
         },

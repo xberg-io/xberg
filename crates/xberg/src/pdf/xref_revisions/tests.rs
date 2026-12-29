@@ -298,7 +298,6 @@ fn should_collect_two_startxref_offsets_from_incremental_pdf() {
 
 /// A single-save PDF has no /Prev chain → revisions must be None.
 #[test]
-#[cfg(feature = "pdf")]
 fn should_return_none_for_single_save_pdf() {
     let pdf = build_minimal_pdf();
     let doc = lopdf::Document::load_mem(&pdf).expect("lopdf must parse minimal PDF");
@@ -312,7 +311,6 @@ fn should_return_none_for_single_save_pdf() {
 
 /// An incrementally-updated PDF has one prior save → revisions must be Some with length 1.
 #[test]
-#[cfg(feature = "pdf")]
 fn should_return_one_revision_for_incremental_pdf() {
     let base = build_minimal_pdf();
     let base_xref = parse_last_startxref(&base);
@@ -326,7 +324,6 @@ fn should_return_one_revision_for_incremental_pdf() {
 
 /// Each revision's ID must follow the `xref-offset-<N>` pattern.
 #[test]
-#[cfg(feature = "pdf")]
 fn should_produce_revision_ids_in_xref_offset_format() {
     let base = build_minimal_pdf();
     let base_xref = parse_last_startxref(&base);
@@ -350,7 +347,6 @@ fn should_produce_revision_ids_in_xref_offset_format() {
 
 /// Revision kind must be Insertion (placeholder).
 #[test]
-#[cfg(feature = "pdf")]
 fn should_use_insertion_as_revision_kind_placeholder() {
     let base = build_minimal_pdf();
     let base_xref = parse_last_startxref(&base);
@@ -369,7 +365,6 @@ fn should_use_insertion_as_revision_kind_placeholder() {
 
 /// Anchor must be None for all revisions.
 #[test]
-#[cfg(feature = "pdf")]
 fn should_produce_no_anchor_for_pdf_revisions() {
     let base = build_minimal_pdf();
     let base_xref = parse_last_startxref(&base);
@@ -385,7 +380,6 @@ fn should_produce_no_anchor_for_pdf_revisions() {
 
 /// Delta must be empty (content extraction deferred).
 #[test]
-#[cfg(feature = "pdf")]
 fn should_produce_empty_delta_for_pdf_revisions() {
     let base = build_minimal_pdf();
     let base_xref = parse_last_startxref(&base);
@@ -406,7 +400,6 @@ fn should_produce_empty_delta_for_pdf_revisions() {
 /// PDF with an /Info dictionary carrying /Author and /ModDate surfaces
 /// those values in every revision.
 #[test]
-#[cfg(feature = "pdf")]
 fn should_surface_author_and_timestamp_from_info_dict() {
     use lopdf::{Dictionary, Document, Object, ObjectId};
 
@@ -463,7 +456,6 @@ fn should_surface_author_and_timestamp_from_info_dict() {
 /// normally with the revision's timestamp falling back to the raw,
 /// unparsed (lossily-decoded) string instead of a formatted ISO-8601 date.
 #[test]
-#[cfg(feature = "pdf")]
 fn should_not_panic_when_info_moddate_contains_non_utf8_bytes() {
     use lopdf::{Dictionary, Document, Object, ObjectId};
 
@@ -626,7 +618,6 @@ fn corpus_revisions(relative: &str) -> Option<Option<Vec<DocumentRevision>>> {
 /// A linearized file with a classic first-page trailer: its `/Prev` was reported as a
 /// revision although the file has only ever been saved once.
 #[test]
-#[cfg(feature = "pdf")]
 fn should_report_no_phantom_revision_for_a_linearized_corpus_file() {
     let Some(revisions) = corpus_revisions("pdf_scanned/nougat_001_scanned.pdf") else {
         return;

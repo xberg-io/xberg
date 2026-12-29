@@ -19,7 +19,7 @@ use crate::Result;
 #[cfg(feature = "office")]
 use crate::core::config::ExtractionConfig;
 #[cfg(feature = "office")]
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 #[cfg(feature = "office")]
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 #[cfg(feature = "office")]
@@ -94,6 +94,12 @@ impl OrgModeExtractor {
         }
     }
 
+    /// Uppercase is only a convention for Org keywords.
+    fn keyword_value<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
+        let (key, value) = line.strip_prefix("#+")?.split_once(':')?;
+        key.eq_ignore_ascii_case(keyword).then_some(value)
+    }
+
     /// Extract the document metadata from the directives at the top of an Org document.
     ///
     /// Looks for:
@@ -111,13 +117,13 @@ impl OrgModeExtractor {
         for line in org_text.lines().take(100) {
             let trimmed = line.trim();
 
-            if let Some(rest) = trimmed.strip_prefix("#+TITLE:") {
+            if let Some(rest) = Self::keyword_value(trimmed, "TITLE") {
                 let value = rest.trim().to_string();
                 additional.insert(
                     Cow::Borrowed(crate::types::metadata_keys::TITLE),
                     serde_json::json!(value),
                 );
-            } else if let Some(rest) = trimmed.strip_prefix("#+AUTHOR:") {
+            } else if let Some(rest) = Self::keyword_value(trimmed, "AUTHOR") {
                 let value = rest.trim().to_string();
                 additional.insert(
                     Cow::Borrowed(crate::types::metadata_keys::AUTHOR),
@@ -127,10 +133,10 @@ impl OrgModeExtractor {
                     Cow::Borrowed(crate::types::metadata_keys::AUTHORS),
                     serde_json::json!(vec![value]),
                 );
-            } else if let Some(rest) = trimmed.strip_prefix("#+DATE:") {
+            } else if let Some(rest) = Self::keyword_value(trimmed, "DATE") {
                 let value = rest.trim().to_string();
                 date = Some(value);
-            } else if let Some(rest) = trimmed.strip_prefix("#+KEYWORDS:") {
+            } else if let Some(rest) = Self::keyword_value(trimmed, "KEYWORDS") {
                 let value = rest.trim();
                 let keywords: Vec<&str> = value.split(',').map(|s| s.trim()).collect();
                 additional.insert(
@@ -1525,6 +1531,35 @@ mod tests {
     }
 
     #[test]
+    fn should_read_metadata_keywords_in_any_case() {
+        for org_text in [
+            "#+title: Notes\n#+author: Jane Roe\n#+date: 2026-01-05\n#+keywords: rust, org\n",
+            "#+Title: Notes\n#+Author: Jane Roe\n#+Date: 2026-01-05\n#+Keywords: rust, org\n",
+            "#+TITLE: Notes\n#+AUTHOR: Jane Roe\n#+DATE: 2026-01-05\n#+KEYWORDS: rust, org\n",
+        ] {
+            let metadata = OrgModeExtractor::extract_metadata(org_text);
+
+            assert_eq!(metadata.title.as_deref(), Some("Notes"), "{org_text:?}");
+            assert_eq!(metadata.authors, Some(vec!["Jane Roe".to_string()]), "{org_text:?}");
+            assert_eq!(
+                metadata.created_at.as_deref(),
+                Some("2026-01-05T00:00:00Z"),
+                "{org_text:?}"
+            );
+            assert_eq!(
+                metadata.keywords,
+                Some(vec!["rust".to_string(), "org".to_string()]),
+                "{org_text:?}"
+            );
+            assert!(
+                metadata.additional.is_empty(),
+                "{org_text:?}: {:?}",
+                metadata.additional
+            );
+        }
+    }
+
+    #[test]
     fn test_extract_content_with_headings() {
         let org_text = "* Heading 1\n\nSome content.\n\n** Heading 2\n\nMore content.";
         let content = document_text(org_text);
@@ -1696,7 +1731,7 @@ mod tests {
         let n = 1000;
         let org_text = format!("{}{}|", "| a |\n".repeat(n), "|a".repeat(n));
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_table_cells: 100_000,
                 ..Default::default()
             }),
@@ -1737,7 +1772,7 @@ mod tests {
     async fn should_charge_empty_org_cells_to_max_table_cells() {
         for (max_table_cells, tables, warnings) in [(4, 1, 0), (3, 0, 1)] {
             let config = ExtractionConfig {
-                security_limits: Some(crate::extractors::security::SecurityLimits {
+                security_limits: Some(crate::security::SecurityLimits {
                     max_table_cells,
                     ..Default::default()
                 }),
@@ -1763,7 +1798,7 @@ mod tests {
     async fn should_preserve_a_normal_org_table_within_max_table_cells() {
         let org_text = b"| Name | Age |\n|------+-----|\n| Alice | 30 |\n";
         let config = ExtractionConfig {
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_table_cells: 4,
                 ..Default::default()
             }),

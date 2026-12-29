@@ -278,13 +278,13 @@ fn extract_metafile_text(
     config: &crate::core::config::ExtractionConfig,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<()> {
-    let defaults = crate::extractors::security::SecurityLimits::default();
+    let defaults = crate::security::SecurityLimits::default();
     let limits = config
         .security_limits
         .as_ref()
         .or_else(|| config.ocr.as_ref().and_then(|ocr| ocr.security_limits.as_ref()))
         .unwrap_or(&defaults);
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits)
+    let mut budget = crate::security::SecurityBudget::from_limits(limits)
         .with_cancel(config.runtime.cancel_token.as_ref());
     for image in images {
         let Some(kind) = crate::extraction::metafile::kind(&image.data, &image.format) else {
@@ -1108,7 +1108,7 @@ mod tests {
                 backend: SECURITY_LIMITS_CAPTURE_BACKEND_NAME.to_string(),
                 ..Default::default()
             }),
-            security_limits: Some(crate::extractors::security::SecurityLimits {
+            security_limits: Some(crate::security::SecurityLimits {
                 max_content_size: configured_limit,
                 ..Default::default()
             }),
@@ -1998,7 +1998,7 @@ mod tests {
     /// The decision answers for the default `tesseract` config and for a backend name that a caller
     /// registers. The name is resolved in an owned registry and in a plugin set that only this test
     /// sees.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[test]
     fn the_builtin_scope_follows_the_backend_name_in_an_owned_registry_and_in_a_plugin_set() {
         const CUSTOM: &str = "builtin-scope-custom-test-backend";
@@ -2031,13 +2031,13 @@ mod tests {
         assert_eq!(entry_dpis(&on(CUSTOM)), [(vec![0], Some(72.0))]);
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     const RECORDED_DPI_BACKEND_NAME: &str = "recorded-placed-dpi-test-backend";
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     struct RecordedDpiBackend(Arc<std::sync::Mutex<Option<Option<f64>>>>);
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     impl Plugin for RecordedDpiBackend {
         fn name(&self) -> &str {
             RECORDED_DPI_BACKEND_NAME
@@ -2056,7 +2056,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[async_trait]
     impl OcrBackend for RecordedDpiBackend {
         async fn process_image(&self, _image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
@@ -2080,7 +2080,7 @@ mod tests {
 
     /// The public entry hands the placed resolution of each picture to the read: a registered custom
     /// backend receives the glyph-bounded stamp that the built-in backend would drop for this raster.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn the_entry_hands_a_custom_backend_the_placed_resolution_of_its_picture() {
         let seen = Arc::new(std::sync::Mutex::new(None));
@@ -2120,7 +2120,7 @@ mod tests {
     /// run and drop the stamp.
     #[test]
     fn the_stamp_decision_decodes_under_the_limits_of_the_read() {
-        let limits = |max_content_size| crate::extractors::security::SecurityLimits {
+        let limits = |max_content_size| crate::security::SecurityLimits {
             max_content_size,
             ..Default::default()
         };
@@ -2258,13 +2258,13 @@ mod tests {
 
     /// A backend that records the resolution of every read it serves, under the name it is
     /// registered by, so a test can tell apart two backends that share one name.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     struct NamedRecordingBackend {
         name: &'static str,
         reads: Reads,
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     impl Plugin for NamedRecordingBackend {
         fn name(&self) -> &str {
             self.name
@@ -2283,7 +2283,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[async_trait]
     impl OcrBackend for NamedRecordingBackend {
         async fn process_image(&self, _image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
@@ -2301,10 +2301,10 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     type Reads = Arc<std::sync::Mutex<Vec<Option<f64>>>>;
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn recording_backend(name: &'static str) -> (Arc<NamedRecordingBackend>, Reads) {
         let reads: Reads = Arc::default();
         let backend = Arc::new(NamedRecordingBackend {
@@ -2315,7 +2315,7 @@ mod tests {
     }
 
     /// Dispatch prepared tasks the way the entry does, and wait for every read to end.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     async fn dispatch_prepared(tasks: std::collections::VecDeque<PendingOcrTask>) {
         let mut join_set: tokio::task::JoinSet<OcrTaskResult> = tokio::task::JoinSet::new();
         for task in tasks {
@@ -2329,7 +2329,7 @@ mod tests {
     /// Answers each read by the resolution it is stamped with: the words of the large text at a
     /// high resolution, the words of the small labels at a low one. It records every stamp it
     /// served, and like a real engine it reports only the elements its config selects.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     struct ByResolutionBackend {
         high: ExtractedDocument,
         /// `None` makes the low-resolution read fail.
@@ -2337,7 +2337,7 @@ mod tests {
         reads: Reads,
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     impl Plugin for ByResolutionBackend {
         fn name(&self) -> &str {
             "by-resolution-test-backend"
@@ -2356,7 +2356,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[async_trait]
     impl OcrBackend for ByResolutionBackend {
         async fn process_image(&self, _image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
@@ -2389,7 +2389,7 @@ mod tests {
     }
 
     /// A word the engine read with confidence `recognition` in the box `[left, top, width, height]`.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn word(text: &str, recognition: f64, [left, top, width, height]: [u32; 4]) -> crate::types::OcrElement {
         crate::types::OcrElement {
             text: text.to_string(),
@@ -2409,7 +2409,7 @@ mod tests {
     }
 
     /// A read with the text `content` and the elements `words`, whose boxes are in a raster of `frame` pixels.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn read_of(content: &str, words: Vec<crate::types::OcrElement>, frame: (u32, u32)) -> ExtractedDocument {
         use crate::ocr_metadata_keys::{
             OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
@@ -2429,7 +2429,7 @@ mod tests {
     }
 
     /// The read of the large words, in a raster of 900 x 600 pixels.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn large_words_read() -> ExtractedDocument {
         let words = vec![
             word("SCHEMATIC", 0.9, [20, 40, 200, 30]),
@@ -2441,7 +2441,7 @@ mod tests {
 
     /// The read of the small labels, in a raster four times as large. The strokes of a diagram come
     /// back as letters the engine is unsure of.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn small_labels_read() -> ExtractedDocument {
         let words = vec![
             word("START", 0.9, [80, 400, 360, 120]),
@@ -2456,7 +2456,7 @@ mod tests {
 
     /// What the reads of one placed picture gave: the published result, the stamps the backend
     /// served in ascending order, and whether the extraction that holds the read may be cached.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     struct PlacedRead {
         document: crate::Result<ExtractedDocument>,
         stamps: Vec<Option<f64>>,
@@ -2464,7 +2464,7 @@ mod tests {
     }
 
     /// Read `picture`, placed at `placed_dpi`, with a backend that answers `high` and `low`.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     async fn read_placed(
         picture: Vec<u8>,
         placed_dpi: f64,
@@ -2513,7 +2513,7 @@ mod tests {
     }
 
     /// The text of the picture placed at 300 ppi, the stamps, and whether the read may be cached.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     async fn read_placed_picture(
         small: u32,
         small_count: u32,
@@ -2530,7 +2530,7 @@ mod tests {
     }
 
     /// The published result of a picture with two text sizes whose reads answer `high` and `low`.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     async fn joined_reads(
         elements: Option<crate::types::OcrElementConfig>,
         high: ExtractedDocument,
@@ -2546,7 +2546,7 @@ mod tests {
         read.document.expect("both reads succeed")
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn elements_from(min_level: crate::types::OcrElementLevel) -> Option<crate::types::OcrElementConfig> {
         Some(crate::types::OcrElementConfig {
             include_elements: true,
@@ -2556,11 +2556,11 @@ mod tests {
     }
 
     /// The text of an element, and its left, top, width and height.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     type TextBox<'a> = (&'a str, (u32, u32, u32, u32));
 
     /// The text and box of every element of `level`.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     fn boxes_of(document: &ExtractedDocument, level: crate::types::OcrElementLevel) -> Vec<TextBox<'_>> {
         document
             .ocr_elements
@@ -2573,7 +2573,7 @@ mod tests {
     /// A picture with large words and small labels is read at both resolutions, and the words of
     /// the labels the first read lacks are added in place. The words the engine read with low
     /// confidence in the second read stay out.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn a_picture_with_two_text_sizes_keeps_the_words_of_both_reads() {
         let (content, stamps, cacheable) = read_placed_picture(8, 12, false).await;
@@ -2583,7 +2583,7 @@ mod tests {
     }
 
     /// The control: a picture with one text size is read once, and its text is the backend's.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn a_picture_with_one_text_size_keeps_the_text_of_its_one_read() {
         let (content, stamps, _cacheable) = read_placed_picture(33, 0, false).await;
@@ -2592,7 +2592,7 @@ mod tests {
     }
 
     /// A second read that fails leaves the first read whole and keeps the extraction out of the cache.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn a_failed_second_read_leaves_the_first_read_whole() {
         let (content, stamps, cacheable) = read_placed_picture(8, 12, true).await;
@@ -2601,7 +2601,7 @@ mod tests {
         assert_eq!(content.unwrap(), "SCHEMATIC\nSTART STOP");
     }
 
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn optional_retry_failure_of_the_second_resolution_read_is_reported() {
         let picture = text_sizes_png((900, 600), 255, 8, 12);
@@ -2617,7 +2617,7 @@ mod tests {
     }
 
     /// A resolution the caller states goes to every read, so a second read would repeat the first.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn a_picture_is_read_once_when_the_caller_states_a_resolution() {
         // The last value is no object, so no resolution can be added to it.
@@ -2637,7 +2637,7 @@ mod tests {
     }
 
     /// Two resolutions less than 50 ppi apart still make two reads.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn a_picture_placed_near_the_resolution_of_its_labels_is_read_twice() {
         let picture = text_sizes_png((900, 600), 255, 8, 12);
@@ -2648,7 +2648,7 @@ mod tests {
 
     /// The words the second read adds to the text are also elements, with their boxes in the
     /// raster of the first read. A word that stays out of the text stays out of the elements.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn the_words_of_the_second_read_reach_the_text_and_the_elements() {
         use crate::types::OcrElementLevel::{Line, Word};
@@ -2668,7 +2668,7 @@ mod tests {
     }
 
     /// Lines are the default element level: the added words reach a caller who asks for lines only.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn the_words_of_the_second_read_reach_a_caller_who_asks_for_lines() {
         use crate::types::OcrElementLevel::{Line, Word};
@@ -2678,7 +2678,7 @@ mod tests {
     }
 
     /// The second read asks for elements for its own use: a caller who asks for none gets none.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn the_second_read_adds_no_elements_for_a_caller_who_asks_for_none() {
         let read = joined_reads(None, large_words_read(), small_labels_read()).await;
@@ -2687,7 +2687,7 @@ mod tests {
     }
 
     /// The bytes of the first read stay as they are, and an added line ends like its lines do.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn the_second_read_keeps_the_line_ends_of_the_first() {
         for (first, joined) in [
@@ -2707,7 +2707,7 @@ mod tests {
 
     /// The engine is sure of the first `VALVE` and `START` and unsure of the last word. That word joins,
     /// also over `SCHEMATIC`, unless the first read holds the same word at its place.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn an_unsure_repeat_of_a_label_joins_unless_the_first_read_holds_the_label_there() {
         use crate::types::OcrElementLevel::Word;
@@ -2736,7 +2736,7 @@ mod tests {
 
     /// The picture shows `START` twice. The first read holds one of them, and the second read is
     /// unsure of that one and sure of the other: the other joins, whatever elements the caller wants.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn a_label_joins_when_the_engine_is_unsure_only_of_the_one_the_first_read_holds() {
         for elements in [None, elements_from(crate::types::OcrElementLevel::Line)] {
@@ -2753,7 +2753,7 @@ mod tests {
 
     /// The read runs on the backend the tasks were prepared with: a backend that replaces the
     /// registry entry of the same name after preparation serves no read of those tasks.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn a_backend_registered_after_the_tasks_are_prepared_serves_none_of_their_reads() {
         const NAME: &str = "replaced-after-preparation-test-backend";
@@ -2784,7 +2784,7 @@ mod tests {
 
     /// A custom backend that replaces the built-in Tesseract entry after the tasks were prepared
     /// for the built-in backend never reads under the built-in backend's resolution policy.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn a_custom_backend_registered_over_the_builtin_after_preparation_reads_nothing() {
         let (placeholder, _) = recording_backend("acceptance-placeholder-test-backend");
@@ -2857,7 +2857,7 @@ mod tests {
 
     /// A backend name that resolves to no backend fails each picture's read with one warning that
     /// names the backend, as before the backend was resolved once for the whole batch.
-    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[cfg(pdf_ocr)]
     #[tokio::test]
     async fn an_unregistered_backend_name_fails_each_picture_with_one_warning() {
         const MISSING: &str = "unregistered-name-test-backend";

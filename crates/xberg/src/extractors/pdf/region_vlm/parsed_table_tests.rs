@@ -99,7 +99,7 @@ fn should_keep_the_native_table_and_warn_when_a_table_answer_is_over_the_cell_li
     let table = table_at(&mut document, 1, "native", 340.0, 580.0);
     document.tables[0].cells = vec![vec!["Name".into(), "Qty".into()], vec!["Bolts".into(), "12".into()]];
     document.elements.push(table);
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 3,
         ..Default::default()
     };
@@ -434,7 +434,7 @@ fn should_accept_an_answer_as_large_as_the_native_table_it_replaces_when_both_ar
         vec!["Bolts".into(), "12".into(), "box".into()],
     ];
     document.elements.push(table);
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 4,
         ..Default::default()
     };
@@ -486,7 +486,7 @@ fn should_refuse_a_table_answer_that_would_take_the_document_over_the_cell_limit
     document.elements.push(paragraph_at(1, "one", 650.0, 700.0));
     document.elements.push(page_break());
     document.elements.push(paragraph_at(2, "two", 650.0, 700.0));
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 6,
         ..Default::default()
     };
@@ -518,7 +518,7 @@ fn should_not_count_the_native_table_an_answer_replaces_against_the_cell_limit()
     let table = table_at(&mut document, 1, "native", 340.0, 580.0);
     document.tables[0].cells = vec![vec!["Name".into(), "Qty".into()], vec!["Bolts".into(), "12".into()]];
     document.elements.push(table);
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 6,
         ..Default::default()
     };
@@ -572,7 +572,7 @@ fn should_keep_an_over_limit_answer_for_a_region_without_native_content_as_text(
         ..Default::default()
     };
     document.elements.push(paragraph_at(1, "above", 650.0, 700.0));
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 3,
         ..Default::default()
     };
@@ -606,7 +606,7 @@ fn should_accept_an_answer_no_larger_than_a_native_table_already_over_the_limit(
     let table = table_at(&mut document, 1, "native", 340.0, 580.0);
     document.tables[0].cells = vec![vec!["Name".into(), "Qty".into()], vec!["Bolts".into(), "12".into()]];
     document.elements.push(table);
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_table_cells: 4,
         ..Default::default()
     };

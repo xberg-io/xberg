@@ -166,7 +166,7 @@ fn an_html_visitor_has_no_fingerprint() {
 #[test]
 fn ocr_security_limits_change_the_fingerprint() {
     use crate::core::config::OcrConfig;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
 
     let with = |max_archive_size: usize| {
         let config = ExtractionConfig {

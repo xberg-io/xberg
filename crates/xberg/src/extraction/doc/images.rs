@@ -7,7 +7,7 @@ use crate::extraction::office_art::{
     ArtRecord, Blip, BlipFormat, BlipStore, MSOFBT_DG_CONTAINER, MSOFBT_DGG_CONTAINER, Shape, drawing_shapes,
     find_blip, record_at,
 };
-use crate::extractors::security::{SecurityBudget, SecurityLimits};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::types::{ExtractedImage, ProcessingWarning};
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -36,6 +36,7 @@ const PICTURE_FORMATS: &[BlipFormat] = &[BlipFormat::Jpeg, BlipFormat::Png];
 pub(crate) struct DocWithImages {
     pub text: DocExtractionResult,
     pub pictures: Vec<DocPicture>,
+    pub packages: Vec<(String, Vec<u8>, String)>,
 }
 
 pub(crate) struct DocPicture {
@@ -193,7 +194,7 @@ fn dword(data: &[u8], offset: usize) -> Option<u32> {
     ))
 }
 
-fn validation(error: crate::extractors::security::SecurityError) -> XbergError {
+fn validation(error: crate::security::SecurityError) -> XbergError {
     XbergError::validation(error.to_string())
 }
 
@@ -291,7 +292,7 @@ fn check_picture_count(pictures: &[DocPicture], limits: &SecurityLimits) -> Resu
 }
 
 /// The table-stream bytes a `FibRgFcLcb97` pair addresses.
-fn fib_table<'a>(word_doc: &[u8], table: &'a [u8], pair: usize) -> Option<&'a [u8]> {
+pub(super) fn fib_table<'a>(word_doc: &[u8], table: &'a [u8], pair: usize) -> Option<&'a [u8]> {
     let cslw_offset = 34 + usize::from(word(word_doc, 32)?) * 2;
     let pairs = cslw_offset + 4 + usize::from(word(word_doc, cslw_offset)?) * 4;
     let pair = pairs + pair * 8;
@@ -396,6 +397,18 @@ fn main_drawing(content: &[u8], mut position: usize, budget: &mut SecurityBudget
 }
 
 fn picture_offset(word_doc: &[u8], table: &[u8], fc_end: u32, budget: &mut SecurityBudget) -> Result<Option<u32>> {
+    Ok(character_properties(word_doc, table, fc_end, budget, false)?
+        .and_then(|(properties, _, _)| pic_location(properties)))
+}
+
+/// Find the CHPX run containing the character whose bytes end at `fc_end`.
+pub(super) fn character_properties<'a>(
+    word_doc: &'a [u8],
+    table: &[u8],
+    fc_end: u32,
+    budget: &mut SecurityBudget,
+    strict: bool,
+) -> Result<Option<(&'a [u8], u32, u32)>> {
     let Some(bte) =
         fib_table(word_doc, table, CHPX_FIB_PAIR).filter(|bytes| bytes.len() >= 12 && (bytes.len() - 4) % 8 == 0)
     else {
@@ -403,13 +416,25 @@ fn picture_offset(word_doc: &[u8], table: &[u8], fc_end: u32, budget: &mut Secur
     };
     let count = (bte.len() - 4) / 8;
     for index in 0..count {
-        budget.step().map_err(validation)?;
+        budget.step().map_err(|error| {
+            if strict {
+                XbergError::from(error)
+            } else {
+                validation(error)
+            }
+        })?;
         if dword(bte, index * 4) >= dword(bte, (index + 1) * 4) {
             return Ok(None);
         }
     }
     for index in 0..count {
-        budget.step().map_err(validation)?;
+        budget.step().map_err(|error| {
+            if strict {
+                XbergError::from(error)
+            } else {
+                validation(error)
+            }
+        })?;
         let (Some(first), Some(last)) = (dword(bte, index * 4), dword(bte, (index + 1) * 4)) else {
             return Ok(None);
         };
@@ -422,24 +447,49 @@ fn picture_offset(word_doc: &[u8], table: &[u8], fc_end: u32, budget: &mut Secur
         let Some(page) = dword(bte, 4 * (count + 1 + index)) else {
             break;
         };
-        let start = (page & FKP_PAGE_MASK) as usize * FKP_PAGE_BYTES;
-        let Some(fkp) = word_doc.get(start..start + FKP_PAGE_BYTES) else {
+        let start = ((page & FKP_PAGE_MASK) as usize).checked_mul(FKP_PAGE_BYTES);
+        let Some(fkp) = start.and_then(|start| {
+            start
+                .checked_add(FKP_PAGE_BYTES)
+                .and_then(|end| word_doc.get(start..end))
+        }) else {
             continue;
         };
-        if let Some(offset) = fkp_picture_offset(fkp, fc_end, budget)? {
+        if strict {
+            let count = usize::from(fkp[FKP_PAGE_BYTES - 1]);
+            if dword(fkp, 0) != Some(first) || dword(fkp, count * 4) != Some(last) {
+                return Ok(None);
+            }
+        }
+        if let Some(offset) = fkp_character_properties(fkp, fc_end, budget, strict)? {
             return Ok(Some(offset));
         }
     }
     Ok(None)
 }
 
-fn fkp_picture_offset(fkp: &[u8], fc_end: u32, budget: &mut SecurityBudget) -> Result<Option<u32>> {
+fn fkp_character_properties<'a>(
+    fkp: &'a [u8],
+    fc_end: u32,
+    budget: &mut SecurityBudget,
+    strict: bool,
+) -> Result<Option<(&'a [u8], u32, u32)>> {
     let count = usize::from(fkp[FKP_PAGE_BYTES - 1]);
-    if 4 * (count + 1) + count > FKP_PAGE_BYTES - 1 {
+    let header = 4 * (count + 1) + count;
+    if header > FKP_PAGE_BYTES - 1 {
+        return Ok(None);
+    }
+    if strict && (0..count).any(|row| dword(fkp, row * 4) >= dword(fkp, (row + 1) * 4)) {
         return Ok(None);
     }
     for index in 0..count {
-        budget.step().map_err(validation)?;
+        budget.step().map_err(|error| {
+            if strict {
+                XbergError::from(error)
+            } else {
+                validation(error)
+            }
+        })?;
         let (Some(start), Some(end)) = (dword(fkp, index * 4), dword(fkp, (index + 1) * 4)) else {
             break;
         };
@@ -453,10 +503,14 @@ fn fkp_picture_offset(fkp: &[u8], fc_end: u32, budget: &mut SecurityBudget) -> R
         let Some(&length) = fkp.get(offset) else {
             return Ok(None);
         };
-        let Some(properties) = fkp.get(offset + 1..offset + 1 + usize::from(length)) else {
+        let end_of_properties = offset + 1 + usize::from(length);
+        if strict && (offset < header || end_of_properties >= FKP_PAGE_BYTES) {
+            return Ok(None);
+        }
+        let Some(properties) = fkp.get(offset + 1..end_of_properties) else {
             return Ok(None);
         };
-        return Ok(pic_location(properties));
+        return Ok(Some((properties, start, end)));
     }
     Ok(None)
 }

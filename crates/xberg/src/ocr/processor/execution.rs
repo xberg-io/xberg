@@ -57,7 +57,7 @@ pub(crate) use preprocessing_decision::{light_page_foreground_mode, lower_mode_m
 pub(crate) use preprocessing_decision::{ocr_dpi_config, ocr_preprocessing_decision};
 
 mod table_region;
-use table_region::{TableRegion, has_semantic_ocr_table_content, table_regions};
+use table_region::{TableRegion, has_semantic_ocr_table_content, is_small_aligned_value_grid, table_regions};
 
 mod quantity_retry;
 #[cfg(all(test, feature = "bundle-tessdata-eng"))]
@@ -86,7 +86,7 @@ use crate::core::config::ExtractionConfig;
 /// GH#1630/GH#1621: the explicit-hint-then-embedded-PNG-density-then-`None` precedence is
 /// defined once and shared with `extractors::image::normalize_image_bytes_for_ocr`.
 use crate::extraction::image::resolve_known_source_dpi;
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::ocr::cache::OcrCache;
 use crate::ocr::conversion::{TsvRow, tesseract_elements_with_lines, tsv_row_to_element};
 use crate::ocr::error::OcrError;
@@ -1045,7 +1045,7 @@ pub(super) fn perform_ocr_source(
         },
     )?;
 
-    let mut metadata = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
+    let (mut metadata, receipt) = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
         config,
         dimensions: (ocr_image_width, ocr_image_height),
         image_preprocessing: image.image_preprocessing,
@@ -1176,6 +1176,7 @@ pub(super) fn perform_ocr_source(
         internal_document: page.hocr_document,
         raw_ocr_source_frame: image.raw_ocr_source_frame,
         retained_hocr_read: page.retained_hocr_read,
+        read_receipt: Some(receipt),
     })
 }
 
@@ -1191,6 +1192,24 @@ struct OcrRequest<'a> {
     security_limits: SecurityLimits,
     /// The decoded source page, read once for every blank-quantity retry on the page.
     source_raster: std::sync::OnceLock<Option<image::RgbImage>>,
+}
+
+/// The default scan policy is eligible only when no preprocessing was requested.
+fn automatic_faint_scan(
+    config: &TesseractConfig,
+    options: &crate::types::ImagePreprocessingConfig,
+    source_dpi: i32,
+) -> bool {
+    config.known_full_page_scan
+        && config.preprocessing.is_none()
+        && config.tessdata_model == crate::core::config::TessdataModel::Fast
+        && config.language == "eng"
+        && options.binarization_method.eq_ignore_ascii_case("otsu")
+        && !options.invert_colors
+        && !options.denoise
+        && !options.contrast_enhance
+        && !options.normalize_shaded_rows
+        && (75..=600).contains(&source_dpi)
 }
 
 impl OcrRequest<'_> {
@@ -1345,6 +1364,26 @@ impl OcrRequest<'_> {
         orientation
     }
 
+    /// Admit optional work only alongside the already admitted default scan raster.
+    fn admit_faint_strokes(&self, image: &PreparedOcrImage, options: &crate::types::ImagePreprocessingConfig) -> bool {
+        if !automatic_faint_scan(self.config, options, image.source_dpi) {
+            return false;
+        }
+        let baseline =
+            native_image_budget::known_phase_peak(image.width, image.height, self.source.retained_len(), Some(options))
+                .ok()
+                .flatten();
+        let spare_capacity = image.data.capacity().saturating_sub(image.data.len()) as u64;
+        let limit = self.security_limits.max_content_size as u64;
+        let extra = crate::ocr::preprocessing::faint_strokes::extra_bytes(image.width, image.height);
+        baseline
+            .and_then(|peak| peak.checked_add(spare_capacity))
+            .and_then(|peak| limit.checked_sub(peak))
+            .zip(extra)
+            .is_some_and(|(available, required)| required <= available)
+            && self.models.is_pinned_fast_english()
+    }
+
     /// Preprocess the page into the Leptonica image Tesseract reads, falling back to the raw
     /// raster whenever preprocessing fails.
     fn process_pix(&self, image: &mut PreparedOcrImage) -> Option<xberg_tesseract::Pix> {
@@ -1354,6 +1393,28 @@ impl OcrRequest<'_> {
         }
         let _span =
             tracing::trace_span!(target: "xberg::ocr", "xberg.ocr.preprocess", width = image.width, height = image.height).entered();
+        if self.admit_faint_strokes(image, preprocessing) {
+            let result = crate::ocr::preprocessing::preprocess_rgb_with_faint_strokes(
+                &image.data,
+                image.width,
+                image.height,
+                preprocessing,
+                image.source_dpi as u32,
+            );
+            return match result {
+                Ok((processed, failed)) => {
+                    if failed {
+                        self.models.invalidate_preprocessing();
+                    }
+                    Some(processed)
+                }
+                Err(error) => {
+                    self.models.invalidate_preprocessing();
+                    tracing::debug!(%error, "Leptonica preprocessing failed; using raw image");
+                    None
+                }
+            };
+        }
         // A gray raster on the contrast policy takes the 8-bit route, which frees the RGB (the
         // workspace model's `known_gray_phase_peak`); anything else keeps the colour path. ~keep
         if native_image_budget::releases_source_rgb(preprocessing)
@@ -1784,17 +1845,26 @@ impl OcrRequest<'_> {
         #[cfg(not(feature = "pdf"))]
         let _ = single_region;
         let mut outcome = RegionOutcome::default();
+        let small_candidate = region.words.len() < MIN_TABLE_CANDIDATE_WORDS;
         let Some(mark_words) = self.keep_region_candidate(region_index, &mut region) else {
             return outcome;
         };
         let Some(table) = self.reconstruct_region_table(region_index, &mut region, detection) else {
             return outcome;
         };
+        // A below-minimum candidate must retain its two-by-two proof after reconstruction.
+        if small_candidate
+            && (table.len() != 2
+                || table.iter().any(|row| row.len() != 2)
+                || !is_small_aligned_value_grid(&region.words, self.config.table_row_threshold_ratio))
+        {
+            return outcome;
+        }
 
         let mut claims_page = false;
         let verdict = accept_region_cells(table, |table| {
             #[cfg(feature = "pdf")]
-            let grid = self.prove_region_grid(table, &region, detection, single_region);
+            let grid = self.prove_region_grid(table, &region, detection, single_region, small_candidate);
             #[cfg(not(feature = "pdf"))]
             let grid = RegionGrid {
                 cells: Some(table),
@@ -1889,7 +1959,9 @@ impl OcrRequest<'_> {
     /// kept region returns the words dropped from it as marks.
     fn keep_region_candidate(&self, region_index: usize, region: &mut TableRegion) -> Option<Vec<HocrWord>> {
         let config = self.config;
-        if region.words.len() < MIN_TABLE_CANDIDATE_WORDS {
+        if region.words.len() < MIN_TABLE_CANDIDATE_WORDS
+            && !is_small_aligned_value_grid(&region.words, config.table_row_threshold_ratio)
+        {
             tracing::debug!(
                 target: "xberg::ocr::tables",
                 region_index,
@@ -1978,9 +2050,16 @@ impl OcrRequest<'_> {
         region: &TableRegion,
         detection: &TableDetection<'_>,
         single_region: bool,
+        small_candidate: bool,
     ) -> RegionGrid {
+        let cleaned = post_process_table(table, false, small_candidate);
+        if small_candidate {
+            return RegionGrid {
+                cells: cleaned.filter(|cells| cells.len() == 2 && cells.iter().all(|row| row.len() == 2)),
+                claims_page: false,
+            };
+        }
         let bbox = region.bounding_box();
-        let cleaned = post_process_table(table, false, false);
         #[cfg(not(target_arch = "wasm32"))]
         let sparse = self.prove_sparse_region_grid(cleaned, &bbox, detection, single_region);
         #[cfg(target_arch = "wasm32")]

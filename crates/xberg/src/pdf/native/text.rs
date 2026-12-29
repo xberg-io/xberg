@@ -160,7 +160,7 @@ pub(crate) fn extract_text_and_metadata(
         .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit);
     // The grade feeds OCR routing and published PDF metadata. Avoid the extra page
     // pass when neither can use it, while retaining the basic metadata used internally.
-    let can_route_ocr = cfg!(any(feature = "ocr", feature = "ocr-pipeline"));
+    let can_route_ocr = cfg!(feature = "ocr-pipeline");
     let scan_grade_unused = extraction_config.is_some_and(|config| {
         (!can_route_ocr || config.effective_disable_ocr())
             && config.pdf_options.as_ref().is_some_and(|pdf| !pdf.extract_metadata)
@@ -225,7 +225,7 @@ pub(crate) fn extract_layout_ordered_page_text(
 /// boundaries nobody ends up using, which is silent-safe, while being wrong "too narrow" is the
 /// bug this function fixes. ~keep
 pub(crate) fn page_boundaries_required(config: &ExtractionConfig) -> bool {
-    (cfg!(any(feature = "ocr", feature = "ocr-pipeline")) && config.ocr_mode.forces_all())
+    (cfg!(feature = "ocr-pipeline") && config.ocr_mode.forces_all())
         || config.requests_ocr_pages()
         || config.ocr.is_some()
         || config.ocr_near_empty_fallback == Some(true)
@@ -4519,7 +4519,7 @@ fn span_is_inside_page_margins(
     baseline_is_inside_page_margins((low + high) / 2.0, page_bottom, page_top, margins)
 }
 
-fn retain_spans_inside_page_margins(
+pub(crate) fn retain_spans_inside_page_margins(
     spans: &mut Vec<xberg_native_pdf::layout::TextSpan>,
     page_bottom: f32,
     page_top: f32,
@@ -4694,11 +4694,11 @@ fn repair_rotated_spans(spans: &[TextSpan]) -> Option<String> {
         return None;
     }
     let rotation_spans = spans.iter().map(rotation_span).collect::<Vec<_>>();
-    crate::extractors::pdf::rotation::repair_rotated_page_text(&rotation_spans)
+    crate::pdf::rotation::repair_rotated_page_text(&rotation_spans)
 }
 
-pub(crate) fn rotation_span(span: &xberg_native_pdf::layout::TextSpan) -> crate::extractors::pdf::rotation::TextSpan {
-    crate::extractors::pdf::rotation::TextSpan {
+pub(crate) fn rotation_span(span: &xberg_native_pdf::layout::TextSpan) -> crate::pdf::rotation::TextSpan {
+    crate::pdf::rotation::TextSpan {
         text: span.text.clone(),
         x: span.bbox.x,
         y: span.bbox.y,
@@ -5193,7 +5193,7 @@ mod tests {
     /// gate reads natively. `key` sets the counter of this test apart.
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
     fn ocr_reads_of(pdf: Vec<u8>, key: usize, thresholds: Option<crate::core::config::OcrQualityThresholds>) -> usize {
-        let limits = crate::extractors::security::SecurityLimits {
+        let limits = crate::security::SecurityLimits {
             max_archive_size: key,
             ..Default::default()
         };
@@ -5307,7 +5307,7 @@ mod tests {
 
     /// Sixteen rows of words, one of each pair held by one string and the other drawn one glyph at
     /// a time on uneven baselines, its second half first; then the marks that are read right first.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     fn half_spelled_page(pairs: &[(&str, &str)]) -> String {
         // Helvetica advance widths of the letters a to z, in thousandths of the size.
         const WIDTHS: [u16; 26] = [
@@ -5353,7 +5353,7 @@ mod tests {
     /// A drawn page with filled form fields, which the OCR gate reads natively: its text is what the
     /// gate reads, so a drawn page keeps the read that it had.
     #[test]
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     fn a_page_with_filled_fields_keeps_its_route() {
         const PAIRS: [(&str, &str); 8] = [
             ("boiler", "handle"),
@@ -6238,7 +6238,7 @@ mod tests {
 
     fn direct_rotation_repair(spans: &[TextSpan]) -> Option<String> {
         let rotation_spans = spans.iter().map(rotation_span).collect::<Vec<_>>();
-        crate::extractors::pdf::rotation::repair_rotated_page_text(&rotation_spans)
+        crate::pdf::rotation::repair_rotated_page_text(&rotation_spans)
     }
 
     #[test]
@@ -10905,7 +10905,7 @@ mod tests {
         let mut expected_text = None;
         for (disable_ocr, ocr_enabled, extract_metadata, graded) in [
             (false, None, true, true),
-            (false, None, false, cfg!(any(feature = "ocr", feature = "ocr-pipeline"))),
+            (false, None, false, cfg!(feature = "ocr-pipeline")),
             (true, None, true, true),
             (true, None, false, false),
             (false, Some(false), false, false),
@@ -11113,7 +11113,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(feature = "ocr-pipeline")]
     #[test]
     fn page_boundaries_required_force_ocr_retains_offsets_without_page_contents() {
         let pdf = build_paged_text_pdf(2, 3);

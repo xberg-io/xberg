@@ -20,7 +20,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::core::config::ocr::options::{SceptreOptions, parse_backend_options};
 use crate::core::config::{ExecutionProviderType, OcrConfig};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::sceptre_languages::{language_group, language_group_name, supported_language_aliases};
 use crate::text::language_codes::to_iso639_3;
@@ -900,6 +900,11 @@ fn parse_sceptre_options(config: &OcrConfig) -> Result<sceptre::OcrConfig> {
         config.backend_options.as_ref(),
         config.call_context,
     )?;
+    parse_sceptre_sections(&options).map_err(ocr_error)
+}
+
+/// Deserialize the nested options using Sceptre's own schema.
+pub(crate) fn parse_sceptre_sections(options: &SceptreOptions) -> std::result::Result<sceptre::OcrConfig, String> {
     let mut parsed = sceptre::OcrConfig::default();
     if let Some(value) = options.detection.as_ref() {
         parsed.detection = parse_sceptre_section("detection", value)?;
@@ -943,12 +948,12 @@ fn validate_inference_backend(backend: Backend) -> Result<()> {
     }
 }
 
-fn parse_sceptre_section<T: serde::de::DeserializeOwned>(name: &str, value: &serde_json::Value) -> Result<T> {
-    serde_json::from_value(value.clone()).map_err(|error| {
-        ocr_error(format!(
-            "Invalid Sceptre `backend_options.{name}` configuration: {error}"
-        ))
-    })
+fn parse_sceptre_section<T: serde::de::DeserializeOwned>(
+    name: &str,
+    value: &serde_json::Value,
+) -> std::result::Result<T, String> {
+    serde_json::from_value(value.clone())
+        .map_err(|error| format!("Invalid Sceptre `backend_options.{name}` configuration: {error}"))
 }
 
 fn reader_cache_key(config: &sceptre::OcrConfig) -> Result<String> {

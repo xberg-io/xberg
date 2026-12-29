@@ -1,5 +1,5 @@
 use super::{XObjectRecoveryContext, XObjectRecoveryOutcome, recover_image_xobjects};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use xberg_native_pdf::content::{Matrix, Operator, parse_content_stream};
 use xberg_native_pdf::{PdfDocument, PdfImageHandle};
 
@@ -147,7 +147,7 @@ fn complete_upright_image(matrix: Matrix, (left, bottom, right, top): (f32, f32,
         && f64::from(matrix.f) + f64::from(matrix.d) == f64::from(top)
 }
 
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(pdf_ocr)]
 pub(in crate::extractors::pdf::ocr) async fn recover_page_text_from_bounded_image_xobjects(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     render_doc: &xberg_native_pdf::PdfDocument,

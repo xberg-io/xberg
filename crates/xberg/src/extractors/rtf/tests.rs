@@ -123,7 +123,7 @@ async fn should_reject_binary_picture_expansion_before_exceeding_content_limit()
     rtf.extend_from_slice(b"\x89PNG\r\n\x1a\n");
     rtf.extend_from_slice(b"}}AFTER");
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_content_size: rtf.len(),
             ..Default::default()
         }),
@@ -144,7 +144,7 @@ async fn should_reject_binary_picture_expansion_before_exceeding_content_limit()
 #[test]
 fn should_not_expand_escaped_bin_text_as_a_binary_control_word() {
     let input = br"{\rtf1 literal \\bin4 ABCD}";
-    let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits::default());
+    let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits::default());
 
     assert_eq!(
         expand_binary_payloads(input, &mut budget)
@@ -922,7 +922,7 @@ fn rtf_text_box_inside_a_header_stays_out_of_the_body() {
     assert!(text.contains("Body"), "{text}");
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn extract_path_matches_extract_content() {
     let rtf = br"{\rtf1\ansi Hello {\b bold} World\par Second paragraph}";

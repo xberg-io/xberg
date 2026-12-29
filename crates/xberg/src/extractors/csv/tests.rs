@@ -175,6 +175,88 @@ fn test_detect_delimiter_semicolons_with_commas_in_values() {
 }
 
 #[test]
+fn detect_delimiter_ignores_title_line_above_semicolon_data_with_decimal_commas() {
+    assert_eq!(
+        detect_delimiter("Sales report\nName;City;Amount\nAnn;Oslo;1,5\nBob;Rome;2,5\n"),
+        ';'
+    );
+}
+
+#[test]
+fn detect_delimiter_ignores_two_title_lines_and_blank_line_above_tab_data() {
+    let text = "Account Statement\nPeriod: Jan 2026\n\nDate\tText\tAmount\n01.01.2026\tRent, flat\t-900,00\n02.01.2026\tFood, bar\t-12,50\n";
+    assert_eq!(detect_delimiter(text), '\t');
+}
+
+#[test]
+fn detect_delimiter_ignores_a_decimal_comma_in_a_line_below_the_title() {
+    let text = "Account Statement\nOpening balance: 1.234,56 EUR\nDate;Text;Amount\n01.01.2026;Rent;-900,00\n02.01.2026;Food;-12,50\n";
+    assert_eq!(detect_delimiter(text), ';');
+}
+
+#[test]
+fn detect_delimiter_ignores_quoted_title_holding_a_semicolon() {
+    assert_eq!(
+        detect_delimiter("\"Statement; 2026\"\nDate;Amount\n01.01.2026;-900,00\n02.01.2026;-12,50"),
+        ';'
+    );
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_for_title_above_comma_file_with_multiline_quoted_semicolons() {
+    let text = "Export\nid,text\n1,\"a; b\nc; d\ne; f\"\n2,\"x; y\nz; w\"\n";
+    assert_eq!(detect_delimiter(text), ',');
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_when_one_line_of_prose_holds_a_semicolon() {
+    assert_eq!(detect_delimiter("Comment\nGood\nFine; thanks\nOk\nBad"), ',');
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_for_title_above_a_list_with_spaced_separators() {
+    assert_eq!(
+        detect_delimiter("Authors\nLee K; Wu P\nWu P; Lee K\nLee K; Roy A\n"),
+        ','
+    );
+}
+
+#[test]
+fn detect_delimiter_ignores_a_quoted_title_separator_for_prose_detection() {
+    let text = "\"Authors;2026\"\nLee K; Wu P\nWu P; Lee K\n";
+    assert_eq!(detect_delimiter(text), ',');
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_for_short_records_under_a_wider_header() {
+    let text = "Export\nname,genres,rating\nAlice,Drama|Comedy\nBob,Action|Drama\n";
+    assert_eq!(detect_delimiter(text), ',');
+}
+
+#[test]
+fn detect_delimiter_respects_quoted_field_boundaries_below_a_title() {
+    let text = "Export\n\"id\",\"a;b;c\"\n\"1\",\"d;e;f\"\n\"2\",\"g;h;i\"\n";
+    assert_eq!(detect_delimiter(text), ',');
+    assert_eq!(parse_csv(text, detect_delimiter(text))[2], ["1", "d;e;f"]);
+}
+
+#[test]
+fn detect_delimiter_keeps_literal_quotes_in_unquoted_fields_below_a_title() {
+    let text = "Export\nid;note\n1;Called \"A\"\n2;Called \"B\"\n";
+    assert_eq!(detect_delimiter(text), ';');
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_when_scattered_lines_hold_a_semicolon() {
+    assert_eq!(detect_delimiter("Name\nTotal ; Total\nGas\nOslo ; Ann\n"), ',');
+}
+
+#[test]
+fn detect_delimiter_keeps_comma_for_plain_one_column_file() {
+    assert_eq!(detect_delimiter("Comment\nGood\nBad\n"), ',');
+}
+
+#[test]
 fn test_decode_csv_bytes_shift_jis() {
     let shift_jis_data = vec![
         0x96u8, 0xbc, 0x91, 0x4f, 0x2c, 0x94, 0x4e, 0x97, 0xee, 0x2c, 0x8f, 0x5a, 0x8f, 0x8a,
@@ -548,7 +630,7 @@ async fn plain_csv_with_no_pipes_or_newlines_produces_zero_warnings() {
 #[test]
 fn should_reject_padded_csv_before_building_the_table_gh2296() {
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells: 8,
             ..Default::default()
         }),
@@ -564,7 +646,7 @@ fn should_reject_padded_csv_before_building_the_table_gh2296() {
 #[test]
 fn should_accept_the_exact_rectangular_csv_budget_gh2296() {
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells: 9,
             ..Default::default()
         }),
@@ -579,7 +661,7 @@ fn should_accept_the_exact_rectangular_csv_budget_gh2296() {
 #[test]
 fn should_stop_csv_parsing_at_the_first_rejected_row_gh2296() {
     let mut visited = Vec::new();
-    let error = parse_csv_rows("a\nb\nc\n", ',', |rows| {
+    let error = parse_csv_rows("a\nb\nc\n", ',', |rows, _| {
         visited.push(rows.last_row_cells().next().unwrap().to_string());
         if rows.row_count() == 2 {
             return Err(crate::XbergError::validation("stop before the third row".to_string()));
@@ -595,7 +677,7 @@ fn should_stop_csv_parsing_at_the_first_rejected_row_gh2296() {
 async fn should_enforce_rectangular_cells_on_the_extractor_path_gh2296() {
     let extractor = CsvExtractor::new();
     let mut config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells: 9,
             ..Default::default()
         }),
@@ -667,7 +749,7 @@ async fn quoted_csv_output_is_pinned() {
     assert_eq!(crate::rendering::render_plain(&result), PINNED_QUOTED_PLAIN);
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn csv_from_a_path_matches_the_in_memory_extraction() {
     let directory = tempfile::tempdir().unwrap();
@@ -698,7 +780,7 @@ async fn csv_from_a_path_matches_the_in_memory_extraction() {
 #[tokio::test]
 async fn csv_over_the_cell_limit_fails_with_a_security_error() {
     let config = ExtractionConfig {
-        security_limits: Some(crate::extractors::security::SecurityLimits {
+        security_limits: Some(crate::security::SecurityLimits {
             max_table_cells: 4,
             ..Default::default()
         }),
@@ -752,7 +834,7 @@ fn test_non_utf8_bom_is_stripped_once() {
     assert!(!decoded.starts_with('\u{FEFF}'), "{decoded:?}");
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(async_native)]
 #[tokio::test]
 async fn test_extract_shared_matches_extract_content() {
     let mut csv = String::from("id,name\n");

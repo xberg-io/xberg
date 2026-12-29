@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 134 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from 134 file formats, with tree-sitter code intelligence and async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -59,7 +59,6 @@ include = [
   "!/src/extractors/pdf/ocr/tests.rs",
   "!/src/extractors/pdf/ocr/tests/**",
   "!/src/extractors/rtf/parser/text_extract_tests.rs",
-  "!/src/extractors/security/tests.rs",
   "!/src/extractors/security_tests.rs",
   "!/src/extractors/structured/tests.rs",
   "!/src/extractors/wordperfect/list_tests.rs",
@@ -79,6 +78,7 @@ include = [
   "!/src/rendering/common/tests.rs",
   "!/src/rendering/doctags/tests.rs",
   "!/src/rendering/pdf/tests.rs",
+  "!/src/security/tests.rs",
   "!/src/types/document_structure/tests.rs",
   "!/src/types/formats/tests.rs",
   "!/src/types/internal/tests.rs",
@@ -192,7 +192,7 @@ office = [
 # can be built standalone; `office` re-includes it for backward compatibility.
 notebook = ["html", "dep:unicode-width"]
 hwp = ["dep:cfb", "dep:flate2"]
-hwpx = ["dep:unhwp", "dep:zip", "dep:quick-xml"]
+hwpx = ["dep:unhwp", "dep:zip", "dep:quick-xml", "dep:cfb"]
 iwork = ["dep:zip", "dep:snap"]
 email = [
     "dep:mail-parser",
@@ -476,7 +476,7 @@ layout-detection = [
 # LaTeX recognition for layout-detected formula regions (RapidLaTeXOCR ONNX,
 # MIT). ORT-dependent: excluded from `full`, `formats`, and every no-ORT
 # target, like `candle-vlm-ocr`. Opt in explicitly.
-formula-recognition = ["layout-detection", "ocr-pipeline", "dep:tokenizers", "dep:ureq"]
+formula-recognition = ["layout-detection", "ocr-pipeline", "dep:tempfile", "dep:tokenizers", "dep:ureq"]
 # layout-tract: no-ORT sibling of `layout-detection` (issue #1275, Phase 5). Runs RT-DETR
 # layout detection and the PP-LCNet table (wired/wireless) classifier through the pure-Rust
 # `tract` engine instead of ONNX Runtime, so it builds on no-ORT targets (Android x86_64
@@ -1281,7 +1281,7 @@ dirs = "7"
 either = { version = "1", optional = true }
 encoding_rs = { version = "0.8.44" }
 fast_image_resize = { version = "6.2.0", optional = true }
-flate2 = { version = "1.1", optional = true }
+flate2 = { version = "1.2", optional = true }
 geo = { workspace = true, optional = true }
 half = { version = "2.7", optional = true }
 hayro-jbig2 = { version = "0.5", default-features = false, features = ["std"], optional = true }
@@ -1315,7 +1315,7 @@ jotdown = "0.10"
 # The reduced-decode memory bound follows the decoder's internals, and
 # `tests/bounded_jpeg_peak.rs` measures it. Re-run that test after a bump. ~keep
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["rayon"], optional = true }
-jsonschema = { version = "0.67", optional = true, default-features = false }
+jsonschema = { version = "0.68", optional = true, default-features = false }
 libc = { workspace = true }
 # lofty: pure-Rust audio tag reader (ID3v1/v2, MP4 atoms, Vorbis comments, FLAC, etc.)
 # MIT license. Used for metadata extraction independent of the inference backend.
@@ -1436,6 +1436,7 @@ tar = { version = "^0.4", optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tiff = { version = "0.11", optional = true }
+# Reranking needs source byte offsets to certify prompt truncation; tokenizers 1.0 omits them.
 tokenizers = { version = "0.23", optional = true, default-features = false, features = ["fancy-regex"] }
 tokio = { workspace = true, optional = true }
 toml = { workspace = true }
@@ -1685,7 +1686,7 @@ image = { workspace = true, default-features = false, features = ["png"] }
 # Test-only: encodes progressive and chroma-subsampled JPEG fixtures. ~keep
 jpeg-encoder = "0.7.1"
 # Test retrieval features prove runtime compilation stays offline under Cargo feature unification. ~keep
-jsonschema = { version = "0.67", default-features = false, features = ["resolve-file", "resolve-http", "tls-ring"] }
+jsonschema = { version = "0.68", default-features = false, features = ["resolve-file", "resolve-http", "tls-ring"] }
 qrcode = { version = "0.15", default-features = false, features = ["image"] }
 # Test-only: builds an in-memory model2vec fixture (safetensors bytes) for the
 # static_engine unit tests, without a network fetch.

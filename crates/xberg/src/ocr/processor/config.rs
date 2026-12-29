@@ -8,7 +8,7 @@ use crate::ocr::types::TesseractConfig;
 use xberg_tesseract::TesseractAPI;
 
 /// Bumped whenever a change to the cached computation makes entries written before it wrong.
-const TESSERACT_RESULT_SCHEMA_VERSION: u8 = 25;
+const TESSERACT_RESULT_SCHEMA_VERSION: u8 = 26;
 
 /// Compute a deterministic hash of the OCR configuration.
 ///
@@ -47,7 +47,7 @@ pub(super) fn hash_config_in(config: &TesseractConfig, canonical_tessdata_dir: &
 /// permissive request and the limit never applies. That is both a silent policy bypass and the
 /// cause of a flaky `issue_1651_ocr_security_limits`: which of its sibling tests populated the
 /// entry first decided whether the limit was enforced. ~keep
-fn hash_security_limits(hasher: &mut blake3::Hasher, limits: Option<&crate::extractors::security::SecurityLimits>) {
+fn hash_security_limits(hasher: &mut blake3::Hasher, limits: Option<&crate::security::SecurityLimits>) {
     let Some(limits) = limits else {
         hasher.update(&[0]);
         return;
@@ -498,7 +498,7 @@ mod tests {
     fn should_distinguish_cache_keys_by_security_limits() {
         let permissive = create_test_config();
         let mut strict = permissive.clone();
-        strict.security_limits = Some(crate::extractors::security::SecurityLimits {
+        strict.security_limits = Some(crate::security::SecurityLimits {
             max_content_size: 1,
             ..Default::default()
         });
@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn identical_limits_and_preprocessing_still_share_a_cache_key() {
         let mut config = create_test_config();
-        config.security_limits = Some(crate::extractors::security::SecurityLimits {
+        config.security_limits = Some(crate::security::SecurityLimits {
             max_content_size: 4096,
             ..Default::default()
         });
@@ -537,7 +537,7 @@ mod tests {
         // engine or Leptonica upgrade, a changed post-processing step): the engine version is not
         // part of the key, so the schema version is what retires results cached by the old one.
         assert_eq!(
-            TESSERACT_RESULT_SCHEMA_VERSION, 25,
+            TESSERACT_RESULT_SCHEMA_VERSION, 26,
             "a schema bump is deliberate: update this pin and say why in the changelog"
         );
     }
@@ -908,6 +908,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         }
     }
 

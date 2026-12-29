@@ -3,7 +3,7 @@ use crate::core::config::{
     OcrConfig,
     layout::{LayoutDetectionConfig, TableModel},
 };
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::sync::{
@@ -165,7 +165,7 @@ async fn read_mixed(
         "",
         &boundaries,
         MixedOcrPageSelection {
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             probe_reads: None,
             ocr: selected,
             single_block: &[],
@@ -175,7 +175,7 @@ async fn read_mixed(
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             single_native_type0_page: None,
             raster_dpis,
         },

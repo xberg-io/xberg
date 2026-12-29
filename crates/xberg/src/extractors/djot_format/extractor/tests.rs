@@ -2,6 +2,72 @@ use super::*;
 use crate::types::internal::ElementKind;
 
 #[tokio::test]
+async fn should_charge_all_djot_table_cells_to_the_configured_limit() {
+    let content = b"| a | b |\n|---|---|\n| c | d |\n\nBetween tables.\n\n| e | f |\n|---|---|\n| g | h |\n";
+    for (limit, succeeds) in [(3, false), (7, false), (8, true)] {
+        let config = ExtractionConfig {
+            security_limits: Some(crate::security::SecurityLimits {
+                max_table_cells: limit,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let result = DjotExtractor::new()
+            .extract_content(content, "text/x-djot", &config)
+            .await;
+        if succeeds {
+            let doc = result.expect("the exact aggregate limit should succeed");
+            assert_eq!(doc.tables.len(), 2);
+            assert_eq!(doc.tables[0].cells, [["a", "b"], ["c", "d"]]);
+            assert_eq!(doc.tables[1].cells, [["e", "f"], ["g", "h"]]);
+        } else {
+            match result {
+                Err(crate::XbergError::Security { message, .. }) => {
+                    assert!(message.contains("Table cell limit exceeded"), "{limit}: {message}");
+                }
+                other => panic!("limit {limit}: expected a security error, got {other:?}"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn should_charge_empty_cells_in_ragged_djot_rows() {
+    let content = b"| a |\n|---|\n| b | c |\n| d |\n";
+    for limit in [5, 6] {
+        let config = ExtractionConfig {
+            security_limits: Some(crate::security::SecurityLimits {
+                max_table_cells: limit,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let result = DjotExtractor::new()
+            .extract_content(content, "text/x-djot", &config)
+            .await;
+        if limit == 5 {
+            assert!(matches!(result, Err(crate::XbergError::Security { .. })), "{result:?}");
+        } else {
+            let doc = result.expect("the six-cell grid should fit");
+            assert_eq!(doc.tables.len(), 1);
+            assert_eq!(doc.tables[0].cells.len(), 3);
+            assert_eq!(doc.tables[0].cells[1], ["b", "c"]);
+        }
+    }
+}
+
+#[test]
+fn should_observe_cancellation_while_building_djot_tables() {
+    let token = crate::cancellation::CancellationToken::new();
+    token.cancel();
+    let mut config = ExtractionConfig::default();
+    config.runtime.cancel_token = Some(token);
+    let events: Vec<_> = Parser::new("| a | b |\n|---|---|\n| c | d |\n").collect();
+    let result = DjotExtractor::build_internal_document(&events, &mut SecurityBudget::from_config(&config));
+    assert!(matches!(result, Err(crate::XbergError::Cancelled)), "{result:?}");
+}
+
+#[tokio::test]
 async fn test_footnote_ref_follows_its_own_block_when_a_nested_block_closes_first() {
     // A list item and a definition push their text when they close, after the heading,
     // table and blockquote nested in them. Their references still follow them.

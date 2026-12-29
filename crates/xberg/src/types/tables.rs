@@ -1,11 +1,11 @@
 //! Table-related types for document extraction.
 
-use super::document_structure::TextAnnotation;
+use super::document_structure::{TableGrid, TextAnnotation};
 use super::extraction::BoundingBox;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+#[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
 /// Takes the tables out of their `Arc`s: an unshared table moves, a shared one is cloned.
 pub(crate) fn into_owned_tables(tables: Vec<Arc<Table>>) -> Vec<Table> {
     tables.into_iter().map(Arc::unwrap_or_clone).collect()
@@ -208,11 +208,7 @@ impl Default for Table {
 /// Annotations of other kinds than the ones [`Table::cell_annotations`] lists, and ranges that do
 /// not fit their cell, are not applied.
 pub fn table_to_markdown(table: &Table) -> String {
-    if table.cell_annotations.is_empty() {
-        crate::rendering::common::render_cells_markdown(&table.cells, table.has_header)
-    } else {
-        crate::rendering::table_math::render_annotated_table(table)
-    }
+    crate::rendering::table_to_markdown(table)
 }
 
 impl Table {
@@ -271,6 +267,47 @@ pub struct TableCellStyle {
     /// Human-readable style name, e.g. `heading 2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_name: Option<String>,
+}
+
+/// Check that retained geometry still describes the dense table after table repair.
+pub(crate) fn native_grid_matches_table(table: &Table, grid: &TableGrid) -> bool {
+    validated_table_grid_occupancy(table, grid).is_some()
+}
+
+pub(crate) fn validated_table_grid_occupancy(table: &Table, grid: &TableGrid) -> Option<Vec<Vec<bool>>> {
+    if grid.rows == 0
+        || grid.cols == 0
+        || grid.rows as usize != table.cells.len()
+        || table.cells.iter().any(|row| row.len() != grid.cols as usize)
+    {
+        return None;
+    }
+
+    let mut occupied = vec![vec![false; grid.cols as usize]; grid.rows as usize];
+    let mut nonempty_anchors = 0;
+    for cell in &grid.cells {
+        let row_end = cell.row.checked_add(cell.row_span)?;
+        let col_end = cell.col.checked_add(cell.col_span)?;
+        if cell.row_span == 0 || cell.col_span == 0 || row_end > grid.rows || col_end > grid.cols {
+            return None;
+        }
+        if table.cells[cell.row as usize][cell.col as usize] != cell.content {
+            return None;
+        }
+        nonempty_anchors += usize::from(!cell.content.is_empty());
+        for row in cell.row..row_end {
+            for col in cell.col..col_end {
+                let slot = &mut occupied[row as usize][col as usize];
+                let covered_text =
+                    (row != cell.row || col != cell.col) && !table.cells[row as usize][col as usize].is_empty();
+                if *slot || covered_text {
+                    return None;
+                }
+                *slot = true;
+            }
+        }
+    }
+    (nonempty_anchors == table.cells.iter().flatten().filter(|text| !text.is_empty()).count()).then_some(occupied)
 }
 
 #[cfg(test)]

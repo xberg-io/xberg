@@ -421,6 +421,7 @@ fn should_reject_unknown_sceptre_section_option() {
         ..Default::default()
     };
     let error = parse_sceptre_options(&config).expect_err("unknown Sceptre fields must fail");
+    assert!(matches!(error, crate::XbergError::Ocr { .. }));
     assert!(error.to_string().contains("backend_options.recognition"));
 }
 

@@ -4,7 +4,7 @@
 //! Dublin Core metadata following EPUB2 and EPUB3 standards.
 
 use crate::Result;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::types::ProcessingWarning;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -383,11 +383,9 @@ pub(super) fn parse_opf(
     xml: &str,
     opf_dir: &str,
     budget: &mut SecurityBudget,
+    max_iterations: usize,
 ) -> Result<(EpubPackageDocument, Vec<ProcessingWarning>)> {
-    let document = super::parsing::parse_packaging_xml(xml).map_err(|error| crate::XbergError::Parsing {
-        message: format!("Failed to parse OPF file: {error}"),
-        source: None,
-    })?;
+    let document = super::parsing::parse_packaging_xml(xml, max_iterations, "OPF file")?;
     let root = document.root();
     let unique_identifier_id = root
         .descendants()
@@ -449,7 +447,26 @@ pub(super) fn build_additional_metadata(epub_metadata: &OepbMetadata) -> BTreeMa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
+
+    #[test]
+    fn opf_tree_limit_matches_the_iteration_budget_at_the_boundary() {
+        let xml = r#"<package><manifest/></package>"#;
+        for (limit, expected) in [(3, true), (2, false)] {
+            let limits = SecurityLimits {
+                max_iterations: limit,
+                ..Default::default()
+            };
+            let mut budget = SecurityBudget::from_limits(&limits);
+            let result = parse_opf(xml, "", &mut budget, limit);
+            if expected {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(result, Err(crate::XbergError::Security { .. })));
+            }
+        }
+    }
+
 
     #[test]
     fn should_count_opf_siblings_as_equal_depth() {
@@ -467,7 +484,8 @@ mod tests {
         let mut budget = SecurityBudget::from_limits(&limits);
 
         let (package, warnings) =
-            parse_opf(&xml, "OEBPS", &mut budget).expect("a shallow OPF with many sibling elements should parse");
+            parse_opf(&xml, "OEBPS", &mut budget, SecurityLimits::default().max_iterations)
+                .expect("a shallow OPF with many sibling elements should parse");
 
         assert_eq!(package.manifest.len(), 100);
         assert_eq!(package.metadata.title.as_deref(), Some("Book"));
@@ -484,7 +502,7 @@ mod tests {
         let mut budget = SecurityBudget::from_limits(&limits);
         let xml = "<package><metadata><wrapper><title>Book</title></wrapper></metadata></package>";
 
-        let error = parse_opf(xml, "OEBPS", &mut budget)
+        let error = parse_opf(xml, "OEBPS", &mut budget, SecurityLimits::default().max_iterations)
             .expect_err("an OPF deeper than the configured limit should be rejected");
 
         assert!(error.to_string().contains("Nesting too deep"));
@@ -498,7 +516,8 @@ mod tests {
         </manifest></package>"#;
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
 
-        let (package, _) = parse_opf(xml, "EPUB", &mut budget).expect("OPF should parse");
+        let (package, _) = parse_opf(xml, "EPUB", &mut budget, SecurityLimits::default().max_iterations)
+            .expect("OPF should parse");
 
         assert!(package.manifest["page"].is_renderable_body_document());
         assert!(!package.manifest["css"].is_renderable_body_document());
@@ -545,7 +564,9 @@ mod tests {
 
     fn parse(xml: &str) -> EpubPackageDocument {
         let mut budget = SecurityBudget::with_defaults();
-        parse_opf(xml, "OEBPS", &mut budget).expect("OPF should parse").0
+        parse_opf(xml, "OEBPS", &mut budget, SecurityLimits::default().max_iterations)
+            .expect("OPF should parse")
+            .0
     }
 
     #[test]

@@ -3,7 +3,7 @@ use super::*;
 /// OCR places no glyph geometry, so a ligature emitted as its own word is rejoined.
 ///
 /// Neutralisation that must break this test: ignore `ocr_text` in `fused_text_repairs`.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(feature = "ocr-pipeline")]
 #[test]
 fn ocr_segments_rejoin_a_ligature_emitted_as_its_own_word() {
     let mut paragraph = para_with_font_size(12.0);
@@ -43,7 +43,7 @@ fn table_dominant_page_removes_spill_but_preserves_annotations() {
         "AB Carval Euro CLO Series Class D three month EURIBOR at 3.75 percent 02/15/37 2,350",
     )];
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert_eq!(pages[0].len(), 5);
     assert_eq!(paragraph_text_raw(&pages[0][0]), "Decorative title");
@@ -65,7 +65,7 @@ fn table_dominant_cleanup_keeps_a_paragraph_whose_words_no_table_holds() {
         "44,000 44,050 0 808 2,473 3,343 0 1,914 3,931 4,801",
     )];
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert_eq!(
         pages[0].len(),
@@ -86,7 +86,7 @@ fn table_dominant_cleanup_keeps_a_paragraph_when_only_some_of_its_words_are_in_a
         "44,000 44,050 0 808 2,473 3,343 0 1,914 3,931 4,801",
     )];
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert_eq!(
         pages[0].len(),
@@ -113,7 +113,7 @@ fn table_dominant_same_table_spill_preserves_words_held_only_by_a_disjoint_table
         ..table_with_body_rows(1, text)
     };
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping, disjoint]);
+    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping, disjoint], &[]);
 
     assert_eq!(pages[0].len(), 1);
     assert_eq!(paragraph_text_raw(&pages[0][0]), text);
@@ -131,7 +131,7 @@ fn table_dominant_same_table_spill_preserves_words_held_only_by_an_unlocated_tab
         ..table_with_body_rows(1, text)
     };
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping, unlocated]);
+    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping, unlocated], &[]);
 
     assert_eq!(pages[0].len(), 1);
     assert_eq!(paragraph_text_raw(&pages[0][0]), text);
@@ -146,7 +146,7 @@ fn table_dominant_same_table_spill_preserves_a_repeated_word_missing_from_the_ta
     let mut overlapping = table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "4,012 17.50");
     overlapping.cells[1][0] = "2,350 3.75".to_string();
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping]);
+    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping], &[]);
 
     assert_eq!(pages[0].len(), 1);
     assert_eq!(paragraph_text_raw(&pages[0][0]), text);
@@ -161,7 +161,7 @@ fn table_dominant_same_table_spill_is_removed_when_the_overlapping_table_holds_e
     let mut overlapping = table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "4,012 17.50");
     overlapping.cells[1][0] = text.to_string();
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping]);
+    suppress_table_dominant_paragraph_spill(&mut pages, &[overlapping], &[]);
 
     assert!(pages[0].is_empty(), "the overlapping table holds every occurrence");
 }
@@ -174,7 +174,7 @@ fn table_dominant_cleanup_keeps_a_paragraph_beside_the_table_whose_words_the_tab
     let mut pages = vec![vec![paragraph]];
     let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, text)];
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert_eq!(pages[0].len(), 1, "a paragraph outside every table box was removed");
     assert_eq!(paragraph_text_raw(&pages[0][0]), text);
@@ -187,7 +187,7 @@ fn table_dominant_cleanup_removes_a_short_marker_with_fewer_than_five_letters() 
     let mut pages = vec![vec![paragraph]];
     let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "Tot 12 34")];
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert!(pages[0].is_empty(), "a short marker that the table holds was kept");
 }
@@ -199,7 +199,7 @@ fn table_dominant_cleanup_removes_a_short_row_with_as_many_digits_as_letters() {
     let mut pages = vec![vec![paragraph]];
     let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "Lines 12345 7")];
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert!(pages[0].is_empty(), "a short numeric row that the table holds was kept");
 }
@@ -212,7 +212,7 @@ fn table_dominant_cleanup_skips_a_page_whose_tables_hold_too_small_a_share_of_th
     let mut pages = vec![vec![paragraph]];
     let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "1")];
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert_eq!(pages[0].len(), 1, "the cleanup ran on a page that is not mostly table");
     assert_eq!(paragraph_text_raw(&pages[0][0]), text);
@@ -224,7 +224,7 @@ fn table_dominant_cleanup_preserves_mixed_prose_pages() {
     let mut pages = vec![vec![outline_para(&prose)]];
     let tables = vec![table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "1")];
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert_eq!(pages[0].len(), 1);
     assert_eq!(paragraph_text_raw(&pages[0][0]), prose);
@@ -238,7 +238,7 @@ fn table_dominant_cleanup_requires_minimum_body_rows() {
         "long-table-value-1234567890",
     )];
 
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert_eq!(pages[0].len(), 1);
     assert_eq!(paragraph_text_raw(&pages[0][0]), "Keep this title");
@@ -265,7 +265,7 @@ fn deferred_layout_caption_survives_table_dominant_cleanup() {
     )];
 
     crate::pdf::structure::layout_classify::annotate_layout_classes(&mut pages[0], &hints, 0.5, 0.2);
-    suppress_table_dominant_paragraph_spill(&mut pages, &tables);
+    suppress_table_dominant_paragraph_spill(&mut pages, &tables, &[]);
 
     assert_eq!(pages[0].len(), 1);
     assert_eq!(paragraph_text_raw(&pages[0][0]), caption_text);
@@ -1602,4 +1602,26 @@ fn run_in_list_split_keeps_the_recorded_text_when_the_segments_differ_from_it() 
             .iter()
             .all(|fragment| fragment.block_bbox == Some((50.0, 660.0, 350.0, 710.0)))
     );
+}
+
+/// The page prints the values twice inside the table's box and the cells hold them once, so the
+/// paragraph is a row the table missed, not a copy of what it holds.
+#[test]
+fn table_dominant_cleanup_keeps_a_copy_the_cells_do_not_hold() {
+    let text = "2,350 3.75";
+    let mut paragraph = outline_para(text);
+    paragraph.block_bbox = Some((10.0, 350.0, 490.0, 390.0));
+    let mut table = table_with_body_rows(TABLE_DOMINANT_MIN_BODY_ROWS, "4,012 17.50");
+    table.cells[1][0] = text.to_string();
+    let coverage = [table_coverage(&table).expect("a table with a box")];
+    let mut tables_only = vec![vec![paragraph.clone()]];
+    let once = words_printed_in_tables(&[column_seg(text, 72.0, 60.0, 360.0)], &coverage);
+    suppress_table_dominant_paragraph_spill(&mut tables_only, std::slice::from_ref(&table), &[once]);
+    assert!(tables_only[0].is_empty(), "a copy of the cells is spill");
+
+    let mut pages = vec![vec![paragraph]];
+    let twice = words_printed_in_tables(&[360.0, 380.0].map(|y| column_seg(text, 72.0, 60.0, y)), &coverage);
+    suppress_table_dominant_paragraph_spill(&mut pages, &[table], &[twice]);
+    assert_eq!(pages[0].len(), 1);
+    assert_eq!(paragraph_text_raw(&pages[0][0]), text);
 }

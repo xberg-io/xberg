@@ -611,7 +611,7 @@ fn validate_spreadsheet_archive<R: Read + Seek>(
             limits.max_files_in_archive
         )));
     }
-    crate::extractors::security::ZipBombValidator::new(limits.clone()).validate(archive)?;
+    crate::security::ZipBombValidator::new(limits.clone()).validate(archive)?;
     archive.validate_header_consistency().map_err(|error| {
         XbergError::security_with_source(format!("Invalid spreadsheet ZIP header consistency: {error}"), error)
     })?;
@@ -641,7 +641,7 @@ fn check_ods_manifest_size<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, max
     };
     let ceiling = (max as u64).saturating_add(1);
     match std::io::copy(&mut manifest.take(ceiling), &mut std::io::sink()) {
-        Ok(size) if size > max as u64 => Err(crate::extractors::security::SecurityError::ContentTooLarge {
+        Ok(size) if size > max as u64 => Err(crate::security::SecurityError::ContentTooLarge {
             size: size as usize,
             max,
         }
@@ -838,23 +838,21 @@ fn read_xlsx_family<R: Read + Seek>(
     validate_spreadsheet_archive(&mut archive, ".xlsx", limits, &mut shared_strings_overstated)?;
 
     #[cfg(feature = "office")]
-    let (office_metadata, mut archive) =
+    let (office_metadata, archive) =
         super::package_metadata::extract_validated_xlsx_office_metadata(archive, limits)?;
     #[cfg(not(feature = "office"))]
     let office_metadata = None;
     let has_sidecars = has_xlsx_sidecars(&archive);
     let mut warnings = Vec::new();
-    // Read visibility from the validated archive: `max_archive_size` bounds the
-    // uncompressed entries, so a byte prefix of the input can omit the ZIP end record.
+    // Visibility reads share the configured member and archive limits. Return the archive
+    // afterwards for the separate dimension scan.
+    let mut package = Package::validated(archive, limits);
     let visibility = if options.final_view {
-        Some(super::final_view::read_xlsx_visibility(
-            &mut archive,
-            limits,
-            &mut warnings,
-        ))
+        Some(super::final_view::read_xlsx_visibility(&mut package, &mut warnings))
     } else {
         None
     };
+    let archive = package.into_archive();
     let needs_normalization = shared_strings_overstated || has_row_only_xlsx_dimensions(archive, limits)?;
     reader.seek(SeekFrom::Start(0))?;
 
@@ -1391,7 +1389,7 @@ fn read_ods_file(
 #[cfg(all(test, any(feature = "excel", feature = "excel-wasm")))]
 mod zip_header_consistency_tests {
     use super::validate_zip_container;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use std::borrow::Cow;
     use std::io::{Cursor, Write};
 
@@ -1697,7 +1695,7 @@ mod dimension_detection_tests {
 mod encrypted_workbook_tests {
     use super::{read_excel_bytes, validate_spreadsheet_archive};
     use crate::XbergError;
-    use crate::extractors::security::SecurityLimits;
+    use crate::security::SecurityLimits;
     use std::io::{Cursor, Write};
 
     fn assert_encrypted(data: &[u8], extension: &str, expected: &str) {

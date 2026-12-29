@@ -17,7 +17,7 @@ use regex::Regex;
 
 use crate::core::config::OutputFormat;
 use crate::extractors::MarkdownExtractor;
-use crate::extractors::security::{SecurityLimits, TableValidator};
+use crate::security::{SecurityLimits, TableValidator};
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::{
     ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, Relationship, RelationshipTarget,
@@ -80,6 +80,44 @@ pub(crate) fn parses_ocr_markdown(output_format: Option<&OutputFormat>) -> bool 
         output_format,
         Some(OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html)
     )
+}
+
+pub(crate) struct OcrMarkdownPage {
+    pub(crate) document: Option<InternalDocument>,
+    pub(crate) tables: Vec<crate::types::Table>,
+}
+
+impl OcrMarkdownPage {
+    pub(crate) fn table_count(&self) -> u32 {
+        self.document
+            .as_ref()
+            .map_or(self.tables.len(), |document| document.tables.len()) as u32
+    }
+}
+
+/// Keep each table in the structured page when available, otherwise extract standalone GFM tables.
+pub(crate) fn project_ocr_markdown_page(
+    text: &str,
+    structure: bool,
+    limits: Option<&SecurityLimits>,
+) -> crate::Result<OcrMarkdownPage> {
+    let document = structure
+        .then(|| markdown_ocr_document(text, limits))
+        .transpose()?
+        .flatten();
+    let Some(mut document) = document else {
+        return Ok(OcrMarkdownPage {
+            document: None,
+            tables: extract_gfm_tables(text),
+        });
+    };
+    for table in &mut document.tables {
+        table.page_number = 1;
+    }
+    Ok(OcrMarkdownPage {
+        document: Some(document),
+        tables: Vec::new(),
+    })
 }
 
 /// Parse the Markdown a VLM returned into an OCR page document. `limits` are the caller's
@@ -762,6 +800,24 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn single_page_tables_count_once_in_either_projection() {
+        let text = "| Name | Value |\n| --- | --- |\n| one | two |";
+
+        let structured = project_ocr_markdown_page(text, true, None).unwrap();
+        assert_eq!(structured.table_count(), 1);
+        assert!(structured.tables.is_empty());
+        let document = structured.document.unwrap();
+        assert_eq!(document.tables.len(), 1);
+        assert_eq!(document.tables[0].page_number, 1);
+
+        let standalone = project_ocr_markdown_page(text, false, None).unwrap();
+        assert_eq!(standalone.table_count(), 1);
+        assert!(standalone.document.is_none());
+        assert_eq!(standalone.tables.len(), 1);
+        assert_eq!(standalone.tables[0].page_number, 1);
     }
 
     #[test]

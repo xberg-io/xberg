@@ -3,7 +3,7 @@
 use super::metadata::JatsMetadataExtracted;
 use super::parser::extract_text_content;
 use crate::Result;
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use quick_xml::events::Event;
 
 use crate::utils::xml_utils::EntityReader;
@@ -192,7 +192,7 @@ pub(super) fn extract_jats_metadata(content: &str, budget: &mut SecurityBudget) 
                         in_row = true;
                     }
                     "td" | "th" if in_row => {
-                        extract_text_content(&mut reader, budget)?;
+                        super::parser::skip_text_content(&mut reader, budget)?;
                         continue;
                     }
                     _ => {}
@@ -261,7 +261,7 @@ pub(super) fn extract_jats_metadata(content: &str, budget: &mut SecurityBudget) 
                 }
             }
             Ok(Event::Text(t)) => {
-                let decoded = t.as_ref().to_string();
+                let decoded: &str = t.as_ref();
                 let trimmed = decoded.trim();
 
                 if !trimmed.is_empty() {

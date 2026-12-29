@@ -256,7 +256,7 @@ fn decoder_limits(
     config: &crate::core::config::ExtractionConfig,
     encoded: usize,
     pixels: usize,
-) -> Option<crate::extractors::security::SecurityLimits> {
+) -> Option<crate::security::SecurityLimits> {
     let mut limits = config.security_limits.clone().unwrap_or_default();
     let cap = super::super::hidden_layer::preview_byte_limit(config);
     if encoded.checked_add(pixels.checked_mul(3)?)? > cap {
@@ -886,7 +886,7 @@ mod revision_tests {
     #[test]
     fn decoder_receives_minimum_cap_and_charges_the_encoded_payload() {
         use crate::core::config::{ExtractionConfig, OcrConfig};
-        use crate::extractors::security::SecurityLimits;
+        use crate::security::SecurityLimits;
 
         for (extraction, ocr) in [(100, 500), (500, 100)] {
             let config = ExtractionConfig {
@@ -921,7 +921,7 @@ mod revision_tests {
         let cap = encoded.len() + rgb.len();
         let config = |max_content_size| crate::core::config::ExtractionConfig {
             ocr: Some(crate::core::config::OcrConfig {
-                security_limits: Some(crate::extractors::security::SecurityLimits {
+                security_limits: Some(crate::security::SecurityLimits {
                     max_content_size,
                     ..Default::default()
                 }),

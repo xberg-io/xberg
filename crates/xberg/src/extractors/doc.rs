@@ -6,9 +6,9 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::LEGACY_WORD_MIME_TYPE;
 use crate::extraction::doc::{
-    DocParagraph, DocPicture, DocSubdocument, DocSubdocumentKind, DocTableMark, DocWithImages, extract_doc_with_limits,
+    DocParagraph, DocPicture, DocSubdocument, DocSubdocumentKind, DocTableMark, DocWithImages, extract_doc,
 };
-use crate::extractors::security::SecurityBudget;
+use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::document_structure::ContentLayer;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -17,7 +17,7 @@ use crate::types::{Metadata, Table};
 mod images;
 mod table;
 
-use images::{parse_doc, push_doc_image, push_paragraph_runs};
+use images::{push_doc_image, push_paragraph_runs};
 use table::PendingTable;
 
 use ahash::AHashMap;
@@ -107,28 +107,73 @@ fn build_doc_document(
     Ok(doc)
 }
 
-/// Parse and build a `.doc` document on the calling thread, for a file read off a path.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn extract_doc_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+struct PreparedDoc {
+    document: InternalDocument,
+    packages: Vec<(String, Vec<u8>, String)>,
+}
+
+fn prepare_doc(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+    child_config: &ExtractionConfig,
+) -> Result<PreparedDoc> {
     crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
     let limits = config.security_limits.clone().unwrap_or_default();
     let include_hidden_text = config
         .content_filter
         .as_ref()
         .is_none_or(|filter| filter.include_hidden_text);
-    let extracted = parse_doc(
+    let mut extracted = extract_doc(
         content,
+        config.needs_image_data().then_some(&limits),
         &limits,
-        config.needs_image_data(),
         include_hidden_text,
         config.runtime.cancel_token.as_ref(),
+        (config.max_archive_depth > 0).then_some(child_config),
     )?;
-    build_doc_document(extracted, mime_type, config)
+    let packages = std::mem::take(&mut extracted.packages);
+    let document = build_doc_document(extracted, mime_type, config)?;
+    Ok(PreparedDoc { document, packages })
+}
+
+async fn finish_doc(prepared: PreparedDoc, child_config: &ExtractionConfig) -> Result<InternalDocument> {
+    let PreparedDoc { mut document, packages } = prepared;
+    let mut children = Vec::new();
+    for (path, data, mime_type) in packages {
+        crate::cancellation::check_cancelled(child_config.runtime.cancel_token.as_ref())?;
+        match crate::core::extractor::extract_bytes(&data, &mime_type, child_config).await {
+            Ok(result) => {
+                if let Err(error) = crate::security::charge_child_output(child_config, result.content.len())
+                {
+                    crate::core::diagnostics::push_warning(
+                        &mut document.processing_warnings,
+                        "doc-extractor",
+                        format!("Skipped '{path}' and remaining embedded objects: {error}"),
+                    );
+                    break;
+                }
+                children.push(crate::types::ArchiveEntry {
+                    path,
+                    mime_type,
+                    result: Box::new(result),
+                });
+            }
+            Err(crate::XbergError::Cancelled) => return Err(crate::XbergError::Cancelled),
+            Err(error) => crate::core::diagnostics::push_warning(
+                &mut document.processing_warnings,
+                "doc-extractor",
+                format!("Failed to extract '{path}': {error}"),
+            ),
+        }
+    }
+    if !children.is_empty() {
+        document.children = Some(children);
+    }
+    Ok(document)
 }
 
 impl DocExtractor {
-    /// Shared body of `extract_content` and `extract_shared`: `owned` is the caller's buffer when it
-    /// already has one, which a blocking task takes by handle instead of a copy.
     #[cfg_attr(not(feature = "tokio-runtime"), allow(unused_variables))]
     async fn extract_with_owner(
         &self,
@@ -137,71 +182,27 @@ impl DocExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let image_data = config.needs_image_data();
-        let limits = config.security_limits.clone().unwrap_or_default();
-        let include_hidden_text = config
-            .content_filter
-            .as_ref()
-            .is_none_or(|filter| filter.include_hidden_text);
-        let extracted = {
-            #[cfg(feature = "tokio-runtime")]
-            if crate::core::batch_mode::is_batch_mode() || image_data {
-                if config
-                    .runtime
-                    .cancel_token
-                    .as_ref()
-                    .map(|t| t.is_cancelled())
-                    .unwrap_or(false)
-                {
-                    return Err(crate::error::XbergError::Cancelled);
-                }
-                let content_owned = crate::core::io::owned_or_copy(owned, content);
-                let span = tracing::Span::current();
-                let cancel = config.runtime.cancel_token.clone();
-                tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
-                    let _guard = span.entered();
-                    parse_doc(
-                        &content_owned,
-                        &limits,
-                        image_data,
-                        include_hidden_text,
-                        cancel.as_ref(),
-                    )
-                })
-                .await
-                .map_err(crate::core::runtime::join_error)?
-            } else {
-                parse_doc(
-                    content,
-                    &limits,
-                    image_data,
-                    include_hidden_text,
-                    config.runtime.cancel_token.as_ref(),
-                )
-            }
-
-            #[cfg(not(feature = "tokio-runtime"))]
-            {
-                if config
-                    .runtime
-                    .cancel_token
-                    .as_ref()
-                    .map(|t| t.is_cancelled())
-                    .unwrap_or(false)
-                {
-                    return Err(crate::error::XbergError::Cancelled);
-                }
-                parse_doc(
-                    content,
-                    &limits,
-                    image_data,
-                    include_hidden_text,
-                    config.runtime.cancel_token.as_ref(),
-                )
-            }
-        }?;
-
-        build_doc_document(extracted, mime_type, config)
+        let child_config = config.child_for_container();
+        #[cfg(feature = "tokio-runtime")]
+        let extracted = if crate::core::batch_mode::is_batch_mode() || config.needs_image_data() {
+            crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
+            let content = crate::core::io::owned_or_copy(owned, content);
+            let mime_type = mime_type.to_owned();
+            let config = config.clone();
+            let child = child_config.clone();
+            let span = tracing::Span::current();
+            tokio::task::spawn_blocking(move || {
+                let _guard = span.entered();
+                prepare_doc(&content, &mime_type, &config, &child)
+            })
+            .await
+            .map_err(crate::core::runtime::join_error)??
+        } else {
+            prepare_doc(content, mime_type, config, &child_config)?
+        };
+        #[cfg(not(feature = "tokio-runtime"))]
+        let extracted = prepare_doc(content, mime_type, config, &child_config)?;
+        finish_doc(extracted, &child_config).await
     }
 }
 
@@ -234,7 +235,20 @@ impl InternalDocumentExtractor for DocExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::core::io::extract_path_blocking(path, mime_type, config, extract_doc_sync).await
+        let child_config = config.child_for_container();
+        let parse_config = config.clone();
+        let parse_child = child_config.clone();
+        let mime_type = mime_type.to_owned();
+        let path = path.to_owned();
+        let span = tracing::Span::current();
+        let extracted = tokio::task::spawn_blocking(move || {
+            let _guard = span.entered();
+            let bytes = crate::core::io::open_file_bytes(&path)?;
+            prepare_doc(&bytes, &mime_type, &parse_config, &parse_child)
+        })
+        .await
+        .map_err(crate::core::runtime::join_error)??;
+        finish_doc(extracted, &child_config).await
     }
 
     fn is_cpu_bound(&self) -> bool {

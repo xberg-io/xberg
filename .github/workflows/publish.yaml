@@ -202,11 +202,12 @@ jobs:
               exit 0
             fi
           done
-          at_commit="a branch or tag at $COMMIT"
+          at_commit="<a branch or tag at $COMMIT>"
           if [[ "$(git rev-parse --quiet --verify "refs/tags/$TAG^{commit}")" == "$COMMIT" ]]; then
-            at_commit="$TAG"
+            printf -v at_commit '%q' "$TAG"
           fi
-          echo "::error::no successful dry run of $COMMIT. Run: gh workflow run publish.yaml --ref <$at_commit> -f tag=$TAG -f ref=$COMMIT -f dry_run=true, wait for it to succeed, then publish again"
+          printf -v tag_arg '%q' "tag=$TAG"
+          echo "::error::no successful dry run of $COMMIT. Run: gh workflow run publish.yaml --ref $at_commit -f $tag_arg -f ref=$COMMIT -f dry_run=true, wait for it to succeed, then publish again"
           exit 1
 
       # A republish deletes and recreates the tag, so the manifests are checked against it first. ~keep
@@ -1857,13 +1858,26 @@ jobs:
           path: .smoke-tools
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: scripts/ci/
+          sparse-checkout: |
+            scripts/ci/
+            fixtures/images/test_hello_world.png
 
       # Instantiating the module also proves scripts/fix-wasi-imports.mjs stubbed every "env" and
       # "wasi_snapshot_preview1" import of the wasm-pack glue. ~keep
-      - name: Extract a document through the wasm web bundle
+      - name: Extract documents through the wasm web bundle
         shell: bash
-        run: node .smoke-tools/scripts/ci/smoke_test_wasm.mjs crates/xberg-wasm/pkg/web
+        run: |
+          smoke_args=(crates/xberg-wasm/pkg/web)
+          # Check the built source revision so a retry of an older tag still runs the plain smoke.
+          if git grep -q -F '"/eng.traineddata.zlib"' HEAD -- crates/xberg-tesseract/src/lib.rs; then
+            smoke_args+=(.smoke-tools/fixtures/images/test_hello_world.png)
+          else
+            grep_status=$?
+            if [[ "$grep_status" -ne 1 ]]; then
+              exit "$grep_status"
+            fi
+          fi
+          node .smoke-tools/scripts/ci/smoke_test_wasm.mjs "${smoke_args[@]}"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -1884,12 +1898,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RB_SYS_CARGO_PROFILE: release
-      # Alef's target dependency override selects `windows-gnu-target`, but the generated
-      # binding crate's default forwarding features otherwise union ORT back into xberg.
-      # MinGW has no ORT prebuilt, so compile the wrapper with only the cfg-gated APIs that
-      # the Windows GNU surface supports. The target dependency still supplies the complete
-      # `windows-gnu-target` implementation feature set.
-      RB_SYS_EXTRA_CARGO_ARGS: ${{ matrix.ruby_cargo_args }}
     strategy:
       fail-fast: false
       matrix:
@@ -1911,30 +1919,13 @@ jobs:
             gem_platform: x64-mingw-ucrt
             ruby: "3.3"
             layout: pinned
-            # This leg's binding features and the core features actually compiled are two
-            # separate switches: `--no-default-features` here turns xberg-rb's OWN
-            # `#[cfg(feature = "...")]`-gated match arms/fields off, while the Windows target
-            # dep in packages/ruby/ext/xberg_rb/native/Cargo.toml unconditionally asks the core
-            # for the whole `windows-gnu-target` bundle (crates/xberg/Cargo.toml), regardless of
-            # what is listed here. Whenever a core feature inside that bundle also has a
-            # same-named xberg-rb feature (a pure forward, e.g. `office = ["xberg/office"]`),
-            # that xberg-rb feature MUST be listed below too, or the core keeps a variant/field
-            # the generated binding lost the match arm for (E0004 non-exhaustive match, E0063
-            # missing struct field, E0609 unknown field -- previously 827 E0004s on
-            # `From<KeywordAlgorithm>` alone, from `svg`/`keywords-yake`/`keywords-rake` missing
-            # here). This list is exactly xberg-rb's own `default` feature set (see the
-            # generated `packages/ruby/ext/xberg_rb/native/Cargo.toml`) minus the four entries
-            # `windows-gnu-target` deliberately excludes: `candle-ocr` and `ocr-wasm` (not part
-            # of the bundle -- native `ocr` is used instead) and `reranker`/`late-interaction`
-            # (the ORT-backed engines; `windows-gnu-target` keeps only their ORT-free
-            # `reranker-presets`/`late-interaction-presets` siblings, since MinGW has no ORT
-            # prebuilt). All four gem legs (linux x86_64/aarch64, macos arm64, windows x86_64)
-            # request `wordperfect` and include pure-Rust `heic` (`heifer`): the three
-            # non-Windows legs request `full`, while the Windows leg pulls `heic` through its
-            # `windows-gnu-target` dependency. Adding a
-            # new xberg-rb feature later means adding it here too whenever `windows-gnu-target`
-            # (or its core feature) also carries it. ~keep
-            ruby_cargo_args: --no-default-features --features api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,office,pdf,presets,quality,redaction,redaction-rehydrate,reranker-presets,sparse-embedding-presets,static-embeddings,svg,tokio-runtime,transcription-types,tree-sitter,url-config-types,url-ingestion,xml
+            # The target dependency enables the core windows-gnu-target bundle, including
+            # wordperfect and heic. This list selects xberg-rb's declared feature gates
+            # for the APIs supported by that bundle. Keep the wrapper gates aligned with
+            # the core types so generated conversions retain the required match arms.
+            # Core-only features need no wrapper flag. Wrapper defaults that enable
+            # ORT-backed engines or WASM OCR are unsuitable for this MinGW leg. ~keep
+            ruby_required_features: api,api-types,auto-rotate-types,captioning,chunking,chunking-tokenizers,classification,diff,embedding-presets,heuristics,html,keywords-rake,keywords-yake,late-interaction-presets,layout-types,liter-llm,markdown-footnotes,mcp,ocr,pdf,redaction,redaction-rehydrate,svg,tokio-runtime,url-config-types,url-ingestion
     steps:
       - uses: actions/checkout@v7
         with:
@@ -2009,19 +2000,30 @@ jobs:
           '
           grep -q "THIRD_PARTY_LICENSES.md" packages/ruby/xberg.gemspec
 
+      - name: Checkout Ruby release tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/package-ruby-native-gem.rb
+            scripts/ci/select-ruby-windows-features.py
+
+      - name: Select Windows GNU Ruby wrapper features
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          REQUIRED_RUBY_FEATURES: ${{ matrix.ruby_required_features }}
+        run: |
+          python .release-tools/scripts/ci/select-ruby-windows-features.py \
+            packages/ruby/ext/xberg_rb/native/Cargo.toml "$REQUIRED_RUBY_FEATURES" --github-env
+
       - uses: xberg-io/actions/build-ruby-gem@v1
         with:
           package-dir: packages/ruby
           dry-run: ${{ needs.prepare.outputs.dry_run }}
-
-      - name: Checkout Ruby packaging verifier
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          path: .release-tools
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: scripts/ci/package-ruby-native-gem.rb
 
       - name: Package and verify native gem
         working-directory: packages/ruby
@@ -4503,14 +4505,9 @@ jobs:
               src="${ORT_LIB_LOCATION:?}/$base"
               [ -f "$src" ] || src="${ORT_DYLIB_PATH:?}"
               cp "$src" "$STAGE/$base"
-              chmod u+w "$STAGE/$base"
-              install_name_tool -id "@loader_path/$base" "$STAGE/$base"
-              # This leg builds aarch64-apple-darwin, where signature state is
-              # fatal, not cosmetic: dyld refuses an unsigned library outright
-              # and AMFI SIGKILLs the process for an invalid one. `codesign` was
-              # suppressed here and nothing ever verified the result, so a bad
-              # signature would have reached Dart pub users as a hard crash.
-              codesign --force -s - "$STAGE/$base"
+              # Preserve the vendor's signed bytes and @rpath install name.
+              # The setup action adds @loader_path to the native library's
+              # rpath, so dyld resolves the adjacent runtime without rewriting it.
               codesign --verify --strict "$STAGE/$base" \
                 || { echo "::error::$base has no valid code signature; it would be killed at dlopen on arm64"; exit 1; }
               # The native and the ORT dylib must not resolve non-system libs.

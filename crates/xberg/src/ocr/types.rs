@@ -234,7 +234,7 @@ pub struct TesseractConfig {
     ///
     /// `None` means `SecurityLimits::default()`, never "disable the check". ~keep
     #[serde(skip)]
-    pub security_limits: Option<crate::extractors::security::SecurityLimits>,
+    pub security_limits: Option<crate::security::SecurityLimits>,
 }
 
 /// Default for [`TesseractConfig::page_number`]: page 1, matching Tesseract's own
@@ -605,6 +605,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            read_receipt: None,
         };
 
         let batch_result = BatchItemResult {

@@ -30,7 +30,7 @@ fn config(mib: usize, model: &std::path::Path) -> ExtractionConfig {
         }
     }))
     .unwrap();
-    let limits = crate::extractors::security::SecurityLimits {
+    let limits = crate::security::SecurityLimits {
         max_content_size: mib * MIB,
         ..Default::default()
     };
@@ -66,7 +66,7 @@ async fn extract(route: &str, source: &source::Source, config: &ExtractionConfig
                 document: &source.document,
                 #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
                 stored_scan: None,
-                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                #[cfg(ocr_native)]
                 orientation_retry: None,
             }),
         )

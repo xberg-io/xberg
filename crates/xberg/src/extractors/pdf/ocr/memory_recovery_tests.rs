@@ -1,6 +1,6 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrPipelineConfig};
-use crate::extractors::security::SecurityLimits;
+use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
 use crate::types::ExtractedDocument;
@@ -278,7 +278,7 @@ async fn run_case_with_thresholds(
             document,
             #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
             stored_scan: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             orientation_retry: None,
         }),
     ))
@@ -516,7 +516,7 @@ async fn run_case_with_explicit_caps(
             document: doc,
             #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
             stored_scan: None,
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            #[cfg(ocr_native)]
             orientation_retry: None,
         }),
     ))
@@ -846,7 +846,7 @@ async fn recovery_stops_after_first_of_two_jpegs_on_cancellation() {
         crate::pdf::native::images::page_ocr_fallback_image_bytes_with_limits(&doc, 0, &SecurityLimits::default());
     assert_eq!(fallback_images.len(), 2);
     let backend = plugins.ocr().read().get(BACKEND).unwrap();
-    let mut budget = crate::extractors::security::SecurityBudget::from_config(&ExtractionConfig::default());
+    let mut budget = crate::security::SecurityBudget::from_config(&ExtractionConfig::default());
     let result = super::super::rendering::recover_image_xobjects(
         &backend,
         &fallback_images,

@@ -1886,7 +1886,7 @@ fn build_retained_grid_html<'a>(
     attributes: Option<&ahash::AHashMap<String, String>>,
 ) -> Option<&'a AstNode<'a>> {
     let grid = crate::types::document_structure::decode_retained_grid(attributes)?;
-    let occupied = crate::extraction::derive::validated_table_grid_occupancy(table, &grid)?;
+    let occupied = crate::types::tables::validated_table_grid_occupancy(table, &grid)?;
     let anchors: ahash::AHashMap<_, _> = grid.cells.iter().map(|cell| ((cell.row, cell.col), cell)).collect();
     let annotations = super::table_math::table_annotations(table);
     let options = super::markdown::comrak_options();
@@ -2547,7 +2547,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                         .then(|| crate::types::document_structure::decode_retained_grid(elem_attributes))
                         .flatten()
                         .filter(|grid| {
-                            crate::extraction::derive::validated_table_grid_occupancy(table, grid).is_some()
+                            crate::types::tables::validated_table_grid_occupancy(table, grid).is_some()
                                 && grid.cells.iter().any(|cell| cell.row == 0)
                         })
                         .map(|grid| grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header));
