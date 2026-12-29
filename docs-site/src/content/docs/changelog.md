@@ -338,6 +338,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Added
 
+- **formats:** extract HTML topics from compiled Microsoft HTML Help (`.chm`), including stored and LZX-compressed topics under archive limits (#5387).
+
 #### PDF
 
 - **ocr:** the mixed OCR raster-bound test waits for its expected concurrent batch instead of racing a fixed sleep, so a busy test machine no longer flakes the control (#5232).
@@ -380,9 +382,6 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **ocr:** `xberg::replace_ocr_backend` registers a backend and shuts down the one already registered under its name. The new backend is validated and initialized first, so a failure leaves the old one registered. It returns `true` when it replaced a backend. Rust only.
 
 #### Document formats
-
-- **formats:** Advanced SubStation Alpha (`.ass`, `text/x-ass`) extracts subtitle dialogue, cue timings, and speaker names (#5387).
-- **formats:** Unix mbox (`.mbox`, `application/mbox`) extracts messages and supported attachments from From_-delimited stores, including mboxrd-escaped body lines. Content-Length-delimited variants are not interpreted (#5387).
 
 - **xml:** Markdown, HTML, Djot, JSON and DocTags headings carry an XML or SVG attribute value that reads as a phrase: at least two words, no more numbers than words, and nothing but words, numbers, dashes, `&` and sentence punctuation, quotes or brackets around them. A value with punctuation, dashes, hyphens or apostrophes must also end like a sentence, or start with a capital or uncased letter and hold two adjacent words of which the second has two or more letters and is not capitalized. The rule reads only the value, never the attribute name, so an id or a class list that reads like a phrase is printed too. Plain output and the document structure keep every attribute unchanged (#4675).
 - **images:** `image_classification` asks a VLM what an extracted image depicts and writes the answer to `ExtractedImage.image_kind` and `kind_confidence`. The heuristic cascade stays the fast path: only an image it left as `Unknown` or gave no kind at all (PPT images, for one), or classified below `classify_below_confidence` (default 0.7), reaches the model, and `min_image_area` skips an image whose `width * height` falls below it (default 1000; an image whose dimensions the extractor did not record is still sent). `labels` are `ImageKind` wire names and default to the eight kinds that say what an image depicts — `logo`, `diagram`, `chart`, `drawing`, `photograph`, `text_block`, `decoration` and `icon` — leaving out `mask`, `tile_fragment` and `page_raster`, which extraction decides rather than a model; a label outside that vocabulary is dropped with a processing warning rather than failing the extraction. This is the only path that produces `ImageKind::Logo` or `ImageKind::Drawing` — the cascade reads dimensions, aspect ratio, colorspace, bits-per-component, format and thumbnail entropy, none of which separate a brand mark from any other small figure. A failed call is non-fatal: the image keeps its heuristic kind and a warning is recorded. Unconfigured, nothing changes, so no provider is contacted and #1116 cannot recur. Needs the `classification` feature (#4416).

@@ -336,6 +336,8 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Added
 
+- **formats:** extract HTML topics from compiled Microsoft HTML Help (`.chm`), including stored and LZX-compressed topics under archive limits (#5387).
+
 #### PDF
 
 - **ocr:** the mixed OCR raster-bound test waits for its expected concurrent batch instead of racing a fixed sleep, so a busy test machine no longer flakes the control (#5232).
