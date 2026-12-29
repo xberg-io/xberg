@@ -756,6 +756,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **pdf:** preserve the reading order of staggered two-column prose with incidental line starts, and read terminal labels and centered page numbers after their columns (#5526).
 - **pdf:** with the native PDF backend, a `pdf_truncated` warning reports a PDF that stops before its end, as after an incomplete download, and a `pdf_unreadable_pages` warning names pages whose content stream is missing, cannot be decoded or ends early. Such pages used to lose text without a warning. The extracted text is unchanged.
 - **sqlite:** `STORED` generated columns are extracted like ordinary columns instead of being left out silently, and a warning reports the `VIRTUAL` generated columns that are left out because they are not evaluated.
 - **pdf:** a number with two 1s side by side is no longer split where the font pulls the second 1 closer, as in PDFs printed from Chrome or Edge.
