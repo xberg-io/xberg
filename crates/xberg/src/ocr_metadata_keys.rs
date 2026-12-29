@@ -32,6 +32,9 @@ pub(crate) const OCR_ORIENTATION_FAILED_WARNING: &str = "auto_rotate was request
      PP-LCNet_x1_0_doc_ori was not available or failed, so the image was OCR'd without rotation";
 /// Orientation detection or rotation was skipped because its live buffers would exceed the memory limit.
 pub(crate) const OCR_ROTATION_BUDGET_WARNING: &str = "auto_rotate was requested, but the orientation check or correction would exceed the image memory limit, so the image was OCR'd without rotation";
+/// A shared raster was reduced while correcting its orientation to stay within the memory limit.
+pub(crate) const OCR_ROTATION_DOWNSAMPLED_WARNING: &str =
+    "PaddleOCR reduced the rotated image to fit the image memory limit";
 /// Orientation scratch was admitted by the request limits but could not be allocated.
 pub(crate) const OCR_ROTATION_ALLOCATION_WARNING: &str =
     "PaddleOCR could not allocate orientation scratch space, so the image was OCR'd without rotation";
@@ -49,6 +52,7 @@ pub(crate) fn is_clean_read(warnings: &[crate::types::ProcessingWarning]) -> boo
             warning.message.as_ref(),
             OCR_ORIENTATION_FAILED_WARNING
                 | OCR_ROTATION_BUDGET_WARNING
+                | OCR_ROTATION_DOWNSAMPLED_WARNING
                 | OCR_ROTATION_ALLOCATION_WARNING
                 | OCR_DESKEW_BUDGET_WARNING
                 | OCR_DESKEW_ALLOCATION_WARNING
