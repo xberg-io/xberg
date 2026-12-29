@@ -10,6 +10,10 @@ See the [TranscriptionConfig reference](/reference/configuration/#transcriptionc
 
 Enable the `transcription` Cargo feature and set a `TranscriptionConfig` block in your `ExtractionConfig` to extract transcripts from audio and video files.
 
+The generated Rust FLAC proof uses the E2E crate's explicit `transcription` feature on its
+`xberg` dependency. It decodes a synthetic FLAC file and verifies that the configured 50 ms
+duration limit stops extraction before model loading, with network access disabled.
+
 ## Supported MIME types
 
 | MIME type          | Extensions                       | Container                                                          |

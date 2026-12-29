@@ -6,7 +6,7 @@ name: xberg-extracting-tables
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:fb84d7885b913b3eb37a407ce8e54499790dc89c7800773affa224c3a69dcb71
-Source-Hash: blake3:efa631e15572ec931a47aa9109d334d023a538ca3724efffb30f791f59e53250
+Source-Hash: blake3:0b4342d4b931d7c79f4c060ca94dc3154b41bee0dbb4da685733abd2fa84a5a9
 Schema-Version: v1
 -->
 
