@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 85fe69355f823252aa9ce92520f47029ec0d568b
+          ref: ea9a85ede5bc86aed77a00b26f5dea6ed6de5664
           submodules: recursive
           persist-credentials: false
 
@@ -86,199 +86,71 @@ jobs:
         env:
           RUSTFLAGS: ""
 
-      - name: Build Swift native bridge preflight
+      - name: Check direct and mise Swift command entry
         shell: bash
-        env:
-          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
-          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
-          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
-          SWIFT_BACKTRACE: "enable=yes,sanitize=yes,cache=yes,interactive=no,symbolicate=full,threads=all,registers=all,images=all,demangle=yes"
         run: |
-          log="$RUNNER_TEMP/swift-native-build.log"
-          events="$RUNNER_TEMP/swift-native-cargo-events.jsonl"
-          start=$SECONDS
-          status=0
-          (
-            while sleep 90; do
-              echo "Swift native preflight elapsed seconds: $((SECONDS - start))"
-              df -k "$RUNNER_TEMP" | awk 'NR == 2 { print "Runner free KiB: " $4 }'
-            done
-          ) &
-          heartbeat=$!
-          trap 'kill "$heartbeat" 2>/dev/null || true; rm -f "$log" "$events"' EXIT
-          env -u RUSTC_WRAPPER cargo build --locked --release -p xberg-swift --message-format=json >"$events" 2>"$log" || status=$?
-          kill "$heartbeat" 2>/dev/null || true
-          wait "$heartbeat" 2>/dev/null || true
-          echo "Swift native bridge exit status: $status; elapsed seconds: $((SECONDS - start))"
-          python3 - "$events" <<'PYTHON' || echo "Native Cargo event classification unavailable"
-          import collections
-          import json
+          python3 - <<'PYTHON'
+          import os
           import re
-          import sys
-          from urllib.parse import unquote, urlsplit
+          import signal
+          import subprocess
 
-          allowed = {"xberg", "xberg-swift", "xberg-ffi", "xberg-tesseract", "swift-bridge", "swift-bridge-build"}
-          categories = {
-              "linker": r"linking with|linker command failed|undefined symbols?|symbol\(s\) not found",
-              "missing-library": r"library not found|framework not found|unable to find library",
-              "sdk-or-target": r"cannot find SDK|invalid active developer path|incompatible architecture|built for newer",
-              "compiler-panic": r"internal compiler error|compiler unexpectedly panicked|panicked at",
-              "resource-or-io": r"no space left|cannot allocate memory|permission denied|signal: [0-9]+",
-              "type-or-borrow": r"mismatched types|cannot borrow|cannot move|type annotations needed",
-              "unresolved-name": r"cannot find|unresolved import|not found in (?:this|the)",
-              "build-script": r"failed to run custom build command|failed to execute build script",
+          shell_probe = r"""
+          printf 'shell-entered\n'
+          check() {
+            label=$1
+            shift
+            "$@" >/dev/null 2>&1
+            printf '%s-status=%s\n' "$label" "$?"
           }
-          counts = collections.Counter()
-          errors = collections.Counter()
-          finished = collections.Counter()
-          with open(sys.argv[1], encoding="utf-8", errors="replace") as events:
-              for line in events:
+          check cargo cargo --version
+          check rustc rustc --version
+          check alef alef --version
+          check swift swift --version
+          check workspace cargo locate-project --workspace --message-format plain
+          """
+          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          marker = re.compile(r"(?:shell-entered|(?:cargo|rustc|alef|swift|workspace)-status=\d{1,3})")
+          startup_error = re.compile(
+              r"\bmise\b.*\b(?:error|failed)\b|not trusted|error loading config|"
+              r"failed to (?:install|resolve|download) .*tool|missing .*lockfile",
+              re.IGNORECASE,
+          )
+          cases = (("direct", ["sh"]), ("mise-exec", ["mise", "exec", "--", "sh"]))
+          for label, command in cases:
+              environment = dict(os.environ, MISE_EXEC_AUTO_INSTALL="false", CARGO_TERM_COLOR="never")
+              try:
+                  child = subprocess.Popen(
+                      [*command, "-c", shell_probe],
+                      env=environment,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT,
+                      text=True,
+                      errors="replace",
+                      start_new_session=True,
+                  )
+              except OSError:
+                  print(f"Swift command probe {label}: spawn-failed")
+                  continue
+              timed_out = False
+              try:
+                  output, _ = child.communicate(timeout=30)
+              except subprocess.TimeoutExpired:
+                  timed_out = True
                   try:
-                      event = json.loads(line)
-                  except (ValueError, TypeError):
-                      counts["non-json"] += 1
-                      continue
-                  if not isinstance(event, dict):
-                      counts["non-object"] += 1
-                      continue
-                  reason = event.get("reason")
-                  if reason in {"compiler-artifact", "build-script-executed", "compiler-message"}:
-                      counts[reason] += 1
-                  if reason == "build-finished":
-                      finished[str(event.get("success") is True).lower()] += 1
-                  if reason != "compiler-message":
-                      continue
-                  message = event.get("message") or {}
-                  if message.get("level") != "error":
-                      continue
-                  package_id = event.get("package_id", "")
-                  location, _, fragment = package_id.partition("#")
-                  package = fragment.split("@", 1)[0] if "@" in fragment else unquote(urlsplit(location).path).rstrip("/").rsplit("/", 1)[-1]
-                  if package not in allowed:
-                      package = "other-dependency"
-                  code = (message.get("code") or {}).get("code", "")
-                  if re.fullmatch(r"E[0-9]{4}", code):
-                      errors[(package, code)] += 1
-                  else:
-                      text = message.get("message", "")
-                      category = next((name for name, pattern in categories.items() if re.search(pattern, text, re.I)), "uncoded-other")
-                      errors[(package, category)] += 1
-          for stage in ("compiler-artifact", "build-script-executed", "compiler-message", "non-json", "non-object"):
-              print(f"Cargo stage {stage}: {counts[stage]}")
-          print(f"Cargo build-finished events: {sum(finished.values())}")
-          for success, count in sorted(finished.items()):
-              print(f"Cargo build-finished success={success}: {count}")
-          for (package, category), count in sorted(errors.items()):
-              print(f"Cargo compiler error {package}/{category}: {count}")
+                      os.killpg(child.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  output, _ = child.communicate()
+              lines = ansi.sub("", output).splitlines()
+              entered = "shell-entered" in lines
+              print(f"Swift command probe {label}: status={child.returncode} timed-out={int(timed_out)}")
+              for line in lines:
+                  if marker.fullmatch(line):
+                      print(f"Swift command probe {label}: {line}")
+              if label == "mise-exec" and not entered:
+                  print(f"Swift command probe mise-exec: startup-errors={sum(bool(startup_error.search(line)) for line in lines)}")
           PYTHON
-          if (( status != 0 )); then
-            python3 - "$log" <<'PYTHON' || echo "Native failure classifier could not read the private log"
-          import collections
-          import re
-          import sys
-
-          labels = {
-              "cargo-error": r"^\s*error(?:\[[A-Z0-9]+\])?:",
-              "cargo-wrapper": r"sccache|could not execute process",
-              "registry-error": r"fetch.*index|registry.*(?:failure|unavailable)|download.*(?:failed|timeout)",
-              "cargo-lock": r"lock file.*(?:updated|locked)|the lock file needs to be updated",
-              "process-signal": r"signal: [0-9]+|continued unexpectedly|killed: [0-9]+",
-              "cargo-compile-failed": r"^\s*error: could not compile ",
-              "cargo-resolution": r"failed to (?:select a version|resolve|download|get |load |parse )|no matching package named",
-              "native-build-script": r"failed to run custom build command|failed to execute build script",
-              "native-linker": r"linking with .* failed|linker command failed|unable to find library|^\s*ld: (?:error|warning:.*not found)",
-              "native-undefined-symbol": r"undefined symbols?|symbol\(s\) not found|unresolved external symbol",
-              "native-missing-library": r"library not found|framework not found",
-              "swift-compiler": r"swiftc.*failed|swift frontend.*failed|compile command failed",
-              "clang-compiler": r"clang: (?:fatal )?error:",
-              "sdk-resolution": r"cannot find SDK|SDK .* cannot be located|invalid active developer path",
-              "deployment-mismatch": r"built for newer macOS|built for .* newer|incompatible architecture",
-              "missing-tool": r"command not found|executable file not found|unable to find utility",
-              "warnings-denied": r"requested on the command line|warnings (?:treated as|turned into) errors",
-              "terminated-process": r"signal: [0-9]+|SIGKILL|segmentation fault|abort trap",
-              "resource-or-io": r"no space left on device|cannot allocate memory|permission denied",
-              "file-operation": r"failed to (?:write|create|open|read|copy|build archive)|could not (?:write|create|open|read)",
-              "compiler-panic": r"panicked at|internal compiler error|compiler unexpectedly panicked|rustc interrupted",
-              "codesign": r"codesign.*(?:failed|error)|code signature.*(?:invalid|not valid)",
-              "rust-uncoded": r"^\s*error:(?! could not compile )",
-              "cargo-compiling": r"^\s*Compiling [A-Za-z0-9_-]+ v",
-              "cargo-checking": r"^\s*Checking [A-Za-z0-9_-]+ v",
-              "cargo-finished": r"^\s*Finished .*(?:profile|target)",
-          }
-          patterns = {label: re.compile(pattern, re.IGNORECASE) for label, pattern in labels.items()}
-          ansi = re.compile(r"\x1b\[[0-9;]*m")
-          rust_code = re.compile(r"\berror\[(E[0-9]{4})\]")
-          failed_crate = re.compile(r"^\s*error: could not compile `([A-Za-z0-9_-]+)`")
-          counts = collections.Counter()
-          codes = collections.Counter()
-          crates = collections.Counter()
-          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
-              for line in log:
-                  line = ansi.sub("", line)
-                  codes.update(rust_code.findall(line))
-                  counts.update(label for label, pattern in patterns.items() if pattern.search(line))
-                  match = failed_crate.search(line)
-                  if match:
-                      name = match.group(1)
-                      crates[name if name in {"xberg", "xberg-swift", "xberg-ffi", "xberg-tesseract"} else "other-dependency"] += 1
-          for code, count in sorted(codes.items()):
-              print(f"Rust diagnostic {code}: {count}")
-          for crate, count in sorted(crates.items()):
-              print(f"Failed crate {crate}: {count}")
-          for label, count in sorted(counts.items()):
-              print(f"{label}: {count}")
-          progress = {"cargo-compiling", "cargo-checking", "cargo-finished"}
-          if not codes and not crates and not (set(counts) - progress):
-              print("Native failure had no recognized sanitized classification")
-          PYTHON
-          fi
-          exit "$status"
-
-      - name: Verify Swift before hook through mise and sh
-        shell: bash
-        env:
-          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
-          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
-          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
-          RUST_LOG: info
-        run: |
-          log=$(mktemp "$RUNNER_TEMP/swift-hook.XXXXXX")
-          trap 'rm -f "$log"' EXIT
-          status=0
-          mise exec -- sh -c 'cargo build --release -p xberg-swift' >"$log" 2>&1 || status=$?
-          echo "Swift hook shell status: $status"
-          if (( status != 0 )); then
-            python3 - "$log" <<'PYTHON'
-          import collections
-          import re
-          import sys
-
-          labels = {
-              "missing-tool": r"command not found|executable file not found|unable to find utility",
-              "cargo-lock": r"lock ?file.*(?:updated|locked)|needs to be updated",
-              "cargo-resolution": r"failed to (?:select a version|resolve|download|load|parse)|no matching package named",
-              "compiler": r"error\[E[0-9]{4}\]|could not compile|failed to run custom build command",
-              "linker": r"linking with .* failed|linker command failed|undefined symbols?|symbol\(s\) not found",
-              "native-library": r"library not found|framework not found|dyld.*(?:not loaded|not found)",
-              "sdk": r"invalid active developer path|cannot find SDK|xcrun: error",
-              "wrapper": r"sccache|could not execute process",
-              "resource": r"no space left|cannot allocate memory|signal: [0-9]+|permission denied",
-              "warnings-denied": r"warnings (?:treated as|turned into) errors|requested on the command line",
-              "cargo-error": r"^\s*error:",
-          }
-          counts = collections.Counter()
-          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
-              for line in log:
-                  for label, pattern in labels.items():
-                      if re.search(pattern, line, re.I):
-                          counts[label] += 1
-          for label, count in sorted(counts.items()):
-              print(f"Swift hook diagnostic {label}: {count}")
-          if not counts:
-              print("Swift hook has no recognized sanitized classification")
-          PYTHON
-          fi
-          exit "$status"
 
       - name: Run e2e tests (swift, instrumented)
         id: run-swift-e2e
@@ -316,7 +188,8 @@ jobs:
           # a matched line, command, package name, path, or assertion value.
           ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
           categories = {
-              "mise-task": r"(?i)\b(?:no task (?:found|named)|task .* not found|error loading config|not trusted)\b",
+              "mise-startup": r"(?i)\bmise\b.*\b(?:error|failed)\b|error loading config|not trusted|failed to (?:install|resolve|download) .*tool|missing .*lockfile",
+              "mise-task": r"(?i)\b(?:no task (?:found|named)|task .* not found)\b",
               "alef-config": r"(?i)\b(?:failed to (?:load|parse) (?:alef.toml|config)|no alef.toml found)\b",
               "alef-precondition": r"(?i)Skipping (?:swift|swift end-to-end): precondition failed",
               "native-before-start": r"(?i)Running before hook for swift: cargo build --release -p xberg-swift",
