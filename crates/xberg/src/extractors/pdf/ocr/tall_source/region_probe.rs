@@ -4,8 +4,7 @@ use super::{
     Attempt, STRIP_OCR, indexed::IndexedSource, ordered::BoxPx, region_reconciliation::RegionBox, wait_for_cancel,
 };
 use crate::core::config::OcrConfig;
-use crate::ocr_receipt::OcrReadReceipt;
-use crate::plugins::OcrBackend;
+use crate::plugins::{OcrBackend, OcrPageRead};
 use crate::types::OcrElementLevel;
 use std::sync::{
     Arc,
@@ -59,9 +58,17 @@ impl Crop {
     }
 }
 
-fn read_words(read: &crate::types::ExtractedDocument, crop: &Crop, psm: i32) -> Option<Vec<RegionWord>> {
-    if OcrReadReceipt::from_metadata(&read.metadata).psm? != psm
-        || super::super::document::processed_ocr_layout_dimensions(&read.metadata)? != crop.dimensions
+fn read_words(page_read: &OcrPageRead, crop: &Crop, psm: i32) -> Option<Vec<RegionWord>> {
+    let read = &page_read.document;
+    if page_read.psm? != psm {
+        return None;
+    }
+    // The legacy reader also accepts positive integral JSON floats.
+    let dimensions = page_read
+        .processed_size
+        .or_else(|| super::super::document::processed_ocr_layout_dimensions(&read.metadata))
+        .filter(|&(width, height)| width > 0 && height > 0)?;
+    if dimensions != crop.dimensions
         || !crate::ocr_metadata_keys::is_clean_read(&read.processing_warnings)
         || !read.tables.is_empty()
         || !read.formulas.is_empty()
@@ -1213,7 +1220,7 @@ async fn read_crop_pair(
             tracing::trace!(page = attempt.page + 1, psm, "optional region OCR backend call");
         }
         let read = match backend
-            .process_image_owned(crate::plugins::shared_image_bytes(&png), &probe)
+            .process_page(crate::plugins::shared_image_bytes(&png), &probe)
             .await
         {
             Ok(read) => read,
@@ -1251,6 +1258,54 @@ async fn read_crop_pair(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_probe_keeps_legacy_size_and_psm_acceptance() {
+        use crate::ocr_metadata_keys::{
+            OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+        };
+        use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrElement};
+        use serde_json::json;
+
+        let region = RegionBox {
+            left: 10,
+            top: 20,
+            right: 74,
+            bottom: 52,
+        };
+        let crop = Crop::with_padding(region, region, 0).unwrap();
+        for (width, height, psm, accepted) in [
+            (json!(64), json!(32), json!("3"), true),
+            (json!(64.0), json!(32), json!("3"), true),
+            (json!(64.5), json!(32), json!("3"), false),
+            (json!(0), json!(32), json!("3"), false),
+            (json!(64), json!(null), json!("3"), false),
+            (json!(64), json!(32), json!(3), false),
+            (json!(64), json!(32), json!("11"), false),
+        ] {
+            let mut document = ExtractedDocument {
+                ocr_elements: vec![OcrElement {
+                    text: "word".into(),
+                    geometry: OcrBoundingGeometry::Rectangle {
+                        left: 2,
+                        top: 3,
+                        width: 4,
+                        height: 5,
+                    },
+                    level: OcrElementLevel::Word,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            document.metadata.additional.extend([
+                (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), width),
+                (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), height),
+                ("psm".into(), psm),
+                ("word_count".into(), json!(1)),
+            ]);
+            assert_eq!(read_words(&document.into(), &crop, 3).is_some(), accepted);
+        }
+    }
 
     #[test]
     fn interleaved_panel_requires_two_disjoint_ordered_lanes() {
