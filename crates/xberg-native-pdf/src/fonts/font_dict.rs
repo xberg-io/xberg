@@ -575,6 +575,18 @@ fn first_unsupported_predefined_cmap_warning(name: &str) -> bool {
     first
 }
 
+/// The encoding, expanded character sequences and original `/Differences` glyph names.
+type ParsedFontEncoding = (Encoding, HashMap<u8, String>, HashMap<u8, String>);
+
+struct ResolvedEncodingFields {
+    encoding_wmode: u8,
+    encoding: Encoding,
+    has_explicit_base_encoding: bool,
+    diff_multi_char_map: HashMap<u8, String>,
+    diff_glyph_names: HashMap<u8, String>,
+    embedded_cid_map: Option<Arc<super::cid_cmap::CidCMap>>,
+}
+
 struct DescendantFields {
     cid_to_gid_map: Option<CIDToGIDMap>,
     cid_system_info: Option<CIDSystemInfo>,
@@ -973,14 +985,14 @@ impl FontInfo {
             None
         };
 
-        let (
+        let ResolvedEncodingFields {
             encoding_wmode,
             mut encoding,
             has_explicit_base_encoding,
             diff_multi_char_map,
             diff_glyph_names,
             embedded_cid_map,
-        ) = Self::resolve_encoding_fields(
+        } = Self::resolve_encoding_fields(
             font_dict,
             doc,
             &base_font,
@@ -1805,14 +1817,7 @@ impl FontInfo {
         flags: Option<i32>,
         font_program_enc_cache: Option<HashMap<u8, char>>,
         is_type3: bool,
-    ) -> Result<(
-        u8,
-        Encoding,
-        bool,
-        HashMap<u8, String>,
-        HashMap<u8, String>,
-        Option<Arc<super::cid_cmap::CidCMap>>,
-    )> {
+    ) -> Result<ResolvedEncodingFields> {
         fn is_symbolic_font(flags_opt: Option<i32>, base_font: &str) -> bool {
             if let Some(flags_value) = flags_opt {
                 const SYMBOLIC_BIT: i32 = 1 << 2;
@@ -1930,14 +1935,14 @@ impl FontInfo {
             )
         };
 
-        Ok((
+        Ok(ResolvedEncodingFields {
             encoding_wmode,
             encoding,
             has_explicit_base_encoding,
             diff_multi_char_map,
             diff_glyph_names,
             embedded_cid_map,
-        ))
+        })
     }
 
     /// Fill gaps in a named encoding from the embedded program when it is not a subset cipher.
@@ -3074,9 +3079,7 @@ impl FontInfo {
     /// the /BaseEncoding + /Differences path. Extracted verbatim from `parse_encoding`
     /// — a pure early-return block, so wrapping it in `Option` preserves the original
     /// `return Ok(...)` behavior exactly. ~keep
-    fn try_parse_cmap_stream_encoding(
-        dict: &HashMap<String, Object>,
-    ) -> Option<Result<(Encoding, HashMap<u8, String>, HashMap<u8, String>)>> {
+    fn try_parse_cmap_stream_encoding(dict: &HashMap<String, Object>) -> Option<Result<ParsedFontEncoding>> {
         let cmap_name = dict.get("CMapName").and_then(|n| n.as_name())?;
 
         let is_adobe_collection = cmap_name.starts_with("Adobe-")
@@ -3319,7 +3322,7 @@ impl FontInfo {
         doc: &PdfDocument,
         font_program_encoding: Option<&HashMap<u8, char>>,
         is_type3: bool,
-    ) -> Result<(Encoding, HashMap<u8, String>, HashMap<u8, String>)> {
+    ) -> Result<ParsedFontEncoding> {
         let empty_map = HashMap::new();
         if let Some(name) = enc_obj.as_name() {
             // Standard encoding names (no /Differences ⇒ no glyph-name side map) ~keep
