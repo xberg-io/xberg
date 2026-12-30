@@ -1734,6 +1734,8 @@ Every rendered page now has a canvas limit (`max_canvas_edge`, `max_canvas_pixel
 
 - The modules `annotation_types` and `config` are private. Import their types from the crate root, for example
   `xberg_native_pdf::AnnotationSubtype` and `xberg_native_pdf::ExtractionProfile`.
+- The `annotations`, `outline` and `structured` modules are private. Import `Annotation`, `OutlineItem`,
+  `StructuredPage` and their related types from the crate root.
 - `Error` is `#[non_exhaustive]` and has the new variants `InvalidPageTree`, `LimitExceeded`, `NotPresent` and
   `Cancelled`. Add a wildcard arm to a `match` on it.
 - `PdfDocument::source_bytes` is a method, not a field.

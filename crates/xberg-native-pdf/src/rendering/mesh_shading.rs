@@ -74,26 +74,36 @@ fn shading_pixel_budget(pixmap: &Pixmap) -> u64 {
 /// renderer so mesh colours travel the standard §8.6 resolution path.
 pub(crate) type ColorResolver<'a> = dyn Fn(&[f32]) -> Option<(f32, f32, f32, f32)> + 'a;
 
+/// The resolved shading dictionary and the document that owns its stream and functions.
+pub(crate) struct MeshShadingSource<'a> {
+    pub(crate) dictionary: &'a HashMap<String, Object>,
+    pub(crate) object: &'a Object,
+    pub(crate) shading_type: i64,
+    pub(crate) document: &'a PdfDocument,
+}
+
 /// Entry point invoked from the `sh`/`render_shading` dispatcher for
 /// shading types tiny-skia cannot express as a gradient shader.
 ///
-/// `shading` is the shading dictionary; `shading_obj` is the full resolved
-/// object (a stream for Types 4–7, whose bytes carry the geometry).
+/// For Types 4–7, the source object carries the geometry stream.
 /// `transform` maps shading space to device space. `resolve_color` maps
 /// colour-space components to RGBA. Returns `Ok(())` in every non-fatal
 /// case — an unsupported bit depth or malformed stream logs and paints
 /// nothing rather than erroring.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_mesh_shading(
     pixmap: &mut Pixmap,
-    shading: &HashMap<String, Object>,
-    shading_obj: &Object,
-    shading_type: i64,
+    source: MeshShadingSource<'_>,
     transform: Transform,
-    doc: &PdfDocument,
     clip_mask: Option<&Mask>,
     resolve_color: &ColorResolver<'_>,
 ) -> Result<()> {
+    let MeshShadingSource {
+        dictionary: shading,
+        object: shading_obj,
+        shading_type,
+        document: doc,
+    } = source;
+
     // The optional `/Function` remaps a single parametric value carried by
     // each vertex/patch corner (or, for Type 1, the 2-D domain point) into
     // the shading colour space's components. When absent the stream carries
@@ -1679,11 +1689,13 @@ mod tests {
         };
         render_mesh_shading(
             &mut pixmap,
-            &shading,
-            &Object::Dictionary(shading.clone()),
-            1,
+            MeshShadingSource {
+                dictionary: &shading,
+                object: &Object::Dictionary(shading.clone()),
+                shading_type: 1,
+                document: &doc,
+            },
             Transform::identity(),
-            &doc,
             None,
             &resolve,
         )

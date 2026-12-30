@@ -17,7 +17,8 @@ use super::{
 use crate::extractors::pdf::ocr::restored_row_budget::{Budget, holds, spend, word_counts as word_counts_of};
 use crate::extractors::pdf::ocr::symbol_noise_lines::{is_symbol_noise_line, page_is_dominated_by_noise_lines};
 use crate::ocr::hocr_parser::{
-    HocrLineSummary, PositionedWord, WordReading, hocr_line_summaries, parse_hocr_merge_lines,
+    HocrLineSummary, PositionedWord, WordReading, hocr_line_summaries, hocr_line_summaries_with_counts,
+    parse_hocr_merge_lines,
 };
 use crate::table_core::HocrWord;
 use crate::types::extraction::BoundingBox;
@@ -156,6 +157,12 @@ fn read_and_merge(
         .api
         .thresholded_image()
         .map_err(|error| engine_error("thresholded image", error))?;
+    tracing::debug!(
+        width = image.width(),
+        height = image.height(),
+        depth = image.depth(),
+        "thresholded segmentation retry raster"
+    );
     let languages: Vec<String> = source.config.language.split('+').map(str::to_owned).collect();
     let models = ModelSet::snapshot(source.models.directory.clone(), &languages, false)?;
     let second_hocr = source.pool.with_engine(
@@ -875,14 +882,21 @@ fn merge_reads_claiming(
     table: Option<TableRead<'_>>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<Merged> {
-    let first: Vec<Line> = hocr_line_summaries(first_hocr, filter, protected)
-        .iter()
-        .map(Line::from)
-        .collect();
-    let second: Vec<Line> = hocr_line_summaries(second_hocr, filter, protected)
-        .iter()
-        .map(Line::from)
-        .collect();
+    let first_read = hocr_line_summaries_with_counts(first_hocr, filter, protected);
+    let first: Vec<Line> = first_read.lines.into_iter().map(|line| Line::from(&line)).collect();
+    let second_read = hocr_line_summaries_with_counts(second_hocr, filter, protected);
+    let second: Vec<Line> = second_read.lines.into_iter().map(|line| Line::from(&line)).collect();
+    tracing::debug!(
+        first_raw_lines = first_read.raw_lines,
+        first_summaries = first.len(),
+        first_dictionary_flagged = first_read.dictionary_flagged_lines,
+        first_dictionary_kept_numerals = first_read.dictionary_kept_numeral_lines,
+        second_raw_lines = second_read.raw_lines,
+        second_summaries = second.len(),
+        second_dictionary_flagged = second_read.dictionary_flagged_lines,
+        second_dictionary_kept_numerals = second_read.dictionary_kept_numeral_lines,
+        "counted segmentation retry lines"
+    );
     let (mut keep_first, mut keep_second) = (HashSet::new(), HashSet::new());
     let mut replacements: HashMap<[u32; 4], Vec<WordReading>> = HashMap::new();
     let mut from_second = 0usize;

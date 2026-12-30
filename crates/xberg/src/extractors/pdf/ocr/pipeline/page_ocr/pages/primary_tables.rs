@@ -5,10 +5,6 @@ use super::super::rendering::FullPdfRenderState;
 use super::page_dimensions_pt;
 use super::{PageBoxPt, detached_mixed_frame, rescale_ocr_bboxes_to_page_box, resolved_ocr_layout_dimensions};
 
-#[cfg(any(
-    feature = "pdf",
-    all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))
-))]
 use super::DetachedOcrPage;
 
 pub(super) struct PrimaryTableFrame<'a> {
@@ -16,15 +12,8 @@ pub(super) struct PrimaryTableFrame<'a> {
     pub(super) layout_page_points: Option<(f32, f32)>,
     pub(super) native_render: Option<&'a FullPdfRenderState>,
     pub(super) page_idx: usize,
-    #[cfg(feature = "pdf")]
     pub(super) page_index_offset: usize,
-    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    pub(super) document_page_idx: usize,
     pub(super) document_page_number: u32,
-    #[cfg(any(
-        feature = "pdf",
-        all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))
-    ))]
     pub(super) detached_page: Option<DetachedOcrPage<'a>>,
     pub(super) has_xobject_document: bool,
     pub(super) tables_in_render: bool,
@@ -58,7 +47,7 @@ pub(super) fn prepare_primary_tables(
         detached_mixed_frame::place_table_in_render(
             ocr_result,
             frame.render_raster,
-            page_dimensions_pt(source.document, frame.document_page_idx),
+            page_dimensions_pt(source.document, frame.page_index_offset + frame.page_idx),
         )
     } else {
         None

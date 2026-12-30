@@ -543,6 +543,64 @@ fn test_parse_cff_encoding_standard_encoding_default_charset() {
     assert_eq!(result, None);
 }
 
+/// A CFF program with an `A` and an `fi` glyph. `encoding` is its encoding table, or empty for the
+/// predefined StandardEncoding.
+fn cff_with_a_and_fi(encoding: &[u8]) -> Vec<u8> {
+    const CHARSET: [u8; 5] = [0, 0, 34, 0, 109];
+    const TOP_DICT_LEN: i32 = 18;
+    let mut data = vec![1, 0, 4, 1];
+    append_index(&mut data, &[b"Test"]);
+    // The Top DICT INDEX and two empty INDEX structures come before the charset.
+    let charset_at = data.len() as i32 + 5 + TOP_DICT_LEN + 4;
+    let encoding_at = charset_at + CHARSET.len() as i32;
+    let encoding_offset = if encoding.is_empty() { 0 } else { encoding_at };
+    let mut top_dict = Vec::new();
+    for (offset, operator) in [
+        (charset_at, 15),
+        (encoding_offset, 16),
+        (encoding_at + encoding.len() as i32, 17),
+    ] {
+        top_dict.push(29);
+        top_dict.extend(offset.to_be_bytes());
+        top_dict.push(operator);
+    }
+    append_index(&mut data, &[&top_dict]);
+    append_index(&mut data, &[]);
+    append_index(&mut data, &[]);
+    data.extend(CHARSET);
+    data.extend(encoding);
+    append_index(&mut data, &[&[14], &[14], &[14]]);
+    data
+}
+
+fn encoding_names(encoding: &[u8]) -> std::collections::BTreeMap<u8, String> {
+    parse_cff_encoding_names(&cff_with_a_and_fi(encoding))
+        .expect("names")
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn cff_encoding_names_follow_the_encoding_of_the_program() {
+    let names = |entries: &[(u8, &str)]| entries.iter().map(|&(code, name)| (code, name.to_string())).collect();
+    // StandardEncoding has `A` on code 65 and `fi` on 174. The glyph IDs are 1 and 2.
+    assert_eq!(encoding_names(&[]), names(&[(65, "A"), (174, "fi")]));
+    // Format 0 with the codes of glyphs 1 to 3. There is no glyph 3.
+    assert_eq!(encoding_names(&[0, 3, 7, 8, 9]), names(&[(7, "A"), (8, "fi")]));
+    // Format 1 with a supplement that gives string ID 34 a second code.
+    assert_eq!(
+        encoding_names(&[0x81, 1, 7, 1, 1, 20, 0, 34]),
+        names(&[(7, "A"), (8, "fi"), (20, "A")])
+    );
+}
+
+#[test]
+fn cff_encoding_names_need_glyph_names() {
+    assert_eq!(parse_cff_encoding_names(&[]), None);
+    assert_eq!(parse_cff_encoding_names(b"%!PS-AdobeFont-1.0"), None);
+    assert_eq!(parse_cff_encoding_names(&build_minimal_cff(0, 0)), None);
+}
+
 /// Helper: builds a minimal CFF font binary with specified encoding and charset offsets.
 fn build_minimal_cff(encoding_offset: i32, charset_offset: i32) -> Vec<u8> {
     let mut data = vec![1, 0, 4, 1];

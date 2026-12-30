@@ -162,14 +162,58 @@ fn should_keep_two_independently_verified_occurrences_on_one_line() {
 fn should_plan_numeric_ownership_without_changing_the_read() {
     let mut paragraphs = [paragraph("VOU", "VOU")];
     let mut read = "VOU".to_owned();
-    let plan = plan_insert(vec![number("១", 60.0), number("០", 30.0)], &paragraphs, (1.0, 1.0), 100)
-        .expect("valid geometry should produce a plan");
+    let plan = plan_insert(
+        vec![number("១", 60.0), number("០", 30.0)],
+        &paragraphs,
+        &read,
+        (1.0, 1.0),
+        100,
+    )
+    .expect("valid geometry should produce a plan");
     assert_eq!(paragraphs[0].text, "VOU");
     assert_eq!(paragraphs[0].lines[0].segments.len(), 1);
     assert_eq!(read, "VOU");
     assert!(plan.apply(&mut paragraphs, &mut read));
     assert_eq!(paragraphs[0].text, "VOU ០ ១");
     assert_eq!(read, "VOU ០ ១");
+    assert_eq!(paragraphs[0].word_count, 3);
+    let segments = &paragraphs[0].lines[0].segments;
+    assert_eq!(
+        segments.iter().map(|segment| segment.text.as_str()).collect::<Vec<_>>(),
+        ["VOU", "០", "១"]
+    );
+    assert_eq!((segments[1].x, segments[2].x), (30.0, 60.0));
+}
+
+#[test]
+fn should_resolve_page_offsets_after_edits_to_later_paragraphs() {
+    let mut paragraphs = [paragraph("first", "first"), paragraph("second", "second")];
+    paragraphs[1].lines[0].segments[0].y = 100.0;
+    paragraphs[1].lines[0].baseline_y = Some(100.0);
+    let mut later = number("១", 30.0);
+    later.bbox.y = 100.0;
+    later.baseline = 100.0;
+    let mut read = "first\n\nsecond".to_owned();
+    let plan = plan_insert(vec![later, number("០", 60.0)], &paragraphs, &read, (1.0, 1.0), 100)
+        .expect("each number has a unique paragraph");
+    assert!(plan.apply(&mut paragraphs, &mut read));
+    assert_eq!(read, "first ០\n\nsecond ១");
+    assert_eq!(paragraphs[0].text, "first ០");
+    assert_eq!(paragraphs[1].text, "second ១");
+    assert_eq!((paragraphs[0].word_count, paragraphs[1].word_count), (2, 2));
+}
+
+#[test]
+fn should_skip_a_number_when_the_flat_read_has_no_owned_offset() {
+    let mut paragraphs = [paragraph("VOU", "VOU")];
+    let mut read = String::new();
+    let plan = plan_insert(vec![number("០", 30.0)], &paragraphs, &read, (1.0, 1.0), 100)
+        .expect("geometry alone can identify the owner");
+    assert!(!plan.apply(&mut paragraphs, &mut read));
+    assert_eq!(paragraphs[0].text, "VOU");
+    assert_eq!(paragraphs[0].lines[0].segments.len(), 1);
+    assert_eq!(paragraphs[0].word_count, 1);
+    assert!(read.is_empty());
 }
 
 #[test]

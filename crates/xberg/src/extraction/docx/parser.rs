@@ -2312,8 +2312,10 @@ impl TableContext {
     }
 }
 
+mod field_instructions;
 mod hyperlink_occurrence;
 mod references;
+use field_instructions::FieldInstructions;
 use hyperlink_occurrence::ExplicitHyperlink;
 use references::{DocumentReferences, DroppedReferences};
 pub(super) use references::{Place, StoryReferences};
@@ -2778,6 +2780,8 @@ fn apply_fld_char(
                 "end" => {
                     *in_field_instruction = false;
                     toc.field_end();
+                    // The field around this one goes on, and its result has nothing to do with this one.
+                    field_instruction.clear();
                     if let Some(saved) = field_hyperlink_stack.pop() {
                         *current_hyperlink_url = saved;
                     }
@@ -2859,7 +2863,7 @@ fn apply_comment_reference(e: &BytesStart, place: Place, current_run: &mut Optio
 /// How many complex fields (`w:fldChar`) are open: those that began in kept content, and those that
 /// began in content that is read but not kept, such as a tracked deletion. The latter must not act on
 /// the text around them.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct OpenFields {
     kept: usize,
     dropped: usize,
@@ -3907,6 +3911,11 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut in_instr_text = false;
         let mut field_instruction = String::new();
         let mut open_fields = OpenFields::default();
+        let mut instructions = FieldInstructions::default();
+        let mut in_instruction = false;
+        // The length of the open run's text, and `content_read`, when the instruction began.
+        let mut kept_run_text = 0usize;
+        let mut content_before_instruction = 0usize;
         let mut field_hyperlink_stack: Vec<Option<String>> = Vec::new();
         let mut current_hyperlink_url: Option<String> = None;
         let mut hyperlink_scope = ExplicitHyperlink::default();
@@ -3961,14 +3970,16 @@ impl<R: Read + Seek> DocxParser<R> {
         let hidden_text =
             (!self.options.include_hidden_text).then(|| super::hidden_text::HiddenText::new(self.styles.as_ref()));
         let mut run_visibility = super::hidden_text::RunVisibility::default();
+        let mut run_vanishes = false;
         let mut run_symbol_fonts = super::symbol_fonts::RunSymbolFonts::default();
-        let mut run_hidden = false;
         // The open paragraph lost a run to hidden text. Left with no text or equation, it is
         // dropped whole, so it adds no empty paragraph and takes no list number.
         let mut paragraph_lost_hidden_run = false;
 
         loop {
             budget.step()?;
+            // What stands in a field instruction is read but not kept either.
+            let run_hidden = run_vanishes || in_instruction;
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(ref e)) => {
                     budget.enter()?;
@@ -3998,8 +4009,9 @@ impl<R: Read + Seek> DocxParser<R> {
                             }
                             run_symbol_fonts = super::symbol_fonts::RunSymbolFonts::default();
                             current_run = Some(run);
+                            kept_run_text = 0;
                             run_visibility = super::hidden_text::RunVisibility::default();
-                            run_hidden = move_from_depth > 0
+                            run_vanishes = move_from_depth > 0
                                 || run_is_hidden(
                                     hidden_text.as_ref(),
                                     &table_stack,
@@ -4018,6 +4030,9 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "w:fldChar" => {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
+                                if current_paragraph_mut(&mut table_stack, &mut current_paragraph).is_some() {
+                                    instructions.follow(e, reader.get_ref(), &open_fields, budget)?;
+                                }
                                 apply_fld_char(
                                     e,
                                     &mut in_field_instruction,
@@ -4118,7 +4133,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         "m:oMathPara" => {
                             let latex = super::math::collect_and_convert_omath_para(reader, budget)?;
                             content_read += usize::from(!latex.is_empty());
-                            if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() {
+                            if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() && !run_hidden {
                                 let run = Run {
                                     math_latex: Some((latex, true)),
                                     ..Default::default()
@@ -4130,7 +4145,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         "m:oMath" => {
                             let latex = super::math::collect_and_convert_omath(reader, budget)?;
                             content_read += usize::from(!latex.is_empty());
-                            if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() {
+                            if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() && !run_hidden {
                                 let run = Run {
                                     math_latex: Some((latex, false)),
                                     ..Default::default()
@@ -4217,7 +4232,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             if current_run.is_some() && !in_run_property_change && move_from_depth == 0 =>
                         {
                             run_visibility.apply(e);
-                            run_hidden =
+                            run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
                         "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
@@ -4435,6 +4450,9 @@ impl<R: Read + Seek> DocxParser<R> {
                     match name.as_ref() {
                         "w:fldChar" => {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
+                                if current_paragraph_mut(&mut table_stack, &mut current_paragraph).is_some() {
+                                    instructions.follow(e, reader.get_ref(), &open_fields, budget)?;
+                                }
                                 apply_fld_char(
                                     e,
                                     &mut in_field_instruction,
@@ -4461,7 +4479,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             if current_run.is_some() && !in_run_property_change && move_from_depth == 0 =>
                         {
                             run_visibility.apply(e);
-                            run_hidden =
+                            run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
                         "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
@@ -4722,17 +4740,20 @@ impl<R: Read + Seek> DocxParser<R> {
                                     &mut revision_id_counter,
                                 );
                             }
-                            if let Some(run) = current_run.take()
+                            if let Some(mut run) = current_run.take()
                                 && move_from_depth == 0
                                 && !placeholder.active()
                             {
-                                if run_hidden {
-                                    paragraph_lost_hidden_run = true;
+                                if run_vanishes {
+                                    paragraph_lost_hidden_run |= !in_instruction;
                                 } else {
+                                    if in_instruction {
+                                        run.text.truncate(kept_run_text);
+                                    }
                                     push_run_to_current(&mut table_stack, &mut current_paragraph, run);
                                 }
                             }
-                            run_hidden = false;
+                            run_vanishes = false;
                         }
                         "w:p" => {
                             paragraph_mark_deleted = false;
@@ -4964,6 +4985,23 @@ impl<R: Read + Seek> DocxParser<R> {
                 }
                 Err(e) => return Err(e.into()),
                 _ => {}
+            }
+            // An instruction can start or end within a run, whose other text is kept.
+            if instructions.contain(reader.get_ref().len()) != in_instruction {
+                if in_instruction {
+                    if let Some(ref mut run) = current_run {
+                        run.text.truncate(kept_run_text);
+                    }
+                    // Nothing in it counts as contributed, also for a `mc:Choice` that began in it.
+                    content_read = content_before_instruction;
+                    for alternate in &mut alternate_content {
+                        alternate.content_before_choice = alternate.content_before_choice.min(content_read);
+                    }
+                } else {
+                    kept_run_text = current_run.as_ref().map_or(0, |run| run.text.len());
+                    content_before_instruction = content_read;
+                }
+                in_instruction = !in_instruction;
             }
             buf.clear();
         }
@@ -6557,6 +6595,10 @@ mod tests {
     }
 
     fn parse_footnotes_xml(xml: &str) -> Vec<Note> {
+        parse_footnotes_with_budget(xml, &mut SecurityBudget::with_defaults()).unwrap()
+    }
+
+    fn parse_footnotes_with_budget(xml: &str, budget: &mut SecurityBudget) -> Result<Vec<Note>, DocxParseError> {
         let parser_struct = DocxParser {
             archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
             relationships: PartRelationships::default(),
@@ -6565,19 +6607,16 @@ mod tests {
             options: ParseOptions::default(),
         };
         let mut notes = Vec::new();
-        let mut budget = crate::security::SecurityBudget::with_defaults();
         let mut warnings = Vec::new();
-        parser_struct
-            .parse_notes(
-                xml,
-                &mut notes,
-                NoteType::Footnote,
-                &mut DocumentReferences::default(),
-                &mut budget,
-                &mut warnings,
-            )
-            .unwrap();
-        notes
+        parser_struct.parse_notes(
+            xml,
+            &mut notes,
+            NoteType::Footnote,
+            &mut DocumentReferences::default(),
+            budget,
+            &mut warnings,
+        )?;
+        Ok(notes)
     }
 
     #[test]
@@ -7639,6 +7678,261 @@ mod tests {
         let mut doc =
             parse_document(&create_test_docx(&xml), &mut budget, &default_limits()).expect("test body parses");
         doc.paragraphs.remove(0)
+    }
+
+    fn instruction_run(instruction: &str) -> String {
+        format!(r#"<w:r><w:instrText xml:space="preserve"> {instruction} </w:instrText></w:r>"#)
+    }
+
+    fn text_run(text: &str) -> String {
+        format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+    }
+
+    fn field(instruction: &str, result: &str) -> String {
+        let instruction = instruction_run(instruction);
+        format!("{FIELD_BEGIN}{instruction}{FIELD_SEPARATE}{result}{FIELD_END}")
+    }
+
+    #[test]
+    fn the_result_of_a_field_in_an_instruction_is_left_out() {
+        let amount = field("MERGEFIELD Amount", &text_run("1500"));
+        let other = field(
+            "MERGEFIELD Other",
+            r#"<w:r><w:t>555</w:t><w:noBreakHyphen/><w:tab/><w:br/><w:sym w:font="Arial" w:char="0041"/></w:r>
+            <m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"#,
+        );
+        let compare = instruction_run(r#"> 1000 "high" "low""#);
+        let nested = |inner: &str| {
+            let start = instruction_run("IF");
+            let result = text_run("high");
+            format!("{FIELD_BEGIN}{start}{inner}{compare}{FIELD_SEPARATE}{result}{FIELD_END}")
+        };
+        for field in [nested(&amount), nested(&other), nested(&nested(&amount))] {
+            let paragraph = parse_paragraph(&format!("{}{field}{}", text_run("Rate: "), text_run(" now")));
+            assert_eq!(paragraph.to_text(), "Rate: high now", "{field}");
+        }
+    }
+
+    /// Markers, results and the text around them can share a run.
+    #[test]
+    fn the_result_of_a_field_in_an_instruction_is_left_out_of_a_shared_run() {
+        const BEGIN: &str = r#"<w:fldChar w:fldCharType="begin"/>"#;
+        const SEPARATE: &str = r#"<w:fldChar w:fldCharType="separate"/>"#;
+        const END: &str = r#"<w:fldChar w:fldCharType="end"/>"#;
+        let parts = [
+            "<w:t>Größe: </w:t>",
+            BEGIN,
+            "<w:instrText>IF</w:instrText>",
+            BEGIN,
+            "<w:instrText>MERGEFIELD Amount</w:instrText>",
+            SEPARATE,
+            "<w:t>1500</w:t>",
+            END,
+            "<w:instrText>&gt; 1000 \"high\" \"low\"</w:instrText>",
+            SEPARATE,
+            "<w:t>high</w:t>",
+            END,
+            "<w:t> now</w:t>",
+        ];
+        for split in 0..parts.len() {
+            let (first, second) = parts.split_at(split);
+            let run = |parts: &[&str]| format!("<w:r><w:rPr><w:b/></w:rPr>{}</w:r>", parts.concat());
+            let paragraph = parse_paragraph(&format!("{}{}", run(first), run(second)));
+            assert_eq!(paragraph.runs_to_markdown(), "**Größe: high now**", "split at {split}");
+        }
+    }
+
+    /// A link in an instruction must not leave its label to the link after it.
+    #[test]
+    fn a_link_in_an_instruction_is_left_out() {
+        let link = |parts: &[&str]| {
+            let runs: String = parts.iter().map(|text| text_run(text)).collect();
+            format!(r#"<w:hyperlink w:anchor="a">{runs}</w:hyperlink>"#)
+        };
+        let before = link(&["be", "fore"]);
+        let start = instruction_run("IF");
+        let inner = field("REF x", &text_run("5"));
+        let hidden = link(&["o", "l", "d"]);
+        let after = link(&["af", "ter"]);
+        let xml = wrap_body(&format!(
+            "<w:p>{before}{FIELD_BEGIN}{start}{inner}{hidden}{FIELD_SEPARATE}{}{FIELD_END}{after}</w:p>",
+            text_run(" and ")
+        ));
+        let mut budget = SecurityBudget::with_defaults();
+        let (doc, links) = parse_document_with_hyperlinks(&create_test_docx(&xml), &mut budget, &default_limits())
+            .expect("test body parses");
+        let runs = &doc.paragraphs[0].runs;
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(text, "before and after");
+        let labels: Vec<String> = links[&0]
+            .iter()
+            .map(|link| runs[link.clone()].iter().map(|run| run.text.as_str()).collect())
+            .collect();
+        assert_eq!(labels, ["before", "after"]);
+    }
+
+    /// Reading ahead and skipping what is left out count towards the limits like any other reading.
+    #[test]
+    fn a_field_instruction_counts_towards_the_limits() {
+        let start = instruction_run("IF");
+        let paragraph = |inner: &str| {
+            let result = text_run("high");
+            wrap_body(&format!(
+                "<w:p>{FIELD_BEGIN}{start}{inner}{FIELD_SEPARATE}{result}{FIELD_END}</w:p>"
+            ))
+        };
+        let budget = |max_iterations, max_depth| {
+            SecurityBudget::from_limits(&crate::security::SecurityLimits {
+                max_iterations,
+                max_nesting_depth: max_depth,
+                max_xml_depth: max_depth,
+                ..Default::default()
+            })
+        };
+
+        let xml = paragraph(&field("PAGE", &text_run("3")));
+        let mut reader = Reader::from_str(&xml);
+        let mut events = 0;
+        while !matches!(reader.read_event().expect("test body parses"), Event::Eof) {
+            events += 1;
+        }
+        let mut enough = budget(2 * events, 64);
+        assert!(try_parse_xml_with_budget(&xml, &mut enough).is_ok());
+        assert_eq!(probe_remaining_depth(&mut enough, 64), 64);
+        // Enough to read each event once, but not to look ahead too.
+        assert!(matches!(
+            try_parse_xml_with_budget(&xml, &mut budget(events + 1, 64)),
+            Err(DocxParseError::SecurityLimit(_))
+        ));
+
+        // A paragraph in the paragraph doesn't make each later field read ahead again.
+        let nested = format!("<w:p></w:p>{FIELD_BEGIN}").repeat(200);
+        assert!(try_parse_xml_with_budget(&paragraph(&nested), &mut budget(5_000, 64)).is_ok());
+
+        let equation = format!("<m:oMath>{}{}</m:oMath>", "<m:e>".repeat(20), "</m:e>".repeat(20));
+        assert!(try_parse_xml_with_budget(&paragraph(&equation), &mut budget(10_000, 64)).is_ok());
+        assert!(matches!(
+            try_parse_xml_with_budget(&paragraph(&equation), &mut budget(10_000, 16)),
+            Err(DocxParseError::SecurityLimit(_))
+        ));
+    }
+
+    #[test]
+    fn a_field_outside_of_a_paragraph_does_not_read_ahead() {
+        let note = format!(
+            r#"<w:footnote w:id="2"><w:p>{}</w:p>{FIELD_BEGIN}</w:footnote>"#,
+            text_run("x")
+        );
+        let xml = format!("<w:footnotes>{}</w:footnotes>", note.repeat(10));
+        let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits {
+            max_iterations: 200,
+            ..Default::default()
+        });
+        assert_eq!(parse_footnotes_with_budget(&xml, &mut budget).unwrap().len(), 10);
+    }
+
+    #[test]
+    fn a_field_instruction_keeps_the_limits_for_tokens_and_depth() {
+        let limits = crate::security::SecurityLimits {
+            max_iterations: 90,
+            max_nesting_depth: 16,
+            max_entity_length: 8,
+            ..Default::default()
+        };
+        let error = |instruction: &str| {
+            let xml = wrap_body(&format!(
+                "<w:p>{FIELD_BEGIN}{instruction}{FIELD_SEPARATE}{FIELD_END}</w:p>"
+            ));
+            match try_parse_xml_with_budget(&xml, &mut SecurityBudget::from_limits(&limits)) {
+                Err(DocxParseError::SecurityLimit(message)) => message,
+                other => panic!("{other:?}"),
+            }
+        };
+        let token = error(&field("REF x", &text_run("123456789")));
+        assert_eq!(token, SecurityError::EntityTooLong { length: 9, max: 8 }.to_string());
+        // Reading ahead stops at the depth limit, not when it runs out of iterations, and what follows
+        // the paragraph is as deep as before.
+        let nested = |depth| format!("{}{}", "<w:x>".repeat(depth), "</w:x>".repeat(depth));
+        let next = format!("{FIELD_SEPARATE}{FIELD_END}</w:p>{}<w:p>", nested(15));
+        for instruction in [nested(100), next] {
+            let too_deep = SecurityError::NestingTooDeep { depth: 17, max: 16 };
+            assert_eq!(error(&instruction), too_deep.to_string(), "{instruction}");
+        }
+    }
+
+    /// A deleted `end` closes the inner field, as it does for its link, but a deleted `begin` opens none.
+    #[test]
+    fn a_field_in_an_instruction_can_have_its_end_in_a_deletion() {
+        let deleted = |mark: &str| format!(r#"<w:del w:id="1" w:author="A">{mark}</w:del>"#);
+        let inner = format!("{FIELD_BEGIN}{FIELD_SEPARATE}{}", text_run("1500"));
+        let result = text_run("high");
+        for inner in [
+            format!("{inner}{}", deleted(FIELD_END)),
+            format!("{inner}{FIELD_END}{}", deleted(FIELD_BEGIN)),
+        ] {
+            let paragraph = parse_paragraph(&format!("{FIELD_BEGIN}{inner}{FIELD_SEPARATE}{result}{FIELD_END}"));
+            assert_eq!(paragraph.to_text(), "high", "{inner}");
+        }
+    }
+
+    /// The paragraph stays, unlike one that is left empty by hidden text.
+    #[test]
+    fn an_insertion_in_an_instruction_keeps_its_revision_text() {
+        let inserted = format!(r#"<w:ins w:id="7" w:author="A">{}</w:ins>"#, text_run("1500"));
+        let inner = field("REF x", &inserted);
+        let doc = parse_xml(&wrap_body(&format!(
+            "<w:p>{FIELD_BEGIN}{inner}{FIELD_SEPARATE}{FIELD_END}</w:p>"
+        )));
+        assert_eq!(doc.paragraphs.len(), 1);
+        assert_eq!(doc.paragraphs[0].to_text(), "");
+        let added = crate::types::revisions::DiffLine::Added("1500".to_string());
+        assert_eq!(doc.revisions[0].delta.content, [added]);
+    }
+
+    #[test]
+    fn a_result_does_not_get_the_link_of_a_field_in_the_instruction() {
+        let start = instruction_run("IF");
+        let inner = field(r#"HYPERLINK "https://a.example""#, &text_run("5"));
+        let result = text_run("high");
+        let paragraph = parse_paragraph(&format!(
+            "{FIELD_BEGIN}{start}{inner}{FIELD_SEPARATE}{result}{FIELD_END}"
+        ));
+        assert_eq!(links(&paragraph), [("high", None)]);
+    }
+
+    #[test]
+    fn a_field_in_a_result_is_kept() {
+        let page = field("PAGE", &text_run("3"));
+        let paragraph = parse_paragraph(&field("IF 1 = 1", &format!("{}{page}", text_run("Page "))));
+        assert_eq!(paragraph.to_text(), "Page 3");
+    }
+
+    /// Without a separator Word shows the inner result (`GOTOBUTTON`), or the file is damaged.
+    #[test]
+    fn a_field_in_an_instruction_without_a_separator_is_kept() {
+        let inner = field("REF x", &text_run("(2.3)"));
+        let start = instruction_run("GOTOBUTTON x");
+        for outer_end in [FIELD_END, ""] {
+            let paragraph = parse_paragraph(&format!(
+                "{}{FIELD_BEGIN}{start}{inner}{outer_end}{}",
+                text_run("see "),
+                text_run(" here")
+            ));
+            assert_eq!(paragraph.to_text(), "see (2.3) here", "{outer_end}");
+        }
+    }
+
+    #[test]
+    fn a_field_that_never_ends_does_not_remove_text_of_later_paragraphs() {
+        let start = instruction_run("IF");
+        let page = field("PAGE", &text_run("3"));
+        let xml = wrap_body(&format!(
+            "<w:p>{FIELD_BEGIN}{start}{page}</w:p><w:p>{}{page}{FIELD_SEPARATE}{}</w:p>",
+            text_run("Terms "),
+            text_run(" pages")
+        ));
+        let doc = parse_xml(&xml);
+        assert_eq!(doc.paragraphs[1].to_text(), "Terms 3 pages");
     }
 
     #[test]
@@ -10197,6 +10491,54 @@ mod tests {
             "<w:t>\u{1F60A}</w:t>",
         );
         assert_eq!(doc.paragraphs[0].to_text(), "\u{1F60A}");
+    }
+
+    #[test]
+    fn a_fallback_is_read_when_its_choice_gives_only_a_field_instruction() {
+        const BEGIN: &str = r#"<w:fldChar w:fldCharType="begin"/>"#;
+        const SEPARATE: &str = r#"<w:fldChar w:fldCharType="separate"/>"#;
+        const END: &str = r#"<w:fldChar w:fldCharType="end"/>"#;
+        for hidden in ["<w:t>1500</w:t>", "<w:noBreakHyphen/>"] {
+            let doc = alternate_content_paragraph(
+                &format!("{BEGIN}{BEGIN}{SEPARATE}{hidden}{END}{SEPARATE}{END}"),
+                "<w:t>fallback</w:t>",
+            );
+            assert_eq!(doc.paragraphs[0].to_text(), "fallback", "{hidden}");
+        }
+    }
+
+    /// A field can begin before the choice, but nothing in the fallback belongs to a field outside of it.
+    #[test]
+    fn a_field_is_matched_with_the_choice_and_not_with_the_fallback() {
+        let choice_and_fallback = |choice: &str, fallback: &str| {
+            format!(
+                "<mc:AlternateContent><mc:Choice>{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"
+            )
+        };
+        let inner = field("REF x", &text_run("3"));
+        let backup = format!("{FIELD_SEPARATE}{}", text_run("backup"));
+        let button = choice_and_fallback(&inner, &backup);
+        let paragraph = parse_paragraph(&format!("{FIELD_BEGIN}{button}{FIELD_END}"));
+        assert_eq!(paragraph.to_text(), "3");
+
+        let result = choice_and_fallback(&format!("{FIELD_SEPARATE}{}", text_run("high")), &backup);
+        let paragraph = parse_paragraph(&format!("{FIELD_BEGIN}{inner}{result}{FIELD_END}"));
+        assert_eq!(paragraph.to_text(), "high");
+    }
+
+    /// The separator can stand in a choice of its own, after what counted in the instruction.
+    #[test]
+    fn a_choice_around_a_field_instruction_counts_only_what_is_shown() {
+        const BEGIN: &str = r#"<w:fldChar w:fldCharType="begin"/>"#;
+        const SEPARATE: &str = r#"<w:fldChar w:fldCharType="separate"/>"#;
+        const END: &str = r#"<w:fldChar w:fldCharType="end"/>"#;
+        for (result, expected) in [("", "fallback"), ("<w:t>result</w:t>", "result")] {
+            let inner = format!(
+                r#"<mc:AlternateContent><mc:Choice Requires="x">{SEPARATE}{result}{END}</mc:Choice></mc:AlternateContent>"#
+            );
+            let doc = alternate_content_paragraph(&format!("{BEGIN}<w:noBreakHyphen/>{inner}"), "<w:t>fallback</w:t>");
+            assert_eq!(doc.paragraphs[0].to_text(), expected, "{result}");
+        }
     }
 
     #[test]
