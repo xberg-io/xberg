@@ -118,6 +118,8 @@ jobs:
                       if any(match is None for match in matches):
                           raise ValueError(f"line receipt missing {key}")
                       counts[key] = sum(int(match.group(1)) for match in matches if match is not None)
+              if counts["accepted"] > counts["attempted"]:
+                  raise ValueError("accepted merge without a retry attempt")
               if counts["line_reads"] > counts["thresholded_rasters"]:
                   raise ValueError("line receipt without a thresholded raster")
               for action in actions:
@@ -161,6 +163,8 @@ jobs:
                       print(f"reference_words={sum(truth.values())}")
                       for label, extra in (
                           ("default", {}),
+                          ("threshold1", {"tesseract_config": {"thresholding_method": 1}}),
+                          ("threshold2", {"tesseract_config": {"thresholding_method": 2}}),
                           ("psm11", {"tesseract_config": {"psm": 11}}),
                           ("psm3", {"tesseract_config": {"psm": 3}}),
                       ):
