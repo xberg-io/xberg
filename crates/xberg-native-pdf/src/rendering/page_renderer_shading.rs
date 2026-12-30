@@ -7,6 +7,7 @@ use crate::content::graphics_state::GraphicsState;
 use crate::document::PdfDocument;
 use crate::error::Result;
 use crate::object::Object;
+use crate::rendering::mesh_shading::{MeshShadingSource, render_mesh_shading};
 use crate::rendering::{device_bounds_miss_pixmap, device_bounds_rasterizable, guarded_mask_fill_path};
 use std::collections::HashMap;
 use tiny_skia::{PathBuilder, Pixmap, Transform};
@@ -162,13 +163,15 @@ impl PageRenderer {
                     let cs = resolved_cs.as_ref()?;
                     self.pipeline_resolve_components(doc, &self.color_spaces, cs, comps, gs.fill_alpha)
                 };
-                crate::rendering::mesh_shading::render_mesh_shading(
+                render_mesh_shading(
                     pixmap,
-                    &shading,
-                    shading_obj,
-                    shading_type,
+                    MeshShadingSource {
+                        dictionary: &shading,
+                        object: shading_obj,
+                        shading_type,
+                        document: doc,
+                    },
                     transform,
-                    doc,
                     clip_mask,
                     &resolve_color,
                 )

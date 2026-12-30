@@ -261,7 +261,7 @@ fn eval_type2_exponential(
     let c1 = func_dict.get("C1").and_then(|o| o.as_array());
     let pow = if n == 1.0 { tint } else { tint.powf(n) };
     let mut out = [0.0f32; 4];
-    for j in 0..4 {
+    for (j, channel) in out.iter_mut().enumerate() {
         let c0j = c0
             .and_then(|a| a.get(j))
             .and_then(|o| o.as_real().or_else(|| o.as_integer().map(|i| i as f64)))
@@ -270,7 +270,7 @@ fn eval_type2_exponential(
             .and_then(|a| a.get(j))
             .and_then(|o| o.as_real().or_else(|| o.as_integer().map(|i| i as f64)))
             .unwrap_or(if j == 3 { 0.0 } else { 1.0 }) as f32;
-        out[j] = (c0j + pow * (c1j - c0j)).clamp(0.0, 1.0);
+        *channel = (c0j + pow * (c1j - c0j)).clamp(0.0, 1.0);
     }
     Some(out)
 }

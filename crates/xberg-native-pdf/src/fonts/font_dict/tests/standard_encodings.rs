@@ -202,7 +202,7 @@ fn test_symbol_encoding_greek_uppercase() {
 
 #[test]
 fn test_symbol_encoding_math_operators() {
-    assert_eq!(symbol_encoding_lookup(0xE1), Some('∑'));
+    assert_eq!(symbol_encoding_lookup(0xE5), Some('∑'));
     assert_eq!(symbol_encoding_lookup(0xF2), Some('∫'));
     assert_eq!(symbol_encoding_lookup(0xD6), Some('√'));
     assert_eq!(symbol_encoding_lookup(0xB1), Some('±'));
@@ -220,6 +220,66 @@ fn test_symbol_encoding_punctuation() {
     assert_eq!(symbol_encoding_lookup(0x20), Some(' '));
     assert_eq!(symbol_encoding_lookup(0x2B), Some('+'));
     assert_eq!(symbol_encoding_lookup(0x2D), Some('−'));
+}
+
+/// Check `lookup` against rows of a code chart. Each row starts at its code, and a space
+/// other than the one at 0x20 is a code without a glyph.
+fn assert_code_chart(lookup: fn(u8) -> Option<char>, rows: &[(u8, &str)]) {
+    let mut expected = [None; 256];
+    for &(first, row) in rows {
+        for (offset, glyph) in row.chars().enumerate() {
+            let code = usize::from(first) + offset;
+            expected[code] = Some(glyph).filter(|&glyph| glyph != ' ' || code == 0x20);
+        }
+    }
+    for code in 0..=255u8 {
+        assert_eq!(lookup(code), expected[usize::from(code)], "code 0x{code:02X}");
+    }
+}
+
+/// The chart of ISO 32000-1, Annex D.5.
+#[test]
+fn symbol_encoding_follows_the_standard() {
+    assert_code_chart(
+        symbol_encoding_lookup,
+        &[
+            (0x20, " !∀#∃%&∋()∗+,−./"),
+            (0x30, "0123456789:;<=>?"),
+            (0x40, "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ"),
+            (0x50, "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_"),
+            (0x60, "‾αβχδεφγηιϕκλμνο"),
+            (0x70, "πθρστυϖωξψζ{|}∼"),
+            (0xA0, "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓"),
+            (0xB0, "°±″≥×∝∂•÷≠≡≈…⏐⎯↵"),
+            (0xC0, "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉"),
+            (0xD0, "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓"),
+            (0xE0, "◊〈®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪"),
+            (0xF0, " 〉∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭"),
+        ],
+    );
+}
+
+/// The chart of ISO 32000-1, Annex D.6.
+#[test]
+fn zapf_dingbats_encoding_follows_the_standard() {
+    assert_code_chart(
+        zapf_dingbats_encoding_lookup,
+        &[
+            (0x20, " ✁✂✃✄☎✆✇✈✉☛☞✌✍✎✏"),
+            (0x30, "✐✑✒✓✔✕✖✗✘✙✚✛✜✝✞✟"),
+            (0x40, "✠✡✢✣✤✥✦✧★✩✪✫✬✭✮✯"),
+            (0x50, "✰✱✲✳✴✵✶✷✸✹✺✻✼✽✾✿"),
+            (0x60, "❀❁❂❃❄❅❆❇❈❉❊❋●❍■❏"),
+            (0x70, "❐❑❒▲▼◆❖◗❘❙❚❛❜❝❞"),
+            (0x80, "❨❩❪❫❬❭❮❯❰❱❲❳❴❵"),
+            (0xA0, " ❡❢❣❤❥❦❧♣♦♥♠①②③④"),
+            (0xB0, "⑤⑥⑦⑧⑨⑩❶❷❸❹❺❻❼❽❾❿"),
+            (0xC0, "➀➁➂➃➄➅➆➇➈➉➊➋➌➍➎➏"),
+            (0xD0, "➐➑➒➓➔→↔↕➘➙➚➛➜➝➞➟"),
+            (0xE0, "➠➡➢➣➤➥➦➧➨➩➪➫➬➭➮➯"),
+            (0xF0, " ➱➲➳➴➵➶➷➸➹➺➻➼➽➾"),
+        ],
+    );
 }
 
 #[test]
@@ -240,7 +300,7 @@ fn test_zapf_dingbats_common() {
 #[test]
 fn test_zapf_dingbats_geometric() {
     assert_eq!(zapf_dingbats_encoding_lookup(0x6C), Some('●'));
-    assert_eq!(zapf_dingbats_encoding_lookup(0x6F), Some('■'));
+    assert_eq!(zapf_dingbats_encoding_lookup(0x6E), Some('■'));
 }
 
 /// ZapfDingbats circled-digit ranges (Annex D.6); codes in hex of the
@@ -615,6 +675,7 @@ fn test_char_to_unicode_symbol_font() {
         f.encoding = Encoding::Standard("SymbolicBuiltIn".to_string());
     });
     assert_eq!(font.char_to_unicode(0x61), Some("α".to_string()));
+    assert_eq!(font.char_to_unicode(0xB4), Some("×".to_string()));
     assert_eq!(font.char_to_unicode(0x53), Some("Σ".to_string()));
     assert_eq!(font.char_to_unicode(0xF2), Some("∫".to_string()));
 }

@@ -51,9 +51,14 @@ struct Format4Segment {
 pub struct TrueTypeCMap {
     /// Mapping from Glyph ID to Unicode character
     gid_to_unicode: Arc<HashMap<u16, char>>,
+    /// Whether `gid_to_unicode` comes from a Unicode subtable. The characters of a `(3,0)` or
+    /// `(1,0)` subtable are only the codes of the glyphs.
+    is_unicode: bool,
     /// Content-byte → GID, from a `(3,0)`/`(1,0)` subtable. Empty unless the
     /// font is symbolic-style; lets decode do byte→GID before GID→Unicode.
     symbol_code_to_gid: Arc<HashMap<u32, u16>>,
+    /// Whether `symbol_code_to_gid` comes from a `(3,0)` subtable.
+    has_symbol_subtable: bool,
 }
 
 impl TrueTypeCMap {
@@ -139,11 +144,15 @@ impl TrueTypeCMap {
         cursor.set_position(subtable_start);
         let gid_to_unicode = Self::parse_cmap_subtable(&mut cursor)?;
 
+        // Symbolic fonts index glyphs by content byte, not GID — build
+        // byte→GID from the (3,0)/(1,0) subtable so decode can do that hop. ~keep
+        let (symbol_code_to_gid, has_symbol_subtable) = Self::build_symbol_code_to_gid(data);
+
         Ok(TrueTypeCMap {
             gid_to_unicode: Arc::new(gid_to_unicode),
-            // Symbolic fonts index glyphs by content byte, not GID — build
-            // byte→GID from the (3,0)/(1,0) subtable so decode can do that hop. ~keep
-            symbol_code_to_gid: Arc::new(Self::build_symbol_code_to_gid(data)),
+            is_unicode: platform_id == 0 || (platform_id == 3 && matches!(encoding_id, 1 | 10)),
+            symbol_code_to_gid: Arc::new(symbol_code_to_gid),
+            has_symbol_subtable,
         })
     }
 
@@ -151,15 +160,16 @@ impl TrueTypeCMap {
     /// Macintosh cmap subtable, resolving the `0xF000` symbol-PUA offset at build
     /// time. Reuses `ttf-parser` (already a dependency). Empty when the font has
     /// no such subtable or fails to parse — decode then treats the byte as a GID.
-    fn build_symbol_code_to_gid(data: &[u8]) -> HashMap<u32, u16> {
+    /// The flag says whether the map comes from the `(3,0)` subtable.
+    fn build_symbol_code_to_gid(data: &[u8]) -> (HashMap<u32, u16>, bool) {
         use skrifa::raw::{TableProvider, tables::cmap::PlatformId};
 
         let mut map = HashMap::new();
         let Ok(font) = skrifa::raw::FontRef::new(data) else {
-            return map;
+            return (map, false);
         };
         let Ok(cmap) = font.cmap() else {
-            return map;
+            return (map, false);
         };
 
         // (3,0) is the Windows symbol encoding and wins outright; (1,0) Mac
@@ -193,7 +203,8 @@ impl TrueTypeCMap {
                 }
             }
         }
-        map
+        let has_symbol_subtable = best == 2 && !map.is_empty();
+        (map, has_symbol_subtable)
     }
 
     /// Content-byte → GID via the font's symbol/Mac cmap. `None` when the font
@@ -205,6 +216,40 @@ impl TrueTypeCMap {
     /// Get Unicode character for a glyph ID
     pub fn get_unicode(&self, gid: u16) -> Option<char> {
         self.gid_to_unicode.get(&gid).copied()
+    }
+
+    /// Whether [`Self::get_unicode`] gives the characters of a Unicode subtable.
+    pub(crate) fn is_unicode(&self) -> bool {
+        self.is_unicode
+    }
+
+    /// Whether a symbol or Mac subtable says which glyphs the content bytes draw.
+    pub(crate) fn maps_codes(&self) -> bool {
+        !self.symbol_code_to_gid.is_empty()
+    }
+
+    /// Whether a symbol subtable, `(3,0)`, says which glyphs the content bytes draw.
+    pub(crate) fn has_symbol_subtable(&self) -> bool {
+        self.has_symbol_subtable
+    }
+
+    /// Whether a Unicode subtable of the font lists `character`. [`Self::get_unicode`] can't tell
+    /// this, because it keeps only one of the characters that share a glyph.
+    pub(crate) fn unicode_subtable_lists(data: &[u8], character: char) -> bool {
+        use skrifa::raw::{TableProvider, tables::cmap::PlatformId};
+
+        let Ok(cmap) = skrifa::raw::FontRef::new(data).and_then(|font| font.cmap()) else {
+            return false;
+        };
+        cmap.encoding_records()
+            .iter()
+            .filter(|record| match record.platform_id() {
+                PlatformId::Unicode => true,
+                PlatformId::Windows => matches!(record.encoding_id(), 1 | 10),
+                _ => false,
+            })
+            .filter_map(|record| record.subtable(cmap.offset_data()).ok())
+            .any(|subtable| subtable.map_codepoint(character).is_some())
     }
 
     /// Get the number of glyph mappings
@@ -421,8 +466,8 @@ impl TrueTypeCMap {
         seg_count: usize,
     ) -> Result<(Vec<u16>, Vec<u16>, Vec<i16>, Vec<u16>, Vec<u16>), String> {
         let mut end_codes = vec![0u16; seg_count];
-        for i in 0..seg_count {
-            end_codes[i] = cursor
+        for (i, entry) in end_codes.iter_mut().enumerate() {
+            *entry = cursor
                 .read_u16::<BigEndian>()
                 .map_err(|e| format!("Failed to read endCode[{}]: {}", i, e))?;
         }
@@ -436,22 +481,22 @@ impl TrueTypeCMap {
         }
 
         let mut start_codes = vec![0u16; seg_count];
-        for i in 0..seg_count {
-            start_codes[i] = cursor
+        for (i, entry) in start_codes.iter_mut().enumerate() {
+            *entry = cursor
                 .read_u16::<BigEndian>()
                 .map_err(|e| format!("Failed to read startCode[{}]: {}", i, e))?;
         }
 
         let mut id_deltas = vec![0i16; seg_count];
-        for i in 0..seg_count {
-            id_deltas[i] = cursor
+        for (i, entry) in id_deltas.iter_mut().enumerate() {
+            *entry = cursor
                 .read_i16::<BigEndian>()
                 .map_err(|e| format!("Failed to read idDelta[{}]: {}", i, e))?;
         }
 
         let mut id_range_offsets = vec![0u16; seg_count];
-        for i in 0..seg_count {
-            id_range_offsets[i] = cursor
+        for (i, entry) in id_range_offsets.iter_mut().enumerate() {
+            *entry = cursor
                 .read_u16::<BigEndian>()
                 .map_err(|e| format!("Failed to read idRangeOffset[{}]: {}", i, e))?;
         }
