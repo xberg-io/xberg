@@ -857,9 +857,6 @@ Future<PptxAppProperties> createPptxAppPropertiesFromJson({
   required String json,
 }) => RustLib.instance.api.crateCreatePptxAppPropertiesFromJson(json: json);
 
-Future<SecurityLimits> createSecurityLimitsFromJson({required String json}) =>
-    RustLib.instance.api.crateCreateSecurityLimitsFromJson(json: json);
-
 Future<OcrBackendCapabilities> createOcrBackendCapabilitiesFromJson({
   required String json,
 }) =>
@@ -1365,6 +1362,9 @@ Future<Translation> createTranslationFromJson({required String json}) =>
 
 Future<ExtractedUri> createExtractedUriFromJson({required String json}) =>
     RustLib.instance.api.crateCreateExtractedUriFromJson(json: json);
+
+Future<SecurityLimits> createSecurityLimitsFromJson({required String json}) =>
+    RustLib.instance.api.crateCreateSecurityLimitsFromJson(json: json);
 
 Future<DetectResponse> createDetectResponseFromJson({required String json}) =>
     RustLib.instance.api.crateCreateDetectResponseFromJson(json: json);
@@ -1910,13 +1910,13 @@ Future<OcrBackendDartImpl> createOcrBackendDartImpl({
 /// Register a Dart implementation as a `OcrBackend` plugin.
 ///
 /// Forwards the `Arc<dyn OcrBackend>` wrapped by `OcrBackendDartImpl` to
-/// `xberg::plugins::registry::get_ocr_backend_registry()`. Errors from the host registry are stringified
+/// `xberg::plugins::registry::r#get_ocr_backend_registry()`. Errors from the host registry are stringified
 /// for FRB transport.
 Future<void> registerOcrBackend({required OcrBackendDartImpl impl}) =>
     RustLib.instance.api.crateRegisterOcrBackend(impl: impl);
 
 /// Unregister a previously-registered `OcrBackend` plugin by name.
-/// Removes the plugin from `xberg::plugins::registry::get_ocr_backend_registry()` and stringifies any host error.
+/// Removes the plugin from `xberg::plugins::registry::r#get_ocr_backend_registry()` and stringifies any host error.
 Future<void> unregisterOcrBackend({required String name}) =>
     RustLib.instance.api.crateUnregisterOcrBackend(name: name);
 
@@ -1951,13 +1951,13 @@ Future<PostProcessorDartImpl> createPostProcessorDartImpl({
 /// Register a Dart implementation as a `PostProcessor` plugin.
 ///
 /// Forwards the `Arc<dyn PostProcessor>` wrapped by `PostProcessorDartImpl` to
-/// `xberg::plugins::registry::get_post_processor_registry()`. Errors from the host registry are stringified
+/// `xberg::plugins::registry::r#get_post_processor_registry()`. Errors from the host registry are stringified
 /// for FRB transport.
 Future<void> registerPostProcessor({required PostProcessorDartImpl impl}) =>
     RustLib.instance.api.crateRegisterPostProcessor(impl: impl);
 
 /// Unregister a previously-registered `PostProcessor` plugin by name.
-/// Removes the plugin from `xberg::plugins::registry::get_post_processor_registry()` and stringifies any host error.
+/// Removes the plugin from `xberg::plugins::registry::r#get_post_processor_registry()` and stringifies any host error.
 Future<void> unregisterPostProcessor({required String name}) =>
     RustLib.instance.api.crateUnregisterPostProcessor(name: name);
 
@@ -2034,14 +2034,14 @@ Future<DocumentExtractorDartImpl> createDocumentExtractorDartImpl({
 /// Register a Dart implementation as a `DocumentExtractor` plugin.
 ///
 /// Forwards the `Arc<dyn DocumentExtractor>` wrapped by `DocumentExtractorDartImpl` to
-/// `xberg::plugins::registry::get_document_extractor_registry()`. Errors from the host registry are stringified
+/// `xberg::plugins::registry::r#get_document_extractor_registry()`. Errors from the host registry are stringified
 /// for FRB transport.
 Future<void> registerDocumentExtractor({
   required DocumentExtractorDartImpl impl,
 }) => RustLib.instance.api.crateRegisterDocumentExtractor(impl: impl);
 
 /// Unregister a previously-registered `DocumentExtractor` plugin by name.
-/// Removes the plugin from `xberg::plugins::registry::get_document_extractor_registry()` and stringifies any host error.
+/// Removes the plugin from `xberg::plugins::registry::r#get_document_extractor_registry()` and stringifies any host error.
 Future<void> unregisterDocumentExtractor({required String name}) =>
     RustLib.instance.api.crateUnregisterDocumentExtractor(name: name);
 
@@ -2073,14 +2073,14 @@ Future<EmbeddingBackendDartImpl> createEmbeddingBackendDartImpl({
 /// Register a Dart implementation as a `EmbeddingBackend` plugin.
 ///
 /// Forwards the `Arc<dyn EmbeddingBackend>` wrapped by `EmbeddingBackendDartImpl` to
-/// `xberg::plugins::registry::get_embedding_backend_registry()`. Errors from the host registry are stringified
+/// `xberg::plugins::registry::r#get_embedding_backend_registry()`. Errors from the host registry are stringified
 /// for FRB transport.
 Future<void> registerEmbeddingBackend({
   required EmbeddingBackendDartImpl impl,
 }) => RustLib.instance.api.crateRegisterEmbeddingBackend(impl: impl);
 
 /// Unregister a previously-registered `EmbeddingBackend` plugin by name.
-/// Removes the plugin from `xberg::plugins::registry::get_embedding_backend_registry()` and stringifies any host error.
+/// Removes the plugin from `xberg::plugins::registry::r#get_embedding_backend_registry()` and stringifies any host error.
 Future<void> unregisterEmbeddingBackend({required String name}) =>
     RustLib.instance.api.crateUnregisterEmbeddingBackend(name: name);
 
@@ -2147,13 +2147,13 @@ Future<RerankerBackendDartImpl> createRerankerBackendDartImpl({
 /// Register a Dart implementation as a `RerankerBackend` plugin.
 ///
 /// Forwards the `Arc<dyn RerankerBackend>` wrapped by `RerankerBackendDartImpl` to
-/// `xberg::plugins::registry::get_reranker_backend_registry()`. Errors from the host registry are stringified
+/// `xberg::plugins::registry::r#get_reranker_backend_registry()`. Errors from the host registry are stringified
 /// for FRB transport.
 Future<void> registerRerankerBackend({required RerankerBackendDartImpl impl}) =>
     RustLib.instance.api.crateRegisterRerankerBackend(impl: impl);
 
 /// Unregister a previously-registered `RerankerBackend` plugin by name.
-/// Removes the plugin from `xberg::plugins::registry::get_reranker_backend_registry()` and stringifies any host error.
+/// Removes the plugin from `xberg::plugins::registry::r#get_reranker_backend_registry()` and stringifies any host error.
 Future<void> unregisterRerankerBackend({required String name}) =>
     RustLib.instance.api.crateUnregisterRerankerBackend(name: name);
 
@@ -2183,14 +2183,14 @@ Future<TokenizerBackendDartImpl> createTokenizerBackendDartImpl({
 /// Register a Dart implementation as a `TokenizerBackend` plugin.
 ///
 /// Forwards the `Arc<dyn TokenizerBackend>` wrapped by `TokenizerBackendDartImpl` to
-/// `xberg::plugins::registry::get_tokenizer_backend_registry()`. Errors from the host registry are stringified
+/// `xberg::plugins::registry::r#get_tokenizer_backend_registry()`. Errors from the host registry are stringified
 /// for FRB transport.
 Future<void> registerTokenizerBackend({
   required TokenizerBackendDartImpl impl,
 }) => RustLib.instance.api.crateRegisterTokenizerBackend(impl: impl);
 
 /// Unregister a previously-registered `TokenizerBackend` plugin by name.
-/// Removes the plugin from `xberg::plugins::registry::get_tokenizer_backend_registry()` and stringifies any host error.
+/// Removes the plugin from `xberg::plugins::registry::r#get_tokenizer_backend_registry()` and stringifies any host error.
 Future<void> unregisterTokenizerBackend({required String name}) =>
     RustLib.instance.api.crateUnregisterTokenizerBackend(name: name);
 
@@ -4951,6 +4951,17 @@ class ConversionOptions {
   /// generated bindings keep every earlier positional constructor argument in place.
   final String underlineSymbol;
 
+  /// Keep the destination of a link inside `<pre>`: `[text](url)` in the code block.
+  ///
+  /// Default `false`: a link in a code block writes its text only. The link syntax is text of
+  /// the code, so a Markdown reader shows it and makes no link of it. The destination is
+  /// written inline, whatever `link_style` is, and the link `title` is left out. White space,
+  /// control characters, `<`, `>`, backticks and unbalanced parentheses of the destination are
+  /// percent-encoded. A link with no text, with its address as its text, or with a data URI that
+  /// `inline_data_media` removes writes its text only. Inline `<code>` outside `<pre>` and
+  /// plain text output do not change.
+  final bool preserveLinksInPre;
+
   ConversionOptions({
     this.headingStyle = HeadingStyle.atx,
     this.listIndentType = ListIndentType.spaces,
@@ -5003,6 +5014,7 @@ class ConversionOptions {
     this.tierStrategy = TierStrategy.auto,
     this.baseUrl = null,
     this.underlineSymbol = "",
+    this.preserveLinksInPre = false,
   }) : listIndentWidth = listIndentWidth ?? PlatformInt64Util.from(2),
        wrapWidth = wrapWidth ?? PlatformInt64Util.from(80),
        maxImageSize = maxImageSize ?? BigInt.from(5242880);
@@ -5059,7 +5071,8 @@ class ConversionOptions {
       dataAsElements.hashCode ^
       tierStrategy.hashCode ^
       baseUrl.hashCode ^
-      underlineSymbol.hashCode;
+      underlineSymbol.hashCode ^
+      preserveLinksInPre.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -5116,7 +5129,8 @@ class ConversionOptions {
           dataAsElements == other.dataAsElements &&
           tierStrategy == other.tierStrategy &&
           baseUrl == other.baseUrl &&
-          underlineSymbol == other.underlineSymbol;
+          underlineSymbol == other.underlineSymbol &&
+          preserveLinksInPre == other.preserveLinksInPre;
 }
 
 /// Origin corner of a coordinate frame's y axis.

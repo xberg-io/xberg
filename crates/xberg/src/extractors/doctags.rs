@@ -4,8 +4,8 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::internal::InternalDocument;
 use async_trait::async_trait;
 

@@ -54,6 +54,7 @@
 #define XBERG_FEATURE_SCEPTRE_OCR 1
 #define XBERG_FEATURE_SPARSE_EMBEDDINGS 1
 #define XBERG_FEATURE_SPARSE_EMBEDDING_PRESETS 1
+#define XBERG_FEATURE_SQLITE 1
 #define XBERG_FEATURE_STATIC_EMBEDDINGS 1
 #define XBERG_FEATURE_STOPWORDS 1
 #define XBERG_FEATURE_STRUCTURED 1
@@ -7252,6 +7253,13 @@ char *xberg_conversion_options_base_url(XbergHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_conversion_options_underline_symbol(XbergHandle handle);
+
+/**
+ * Get the `preserve_links_in_pre` field from a `ConversionOptions`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_conversion_options_preserve_links_in_pre(XbergHandle handle);
 
 /**
  * Create a `CoreProperties` from a JSON string. Returns null on failure.
