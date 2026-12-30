@@ -2,7 +2,10 @@
 //! finds. A word that both reads hold at one place prints once (#4836).
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 
-use xberg::{ExtractInput, ExtractionConfig, ImageExtractionConfig, OcrConfig, OutputFormat, types::ExtractionMethod};
+use xberg::{
+    ExtractInput, ExtractionConfig, ImageExtractionConfig, OcrConfig, OcrElementConfig, OutputFormat,
+    types::ExtractionMethod,
+};
 
 /// The typed lines of both pages.
 const TYPED: [&str; 3] = [
@@ -92,15 +95,45 @@ async fn a_line_that_the_read_of_the_page_reads_too_prints_once() {
 #[tokio::test]
 async fn a_line_that_the_read_of_a_moved_page_reads_too_prints_once() {
     for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
-        let pdf = include_bytes!(
-            "fixtures/ocr/picture_beside_page_read_4836/scan_and_readable_line_on_a_moved_page.pdf"
-        );
+        let pdf =
+            include_bytes!("fixtures/ocr/picture_beside_page_read_4836/scan_and_readable_line_on_a_moved_page.pdf");
         let (text, method) = read(pdf, output_format).await;
         assert_eq!(method, Some(ExtractionMethod::Mixed), "OCR must read the page: {text}");
         assert_once(&text, &SCAN);
         assert_once(&text, &TYPED);
         assert_once(&text, &["Permit", "63,907", "August"]);
     }
+}
+
+/// The OCR elements of the result count from the corner of the page, also when the page box starts elsewhere.
+#[tokio::test]
+async fn the_ocr_elements_of_a_moved_page_keep_their_places_on_the_page() {
+    let config = ExtractionConfig {
+        use_cache: false,
+        ocr: Some(OcrConfig {
+            element_config: Some(OcrElementConfig {
+                include_elements: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
+    let mut places = Vec::new();
+    for pdf in [
+        include_bytes!("fixtures/ocr/picture_beside_page_read_4836/scan_and_readable_line.pdf").as_slice(),
+        include_bytes!("fixtures/ocr/picture_beside_page_read_4836/scan_and_readable_line_on_a_moved_page.pdf"),
+    ] {
+        let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
+        let mut output = xberg::extract(input, &config).await.expect("extract the page");
+        let document = output.results.remove(0);
+        assert_eq!(document.extraction_method, Some(ExtractionMethod::Mixed));
+        assert!(document.ocr_elements.iter().any(|element| element.text.contains("63,907")));
+        let read = document.ocr_elements.into_iter();
+        places.push(read.map(|element| (element.text, element.geometry)).collect::<Vec<_>>());
+    }
+    assert_eq!(places[0], places[1]);
 }
 
 /// A flat document keeps the box of a table. The paragraphs of that page still have no box, and the

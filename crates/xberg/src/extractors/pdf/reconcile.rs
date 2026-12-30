@@ -822,7 +822,12 @@ fn select_document(
     }
     // The words of these reads are compared with the pictures of the page, which are in user space. ~keep
     #[cfg(feature = "ocr-pipeline")]
-    for read in state.routing.structured_pages.iter_mut().flat_map(|reads| reads.values_mut()) {
+    for read in state
+        .routing
+        .structured_pages
+        .iter_mut()
+        .flat_map(|reads| reads.values_mut())
+    {
         move_ocr_boxes_to_user_space(read, frames);
     }
     #[cfg(not(feature = "ocr-pipeline"))]
