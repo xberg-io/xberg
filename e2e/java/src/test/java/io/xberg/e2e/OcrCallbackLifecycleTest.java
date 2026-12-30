@@ -14,8 +14,8 @@ import io.xberg.Metadata;
 import io.xberg.OcrConfig;
 import io.xberg.OutputFormat;
 import io.xberg.PageOrientationHandling;
+import io.xberg.ValidationException;
 import io.xberg.Xberg;
-import io.xberg.XbergRsException;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -53,9 +53,9 @@ class OcrCallbackLifecycleTest {
             Xberg.unregisterOcrBackend(backend.name());
         }
 
-        var error = assertThrows(XbergRsException.class, () -> Xberg.extract(input, config));
+        var error = assertThrows(ValidationException.class, () -> Xberg.extract(input, config));
         assertTrue(
-                error.getMessage().contains("OCR backend '" + backend.name() + "' not registered"),
+                error.getMessage().contains("Invalid OCR backend '" + backend.name() + "'"),
                 error::getMessage);
         assertEquals(2, backend.calls.get(), "extraction after unregistration must not invoke the callback");
     }
