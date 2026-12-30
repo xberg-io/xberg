@@ -1116,7 +1116,7 @@ impl PdfDocument {
 
         // Collect (base_idx, sub_idx, sub_text, sub_right_edge, sub_char_widths, sub_fs, sub_inferred_spaces)
         // before mutating spans. ~keep
-        let ops: Vec<(usize, usize, String, f32, Vec<f32>, f32, Vec<usize>)> = to_merge
+        let ops: Vec<_> = to_merge
             .iter()
             .map(|pair| {
                 let (bi, si) = *pair;

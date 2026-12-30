@@ -30,6 +30,8 @@ use crate::error::{Error, Result};
 use crate::object::Object;
 use crate::rendering::resolution::color::PreparedTintFunction;
 
+type TintEvaluator<'a> = dyn Fn(&Object, &[f32]) -> Option<[u8; 3]> + 'a;
+
 /// The most inks a tuple key packs, one byte each into a `u64`.
 const MAX_INKS: usize = 8;
 /// Distinct tuples an image maps exactly; an image with more maps through the lattice.
@@ -188,7 +190,7 @@ impl TintTransform {
     /// The sRGB colour `tints` paints. Where the function gives no value, as for a sample table of
     /// a depth or `/Encode` it does not support, the colour resolver's `1 - tint` gray of the first
     /// ink, so an image and a fill of the same colour agree.
-    fn colour(&self, evaluate: &dyn Fn(&Object, &[f32]) -> Option<[u8; 3]>, tints: &[u8]) -> Option<[u8; 3]> {
+    fn colour(&self, evaluate: &TintEvaluator<'_>, tints: &[u8]) -> Option<[u8; 3]> {
         match self.alternate_values(tints) {
             Some(values) => evaluate(&self.alternate, &values),
             None => Some([u8::MAX - tints.first().copied().unwrap_or(0); 3]),
