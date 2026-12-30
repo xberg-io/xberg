@@ -73,20 +73,18 @@ impl LeadingKhmerRows {
     }
 }
 
-/// A leading block admitted against the original read. Its additions are kept in source order.
-struct LeadingKhmerPlan<'a> {
+/// A leading block admitted against the original read.
+pub(super) struct LeadingKhmerPlan {
     ownership: LeadingKhmerRows,
-    additions: &'a [AddedWord],
-    original_word_count: usize,
-    page: u32,
+    edits: Vec<SpanEdit>,
 }
 
-fn plan<'a>(
+pub(super) fn plan(
     read: &ExtractedDocument,
-    additions: &'a [AddedWord],
+    additions: &[AddedWord],
     source: String,
     cancelled: &dyn Fn() -> bool,
-) -> Option<LeadingKhmerPlan<'a>> {
+) -> Option<LeadingKhmerPlan> {
     let words = Some(read.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
     if cancelled()
         || read.content.chars().any(is_khmer)
@@ -100,51 +98,38 @@ fn plan<'a>(
         return None;
     }
     let ownership = LeadingKhmerRows::bind(source, additions)?;
-    Some(LeadingKhmerPlan {
-        ownership,
-        additions,
-        original_word_count: words.len(),
-        page: words.first().map_or(1, |word| word.page_number),
-    })
+    let page = words[0].page_number;
+    let element_count = read.ocr_internal_document.as_ref().map(|doc| doc.elements.len());
+    let mut edits = Vec::new();
+    // Insert at the beginning in reverse order to keep rows in source order. The
+    // element indices retain their original reverse assignment order. ~keep
+    for (offset, (token, place)) in additions.iter().rev().enumerate() {
+        edits.push(
+            Insertion::Block {
+                offset: 0,
+                trailing_break: true,
+            }
+            .edit(token),
+        );
+        edits.push(SpanEdit::WordRange {
+            range: 0..0,
+            replacement: vec![super::super::recovered_word(token, *place, page)],
+        });
+        if let Some(element_count) = element_count {
+            edits.push(SpanEdit::InsertElement {
+                index: 0,
+                element: Box::new(recovered_element(token, *place, page, element_count + offset)),
+            });
+        }
+    }
+    Some(LeadingKhmerPlan { ownership, edits })
 }
 
-impl LeadingKhmerPlan<'_> {
-    /// Apply immediately to the read used to make the plan.
-    fn apply(self, read: &mut ExtractedDocument) -> LeadingKhmerRows {
-        let mut text = PageText::of(read);
-        // Prepend each row in reverse order to keep the source order in text and structure. ~keep
-        for (token, place) in self.additions.iter().rev() {
-            insert_recovered_text(
-                read,
-                &mut text,
-                token,
-                *place,
-                self.page,
-                (
-                    Insertion::Block {
-                        offset: 0,
-                        trailing_break: true,
-                    },
-                    Some(0),
-                ),
-            );
-        }
-        if !read.ocr_elements.is_empty() {
-            let words = &mut read.ocr_elements;
-            words[self.original_word_count..].reverse();
-            words.rotate_left(self.original_word_count);
-        }
+impl LeadingKhmerPlan {
+    pub(super) fn apply(self, read: &mut ExtractedDocument) -> LeadingKhmerRows {
+        span_edit::apply(ReadSurfaces::of(read), self.edits);
         self.ownership
     }
-}
-
-pub(super) fn insert(
-    read: &mut ExtractedDocument,
-    additions: &[AddedWord],
-    source: String,
-    cancelled: &dyn Fn() -> bool,
-) -> Option<LeadingKhmerRows> {
-    Some(plan(read, additions, source, cancelled)?.apply(read))
 }
 
 fn words_follow_block(words: &[OcrElement], additions: &[AddedWord]) -> bool {
@@ -240,6 +225,9 @@ mod tests {
         };
         let additions = [("ក".into(), (20, 20, 40, 20)), ("ខ".into(), (20, 60, 40, 20))];
         let planned = plan(&read, &additions, "ក\nខ\nEnglish".into(), &|| false).unwrap();
+        assert_eq!(planned.edits.len(), 6);
+        assert!(matches!(planned.edits[1], SpanEdit::WordRange { .. }));
+        assert!(matches!(planned.edits[2], SpanEdit::InsertElement { index: 0, .. }));
         assert_eq!(read.content, "English");
         assert_eq!(read.ocr_elements.len(), 1);
         assert!(read.ocr_internal_document.as_ref().unwrap().elements.is_empty());

@@ -201,3 +201,54 @@ fn a_page_with_no_read_image_reports_a_failed_page_only() {
     );
     assert_eq!(outcome.page_failures.len(), 1);
 }
+
+#[cfg(all(pdf_ocr, feature = "ocr-pipeline"))]
+#[test]
+fn document_recovery_plan_keeps_structure_and_diagnostics_with_the_selected_read() {
+    let mut recovery = PipelineXObjectRecoveryOutcome::new(1);
+    append_pipeline_xobject_page(
+        &mut recovery,
+        read("Minutes", Some(parsed_page("Minutes")), vec![table_on(1)]),
+        0,
+        0,
+        false,
+    );
+    recovery.text = "Minutes".into();
+    recovery.page_failures.push(crate::types::OcrPageFailure {
+        page: 1,
+        error: "partial read".into(),
+        recovered: true,
+    });
+    let config = crate::core::config::ExtractionConfig::default();
+    let plan = super::xobject_document_plan::DocumentRecoveryPlan::plan(recovery, &config, false);
+    let (recovery, document) = plan.apply(&["unavailable".into()], &[], &[]);
+    let document = document.expect("the parsed page remains structured");
+    assert_eq!(headings(&document), ["Minutes"]);
+    assert_eq!(recovery.text, "Minutes");
+    assert_eq!(recovery.tables.len(), 1);
+    assert!(recovery.warnings.is_empty());
+    assert!(recovery.page_failures.is_empty());
+    assert_eq!(document.ocr_page_failures.len(), 1);
+    assert_eq!(document.ocr_page_failures[0].page, 1);
+    assert_eq!(document.processing_warnings[0].source.as_ref(), "ocr_pipeline");
+    assert_eq!(document.processing_warnings[1].source.as_ref(), "ocr");
+}
+
+#[cfg(all(pdf_ocr, feature = "ocr-pipeline"))]
+#[test]
+fn document_recovery_plan_keeps_unparsed_text_flat_until_diagnostics_require_a_document() {
+    let recovery = || {
+        let mut recovery = PipelineXObjectRecoveryOutcome::new(1);
+        recovery.text = "Flat text".into();
+        recovery.page_texts[0] = "Flat text".into();
+        recovery
+    };
+    let config = crate::core::config::ExtractionConfig::default();
+    let plan = || super::xobject_document_plan::DocumentRecoveryPlan::plan(recovery(), &config, false);
+    let (_, flat) = plan().apply(&[], &[], &[]);
+    assert!(flat.is_none());
+    let (_, annotated) = plan().apply(&["unavailable".into()], &[], &[]);
+    let annotated = annotated.expect("diagnostics require a document");
+    assert_eq!(annotated.elements[0].text, "Flat text");
+    assert_eq!(annotated.processing_warnings.len(), 1);
+}

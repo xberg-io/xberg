@@ -120,7 +120,7 @@ use crate::image::deskew::PaddleDeskewFailure;
 use crate::models::download::VerifiedSnapshot;
 use crate::ocr::conversion::{detailed_text_block_to_elements, elements_to_hocr_words};
 use crate::ocr::table::drop_document_elements_claimed_by_tables;
-use crate::ocr::table::{RegionCells, accept_region_cells};
+use crate::ocr::table::{RegionCells, accept_region_cells, pixel_table_bbox, word_region_bounds};
 use crate::plugins::{OcrBackend, OcrBackendType, OcrPageRead, Plugin};
 use crate::table_core::reconstruct_table;
 use crate::text::language_codes::to_iso639_3;
@@ -1378,9 +1378,6 @@ impl BoxScoreSummary {
 /// unit-testable without spinning up a PaddleOCR engine (see `build_ocr_tables_from_words`).
 struct BuiltOcrTables {
     tables: Vec<Table>,
-    table_count: u32,
-    table_rows: Option<u32>,
-    table_cols: Option<u32>,
     rejected_candidates: u32,
 }
 
@@ -2472,9 +2469,6 @@ impl PaddleOcrBackend {
     /// `filter_segments_by_table_bboxes` -- could suppress the prose the table duplicates).
     fn build_ocr_tables_from_words(words: &[crate::table_core::HocrWord]) -> BuiltOcrTables {
         let mut tables: Vec<Table> = vec![];
-        let mut table_count = 0u32;
-        let mut table_rows: Option<u32> = None;
-        let mut table_cols: Option<u32> = None;
         let mut rejected_candidates = 0u32;
 
         for region_words in crate::table_core::cluster_words_into_table_regions(words) {
@@ -2483,14 +2477,6 @@ impl PaddleOcrBackend {
             }
 
             let cells = reconstruct_table(&region_words, TABLE_COLUMN_ALIGNMENT_THRESHOLD_PX, 0.5);
-
-            // Pixel-space extents of the words that formed this region, in the same raster
-            // space (x0=left, y0=top, x1=right, y1=bottom, y increasing downward) as every
-            // other OCR-sourced `BoundingBox` in this file.
-            let region_left = region_words.iter().map(|w| w.left).min().unwrap_or(0);
-            let region_top = region_words.iter().map(|w| w.top).min().unwrap_or(0);
-            let region_right = region_words.iter().map(|w| w.right()).max().unwrap_or(0);
-            let region_bottom = region_words.iter().map(|w| w.bottom()).max().unwrap_or(0);
 
             // Every recognised word on the page is a clustering candidate, so ordinary prose can
             // reconstruct into one giant sparse grid (measured: 36 columns by 390 rows on a
@@ -2516,12 +2502,6 @@ impl PaddleOcrBackend {
                 }
             };
 
-            table_count += 1;
-            if table_rows.is_none() {
-                table_rows = Some(cells.len() as u32);
-                table_cols = cells.first().map(|row| row.len() as u32);
-            }
-
             tables.push(Table {
                 cells,
                 // `process_image` OCRs a single image/page at a time and has no
@@ -2530,21 +2510,13 @@ impl PaddleOcrBackend {
                 // hardcodes the same value for the same reason; callers with real
                 // multi-page context (e.g. the PDF mixed route) reassign it afterward.
                 page_number: 1,
-                bounding_box: Some(crate::types::extraction::BoundingBox {
-                    x0: region_left as f64,
-                    y0: region_top as f64,
-                    x1: region_right as f64,
-                    y1: region_bottom as f64,
-                }),
+                bounding_box: Some(pixel_table_bbox(word_region_bounds(&region_words))),
                 ..Default::default()
             });
         }
 
         BuiltOcrTables {
             tables,
-            table_count,
-            table_rows,
-            table_cols,
             rejected_candidates,
         }
     }
@@ -2826,21 +2798,20 @@ impl PaddleOcrBackend {
         let text_blocks_count = line_elements.len();
 
         let mut tables: Vec<Table> = vec![];
-        let mut table_count = 0;
-        let mut table_rows: Option<u32> = None;
-        let mut table_cols: Option<u32> = None;
+        let mut table_metadata = OcrMetadata::default();
 
         if effective_config.enable_table_detection && !line_elements.is_empty() {
             let table_elements = line_elements.iter().chain(&word_elements).cloned().collect::<Vec<_>>();
             let words = elements_to_hocr_words(&table_elements, 0.3);
             let built = Self::build_ocr_tables_from_words(&words);
             tables = built.tables;
+            table_metadata = crate::ocr_metadata_keys::table_grid_metadata(
+                tables.len() as u32,
+                tables.first().map(|table| table.cells.as_slice()),
+            );
             if let Some(recovery) = row_recovery {
                 recovery.apply(&mut tables);
             }
-            table_count = built.table_count;
-            table_rows = built.table_rows;
-            table_cols = built.table_cols;
             if let Some(warning) = Self::table_rejection_warning(built.rejected_candidates) {
                 processing_warnings.push(warning);
             }
@@ -2861,9 +2832,7 @@ impl PaddleOcrBackend {
                 language: paddle_lang.to_string(),
                 psm: 3,
                 output_format: "text".to_string(),
-                table_count,
-                table_rows,
-                table_cols,
+                ..table_metadata
             })),
             additional: image_metadata(&rotation_outcome),
             ..Default::default()

@@ -1,6 +1,6 @@
 use super::{
-    BAND_RULE_SPAN_TOL, IntersectionCell, SNAP_TOL, Table, TableDetectionConfig, TableRow, TextSpan,
-    assign_spans_to_intersection_grid, finalize_intersection_tables, is_valid_table,
+    AssignedIntersectionRows, BAND_RULE_SPAN_TOL, IntersectionCell, SNAP_TOL, Table, TableDetectionConfig, TableRow,
+    TextSpan, assign_spans_to_intersection_grid, finalize_intersection_tables, is_valid_table,
 };
 use crate::elements::{PathContent, PathOperation};
 use crate::geometry::Rect;
@@ -190,7 +190,10 @@ pub(super) fn recover(
         return None;
     }
     let bands = exact_source_bands(lines, xs, ys)?;
-    let (mut rows, mut indices) = assign_spans_to_intersection_grid(cells, xs, ys, tracks, spans, &[], false)?;
+    let AssignedIntersectionRows {
+        mut rows,
+        cell_span_indices: mut indices,
+    } = assign_spans_to_intersection_grid(cells, xs, ys, tracks, spans, &[], false)?;
     if !owns_words(&indices, spans, xs, &bands) {
         return None;
     }

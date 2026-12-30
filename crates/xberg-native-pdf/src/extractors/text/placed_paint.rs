@@ -204,10 +204,12 @@ impl Covers {
         self.sizes.insert((wide, high));
         for column in Self::index(wide, cover.min_x)..=Self::index(wide, cover.max_x) {
             for row in Self::index(high, cover.min_y)..=Self::index(high, cover.max_y) {
-                self.cells
-                    .entry((wide, high, column, row))
-                    .or_default()
-                    .push(Cover { order, bounds: cover, outline, clip });
+                self.cells.entry((wide, high, column, row)).or_default().push(Cover {
+                    order,
+                    bounds: cover,
+                    outline,
+                    clip,
+                });
             }
         }
     }
@@ -225,7 +227,9 @@ impl Covers {
                     let point = Point { x, y };
                     cover.bounds.holds_exactly(x, y)
                         && ClipShape::chain_holds(shapes, cover.clip, point)
-                        && cover.outline.is_none_or(|index| self.outlines[index as usize].holds(point))
+                        && cover
+                            .outline
+                            .is_none_or(|index| self.outlines[index as usize].holds(point))
                 })
             })
         })
@@ -441,7 +445,11 @@ impl PlacedPaint {
                 self.state = state;
                 return;
             }
-            PaintFrame::Tracked { depth, floor, overflow_state } => (depth, floor, overflow_state),
+            PaintFrame::Tracked {
+                depth,
+                floor,
+                overflow_state,
+            } => (depth, floor, overflow_state),
         };
         self.floor = 0;
         while self.saved.len() + self.overflow > depth {
@@ -501,7 +509,12 @@ impl PlacedPaint {
         let clip = self.state.shape;
         if let Some(replay) = &mut self.cover_replay {
             if cover.has_area() {
-                replay.covers.push(PendingCover { order, bounds: cover, outline, clip });
+                replay.covers.push(PendingCover {
+                    order,
+                    bounds: cover,
+                    outline,
+                    clip,
+                });
             }
         } else {
             self.covers.push(order, cover, outline, clip);
@@ -628,9 +641,11 @@ impl PlacedPaint {
             && self.pending_clip.is_none()
             && self.cover_replay.is_none()
             && self.overflow == 0
-            && self.saved.len().checked_add(additional_saves).is_some_and(|depth| {
-                depth < crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH
-            })
+            && self
+                .saved
+                .len()
+                .checked_add(additional_saves)
+                .is_some_and(|depth| depth < crate::content::graphics_state::MAX_GRAPHICS_STATE_DEPTH)
     }
 
     /// Publish the later draw orders only after the entire replay succeeds.
@@ -647,12 +662,7 @@ impl PlacedPaint {
     }
 
     /// The output sequence changes but the source operator and draw order stay fixed.
-    pub(super) fn inherit_span_paint(
-        &mut self,
-        sequence: usize,
-        mut paint: SpanPaint,
-        range: std::ops::Range<usize>,
-    ) {
+    pub(super) fn inherit_span_paint(&mut self, sequence: usize, mut paint: SpanPaint, range: std::ops::Range<usize>) {
         paint.source = paint.source.and_then(|source| source.slice(range));
         self.spans.insert(sequence, paint);
     }
@@ -940,11 +950,20 @@ impl<'doc> TextExtractor<'doc> {
                 continue;
             };
             if paint.shape.is_none() && self.placed_paint.covers.is_empty() {
-                self.spans.push(VisibleFragment { span, source: paint.source }.into_span());
+                self.spans.push(
+                    VisibleFragment {
+                        span,
+                        source: paint.source,
+                    }
+                    .into_span(),
+                );
                 continue;
             }
             self.spans.extend(
-                self.placed_paint.keep_visible_pieces(span, paint).into_iter().map(VisibleFragment::into_span),
+                self.placed_paint
+                    .keep_visible_pieces(span, paint)
+                    .into_iter()
+                    .map(VisibleFragment::into_span),
             );
         }
     }
@@ -1046,7 +1065,9 @@ mod tests {
         extractor.inside_placed_pdf = true;
         extractor.placed_paint.track = true;
         extractor.add_font("F1".to_owned(), super::super::tests::create_test_font());
-        extractor.walk_form_content_stream(stream, ObjectRef::new(42, 0)).unwrap();
+        extractor
+            .walk_form_content_stream(stream, ObjectRef::new(42, 0))
+            .unwrap();
         extractor
     }
 
@@ -1062,7 +1083,12 @@ mod tests {
             let mut extractor = read_form_glyph_sources(stream.as_bytes());
             assert_eq!(extractor.spans.len(), if render_mode == 3 { 1 } else { 2 });
             let index = extractor.spans.len() - 1;
-            let source = FormGlyphSource { form: ObjectRef::new(42, 0), operator: 9, start: 0, len: 11 };
+            let source = FormGlyphSource {
+                form: ObjectRef::new(42, 0),
+                operator: 9,
+                start: 0,
+                len: 11,
+            };
             let span = &extractor.spans[index];
             assert_eq!(span.text, "ABC DEF GHI");
             assert_eq!(extractor.placed_paint.spans[&span.sequence].source, Some(source));
@@ -1073,19 +1099,48 @@ mod tests {
             let span = extractor.spans.pop().unwrap();
             assert_eq!(span.text, "BC DEF GHI");
             let paint = extractor.placed_paint.spans[&span.sequence];
-            assert_eq!(paint.source, Some(FormGlyphSource { start: 1, len: 10, ..source }));
+            assert_eq!(
+                paint.source,
+                Some(FormGlyphSource {
+                    start: 1,
+                    len: 10,
+                    ..source
+                })
+            );
             let left_of = |index| span.bbox.x + span.char_widths[..index].iter().sum::<f32>();
             extractor.placed_paint.cover(
                 extractor.span_sequence_counter,
-                ClipBox { min_x: left_of(3), min_y: 0.0, max_x: left_of(6), max_y: 100.0 },
+                ClipBox {
+                    min_x: left_of(3),
+                    min_y: 0.0,
+                    max_x: left_of(6),
+                    max_y: 100.0,
+                },
             );
             let pieces = extractor.placed_paint.keep_visible_pieces(span, &paint);
-            let tagged: Vec<_> = pieces.iter().map(|piece| (piece.span.text.as_str(), piece.source)).collect();
+            let tagged: Vec<_> = pieces
+                .iter()
+                .map(|piece| (piece.span.text.as_str(), piece.source))
+                .collect();
             assert_eq!(
                 tagged,
                 [
-                    ("BC ", Some(FormGlyphSource { start: 1, len: 3, ..source })),
-                    ("GHI", Some(FormGlyphSource { start: 8, len: 3, ..source })),
+                    (
+                        "BC ",
+                        Some(FormGlyphSource {
+                            start: 1,
+                            len: 3,
+                            ..source
+                        })
+                    ),
+                    (
+                        "GHI",
+                        Some(FormGlyphSource {
+                            start: 8,
+                            len: 3,
+                            ..source
+                        })
+                    ),
                 ]
             );
         }
@@ -1112,7 +1167,9 @@ mod tests {
         extractor.placed_paint.track = true;
         extractor.span_sequence_counter = 10;
         let frame = extractor.placed_paint.enter_isolated();
-        let completed = extractor.replay_form_covers(b"0 0 10 10 re W n 0 0 50 50 re f", &limits).unwrap();
+        let completed = extractor
+            .replay_form_covers(b"0 0 10 10 re W n 0 0 50 50 re f", &limits)
+            .unwrap();
         extractor.placed_paint.leave_isolated(frame);
 
         assert!(completed);
@@ -1128,7 +1185,12 @@ mod tests {
         let mut extractor = TextExtractor::new();
         extractor.placed_paint.track = true;
         extractor.span_sequence_counter = 10;
-        let caller_path = ClipBox { min_x: 70.0, min_y: 70.0, max_x: 80.0, max_y: 80.0 };
+        let caller_path = ClipBox {
+            min_x: 70.0,
+            min_y: 70.0,
+            max_x: 80.0,
+            max_y: 80.0,
+        };
         extractor.placed_paint.path = Some(caller_path);
         extractor.placed_paint.cover(1, caller_path);
         let frame = extractor.placed_paint.enter_isolated();
@@ -1149,7 +1211,12 @@ mod tests {
     }
 
     fn test_glyph_box(x: f32, y: f32) -> ClipBox {
-        ClipBox { min_x: x - 0.5, min_y: y - 0.5, max_x: x + 0.5, max_y: y + 0.5 }
+        ClipBox {
+            min_x: x - 0.5,
+            min_y: y - 0.5,
+            max_x: x + 0.5,
+            max_y: y + 0.5,
+        }
     }
 
     #[test]
@@ -1206,12 +1273,19 @@ mod tests {
             let visible = std::mem::take(&mut extractor.spans)
                 .into_iter()
                 .flat_map(|span| {
-                    let paint = extractor.placed_paint.spans.get(&span.sequence).expect("fragment provenance");
+                    let paint = extractor
+                        .placed_paint
+                        .spans
+                        .get(&span.sequence)
+                        .expect("fragment provenance");
                     extractor.placed_paint.keep_visible_pieces(span, paint)
                 })
                 .map(|fragment| fragment.into_span().text)
                 .collect::<String>();
-            assert_eq!(visible, expected, "clip width {draw_clip_width}, later cover {later_cover}");
+            assert_eq!(
+                visible, expected,
+                "clip width {draw_clip_width}, later cover {later_cover}"
+            );
         }
     }
 
@@ -1285,7 +1359,15 @@ mod tests {
             paint.track = true;
             let inner = paint.enter_isolated();
             paint.enter_form(Some([0.0, 0.0, 100.0, 100.0]), &Matrix::identity());
-            paint.cover(1, ClipBox { min_x: 0.0, min_y: 0.0, max_x: 100.0, max_y: 100.0 });
+            paint.cover(
+                1,
+                ClipBox {
+                    min_x: 0.0,
+                    min_y: 0.0,
+                    max_x: 100.0,
+                    max_y: 100.0,
+                },
+            );
             assert_eq!(paint.covers.hide(glyph(10.0, 10.0), 0, &paint.shapes), !hidden);
             assert!(!paint.covers.hide(glyph(75.0, 75.0), 0, &paint.shapes));
             paint.leave_isolated(inner);
