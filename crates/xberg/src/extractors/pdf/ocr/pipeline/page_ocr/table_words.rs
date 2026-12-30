@@ -45,11 +45,13 @@ pub(super) fn drop_tables_held_by_another(tables: &mut Vec<Table>, grids: &mut V
 /// For each table of a page, whether it leaves. A table with no record of its words stays, and so
 /// does a table whose record does not hold every word of its cells.
 ///
-/// A table can hold another only when it has at least as many words, at least as many filled cells
-/// and a row of at least as many filled cells as the widest row of the other. A table that joins the
-/// rows of the other into one cell holds the words and loses which value belongs to which row. A
-/// table that prints two columns of the page in one cell loses which label belongs to which value.
-/// Only a table of the same page holds a word.
+/// A table can hold another only when it has at least as many words and its grid is finer or the
+/// same. Finer: more filled cells, and a row of at least as many filled cells as the widest row of
+/// the other. A table that joins the rows of the other into one cell holds the words and loses which
+/// value belongs to which row. A table that prints two columns of the page in one cell loses which
+/// label belongs to which value. The same: see [`same_cells`]. Two tables with as many filled cells
+/// and other cells put the words into other rows or columns, and the record of a table does not say
+/// which of the two is right, so neither holds the other. Only a table of the same page holds a word.
 ///
 /// A table leaves when two things are true. A table of the other builder holds its words, which
 /// shows that both builders made a table of them. And one single table that stays holds each of its
@@ -94,8 +96,8 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
             let holds_its_words = |other: usize| {
                 decided[other]
                     && tables[other].page_number == tables[index].page_number
-                    && filled[other] >= filled[index]
-                    && widest[other] >= widest[index]
+                    && ((filled[other] > filled[index] && widest[other] >= widest[index])
+                        || same_cells(&tables[other], &tables[index]))
                     && reads[other].is_some_and(|holder| holds(holder, &read.cell_words))
             };
             let of_the_other_builder =
@@ -108,6 +110,25 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
         }
     }
     leaves
+}
+
+/// Whether two tables print the same text in each cell, at the same row and column. A row or a column
+/// with no text in it does not count: it moves the cells and holds no word.
+fn same_cells(one: &Table, other: &Table) -> bool {
+    let printed = |table: &Table| -> Vec<Vec<String>> {
+        let width = table.cells.iter().map(Vec::len).max().unwrap_or(0);
+        let text = |row: &Vec<String>, column: usize| row.get(column).map_or("", |cell| cell.trim()).to_owned();
+        let columns: Vec<usize> = (0..width)
+            .filter(|&column| table.cells.iter().any(|row| !text(row, column).is_empty()))
+            .collect();
+        table
+            .cells
+            .iter()
+            .map(|row| columns.iter().map(|&column| text(row, column)).collect::<Vec<_>>())
+            .filter(|row| row.iter().any(|cell| !cell.is_empty()))
+            .collect()
+    };
+    printed(one) == printed(other)
 }
 
 /// Whether `holder` prints each of `words`, a word of the holder for each of them.
@@ -525,6 +546,18 @@ mod tests {
         let span: &[&[&str]] = &[&["Year", ""], &["North", "12"]];
         let no_span: &[&[&str]] = &[&["", "Year"], &["North", "12"]];
         assert_eq!(both_ways(&words, span, no_span), stay);
+    }
+
+    #[test]
+    fn a_twin_with_an_empty_row_or_column_more_leaves() {
+        // An empty row or column holds no word and puts no word beside another one.
+        let words = [word("Year", 1, 1), word("1997", 2, 1), word("North", 1, 2), word("12", 2, 2)];
+        let page: &[&[&str]] = &[&["Year", "1997"], &["North", "12"]];
+        let wider: &[&[&str]] = &[&["Year", "", "1997"], &["", "", ""], &["North", " ", "12"]];
+        // The layout table leaves for the engine table, whichever of the two has the empty cells.
+        let layout_leaves = [[false, true], [false, true], [true, false], [true, false]];
+        assert_eq!(both_ways(&words, page, wider), layout_leaves);
+        assert_eq!(both_ways(&words, wider, page), layout_leaves);
     }
 
     #[test]
