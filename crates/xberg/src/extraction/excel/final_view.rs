@@ -1544,11 +1544,14 @@ mod tests {
                 ("xl/worksheets/sheet1.xml", first),
                 ("XL\\WORKSHEETS\\SHEET1.XML", last),
             ]);
-            let mut package = Package::open(Cursor::new(bytes.as_slice()), &SecurityLimits::default())
-                .expect("valid package");
+            let mut package =
+                Package::open(Cursor::new(bytes.as_slice()), &SecurityLimits::default()).expect("valid package");
             let mut warnings = Vec::new();
             let hints = read_xlsx_visibility(&mut package, &mut warnings);
-            assert_eq!(hints.get("Sheet1").expect("sheet hints").row_is_hidden(0), expected_hidden);
+            assert_eq!(
+                hints.get("Sheet1").expect("sheet hints").row_is_hidden(0),
+                expected_hidden
+            );
             assert!(warnings.is_empty());
         }
     }

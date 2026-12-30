@@ -785,9 +785,7 @@ async fn should_charge_every_attachment_to_one_output_budget() {
     };
     let config = ExtractionConfig {
         runtime: crate::core::config::extraction::ExtractionRuntime {
-            archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(
-                &limits,
-            ))),
+            archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(&limits))),
             ..Default::default()
         },
         ..Default::default()

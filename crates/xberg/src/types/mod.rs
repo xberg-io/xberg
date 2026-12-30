@@ -34,8 +34,8 @@ pub(crate) mod serde_helpers;
 #[cfg(feature = "chunking")]
 pub(crate) mod source_map;
 pub mod summary;
-pub mod tables;
 pub(crate) mod table_annotations;
+pub mod tables;
 pub mod translation;
 pub mod uri;
 

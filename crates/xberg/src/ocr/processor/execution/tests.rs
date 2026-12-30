@@ -1194,7 +1194,10 @@ fn a_small_aligned_value_table_survives_as_a_second_region() {
     let (grid, _) = reconstruct_cleaned_table(&regions[1], &TesseractConfig::default());
     assert_eq!(grid, [vec!["Item", "Qty"], vec!["Bolt", "4"]]);
     #[cfg(feature = "pdf")]
-    assert_eq!(post_process_table(grid, false, true).unwrap(), [vec!["Item", "Qty"], vec!["Bolt", "4"]]);
+    assert_eq!(
+        post_process_table(grid, false, true).unwrap(),
+        [vec!["Item", "Qty"], vec!["Bolt", "4"]]
+    );
 
     let mut prose = small.clone();
     prose[3].text = "word".to_string();

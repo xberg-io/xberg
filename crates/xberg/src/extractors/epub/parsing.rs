@@ -125,10 +125,7 @@ const FONT_OBFUSCATION_ALGORITHMS: &[&str] = &["http://www.idpf.org/2008/embeddi
 /// Return the package-relative paths of the members that
 /// `META-INF/encryption.xml` encrypts with an algorithm other than font
 /// obfuscation.
-pub(super) fn parse_encrypted_members(
-    xml: &str,
-    max_iterations: usize,
-) -> Result<std::collections::BTreeSet<String>> {
+pub(super) fn parse_encrypted_members(xml: &str, max_iterations: usize) -> Result<std::collections::BTreeSet<String>> {
     let mut encrypted = std::collections::BTreeSet::new();
     let doc = match parse_packaging_xml(xml, max_iterations, "encryption.xml") {
         Ok(doc) => doc,

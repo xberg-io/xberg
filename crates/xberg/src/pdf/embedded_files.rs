@@ -12,9 +12,9 @@
 //! type, and returns them as `ArchiveEntry` values for recursive processing.
 
 #[cfg(feature = "tokio-runtime")]
-use crate::security::SecurityLimits;
-#[cfg(feature = "tokio-runtime")]
 use crate::pdf::object_graph::{self, NativeObjectGraph, ObjectGraph};
+#[cfg(feature = "tokio-runtime")]
+use crate::security::SecurityLimits;
 #[cfg(feature = "tokio-runtime")]
 use crate::types::{ArchiveEntry, ProcessingWarning};
 #[cfg(feature = "tokio-runtime")]

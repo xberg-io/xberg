@@ -450,10 +450,7 @@ impl CancellationToken {
     #[cfg(all(
         feature = "tokio-runtime",
         not(target_arch = "wasm32"),
-        any(
-            feature = "api",
-            all(test, feature = "ocr-pipeline", feature = "pdf")
-        )
+        any(feature = "api", all(test, feature = "ocr-pipeline", feature = "pdf"))
     ))]
     pub(crate) fn has_paced_reads(&self) -> bool {
         #[cfg(all(

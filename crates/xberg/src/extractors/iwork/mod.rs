@@ -21,9 +21,7 @@ pub mod pages;
 use crate::Result;
 use crate::error::XbergError;
 use crate::extraction::package::{Package, optional};
-use crate::security::{
-    SecurityBudget, SecurityError, SecurityLimits, StringGrowthValidator, ZipBombValidator,
-};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits, StringGrowthValidator, ZipBombValidator};
 use crate::text::utf8_validation;
 use std::io::Cursor;
 

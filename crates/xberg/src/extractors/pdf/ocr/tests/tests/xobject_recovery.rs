@@ -1591,8 +1591,8 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
 #[tokio::test]
 async fn embedded_image_recovery_on_page_two_stamps_page_and_forwards_warnings() {
     use crate::core::config::{ExtractionConfig, OcrConfig};
-    use crate::security::SecurityBudget;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::security::SecurityBudget;
     use crate::types::{ExtractedDocument, ProcessingWarning};
     use std::sync::{Arc, Mutex};
 

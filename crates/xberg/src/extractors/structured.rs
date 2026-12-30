@@ -3,8 +3,8 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::GEOJSON_MIME_TYPE;
-use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::{FormatMetadata, GeoJsonGeometryTypes, GeoJsonMetadata, Metadata, finite_numbers};

@@ -314,10 +314,7 @@ fn enforce_page_limit_with(
         )));
     };
 
-    Ok(crate::security::enforce_page_count(
-        page_count,
-        Some(max_pages),
-    )?)
+    Ok(crate::security::enforce_page_count(page_count, Some(max_pages))?)
 }
 
 /// Whether a failed OCR fallback has left nothing at all to return.

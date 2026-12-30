@@ -5,7 +5,6 @@ use super::fragmented_tables::{
     reconcile_retained_table_leaders,
 };
 use super::sort_ocr_line_word_refs;
-use crate::security::SecurityLimits;
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use crate::ocr::hocr_parser::DictionaryLineFilter;
 use crate::ocr::hocr_parser::parse_hocr_without_claimed_table_rows;
@@ -15,6 +14,7 @@ use crate::ocr::table::{
     extract_words_from_tsv, table_retains_region_words,
 };
 use crate::ocr::types::TesseractConfig;
+use crate::security::SecurityLimits;
 use crate::table_core::HocrWord;
 use crate::types::OcrTable;
 use crate::types::extraction::BoundingBox;

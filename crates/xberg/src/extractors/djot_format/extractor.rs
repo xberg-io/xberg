@@ -2,12 +2,12 @@
 //!
 //! Implements the DocumentExtractor and Plugin traits for Djot markup files.
 
-use crate::extraction::annotation_utils::adjust_annotations_for_trim;
 use super::super::markdown_utils::{FootnoteRefHolder, PendingFootnoteRefs};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::security::SecurityBudget;
+use crate::extraction::annotation_utils::adjust_annotations_for_trim;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;
 use crate::types::internal::{RelationshipKind, RelationshipTarget};
