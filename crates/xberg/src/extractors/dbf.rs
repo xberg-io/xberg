@@ -5,11 +5,12 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
-use crate::security::{SecurityError, SecurityLimits, TableValidator};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::{DbfFieldInfo, DbfMetadata, FormatMetadata, Metadata};
 use async_trait::async_trait;
+use std::borrow::Cow;
 use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 #[cfg_attr(alef, alef(skip))]
@@ -49,24 +50,23 @@ impl Plugin for DbfExtractor {
     }
 }
 
-fn field_value_to_string(value: &dbase::FieldValue) -> String {
+fn field_value_as_text(value: &dbase::FieldValue) -> Cow<'_, str> {
     match value {
-        dbase::FieldValue::Character(Some(s)) => s.trim().to_string(),
-        dbase::FieldValue::Numeric(Some(n)) => n.to_string(),
-        dbase::FieldValue::Logical(Some(b)) => b.to_string(),
-        dbase::FieldValue::Date(Some(d)) => format!("{}-{:02}-{:02}", d.year(), d.month(), d.day()),
-        dbase::FieldValue::DateTime(dt) => format_dbf_datetime(dt),
-        dbase::FieldValue::Float(Some(f)) => f.to_string(),
-        dbase::FieldValue::Integer(i) => i.to_string(),
-        dbase::FieldValue::Currency(c) => format!("{c:.2}"),
-        dbase::FieldValue::Double(d) => d.to_string(),
-        dbase::FieldValue::Memo(s) => s.trim().to_string(),
-        _ => String::new(),
+        dbase::FieldValue::Character(Some(s)) | dbase::FieldValue::Memo(s) => Cow::Borrowed(s.trim()),
+        dbase::FieldValue::Numeric(Some(n)) => Cow::Owned(n.to_string()),
+        dbase::FieldValue::Logical(Some(b)) => Cow::Owned(b.to_string()),
+        dbase::FieldValue::Date(Some(d)) => Cow::Owned(format!("{}-{:02}-{:02}", d.year(), d.month(), d.day())),
+        dbase::FieldValue::DateTime(dt) => Cow::Owned(format_dbf_datetime(dt)),
+        dbase::FieldValue::Float(Some(f)) => Cow::Owned(f.to_string()),
+        dbase::FieldValue::Integer(i) => Cow::Owned(i.to_string()),
+        dbase::FieldValue::Currency(c) => Cow::Owned(format!("{c:.2}")),
+        dbase::FieldValue::Double(d) => Cow::Owned(d.to_string()),
+        _ => Cow::Borrowed(""),
     }
 }
 
 /// Render a dBASE `DateTime` field (#108). Previously unmatched in
-/// `field_value_to_string`, so every `DateTime` field silently rendered as an
+/// `field_value_as_text`, so every `DateTime` field silently rendered as an
 /// empty string instead of its date and time.
 fn format_dbf_datetime(value: &dbase::DateTime) -> String {
     let date = value.date();
@@ -114,6 +114,7 @@ fn field_type_name(value: &dbase::FieldValue) -> &'static str {
 /// fails outright (matches the underlying `dbase` crate's behavior). Reading
 /// from a real path goes through [`parse_dbf_with_memo`] instead (#109).
 fn parse_dbf(content: &[u8], limits: &SecurityLimits) -> Result<DbfParsed> {
+    check_input_size(content.len(), limits)?;
     let reader = dbase::Reader::new(Cursor::new(content))
         .map_err(|e| crate::XbergError::parsing(format!("Failed to open dBASE file: {e}")))?;
     parse_dbf_records(reader, limits)
@@ -151,10 +152,14 @@ impl dbase::ReadableRecord for OrderedRecord {
 
 /// Shared record-reading logic for both the memo-less and memo-aware readers.
 fn parse_dbf_records<T: Read + Seek>(mut reader: dbase::Reader<T>, limits: &SecurityLimits) -> Result<DbfParsed> {
-    let mut budget = TableValidator::new(limits.max_table_cells);
+    let mut budget = SecurityBudget::from_limits(limits);
     let field_count = reader.fields().len();
     budget.add_cells(field_count)?;
-    let field_names: Vec<String> = reader.fields().iter().map(|f| f.name().to_string()).collect();
+    let mut field_names = Vec::with_capacity(field_count);
+    for field in reader.fields() {
+        budget.account_text(field.name().len())?;
+        field_names.push(field.name().to_string());
+    }
     let mut field_types: Vec<String> = vec!["Unknown".to_string(); field_count];
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut record_count = 0;
@@ -171,7 +176,9 @@ fn parse_dbf_records<T: Read + Seek>(mut reader: dbase::Reader<T>, limits: &Secu
             if record_count == 0 && col_idx < field_types.len() {
                 field_types[col_idx] = field_type_name(&v).to_string();
             }
-            row.push(field_value_to_string(&v));
+            let text = field_value_as_text(&v);
+            budget.account_text(text.len())?;
+            row.push(text.into_owned());
         }
         rows.push(row);
         record_count += 1;
@@ -183,6 +190,28 @@ fn parse_dbf_records<T: Read + Seek>(mut reader: dbase::Reader<T>, limits: &Secu
         rows,
         record_count,
     })
+}
+
+fn check_input_size(size: usize, limits: &SecurityLimits) -> Result<()> {
+    if size > limits.max_content_size {
+        return Err(SecurityError::ContentTooLarge {
+            size,
+            max: limits.max_content_size,
+        }
+        .into());
+    }
+    Ok(())
+}
+
+fn read_dbf_file(path: &Path, limits: &SecurityLimits) -> Result<Vec<u8>> {
+    let file = std::fs::File::open(path)?;
+    let size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    check_input_size(size, limits)?;
+    let mut bytes = Vec::new();
+    file.take((limits.max_content_size as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    check_input_size(bytes.len(), limits)?;
+    Ok(bytes)
 }
 
 /// Memo sidecar extensions tried, in order: dBASE III/IV (`.dbt`), FoxPro
@@ -211,15 +240,7 @@ fn read_memo_sidecar(dbf_path: &Path, limits: &SecurityLimits) -> Result<Option<
             tracing::warn!("skipping a dBASE memo file that resolves outside the directory of its .dbf file");
             continue;
         }
-        let bytes = crate::core::io::open_file_bytes(&resolved)?;
-        if bytes.len() > limits.max_content_size {
-            return Err(SecurityError::ContentTooLarge {
-                size: bytes.len(),
-                max: limits.max_content_size,
-            }
-            .into());
-        }
-        return Ok(Some(bytes.to_vec()));
+        return read_dbf_file(&resolved, limits).map(Some);
     }
     Ok(None)
 }
@@ -287,7 +308,7 @@ impl InternalDocumentExtractor for DbfExtractor {
     /// when there is no sidecar, matching `extract_content`'s behavior.
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let limits = config.security_limits.clone().unwrap_or_default();
-        let dbf_bytes = crate::core::io::open_file_bytes(path)?;
+        let dbf_bytes = read_dbf_file(path, &limits)?;
         let memo_bytes = read_memo_sidecar(path, &limits)?;
         let parsed = match &memo_bytes {
             Some(memo) => {
@@ -405,7 +426,7 @@ mod tests {
     }
 
     /// Regression for #108: a `DateTime` field previously fell through to the
-    /// catch-all `_ => String::new()` arm in `field_value_to_string` and
+    /// catch-all `_ => String::new()` arm in `field_value_as_text` and
     /// `field_type_name`, rendering as an empty cell with type "Unknown".
     #[test]
     fn should_render_datetime_field_instead_of_dropping_it() {
@@ -413,7 +434,7 @@ mod tests {
         let time = dbase::Time::new(9, 30, 5).unwrap();
         let value = dbase::FieldValue::DateTime(dbase::DateTime::new(date, time));
 
-        assert_eq!(field_value_to_string(&value), "2024-03-15 09:30:05");
+        assert_eq!(field_value_as_text(&value), "2024-03-15 09:30:05");
         assert_eq!(field_type_name(&value), "DateTime");
     }
 
@@ -485,6 +506,58 @@ mod tests {
 
         assert_eq!(parsed.field_types, vec!["Memo".to_string()]);
         assert_eq!(parsed.rows, vec![vec!["This is the long memo body.".to_string()]]);
+    }
+
+    #[test]
+    fn retained_memo_text_counts_trimmed_bytes_and_column_name() {
+        let (dbf_bytes, dbt_bytes) = dbf_with_memo_fixture(b"  Survey notes.  ");
+        let expected = "Survey notes.";
+        let size = "NOTES".len() + expected.len();
+        let limits = |max_content_size| SecurityLimits {
+            max_content_size,
+            ..Default::default()
+        };
+        let parsed = parse_dbf_with_memo(&dbf_bytes, &dbt_bytes, &limits(size)).unwrap();
+        assert_eq!(parsed.field_names, ["NOTES"]);
+        assert_eq!(parsed.rows, [vec![expected.to_string()]]);
+        assert_content_limit(
+            parse_dbf_with_memo(&dbf_bytes, &dbt_bytes, &limits(size - 1))
+                .err()
+                .expect("one fewer byte must refuse the memo"),
+            size,
+            size - 1,
+        );
+    }
+
+    fn assert_content_limit(error: crate::XbergError, size: usize, max: usize) {
+        let crate::XbergError::Security {
+            source: Some(source), ..
+        } = error
+        else {
+            panic!("expected a security error, got {error:?}");
+        };
+        assert!(matches!(
+            source.downcast_ref::<SecurityError>(),
+            Some(SecurityError::ContentTooLarge { size: actual_size, max: actual_max })
+                if (*actual_size, *actual_max) == (size, max)
+        ));
+    }
+
+    #[test]
+    fn memo_sidecar_path_checks_the_opened_file_size() {
+        let (dbf_bytes, dbt_bytes) = dbf_with_memo_fixture(b"Survey notes.");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("survey.dbf");
+        std::fs::write(&path, dbf_bytes).unwrap();
+        std::fs::write(path.with_extension("dbt"), &dbt_bytes).unwrap();
+        let size = dbt_bytes.len();
+        let limits = |max_content_size| SecurityLimits {
+            max_content_size,
+            ..Default::default()
+        };
+
+        assert_eq!(read_memo_sidecar(&path, &limits(size)).unwrap(), Some(dbt_bytes));
+        assert_content_limit(read_memo_sidecar(&path, &limits(size - 1)).unwrap_err(), size, size - 1);
     }
 
     /// Without the sidecar, a `Memo` field cannot be resolved at all — this
