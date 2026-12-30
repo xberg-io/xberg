@@ -571,6 +571,65 @@ impl TextSpan {
         }
     }
 
+    /// Reframe an actually visible terminal digit run after a paint split. The caller has
+    /// checked visibility before it expands a run to include hidden glyphs by word voting.
+    pub(crate) fn keep_visible_terminal_digits(&mut self, source: &Self, first: usize) {
+        const POSITION_TOLERANCE: f32 = 0.001;
+        if !(2..=16).contains(&self.text.len())
+            || !self.text.bytes().all(|byte| byte.is_ascii_digit())
+            || source.wmode != 0
+            || source.rotation_degrees != 0.0
+            || source.text_rise != 0.0
+            || source.rtl_draw_logical
+            || source.mirrored
+            || source.sheared
+            || source.ligature_glyph
+            || !source.inferred_space_offsets.is_empty()
+            || !source.char_x_offsets.is_empty()
+        {
+            return;
+        }
+        let Some(TerminalDigitEvidence::SourceFont(base_font)) = source
+            .ink_extent
+            .as_ref()
+            .and_then(|ink| ink.terminal_digits.as_deref())
+        else {
+            return;
+        };
+        let count = first + self.text.len();
+        let advances = source.char_widths.as_slice();
+        let Some(widths) = source.glyph_widths().filter(|widths| widths.len() == count) else {
+            return;
+        };
+        let Some((source_start, source_end)) = source.ink_x_range() else {
+            return;
+        };
+        if advances.len() != count || !advances.iter().all(|advance| advance.is_finite() && *advance > 0.0) {
+            return;
+        }
+        // A discarded glyph must end by its next advance so its ink cannot supply the source end. ~keep
+        if widths[..first]
+            .iter()
+            .zip(advances)
+            .any(|(&width, &advance)| width > advance)
+        {
+            return;
+        }
+        let start = source.bbox.x + advances[..first].iter().sum::<f32>();
+        let end = start + advances[first..count - 1].iter().sum::<f32>() + widths[count - 1];
+        // The visibility splitter normalizes advances to the box. Accept the measured range only
+        // when that frame agrees with the original pen and the measured final glyph edge. ~keep
+        let agrees_with_fragment = (start - self.bbox.x).abs() <= POSITION_TOLERANCE
+            && source_end <= self.bbox.x + self.bbox.width + POSITION_TOLERANCE;
+        let agrees_with_source =
+            (end - source_end).abs() <= POSITION_TOLERANCE && source_start <= start && start < source_end;
+        if !agrees_with_fragment || !agrees_with_source {
+            return;
+        }
+        self.set_ink_and_glyph_widths(Some((start, source_end)), widths[first..].to_vec());
+        self.set_terminal_digit_base_font(base_font.as_str());
+    }
+
     /// Keep a measured suffix when the normal span fold has kept only the union of the ink ranges.
     pub(crate) fn keep_appended_terminal_digits(&mut self, appended: &Self) {
         let same_axes = |span: &Self| {

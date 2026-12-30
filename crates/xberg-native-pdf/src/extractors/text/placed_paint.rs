@@ -1012,6 +1012,7 @@ fn shown_pieces(
         return vec![VisibleFragment { span, source }];
     }
     // A word is one piece: it shows when most of its glyphs show. The whitespace after it goes with it. ~keep
+    let visible_tail = shown.iter().rev().take_while(|&&visible| visible).count();
     let mut shown = shown;
     let (mut start, mut whole) = (0, false);
     for run in chars.chunk_by(|one, other| one.is_whitespace() == other.is_whitespace()) {
@@ -1045,6 +1046,9 @@ fn shown_pieces(
         }
         if span.char_x_offsets.len() == chars.len() {
             piece.char_x_offsets = span.char_x_offsets[range.clone()].to_vec();
+        }
+        if range.end == chars.len() && range.len() <= visible_tail {
+            piece.keep_visible_terminal_digits(&span, range.start);
         }
         pieces.push(VisibleFragment {
             span: piece,
@@ -1094,6 +1098,78 @@ mod tests {
             retained,
             [Some("Times-Roman".to_owned()), Some("Times-Roman".to_owned())]
         );
+    }
+
+    #[test]
+    fn visibility_keeps_measured_terminal_digits_after_covering_a_prefix() {
+        for show in ["(X 17) Tj", "[(X 17)] TJ"] {
+            let stream = format!("BT /F1 10 Tf 1 Tc 10 10 Td {show} ET");
+            let mut extractor = read_form_glyph_sources(stream.as_bytes());
+            assert_eq!(extractor.spans.len(), 1);
+            let original = extractor.spans.pop().unwrap();
+            assert_eq!(original.text, "X 17");
+            let ink = original.ink_x_range().unwrap();
+            let digit_start = original.bbox.x + original.char_widths[..2].iter().sum::<f32>();
+            let widths = original.glyph_widths().unwrap()[2..].to_vec();
+            let paint = extractor.placed_paint.spans[&original.sequence];
+            extractor.placed_paint.cover(
+                extractor.span_sequence_counter,
+                ClipBox {
+                    min_x: 0.0,
+                    min_y: 0.0,
+                    max_x: digit_start,
+                    max_y: 100.0,
+                },
+            );
+
+            let visible = extractor.placed_paint.keep_visible_pieces(original, &paint);
+            assert_eq!(visible.len(), 1, "{show}");
+            let digits = &visible[0].span;
+            assert_eq!(digits.text, "17", "{show}");
+            let (start, end) = digits.ink_x_range().expect("visible digits retain their measured ink");
+            assert!((start - digit_start).abs() < 0.001, "{show}");
+            assert_eq!(end, ink.1, "{show}");
+            assert_eq!(digits.glyph_widths(), Some(widths.as_slice()), "{show}");
+
+            let mut merged = digits.clone();
+            merged.text = "Row 17".into();
+            merged.set_ink_x_range(digits.ink_x_range());
+            merged.keep_appended_terminal_digits(digits);
+            let evidence = merged
+                .terminal_digit_pair()
+                .expect("the visible suffix keeps its source font");
+            assert_eq!(evidence.base_font.as_str(), "Times-Roman", "{show}");
+        }
+    }
+
+    #[test]
+    fn visibility_does_not_certify_an_occluded_digit_kept_by_word_voting() {
+        let mut extractor = read_form_glyph_sources(b"BT /F1 10 Tf 1 Tc 10 10 Td (X 123) Tj ET");
+        assert_eq!(extractor.spans.len(), 1);
+        let original = extractor.spans.pop().unwrap();
+        assert_eq!(original.text, "X 123");
+        assert_eq!(original.glyph_widths().map(<[f32]>::len), Some(5));
+        let digit_start = original.bbox.x + original.char_widths[..2].iter().sum::<f32>();
+        let last_start = original.bbox.x + original.char_widths[..4].iter().sum::<f32>();
+        let paint = extractor.placed_paint.spans[&original.sequence];
+        for (min_x, max_x) in [(0.0, digit_start), (last_start - 0.001, 100.0)] {
+            extractor.placed_paint.cover(
+                extractor.span_sequence_counter,
+                ClipBox {
+                    min_x,
+                    min_y: 0.0,
+                    max_x,
+                    max_y: 100.0,
+                },
+            );
+        }
+
+        let visible = extractor.placed_paint.keep_visible_pieces(original, &paint);
+        assert_eq!(visible.len(), 1);
+        let digits = &visible[0].span;
+        assert_eq!(digits.text, "123");
+        assert!(digits.ink_x_range().is_none());
+        assert!(digits.glyph_widths().is_none());
     }
 
     #[test]
