@@ -18,7 +18,7 @@ env:
 
 jobs:
   compare:
-    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/4683-speckle-reread-matrix'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/4683-page-coverage-receipts'
     name: Public speckle OCR retry
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -155,19 +155,41 @@ jobs:
               source,
               b'        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]\n        let leader_raster = processed_pix.filter',
               br'''        #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
-                  if self.config.psm == 3 && env::var_os("XBERG_PROOF_MATCHED_PRIMARY_PSM3").is_some_and(|value| value == "1") {
-                      eprintln!("XBERG_PROOF_PSM3_ASSIGN_ENTER");
-                      self.proof_matched_primary_psm3(api, image, processed_pix.as_ref())?;
+                  if let Some(context) = self.proof_psm3_context() {
+                      eprintln!("XBERG_PROOF_PSM3_ASSIGN_ENTER {context}");
+                      self.proof_matched_primary_psm3(api, image, processed_pix.as_ref(), &context)?;
                   }
                   #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
                   let leader_raster = processed_pix.filter''',
           )
           source = replace(source, b'    /// Recognize the page and report what the read and its optional script retry produced.', br'''    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+              fn proof_psm3_context(&self) -> Option<String> {
+                  if self.config.psm != 3 || !env::var_os("XBERG_PROOF_MATCHED_PRIMARY_PSM3").is_some_and(|value| value == "1") {
+                      return None;
+                  }
+                  let strategy = match self.config.preprocessing.as_ref() {
+                      None => "default",
+                      Some(policy) if policy.binarization_method == "none"
+                          && policy.contrast_enhance && !policy.deskew => "unbinarized",
+                      Some(_) => "other",
+                  };
+                  let source_kind = match self.source {
+                      OcrSource::Encoded(_) => "encoded",
+                      OcrSource::Rgb(_) => "rgb",
+                  };
+                  Some(format!(
+                      "page={} full_page={} strategy={strategy} source={source_kind} raster={}",
+                      self.config.page_number, self.config.known_full_page_scan, self.source.cache_hash(),
+                  ))
+              }
+
+              #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
               fn proof_matched_primary_psm3(
                   &self,
                   primary: &TesseractAPI,
                   image: &PreparedOcrImage,
                   pix: Option<&xberg_tesseract::Pix>,
+                  context: &str,
               ) -> Result<(), OcrError> {
                   let proof_error = |_| OcrError::ProcessingFailed("matched native PSM 3 probe failed".into());
                   let primary_psm = primary.get_int_variable("tessedit_pageseg_mode").map_err(proof_error)?;
@@ -199,7 +221,7 @@ jobs:
                           recognize_until_stop(retry).map_err(proof_error)?;
                           let retry_words = retry.get_utf8_text().map_err(proof_error)?.split_whitespace().count();
                           eprintln!(
-                              "XBERG_PROOF_PSM3_INPUT setter={setter} width={width} height={height} depth={depth} xres={xres} yres={yres} dpi={} primary_psm={primary_psm} retry_psm={retry_psm} retry_words={retry_words}",
+                              "XBERG_PROOF_PSM3_INPUT {context} setter={setter} width={width} height={height} depth={depth} xres={xres} yres={yres} dpi={} primary_psm={primary_psm} retry_psm={retry_psm} retry_words={retry_words}",
                               image.source_dpi,
                           );
                           Ok(())
@@ -208,15 +230,29 @@ jobs:
               }
 
               /// Recognize the page and report what the read and its optional script retry produced.''')
-          source = replace(source, b'        let mean_text_conf = api.mean_text_conf().unwrap_or(-1);', br'''        if config.psm == 3 && env::var_os("XBERG_PROOF_MATCHED_PRIMARY_PSM3").is_some_and(|value| value == "1") {
-                      eprintln!("XBERG_PROOF_PSM3_PRIMARY_ENTER");
+          source = replace(source, b'        let mean_text_conf = api.mean_text_conf().unwrap_or(-1);', br'''        #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+                  if let Some(context) = self.proof_psm3_context() {
+                      eprintln!("XBERG_PROOF_PSM3_PRIMARY_ENTER {context}");
                       let primary_words = api.get_utf8_text()
                           .map_err(|_| OcrError::ProcessingFailed("native PSM 3 count unavailable".into()))?
                           .split_whitespace().count();
-                      eprintln!("XBERG_PROOF_PSM3_PRIMARY primary_words={primary_words}");
+                      eprintln!("XBERG_PROOF_PSM3_PRIMARY {context} primary_words={primary_words}");
                   }
                   let mean_text_conf = api.mean_text_conf().unwrap_or(-1);''')
           execution.write_bytes(source)
+
+          page_retry = Path("crates/xberg/src/extractors/image_unbinarized_retry.rs")
+          source = checked(page_retry, "080404fd2b73b8ee412629633b57362221bac5bdfe455636bf20fadb8dca5b18")
+          source = replace(source, b"    let result = read(config).await;", br'''    if config.tesseract_config.as_ref().and_then(|tess| tess.psm) == Some(3)
+                  && std::env::var_os("XBERG_PROOF_MATCHED_PRIMARY_PSM3").is_some_and(|value| value == "1")
+              {
+                  eprintln!(
+                      "XBERG_PROOF_PSM3_ADDITIVE_ADMITTED page={} full_page={}",
+                      config.call_context.page_number.unwrap_or(1), config.call_context.known_full_page_scan,
+                  );
+              }
+              let result = read(config).await;''')
+          page_retry.write_bytes(source)
 
           retry = Path("crates/xberg/src/ocr/processor/execution/segmentation_retry.rs")
           source = checked(retry, "46983f386ca2ee241519bb068b9e4bc0406a2f807ce5493ad06e6024a1ab6300")
@@ -239,7 +275,10 @@ jobs:
                            b"attempted_psm = retry_psm,\n                    raw_reread,\n                    assigned_depth = image.depth(),")
           retry.write_bytes(source)
           PY
-          test "$(git diff --name-only --ignore-submodules | wc -l)" -eq 2
+          test "$(git diff --name-only --ignore-submodules)" = "$(printf '%s\n' \
+            crates/xberg/src/extractors/image_unbinarized_retry.rs \
+            crates/xberg/src/ocr/processor/execution.rs \
+            crates/xberg/src/ocr/processor/execution/segmentation_retry.rs)"
 
       - name: Build the release CLI
         run: |
@@ -336,39 +375,69 @@ jobs:
               return counts
 
 
-          def matched_primary_psm3(stderr, expected, label):
-              logs = stderr.splitlines()
-              inputs = [row for row in logs if row.startswith("XBERG_PROOF_PSM3_INPUT")]
-              primary = [row for row in logs if row.startswith("XBERG_PROOF_PSM3_PRIMARY ")]
-              entered_assign = logs.count("XBERG_PROOF_PSM3_ASSIGN_ENTER")
-              entered_primary = logs.count("XBERG_PROOF_PSM3_PRIMARY_ENTER")
-              print(
-                  f"mode={label} phase=matched_psm3 expected={expected} assign_enter={entered_assign} "
-                  f"inputs={len(inputs)} primary_enter={entered_primary} primary={len(primary)}"
-              )
-              if (entered_assign, len(inputs), entered_primary, len(primary)) != (expected,) * 4:
-                  raise ValueError("missing or unexpected matched native PSM 3 receipts")
-              if expected == 0:
+          def matched_primary_psm3(stderr, label):
+              prefix = "XBERG_PROOF_PSM3_"
+              logs = [row.removeprefix(prefix) for row in stderr.splitlines() if row.startswith(prefix)]
+              if label != "psm3":
+                  if logs:
+                      raise ValueError("matched probe fired outside explicit PSM 3")
                   return
-              match = re.fullmatch(
-                  r'XBERG_PROOF_PSM3_INPUT setter=(pix|rgb) width=(\d+) height=(\d+) depth=(\d+) '
-                  r'xres=(\d+) yres=(\d+) dpi=(\d+) primary_psm=(\d+) retry_psm=(\d+) retry_words=(\d+)',
-                  inputs[0],
-              )
-              native = re.fullmatch(r"XBERG_PROOF_PSM3_PRIMARY primary_words=(\d+)", primary[0])
-              if match is None or native is None:
-                  raise ValueError("incomplete matched native PSM 3 receipt")
-              setter = match[1]
-              width, height, depth, xres, yres, dpi, primary_psm, retry_psm, retry_words = map(int, match.groups()[1:])
-              if min(width, height, depth, dpi) <= 0 or (primary_psm, retry_psm) != (3, 3):
-                  raise ValueError("invalid matched native PSM 3 dimensions or modes")
-              if setter == "rgb" and (depth, xres, yres) != (24, 0, 0):
-                  raise ValueError("invalid matched RGB source")
-              print(
-                  f"matched_psm3 setter={setter} width={width} height={height} depth={depth} "
-                  f"xres={xres} yres={yres} dpi={dpi} primary_psm={primary_psm} retry_psm={retry_psm} "
-                  f"primary_words={native[1]} retry_words={retry_words}"
-              )
+              additive = [row for row in logs if row.startswith("ADDITIVE_ADMITTED")]
+              routes = {}
+              for row in logs:
+                  if row.startswith("ADDITIVE_ADMITTED"):
+                      continue
+                  match = re.fullmatch(
+                      r'(ASSIGN_ENTER|INPUT|PRIMARY_ENTER|PRIMARY) page=(\d+) full_page=(true|false) '
+                      r'strategy=(default|unbinarized|other) source=(encoded|rgb) raster=([0-9a-f]{32})(.*)',
+                      row,
+                  )
+                  if match is None:
+                      raise ValueError("unrecognized matched native PSM 3 receipt")
+                  phase, page, full_page, strategy, source, raster, details = match.groups()
+                  route = routes.setdefault(strategy, {})
+                  if phase in route:
+                      raise ValueError("duplicate matched phase for one strategy")
+                  route[phase] = ((page, full_page, source, raster), details.strip())
+
+              print(f"mode={label} phase=matched_psm3 strategies={len(routes)} additive_admissions={len(additive)}")
+              if set(routes) != {"default", "unbinarized"} or additive != ["ADDITIVE_ADMITTED page=1 full_page=true"]:
+                  raise ValueError("missing default scan or independently admitted additive reread")
+              frames = set()
+              for strategy, route in routes.items():
+                  if set(route) != {"ASSIGN_ENTER", "INPUT", "PRIMARY_ENTER", "PRIMARY"}:
+                      raise ValueError("missing phase within a matched scan strategy")
+                  frame = route["INPUT"][0]
+                  if frame[:2] != ("1", "true") or any(phase[0] != frame for phase in route.values()):
+                      raise ValueError("read phase did not match the same full-page source")
+                  if route["ASSIGN_ENTER"][1] or route["PRIMARY_ENTER"][1]:
+                      raise ValueError("unexpected match-entry fields")
+                  frames.add(frame)
+              if len(frames) != 1:
+                  raise ValueError("default and additive reads did not use the same source")
+
+              for strategy in ("default", "unbinarized"):
+                  route = routes[strategy]
+                  match = re.fullmatch(
+                      r'setter=(pix|rgb) width=(\d+) height=(\d+) depth=(\d+) '
+                      r'xres=(\d+) yres=(\d+) dpi=(\d+) primary_psm=(\d+) retry_psm=(\d+) retry_words=(\d+)',
+                      route["INPUT"][1],
+                  )
+                  native = re.fullmatch(r"primary_words=(\d+)", route["PRIMARY"][1])
+                  if match is None or native is None:
+                      raise ValueError("incomplete matched native PSM 3 receipt")
+                  setter = match[1]
+                  width, height, depth, xres, yres, dpi, primary_psm, retry_psm, retry_words = map(int, match.groups()[1:])
+                  if min(width, height, depth, dpi) <= 0 or (primary_psm, retry_psm) != (3, 3):
+                      raise ValueError("invalid matched native PSM 3 dimensions or modes")
+                  if setter == "rgb" and (depth, xres, yres) != (24, 0, 0):
+                      raise ValueError("invalid matched RGB source")
+                  print(
+                      f"matched_psm3 strategy={strategy} page=1 full_page=true same_source=true "
+                      f"setter={setter} width={width} height={height} depth={depth} xres={xres} yres={yres} "
+                      f"dpi={dpi} primary_psm={primary_psm} retry_psm={retry_psm} "
+                      f"primary_words={native[1]} retry_words={retry_words}"
+                  )
 
 
           def main():
@@ -453,7 +522,7 @@ jobs:
                           except ValueError:
                               rejected.append("automatic_retry")
                           try:
-                              matched_primary_psm3(result.stderr, int(label == "psm3"), label)
+                              matched_primary_psm3(result.stderr, label)
                           except ValueError:
                               rejected.append("matched_psm3")
                           if rejected:
