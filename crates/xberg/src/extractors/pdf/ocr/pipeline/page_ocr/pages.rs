@@ -13,6 +13,8 @@ mod layout_tables;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pages/native_evidence.rs"]
 mod native_evidence;
+#[path = "pages/paragraph_filtering.rs"]
+mod paragraph_filtering;
 #[path = "pages/primary_tables.rs"]
 mod primary_tables;
 use primary_tables::{PrimaryTableFrame, PrimaryTableSetup, prepare_primary_tables};
@@ -1192,27 +1194,8 @@ impl PageOcrContext<'_> {
                     &mut paragraphs,
                     &recognized_tables.unrecognized_table_text,
                 );
-                apply_ocr_layout_content_filter(&mut paragraphs, config);
-                {
-                    let outcome =
-                        filter_ocr_paragraphs_by_page_margins(&mut paragraphs, ocr_layout_height as f32, page_margins);
-                    margin_filter_complete = !outcome.missing_geometry;
-                    // #1574: `page_margins` is now non-zero only when the caller set
-                    // `top_margin_fraction`/`bottom_margin_fraction` explicitly (defaults
-                    // resolve to 0.0, so this branch cannot fire on a default config). A
-                    // successful removal here is therefore the caller's own documented
-                    // filter working as configured -- the native-PDF span filter
-                    // (`extraction.rs`'s use of the same `PageMarginFractions`) emits no
-                    // warning for the identical case, and `diagnostics.rs`'s house rule is
-                    // to stay silent for a deliberate, documented filter unless the caller
-                    // could plausibly believe the content was extracted. It was not: the
-                    // caller asked for it to be removed. `outcome.missing_geometry` (the
-                    // capability gap where the filter could NOT run) is the one case that
-                    // still warns, below. ~keep
-                    if outcome.removed {
-                        margin_filtered_content = Some(ocr_paragraphs_plain_text(&paragraphs));
-                    }
-                }
+                (margin_filter_complete, margin_filtered_content) =
+                    paragraph_filtering::filter(&mut paragraphs, config, ocr_layout_height as f32, page_margins);
 
                 #[cfg(all(
                     feature = "ocr",
@@ -1303,15 +1286,9 @@ impl PageOcrContext<'_> {
                 (page_turns[page_idx] == 180).then_some(raster_px),
                 assemble,
             );
-            apply_ocr_layout_content_filter(&mut paragraphs, config);
-            {
-                let outcome =
-                    filter_ocr_paragraphs_by_page_margins(&mut paragraphs, ocr_layout_height as f32, page_margins);
-                margin_filter_complete = !outcome.missing_geometry;
-                if outcome.removed {
-                    margin_filtered_content = Some(ocr_paragraphs_plain_text(&paragraphs));
-                }
-            }
+            (margin_filter_complete, margin_filtered_content) =
+                paragraph_filtering::filter(&mut paragraphs, config, ocr_layout_height as f32, page_margins);
+
             {
                 paragraph_rasters[page_idx] = Some(raster_px);
                 // Both boxes come from this read at the same processed resolution.
