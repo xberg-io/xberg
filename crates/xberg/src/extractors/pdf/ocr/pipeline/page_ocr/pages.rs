@@ -10,6 +10,9 @@ use std::sync::Arc;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 #[path = "pages/layout_tables.rs"]
 mod layout_tables;
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pages/native_evidence.rs"]
+mod native_evidence;
 #[path = "pages/primary_tables.rs"]
 mod primary_tables;
 use primary_tables::{PrimaryTableFrame, PrimaryTableSetup, prepare_primary_tables};
@@ -329,80 +332,31 @@ impl PageOcrContext<'_> {
         }
 
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        if can_retry_orientation && reads.upright_correction[offset].0 == 0 {
-            let coverage_layer = page_ocr_hints
-                .as_ref()
-                .and_then(|hints| hints.native_coverage_layers.as_ref())
-                .and_then(|layers| layers.get(&document_page_number))
-                .map(String::as_str);
-            let lost_glyph_layer = page_ocr_hints
-                .as_ref()
-                .and_then(|hints| hints.single_native_type0_page.as_deref())
-                .filter(|_| document_page_idx == 0 && super::document::native_preservation_is_automatic(config, 1));
-            let pdf = detached_page
-                .map(|source| source.document)
-                .or_else(|| lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()));
-            if let (Some(pdf), Some(layer)) = (pdf, coverage_layer.filter(|_| detached_page.is_some())) {
-                complete_native_words = super::native_word_coverage::covers_complete_native_page(
-                    pdf,
-                    document_page_idx,
-                    layer,
-                    &ocr_result,
-                );
-            }
-            if let (Some(pdf), Some(layer)) = (
-                pdf,
-                coverage_layer.filter(|_| detached_page.is_some()).or(lost_glyph_layer),
-            ) {
-                native_placed_words =
-                    super::native_word_coverage::read_words_at_native_place(pdf, document_page_idx, &ocr_result);
-                native_ink_owned = !complete_native_words
-                    && super::document::native_preservation_is_automatic(config, document_page_number)
-                    && super::native_word_coverage::native_text_paints_all_read_ink(
-                        pdf,
-                        document_page_idx,
-                        layer,
-                        &ocr_result,
-                        super::native_word_coverage::InkProofLimits {
-                            thresholds: &ocr_output_thresholds,
-                            max_working_bytes: super::hidden_layer::preview_byte_limit(config),
-                            cancelled: &|| {
-                                config
-                                    .runtime
-                                    .cancel_token
-                                    .as_ref()
-                                    .is_some_and(|token| token.is_cancelled())
-                            },
-                        },
-                    );
-            }
-        }
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if can_retry_orientation
-            && reads.upright_correction[offset].0 == 0
-            && let Some(source) = detached_page.filter(|_| !has_stored_scan)
-            && let Some(layer) = page_ocr_hints
-                .as_ref()
-                .and_then(|hints| hints.decision_layer(document_page_number))
-        {
-            matched_layer_occurrences = super::document::MatchedLayerOccurrences::capture(
-                source.document,
+        native_evidence::collect(
+            native_evidence::PageRead {
+                result: &ocr_result,
+                config,
+                thresholds: &ocr_output_thresholds,
+                hints: page_ocr_hints.as_ref(),
+                detached_document: detached_page.map(|source| source.document),
+                rendered_document: lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()),
                 document_page_idx,
-                layer,
-                &ocr_result,
-            );
-        }
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        if page_ocr_hints.as_ref().is_some_and(|hints| hints.probing_hidden_layer)
-            && reads.upright_correction[offset].0 == 0
-            && !pages_with_recovered_xobject_payload[page_idx]
-            && let Some(pdf) = detached_page
-                .map(|source| source.document)
-                .or_else(|| lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()))
-        {
-            hidden_layer_alignment =
-                super::native_word_coverage::layer_words_on_read_words(pdf, document_page_idx, &ocr_result);
-        }
+                document_page_number,
+                upright: reads.upright_correction[offset].0 == 0,
+                can_retry_orientation,
+                #[cfg(feature = "tokio-runtime")]
+                has_stored_scan,
+                recovered_embedded_payload: pages_with_recovered_xobject_payload[page_idx],
+            },
+            native_evidence::Evidence {
+                complete_native_words: &mut complete_native_words,
+                native_placed_words: &mut native_placed_words,
+                native_ink_owned: &mut native_ink_owned,
+                #[cfg(feature = "tokio-runtime")]
+                matched_layer_occurrences: &mut matched_layer_occurrences,
+                hidden_layer_alignment: &mut hidden_layer_alignment,
+            },
+        );
         crate::extraction::derive::adopt_public_ocr_document(
             &mut ocr_result,
             config.security_limits.as_ref().unwrap_or(&Default::default()),
