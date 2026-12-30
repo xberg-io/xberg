@@ -40,13 +40,14 @@ pub(crate) fn canonical_builtin_name(name: &str) -> Option<&'static str> {
     .find(|constant| backend_is(name, constant))
 }
 
-/// Whether extraction applies the built-in Tesseract's page profile to `backend`: it is
-/// [`TESSERACT`], or a registered backend that declares
-/// [`stock_tesseract_profile`](crate::plugins::OcrCapabilities::stock_tesseract_profile).
+/// Whether extraction applies the built-in Tesseract's page profile to `backend`.
+/// A registered replacement determines its own profile even when named [`TESSERACT`].
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) fn uses_stock_tesseract_profile(plugins: &crate::plugins::set::PluginSet, backend: &str) -> bool {
-    backend_is(backend, TESSERACT)
-        || declared_capabilities(plugins, backend).is_some_and(|capabilities| capabilities.stock_tesseract_profile)
+    declared_capabilities(plugins, backend).map_or_else(
+        || backend_is(backend, TESSERACT),
+        |capabilities| capabilities.stock_tesseract_profile,
+    )
 }
 
 /// For a backend that levels its input, whether PDF validation should require an explicit

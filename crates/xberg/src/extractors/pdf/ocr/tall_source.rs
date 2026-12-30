@@ -1279,11 +1279,13 @@ mod tests {
         };
         let spans = vec![span(1), span(2), span(2)];
         element.ocr_source_spans = spans;
-        let mut read = ExtractedDocument::default();
-        read.ocr_internal_document = Some(InternalDocument {
-            elements: vec![element],
+        let mut read = ExtractedDocument {
+            ocr_internal_document: Some(InternalDocument {
+                elements: vec![element],
+                ..Default::default()
+            }),
             ..Default::default()
-        });
+        };
         let plan = || AnchoredPlan {
             replacements: Some(vec![(1, "a".into(), "A".into()), (2, "b".into(), "B".into())]),
             ..Default::default()

@@ -6,6 +6,9 @@ use crate::table_core::{
 };
 use crate::types::OcrTableBoundingBox;
 
+#[cfg(feature = "pdf")]
+mod leading_prose;
+
 /// The words of one table region, each with the box Tesseract read for it at the same index.
 pub(super) struct TableRegion {
     pub(super) words: Vec<HocrWord>,
@@ -64,6 +67,33 @@ impl TableRegion {
     pub(super) fn push(&mut self, word: HocrWord) {
         self.read_boxes.push(word.clone());
         self.words.push(word);
+    }
+
+    /// Exclude independently positioned prose above a proven numeric grid from its ownership box.
+    #[cfg(feature = "pdf")]
+    pub(super) fn detach_leading_prose(&mut self, row_threshold_ratio: f64) {
+        let count = leading_prose::leading_rows(&self.read_boxes, row_threshold_ratio);
+        if count == 0 {
+            return;
+        }
+        let rows = detect_rows(&self.read_boxes, row_threshold_ratio);
+        let keep: Vec<bool> = self
+            .read_boxes
+            .iter()
+            .map(|word| find_row_index(&rows, word).is_none_or(|row| row >= count))
+            .collect();
+        self.words = std::mem::take(&mut self.words)
+            .into_iter()
+            .zip(&keep)
+            .filter(|(_, keep)| **keep)
+            .map(|(word, _)| word)
+            .collect();
+        self.read_boxes = std::mem::take(&mut self.read_boxes)
+            .into_iter()
+            .zip(&keep)
+            .filter(|(_, keep)| **keep)
+            .map(|(word, _)| word)
+            .collect();
     }
 
     /// Drop the top row of words after its caption cells left the grid, so the table's box no

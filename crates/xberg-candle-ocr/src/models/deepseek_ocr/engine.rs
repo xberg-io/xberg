@@ -40,6 +40,19 @@ const IMAGE_MEAN_STD: f32 = 0.5;
 /// only the trailing text lives here.
 const DEFAULT_OCR_PROMPT: &str = "\nFree OCR.";
 
+/// Why the DeepSeek-OCR decoder returned an answer.
+#[doc(hidden)]
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeepseekOcrStopReason {
+    /// The model generated an end-of-answer token.
+    EndOfAnswer,
+    /// The generated-token budget was exhausted.
+    TokenLimit,
+    /// The repetition guard stopped generation.
+    Repetition,
+}
+
 /// DeepSeek-OCR inference engine.
 ///
 /// Manages model initialization, input processing, and generation.
@@ -277,15 +290,13 @@ impl DeepseekOCREngine {
 
     /// Autoregressive decode loop: repeatedly sample the next token from `logits`, feed it back
     /// through `forward_step`, and stop at a model stop token, a degenerate repeat, or
-    /// `max_new_tokens`. Returns the full token sequence (`prompt_ids` prefix included). Split
-    /// out of [`Self::process_image`] to keep that function under the workspace line-count
-    /// limit. ~keep
+    /// `max_new_tokens`. Returns the full token sequence (including the prompt) and stop reason.
     fn decode_loop(
         &mut self,
         mut logits: Tensor,
         prompt_ids: &[i64],
         should_stop: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Vec<u32>> {
+    ) -> Result<(Vec<u32>, DeepseekOcrStopReason)> {
         let max_new_tokens = bounded_max_new_tokens(self.config.max_new_tokens);
         let stop_ids = self.model.stop_token_ids();
         let mut output_tokens = prompt_ids.iter().map(|&id| id as u32).collect::<Vec<_>>();
@@ -318,18 +329,9 @@ impl DeepseekOCREngine {
 
             output_tokens.push(next_token);
 
-            if stop_ids.contains(&next_token) {
-                tracing::debug!(
-                    step = step,
-                    num_tokens = output_tokens.len(),
-                    "DeepSeek-OCR: reached stop token"
-                );
-                break;
-            }
-
-            if let Some(period) = crate::generation::stop_if_degenerate(&mut output_tokens) {
-                tracing::warn!(period, step, "DeepSeek-OCR: degenerate repetition, stopping");
-                break;
+            let stop = stop_after_token(&mut output_tokens, &stop_ids, step, max_new_tokens);
+            if let Some(reason @ (DeepseekOcrStopReason::EndOfAnswer | DeepseekOcrStopReason::Repetition)) = stop {
+                return Ok((output_tokens, reason));
             }
 
             let next_token_tensor = Tensor::new(&[next_token as i64], &self.device)
@@ -341,9 +343,13 @@ impl DeepseekOCREngine {
                 .model
                 .forward_step(&next_token_tensor, prompt_ids.len() + step)
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("Forward step {}: {}", step, e)))?;
+            // The token-limit path has always completed this final forward step. ~keep
+            if let Some(reason) = stop {
+                return Ok((output_tokens, reason));
+            }
         }
 
-        Ok(output_tokens)
+        Ok((output_tokens, DeepseekOcrStopReason::TokenLimit))
     }
 
     /// Process an image and return the recognized text.
@@ -435,6 +441,19 @@ impl DeepseekOCREngine {
         budget: u64,
         should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<CandleOcrOutput> {
+        self.process_decoded_image_with_stop_reason(img, prompt, budget, should_stop)
+            .map(|(output, _)| output)
+    }
+
+    /// Run the same bounded recognition and return its terminal reason for warning provenance.
+    #[doc(hidden)]
+    pub fn process_decoded_image_with_stop_reason(
+        &mut self,
+        img: &image::DynamicImage,
+        prompt: Option<&str>,
+        budget: u64,
+        should_stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(CandleOcrOutput, DeepseekOcrStopReason)> {
         let working = Self::crop_resize_working_bytes(img.width(), img.height(), img.color().bytes_per_pixel());
         let peak = working.and_then(|bytes| bytes.checked_add(u64::try_from(img.as_bytes().len()).ok()?));
         if peak.is_none_or(|bytes| bytes > budget) {
@@ -451,7 +470,7 @@ impl DeepseekOCREngine {
         img: &image::DynamicImage,
         prompt: Option<&str>,
         should_stop: &(dyn Fn() -> bool + Sync),
-    ) -> Result<CandleOcrOutput> {
+    ) -> Result<(CandleOcrOutput, DeepseekOcrStopReason)> {
         let (img_width, img_height) = (img.width(), img.height());
         tracing::debug!(width = img_width, height = img_height, "DeepSeek-OCR: image dimensions");
 
@@ -492,7 +511,7 @@ impl DeepseekOCREngine {
             .forward_initial(&input_ids, 0, mm_data)
             .map_err(|e| CandleOcrError::InferenceFailed(format!("Initial forward: {}", e)))?;
 
-        let output_tokens = self.decode_loop(logits, &prompt_ids, should_stop)?;
+        let (output_tokens, stop_reason) = self.decode_loop(logits, &prompt_ids, should_stop)?;
 
         let generated = output_tokens.get(prompt_ids.len()..).unwrap_or(&[]);
         let output_text = self
@@ -512,14 +531,33 @@ impl DeepseekOCREngine {
             );
         }
 
-        Ok(CandleOcrOutput {
+        let output = CandleOcrOutput {
             content: output_text,
             is_structured_markdown: true,
             confidence: None,
             output_repaired: false,
             truncated: crate::stopped_early(generated, &self.model.stop_token_ids()),
-        })
+        };
+        Ok((output, stop_reason))
     }
+}
+
+/// Match the decode loop's existing EOS, repetition and budget precedence.
+fn stop_after_token(
+    tokens: &mut Vec<u32>,
+    stop_ids: &[u32],
+    step: usize,
+    max_new_tokens: usize,
+) -> Option<DeepseekOcrStopReason> {
+    if stop_ids.contains(tokens.last()?) {
+        tracing::debug!(step, num_tokens = tokens.len(), "DeepSeek-OCR: reached stop token");
+        return Some(DeepseekOcrStopReason::EndOfAnswer);
+    }
+    if let Some(period) = crate::generation::stop_if_degenerate(tokens) {
+        tracing::warn!(period, step, "DeepSeek-OCR: degenerate repetition, stopping");
+        return Some(DeepseekOcrStopReason::Repetition);
+    }
+    (step + 1 == max_new_tokens).then_some(DeepseekOcrStopReason::TokenLimit)
 }
 
 fn decode_deepseek_image(image_bytes: &[u8], budget: u64) -> image::ImageResult<image::DynamicImage> {
@@ -557,7 +595,36 @@ fn crop_grid_for(width: u32, height: u32) -> Option<(u32, u32)> {
 
 #[cfg(test)]
 mod helper_tests {
-    use super::{DeepseekOCREngine, crop_grid_for, decode_deepseek_image, image_token_count};
+    use super::{
+        DeepseekOCREngine, DeepseekOcrStopReason, crop_grid_for, decode_deepseek_image, image_token_count,
+        stop_after_token,
+    };
+
+    #[test]
+    fn decode_stop_reasons_include_precedence_on_the_last_step() {
+        let stop_ids = [2, 3];
+        let mut tokens = vec![8, 9];
+        assert_eq!(stop_after_token(&mut tokens, &stop_ids, 0, 2), None);
+        assert_eq!(
+            stop_after_token(&mut tokens, &stop_ids, 0, 1),
+            Some(DeepseekOcrStopReason::TokenLimit)
+        );
+        assert_eq!(tokens, [8, 9]);
+
+        let mut repeated = vec![7; crate::generation::REPEAT_GUARD_WINDOW];
+        assert_eq!(
+            stop_after_token(&mut repeated, &stop_ids, 0, 1),
+            Some(DeepseekOcrStopReason::Repetition)
+        );
+        assert_eq!(repeated, [7]);
+
+        let mut ended = vec![3; crate::generation::REPEAT_GUARD_WINDOW];
+        assert_eq!(
+            stop_after_token(&mut ended, &stop_ids, 0, 1),
+            Some(DeepseekOcrStopReason::EndOfAnswer)
+        );
+        assert_eq!(ended.len(), crate::generation::REPEAT_GUARD_WINDOW);
+    }
 
     #[test]
     fn crop_resize_budget_counts_the_intermediate_and_exact_size_copy() {

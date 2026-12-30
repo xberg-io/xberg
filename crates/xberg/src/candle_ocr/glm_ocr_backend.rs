@@ -25,9 +25,9 @@ use crate::candle_ocr::config::{
 use crate::candle_ocr::{engine_error, inherit_ocr_context, ocr_stop_requested};
 use crate::core::config::OcrConfig;
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
-use crate::security::SecurityLimits;
 use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::security::SecurityLimits;
 use crate::types::ExtractedDocument;
 use xberg_candle_ocr::CandleOcrError;
 use xberg_candle_ocr::CandleOcrOutput;
@@ -35,6 +35,7 @@ use xberg_candle_ocr::DType;
 use xberg_candle_ocr::DevicePreference;
 use xberg_candle_ocr::models::GlmOcrEngine;
 use xberg_candle_ocr::models::GlmOcrTask;
+use xberg_candle_ocr::models::glm_ocr::GlmOcrStopReason;
 
 #[cfg(feature = "layout-detection")]
 mod regions;
@@ -591,11 +592,11 @@ impl OcrBackend for GlmOcrBackend {
                     let img = decode_glm_rgb(&image_bytes, &limits, "GLM-OCR")?;
                     let revision = GlmOcrEngine::revision().to_string();
                     let engine = get_or_init_engine(device, dtype, cache_dir, revision)?;
-                    let output = engine
-                        .process_rgb_image_with_task(&img, task, &ocr_stop_requested)
+                    let (output, stop_reason) = engine
+                        .process_rgb_image_with_stop_reason(&img, task, &ocr_stop_requested)
                         .map_err(|e| engine_error("GLM-OCR inference failed", e))?;
                     let mut flags = OutputFlags::default();
-                    flags.record(&output);
+                    flags.record(&output, stop_reason);
                     Ok::<(String, OutputFlags), crate::XbergError>((output.content, flags))
                 }))
                 .await
@@ -704,23 +705,49 @@ fn repaired_output_warning() -> crate::types::ProcessingWarning {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct OutputFlags {
     repaired: bool,
-    /// An answer stopped early for a reason the repaired-table warning does not already cover.
-    truncated: bool,
+    token_limit: bool,
+    repetition: bool,
+    runaway_table: bool,
 }
 
 impl OutputFlags {
-    fn record(&mut self, output: &CandleOcrOutput) {
+    fn record(&mut self, output: &CandleOcrOutput, reason: GlmOcrStopReason) {
         self.repaired |= output.output_repaired;
-        self.truncated |= output.truncated && !output.output_repaired;
+        match reason {
+            GlmOcrStopReason::EndOfAnswer => {}
+            GlmOcrStopReason::TokenLimit => self.token_limit = true,
+            GlmOcrStopReason::Repetition => self.repetition = true,
+            GlmOcrStopReason::RunawayTable => self.runaway_table = true,
+        }
     }
 
     fn push_warnings(self, warnings: &mut Vec<crate::types::ProcessingWarning>) {
         if self.repaired {
             warnings.push(repaired_output_warning());
         }
-        super::push_truncation_warning(warnings, "candle-glm-ocr", self.truncated);
+        for (observed, message) in [
+            (
+                self.token_limit,
+                "the model reached its new-token limit before the end of its answer; text may be missing",
+            ),
+            (
+                self.repetition,
+                "the token repetition guard stopped the model before the end of its answer; text may be missing",
+            ),
+            (
+                self.runaway_table,
+                "the table-cell repetition guard stopped the model before the end of its answer; text may be missing",
+            ),
+        ] {
+            if observed {
+                warnings.push(crate::core::diagnostics::warning("candle-glm-ocr", message));
+            }
+        }
     }
 }
+
+#[cfg(feature = "layout-detection")]
+type PairedInference = Option<(CandleOcrOutput, GlmOcrStopReason)>;
 
 #[cfg(feature = "layout-detection")]
 type PairedResult = (
@@ -855,7 +882,7 @@ fn infer_paired_region(
     crop: &image::RgbImage,
     task: GlmOcrTask,
     detection: &crate::layout::LayoutDetection,
-) -> crate::Result<Option<CandleOcrOutput>> {
+) -> crate::Result<PairedInference> {
     let bbox = &detection.bbox;
     // Distinguishes region-overlap duplication from in-region repetition (GH#1675). ~keep
     tracing::debug!(
@@ -863,7 +890,7 @@ fn infer_paired_region(
         bbox = ?bbox,
         "GLM-OCR paired: processing region"
     );
-    match engine.process_rgb_image_with_task(crop, task, &ocr_stop_requested) {
+    match engine.process_rgb_image_with_stop_reason(crop, task, &ocr_stop_requested) {
         Ok(output) => Ok(Some(output)),
         Err(CandleOcrError::UnsupportedConfig(ref msg)) => {
             tracing::warn!(
@@ -889,11 +916,7 @@ fn run_paired_regions(
     enable_chart_understanding: bool,
     security_limits: &SecurityLimits,
     stop: impl Fn() -> bool,
-    mut infer: impl FnMut(
-        &image::RgbImage,
-        GlmOcrTask,
-        &crate::layout::LayoutDetection,
-    ) -> crate::Result<Option<CandleOcrOutput>>,
+    mut infer: impl FnMut(&image::RgbImage, GlmOcrTask, &crate::layout::LayoutDetection) -> crate::Result<PairedInference>,
 ) -> crate::Result<PairedResult> {
     let mut page = PairedPage::new(sorted.len());
     for detection in regions::without_nested_regions(sorted) {
@@ -907,8 +930,8 @@ fn run_paired_regions(
         }
         let crop = copy_paired_crop(img, &detection.bbox, security_limits)?;
         let region_task = task_for_label(detection.class_name, enable_chart_understanding);
-        if let Some(output) = infer(&crop, region_task, detection)? {
-            page.flags.record(&output);
+        if let Some((output, stop_reason)) = infer(&crop, region_task, detection)? {
+            page.flags.record(&output, stop_reason);
             page.push_output(detection, region_task, &output.content);
         }
     }
@@ -932,11 +955,11 @@ async fn process_paired(
         let engine = get_or_init_engine(device, dtype, cache_dir, revision)?;
         if sorted.is_empty() {
             tracing::debug!("GLM-OCR paired: no layout regions detected, falling back to whole-page inference");
-            let output = engine
-                .process_rgb_image_with_task(&img, GlmOcrTask::Ocr, &ocr_stop_requested)
+            let (output, stop_reason) = engine
+                .process_rgb_image_with_stop_reason(&img, GlmOcrTask::Ocr, &ocr_stop_requested)
                 .map_err(|e| engine_error("GLM-OCR paired (fallback): whole-page inference failed", e))?;
             let mut flags = OutputFlags::default();
-            flags.record(&output);
+            flags.record(&output, stop_reason);
             return Ok((output.content, Vec::new(), Vec::new(), flags));
         }
         run_paired_regions(

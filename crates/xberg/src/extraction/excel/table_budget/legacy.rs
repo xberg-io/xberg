@@ -919,6 +919,66 @@ mod tests {
         assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 
+    fn styled_number(row: u16, col: u16, style: u16, value: f64) -> Vec<u8> {
+        let mut bytes = number(row, col, value);
+        bytes[8..10].copy_from_slice(&style.to_le_bytes());
+        bytes
+    }
+
+    fn style(number_format: u16) -> Vec<u8> {
+        let mut data = vec![0; 20];
+        data[2..4].copy_from_slice(&number_format.to_le_bytes());
+        record(0x00E0, &data)
+    }
+
+    #[test]
+    fn should_keep_the_final_view_of_an_xls_sheet_free_of_a_chart_and_a_skipped_sheet() {
+        let hidden_row = |row: u16| {
+            let mut data = vec![0; 16];
+            data[..2].copy_from_slice(&row.to_le_bytes());
+            data[6] = 0xff;
+            data[12] = 0x20;
+            record(0x0208, &data)
+        };
+        let chart = [bof(0x0020), styled_number(1, 0, 1, 0.0), record(BIFF_EOF, &[])].concat();
+        let prices = [
+            bof(0x0010),
+            styled_number(0, 0, 0, 13.5),
+            styled_number(1, 0, 0, 12.5),
+            chart,
+            record(BIFF_EOF, &[]),
+        ]
+        .concat();
+        let skipped = [
+            bof(0x0010),
+            dimensions((0, 0), (5, 5)),
+            hidden_row(1),
+            styled_number(0, 0, 1, 0.5),
+            record(BIFF_EOF, &[]),
+        ]
+        .concat();
+        // Style 0 shows two decimals, style 1 a percentage.
+        let styles = [style(2), style(9)].concat();
+        let bytes = compound(&workbook_with_globals(&[prices, skipped], &styles));
+        let limits = SecurityLimits {
+            max_table_cells: 10,
+            ..Default::default()
+        };
+        let options = crate::extraction::excel::SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        };
+
+        let (workbook, _) =
+            crate::extraction::excel::read_excel_bytes_with_options(&bytes, ".xls", &limits, options).unwrap();
+
+        assert_eq!(
+            workbook.sheets[0].table_cells.as_ref().unwrap(),
+            &[vec!["13.50".to_string()], vec!["12.50".to_string()]]
+        );
+        assert!(workbook.sheets[1].table_cells.is_none());
+    }
+
     #[test]
     fn should_skip_every_xls_sheet_that_shares_one_over_budget_substream_gh2820() {
         let sheet = [bof(0x0010), dimensions((0, 0), (5, 5)), record(BIFF_EOF, &[])].concat();

@@ -1048,6 +1048,28 @@ fn a_custom_backend_opts_into_the_capability_routes() {
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[test]
+fn stock_profile_follows_the_registered_tesseract_replacement() {
+    use crate::plugins::registry::uses_stock_tesseract_profile;
+
+    let plugins = crate::plugins::set::PluginSet::without_ocr_backends();
+    assert!(uses_stock_tesseract_profile(&plugins, "tesseract"));
+    assert!(!uses_stock_tesseract_profile(&plugins, "custom-ocr"));
+
+    for declares in [false, true] {
+        plugins
+            .replace_ocr_backend(Arc::new(DeclaringBackend {
+                name: "tesseract",
+                deskews_raster: false,
+                stock_tesseract_profile: declares,
+            }))
+            .expect("install the replacement");
+        assert_eq!(uses_stock_tesseract_profile(&plugins, "tesseract"), declares);
+        assert_eq!(uses_stock_tesseract_profile(&plugins, "TESSERACT"), declares);
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[test]
 fn pdf_input_checks_a_replacement_backends_declared_deskew_capability() {
     for declares in [false, true] {
         let plugins = crate::plugins::set::PluginSet::without_ocr_backends();

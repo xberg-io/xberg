@@ -86,7 +86,7 @@ pub(super) fn live_ids(
     let mut object = None;
     let mut ids = Vec::new();
     let mut seen = BTreeSet::new();
-    for (index, record) in records.chunks_exact(2).enumerate() {
+    for (index, record) in records.as_chunks::<2>().0.iter().enumerate() {
         budget.step().map_err(XbergError::from)?;
         let cp = integer(positions, index * 4).unwrap_or_default();
         if integer(positions, (index + 1) * 4).is_none_or(|next| cp >= next) {
@@ -187,7 +187,7 @@ pub(super) fn read_packages(
         crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())?;
         let path = format!("/ObjectPool/_{id}/Package");
         let Ok(entry) = compound.entry(&path) else { continue };
-        if !entry.is_stream() || entry.len() == 0 {
+        if !entry.is_stream() || entry.is_empty() {
             continue;
         }
         if candidates == limits.max_files_in_archive {

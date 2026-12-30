@@ -23,6 +23,7 @@ pub(super) use text_extract::extract_document_parts_with_objects;
 #[cfg(test)]
 pub(crate) use text_extract::extract_text_from_rtf;
 
+use crate::extraction::field_code::hyperlink_field_target;
 use crate::extractors::rtf::encoding::{fcharset_to_codepage, parse_hex_byte, parse_rtf_control_word};
 use crate::extractors::rtf::formatting::map_offset;
 use std::collections::HashMap;
@@ -447,19 +448,8 @@ fn close_fldinst_group(
         return;
     }
     *in_fldinst = false;
-    let trimmed = fldinst_content.trim();
-    if let Some(rest) = trimmed.strip_prefix("HYPERLINK") {
-        let url = rest.trim().trim_matches('"').trim().to_string();
-        let url = if let Some(bookmark) = url.strip_prefix("\\l ") {
-            format!("#{}", bookmark.trim().trim_matches('"'))
-        } else if let Some(bookmark) = url.strip_prefix("\\l\"") {
-            format!("#{}", bookmark.trim_matches('"'))
-        } else {
-            url
-        };
-        if !url.is_empty() {
-            *pending_hyperlink_url = Some(url);
-        }
+    if let Some(url) = hyperlink_field_target(fldinst_content) {
+        *pending_hyperlink_url = Some(url);
     }
     fldinst_content.clear();
 }

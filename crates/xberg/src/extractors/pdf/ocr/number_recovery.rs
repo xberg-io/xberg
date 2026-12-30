@@ -109,7 +109,7 @@ impl PreparedPage<'_> {
         tables: &[crate::types::Table],
         formulas: &[crate::types::Formula],
     ) -> Option<NumberInsertPlan> {
-        let Some(source) = self.source else { return None };
+        let source = self.source?;
         let Ok(page) = u32::try_from(source.index.saturating_add(1)) else {
             return None;
         };
@@ -158,9 +158,7 @@ async fn plan_recovery(
     run: &std::sync::Arc<Run>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> Option<NumberInsertPlan> {
-    let Some((directory, frame)) = recovery_context(&source, paragraphs, read, config, warnings) else {
-        return None;
-    };
+    let (directory, frame) = recovery_context(&source, paragraphs, read, config, warnings)?;
     let index = source.index;
     let Some((numbers, media)) = recognize(Verification {
         document: source.document,

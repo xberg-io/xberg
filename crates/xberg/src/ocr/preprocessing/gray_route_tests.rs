@@ -162,7 +162,7 @@ fn faint_scan_abstention_preserves_the_ordinary_otsu_raster() {
     };
     for background in [0_u8, 255] {
         let mut rgb = vec![background; 200 * 100 * 3];
-        for pixel in rgb[..200 * 3].chunks_exact_mut(3) {
+        for pixel in rgb[..200 * 3].as_chunks_mut::<3>().0 {
             pixel.fill(255 - background);
         }
         let baseline = preprocess_rgb(&rgb, 200, 100, &options).expect("baseline");
