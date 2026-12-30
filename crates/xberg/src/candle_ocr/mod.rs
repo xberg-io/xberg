@@ -12,10 +12,7 @@
         any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
     )
 ))]
-async fn read_image_file(
-    path: &std::path::Path,
-    limits: &crate::security::SecurityLimits,
-) -> crate::Result<Vec<u8>> {
+async fn read_image_file(path: &std::path::Path, limits: &crate::security::SecurityLimits) -> crate::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt as _;
 
     let file = tokio::fs::File::open(path).await?;
@@ -57,13 +54,7 @@ fn hub_files_cached(
 }
 
 /// The warning for a page whose decode stopped before the model ended its answer.
-#[cfg(any(
-    feature = "candle-trocr",
-    all(
-        not(target_arch = "wasm32"),
-        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
-    )
-))]
+#[cfg(feature = "candle-trocr")]
 fn truncation_warning(backend: &'static str) -> crate::types::ProcessingWarning {
     crate::core::diagnostics::warning(
         backend,
@@ -73,13 +64,7 @@ fn truncation_warning(backend: &'static str) -> crate::types::ProcessingWarning 
 }
 
 /// Adds [`truncation_warning`] to `warnings` when the engine reported a cut-off answer.
-#[cfg(any(
-    feature = "candle-trocr",
-    all(
-        not(target_arch = "wasm32"),
-        any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
-    )
-))]
+#[cfg(feature = "candle-trocr")]
 fn push_truncation_warning(
     warnings: &mut Vec<crate::types::ProcessingWarning>,
     backend: &'static str,
@@ -379,27 +364,18 @@ mod cancellation_tests {
     }
 }
 
-#[cfg(all(
-    test,
-    any(
-        feature = "candle-trocr",
-        all(
-            not(target_arch = "wasm32"),
-            any(feature = "candle-deepseek-ocr", feature = "candle-glm-ocr")
-        )
-    )
-))]
+#[cfg(all(test, feature = "candle-trocr"))]
 mod truncation_tests {
     #[test]
     fn a_truncated_answer_adds_one_warning_naming_the_backend() {
         let mut warnings = Vec::new();
 
-        super::push_truncation_warning(&mut warnings, "candle-deepseek-ocr", false);
+        super::push_truncation_warning(&mut warnings, "candle-trocr", false);
         assert_eq!(warnings.len(), 0);
 
-        super::push_truncation_warning(&mut warnings, "candle-deepseek-ocr", true);
+        super::push_truncation_warning(&mut warnings, "candle-trocr", true);
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].source, "candle-deepseek-ocr");
+        assert_eq!(warnings[0].source, "candle-trocr");
         assert_eq!(
             warnings[0].message,
             "the model stopped before the end of its answer (token limit or repetition guard); \
