@@ -1515,22 +1515,6 @@ fn of_the_layout_model(rows: &[&[&str]], lines: &[&str]) -> Table {
     }
 }
 
-/// Beside a table of the layout model that stays on the page, a line leaves once when the table prints its
-/// words at its place, and a line that ends in a dash before a number stays when the table lacks the dash. ~keep
-#[test]
-fn a_layout_table_that_stays_takes_a_line_only_with_its_dash() {
-    for (cell, leaves) in [("$12,345", false), ("$12,345 -", true)] {
-        let line = "Heading $12,345 -";
-        let of_the_cells = format!("Heading {cell}");
-        let rows: &[&[&str]] = &[&["Name", "Pay"], &["Heading", cell]];
-        let printed = of_the_layout_model(rows, &["Name Pay", of_the_cells.as_str()]);
-        let page = vec![block_in_box(&["Name Pay", line, "30 xx 123", NOTE])];
-        let rest = format!("30 xx 123 {NOTE}");
-        let expected = if leaves { rest } else { format!("{line} {rest}") };
-        assert_eq!(text_beside(page, &[printed]), expected, "cell {cell:?}");
-    }
-}
-
 const PAY_LIST: &[&[&str]] = &[
     &["Family name", "Pay"],
     &["Lindqvist", "21.0"],
@@ -1610,65 +1594,37 @@ fn a_layout_table_that_stays_alone_keeps_the_blocks_that_both_tables_kept() {
     }
 }
 
-/// The table of the layout model holds more words of the page than the table of the engine, and the last row
-/// of the table of the engine stands in no other table. Both tables stay, and the page prints each word of
-/// that row once, in its tables and in the text beside them together.
+/// The words that the cells of a table print, with their places, are a note for the step that drops one of
+/// two tables with the same words. The line check does not read them: a page prints the same text beside a
+/// table of each builder with these words in its record and without them. ~keep
 #[test]
-fn a_row_that_only_the_engine_table_holds_is_printed_once_beside_a_layout_table_with_more_words() {
-    let lines = [
-        "Family name Pay",
-        "Berg 19.5",
-        "Holm 22.4",
-        "Lindqvist 21.0",
-        "Early crew total 43.1",
-    ];
-    let of_the_engine = table(PAY_LIST, &lines, &[NOTE]);
-    let of_the_layout = of_the_layout_model(
-        &[
-            &["Family name", "Pay"],
-            &["Berg", "19.5"],
-            &["Holm", "22.4"],
-            &["Lindqvist", "21.0"],
-        ],
-        &lines[..4],
-    );
-    let mut on_the_page = lines.to_vec();
-    on_the_page.push(NOTE);
-
-    let document = assemble(vec![block(&on_the_page)], &[of_the_engine, of_the_layout], None);
-    assert_eq!(document.tables.len(), 2);
-    let beside = document
-        .elements
-        .iter()
-        .filter(|element| !matches!(element.kind, ElementKind::Table { .. }))
-        .flat_map(|element| element.text.split_whitespace());
-    let cells = document.tables.iter().flat_map(|table| table.cells.iter().flatten());
-    let printed: Vec<&str> = beside.chain(cells.flat_map(|cell| cell.split_whitespace())).collect();
-    let count = |token: &str| printed.iter().filter(|word| **word == token).count();
-    for token in ["Early", "crew", "total", "43.1"] {
-        assert_eq!(count(token), 1, "{token}: {printed:?}");
+fn the_words_of_the_cells_in_a_record_do_not_change_the_line_check() {
+    let with_cell_words = |table: &Table| {
+        let mut read = OcrTableRead::clone(table.ocr_read.0.as_ref().expect("the table has a record"));
+        let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
+        read.cell_words = words
+            .enumerate()
+            .map(|(at, word)| crate::types::tables::OcrCellWord {
+                text: word.into(),
+                bounds: [at as u16 * 100, 0, at as u16 * 100 + 80, 50],
+            })
+            .collect();
+        read.cell_words_complete = true;
+        Table {
+            ocr_read: TableOcrRead(Some(Arc::new(read))),
+            ..table.clone()
+        }
+    };
+    let of_the_engine = table(PAY_LIST, PAY_LIST_LINES, &[NOTE]);
+    for (line, row) in [("Early crew", 2), ("Late crew", 2), ("Lindqvist 21.0", 1)] {
+        for (builder, plain) in [("the engine", &of_the_engine), ("the layout model", &layout_table())] {
+            assert_eq!(
+                text_beside_with_a_block_in_the_box(line, row, &[with_cell_words(plain)]),
+                text_beside_with_a_block_in_the_box(line, row, std::slice::from_ref(plain)),
+                "{line} beside a table of {builder}"
+            );
+        }
     }
-    for token in ["Berg", "19.5", "Holm", "22.4", "Lindqvist", "21.0"] {
-        assert!(count(token) >= 1, "{token}: {printed:?}");
-    }
-}
-
-/// A record with the words of a table and without a line of the read shows the place of no line. A block in
-/// the box of such a table keeps its lines in the line check, also on a page where another table has lines. ~keep
-#[test]
-fn a_table_with_words_and_without_lines_of_the_read_takes_no_block_in_the_line_check() {
-    let page = [block_in_box(&["Lindqvist 21.0"])];
-    let with_lines = table(DUTY, DUTY_LINES, &[NOTE]);
-    let (kept, gone) = checked(&page, &[with_lines, layout_table()], HashSet::new());
-    assert!(kept.is_none() && gone.is_empty(), "{gone:?}");
-}
-
-/// A record with lines in the box of its table and with no line beside it is a record of lines. ~keep
-#[test]
-fn a_table_with_lines_in_its_box_and_none_beside_it_takes_its_block_in_the_line_check() {
-    let page = [block_in_box(&["Lindqvist 21.0"])];
-    let (_, gone) = checked(&page, &[table(PAY_LIST, PAY_LIST_LINES, &[])], HashSet::new());
-    assert_eq!(gone, HashSet::from([0]));
 }
 
 /// The check of the whole block takes no block for a table of the layout model: such a table takes only a
@@ -2018,7 +1974,7 @@ fn a_block_of_whole_cells_stays_outside_the_box_and_beside_a_table_without_a_rea
         ..read.clone()
     };
     // Another table of the page is read with OCR, so the page is asked in each case. ~keep
-    let other = table(&[&["Zinc", "7"]], &[], &[NOTE]);
+    let other = table(&[&["Zinc", "7"]], &[], &[]);
     for (page, printed, leaves) in [
         (&title, &read, true),
         (&below, &read, false),

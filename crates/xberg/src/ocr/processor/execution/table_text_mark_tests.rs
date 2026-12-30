@@ -8,14 +8,15 @@ fn marked(result: &OcrExtractionResult) -> bool {
     result.metadata.contains_key(OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY)
 }
 
-/// Two tables of three columns and four rows, as the word list of one upright read.
-fn two_tables_tsv() -> String {
+/// Two tables of three columns and four rows, as the word list of one upright read. `amount` is the
+/// amount of the third row as the engine read it.
+fn two_tables_tsv(amount: &str) -> String {
     let mut tsv =
         "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n".to_owned();
     let rows = [
         ["Item", "Colour", "Amount"],
         ["Apple", "red", "10"],
-        ["Banana", "yellow", "20"],
+        ["Banana", "yellow", amount],
         ["Cherry", "dark", "30"],
     ];
     let mut line = 1usize;
@@ -35,9 +36,8 @@ fn two_tables_tsv() -> String {
     tsv
 }
 
-/// A table that the engine builds from the words of its region in one upright read carries no mark.
-#[test]
-fn tables_of_the_words_of_one_upright_read_carry_no_mark() {
+/// The tables of the word list `tsv`, and whether the engine marked the read.
+fn tables_of(tsv: &str) -> (Vec<OcrTable>, bool) {
     let api = TesseractAPI::new().expect("the engine starts without a model");
     let config = TesseractConfig::default();
     let pool = TesseractApiPool::new();
@@ -53,13 +53,12 @@ fn tables_of_the_words_of_one_upright_read_carry_no_mark() {
         security_limits: SecurityLimits::default(),
         source_raster: std::sync::OnceLock::new(),
     };
-    let tsv = two_tables_tsv();
     let mut metadata = HashMap::new();
     let detected = request
         .detect_tables(
             TableDetection {
                 api: &api,
-                tsv_data: &tsv,
+                tsv_data: tsv,
                 table_mark_symbols: &[],
                 dimensions: (800, 800),
                 apply_pix_preprocessing: false,
@@ -77,12 +76,35 @@ fn tables_of_the_words_of_one_upright_read_carry_no_mark() {
         )
         .expect("the tables of the word list");
 
-    assert_eq!(detected.tables.len(), 2, "{:?}", detected.tables);
-    assert!(!detected.text_not_of_region);
-    assert!(
-        !metadata.contains_key(OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY),
-        "{metadata:?}"
+    assert_eq!(
+        detected.text_not_of_region,
+        metadata.contains_key(OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY),
+        "the metadata of the read carries the mark of its tables: {metadata:?}"
     );
+    (detected.tables, detected.text_not_of_region)
+}
+
+/// A table that the engine builds from the words of its region in one upright read carries no mark.
+#[test]
+fn tables_of_the_words_of_one_upright_read_carry_no_mark() {
+    let (tables, marked) = tables_of(&two_tables_tsv("20"));
+
+    assert_eq!(tables.len(), 2, "{tables:?}");
+    assert_eq!(tables[0].cells[2], ["Banana", "yellow", "20"]);
+    assert!(!marked);
+}
+
+/// The cleaning of a table writes the minus sign of an amount as a hyphen, so the cell prints a text
+/// that the read does not hold. The read is marked: the changed text could take the place of
+/// another word of the read with that text.
+#[cfg(feature = "pdf")]
+#[test]
+fn a_text_that_the_cleaning_of_a_table_changed_marks_the_read() {
+    let (tables, marked) = tables_of(&two_tables_tsv("\u{2212}20"));
+
+    assert_eq!(tables.len(), 2, "{tables:?}");
+    assert_eq!(tables[0].cells[2], ["Banana", "yellow", "-20"]);
+    assert!(marked);
 }
 
 /// A grid that the engine builds again from the whole scan marks the read, from the engine and from

@@ -1940,7 +1940,10 @@ impl OcrRequest<'_> {
 
         let markdown_table = table_to_markdown(&cleaned);
         outcome.claims_page = claims_page;
-        outcome.text_not_of_region = took_second_read_word || of_whole_scan;
+        // The cleaning of a table can change the text of a word: a dash glyph becomes a hyphen, a sign
+        // joins its number. The changed text could take the place of another word of the read. ~keep
+        let cleaning_changed_a_word = !recognition_orientation::exact_inventory(&region.words, &cleaned);
+        outcome.text_not_of_region = took_second_read_word || of_whole_scan || cleaning_changed_a_word;
         outcome.mark_words = mark_words;
         outcome.table = Some(OcrTable {
             cells: cleaned,
@@ -2521,7 +2524,8 @@ struct DetectedTables {
     /// The words the mark filter dropped from the cells of `tables`. ~keep
     mark_words: Vec<HocrWord>,
     /// A cell of one of `tables` can hold a text that is not a word of its region in this read: a
-    /// word of a second read, a grid of the whole scan, or a table of a turned read. ~keep
+    /// word of a second read, a grid of the whole scan, a table of a turned read, or a text that the
+    /// cleaning of the table changed. ~keep
     text_not_of_region: bool,
 }
 
