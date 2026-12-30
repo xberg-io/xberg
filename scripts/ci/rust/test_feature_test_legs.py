@@ -45,7 +45,7 @@ def run_leg(leg: str, passed: list[str]) -> subprocess.CompletedProcess[str]:
 
 class FeatureTestLegTests(unittest.TestCase):
     def test_ci_runs_every_leg_of_the_script(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "ci-rust.yaml").read_text()
+        workflow = (ROOT / ".github" / "workflows" / "ci-rust-execution.yaml").read_text()
         job = workflow.split("\n  feature-test-legs:\n", 1)[1]
         job = re.split(r"(?m)^  [a-z0-9-]+:\n", job, maxsplit=1)[0]
         assert sorted(re.findall(r"(?m)^          - \{ name: ([a-z0-9-]+),", job)) == sorted(script_legs())
@@ -101,7 +101,7 @@ class LiveHfSkippedTestTests(unittest.TestCase):
     """Every test that returns early under XBERG_SKIP_LIVE_HF runs somewhere without the variable."""
 
     def test_every_test_that_skips_is_run_by_the_live_hf_job(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "ci-rust.yaml").read_text().split("\n  live-hf:\n", 1)[1]
+        workflow = (ROOT / ".github" / "workflows" / "ci-rust-execution.yaml").read_text().split("\n  live-hf:\n", 1)[1]
         script = (ROOT / "scripts" / "ci" / "rust" / "run-live-hf-skipped-tests.sh").read_text()
         assert "bash scripts/ci/rust/run-live-hf-skipped-tests.sh" in workflow
         assert "unset XBERG_SKIP_LIVE_HF" in script

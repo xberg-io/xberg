@@ -61,12 +61,12 @@ fn build_mcid_structure_tree_pdf_with_mark_info(mark_info: &str) -> Vec<u8> {
     );
     let xref = buf.len();
     buf.extend_from_slice(b"xref\n0 9\n0000000000 65535 f \n");
-    for id in 1..=8 {
+    for (id, offset) in off[..=8].iter().enumerate().skip(1) {
         if id == 6 {
             buf.extend_from_slice(b"0000000000 65535 f \n");
             continue;
         }
-        buf.extend_from_slice(format!("{:010} 00000 n \n", off[id]).as_bytes());
+        buf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
     }
     buf.extend_from_slice(b"trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n");
     buf.extend_from_slice(format!("{xref}\n%%EOF\n").as_bytes());

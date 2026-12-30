@@ -26,7 +26,7 @@ class SetupContract(unittest.TestCase):
     def test_shared_version_sources_match_and_detect_drift(self):
         """Keep shared versions and the NLI verification opt-in bound together."""
         action = (ROOT / ".github/actions/setup-onnx-runtime/action.yml").read_text()
-        workflow = (ROOT / ".github/workflows/ci-rust.yaml").read_text()
+        workflow = (ROOT / ".github/workflows/ci-rust-execution.yaml").read_text()
         version_sources(action, workflow)
         missing_consumer = workflow.replace("uses: ./.github/actions/setup-onnx-runtime", "uses: ./unused-action", 1)
         with self.assertRaisesRegex(ValueError, "expected exactly eight main ORT action consumers, found 7"):  # noqa: PT027 -- Setup runs with stdlib only.
@@ -47,7 +47,7 @@ class SetupContract(unittest.TestCase):
     def test_each_nli_linux_runtime_has_one_package_and_one_wheel_digest(self):
         """Require one NuGet package pin and one PyPI wheel pin for each supported Linux architecture."""
         action = (ROOT / ".github/actions/setup-onnx-runtime/action.yml").read_text()
-        workflow = (ROOT / ".github/workflows/ci-rust.yaml").read_text()
+        workflow = (ROOT / ".github/workflows/ci-rust-execution.yaml").read_text()
         version = version_sources(action, workflow)
         lines = [
             line.split()

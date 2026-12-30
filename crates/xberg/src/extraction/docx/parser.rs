@@ -3397,47 +3397,27 @@ fn apply_last_rendered_page_break(
     page_breaks.text_since_break = false;
 }
 
-/// Handle a `<w:sym w:font="…" w:char="…"/>` element (#224).
+/// The character of a `w:noBreakHyphen` or `<w:sym w:font="…" w:char="…"/>` element (#224).
 ///
-/// `w:char` is a hex code point, interpreted against the named symbol font's own
-/// glyph mapping (commonly the U+F0xx Private Use Area for fonts like Wingdings or
-/// Symbol). Without per-font glyph tables, the hex value is mapped directly to a
-/// Unicode scalar; when that's not a valid scalar, a placeholder is inserted and a
-/// `ProcessingWarning` records the degradation (#171).
-fn apply_symbol(e: &BytesStart, current_run: &mut Option<Run>, warnings: &mut Vec<crate::types::ProcessingWarning>) {
-    let mut font: Option<String> = None;
-    let mut code: Option<String> = None;
-    for attr in e.attributes().flatten() {
-        match attr.key.as_ref() {
-            "w:font" => font = Some(attr.value.to_string()),
-            "w:char" => code = Some(attr.value.to_string()),
-            _ => {}
-        }
+/// `w:char` is a hex code of the named font, which `symbol_character` maps to Unicode. When
+/// it isn't a character code, this is a placeholder and a `ProcessingWarning` records the
+/// degradation (#171).
+fn element_character(e: &BytesStart, warnings: &mut Vec<crate::types::ProcessingWarning>) -> char {
+    if e.name().as_ref() == "w:noBreakHyphen" {
+        return '\u{2011}';
     }
-
-    let mapped = code
-        .as_deref()
-        .and_then(|c| u32::from_str_radix(c.trim_start_matches("0x").trim_start_matches("0X"), 16).ok())
-        .and_then(char::from_u32);
-
-    let Some(run) = current_run else {
-        return;
-    };
-
-    match mapped {
-        Some(ch) => run.text.push(ch),
-        None => {
-            run.text.push('\u{FFFD}');
-            crate::core::diagnostics::push_warning(
-                warnings,
-                "docx",
-                format!(
-                    "Could not map w:sym character code {:?} in font {:?}; inserted a placeholder",
-                    code, font
-                ),
-            );
-        }
-    }
+    let (font, code) = super::symbol_fonts::symbol_attributes(e);
+    super::symbol_fonts::symbol_character(font.as_deref(), code.as_deref()).unwrap_or_else(|| {
+        crate::core::diagnostics::push_warning(
+            warnings,
+            "docx",
+            format!(
+                "Could not map w:sym character code {:?} in font {:?}; inserted a placeholder",
+                code, font
+            ),
+        );
+        '\u{FFFD}'
+    })
 }
 
 /// One open `mc:AlternateContent`: whether its `mc:Choice` gave the output any content.
@@ -3991,6 +3971,7 @@ impl<R: Read + Seek> DocxParser<R> {
             (!self.options.include_hidden_text).then(|| super::hidden_text::HiddenText::new(self.styles.as_ref()));
         let mut run_visibility = super::hidden_text::RunVisibility::default();
         let mut run_vanishes = false;
+        let mut run_symbol_fonts = super::symbol_fonts::RunSymbolFonts::default();
         // The open paragraph lost a run to hidden text. Left with no text or equation, it is
         // dropped whole, so it adds no empty paragraph and takes no list number.
         let mut paragraph_lost_hidden_run = false;
@@ -4026,6 +4007,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             if let Some(ref url) = current_hyperlink_url {
                                 run.hyperlink_url = Some(url.clone());
                             }
+                            run_symbol_fonts = super::symbol_fonts::RunSymbolFonts::default();
                             current_run = Some(run);
                             kept_run_text = 0;
                             run_visibility = super::hidden_text::RunVisibility::default();
@@ -4253,6 +4235,11 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
+                        "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
+                            if current_run.is_some() && !in_run_property_change =>
+                        {
+                            run_symbol_fonts.apply(e);
+                        }
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
                         | "w:highlight" => {
                             if in_run_property_change {
@@ -4369,6 +4356,21 @@ impl<R: Read + Seek> DocxParser<R> {
                             );
                         }
                         "w:tab" | "w:ptab" if !run_hidden => apply_tab(&mut current_run, &mut page_breaks),
+                        "w:noBreakHyphen" | "w:sym" => {
+                            content_read += 1;
+                            if let Some(ref mut run) = current_run {
+                                let character = element_character(e, warnings);
+                                budget.account_text(character.len_utf8())?;
+                                if revision_kind.is_some() {
+                                    revision_text.push(character);
+                                }
+                                // Like `w:delText`, a deleted one belongs to the revision only.
+                                if revision_kind != Some(RevisionKind::Deletion) {
+                                    run.text.push(character);
+                                    page_breaks.text_since_break |= !run_hidden;
+                                }
+                            }
+                        }
                         "w:lastRenderedPageBreak" if !run_hidden => {
                             apply_last_rendered_page_break(
                                 &table_stack,
@@ -4427,10 +4429,14 @@ impl<R: Read + Seek> DocxParser<R> {
                             revision_attrs = collect_revision_attrs(e);
                             revision_text.clear();
                         }
-                        "w:rPrChange" if revision_kind.is_none() => {
+                        // The properties in here are the run's old ones, also inside an insertion or a
+                        // deletion, which is the only revision recorded for the run.
+                        "w:rPrChange" => {
                             in_run_property_change = true;
-                            pending_format_revision_attrs = Some(collect_revision_attrs(e));
                             pending_property_changes.clear();
+                            if revision_kind.is_none() {
+                                pending_format_revision_attrs = Some(collect_revision_attrs(e));
+                            }
                         }
                         "w:delText" => {
                             in_del_text = true;
@@ -4476,6 +4482,11 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
+                        "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
+                            if current_run.is_some() && !in_run_property_change =>
+                        {
+                            run_symbol_fonts.apply(e);
+                        }
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
                         | "w:highlight" => {
                             if in_run_property_change {
@@ -4502,17 +4513,20 @@ impl<R: Read + Seek> DocxParser<R> {
                         // `w:ptab` is an absolute position tab, such as the one that moves a
                         // footer's page number to the right margin.
                         "w:tab" | "w:ptab" if !run_hidden => apply_tab(&mut current_run, &mut page_breaks),
-                        "w:noBreakHyphen" => {
+                        "w:noBreakHyphen" | "w:sym" => {
                             content_read += 1;
                             if let Some(ref mut run) = current_run {
-                                run.text.push('\u{2011}');
-                                page_breaks.text_since_break |= !run_hidden;
+                                let character = element_character(e, warnings);
+                                budget.account_text(character.len_utf8())?;
+                                if revision_kind.is_some() {
+                                    revision_text.push(character);
+                                }
+                                // Like `w:delText`, a deleted one belongs to the revision only.
+                                if revision_kind != Some(RevisionKind::Deletion) {
+                                    run.text.push(character);
+                                    page_breaks.text_since_break |= !run_hidden;
+                                }
                             }
-                        }
-                        "w:sym" => {
-                            content_read += 1;
-                            apply_symbol(e, &mut current_run, warnings);
-                            page_breaks.text_since_break |= !run_hidden;
                         }
                         "w:lastRenderedPageBreak" if !run_hidden => {
                             apply_last_rendered_page_break(
@@ -4609,7 +4623,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             field_instruction.push_str(&text);
                         }
                     } else if in_text && let Some(ref mut run) = current_run {
-                        let text = e.xml10_content();
+                        let text = run_symbol_fonts.decode(e.xml10_content());
                         budget.check_entity(&text)?;
                         budget.account_text(text.len())?;
                         content_read += usize::from(!text.is_empty());
@@ -4622,7 +4636,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                     } else if in_del_text {
                         content_read += 1;
-                        let text = e.xml10_content();
+                        let text = run_symbol_fonts.decode(e.xml10_content());
                         budget.check_entity(&text)?;
                         budget.account_text(text.len())?;
                         revision_text.push_str(&text);
@@ -4630,7 +4644,7 @@ impl<R: Read + Seek> DocxParser<R> {
                 }
                 Ok(Event::GeneralRef(e)) => {
                     if in_text && let Some(ref mut run) = current_run {
-                        let text = crate::utils::xml_utils::resolve_general_ref(&e);
+                        let text = run_symbol_fonts.decode(crate::utils::xml_utils::resolve_general_ref(&e));
                         budget.account_text(text.len())?;
                         content_read += usize::from(!text.is_empty());
                         run.text.push_str(&text);
@@ -4641,7 +4655,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             revision_text.push_str(&text);
                         }
                     } else if in_del_text {
-                        let text = crate::utils::xml_utils::resolve_general_ref(&e);
+                        let text = run_symbol_fonts.decode(crate::utils::xml_utils::resolve_general_ref(&e));
                         budget.account_text(text.len())?;
                         revision_text.push_str(&text);
                     } else if in_instr_text {
@@ -9779,6 +9793,269 @@ mod tests {
 
         let result = try_parse_xml_with_budget(&xml, &mut budget);
         assert!(matches!(result, Err(DocxParseError::SecurityLimit(_))));
+    }
+
+    #[test]
+    fn a_text_box_charges_its_symbols_to_the_text_budget() {
+        for symbol in [
+            r#"<w:sym w:font="Symbol" w:char="F06D"/>"#,
+            r#"<w:sym w:font="Symbol" w:char="F06D"></w:sym>"#,
+        ] {
+            let xml = wrap_body(&format!(
+                "<w:p><w:r><w:drawing><wps:txbx><w:txbxContent><w:p><w:r>{}</w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>",
+                symbol.repeat(5)
+            ));
+            // A `μ` takes two bytes.
+            for (max_content_size, fits) in [(10, true), (9, false)] {
+                let limits = crate::security::SecurityLimits {
+                    max_content_size,
+                    ..Default::default()
+                };
+                let result = try_parse_xml_with_budget(&xml, &mut SecurityBudget::from_limits(&limits));
+                assert_eq!(result.is_ok(), fits, "{symbol} {max_content_size}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_body_charges_its_symbols_to_the_text_budget() {
+        for (symbol, size) in [
+            (r#"<w:sym w:font="Symbol" w:char="F06D"/>"#, 2),
+            (r#"<w:sym w:font="Symbol" w:char="F06D"></w:sym>"#, 2),
+            ("<w:noBreakHyphen/>", 3),
+            ("<w:noBreakHyphen></w:noBreakHyphen>", 3),
+            // The placeholder for a code that is none.
+            (r#"<w:sym w:font="Symbol" w:char="none"/>"#, 3),
+            (r#"<w:sym w:font="Symbol" w:char="none"></w:sym>"#, 3),
+        ] {
+            let xml = wrap_body(&format!("<w:p><w:r>{}</w:r></w:p>", symbol.repeat(5)));
+            for (max_content_size, fits) in [(5 * size, true), (5 * size - 1, false)] {
+                let limits = crate::security::SecurityLimits {
+                    max_content_size,
+                    ..Default::default()
+                };
+                let result = try_parse_xml_with_budget(&xml, &mut SecurityBudget::from_limits(&limits));
+                assert_eq!(result.is_ok(), fits, "{symbol} {max_content_size}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_revision_holds_the_symbols_of_its_text() {
+        use crate::types::revisions::DiffLine;
+
+        let symbols = r#"<w:sym w:font="Symbol" w:char="F06D"/><w:sym w:font="Symbol" w:char="F06D"></w:sym><w:noBreakHyphen/><w:noBreakHyphen></w:noBreakHyphen>"#;
+        let doc = parse_xml(&wrap_body(&format!(
+            r#"<w:p><w:ins w:id="1" w:author="A"><w:r><w:t>5 </w:t>{symbols}<w:t>m</w:t></w:r></w:ins><w:del w:id="2" w:author="A"><w:r><w:delText>6 </w:delText>{symbols}</w:r></w:del></w:p>"#
+        )));
+        let revisions: Vec<&DiffLine> = doc
+            .revisions
+            .iter()
+            .flat_map(|revision| &revision.delta.content)
+            .collect();
+        assert!(
+            matches!(
+                revisions[..],
+                [DiffLine::Added(added), DiffLine::Removed(removed)]
+                    if added == "5 μμ\u{2011}\u{2011}m" && removed == "6 μμ\u{2011}\u{2011}"
+            ),
+            "{revisions:?}"
+        );
+        assert_eq!(doc.paragraphs[0].to_text(), "5 μμ\u{2011}\u{2011}m");
+    }
+
+    #[test]
+    fn a_deleted_symbol_in_a_text_box_is_left_out() {
+        for symbol in [
+            r#"<w:sym w:font="Symbol" w:char="F06D"/>"#,
+            r#"<w:sym w:font="Symbol" w:char="F06D"></w:sym>"#,
+            "<w:noBreakHyphen/>",
+            "<w:noBreakHyphen></w:noBreakHyphen>",
+        ] {
+            let doc = parse_xml(&wrap_body(&format!(
+                r#"<w:p><w:r><w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>kept</w:t></w:r><w:del w:id="1" w:author="A"><w:r>{symbol}</w:r></w:del><w:r><w:t> text</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>"#
+            )));
+            assert_eq!(
+                doc.drawings[0].text_box_content.as_deref(),
+                Some("kept text"),
+                "{symbol}"
+            );
+        }
+    }
+
+    /// The deletion of a row or cell is marked in its properties, before its content.
+    #[test]
+    fn a_deleted_row_or_cell_in_a_text_box_is_left_out() {
+        const SYMBOL: &str = r#"<w:sym w:font="Symbol" w:char="F06D"/>"#;
+        let cell = |properties: &str, content: &str| {
+            format!("<w:tc><w:tcPr>{properties}</w:tcPr><w:p><w:r>{content}</w:r></w:p></w:tc>")
+        };
+        let row = |properties: &str, cells: &str| format!("<w:tr><w:trPr>{properties}</w:trPr>{cells}</w:tr>");
+        for end in ["/>", "></w:del>"] {
+            let deleted_row = format!(r#"<w:del w:id="1" w:author="A"{end}"#);
+            let deleted_cell = format!(r#"<w:cellDel w:id="2" w:author="A"{}"#, end.replace("del", "cellDel"));
+            let gone = cell("", &format!("<w:t>gone</w:t>{SYMBOL}"));
+            // The old properties of a tracked change delete nothing.
+            let changed_row =
+                format!(r#"<w:trPrChange w:id="3" w:author="A"><w:trPr>{deleted_row}</w:trPr></w:trPrChange>"#);
+            let changed_cell =
+                format!(r#"<w:tcPrChange w:id="4" w:author="A"><w:tcPr>{deleted_cell}</w:tcPr></w:tcPrChange>"#);
+            let nested = format!(
+                "<w:tc><w:tcPr>{changed_cell}</w:tcPr><w:tbl>{}</w:tbl><w:p><w:r><w:t>last</w:t></w:r></w:p></w:tc>",
+                row(&deleted_row, &gone)
+            );
+            let content = format!(
+                "<w:txbxContent><w:tbl>{}{}{}</w:tbl><w:p><w:r><w:t>below</w:t></w:r></w:p></w:txbxContent>",
+                row(&deleted_row, &gone),
+                row(
+                    "<w:cantSplit/>",
+                    &format!(
+                        "{}{}",
+                        cell(&deleted_cell, &format!("<w:t>gone</w:t>{SYMBOL}")),
+                        cell("", &format!("<w:t>5 </w:t>{SYMBOL}"))
+                    )
+                ),
+                row(&changed_row, &nested),
+            );
+            let doc = parse_xml(&wrap_body(&format!(
+                "<w:p><w:r><w:drawing><wps:txbx>{content}</wps:txbx></w:drawing></w:r><w:r><w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict></w:r></w:p>"
+            )));
+            let text_boxes: Vec<_> = doc
+                .drawings
+                .iter()
+                .filter_map(|drawing| drawing.text_box_content.as_deref())
+                .collect();
+            assert_eq!(text_boxes, ["5 μ\nlast\nbelow"; 2], "{deleted_row}");
+        }
+    }
+
+    #[test]
+    fn a_run_is_decoded_with_the_font_its_text_is_shown_in() {
+        const SYMBOL: &str = r#"w:ascii="Symbol" w:hAnsi="Symbol""#;
+        for (fonts, script, text, expected) in [
+            (SYMBOL, "", "m \u{F06D}", "μ μ"),
+            // Private use characters are shown in the font for the characters above ASCII.
+            (r#"w:ascii="Symbol" w:hAnsi="Arial""#, "", "m \u{F06D}", "μ \u{F06D}"),
+            (
+                r#"w:ascii="Symbol" w:hAnsiTheme="minorHAnsi""#,
+                "",
+                "\u{F06D}",
+                "\u{F06D}",
+            ),
+            (r#"w:ascii="Arial" w:hAnsi="Symbol""#, "", "m \u{F06D}", "m μ"),
+            (r#"w:ascii="Symbol""#, "", "\u{F06D}", "μ"),
+            // Complex script and right to left text has a font of its own.
+            (
+                r#"w:ascii="Symbol" w:hAnsi="Symbol" w:cs="Arial""#,
+                "<w:cs/>",
+                "m \u{F06D}",
+                "m \u{F06D}",
+            ),
+            (SYMBOL, "<w:rtl/>", "m", "m"),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Arial" w:cs="Symbol""#,
+                "<w:rtl/>",
+                "m \u{F06D}",
+                "μ μ",
+            ),
+            (r#"w:ascii="Arial" w:hAnsi="Arial" w:cs="Symbol""#, "", "m", "m"),
+            (SYMBOL, r#"<w:rtl w:val="0"/><w:cs w:val="off"/>"#, "m", "μ"),
+            (SYMBOL, r#"<w:rtl w:val="false"></w:rtl>"#, "m", "μ"),
+            (SYMBOL, "<w:rtl></w:rtl>", "m", "m"),
+            // `w:hint` moves private use characters and some of Latin-1 to the East Asian font.
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial""#,
+                "",
+                "\u{F06D}\u{B4}\u{C9}",
+                "μ×⊃",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial" w:hint="eastAsia""#,
+                "",
+                "\u{F06D}\u{B4}\u{C9}",
+                "\u{F06D}\u{B4}⊃",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Symbol" w:hint="eastAsia""#,
+                "",
+                "m\u{F06D}",
+                "mμ",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Symbol" w:hint="default""#,
+                "",
+                "\u{F06D}",
+                "\u{F06D}",
+            ),
+            // Times New Roman as the East Asian font gives way when the other two are the same.
+            (
+                r#"w:ascii="Symbol" w:hAnsi="symbol" w:eastAsia="Times new Roman" w:hint="eastAsia""#,
+                "",
+                "\u{F06D}\u{B4}",
+                "μ×",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Times New Roman" w:hint="eastAsia""#,
+                "",
+                "\u{F06D}\u{B4}\u{C9}",
+                "\u{F06D}\u{B4}⊃",
+            ),
+            // In Chinese text the hint also moves the accented letters of Pinyin.
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial" w:hint="eastAsia""#,
+                r#"<w:lang w:val="zh-CN" w:eastAsia="zh-CN"/>"#,
+                "\u{E0}\u{C9}",
+                "\u{E0}⊃",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial" w:hint="eastAsia""#,
+                r#"<w:lang w:val="en-US" w:eastAsia="zh-TW"></w:lang>"#,
+                "\u{FC}",
+                "\u{FC}",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial" w:hint="eastAsia""#,
+                r#"<w:lang w:val="en-US" w:eastAsia="ja-JP"/>"#,
+                "\u{E0}",
+                "◊",
+            ),
+            (
+                r#"w:ascii="Arial" w:hAnsi="Symbol" w:eastAsia="Arial""#,
+                r#"<w:lang w:val="zh-CN" w:eastAsia="zh-CN"/>"#,
+                "\u{E0}",
+                "◊",
+            ),
+            // Without an East Asian font the hint changes nothing, and complex script comes first.
+            (r#"w:hAnsi="Symbol" w:hint="eastAsia""#, "", "\u{F06D}", "μ"),
+            (
+                r#"w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Symbol" w:hint="eastAsia""#,
+                "<w:cs/>",
+                "\u{F06D}",
+                "μ",
+            ),
+        ] {
+            let run = format!("<w:r><w:rPr><w:rFonts {fonts}/>{script}</w:rPr><w:t>{text}</w:t></w:r>");
+            let doc = parse_xml(&wrap_body(&format!(
+                "<w:p>{run}</w:p><w:p><w:r><w:drawing><wps:txbx><w:txbxContent><w:p>{run}</w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>"
+            )));
+            assert_eq!(doc.paragraphs[0].to_text(), expected, "{run}");
+            assert_eq!(
+                doc.drawings[0].text_box_content.as_deref(),
+                Some(expected),
+                "text box: {run}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_old_formatting_of_an_inserted_run_is_not_applied() {
+        let xml = wrap_body(
+            r#"<w:p><w:ins w:id="1" w:author="A"><w:r><w:rPr><w:b/><w:rPrChange w:id="2" w:author="A"><w:rPr><w:b w:val="0"/><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>new</w:t></w:r></w:ins></w:p>"#,
+        );
+        let doc = parse_xml(&xml);
+        let run = &doc.paragraphs[0].runs[0];
+        assert!(run.bold && !run.italic, "{run:?}");
+        assert_eq!(doc.revisions.len(), 1);
     }
 
     #[test]

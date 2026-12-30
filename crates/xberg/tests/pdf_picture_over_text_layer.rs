@@ -548,6 +548,54 @@ fn a_picture_painted_again_at_its_place_prints_its_new_words_once() {
     }
 }
 
+/// The print has a gap after the minus sign and the layer has none, so the word of the layer is
+/// narrower than the print and ends before the middle of the word that the picture reads.
+#[test]
+fn a_formula_line_whose_layer_word_is_narrower_than_the_print_prints_once() {
+    for (backend, format) in [
+        ("over-layer-gap-after-sign-plain", OutputFormat::Plain),
+        ("over-layer-gap-after-sign-markdown", OutputFormat::Markdown),
+    ] {
+        // The picture holds the formula line alone, so no run of words around it can find its copy.
+        let document = extract_as(
+            backend,
+            &[Page {
+                lines: [&UPPER[..], &[(640, "-B(I)")]].concat(),
+                pictures: vec![upper_part(600, vec![(640, "-  B(I);")])],
+                ..Default::default()
+            }],
+            format,
+        );
+
+        assert_printed(&document, UPPER[0].1, 1);
+        assert_printed(&document, "-B(I)", 1);
+        assert_printed(&document, "B(I);", 0);
+    }
+}
+
+/// A stray letter that the picture reads over the gap takes less of the word of the layer than the
+/// word itself, so the line still prints once.
+#[test]
+fn a_formula_line_with_a_stray_letter_over_its_layer_word_prints_once() {
+    for (backend, format) in [
+        ("over-layer-stray-letter-plain", OutputFormat::Plain),
+        ("over-layer-stray-letter-markdown", OutputFormat::Markdown),
+    ] {
+        let document = extract_as(
+            backend,
+            &[Page {
+                lines: [&UPPER[..], &[(640, "-B(I)")]].concat(),
+                pictures: vec![upper_part(600, vec![(640, "-  B(I);"), (640, "  l")])],
+                ..Default::default()
+            }],
+            format,
+        );
+
+        assert_printed(&document, "-B(I)", 1);
+        assert_printed(&document, "B(I);", 0);
+    }
+}
+
 /// The layer holds the line at the top of the page. The picture shows it again at the bottom.
 #[test]
 fn a_line_that_the_page_shows_twice_prints_twice() {

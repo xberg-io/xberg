@@ -1273,18 +1273,22 @@ fn onnx_engine_with(
 
 /// Build the engine an extraction with `config` will request, so its first request is a cache hit.
 ///
-/// The configured `max_sequence_length` and `acceleration` are honoured: both are part of the
-/// engine cache key. Excluded from the language bindings.
+/// The ONNX engine cache key includes the configured `max_sequence_length` and `acceleration`.
 ///
 /// # Errors
 ///
-/// `XbergError::MissingDependency` when the model cannot be fetched or ONNX Runtime cannot be
-/// loaded.
-#[cfg(feature = "embeddings")]
+/// Returns `XbergError::MissingDependency` when the preset's backend is disabled, its model files
+/// cannot be loaded, or ONNX Runtime cannot be loaded.
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
 #[cfg_attr(alef, alef(skip))]
 pub fn warm_embedding_config(config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
     match warmable_backend(config)? {
+        #[cfg(feature = "embeddings")]
         EmbeddingBackend::Onnx => onnx_engine_with(config, crate::XbergError::MissingDependency).map(|_| ()),
+        #[cfg(not(feature = "embeddings"))]
+        EmbeddingBackend::Onnx => Err(crate::XbergError::MissingDependency(
+            "ONNX-backed embedding presets require the 'embeddings' feature. Rebuild with --features embeddings".into(),
+        )),
         // A static engine has no runtime session, so loading it only fails for its model files. ~keep
         #[cfg(feature = "static-embeddings")]
         EmbeddingBackend::Static => static_engine_for(config).map(|_| ()).map_err(|error| match error {
@@ -1302,7 +1306,7 @@ pub fn warm_embedding_config(config: &crate::core::config::EmbeddingConfig) -> c
 
 /// The local backend startup warming loads `config` through; hosted models (`Llm`, `Plugin`) have no
 /// local engine to warm and are rejected.
-#[cfg(feature = "embeddings")]
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
 pub(crate) fn warmable_backend(config: &crate::core::config::EmbeddingConfig) -> crate::Result<EmbeddingBackend> {
     match &config.model {
         crate::core::config::EmbeddingModelType::Llm { .. }
@@ -2040,7 +2044,7 @@ mod tests {
         assert_eq!(engine_max_sequence_length(&config), 256);
     }
 
-    #[cfg(feature = "embeddings")]
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
     #[test]
     fn warmable_backend_follows_the_preset_backend_and_rejects_hosted_models() {
         use crate::core::config::{EmbeddingConfig, EmbeddingModelType};
