@@ -5,7 +5,7 @@
     "url": "https://xberg.io"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.6.7"
+    "@opencode/plugin": "^2.7.0"
   },
   "description": "Local document extraction: text, tables, metadata, images from 136 formats with optional OCR.",
   "exports": {

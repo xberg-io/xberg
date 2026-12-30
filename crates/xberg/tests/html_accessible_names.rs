@@ -24,6 +24,7 @@ fn should_preserve_exhaustive_html_options_and_upstream_type_identity() {
         default_title: defaults.default_title,
         br_in_tables: defaults.br_in_tables,
         compact_tables: defaults.compact_tables,
+        preserve_links_in_pre: defaults.preserve_links_in_pre,
         highlight_style: defaults.highlight_style,
         extract_metadata: defaults.extract_metadata,
         whitespace_mode: defaults.whitespace_mode,
