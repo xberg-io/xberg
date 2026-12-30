@@ -1,4 +1,4 @@
-//! Citation format extractors for RIS, PubMed/MEDLINE, and EndNote XML.
+//! Citation format extractors for RIS, PubMed/MEDLINE, and EndNote.
 //!
 //! Extracts and parses citation files in various formats, providing structured access
 //! to bibliography entries, metadata, and author information.
@@ -16,9 +16,9 @@ use ahash::AHashSet;
 use async_trait::async_trait;
 
 #[cfg(feature = "office")]
-use biblib::{Author, Citation, CitationParser, EndNoteXmlParser, PubMedParser, RisParser};
+use biblib::{Author, Citation, CitationParser, EndNoteXmlParser, EnwParser, PubMedParser, RisParser};
 #[cfg_attr(alef, alef(skip))]
-/// Citation format extractor for RIS, PubMed/MEDLINE, and EndNote XML formats.
+/// Citation format extractor for RIS, PubMed/MEDLINE, and EndNote Tagged or XML.
 ///
 /// Parses citation files and extracts structured bibliography data including
 /// entries, authors, publication years, and format-specific metadata.
@@ -77,7 +77,18 @@ impl InternalDocumentExtractor for CitationExtractor {
         let (parse_result, format_string) = match mime_type {
             "application/x-research-info-systems" => (RisParser::new().parse(&citation_str), "RIS"),
             "application/x-pubmed" => (PubMedParser::new().parse(&citation_str), "PubMed"),
-            "application/x-endnote+xml" => (EndNoteXmlParser::new().parse(&citation_str), "EndNote XML"),
+            "application/x-endnote+xml" => {
+                let tagged = citation_str.trim_start_matches('\u{feff}').trim_start();
+                if !tagged.starts_with('<')
+                    && tagged
+                        .lines()
+                        .any(|line| line.trim_end() == "%0" || line.starts_with("%0 "))
+                {
+                    (EnwParser::new().parse(tagged), "EndNote Tagged")
+                } else {
+                    (EndNoteXmlParser::new().parse(&citation_str), "EndNote XML")
+                }
+            }
             _ => return Err(crate::XbergError::UnsupportedFormat(mime_type.to_string())),
         };
 
