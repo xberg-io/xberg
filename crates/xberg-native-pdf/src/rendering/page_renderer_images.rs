@@ -142,10 +142,12 @@ impl PageRenderer {
                             pixmap,
                             &dict,
                             &stream_data,
-                            transform,
-                            doc,
-                            page_num,
-                            form_resources,
+                            OpEnv {
+                                base_transform: transform,
+                                doc,
+                                page_num,
+                                resources: form_resources,
+                            },
                             Some(FormInvocation {
                                 gs,
                                 clip: clip_mask,
