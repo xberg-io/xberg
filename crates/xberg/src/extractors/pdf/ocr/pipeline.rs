@@ -8457,6 +8457,10 @@ pub(super) struct PipelineXObjectRecoveryOutcome {
     pub(super) formulas: Vec<crate::types::Formula>,
     pub(super) preprocessing: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
 }
+#[cfg(all(pdf_ocr, feature = "ocr-pipeline"))]
+#[path = "pipeline/xobject_document_plan.rs"]
+mod xobject_document_plan;
+
 #[cfg(pdf_ocr)]
 impl PipelineXObjectRecoveryOutcome {
     fn new(page_count: usize) -> Self {
@@ -10199,23 +10203,12 @@ async fn finish_pipeline_stages(
             };
             if let Some(mut recovery) = xobject_recovery {
                 accumulated_usage.append(&mut recovery.llm_usage);
-                // A page recovered from parsed Markdown keeps its headings and lists (#3579).
-                let doc = recovery.recovered_document().or_else(|| {
-                    (preferred_recovery_budget_refused && inputs.content.is_some())
-                        .then(|| plain_budget_recovery_list_document(&recovery, config))
-                        .flatten()
-                });
-                let doc = attach_ocr_pipeline_stage_warnings(
-                    doc,
-                    &recovery.text,
-                    unavailable_backends,
-                    &stage_failures,
-                    &escalation_skips,
-                );
-                let mut doc = attach_ocr_fallback_warnings(doc, &recovery.text, recovery.warnings);
-                if let Some(doc) = doc.as_mut() {
-                    merge_ocr_page_failures(&mut doc.ocr_page_failures, std::mem::take(&mut recovery.page_failures));
-                }
+                let (recovery, doc) = xobject_document_plan::DocumentRecoveryPlan::plan(
+                    recovery,
+                    config,
+                    preferred_recovery_budget_refused && inputs.content.is_some(),
+                )
+                .apply(unavailable_backends, &stage_failures, &escalation_skips);
                 let capture_rasters = config.images.as_ref().is_some_and(|c| c.include_page_rasters);
                 return Ok((
                     recovery.text,
