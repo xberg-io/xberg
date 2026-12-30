@@ -207,7 +207,10 @@ jobs:
           retention-days: 1
 
   native-acceleration-features:
-    if: github.ref == 'refs/heads/main' && !inputs.candle_ops_only
+    if: >-
+      ${{ !inputs.candle_ops_only && (github.ref == 'refs/heads/main' ||
+      (github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/proof/5880-ocr-accelerators')) }}
     name: Compile ${{ matrix.feature }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
