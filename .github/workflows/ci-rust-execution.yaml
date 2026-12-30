@@ -369,7 +369,12 @@ jobs:
                 echo "::error::shard ${XBERG_TEST_SHARD} selected no integration-test targets" >&2
                 exit 1
               fi
-              echo "::notice::shard ${XBERG_TEST_SHARD} ran ${targets} integration-test targets"
+              passed="$(awk '/^xberg integration-test cases passed in shard / { sum += $NF } END { print sum + 0 }' /tmp/rust-tests.log)"
+              if [ "$passed" -eq 0 ]; then
+                echo "::error::shard ${XBERG_TEST_SHARD} reported no passing integration-test cases" >&2
+                exit 1
+              fi
+              echo "::notice::shard ${XBERG_TEST_SHARD}: ${passed} integration cases passed across ${targets} selected targets"
               ;;
           esac
         shell: bash
@@ -881,8 +886,14 @@ jobs:
           use-sccache: "true"
 
       - name: Chunking pipeline tests (release)
-        run: cargo test --locked --release -p xberg --no-default-features --features chunking --test chunking_pipeline
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p xberg --no-default-features --features chunking \
+            --test chunking_pipeline --color never 2>&1 | tee "$RUNNER_TEMP/chunking-pipeline.log"
+          grep -qxF 'test optimality::real_documents_never_cut_inside_a_fitting_word ... ok' "$RUNNER_TEMP/chunking-pipeline.log"
         shell: bash
+        env:
+          XBERG_REQUIRE_TEST_FIXTURES: "1"
 
       - name: Chunking scaling bench smoke
         run: cargo bench --locked -p xberg --no-default-features --features chunking --bench chunking_scaling -- --test
@@ -1275,6 +1286,31 @@ jobs:
 
       - name: Run live HF retrieval preset tests
         run: |
+          set -euo pipefail
+          unset XBERG_SKIP_LIVE_HF
+          required=(
+            bge_reranker_base_english_top_ranks_first
+            jina_reranker_v1_turbo_en_english_top_ranks_first
+            ettin_reranker_150m_english_top_ranks_first
+            bge_reranker_v2_m3_loads_via_additional_files
+            preset_and_custom_are_equivalent_for_same_repo
+            qwen3_reranker_generative_head_top_ranks_first
+            top_k_returns_only_top_scoring
+            fast_preset_embeds_384_dim
+            gte_modernbert_base_preset_embeds_768_dim
+            arctic_embed_m_v2_preset_embeds_768_dim_with_external_data
+            qwen3_embedding_0_6b_preset_embeds_1024_dim_last_token
+            opensearch_v3_distill_sparse_embeds
+            colbert_small_v1_preset_metadata_is_pinned
+            colbert_small_v1_multi_vector_embeds
+            colbert_small_v1_query_augmentation_pads_query_not_document
+            gte_moderncolbert_multi_vector_embeds
+            evicting_one_model_drops_it_and_a_fresh_call_loads_it_again
+            a_bound_of_one_keeps_only_the_most_recently_used_model
+            evicting_each_preset_drops_its_engine_and_reports_the_resident_set_size
+            evicting_a_static_model_drops_it_and_a_fresh_call_loads_it_again
+            evicting_a_reranker_drops_it_and_a_fresh_call_loads_it_again
+          )
           # Live tests download real ONNX models from HuggingFace. HF can be slow or briefly
           # unreachable, tripping the model-download watchdog. Give the watchdog generous headroom
           # (well within the 45-min job budget) and retry the whole run so a transient HF hiccup
@@ -1296,8 +1332,18 @@ jobs:
               --test sparse_embedding_preset_live \
               --test late_interaction_preset_live \
               --test engine_cache_live \
-              -- --nocapture; then
-              exit 0
+              --color never -- --show-output 2>&1 | tee "$RUNNER_TEMP/live-retrieval.log"; then
+              missing=0
+              for name in "${required[@]}"; do
+                if ! grep -qxF "test $name ... ok" "$RUNNER_TEMP/live-retrieval.log"; then
+                  echo "::error::required live HF test did not pass: $name" >&2
+                  missing=1
+                fi
+              done
+              if [ "$missing" -eq 0 ]; then
+                echo "${#required[@]} required live HF tests passed"
+                exit 0
+              fi
             fi
           done
 
@@ -1339,6 +1385,7 @@ jobs:
 
       - name: Run tract/ORT parity tests
         run: |
+          set -euo pipefail
           # The tract backend's whole point is bit-close parity with ONNX Runtime. These tests
           # download the PP-LCNet classifiers and the RT-DETR layout detector and run them
           # through BOTH engines, asserting each output matches within a tight tolerance.
@@ -1360,14 +1407,16 @@ jobs:
               -p xberg \
               --features "layout-detection,auto-rotate,tract" \
               --lib \
-              -- inference::tract inference::ort::optimized --nocapture 2>&1 | tee "/tmp/tract-backend-attempt-${attempt}.log" \
-              && grep -qE '^test result: ok\. [1-9][0-9]* passed' "/tmp/tract-backend-attempt-${attempt}.log" \
+              --color never -- inference::tract inference::ort::optimized --show-output 2>&1 | tee "/tmp/tract-backend-attempt-${attempt}.log" \
+              && grep -qxF 'test inference::tract::tests::tract_matches_ort_on_cnn_classifiers ... ok' "/tmp/tract-backend-attempt-${attempt}.log" \
+              && grep -qxF 'test inference::tract::tests::tract_matches_ort_on_rtdetr_layout ... ok' "/tmp/tract-backend-attempt-${attempt}.log" \
               && grep -qxF 'test inference::ort::optimized::tests::saved_layout_graphs_reproduce_online_outputs_bit_for_bit ... ok' "/tmp/tract-backend-attempt-${attempt}.log"; then
+              echo "3 required tract/ORT tests passed"
               exit 0
             fi
           done
 
-          echo "::error::tract parity tests failed, matched 0 tests, or did not run the saved-graph bit-identity test after 3 attempts -- inference::tract is the sole tract/ORT parity enforcement in CI, and XBERG_REQUIRE_TRACT_PARITY only guards against missing models, not a zero-match filter"
+          echo "::error::required classifier, RT-DETR or saved-graph parity test did not pass after 3 attempts"
           exit 1
         shell: bash
         env:
