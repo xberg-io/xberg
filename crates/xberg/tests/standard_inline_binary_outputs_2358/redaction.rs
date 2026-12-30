@@ -52,9 +52,15 @@ async fn redacted(source: &[u8], mime: &str, format: OutputFormat, term: &str) -
         .await
         .expect("actual redacted public extraction");
     assert_eq!(response.results.len(), 1);
-    let content = response.results.into_iter().next().unwrap().content;
-    assert!(!content.is_empty());
-    content
+    let result = response.results.into_iter().next().unwrap();
+    let expected = match &config.output_format {
+        OutputFormat::Custom(name) => name.as_str(),
+        OutputFormat::Markdown => "markdown",
+        _ => unreachable!("unsupported test format"),
+    };
+    assert_eq!(result.metadata.output_format.as_deref(), Some(expected));
+    assert!(!result.content.is_empty());
+    result.content
 }
 
 fn package_xml(encoded: &str) -> String {
@@ -197,6 +203,25 @@ async fn docx_code_tag_names_are_redacted_as_content() {
     assert_eq!(text_of(doc.root()), LITERAL_REDACTED);
     assert!(!property(doc.root(), "vertAlign", "superscript"));
     assert!(!property(doc.root(), "u", "single"));
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn docx_exempts_generated_tags_but_redacts_literal_tags_in_the_same_document() {
+    let source = [SEMANTIC, LITERAL].concat();
+    let output = redacted(&source, "text/html", OutputFormat::Custom("docx".into()), "sup").await;
+    let xml = package_xml(&output);
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let text = text_of(doc.root());
+    assert!(text.contains("x2 and under end"));
+    assert!(text.contains(LITERAL_REDACTED));
+    assert!(!text.contains("<sup>"));
+    let raised: String = doc
+        .descendants()
+        .filter(|node| node.has_tag_name((WORD_NS, "r")) && property(*node, "vertAlign", "superscript"))
+        .map(text_of)
+        .collect();
+    assert_eq!(raised, "2");
 }
 
 #[tokio::test]
