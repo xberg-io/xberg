@@ -221,6 +221,30 @@ fn prepare_ast<'a>(
     }
     keep_emphasis_asterisks(root, arena);
     style::apply(root, arena, &doc.render_settings);
+    if doc.source_format == "html" {
+        keep_html_list_and_fence_adjacent(root, arena);
+    }
+}
+
+/// Comrak inserts a list terminator before any code block. A fence already
+/// closes the preceding nested list, so put a zero-width raw sibling between
+/// them to avoid emitting the formatter's comment. ~keep
+fn keep_html_list_and_fence_adjacent<'a>(root: &'a AstNode<'a>, arena: &'a Arena<'a>) {
+    let fences: Vec<_> = root
+        .descendants()
+        .filter(|node| {
+            matches!(&node.data.borrow().value, NodeValue::CodeBlock(code) if code.fenced)
+                && node
+                    .previous_sibling()
+                    .is_some_and(|previous| matches!(previous.data.borrow().value, NodeValue::List(_)))
+                && node.parent().is_some_and(|parent| {
+                    matches!(parent.data.borrow().value, NodeValue::Item(_) | NodeValue::TaskItem(_))
+                })
+        })
+        .collect();
+    for fence in fences {
+        fence.insert_before(arena.alloc(AstNode::from(NodeValue::Raw(String::new()))));
+    }
 }
 
 fn write_options<'a>() -> Options<'a> {
