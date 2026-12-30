@@ -297,8 +297,8 @@ fn parse_type0_transfer_function(
     }
     let max_sample_value = 255.0; // bps=8 above ~keep
     let mut samples: Vec<f32> = Vec::with_capacity(size);
-    for i in 0..size {
-        let raw = stream_bytes[i] as f32;
+    for &sample in &stream_bytes[..size] {
+        let raw = sample as f32;
         let v = dec_lo + (raw / max_sample_value) * (dec_hi - dec_lo);
         samples.push(v.clamp(0.0, 1.0));
     }

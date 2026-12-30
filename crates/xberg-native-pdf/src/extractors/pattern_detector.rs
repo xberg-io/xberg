@@ -466,17 +466,17 @@ mod tests {
         let email_start = "Contact ".len();
         let email_end = email_start + "user@example.com".len();
 
-        for i in email_start..email_end {
+        for (i, ch) in chars[..email_end].iter().enumerate().skip(email_start) {
             assert!(
-                chars[i].protected_from_split,
+                ch.protected_from_split,
                 "Email character {} should be protected",
                 i
             );
         }
 
-        for i in 0..email_start {
+        for (i, ch) in chars[..email_start].iter().enumerate() {
             assert!(
-                !chars[i].protected_from_split,
+                !ch.protected_from_split,
                 "Non-email character {} should not be protected",
                 i
             );
