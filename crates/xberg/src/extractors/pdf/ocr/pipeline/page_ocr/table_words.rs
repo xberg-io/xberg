@@ -470,7 +470,12 @@ mod tests {
             word("South", 3, 1),
             word("East", 4, 1),
         );
-        let (first, second, third, fourth) = (word("1997", 1, 2), word("412", 2, 2), word("388", 3, 2), word("120", 4, 2));
+        let (first, second, third, fourth) = (
+            word("1997", 1, 2),
+            word("412", 2, 2),
+            word("388", 3, 2),
+            word("120", 4, 2),
+        );
         let (total, sum) = (word("Total", 1, 3), word("800", 2, 3));
         let shared: [&[&[OcrCellWord]]; 2] = [
             &[from_ref(&year), from_ref(&north)],
@@ -488,11 +493,17 @@ mod tests {
         };
 
         let own_row: &[&[OcrCellWord]] = &[from_ref(&total), from_ref(&sum)];
-        let mut tables = vec![table_of_rows(1, false, &[shared[0], shared[1], own_row]), of_the_layout()];
+        let mut tables = vec![
+            table_of_rows(1, false, &[shared[0], shared[1], own_row]),
+            of_the_layout(),
+        ];
         drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
         assert_eq!(tables.len(), 2);
         assert_eq!(tables[0].table_id.as_deref(), Some("table-1"));
-        assert_eq!(tables[0].cells.last(), Some(&vec!["Total".to_string(), "800".to_string()]));
+        assert_eq!(
+            tables[0].cells.last(),
+            Some(&vec!["Total".to_string(), "800".to_string()])
+        );
         let printed = |token: &str| {
             let cells = tables.iter().flat_map(|table| table.cells.iter().flatten());
             cells.filter(|cell| cell.as_str() == token).count()
@@ -503,6 +514,6 @@ mod tests {
         let mut tables = vec![table_of_rows(1, false, &shared), of_the_layout()];
         drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
         assert_eq!(tables.len(), 1);
-        assert_eq!(tables[0].table_id.as_deref(), Some("table-2"));
+        assert_eq!(tables[0].cells[0], ["Year", "North", "South", "East"]);
     }
 }

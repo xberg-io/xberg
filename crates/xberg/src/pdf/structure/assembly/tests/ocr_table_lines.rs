@@ -1595,7 +1595,12 @@ fn a_row_that_only_the_engine_table_holds_is_printed_once_beside_a_layout_table_
         &lines,
         &[NOTE],
     );
-    let read = of_the_layout.ocr_read.0.as_mut().and_then(Arc::get_mut).expect("one owner");
+    let read = of_the_layout
+        .ocr_read
+        .0
+        .as_mut()
+        .and_then(Arc::get_mut)
+        .expect("one owner");
     read.from_layout = true;
     let mut on_the_page = lines.to_vec();
     on_the_page.push(NOTE);
