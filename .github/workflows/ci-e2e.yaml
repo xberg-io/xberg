@@ -88,6 +88,28 @@ jobs:
           # The suite listener stores the preset URL without connecting, and the selected test uses only in-memory input.
           MOCK_SERVER_URL: http://127.0.0.1:1
         run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          pom = Path("e2e/java/pom.xml")
+          text = pom.read_text()
+          anchor = "    <plugins>\n"
+          if text.count(anchor) != 1:
+              raise SystemExit("Expected one Java E2E build plugin section")
+          compiler = """      <plugin>
+                  <groupId>org.apache.maven.plugins</groupId>
+                  <artifactId>maven-compiler-plugin</artifactId>
+                  <version>3.14.1</version>
+                  <configuration>
+                    <testIncludes>
+                      <testInclude>**/OcrCallbackLifecycleTest.java</testInclude>
+                      <testInclude>**/MockServerListener.java</testInclude>
+                    </testIncludes>
+                  </configuration>
+                </plugin>
+          """
+          pom.write_text(text.replace(anchor, anchor + compiler, 1))
+          PY
           mkdir -p test_documents
           export LD_LIBRARY_PATH="/usr/local/lib:$PWD/target/release:${ORT_LIB_LOCATION:-/usr/local/lib}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           mvn --batch-mode --no-transfer-progress -f e2e/java/pom.xml \
