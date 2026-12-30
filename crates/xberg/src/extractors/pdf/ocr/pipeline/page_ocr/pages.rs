@@ -914,15 +914,22 @@ impl PageOcrContext<'_> {
             // Read the count here: a table that leaves below must not hide a table that recognition added.
             #[cfg(feature = "pdf")]
             let recognition_added_no_table = collected_tables.len() == tables_before_recognition;
+            // The places of the words of a table are compared only when the read says that its backend
+            // did not turn the raster. A read that does not say so, or that was turned, keeps its tables.
+            let read_is_unturned = ocr_result
+                .ocr_read_receipt
+                .is_some_and(|receipt| receipt.backend_rotation == crate::ocr_receipt::OcrBackendRotation::Unturned);
             // The engine and the layout model can both build a table from the same words of the read.
-            super::table_words::drop_tables_held_by_another(
-                &mut collected_tables,
-                &mut collected_table_grids,
-                page_tables_from,
-            );
+            if read_is_unturned {
+                super::table_words::drop_tables_held_by_another(
+                    &mut collected_tables,
+                    &mut collected_table_grids,
+                    page_tables_from,
+                );
+            }
             // A layout table that stays takes the lines of the read at its place, as an engine table has them.
             #[cfg(feature = "ocr")]
-            if let Some(document) = ocr_result.ocr_internal_document.as_ref() {
+            if let Some(document) = ocr_result.ocr_internal_document.as_ref().filter(|_| read_is_unturned) {
                 crate::ocr::table_reads::add_lines_to_layout_tables(
                     &mut collected_tables[page_tables_from..],
                     document,

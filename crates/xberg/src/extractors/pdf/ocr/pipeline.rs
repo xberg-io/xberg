@@ -10693,6 +10693,7 @@ fn discard_unplaceable_native_rotation(result: &mut crate::types::ExtractedDocum
 pub(super) fn discard_unplaced_ocr_geometry(result: &mut crate::types::ExtractedDocument) {
     // The failed frame belongs to a native read. Its text, table contents, and formulas remain useful. ~keep
     result.ocr_elements.clear();
+    crate::types::tables::forget_ocr_cell_words(&mut result.tables);
     result.raw_ocr_source_frame = None;
     result.ocr_first_read = None;
     result.retained_hocr_read = None;
@@ -10788,6 +10789,8 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
         bbox.y0 = y0.min(y1);
         bbox.y1 = y0.max(y1);
     };
+    // The words of the tables are placed like the word boxes below, and leave with them. ~keep
+    crate::types::tables::forget_ocr_cell_words(&mut result.tables);
     if let Some(doc) = result.ocr_internal_document.as_mut() {
         // The word boxes are fractions of the raster as it was read, and are not turned back with the rest. ~keep
         doc.ocr_word_lines.clear();

@@ -4,7 +4,8 @@
 //! records the words that its cells print, with their place on the page. A table leaves the page
 //! only when a table of the other builder holds every one of its words and one table that stays
 //! holds every one of them too. A value that the page prints at two places is two words of the
-//! read, so both prints stay. ~keep
+//! read, so both prints stay. When the places do not say which words of the tables are one word of
+//! the read, the tables stay. ~keep
 
 use crate::types::internal::table_grid::TableGridSidecar;
 use crate::types::{OcrCellWord, OcrTableRead, Table};
@@ -55,9 +56,9 @@ pub(super) fn drop_tables_held_by_another(tables: &mut Vec<Table>, grids: &mut V
 ///
 /// A table leaves when two things are true. A table of the other builder holds its words, which
 /// shows that both builders made a table of them. And one single table that stays holds each of its
-/// words; the words of two tables together do not count. The two can be one table. The word test is
-/// not transitive, so the table that stays is tested against the table that leaves, not against a
-/// table between them.
+/// words; the words of two tables together do not count. The two can be one table. A table holds a
+/// word when its record has a word with the same number, see [`numbers_of_words`]. One word of a
+/// table that stays therefore never stands for two words of the read.
 ///
 /// The tables are decided from the largest to the smallest: by words, then filled cells, then the
 /// widest row. So each table that can hold another has its last answer before the other is asked.
@@ -74,7 +75,12 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
     let filled: Vec<usize> = rows.iter().map(|row| row.iter().sum()).collect();
     let widest: Vec<usize> = rows.iter().map(|row| row.iter().copied().max().unwrap_or(0)).collect();
     let reads: Vec<Option<&OcrTableRead>> = tables.iter().map(|table| table.ocr_read.0.as_deref()).collect();
-    let can_leave = |index: usize| reads[index].filter(|read| read.cell_words_complete && !read.cell_words.is_empty());
+    let numbers = numbers_of_words(tables);
+    let can_leave = |index: usize| {
+        reads[index].filter(|read| {
+            read.cell_words_complete && !read.cell_words.is_empty() && numbers[index].iter().all(Option::is_some)
+        })
+    };
     let group = |index: usize| {
         let words = reads[index].map_or(0, |read| read.cell_words.len());
         let turn = match can_leave(index) {
@@ -98,7 +104,7 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
                     && tables[other].page_number == tables[index].page_number
                     && ((filled[other] > filled[index] && widest[other] >= widest[index])
                         || same_cells(&tables[other], &tables[index]))
-                    && reads[other].is_some_and(|holder| holds(holder, &read.cell_words))
+                    && numbers[index].iter().all(|number| numbers[other].contains(number))
             };
             let of_the_other_builder =
                 |other: usize| reads[other].is_some_and(|holder| holder.from_layout != read.from_layout);
@@ -131,20 +137,57 @@ fn same_cells(one: &Table, other: &Table) -> bool {
     printed(one) == printed(other)
 }
 
-/// Whether `holder` prints each of `words`, a word of the holder for each of them.
-fn holds(holder: &OcrTableRead, words: &[OcrCellWord]) -> bool {
-    let mut used = vec![false; holder.cell_words.len()];
-    words.iter().all(|word| {
-        let found = holder
-            .cell_words
-            .iter()
-            .enumerate()
-            .position(|(index, candidate)| !used[index] && same_word(candidate, word));
-        found.is_some_and(|index| {
-            used[index] = true;
-            true
+/// The number of each word in the record of each table, by table and by place in the record. Two
+/// words of a page have the same number when they are the same word of the read. A table without a
+/// record has no entry.
+///
+/// The words of all records of one page that are the same word, directly or through other words,
+/// form a group. A group is one word of the read only when each of its words is the same word as
+/// each other one, and no two of them are of one table. Then all its words get one number. In any
+/// other group the test of place does not say which words are one, so no word of it gets a number:
+/// a table with such a word cannot leave, and no table holds such a word. The groups do not depend
+/// on the order of the tables.
+fn numbers_of_words(tables: &[Table]) -> Vec<Vec<Option<usize>>> {
+    let mut words: Vec<(usize, &OcrCellWord)> = Vec::new();
+    for (table, read) in tables.iter().enumerate() {
+        if let Some(read) = read.ocr_read.0.as_deref() {
+            words.extend(read.cell_words.iter().map(|word| (table, word)));
+        }
+    }
+    let same = |one: usize, other: usize| {
+        let ((table, word), (other_table, other_word)) = (words[one], words[other]);
+        tables[table].page_number == tables[other_table].page_number && same_word(word, other_word)
+    };
+    // The group of a word is the lowest place of a word of its group.
+    let mut group: Vec<usize> = (0..words.len()).collect();
+    for one in 0..words.len() {
+        for other in 0..one {
+            if group[one] != group[other] && same(one, other) {
+                let (from, to) = (group[one].max(group[other]), group[one].min(group[other]));
+                for place in &mut group {
+                    if *place == from {
+                        *place = to;
+                    }
+                }
+            }
+        }
+    }
+    let is_one_word = |of: usize| {
+        let members: Vec<usize> = (0..words.len()).filter(|&word| group[word] == of).collect();
+        members.iter().enumerate().all(|(place, &one)| {
+            members[..place]
+                .iter()
+                .all(|&other| words[one].0 != words[other].0 && same(one, other))
         })
-    })
+    };
+    let mut numbers: Vec<Vec<Option<usize>>> = tables.iter().map(|_| Vec::new()).collect();
+    let mut known: std::collections::HashMap<usize, bool> = std::collections::HashMap::new();
+    for (word, &(table, _)) in words.iter().enumerate() {
+        let of = group[word];
+        let one_word = *known.entry(of).or_insert_with(|| is_one_word(of));
+        numbers[table].push(one_word.then_some(of));
+    }
+    numbers
 }
 
 /// Whether `one` and `other` are the same word of the read: the same text, and the centre of each in
@@ -358,6 +401,20 @@ mod tests {
 
     const ORDERS_OF_THREE: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 
+    /// Whether `holder` has a word of its own for each of `words`, by the test of text and place.
+    /// The rule does not use this: it is a second way to the same answer, for the tests.
+    fn holds(holder: &OcrTableRead, words: &[OcrCellWord]) -> bool {
+        let mut used = vec![false; holder.cell_words.len()];
+        words.iter().all(|word| {
+            let free = |(index, candidate): (usize, &OcrCellWord)| !used[index] && same_word(candidate, word);
+            let found = holder.cell_words.iter().enumerate().position(free);
+            found.is_some_and(|index| {
+                used[index] = true;
+                true
+            })
+        })
+    }
+
     /// The numbers of the tables that leave when `three` stand in `order`, lowest first. Fails when
     /// no single table that stays holds each word of a table that leaves.
     fn numbers_that_leave(three: &[Table; 3], order: [usize; 3]) -> Vec<String> {
@@ -382,15 +439,109 @@ mod tests {
     }
 
     #[test]
-    fn a_table_leaves_only_when_a_table_that_stays_holds_its_words() {
+    fn no_table_of_a_chain_of_shifted_words_leaves() {
         for order in ORDERS_OF_THREE {
-            // The middle table leaves for the largest. The smallest stays: the largest prints its
-            // word at another place.
+            // The first word and the last are two words, and the middle one is the same word as
+            // each of them. The places do not say which pair is one word of the read.
             assert_eq!(
                 numbers_that_leave(&chain_of_shifted_tables(), order),
-                ["table-2"],
+                [""; 0],
                 "order {order:?}"
             );
+        }
+    }
+
+    /// A table of one cell that prints `word`.
+    fn of_one_word(id: usize, from_layout: bool, word: &OcrCellWord) -> Table {
+        table(id, from_layout, true, from_ref(word))
+    }
+
+    #[test]
+    fn one_word_that_stays_does_not_hold_two_different_words() {
+        // Two layout tables print `7` at two places of the page. The engine table prints `7` between
+        // them, and its box lies half over each. Its one word is not both words of the page.
+        let seven = |x: u16| OcrCellWord {
+            text: "7".to_string(),
+            bounds: [x, 0, x + 40, 10],
+        };
+        let three = [
+            of_one_word(1, true, &seven(0)),
+            of_one_word(2, true, &seven(30)),
+            of_one_word(3, false, &seven(15)),
+        ];
+        for order in ORDERS_OF_THREE {
+            assert_eq!(numbers_that_leave(&three, order), [""; 0], "order {order:?}");
+        }
+    }
+
+    #[test]
+    fn three_true_copies_leave_one_table() {
+        // One word of the read in three tables: each box holds the centre of each other box.
+        let total = |x: u16| OcrCellWord {
+            text: "Total".to_string(),
+            bounds: [x, 0, x + 40, 20],
+        };
+        let three = [
+            of_one_word(1, true, &total(0)),
+            of_one_word(2, false, &total(4)),
+            of_one_word(3, true, &total(8)),
+        ];
+        for order in ORDERS_OF_THREE {
+            // Both layout tables leave for the engine table, which is asked first.
+            assert_eq!(
+                numbers_that_leave(&three, order),
+                ["table-1", "table-3"],
+                "order {order:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_equal_words_at_the_edge_of_a_region_keep_both_tables() {
+        // The engine table prints `0` twice, side by side. The layout table prints one `0` whose box
+        // lies half over each. With `Sum`, the layout table has no word that is not in the engine table.
+        let zero = |x: u16| OcrCellWord {
+            text: "0".to_string(),
+            bounds: [x, 0, x + 40, 20],
+        };
+        let sum = word("Sum", 5, 5);
+        for (one, other) in [(false, true), (true, false)] {
+            let wide = table(1, one, true, &[zero(0), zero(30), sum.clone()]);
+            let narrow = table(2, other, true, &[zero(15), sum.clone()]);
+            for mut tables in [vec![wide.clone(), narrow.clone()], vec![narrow.clone(), wide.clone()]] {
+                drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+                assert_eq!(tables.len(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn one_table_with_two_equal_words_at_one_place_stays_and_holds_neither() {
+        // The record of the layout table has one word of the page twice. The places do not say which
+        // of the two the engine table prints, so the engine table does not leave for it.
+        let twice = [word("12", 1, 1), word("12", 1, 1), word("Sum", 2, 1)];
+        let once = [word("12", 1, 1), word("Sum", 2, 1)];
+        for (one, other) in [(false, true), (true, false)] {
+            let mut tables = vec![table(1, one, true, &once), table(2, other, true, &twice)];
+            drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+            assert_eq!(ids(&tables), [("table-1", 2), ("table-2", 3)]);
+        }
+    }
+
+    #[test]
+    fn the_numbers_of_the_words_do_not_depend_on_the_order_of_the_tables() {
+        let three = chain_of_shifted_tables();
+        for order in ORDERS_OF_THREE {
+            let tables: Vec<Table> = order.iter().map(|&place| three[place].clone()).collect();
+            let numbers = numbers_of_words(&tables);
+            for (index, &place) in order.iter().enumerate() {
+                // `Total` is in the chain and has no number. `1997` and `North` have one.
+                let known: Vec<bool> = numbers[index].iter().map(Option::is_some).collect();
+                assert_eq!(known, [vec![false], vec![false, true], vec![false, true, true]][place]);
+            }
+            let of = |place: usize| numbers[order.iter().position(|&at| at == place).unwrap()].clone();
+            assert_eq!(of(1)[1], of(2)[1], "`1997` is one word in both tables");
+            assert_ne!(of(2)[1], of(2)[2]);
         }
     }
 
@@ -435,6 +586,35 @@ mod tests {
         let mut tables = vec![bare(1), table(2, true, true, &words)];
         drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
         assert_eq!(tables.len(), 2);
+    }
+
+    #[test]
+    fn a_table_of_a_turned_read_does_not_take_the_place_of_a_table_that_is_not_its_copy() {
+        // The page prints the same values in two tables, at mirrored places. The read was turned by
+        // a half-turn: the record of its engine table still has the places of the turned raster,
+        // which are the places of the other table on the page. The layout table is of that other table.
+        let values = [word("12", 1, 1), word("12", 1, 2)];
+        let of_the_turned_read = table(1, false, true, &values);
+        let of_the_other_table = table(2, true, true, &values);
+
+        // With the stale places, the layout table would leave for a table that is not its copy.
+        let mut tables = vec![of_the_turned_read.clone(), of_the_other_table.clone()];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(ids(&tables), [("table-1", 2)]);
+
+        // The step that turns the read back forgets the words of its tables. Both tables stay.
+        let mut turned_back = vec![Arc::new(of_the_turned_read)];
+        crate::types::tables::forget_ocr_cell_words(&mut turned_back);
+        let read = turned_back[0].ocr_read.0.as_deref().expect("the record stays");
+        assert!(read.cell_words.is_empty() && !read.cell_words_complete);
+        for layout_first in [false, true] {
+            let mut tables = vec![Table::clone(&turned_back[0]), of_the_other_table.clone()];
+            if layout_first {
+                tables.reverse();
+            }
+            drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+            assert_eq!(tables.len(), 2);
+        }
     }
 
     #[test]

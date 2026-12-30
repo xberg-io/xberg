@@ -146,6 +146,24 @@ impl PartialEq for TableOcrRead {
     }
 }
 
+/// Forget the words that the cells of each table print. A step that turns or mirrors the frame of a
+/// read calls this: the places of the words are parts of the frame as it was read, and after the
+/// step they point at other words of the page. A table without these words stays on the page and
+/// holds no word of another table. A step that only scales the frame keeps them. ~keep
+#[cfg(pdf_ocr)]
+pub(crate) fn forget_ocr_cell_words(tables: &mut [Arc<Table>]) {
+    for table in tables {
+        let has_words = |read: &Arc<OcrTableRead>| !read.cell_words.is_empty() || read.cell_words_complete;
+        if table.ocr_read.0.as_ref().is_some_and(has_words)
+            && let Some(read) = Arc::make_mut(table).ocr_read.0.as_mut()
+        {
+            let read = Arc::make_mut(read);
+            read.cell_words.clear();
+            read.cell_words_complete = false;
+        }
+    }
+}
+
 /// The lines of an OCR read of a page, sorted by their place at one table of that page. The page
 /// assembly drops a line of text only when this record shows that the table prints it. ~keep
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

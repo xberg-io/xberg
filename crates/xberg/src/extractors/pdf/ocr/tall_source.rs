@@ -576,6 +576,7 @@ impl AcceptedReplacement {
 fn apply_recovery(original: &mut ExtractedDocument, recovered: TextAccumulator, page: usize, strips: usize) {
     original.content = recovered.text;
     original.ocr_elements = Vec::new();
+    crate::types::tables::forget_ocr_cell_words(&mut original.tables);
     let mut document = super::document::flat_ocr_page_document(&original.content);
     super::document::copy_source_strip_frames(&original.metadata, &mut document.metadata);
     original.ocr_internal_document = Some(document);
