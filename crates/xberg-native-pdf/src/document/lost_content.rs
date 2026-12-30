@@ -73,7 +73,9 @@ impl PdfDocument {
     }
 
     pub(super) fn note_unreadable_content(&self, page_index: usize, generation: u64) {
-        self.page_content_cache.lock_or_recover().note_unreadable(page_index, generation);
+        self.page_content_cache
+            .lock_or_recover()
+            .note_unreadable(page_index, generation);
     }
 
     /// Records the page when one of its `/Contents` entries cannot be read in full.
