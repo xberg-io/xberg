@@ -1,7 +1,7 @@
 #![cfg(all(feature = "pdf", feature = "paddle-ocr-ort", feature = "tokio-runtime"))]
 
 use sha2::{Digest, Sha256};
-use xberg::{ExtractInput, ExtractionConfig};
+use xberg::{AccelerationConfig, ExecutionProviderType, ExtractInput, ExtractionConfig};
 
 const TINTED: &[u8] = include_bytes!("fixtures/ocr/paddle-ledger-tinted-2503.png");
 const CLEAN: &[u8] = include_bytes!("fixtures/ocr/paddle-ledger-clean-2503.png");
@@ -35,48 +35,103 @@ fn model_cache() -> std::path::PathBuf {
 
 #[tokio::test]
 #[ignore = "requires ONNX Runtime and XBERG_2503_PADDLE_CACHE"]
-async fn paddle_plain_page_retains_exact_rows_of_standalone_table() {
+async fn paddle_plain_page_retains_exact_rows_of_standalone_table_tinted() {
+    assert_paddle_table("tinted", TINTED, TINTED_ROWS).await;
+}
+
+#[tokio::test]
+#[ignore = "requires ONNX Runtime and XBERG_2503_PADDLE_CACHE"]
+async fn paddle_plain_page_retains_exact_rows_of_standalone_table_clean() {
+    assert_paddle_table("clean", CLEAN, CLEAN_ROWS).await;
+}
+
+async fn assert_paddle_table(scan: &str, image: &[u8], expected: &str) {
+    let provider = match std::env::var("XBERG_2503_PADDLE_EP").as_deref() {
+        Err(std::env::VarError::NotPresent) => "implicit",
+        Ok("cpu") => "cpu",
+        _ => panic!("XBERG_2503_PADDLE_EP must be unset or cpu"),
+    };
+    assert!(
+        std::env::var_os("XBERG_ORT_EP").is_none(),
+        "unset XBERG_ORT_EP to keep the provider control isolated"
+    );
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("xberg::inference::discovery=debug")
+        .with_writer(std::io::stderr)
+        .try_init();
     let cache = model_cache();
-    for (image, expected) in [(TINTED, TINTED_ROWS), (CLEAN, CLEAN_ROWS)] {
-        let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
-            "use_cache": false,
-            "output_format": "plain",
-            "pages": {"extract_pages": true},
-            "ocr": {
-                "backend": "paddle-ocr",
-                "language": ["eng"],
-                "paddle_ocr_settings": {
-                    "cache_dir": cache, "model_version": "pp-ocrv6", "model_tier": "small",
-                    "enable_table_detection": true, "use_angle_cls": false
-                }
+    let mut config: ExtractionConfig = serde_json::from_value(serde_json::json!({
+        "use_cache": false,
+        "output_format": "plain",
+        "pages": {"extract_pages": true},
+        "ocr": {
+            "backend": "paddle-ocr",
+            "language": ["eng"],
+            "paddle_ocr_settings": {
+                "cache_dir": cache, "model_version": "pp-ocrv6", "model_tier": "small",
+                "enable_table_detection": true, "use_angle_cls": false
             }
-        }))
-        .unwrap();
-        let batch = xberg::extract(ExtractInput::from_bytes(image.to_vec(), "image/png", None), &config)
-            .await
-            .expect("standalone Paddle OCR succeeds");
-        assert!(batch.errors.is_empty());
-        let [doc] = batch.results.as_slice() else {
-            panic!("expected one document")
-        };
-        let [page] = doc.pages.as_slice() else {
-            panic!("expected one page")
-        };
-        let [table] = doc.tables.as_slice() else {
-            panic!("expected one recognized table")
-        };
-        let [page_table] = page.tables.as_slice() else {
-            panic!("expected one page table")
-        };
-        assert_eq!(table.cells.len(), 13);
-        assert_eq!(table.cells, page_table.cells);
-        assert_eq!(doc.content.trim(), expected);
-        assert_eq!(
-            page.content.trim(),
-            expected,
-            "Plain page must keep each recognized row together"
+        }
+    }))
+    .unwrap();
+    if provider == "cpu" {
+        config.ocr.as_mut().expect("Paddle configuration").acceleration = Some(AccelerationConfig {
+            provider: ExecutionProviderType::Cpu,
+            ..Default::default()
+        });
+    }
+    let batch = xberg::extract(ExtractInput::from_bytes(image.to_vec(), "image/png", None), &config)
+        .await
+        .unwrap_or_else(|_| panic!("{scan}: standalone Paddle OCR failed"));
+    assert_eq!(batch.errors.len(), 0, "{scan}: extraction errors");
+    let [doc] = batch.results.as_slice() else {
+        panic!("{scan}: expected one document")
+    };
+    let [page] = doc.pages.as_slice() else {
+        panic!("{scan}: expected one page")
+    };
+    let [table] = doc.tables.as_slice() else {
+        panic!("{scan}: expected one recognized table")
+    };
+    let [page_table] = page.tables.as_slice() else {
+        panic!("{scan}: expected one page table")
+    };
+    let document_text = doc.content.trim();
+    let page_text = page.content.trim();
+    let document_cells = digest(&serde_json::to_vec(&table.cells).unwrap());
+    let page_cells = digest(&serde_json::to_vec(&page_table.cells).unwrap());
+    eprintln!(
+        "paddle_oracle scan={scan} provider_request={provider} rows={} cells_sha256={document_cells} page_cells_sha256={page_cells}",
+        table.cells.len(),
+    );
+    for (surface, text) in [("document", document_text), ("page", page_text), ("golden", expected)] {
+        let tokens = text.split_whitespace();
+        let numeric = tokens
+            .clone()
+            .filter(|token| token.bytes().any(|byte| byte.is_ascii_digit()));
+        eprintln!(
+            "paddle_oracle scan={scan} surface={surface} sha256={} lines={} tokens={} numeric_tokens={}",
+            digest(text.as_bytes()),
+            text.lines().count(),
+            tokens.count(),
+            numeric.count(),
         );
     }
+    eprintln!("paddle_oracle scan={scan} native_runtime={}", ort::info());
+    assert_eq!(table.cells.len(), 13, "{scan}: expected thirteen table rows");
+    assert!(
+        table.cells == page_table.cells,
+        "{scan}: document and page cells differ"
+    );
+    assert!(
+        document_text == expected,
+        "{scan}: document text does not match the golden"
+    );
+    assert!(page_text == expected, "{scan}: page text does not match the golden");
+}
+
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
 }
 
 #[cfg(feature = "bundle-tessdata-eng")]
