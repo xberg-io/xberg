@@ -4968,10 +4968,27 @@ mod tests {
     async fn named_eml_with_a_unix_envelope_uses_the_email_extractor() {
         let directory = tempdir().unwrap();
         let path = directory.path().join("message.eml");
-        let content = b"From alice@example.org Sat Jan  1 00:00:00 2022\r\nFrom: Alice <alice@example.org>\r\nSubject: First\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<h1>Sample heading</h1><p>Body marker</p>\r\n";
+        let content = b"From alice@example.org Sat Jan  1 00:00:00 2022\r\n\
+From: Alice Example <alice@example.org>\r\n\
+To: Bob <bob@example.org>\r\n\
+Subject: First\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=part\r\n\
+\r\n\
+--part\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<h1>Sample heading</h1><p>Body marker</p>\r\n\
+--part\r\n\
+Content-Type: text/plain; name=notes.txt\r\n\
+Content-Disposition: attachment; filename=notes.txt\r\n\
+\r\n\
+Attachment marker\r\n\
+--part--\r\n";
         std::fs::write(&path, content).unwrap();
         let config = crate::core::config::ExtractionConfig {
             use_cache: false,
+            max_archive_depth: 1,
             ..Default::default()
         };
         let document = crate::core::extractor::extract_file(&path, None, &config)
@@ -4980,6 +4997,24 @@ mod tests {
         assert_eq!(document.mime_type, "message/rfc822");
         assert!(document.content.contains("Sample heading"));
         assert!(document.content.contains("Body marker"));
+        assert!(document.content.contains("Alice Example"));
+        assert!(document.content.contains("alice@example.org"));
+        assert!(document.content.contains("Attachments:"));
+        assert!(document.content.contains("notes.txt"));
+        assert!(document.content.contains("Attachment marker"));
+        assert_eq!(document.metadata.subject.as_deref(), Some("First"));
+        assert_eq!(document.metadata.authors, Some(vec!["Alice Example".to_string()]));
+        let Some(crate::types::FormatMetadata::Email(email)) = document.metadata.format.as_ref() else {
+            panic!("expected email metadata");
+        };
+        assert_eq!(email.from_name.as_deref(), Some("Alice Example"));
+        assert_eq!(email.from_email.as_deref(), Some("alice@example.org"));
+        assert_eq!(email.to_emails, vec!["bob@example.org"]);
+        assert_eq!(email.attachments, vec!["notes.txt"]);
+        let children = &document.children;
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].path, "notes.txt");
+        assert!(children[0].result.content.contains("Attachment marker"));
     }
 
     #[test]
