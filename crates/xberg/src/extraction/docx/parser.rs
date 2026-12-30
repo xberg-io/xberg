@@ -2750,8 +2750,15 @@ fn push_run_to_current(table_stack: &mut [TableContext], current_paragraph: &mut
 /// extracts a `HYPERLINK` field's URL from the instruction text accumulated in
 /// `field_instruction` so the following result run(s) pick it up via
 /// `current_hyperlink_url`, the same mechanism `<w:hyperlink>` uses (#88, #239).
+///
+/// `field_starts` holds, for each field open in `paragraph`, the index of the run it begins in,
+/// until its separator. The runs between the two are the results of fields nested in the
+/// instruction. Word doesn't show them, so the separator removes them.
+#[allow(clippy::too_many_arguments)]
 fn apply_fld_char(
     e: &BytesStart,
+    mut paragraph: Option<&mut Paragraph>,
+    field_starts: &mut Vec<Option<usize>>,
     in_field_instruction: &mut bool,
     field_instruction: &mut String,
     current_hyperlink_url: &mut Option<String>,
@@ -2762,11 +2769,17 @@ fn apply_fld_char(
         if attr.key.as_ref() == "w:fldCharType" {
             match attr.value.as_ref() {
                 "begin" => {
+                    field_starts.push(paragraph.as_ref().map(|paragraph| paragraph.runs.len()));
                     *in_field_instruction = true;
                     field_instruction.clear();
                     toc.field_begin();
                 }
                 "separate" => {
+                    if let Some(start) = field_starts.last_mut().and_then(Option::take)
+                        && let Some(paragraph) = &mut paragraph
+                    {
+                        paragraph.runs.truncate(start + 1);
+                    }
                     *in_field_instruction = false;
                     toc.field_separate(field_instruction);
                     let url = hyperlink_field_target(field_instruction);
@@ -2776,6 +2789,7 @@ fn apply_fld_char(
                     }
                 }
                 "end" => {
+                    field_starts.pop();
                     *in_field_instruction = false;
                     toc.field_end();
                     if let Some(saved) = field_hyperlink_stack.pop() {
@@ -3927,6 +3941,7 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut in_instr_text = false;
         let mut field_instruction = String::new();
         let mut open_fields = OpenFields::default();
+        let mut field_starts: Vec<Option<usize>> = Vec::new();
         let mut field_hyperlink_stack: Vec<Option<String>> = Vec::new();
         let mut current_hyperlink_url: Option<String> = None;
         let mut hyperlink_scope = ExplicitHyperlink::default();
@@ -4038,6 +4053,8 @@ impl<R: Read + Seek> DocxParser<R> {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
                                 apply_fld_char(
                                     e,
+                                    current_paragraph_mut(&mut table_stack, &mut current_paragraph),
+                                    &mut field_starts,
                                     &mut in_field_instruction,
                                     &mut field_instruction,
                                     &mut current_hyperlink_url,
@@ -4431,6 +4448,8 @@ impl<R: Read + Seek> DocxParser<R> {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
                                 apply_fld_char(
                                     e,
+                                    current_paragraph_mut(&mut table_stack, &mut current_paragraph),
+                                    &mut field_starts,
                                     &mut in_field_instruction,
                                     &mut field_instruction,
                                     &mut current_hyperlink_url,
@@ -4721,6 +4740,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_hidden = false;
                         }
                         "w:p" => {
+                            field_starts.clear();
                             paragraph_mark_deleted = false;
                             // A `w:numPr` without `w:ilvl` is at level 0; `w:numId="0"` removes numbering.
                             if let Some(paragraph) = current_paragraph_mut(&mut table_stack, &mut current_paragraph)
@@ -7625,6 +7645,73 @@ mod tests {
         let mut doc =
             parse_document(&create_test_docx(&xml), &mut budget, &default_limits()).expect("test body parses");
         doc.paragraphs.remove(0)
+    }
+
+    fn instruction_run(instruction: &str) -> String {
+        format!(r#"<w:r><w:instrText xml:space="preserve"> {instruction} </w:instrText></w:r>"#)
+    }
+
+    fn text_run(text: &str) -> String {
+        format!(r#"<w:r><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+    }
+
+    fn field(instruction: &str, result: &str) -> String {
+        let instruction = instruction_run(instruction);
+        format!("{FIELD_BEGIN}{instruction}{FIELD_SEPARATE}{result}{FIELD_END}")
+    }
+
+    #[test]
+    fn the_result_of_a_field_in_an_instruction_is_left_out() {
+        let amount = field("MERGEFIELD Amount", &text_run("1500"));
+        let phone = field(
+            "MERGEFIELD Phone",
+            "<w:r><w:t>555</w:t><w:noBreakHyphen/><w:t>1234</w:t></w:r>",
+        );
+        let compare = instruction_run(r#"> 1000 "high" "low""#);
+        let nested = |inner: &str| {
+            let start = instruction_run("IF");
+            let result = text_run("high");
+            format!("{FIELD_BEGIN}{start}{inner}{compare}{FIELD_SEPARATE}{result}{FIELD_END}")
+        };
+        for field in [nested(&amount), nested(&phone), nested(&nested(&amount))] {
+            let paragraph = parse_paragraph(&format!("{}{field}{}", text_run("Rate: "), text_run(" now")));
+            assert_eq!(paragraph.to_text(), "Rate: high now", "{field}");
+        }
+    }
+
+    #[test]
+    fn a_field_in_a_result_is_kept() {
+        let page = field("PAGE", &text_run("3"));
+        let paragraph = parse_paragraph(&field("IF 1 = 1", &format!("{}{page}", text_run("Page "))));
+        assert_eq!(paragraph.to_text(), "Page 3");
+    }
+
+    /// Without a separator Word shows the inner result (`GOTOBUTTON`), or the file is damaged.
+    #[test]
+    fn a_field_in_an_instruction_without_a_separator_is_kept() {
+        let inner = field("REF x", &text_run("(2.3)"));
+        let start = instruction_run("GOTOBUTTON x");
+        for outer_end in [FIELD_END, ""] {
+            let paragraph = parse_paragraph(&format!(
+                "{}{FIELD_BEGIN}{start}{inner}{outer_end}{}",
+                text_run("see "),
+                text_run(" here")
+            ));
+            assert_eq!(paragraph.to_text(), "see (2.3) here", "{outer_end}");
+        }
+    }
+
+    #[test]
+    fn a_field_that_never_ends_does_not_remove_text_of_later_paragraphs() {
+        let start = instruction_run("IF");
+        let page = field("PAGE", &text_run("3"));
+        let xml = wrap_body(&format!(
+            "<w:p>{FIELD_BEGIN}{start}{page}</w:p><w:p>{}{page}{FIELD_SEPARATE}{}</w:p>",
+            text_run("Terms "),
+            text_run(" pages")
+        ));
+        let doc = parse_xml(&xml);
+        assert_eq!(doc.paragraphs[1].to_text(), "Terms 3 pages");
     }
 
     #[test]
