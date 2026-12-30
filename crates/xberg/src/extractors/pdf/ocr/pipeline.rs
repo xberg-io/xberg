@@ -23,8 +23,6 @@ mod per_page_flat_metadata;
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-wasm"), feature = "layout-detection"))]
 use super::document::assemble_ocr_page_paragraphs;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-use super::document::resolved_ocr_layout_dimensions;
 #[cfg(pdf_ocr)]
 #[path = "pipeline/mixed_plain.rs"]
 mod mixed_plain;
@@ -10709,8 +10707,7 @@ pub(super) fn undo_upright_raster_correction(
     if correction_degrees == 0 {
         return;
     }
-    let dimensions =
-        super::document::processed_ocr_layout_dimensions(&result.metadata).unwrap_or((upright_width, upright_height));
+    let dimensions = super::document::page_read_dimensions(result).unwrap_or((upright_width, upright_height));
     undo_result_rotation(result, correction_degrees as u16, dimensions);
     result.metadata.additional.insert(
         crate::ocr_metadata_keys::OCR_PAGE_CORRECTION_METADATA_KEY.into(),
@@ -10735,7 +10732,7 @@ pub(super) fn undo_backend_raster_correction(
     } else {
         (input_width, input_height)
     };
-    let dimensions = super::document::processed_ocr_layout_dimensions(&result.metadata).unwrap_or(rotated_input);
+    let dimensions = super::document::page_read_dimensions(result).unwrap_or(rotated_input);
     undo_result_rotation(result, correction, dimensions);
     result.metadata.additional.insert(
         crate::ocr_metadata_keys::OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY.into(),
@@ -10792,8 +10789,8 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
 }
 #[cfg(pdf_ocr)]
 fn rotate_processed_ocr_frame(result: &mut crate::types::ExtractedDocument, correction: u16, dimensions: (u32, u32)) {
-    if matches!(correction, 90 | 270) && super::document::processed_ocr_layout_dimensions(&result.metadata).is_some() {
-        crate::ocr_receipt::set_processed_size(&mut result.metadata.additional, dimensions.1, dimensions.0);
+    if matches!(correction, 90 | 270) && super::document::page_read_dimensions(result).is_some() {
+        super::document::set_page_read_dimensions(result, (dimensions.1, dimensions.0));
     }
 }
 

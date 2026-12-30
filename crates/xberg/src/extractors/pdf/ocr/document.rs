@@ -4926,6 +4926,26 @@ pub(super) fn processed_ocr_layout_dimensions(metadata: &crate::types::Metadata)
         .zip(height.and_then(valid_ocr_layout_dimension))
 }
 
+/// The selected read's processed raster. Legacy plugins still supply this through metadata.
+#[cfg(feature = "ocr-pipeline")]
+pub(super) fn page_read_dimensions(read: &crate::types::ExtractedDocument) -> Option<(u32, u32)> {
+    match read.ocr_read_receipt {
+        Some(receipt) => receipt
+            .processed_size
+            .filter(|&(width, height)| width > 0 && height > 0),
+        None => processed_ocr_layout_dimensions(&read.metadata),
+    }
+}
+
+/// Update both representations when a PDF transform moves geometry into another raster.
+#[cfg(feature = "ocr-pipeline")]
+pub(super) fn set_page_read_dimensions(read: &mut crate::types::ExtractedDocument, (width, height): (u32, u32)) {
+    if let Some(receipt) = &mut read.ocr_read_receipt {
+        receipt.processed_size = Some((width, height));
+    }
+    crate::ocr_receipt::set_processed_size(&mut read.metadata.additional, width, height);
+}
+
 // Defined exactly where it is called, which is not a single feature set. Three
 // call sites, none of which subsumes the others:
 //   * `extract_with_ocr_for_page`'s `layout-detection` branch, which additionally
@@ -5054,14 +5074,14 @@ pub(super) fn rotate_detection(
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 pub(super) fn scale_detection_to_ocr_coordinates(
     detection: &crate::layout::DetectionResult,
-    metadata: &crate::types::Metadata,
+    read: &crate::types::ExtractedDocument,
     render_width: u32,
     render_height: u32,
 ) -> crate::layout::DetectionResult {
-    let Some((final_width, final_height)) = processed_ocr_layout_dimensions(metadata) else {
+    let Some((final_width, final_height)) = page_read_dimensions(read) else {
         return scale_detection_to_dimensions(detection, render_width, render_height);
     };
-    let Some(correction_degrees) = resolved_ocr_correction_degrees(metadata) else {
+    let Some(correction_degrees) = resolved_ocr_correction_degrees(&read.metadata) else {
         return scale_detection_to_dimensions(detection, final_width, final_height);
     };
     let (pre_rotation_width, pre_rotation_height) = if matches!(correction_degrees, 90 | 270) {
