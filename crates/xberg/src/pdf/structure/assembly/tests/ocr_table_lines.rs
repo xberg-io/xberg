@@ -1572,6 +1572,52 @@ fn a_layout_table_that_stays_alone_keeps_the_blocks_that_both_tables_kept() {
     }
 }
 
+/// The table of the layout model holds more words of the page than the table of the engine, and the last row
+/// of the table of the engine stands in no other table. Both tables stay, and the page prints each word of
+/// that row once, in its tables and in the text beside them together.
+#[test]
+fn a_row_that_only_the_engine_table_holds_is_printed_once_beside_a_layout_table_with_more_words() {
+    let lines = [
+        "Family name Pay",
+        "Berg 19.5",
+        "Holm 22.4",
+        "Lindqvist 21.0",
+        "Early crew total 43.1",
+    ];
+    let of_the_engine = table(PAY_LIST, &lines, &[NOTE]);
+    let mut of_the_layout = table(
+        &[
+            &["Family name", "Pay"],
+            &["Berg", "19.5"],
+            &["Holm", "22.4"],
+            &["Lindqvist", "21.0"],
+        ],
+        &lines,
+        &[NOTE],
+    );
+    let read = of_the_layout.ocr_read.0.as_mut().and_then(Arc::get_mut).expect("one owner");
+    read.from_layout = true;
+    let mut on_the_page = lines.to_vec();
+    on_the_page.push(NOTE);
+
+    let document = assemble(vec![block(&on_the_page)], &[of_the_engine, of_the_layout], None);
+    assert_eq!(document.tables.len(), 2);
+    let beside = document
+        .elements
+        .iter()
+        .filter(|element| !matches!(element.kind, ElementKind::Table { .. }))
+        .flat_map(|element| element.text.split_whitespace());
+    let cells = document.tables.iter().flat_map(|table| table.cells.iter().flatten());
+    let printed: Vec<&str> = beside.chain(cells.flat_map(|cell| cell.split_whitespace())).collect();
+    let count = |token: &str| printed.iter().filter(|word| **word == token).count();
+    for token in ["Early", "crew", "total", "43.1"] {
+        assert_eq!(count(token), 1, "{token}: {printed:?}");
+    }
+    for token in ["Berg", "19.5", "Holm", "22.4", "Lindqvist", "21.0"] {
+        assert!(count(token) >= 1, "{token}: {printed:?}");
+    }
+}
+
 /// A record with the words of a table and without a line of the read shows the place of no line. A block in
 /// the box of such a table keeps its lines in the line check, also on a page where another table has lines. ~keep
 #[test]
