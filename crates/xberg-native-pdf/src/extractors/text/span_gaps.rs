@@ -1054,6 +1054,20 @@ mod tests {
         assert_eq!(digits(3), 3);
     }
 
+    /// The pieces that the first cut makes of one string share its sequence. Between two of them a
+    /// number counts as drawn before the point, and a point does not count as drawn after the digit.
+    #[test]
+    fn cut_around_ink_reads_an_equal_sequence_as_a_number_before_its_point() {
+        let mut number = filler(2.5, 20.0);
+        number.sequence = 2;
+        assert_eq!(texts(&cut_around(vec![points(".."), number])), [".", ".", "1"]);
+        let mut late_point = point(2.5);
+        late_point.sequence = 2;
+        let mut digits = points("..");
+        digits.text = "11".to_string();
+        assert_eq!(texts(&cut_around(vec![digits, late_point])), ["11", "."]);
+    }
+
     /// One room on a baseline with two inks takes two comparisons.
     #[test]
     fn cut_around_ink_keeps_the_spans_of_a_page_over_the_comparison_limit() {
