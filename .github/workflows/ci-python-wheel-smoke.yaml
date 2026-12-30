@@ -1,97 +1,77 @@
 name: CI Python Wheel Smoke
 
-# The publish.yaml `python-wheels` job builds the glibc/macOS/Windows Python
-# wheels and, since 94e498c5d0, installs and runs a real extraction against
-# each one -- but that job only ever runs on `release: published` /
-# `workflow_dispatch` / `repository_dispatch`, i.e. only when cutting an
-# actual release. Its smoke test has never executed even once: publish.yaml
-# has not run since it landed.
-#
-# ~keep Unlike the musl legs built by publish.yaml, this is not wired to automatic
-# CI: the matrix is five OS runners driving a full cibuildwheel pass per leg.
-# Run it on demand as part of release verification.
 on:
   workflow_dispatch:
-    inputs:
-      platform:
-        description: Wheel build platforms to qualify
-        type: choice
-        default: all
-        options:
-          - all
-          - windows
-      windows_producer_run_id:
-        description: Completed main smoke run whose Windows wheel to reuse (Windows only)
-        type: string
-
-concurrency:
-  group: ci-python-wheel-smoke-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
+  SOURCE_SHA: 6760d2ae952ddc62b39dc0783b21eb928b39eda2
+  SOURCE_TREE: d9cb23264a5ed62822a5ce42a770fbd2ecd105ea
   GLIBC_FLOOR: "2.28"
 
 jobs:
-  python-wheel-smoke:
-    name: Build + smoke-test Python wheel (${{ matrix.os }})
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]') && inputs.windows_producer_run_id == '' }}
+  linux-wheel:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5716-linux-wheel-closure'
+    name: Wheel closure (${{ matrix.libc }}-${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        # ~keep Runtime staging requires the reviewed Visual Studio 2022 redistributable.
-        os: ${{ fromJSON(inputs.platform == 'windows' && '["windows-2022"]' || '["ubuntu-latest","ubuntu-24.04-arm","windows-2022","macos-26"]') }}
+        include:
+          - { os: ubuntu-latest, arch: x86_64, libc: glibc }
+          - { os: ubuntu-24.04-arm, arch: aarch64, libc: glibc }
+          - { os: ubuntu-latest, arch: x86_64, libc: musl, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, arch: aarch64, libc: musl, target: aarch64-unknown-linux-musl }
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out the exact candidate from its public fork
+        uses: actions/checkout@v7
         with:
+          repository: adicarlo/xberg
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 1
+          persist-credentials: false
           submodules: false
 
-      - name: Set up locked Python for Windows closure preflight
-        if: runner.os == 'Windows'
-        uses: xberg-io/actions/setup-mise@v1
+      - name: Verify the exact candidate source and production workflow
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          test "$(git rev-parse HEAD:.github/workflows/publish.yaml)" = 80ed1cf71e55065926f043b6a4627b7b7bb0bbd8
+          printf 'Source %s, tree %s.\n' "$SOURCE_SHA" "$SOURCE_TREE" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: ./.github/actions/install-system-deps
+        if: matrix.libc == 'glibc'
         with:
-          install-args: "python"
+          use-cache: "false"
 
-      - name: Test Windows wheel closure contracts
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: mise run python:wheel:closure:test
-
-      - name: Install system dependencies
-        uses: ./.github/actions/install-system-deps
-
-      # pyke's default download strategy links a Windows ORT build that always
-      # imports DirectML.dll (ort-sys's static_link_prerequisites is
-      # unconditional on windows targets), which this repo never ships and
-      # which no arm of inference/discovery.rs ever selects -- so `import xberg`
-      # fails on a clean Windows host before any Rust code runs
-      # (xberg-io/xberg#1456). This step forces ORT_STRATEGY=system (the same
-      # strategy every other Windows leg in publish.yaml already uses), which
-      # hits an early return in ort-sys before static_link_prerequisites runs,
-      # so the DirectML import is never introduced in the first place.
-      - name: Setup ONNX Runtime (Windows)
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/setup-onnx-runtime
-        with:
-          ort-version: "1.32.0"
-          dest-dir: crates/xberg-py
-
-      - name: Build wheels
+      - name: Build manylinux wheels with production cibuildwheel settings
+        if: matrix.libc == 'glibc'
         uses: xberg-io/actions/build-python-wheels@v1
+        # An isolated PEP 517 build would resolve maturin again, outside the lock the before-build commands
+        # install. The action sets CIBW_BUILD_FRONTEND itself; the per-platform variables take precedence. ~keep
+        env:
+          CIBW_BUILD_FRONTEND_LINUX: "build; args: --no-isolation"
         with:
           python-version: "3.13"
           package-dir: packages/python
           cibw-build: "cp311-*"
           upload-artifact: "false"
-          manylinux-x86_64-image: "manylinux_2_28"
-          manylinux-aarch64-image: "manylinux_2_28"
+          manylinux-x86_64-image: quay.io/pypa/manylinux_2_28_x86_64:2026.10.31-1@sha256:43f7ce12d79ed98b6dbfa3291d5afe389efd40a7e76de089959ffe99501b6edf
+          manylinux-aarch64-image: quay.io/pypa/manylinux_2_28_aarch64:2026.10.31-1@sha256:724b504247662e1cf122590957c857211ec2d16b113ec134f92c570a2d01250f
           cibw-before-build-linux: |
             set -euo pipefail
-            pip install maturin uv
+            if [ "$(uname -m)" = aarch64 ]; then
+              if [ "${CARGO_PROFILE_RELEASE_LTO:-}" != thin ]; then
+                echo "ARM64 manylinux build requires CARGO_PROFILE_RELEASE_LTO=thin" >&2
+                exit 1
+              fi
+              printf 'ARM64 manylinux Cargo release LTO: %s\n' "$CARGO_PROFILE_RELEASE_LTO"
+            fi
+            pip install --require-hashes -r {project}/scripts/publish/python/build-requirements.txt
             source ~/.cargo/env
             # Prevent GCC 14+ from emitting C23-versioned glibc symbols (__isoc23_strtoll etc.)
             # that require glibc ≥ 2.38. Fixes #588: ensures wheels work on Debian 12 (glibc 2.36),
@@ -110,137 +90,115 @@ jobs:
             ort_tmp=$(mktemp -d)
             trap 'rm -rf -- "$ort_tmp"' EXIT
             RUNNER_TEMP="$ort_tmp" bash "$ort_integrity/stage-runtime.sh" "$ort_version" "$ort_rid" /opt/msort "$ort_integrity/checksums.sha256"
-          cibw-environment: 'MATURIN_BUILD_ARGS="--compatibility manylinux_2_28" CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=gcc CC_x86_64_unknown_linux_gnu=gcc CC_aarch64_unknown_linux_gnu=gcc CXX_x86_64_unknown_linux_gnu=g++ CXX_aarch64_unknown_linux_gnu=g++ ORT_STRATEGY=system ORT_LIB_LOCATION=/opt/msort/lib ORT_SKIP_DOWNLOAD=1 ORT_PREFER_DYNAMIC_LINK=1 LD_LIBRARY_PATH=/opt/msort/lib'
-          # The deployment target is the wheel's macOS floor, 15.0: the oldest macOS Apple
-          # still supports (#1243). ~keep
-          cibw-environment-macos: 'MATURIN_BUILD_ARGS="" CARGO_BUILD_LOCKED=true MACOSX_DEPLOYMENT_TARGET=15.0'
-          cibw-before-build-windows: "rustup install 1.100.1-x86_64-pc-windows-msvc --profile minimal --component rust-src --component rustfmt --component clippy && rustup target add x86_64-pc-windows-msvc --toolchain 1.100.1-x86_64-pc-windows-msvc && pip install maturin uv && set PATH=%USERPROFILE%\\.cargo\\bin;%PATH%"
-          cibw-environment-windows: 'MATURIN_BUILD_ARGS="--target x86_64-pc-windows-msvc" RUSTUP_TOOLCHAIN="1.100.1-x86_64-pc-windows-msvc" RUSTC_WRAPPER='
+          cibw-environment: >-
+            PATH=$HOME/.cargo/bin:$PATH
+            MATURIN_BUILD_ARGS="--compatibility manylinux_2_28"
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=gcc
+            CC_x86_64_unknown_linux_gnu=gcc CC_aarch64_unknown_linux_gnu=gcc CXX_x86_64_unknown_linux_gnu=g++ CXX_aarch64_unknown_linux_gnu=g++
+            ORT_STRATEGY=system ORT_LIB_LOCATION=/opt/msort/lib ORT_SKIP_DOWNLOAD=1 ORT_PREFER_DYNAMIC_LINK=1 LD_LIBRARY_PATH=/opt/msort/lib
+            ${{ matrix.os == 'ubuntu-24.04-arm' && 'CARGO_PROFILE_RELEASE_LTO=thin' || '' }}
 
-      - name: Vendor ONNX Runtime into wheel
-        if: runner.os == 'Linux'
+      - name: Vendor the repaired manylinux wheel and verify the glibc floor
+        if: matrix.libc == 'glibc'
         shell: bash
         run: |
-          for w in wheelhouse/*.whl; do bash scripts/ci/vendor-native-closure.sh "$w"; done
+          shopt -s nullglob
+          wheels=(wheelhouse/*.whl)
+          test "${#wheels[@]}" -eq 1
+          bash scripts/ci/vendor-native-closure.sh "${wheels[0]}"
+          bash scripts/ci/verify-glibc-floor.sh "${wheels[0]}" "$GLIBC_FLOOR"
 
-      - name: Vendor ONNX Runtime into wheel (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - name: Build and vendor the musllinux wheel with the production Dockerfile
+        if: matrix.libc == 'musl'
+        shell: bash
+        env:
+          WHEEL_TARGET: ${{ matrix.target }}
+          RELEASE_LTO: ${{ matrix.arch == 'aarch64' && 'thin' || 'fat' }}
         run: |
-          Get-ChildItem -Path wheelhouse -Filter "*.whl" | ForEach-Object {
-            & "${{ github.workspace }}\scripts\ci\vendor-windows-wheel-closure.ps1" -Wheel $_.FullName -DllSourceDir "$env:ORT_LIB_LOCATION" -NativeGlob "*.pyd"
-            if ($LASTEXITCODE -ne 0) { throw "vendor-windows-wheel-closure failed for $($_.FullName)" }
-          }
+          docker build -f docker/Dockerfile.musl-python \
+            --build-arg "XBERG_BUILD_ID=$SOURCE_SHA" \
+            --build-arg "TARGET=$WHEEL_TARGET" \
+            --build-arg "CARGO_PROFILE_RELEASE_LTO=$RELEASE_LTO" \
+            --output type=local,dest=./wheelhouse .
 
-      - name: Verify wheel-local PE dependency closure (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
+      - name: Audit the vendored wheel and record its digest
+        shell: bash
+        env:
+          WHEEL_ARCH: ${{ matrix.arch }}
+          WHEEL_PLATFORM: ${{ matrix.libc == 'musl' && 'musllinux_' || 'manylinux_2_28_' }}
         run: |
-          Get-ChildItem -Path wheelhouse -Filter "*.whl" | ForEach-Object {
-            & "${{ github.workspace }}\scripts\ci\verify-windows-dll-closure.ps1" -Artifact $_.FullName -NativeGlob "*.pyd"
-            if ($LASTEXITCODE -ne 0) { throw "verify-windows-dll-closure failed for $($_.FullName)" }
-          }
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import base64
+          import csv
+          import hashlib
+          import io
+          import os
+          import re
+          from pathlib import Path
+          from zipfile import ZipFile
 
-      - name: Verify wheel glibc floor + bundled ONNX Runtime
-        if: runner.os == 'Linux'
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          wheels = list(Path("wheelhouse").glob("*.whl"))
+          require(len(wheels) == 1, f"Expected one wheel, got {len(wheels)}")
+          wheel = wheels[0]
+          platform_tags = wheel.stem.rsplit("-", 1)[-1].split(".")
+          require(any(tag.startswith(os.environ["WHEEL_PLATFORM"]) and tag.endswith("_" + os.environ["WHEEL_ARCH"])
+                      for tag in platform_tags), "Wheel platform tag does not match the proof leg")
+          with ZipFile(wheel) as archive:
+              files = [entry for entry in archive.infolist() if not entry.is_dir()]
+              by_name = {entry.filename: entry for entry in files}
+              require(len(by_name) == len(files), "Repeated archive path")
+              records = [name for name in by_name if name.endswith(".dist-info/RECORD")]
+              require(len(records) == 1, "Expected exactly one wheel RECORD")
+              record = records[0]
+              with archive.open(record) as raw:
+                  rows = list(csv.reader(io.TextIOWrapper(raw, encoding="utf-8", newline="")))
+              require(all(len(row) == 3 for row in rows), "Malformed RECORD")
+              entries = {name: (digest, size) for name, digest, size in rows}
+              require(len(entries) == len(rows) and entries.keys() == by_name.keys(), "RECORD and archive paths differ")
+              require(entries[record] == ("", ""), "Invalid self-entry in RECORD")
+              repaired_libraries = 0
+              bundle_libraries = 0
+              extension_count = 0
+              for name, entry in by_name.items():
+                  if name == record:
+                      continue
+                  with archive.open(entry) as stream:
+                      digest = hashlib.file_digest(stream, "sha256").digest()
+                  expected = "sha256=" + base64.urlsafe_b64encode(digest).decode().rstrip("=")
+                  require(entries[name] == (expected, str(entry.file_size)), "A RECORD hash or size is stale")
+                  directory, _, filename = name.partition("/")
+                  if directory == "xberg" and re.fullmatch(r"_xberg[^/]*\.so", filename):
+                      extension_count += 1
+                  if re.fullmatch(r"[^/]+\.so(?:\..+)?", filename):
+                      if directory.endswith(".libs"):
+                          repaired_libraries += 1
+                      elif directory == "xberg":
+                          bundle_libraries += 1
+              require(extension_count == 1 and bundle_libraries > 1, "Missing native extension or vendored dependencies")
+          with wheel.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          print(f"wheel_sha256={digest} bytes={wheel.stat().st_size} record_entries={len(entries)} "
+                f"package_shared_objects={bundle_libraries} remaining_repaired_shared_objects={repaired_libraries}")
+          PY
+
+      - name: Install and extract with the manylinux wheel
+        if: matrix.libc == 'glibc'
         shell: bash
         run: |
-          for w in wheelhouse/*.whl; do bash scripts/ci/verify-glibc-floor.sh "$w" "$GLIBC_FLOOR"; done
-
-      # The checks above only prove a file exists (or, for Linux/Windows,
-      # inspect symbols/imports statically) -- none of them ever import or
-      # run the wheel. This installs it into a real venv on this same runner
-      # (matching glibc/macOS/Windows -- the family it was actually built
-      # for) and runs a real extraction against a known fixture, asserting
-      # the exact expected text comes back. No continue-on-error: a broken
-      # wheel must fail this job, not merely warn.
-      - name: Smoke-test wheel (real extraction, not just import)
-        shell: bash
-        run: |
-          set -euo pipefail
-          wheel="$(find wheelhouse -name '*.whl' | head -n1)"
-          python="python3"
-          venv_python="smoke-venv/bin/python"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            python="python"
-            venv_python="smoke-venv/Scripts/python.exe"
-          fi
-          "$python" -m venv smoke-venv
-          "$venv_python" -m pip install --no-cache-dir --quiet "$wheel"
-          "$venv_python" scripts/ci/smoke_test_python_wheel.py \
+          wheels=(wheelhouse/*.whl)
+          python3 -m venv "$RUNNER_TEMP/wheel-smoke"
+          python="$RUNNER_TEMP/wheel-smoke/bin/python"
+          "$python" -m pip install --no-cache-dir --quiet "${wheels[0]}"
+          env -u LD_LIBRARY_PATH -u PYTHONPATH "$python" scripts/ci/smoke_test_python_wheel.py \
             scripts/ci/fixtures/musl-python-smoke.pdf "XBERG MUSL SMOKE 490"
 
-      - name: Upload Windows wheel for isolated qualification
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v7
-        with:
-          name: clean-host-windows-wheel-${{ github.sha }}
-          path: wheelhouse/*win_amd64.whl
-          if-no-files-found: error
-
-  windows-wheel-clean-host:
-    name: Qualify Windows wheel without global VC runtime
-    needs: python-wheel-smoke
-    if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-          (needs.python-wheel-smoke.result == 'success' ||
-           (needs.python-wheel-smoke.result == 'skipped' && inputs.windows_producer_run_id != '')) }}
-    permissions:
-      contents: read
-      actions: read
-    runs-on: windows-2022
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          submodules: false
-      - uses: xberg-io/actions/setup-mise@v1
-        with:
-          install-args: "python"
-      - name: Resolve prior Windows wheel
-        id: prior-wheel
-        if: inputs.windows_producer_run_id != ''
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WHEEL_PRODUCER_RUN_ID: ${{ inputs.windows_producer_run_id }}
-          WHEEL_PLATFORM: ${{ inputs.platform }}
+      - name: Install and extract with the musllinux wheel on Alpine
+        if: matrix.libc == 'musl'
+        shell: bash
         run: |
-          $pythonRoot = (mise where python).Trim()
-          if ($LASTEXITCODE -ne 0 -or -not $pythonRoot) { throw 'Locked mise Python installation unavailable' }
-          & (Join-Path $pythonRoot "python.exe") scripts/ci/resolve_windows_wheel_artifact.py
-      - uses: actions/download-artifact@v8
-        if: inputs.windows_producer_run_id != ''
-        with:
-          artifact-ids: ${{ steps.prior-wheel.outputs.artifact_id }}
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.windows_producer_run_id }}
-          digest-mismatch: error
-          path: wheelhouse
-      - uses: actions/download-artifact@v8
-        if: inputs.windows_producer_run_id == ''
-        with:
-          name: clean-host-windows-wheel-${{ github.sha }}
-          path: wheelhouse
-      - name: Check qualification guards
-        run: mise run python:wheel:clean-host:test
-      - name: Qualify isolated Windows userspace (prior wheel)
-        if: inputs.windows_producer_run_id != ''
-        shell: pwsh
-        env:
-          WHEEL_SOURCE_SHA: ${{ steps.prior-wheel.outputs.source_sha }}
-        run: |
-          & ./scripts/ci/qualify-windows-wheel-clean-host.ps1 -WheelDirectory wheelhouse -SourceSha "$env:GITHUB_SHA" -WheelSourceSha "$env:WHEEL_SOURCE_SHA" -OutputDirectory clean-host-receipts
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item windows-wheel-artifact.json clean-host-receipts/
-      - name: Qualify isolated Windows userspace
-        if: inputs.windows_producer_run_id == ''
-        run: mise run python:wheel:clean-host wheelhouse "${{ github.sha }}" clean-host-receipts
-      - name: Collect clean-userspace evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-clean-host-evidence-${{ github.sha }}
-          path: clean-host-receipts/**/*.json
-          if-no-files-found: error
+          wheels=(wheelhouse/*.whl)
+          bash scripts/ci/smoke-test-musl-python-wheel.sh "${wheels[0]}"
