@@ -66,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Stage the signed candidate projection
         shell: bash
@@ -116,7 +116,8 @@ jobs:
           mise exec -- python --version
           mise exec -- uv --version
           mise exec -- poly hooks run --trust --no-cache --color never --jobs 1 pre-commit 2>&1 \
-            | tee "$RUNNER_TEMP/5817-hooks.log"
+            | sed -E $'s/\033\\[[0-9;]*m//g' | tee "$RUNNER_TEMP/5817-hooks.log"
+          grep -Fx '[stage] pre-commit — validated staged content' "$RUNNER_TEMP/5817-hooks.log"
           grep -Ex '[[:space:]]*✓[[:space:]]+pyrefly[[:space:]]*' "$RUNNER_TEMP/5817-hooks.log"
           "$UV_PROJECT_ENVIRONMENT/bin/python" -c '
           import pytest
@@ -139,7 +140,7 @@ jobs:
           line=$(wc -l < "$probe" | tr -d '[:space:]')
           git diff --cached --check
           if mise exec -- poly hooks run --trust --no-cache --color never --jobs 1 pre-commit 2>&1 \
-            | tee "$RUNNER_TEMP/5817-type-control.log"; then
+            | sed -E $'s/\033\\[[0-9;]*m//g' | tee "$RUNNER_TEMP/5817-type-control.log"; then
             echo "::error::The staged test type error passed pre-commit"
             exit 1
           fi
