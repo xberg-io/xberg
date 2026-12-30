@@ -315,6 +315,9 @@ pub(super) fn recognize_until_stop(api: &TesseractAPI) -> xberg_tesseract::Resul
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "execution/hocr_occurrence_tests.rs"]
 mod hocr_occurrence_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "execution/table_text_mark_tests.rs"]
+mod table_text_mark_tests;
 
 /// Minimum confidence for accepting orientation detection results.
 ///
