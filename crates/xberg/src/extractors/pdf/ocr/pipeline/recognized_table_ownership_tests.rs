@@ -214,6 +214,24 @@ fn matching_text_elsewhere_inside_the_table_does_not_claim_a_different_row() {
 }
 
 #[test]
+fn distinct_rows_can_share_one_retained_table_owner() {
+    let body = vec![
+        paragraph(&[("North Region", 20.0, 65.0, 68.0), ("First note", 20.0, 56.0, 45.0)]),
+        paragraph(&[("A B", 20.0, 45.0, 68.0), ("Second note", 20.0, 16.0, 50.0)]),
+    ];
+    let mut assembled = assembled_document(&[0.0], body);
+    let owners: Vec<_> = assembled
+        .elements
+        .iter()
+        .filter_map(|element| element.without_table_lines.as_ref())
+        .flat_map(|note| &note.layout_tables)
+        .collect();
+    assert_eq!(owners.len(), 2);
+    assert!(std::sync::Arc::ptr_eq(owners[0], owners[1]));
+    assert_eq!(finalize_body(&mut assembled), "First note Second note");
+}
+
+#[test]
 fn only_the_exact_final_table_can_discharge_the_body_line() {
     let body = || {
         vec![paragraph(&[

@@ -106,6 +106,9 @@ pub(super) fn without_printed_lines(
     }
     let mut printed = HashSet::new();
     for (table, coverage) in tables {
+        if table.ocr_read.backend_read().is_none() {
+            continue;
+        }
         // OCR can read a sign in one copy of a line only, so a block counts by its words alone. ~keep
         let blocks: Vec<&[String]> = gone
             .iter()

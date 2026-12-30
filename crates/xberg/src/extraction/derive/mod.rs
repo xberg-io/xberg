@@ -134,6 +134,19 @@ fn drop_table_reads(doc: &mut InternalDocument) {
     }
 }
 
+#[cfg(feature = "pdf")]
+fn layout_table_position_key(table: &Table) -> Option<(u32, [u64; 4])> {
+    let bbox = table.bounding_box?;
+    let coordinates = [bbox.x0, bbox.y0, bbox.x1, bbox.y1];
+    // Match exact coordinate equality, including either sign of zero.
+    (!coordinates.into_iter().any(f64::is_nan)).then(|| {
+        (
+            table.page_number,
+            coordinates.map(|coordinate| if coordinate == 0.0 { 0 } else { coordinate.to_bits() }),
+        )
+    })
+}
+
 /// Take out the lines that a table of the page prints: the one place where they leave the text.
 ///
 /// The page assembly noted on each element what it is without them. An element takes that form only
@@ -155,6 +168,23 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
             Some((*table_index as usize, element.page?))
         })
         .collect();
+    #[cfg(feature = "pdf")]
+    let (tables_at_position, mut retained_owners) = {
+        let mut tables_at_position = AHashMap::<_, Vec<_>>::new();
+        if doc
+            .elements
+            .iter()
+            .filter_map(|element| element.without_table_lines.as_ref())
+            .any(|note| !note.layout_tables.is_empty())
+        {
+            for (index, table) in doc.tables.iter().enumerate() {
+                if let Some(position) = layout_table_position_key(table) {
+                    tables_at_position.entry(position).or_default().push((index, table));
+                }
+            }
+        }
+        (tables_at_position, AHashMap::<_, bool>::new())
+    };
     let mut gone = vec![false; doc.elements.len()];
     for index in 0..doc.elements.len() {
         let Some(note) = doc.elements[index].without_table_lines.take() else {
@@ -166,16 +196,18 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
         }
         #[cfg(feature = "pdf")]
         if !note.layout_tables.iter().all(|owner| {
-            let mut matching = doc.tables.iter().enumerate().filter(|(_, table)| {
-                table.page_number == owner.page_number
-                    && table.bounding_box == owner.bounding_box
-                    && table.cells == owner.cells
-                    && table.ocr_read.layout_words() == owner.ocr_read.layout_words()
-            });
-            matching
-                .next()
-                .is_some_and(|(index, _)| published_tables.contains(&(index, owner.page_number)))
-                && matching.next().is_none()
+            *retained_owners.entry(Arc::as_ptr(owner)).or_insert_with(|| {
+                let Some(tables) = layout_table_position_key(owner).and_then(|key| tables_at_position.get(&key)) else {
+                    return false;
+                };
+                let mut matching = tables.iter().filter(|(_, table)| {
+                    table.cells == owner.cells && table.ocr_read.layout_words() == owner.ocr_read.layout_words()
+                });
+                matching
+                    .next()
+                    .is_some_and(|(index, _)| published_tables.contains(&(*index, owner.page_number)))
+                    && matching.next().is_none()
+            })
         }) {
             continue;
         }
