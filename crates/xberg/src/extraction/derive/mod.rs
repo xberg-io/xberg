@@ -1624,6 +1624,7 @@ fn source_format_to_mime_type(format: &str) -> &'static str {
         "csv" => "text/csv",
         "eml" | "msg" => "message/rfc822",
         "pst" => "application/vnd.ms-outlook-pst",
+        "mbox" => "application/mbox",
         "rtf" => "application/rtf",
         "txt" | "text" => "text/plain",
         "djot" => "text/x-djot",

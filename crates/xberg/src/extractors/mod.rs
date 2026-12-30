@@ -114,6 +114,8 @@ pub mod transcription;
 pub mod email;
 
 #[cfg(feature = "email")]
+mod mbox;
+#[cfg(feature = "email")]
 pub mod pst;
 
 #[cfg(all(feature = "email", feature = "html"))]
@@ -256,6 +258,8 @@ pub use archive::{GzipExtractor, SevenZExtractor, TarExtractor, ZipExtractor};
 
 #[cfg(feature = "email")]
 pub use email::EmailExtractor;
+#[cfg(all(feature = "email", feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) use mbox::MboxExtractor;
 
 #[cfg(feature = "email")]
 pub use pst::PstExtractor;
@@ -477,6 +481,7 @@ pub(crate) fn register_built_ins(registry: &mut crate::plugins::registry::Docume
     {
         registry.register_internal_if_absent(Arc::new(EmailExtractor::new()))?;
         registry.register_internal_if_absent(Arc::new(PstExtractor::new()))?;
+        registry.register_internal_if_absent(Arc::new(mbox::MboxExtractor))?;
     }
 
     #[cfg(feature = "html")]
@@ -674,6 +679,7 @@ mod tests {
         {
             assert_present("email-extractor");
             assert_present("pst-extractor");
+            assert_present("mbox-extractor");
         }
 
         #[cfg(feature = "archives")]
