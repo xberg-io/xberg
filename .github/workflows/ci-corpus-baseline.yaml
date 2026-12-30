@@ -156,6 +156,7 @@ jobs:
               b'        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]\n        let leader_raster = processed_pix.filter',
               br'''        #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
                   if self.config.psm == 3 && env::var_os("XBERG_PROOF_MATCHED_PRIMARY_PSM3").is_some_and(|value| value == "1") {
+                      eprintln!("XBERG_PROOF_PSM3_ASSIGN_ENTER");
                       self.proof_matched_primary_psm3(api, image, processed_pix.as_ref())?;
                   }
                   #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
@@ -197,11 +198,9 @@ jobs:
                           let retry_psm = retry.get_int_variable("tessedit_pageseg_mode").map_err(proof_error)?;
                           recognize_until_stop(retry).map_err(proof_error)?;
                           let retry_words = retry.get_utf8_text().map_err(proof_error)?.split_whitespace().count();
-                          tracing::debug!(
-                              target: "xberg::ocr::proof_psm3",
-                              setter, width, height, depth, xres, yres, dpi = image.source_dpi,
-                              primary_psm, retry_psm, retry_words,
-                              "matched native PSM 3 input"
+                          eprintln!(
+                              "XBERG_PROOF_PSM3_INPUT setter={setter} width={width} height={height} depth={depth} xres={xres} yres={yres} dpi={} primary_psm={primary_psm} retry_psm={retry_psm} retry_words={retry_words}",
+                              image.source_dpi,
                           );
                           Ok(())
                       },
@@ -210,10 +209,11 @@ jobs:
 
               /// Recognize the page and report what the read and its optional script retry produced.''')
           source = replace(source, b'        let mean_text_conf = api.mean_text_conf().unwrap_or(-1);', br'''        if config.psm == 3 && env::var_os("XBERG_PROOF_MATCHED_PRIMARY_PSM3").is_some_and(|value| value == "1") {
+                      eprintln!("XBERG_PROOF_PSM3_PRIMARY_ENTER");
                       let primary_words = api.get_utf8_text()
                           .map_err(|_| OcrError::ProcessingFailed("native PSM 3 count unavailable".into()))?
                           .split_whitespace().count();
-                      tracing::debug!(target: "xberg::ocr::proof_psm3", primary_words, "counted primary native PSM 3");
+                      eprintln!("XBERG_PROOF_PSM3_PRIMARY primary_words={primary_words}");
                   }
                   let mean_text_conf = api.mean_text_conf().unwrap_or(-1);''')
           execution.write_bytes(source)
@@ -266,7 +266,7 @@ jobs:
           from pathlib import Path
 
 
-          def retry_counts(stderr, expected_attempts, expected_raw, expected_psm):
+          def retry_counts(stderr, expected_attempts, expected_raw, expected_psm, label):
               logs = re.sub(r"\x1b\[[0-9;]*m", "", stderr).splitlines()
               gates = [row for row in logs if "evaluated segmentation retry gate" in row]
               finishes = [row for row in logs if "finished segmentation retry" in row]
@@ -288,6 +288,11 @@ jobs:
                   "thresholded_rasters": len(rasters),
                   "native_reads": len(native_reads),
               }
+              print(
+                  f"mode={label} phase=automatic_retry expected={expected_attempts} "
+                  f"attempted={counts['attempted']} finished={counts['finished']} "
+                  f"rasters={counts['thresholded_rasters']} lines={counts['line_reads']} native={counts['native_reads']}"
+              )
               if any(counts[key] != expected_attempts for key in (
                   "attempted", "finished", "thresholded_rasters", "line_reads", "native_reads",
               )):
@@ -331,20 +336,26 @@ jobs:
               return counts
 
 
-          def matched_primary_psm3(stderr, expected):
-              logs = re.sub(r"\x1b\[[0-9;]*m", "", stderr).splitlines()
-              inputs = [row for row in logs if "matched native PSM 3 input" in row]
-              primary = [row for row in logs if "counted primary native PSM 3" in row]
-              if len(inputs) != expected or len(primary) != expected:
+          def matched_primary_psm3(stderr, expected, label):
+              logs = stderr.splitlines()
+              inputs = [row for row in logs if row.startswith("XBERG_PROOF_PSM3_INPUT")]
+              primary = [row for row in logs if row.startswith("XBERG_PROOF_PSM3_PRIMARY ")]
+              entered_assign = logs.count("XBERG_PROOF_PSM3_ASSIGN_ENTER")
+              entered_primary = logs.count("XBERG_PROOF_PSM3_PRIMARY_ENTER")
+              print(
+                  f"mode={label} phase=matched_psm3 expected={expected} assign_enter={entered_assign} "
+                  f"inputs={len(inputs)} primary_enter={entered_primary} primary={len(primary)}"
+              )
+              if (entered_assign, len(inputs), entered_primary, len(primary)) != (expected,) * 4:
                   raise ValueError("missing or unexpected matched native PSM 3 receipts")
               if expected == 0:
                   return
-              match = re.search(
-                  r'\bsetter="?(pix|rgb)"? width=(\d+) height=(\d+) depth=(\d+) '
+              match = re.fullmatch(
+                  r'XBERG_PROOF_PSM3_INPUT setter=(pix|rgb) width=(\d+) height=(\d+) depth=(\d+) '
                   r'xres=(\d+) yres=(\d+) dpi=(\d+) primary_psm=(\d+) retry_psm=(\d+) retry_words=(\d+)',
                   inputs[0],
               )
-              native = re.search(r"\bprimary_words=(\d+)(?=\s|$)", primary[0])
+              native = re.fullmatch(r"XBERG_PROOF_PSM3_PRIMARY primary_words=(\d+)", primary[0])
               if match is None or native is None:
                   raise ValueError("incomplete matched native PSM 3 receipt")
               setter = match[1]
@@ -394,6 +405,7 @@ jobs:
                       if reference_words != 913:
                           raise ValueError("unexpected public oracle word count")
                       print(f"reference_words={reference_words}")
+                      failures = 0
                       for label, extra in (
                           ("default", {}),
                           ("threshold1", {"tesseract_config": {"thresholding_method": 1}}),
@@ -404,34 +416,55 @@ jobs:
                           ("raw_retry3", {}),
                           ("raw_retry11", {}),
                       ):
-                          stage = label
-                          config = {"use_cache": False, "ocr": {"enabled": True, "backend": "tesseract", "language": ["eng"], **extra}}
-                          env = dict(os.environ, RUST_BACKTRACE="0", NO_COLOR="1")
-                          env["RUST_LOG"] = (
-                              "warn,xberg::ocr::processor::execution::segmentation_retry=debug,xberg::ocr::proof_psm3=debug"
-                          )
-                          env["XBERG_PROOF_MATCHED_PRIMARY_PSM3"] = "1" if label == "psm3" else "0"
-                          env["XBERG_PROOF_RETRY_NATIVE_COUNTS"] = "1"
-                          raw = label in {"raw_retry3", "raw_retry11"}
-                          retry_psm = 11 if label in {"thresholded_retry11", "raw_retry11"} else 3
-                          env["XBERG_PROOF_RETRY_PIX"] = "raw" if raw else "thresholded"
-                          env["XBERG_PROOF_RETRY_PSM"] = str(retry_psm)
-                          result = subprocess.run(
-                              [exe, "extract", str(synthetic), "--format", "json", "--config-json", json.dumps(config)],
-                              check=True, capture_output=True, text=True, timeout=600, env=env,
-                          )
-                          document = json.loads(result.stdout)["result"]
-                          content = (document[0] if isinstance(document, list) else document)["content"]
-                          words = Counter(content.split())
-                          matched_words = sum((words & truth).values())
-                          output_words = sum(words.values())
-                          if label == "psm3" and (matched_words, output_words) != (872, 913):
-                              raise ValueError("explicit PSM 3 oracle changed")
-                          print(f"{label}_matched_words={matched_words} {label}_output_words={output_words}")
+                          phase = "configure"
+                          try:
+                              config = {"use_cache": False, "ocr": {"enabled": True, "backend": "tesseract", "language": ["eng"], **extra}}
+                              env = dict(os.environ, RUST_BACKTRACE="0", NO_COLOR="1")
+                              env["RUST_LOG"] = "warn,xberg::ocr::processor::execution::segmentation_retry=debug"
+                              env["XBERG_PROOF_MATCHED_PRIMARY_PSM3"] = "1" if label == "psm3" else "0"
+                              env["XBERG_PROOF_RETRY_NATIVE_COUNTS"] = "1"
+                              raw = label in {"raw_retry3", "raw_retry11"}
+                              retry_psm = 11 if label in {"thresholded_retry11", "raw_retry11"} else 3
+                              env["XBERG_PROOF_RETRY_PIX"] = "raw" if raw else "thresholded"
+                              env["XBERG_PROOF_RETRY_PSM"] = str(retry_psm)
+                              phase = "extract"
+                              result = subprocess.run(
+                                  [exe, "extract", str(synthetic), "--format", "json", "--config-json", json.dumps(config)],
+                                  check=True, capture_output=True, text=True, timeout=600, env=env,
+                              )
+                              phase = "score"
+                              document = json.loads(result.stdout)["result"]
+                              content = (document[0] if isinstance(document, list) else document)["content"]
+                              words = Counter(content.split())
+                              matched_words = sum((words & truth).values())
+                              output_words = sum(words.values())
+                              if label == "psm3" and (matched_words, output_words) != (872, 913):
+                                  raise ValueError("explicit PSM 3 oracle changed")
+                              print(f"{label}_matched_words={matched_words} {label}_output_words={output_words}")
+                          except Exception:
+                              failures += 1
+                              print(f"mode={label} outcome=failed phase={phase}")
+                              continue
+                          rejected = []
                           expected_attempts = 0 if label in {"psm11", "psm3"} else 1
-                          receipt = retry_counts(result.stderr, expected_attempts, raw, retry_psm)
-                          matched_primary_psm3(result.stderr, int(label == "psm3"))
-                          print(f"mode={label} " + " ".join(f"{key}={value}" for key, value in receipt.items()))
+                          try:
+                              receipt = retry_counts(result.stderr, expected_attempts, raw, retry_psm, label)
+                              print(f"mode={label} " + " ".join(f"{key}={value}" for key, value in receipt.items()))
+                          except ValueError:
+                              rejected.append("automatic_retry")
+                          try:
+                              matched_primary_psm3(result.stderr, int(label == "psm3"), label)
+                          except ValueError:
+                              rejected.append("matched_psm3")
+                          if rejected:
+                              failures += 1
+                              for phase in rejected:
+                                  print(f"mode={label} outcome=failed phase={phase}")
+                          else:
+                              print(f"mode={label} outcome=passed")
+                      if failures:
+                          print(f"probe_status=failed mode_failures={failures}")
+                          return 1
                   print("probe_status=complete")
                   return 0
               except Exception:
