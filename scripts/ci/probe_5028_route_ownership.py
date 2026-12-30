@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Count-only paired route receipts. No extracted text is printed or written."""
+"""Count-only paired route receipts. Witness text stays in runner memory."""
 
 import argparse
 import hashlib
@@ -23,6 +23,8 @@ CORPUS = "e0c684de8beb8817b16d1ba451d56bdc38b7df72"
 REL = "pdf/algebra_topology_differential_calculus_and_optimization_theory_for_computer_science_and_machine_learning_2019_math_deep.pdf"
 MAX_OUTPUT = 128 * 1024 * 1024
 TIMEOUT = 900
+MAX_WITNESS = 8 * 1024 * 1024
+WITNESS_FRAMES = 8
 STAGE = "startup"
 STAGE_WIDTHS = {"G": 11, "D": 9, "F": 4}
 # Match Rust char::is_whitespace for comparable internal and public stage counts.
@@ -45,44 +47,66 @@ def require(condition):
         raise ValueError("precondition")
 
 
-def run(exe, pdf, config, cache, revision, selected=None, receipts=None):
+def parse_witnesses(data, witnesses):
+    offset = 0
+    while offset < len(data):
+        require(len(data) - offset >= 6)
+        stage, slot = chr(data[offset]), data[offset + 1]
+        size = int.from_bytes(data[offset + 2 : offset + 6], "big")
+        offset += 6
+        require(stage in ("N", "A") and slot < 4 and size <= MAX_WITNESS)
+        require(size <= len(data) - offset and (stage, slot) not in witnesses)
+        witnesses[stage, slot] = data[offset : offset + size].decode("utf-8", errors="strict")
+        offset += size
+    require(witnesses.keys() == {(stage, slot) for stage in ("N", "A") for slot in range(4)})
+
+
+def run(exe, pdf, config, cache, revision, selected=None, receipts=None, witnesses=None):
     env = dict(os.environ, RUST_BACKTRACE="0", OMP_THREAD_LIMIT="1", XBERG_CACHE_DIR=str(cache))
     cache_flags = (
         ["--no-cache", "true", "--ocr-no-cache", "true"] if revision == OLD else ["--no-cache", "--ocr-no-cache"]
     )
-    read_fd = write_fd = None
+    read_fd = write_fd = witness_read = witness_write = None
     if selected is not None:
-        require(receipts is not None and len(selected) == 4)
+        require(receipts is not None and witnesses is not None and len(selected) == 4)
         read_fd, write_fd = os.pipe()
+        witness_read, witness_write = os.pipe()
         env["XBERG_5028_SELECTED"] = ",".join(str(i + 1) for i in selected)
         env["XBERG_5028_FD"] = str(write_fd)
+        env["XBERG_5028_WITNESS_FD"] = str(witness_write)
     else:
         env.pop("XBERG_5028_SELECTED", None)
         env.pop("XBERG_5028_FD", None)
+        env.pop("XBERG_5028_WITNESS_FD", None)
     try:
         proc = subprocess.Popen(
             [str(exe), "extract", str(pdf), "--config", str(config), "--format", "json", *cache_flags],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             env=env,
-            pass_fds=() if write_fd is None else (write_fd,),
+            pass_fds=() if write_fd is None else (write_fd, witness_write),
             start_new_session=True,
         )
     except BaseException:
-        if read_fd is not None:
-            os.close(read_fd)
+        for fd in (read_fd, witness_read):
+            if fd is not None:
+                os.close(fd)
         raise
     finally:
-        if write_fd is not None:
-            os.close(write_fd)
+        for fd in (write_fd, witness_write):
+            if fd is not None:
+                os.close(fd)
     buf = bytearray()
     events = bytearray()
+    witness_bytes = bytearray()
     deadline = min(time.monotonic() + TIMEOUT, GLOBAL_DEADLINE)
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(proc.stdout, selectors.EVENT_READ, "stdout")
             if read_fd is not None:
                 selector.register(read_fd, selectors.EVENT_READ, "receipt")
+            if witness_read is not None:
+                selector.register(witness_read, selectors.EVENT_READ, "witness")
             while selector.get_map():
                 remaining = deadline - time.monotonic()
                 require(remaining > 0)
@@ -93,9 +117,12 @@ def run(exe, pdf, config, cache, revision, selected=None, receipts=None):
                     elif key.data == "stdout":
                         require(len(buf) + len(chunk) <= MAX_OUTPUT)
                         buf.extend(chunk)
-                    else:
+                    elif key.data == "receipt":
                         require(len(events) + len(chunk) <= 65536)
                         events.extend(chunk)
+                    else:
+                        require(len(witness_bytes) + len(chunk) <= WITNESS_FRAMES * (MAX_WITNESS + 6))
+                        witness_bytes.extend(chunk)
         require(proc.wait(timeout=max(0.1, deadline - time.monotonic())) == 0)
         if selected is not None:
             for line in events.splitlines():
@@ -108,6 +135,7 @@ def run(exe, pdf, config, cache, revision, selected=None, receipts=None):
                 require(key not in receipts)
                 receipts[key] = fields
             require(receipts.keys() == {(tag, slot) for tag in STAGE_WIDTHS for slot in range(len(selected))})
+            parse_witnesses(witness_bytes, witnesses)
         doc = json.loads(buf)["result"]
         if isinstance(doc, list):
             require(len(doc) == 1)
@@ -119,8 +147,9 @@ def run(exe, pdf, config, cache, revision, selected=None, receipts=None):
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
         proc.stdout.close()
-        if read_fd is not None:
-            os.close(read_fd)
+        for fd in (read_fd, witness_read):
+            if fd is not None:
+                os.close(fd)
 
 
 GLOBAL_DEADLINE = time.monotonic() + 5400
@@ -142,6 +171,24 @@ def page_measurements(doc, words_of):
         [words_of(p["content"]) for p in pages],
         [sum(1 for _ in WHITESPACE_WORD.finditer(p["content"])) for p in pages],
     )
+
+
+def witness_bounds(old, new, native, assembly):
+    # These are multiset bounds, not evidence that an individual occurrence came
+    # from a particular stage. Count shared public occurrences against witnesses
+    # first for the conservative lower bounds.
+    missing = old - new
+    shared = old & new
+    bounds = {}
+    for label, witness in (("native", native), ("assembly", assembly)):
+        upper = sum((missing & witness).values())
+        lower = sum((missing & (witness - shared)).values())
+        bounds[label + "_supported_upper"] = upper
+        bounds[label + "_supported_lower"] = lower
+        bounds[label + "_absent_lower"] = sum(missing.values()) - upper
+    bounds["native_exceeds_assembly_upper"] = sum((missing & (native - assembly)).values())
+    bounds["native_exceeds_assembly_lower"] = sum((missing & (native - assembly - shared)).values())
+    return bounds
 
 
 def paired_counts(ranked, missing, receipts, old_public_words, new_public_words):
@@ -251,9 +298,10 @@ def main():
         selected_missing = sum(sum(missing[i].values()) for i in ranked)
         require((len(ranked), selected_missing, whole_missing, page_missing) == (4, 190, 525, 687))
         receipts = {}
+        witnesses = {}
         traced = run(
             args.new_cli.resolve(), pdf, tmp / "new-tracked.json", cache, NEW,
-            selected=ranked, receipts=receipts,
+            selected=ranked, receipts=receipts, witnesses=witnesses,
         )
         require(words_of(traced["content"]) == whole[1])
         require(page_measurements(traced, words_of) == (tracked[1], public_words[1]))
@@ -281,12 +329,20 @@ def main():
                 fields_out[prefix + "_" + name] = sum(row[column] for row in rows)
         fields_out["public_selected_words"] = sum(sum(tracked[1][i].values()) for i in ranked)
         fields_out.update(paired_counts(ranked, missing, receipts, *public_words))
+        bounds_by_route = {"ocr_accepted": Counter(), "native_only": Counter()}
+        for slot, page_index in enumerate(ranked):
+            route = "ocr_accepted" if receipts["F", slot][0] else "native_only"
+            native = words_of(witnesses["N", slot])
+            assembly = words_of(witnesses["A", slot])
+            bounds_by_route[route].update(witness_bounds(tracked[0][page_index], tracked[1][page_index], native, assembly))
+        for route, counts in bounds_by_route.items():
+            fields_out.update({route + "_" + name: count for name, count in counts.items()})
         print(" ".join(f"{key}={value}" for key, value in fields_out.items()), flush=True)
         return 0
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError):
+    except Exception:
         print("attribution_valid=0", flush=True)
         sys.exit(2)

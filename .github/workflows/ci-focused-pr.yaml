@@ -10,7 +10,7 @@ permissions:
 env:
   OLD: 1c0f457ec35307984aee079fe07e6aa892f68e1f
   NEW: 2c2e95c8e3a0376cbba890d5b29cf4a87cfdc198
-  PROJECTED_TREE: f1f8c75549d49a444f8d3876d4ffcbcf0203ed33
+  PROJECTED_TREE: dd4d8d8aec898962a4676d5d8ff060731e3c04fc
   CORPUS: e0c684de8beb8817b16d1ba451d56bdc38b7df72
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -22,7 +22,7 @@ env:
 
 jobs:
   compare:
-    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5028-paired-route-loss'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5028-native-witness'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
