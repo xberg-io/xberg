@@ -23,7 +23,7 @@ env:
 
 jobs:
   native-tests:
-    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5742-native-python-test-repair'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5742-native-python-test-diagnostics'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -108,9 +108,32 @@ jobs:
           if not Path(native.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
               raise SystemExit(2)
 
+          case_ids = {
+              "test_native_io_error_is_catchable_as_xberg_error",
+              "test_png_returns_the_original_backend_exception",
+              "test_pdf_keeps_the_first_exception_through_all_page_failure",
+              "test_image_batch_reports_the_callback_failure_as_ocr",
+              "test_pdf_batch_keeps_the_plugin_code_for_all_page_failure",
+              "test_native_pdf_ocr_failure_has_no_python_cause",
+              "test_registration_raises_the_initialize_exception",
+              "test_unregistration_raises_the_shutdown_exception",
+              "test_validator_keeps_the_batch_other_classification",
+              "test_option_dataclass_refuses_a_positional_argument",
+              "test_option_dataclass_accepts_the_same_value_by_name",
+          }
+          exception_types = {
+              "AssertionError", "AttributeError", "CancelledError", "CalledProcessError",
+              "FileNotFoundError", "ImportError", "IoError", "OcrError", "ParsingError",
+              "RuntimeError", "Skipped", "TimeoutExpired", "TypeError", "ValueError",
+              "_BackendCancelledError",
+          }
+
           class Counts:
               collected = 0
               passed = 0
+
+              def __init__(self):
+                  self.receipts = []
 
               def pytest_collection_finish(self, session):
                   self.collected = len(session.items)
@@ -118,6 +141,25 @@ jobs:
               def pytest_runtest_logreport(self, report):
                   if report.when == "call" and report.passed and not hasattr(report, "wasxfail"):
                       self.passed += 1
+
+              @pytest.hookimpl(hookwrapper=True)
+              def pytest_runtest_makereport(self, item, call):
+                  outcome = yield
+                  report = outcome.get_result()
+                  if report.when != "call" and report.passed:
+                      return
+                  case = item.name if item.name in case_ids else "unknown"
+                  kind = type(call.excinfo.value).__name__ if call.excinfo else "None"
+                  kind = kind if kind in exception_types or kind == "None" else "Other"
+                  line = 0
+                  if call.excinfo:
+                      for frame in call.excinfo.traceback:
+                          if Path(frame.path).resolve() == item.path.resolve():
+                              line = frame.lineno + 1
+                  self.receipts.append(
+                      f"python_native_case case={case} phase={report.when} "
+                      f"status={report.outcome} exception={kind} test_line={line}"
+                  )
 
           counts = Counts()
           tests = [
@@ -127,7 +169,8 @@ jobs:
           ]
           status = pytest.main(["-c", "e2e/python/pyproject.toml", *tests], plugins=[counts])
           Path(os.environ["XBERG_PYTHON_TEST_COUNTS"]).write_text(
-              f"python_native_tests_collected={counts.collected} python_native_tests_passed={counts.passed}{chr(10)}",
+              f"python_native_tests_collected={counts.collected} python_native_tests_passed={counts.passed}{chr(10)}"
+              + "".join(f"{line}{chr(10)}" for line in counts.receipts),
               encoding="utf-8",
           )
           raise SystemExit(int(status != pytest.ExitCode.OK or (counts.collected, counts.passed) != (11, 11)))
@@ -135,5 +178,6 @@ jobs:
           echo "python_native_test_exit=$status"
           if [ -f "$result" ]; then
             grep -Ex 'python_native_tests_collected=[0-9]+ python_native_tests_passed=[0-9]+' "$result"
+            grep -Ex 'python_native_case case=(test_[A-Za-z0-9_]+|unknown) phase=(setup|call|teardown) status=(passed|failed|skipped) exception=[A-Za-z_][A-Za-z0-9_]* test_line=[0-9]+' "$result" || true
           fi
           test "$status" -eq 0
