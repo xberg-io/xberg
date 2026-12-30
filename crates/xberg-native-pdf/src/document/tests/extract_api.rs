@@ -522,6 +522,7 @@ fn repeated_contents_refs_cannot_exceed_the_per_page_decoded_budget() {
     let result = doc.get_page_content_shared(0);
 
     assert!(result.is_err(), "64 x 5 MiB of page content was concatenated");
+    assert_eq!(doc.unreadable_content_pages(), [0]);
 }
 
 #[test]

@@ -3300,6 +3300,7 @@ impl PdfDocument {
     /// Concatenate a /Contents array, decoding each distinct reference once and bounding the combined size.
     fn combine_content_array(&self, contents_array: &[Object], page_index: usize, generation: u64) -> Result<Vec<u8>> {
         if contents_array.len() > MAX_PAGE_CONTENT_ITEMS {
+            self.note_unreadable_content(page_index, generation);
             return Err(Error::InvalidPdf(format!(
                 "page {page_index} /Contents array has {} entries (limit {MAX_PAGE_CONTENT_ITEMS})",
                 contents_array.len()
@@ -3339,6 +3340,7 @@ impl PdfDocument {
             };
             if let Some(decoded) = decoded {
                 if combined.len().saturating_add(decoded.len()).saturating_add(1) > MAX_PAGE_CONTENT_BYTES {
+                    self.note_unreadable_content(page_index, generation);
                     return Err(Error::InvalidPdf(format!(
                         "page {page_index} content streams exceed the {MAX_PAGE_CONTENT_BYTES} byte limit"
                     )));
