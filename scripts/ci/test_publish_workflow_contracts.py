@@ -3314,7 +3314,7 @@ def test_the_declared_rust_version_is_the_one_the_toolchain_builds_with() -> Non
     channel = tomllib.loads((root / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
     manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
     declared = manifest["workspace"]["package"]["rust-version"]
-    assert declared.split(".")[:2] == channel.split(".")[:2], (declared, channel)
+    assert declared == channel, (declared, channel)
 
 
 def test_the_benchmarks_workflow_keeps_its_guardrails_validation_step() -> None:
