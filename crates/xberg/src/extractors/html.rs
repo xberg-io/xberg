@@ -8,9 +8,9 @@ mod tree;
 use crate::Result;
 use crate::core::config::{ExtractionConfig, OutputFormat};
 use crate::extractors::SyncExtractor;
-use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::plugins::extractor::BuiltinExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits};
 use crate::text::utf8_validation;
 #[cfg(test)]
 use crate::types::Table;
@@ -675,21 +675,21 @@ fn element_tree(
     // The tree preserves emphasis subtrees verbatim for rendering. The converter skips the
     // link and image handlers inside those subtrees, so public metadata follows the caller's
     // options on the original HTML. ~keep
-    let mut metadata = if options.extract_metadata {
-        let (_, metadata, _) = crate::extraction::html::convert_html_to_text(
+    let (mut metadata, metadata_warnings) = if options.extract_metadata {
+        let (_, metadata, warnings) = crate::extraction::html::convert_html_to_text(
             html,
             Some(options.clone()),
             Some(config.output_format.clone()),
         )?;
-        metadata
+        (metadata, warnings)
     } else {
-        None
+        (None, Vec::new())
     };
 
     let tree_html = tree::prepare_html(&masked);
     let mut tree_options = tree::tree_options(options);
     tree_options.extract_metadata = false;
-    let (markdown, _, _, structure, conversion_warnings, inline_images) =
+    let (markdown, _, _, structure, mut conversion_warnings, inline_images) =
         crate::extraction::html::convert_html_structured(
             &tree_html,
             Some(tree_options.clone()),
@@ -699,6 +699,7 @@ fn element_tree(
                 images: extract_images,
             },
         )?;
+    conversion_warnings.extend(metadata_warnings);
     if cfg!(feature = "redaction")
         && config.redaction.is_some()
         && let (Some(metadata), Some(structure)) = (metadata.as_mut(), structure.as_ref())
