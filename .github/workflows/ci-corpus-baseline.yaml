@@ -114,7 +114,7 @@ jobs:
           PY
           test "$(git diff --name-only --ignore-submodules)" = "crates/xberg/src/ocr/processor/execution/segmentation_retry.rs"
 
-      - name: Add a pinned raw versus thresholded retry comparison
+      - name: Add pinned retry input and native PSM 3 comparisons
         run: |
           python3 - <<'PY'
           from hashlib import sha256
@@ -151,6 +151,71 @@ jobs:
                            b"            source_dpi,\n            proof_raw,\n            dictionary_filter,")
           source = replace(source, b"let _ = (request, api, dictionary_filter, recognition, source_dpi);",
                            b"let _ = (request, api, dictionary_filter, recognition, source_dpi, proof_raw);")
+          source = replace(
+              source,
+              b'        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]\n        let leader_raster = processed_pix.filter',
+              br'''        #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+                  if self.config.psm == 3 && env::var_os("XBERG_PROOF_MATCHED_PRIMARY_PSM3").is_some_and(|value| value == "1") {
+                      self.proof_matched_primary_psm3(api, image, processed_pix.as_ref())?;
+                  }
+                  #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+                  let leader_raster = processed_pix.filter''',
+          )
+          source = replace(source, b'    /// Recognize the page and report what the read and its optional script retry produced.', br'''    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+              fn proof_matched_primary_psm3(
+                  &self,
+                  primary: &TesseractAPI,
+                  image: &PreparedOcrImage,
+                  pix: Option<&xberg_tesseract::Pix>,
+              ) -> Result<(), OcrError> {
+                  let proof_error = |_| OcrError::ProcessingFailed("matched native PSM 3 probe failed".into());
+                  let primary_psm = primary.get_int_variable("tessedit_pageseg_mode").map_err(proof_error)?;
+                  let (setter, width, height, depth, xres, yres) = if let Some(pix) = pix {
+                      let (xres, yres) = pix.get_resolution().map_err(proof_error)?;
+                      ("pix", pix.width(), pix.height(), pix.depth(), xres, yres)
+                  } else {
+                      ("rgb", image.width as i32, image.height as i32, 24, 0, 0)
+                  };
+                  let languages: Vec<_> = self.config.language.split('+').map(str::to_owned).collect();
+                  let models = script_retry::ModelSet::snapshot(self.models.directory.clone(), &languages, false)?;
+                  self.api_pool.retry().with_engine(
+                      RetryStage::Segmentation,
+                      &models,
+                      self.config.oem,
+                      super::config::tesseract_variable_set(self.config),
+                      |retry| {
+                          retry.set_page_seg_mode(TessPageSegMode::from_int(3)).map_err(proof_error)?;
+                          if let Some(pix) = pix {
+                              retry.set_image_2(pix).map_err(proof_error)?;
+                          } else {
+                              retry.set_image(
+                                  &image.data, width, height, RGB_BYTES_PER_PIXEL as i32,
+                                  (image.width * RGB_BYTES_PER_PIXEL) as i32,
+                              ).map_err(proof_error)?;
+                          }
+                          retry.set_source_resolution(image.source_dpi).map_err(proof_error)?;
+                          let retry_psm = retry.get_int_variable("tessedit_pageseg_mode").map_err(proof_error)?;
+                          recognize_until_stop(retry).map_err(proof_error)?;
+                          let retry_words = retry.get_utf8_text().map_err(proof_error)?.split_whitespace().count();
+                          tracing::debug!(
+                              target: "xberg::ocr::proof_psm3",
+                              setter, width, height, depth, xres, yres, dpi = image.source_dpi,
+                              primary_psm, retry_psm, retry_words,
+                              "matched native PSM 3 input"
+                          );
+                          Ok(())
+                      },
+                  )
+              }
+
+              /// Recognize the page and report what the read and its optional script retry produced.''')
+          source = replace(source, b'        let mean_text_conf = api.mean_text_conf().unwrap_or(-1);', br'''        if config.psm == 3 && env::var_os("XBERG_PROOF_MATCHED_PRIMARY_PSM3").is_some_and(|value| value == "1") {
+                      let primary_words = api.get_utf8_text()
+                          .map_err(|_| OcrError::ProcessingFailed("native PSM 3 count unavailable".into()))?
+                          .split_whitespace().count();
+                      tracing::debug!(target: "xberg::ocr::proof_psm3", primary_words, "counted primary native PSM 3");
+                  }
+                  let mean_text_conf = api.mean_text_conf().unwrap_or(-1);''')
           execution.write_bytes(source)
 
           retry = Path("crates/xberg/src/ocr/processor/execution/segmentation_retry.rs")
@@ -266,6 +331,35 @@ jobs:
               return counts
 
 
+          def matched_primary_psm3(stderr, expected):
+              logs = re.sub(r"\x1b\[[0-9;]*m", "", stderr).splitlines()
+              inputs = [row for row in logs if "matched native PSM 3 input" in row]
+              primary = [row for row in logs if "counted primary native PSM 3" in row]
+              if len(inputs) != expected or len(primary) != expected:
+                  raise ValueError("missing or unexpected matched native PSM 3 receipts")
+              if expected == 0:
+                  return
+              match = re.search(
+                  r'\bsetter="?(pix|rgb)"? width=(\d+) height=(\d+) depth=(\d+) '
+                  r'xres=(\d+) yres=(\d+) dpi=(\d+) primary_psm=(\d+) retry_psm=(\d+) retry_words=(\d+)',
+                  inputs[0],
+              )
+              native = re.search(r"\bprimary_words=(\d+)(?=\s|$)", primary[0])
+              if match is None or native is None:
+                  raise ValueError("incomplete matched native PSM 3 receipt")
+              setter = match[1]
+              width, height, depth, xres, yres, dpi, primary_psm, retry_psm, retry_words = map(int, match.groups()[1:])
+              if min(width, height, depth, dpi) <= 0 or (primary_psm, retry_psm) != (3, 3):
+                  raise ValueError("invalid matched native PSM 3 dimensions or modes")
+              if setter == "rgb" and (depth, xres, yres) != (24, 0, 0):
+                  raise ValueError("invalid matched RGB source")
+              print(
+                  f"matched_psm3 setter={setter} width={width} height={height} depth={depth} "
+                  f"xres={xres} yres={yres} dpi={dpi} primary_psm={primary_psm} retry_psm={retry_psm} "
+                  f"primary_words={native[1]} retry_words={retry_words}"
+              )
+
+
           def main():
               if len(sys.argv) != 2:
                   print("probe_status=usage_error")
@@ -296,7 +390,10 @@ jobs:
                           ["pdftotext", str(pdf), "-"], check=True, capture_output=True, text=True, timeout=120,
                       )
                       truth = Counter(reference.stdout.split())
-                      print(f"reference_words={sum(truth.values())}")
+                      reference_words = sum(truth.values())
+                      if reference_words != 913:
+                          raise ValueError("unexpected public oracle word count")
+                      print(f"reference_words={reference_words}")
                       for label, extra in (
                           ("default", {}),
                           ("threshold1", {"tesseract_config": {"thresholding_method": 1}}),
@@ -310,7 +407,10 @@ jobs:
                           stage = label
                           config = {"use_cache": False, "ocr": {"enabled": True, "backend": "tesseract", "language": ["eng"], **extra}}
                           env = dict(os.environ, RUST_BACKTRACE="0", NO_COLOR="1")
-                          env["RUST_LOG"] = "warn,xberg::ocr::processor::execution::segmentation_retry=debug"
+                          env["RUST_LOG"] = (
+                              "warn,xberg::ocr::processor::execution::segmentation_retry=debug,xberg::ocr::proof_psm3=debug"
+                          )
+                          env["XBERG_PROOF_MATCHED_PRIMARY_PSM3"] = "1" if label == "psm3" else "0"
                           env["XBERG_PROOF_RETRY_NATIVE_COUNTS"] = "1"
                           raw = label in {"raw_retry3", "raw_retry11"}
                           retry_psm = 11 if label in {"thresholded_retry11", "raw_retry11"} else 3
@@ -323,9 +423,14 @@ jobs:
                           document = json.loads(result.stdout)["result"]
                           content = (document[0] if isinstance(document, list) else document)["content"]
                           words = Counter(content.split())
-                          print(f"{label}_matched_words={sum((words & truth).values())} {label}_output_words={sum(words.values())}")
+                          matched_words = sum((words & truth).values())
+                          output_words = sum(words.values())
+                          if label == "psm3" and (matched_words, output_words) != (872, 913):
+                              raise ValueError("explicit PSM 3 oracle changed")
+                          print(f"{label}_matched_words={matched_words} {label}_output_words={output_words}")
                           expected_attempts = 0 if label in {"psm11", "psm3"} else 1
                           receipt = retry_counts(result.stderr, expected_attempts, raw, retry_psm)
+                          matched_primary_psm3(result.stderr, int(label == "psm3"))
                           print(f"mode={label} " + " ".join(f"{key}={value}" for key, value in receipt.items()))
                   print("probe_status=complete")
                   return 0
