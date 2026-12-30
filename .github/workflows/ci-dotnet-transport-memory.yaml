@@ -1,81 +1,400 @@
-name: .NET Transport Memory CI
+name: C# native NuGet restore proof for #5871
 
 on:
   workflow_dispatch:
-    inputs:
-      verify-3152:
-        description: Run the large PDF and DOCX path/bytes replay
-        type: boolean
-        default: false
-      revision:
-        description: Full SHA of the selected main revision
-        type: string
-        required: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-dotnet-transport-memory-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  PRODUCT_SHA: c4ec5e832a60a3fc425b9b9d324ac5633a983ea2
+  RELEASE_VERSION: 2.0.0-rc.1.proof5871
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
-  replay:
-    name: Transport memory (${{ matrix.target }})
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-          github.event_name == 'workflow_dispatch' && inputs.verify-3152 }}
+  csharp-natives:
+    name: Build C# natives (${{ matrix.rid }})
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5871-csharp-native-restore' }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-    env:
-      CARGO_INCREMENTAL: "0"
-      REPLAY_TARGET: ${{ matrix.target }}
-      EXPECTED_SHA: ${{ inputs.revision }}
-      MISE_TASK_RUN_AUTO_INSTALL: "false"
+          - { os: windows-2022, rid: win-x64, target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.PRODUCT_SHA }}
           persist-credentials: false
-      - name: Verify dispatched revision
+          submodules: false
+      - name: Confirm exact product checkout
         shell: bash
-        run: |
-          if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ || "$EXPECTED_SHA" != "$GITHUB_SHA" ||
-                "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
-            echo "Select main and supply the exact dispatched main SHA" >&2
-            exit 1
-          fi
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
       - uses: xberg-io/actions/setup-rust@v1
         with:
           target: ${{ matrix.target }}
           disable-cache: "true"
           use-sccache: "false"
-          report-stats: "false"
-          install-llvm-cov: "false"
-      - uses: xberg-io/actions/setup-mise@v1
+
+      # Retries of older source tags must stage ONNX Runtime with this workflow revision's
+      # action, stager and pins: the release checkout can predate them. ~keep
+      - name: Checkout ONNX Runtime setup from the workflow revision
+        uses: actions/checkout@v7
         with:
-          tools: python dotnet
-      - uses: ./.github/actions/setup-onnx-runtime
+          ref: ${{ env.PRODUCT_SHA }}
+          path: .ort-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/setup-onnx-runtime/
+            scripts/ci/actions/setup-onnx-runtime/
+
+      - name: Setup ONNX Runtime
+        uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
-          verify-linux-archive: "true"
-      - uses: ./.github/actions/install-system-deps
-      - name: Build exact FFI and run 27 cases
+          ort-version: "1.32.0"
+          add-macos-rpath: "false"
+          use-cache: "false"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: "false"
+
+      - uses: xberg-io/actions/build-csharp-natives@v1
+        with:
+          target: ${{ matrix.target }}
+          crate-name: xberg-ffi
+          lib-name: xberg_ffi
+          rid: ${{ matrix.rid }}
+
+      # Retries of older source tags must use closure tools from this workflow revision. ~keep
+      - name: Checkout Windows release closure tools
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/verify-windows-dll-closure.ps1
+            scripts/ci/vendor-windows-native-closure.ps1
+            scripts/ci/windows_wheel_closure.py
+            scripts/ci/windows_raw_staging.py
+            mise.toml
+            mise.lock
+
+      - name: Setup Python for Windows release closure
+        if: runner.os == 'Windows'
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          working-directory: .release-tools
+          tools: python
+
+      - name: Stage Windows C# natives closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ortRuntime = Get-Item -LiteralPath $env:ORT_DYLIB_PATH -ErrorAction Stop
+          & "${{ github.workspace }}\.release-tools\scripts\ci\vendor-windows-native-closure.ps1" -Artifact "dist/csharp-natives/runtimes/win-x64/native" -DllSourceDir $ortRuntime.DirectoryName -NativeGlob "xberg_ffi.dll"
+          if ($LASTEXITCODE -ne 0) { throw "vendor-windows-native-closure failed" }
+
+      - name: Audit final Windows C# natives closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${{ github.workspace }}\.release-tools\scripts\ci\verify-windows-dll-closure.ps1" -Artifact "dist/csharp-natives/runtimes/win-x64/native" -NativeGlob "xberg_ffi.dll" -ArtifactKind raw -RequireCrtNotices
+          if ($LASTEXITCODE -ne 0) { throw "verify-windows-dll-closure failed" }
+
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Set up .NET for the host smoke
+        if: runner.os != 'Linux'
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Extract a document through the C# binding
         shell: bash
-        run: mise exec -- python -B scripts/ci/verify-3152/ci.py
-      - name: Archive replay evidence
-        if: always()
-        uses: actions/upload-artifact@v7
+        env:
+          RID: ${{ matrix.rid }}
+          IMAGE: ${{ runner.os == 'Linux' && 'mcr.microsoft.com/dotnet/sdk:10.0' || 'host' }}
+        run: |
+          XBERG_SOURCE_ROOT="$GITHUB_WORKSPACE" bash .smoke-tools/scripts/ci/smoke-test-musl-csharp-ffi.sh "dist/csharp-natives/runtimes/${RID}/native" "$IMAGE"
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: dotnet-transport-memory-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/xberg-3152/evidence/
-          if-no-files-found: warn
+          name: csharp-natives-${{ matrix.rid }}
+          path: dist/csharp-natives
+          if-no-files-found: error
           retention-days: 14
+
+  csharp-natives-musl:
+    name: Build C# natives (linux-musl-${{ matrix.arch }})
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5871-csharp-native-restore' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: x64, rid: linux-musl-x64 }
+          - { os: ubuntu-24.04-arm, arch: arm64, rid: linux-musl-arm64 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+          submodules: false
+      - name: Confirm exact product checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      # `.dockerignore` excludes `**/.git/`, so build.rs cannot derive XBERG_BUILD_ID inside the
+      # container and falls back to `""`, collapsing every artifact built at one crate version into
+      # a single OCR cache key space (#1845). Asserted non-empty here because an empty
+      # `--build-arg` is indistinguishable from the bug it fixes.
+      - name: Resolve build id
+        id: build_id
+        run: |
+          set -euo pipefail
+          id=$(git rev-parse HEAD)
+          [ -n "$id" ] || { echo "::error::git rev-parse HEAD produced an empty build id"; exit 1; }
+          echo "value=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Build xberg-ffi via Alpine Docker
+        run: |
+          docker build -f docker/Dockerfile.musl-ffi \
+            --build-arg XBERG_BUILD_ID=${{ steps.build_id.outputs.value }} \
+            --output type=local,dest=./build-output .
+
+      - name: Stage native lib for NuGet RID layout
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          mkdir -p "dist/csharp-natives/runtimes/${RID}/native"
+          # Dockerfile.musl-ffi bundles the FFI library plus its vendored shared-lib
+          # closure (libonnxruntime + codecs) with RUNPATH=$ORIGIN, so ship all of
+          # them — not just libxberg_ffi.so — or .NET fails to load ORT at runtime (#1280).
+          # `*.so*` (not `*.so`) matches versioned sonames like libonnxruntime.so.1,
+          # which a plain `*.so` glob silently drops. ~keep
+          cp build-output/*.so* "dist/csharp-natives/runtimes/${RID}/native/"
+
+      # The step above only proves the shared-lib closure was produced --
+      # never that .NET can load it and call into it correctly. [DllImport]
+      # entry points bind lazily on first call, so nothing before this point
+      # has ever executed a P/Invoke into the library. This builds a small
+      # program against it inside a genuine Alpine (musl libc) container and
+      # runs a real extraction against a known fixture, asserting the exact
+      # expected text comes back. See scripts/ci/fixtures/csharp-smoke/Program.cs
+      # for details. No continue-on-error: a broken native library must fail
+      # this job, not merely warn.
+      - name: Smoke-test musl C# native (real extraction, not just P/Invoke resolution)
+        run: |
+          bash scripts/ci/smoke-test-musl-csharp-ffi.sh "dist/csharp-natives/runtimes/${{ matrix.rid }}/native"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: csharp-natives-${{ matrix.rid }}
+          path: dist/csharp-natives
+          if-no-files-found: error
+          retention-days: 14
+
+  pack:
+    name: Pack exact native closures into a local NuGet feed
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5871-csharp-native-restore' }}
+    needs: [csharp-natives, csharp-natives-musl]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+          submodules: false
+      - name: Confirm exact product checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: csharp-natives-*
+          path: csharp-natives
+          merge-multiple: true
+      - name: Stage runtimes/<rid>/native into NuGet project
+        run: |
+          mkdir -p packages/csharp/Xberg/runtimes
+          for dir in csharp-natives/runtimes/*/; do
+            rid="$(basename "$dir")"
+            mkdir -p "packages/csharp/Xberg/runtimes/${rid}/native"
+            cp -v "${dir}native/"* "packages/csharp/Xberg/runtimes/${rid}/native/"
+          done
+        shell: bash
+
+      # dotnet stays on its setup action: mise.lock cannot lock it (toolchain-management rule). ~keep
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Render runtime.json for the meta-package's RID fallback graph
+        # rc.35 still shipped every RID's native closure inside the meta package
+        # itself (Xberg.csproj packed `runtimes/**` directly) and nuget.org
+        # rejected the push with 413, even though the per-RID runtime.<rid>
+        # packages below were already lean and published fine. The meta package
+        # must instead carry only the managed assembly + this rendered
+        # runtime.json, which tells NuGet's RID-fallback graph which
+        # XbergIo.Xberg.runtime.<rid> package to pull in for the consumer's RID
+        # — the standard runtime-package split, same shape as e.g. SQLitePCLRaw.
+        # The RID list here must match packages/csharp/Xberg/runtime.json.template. ~keep
+        run: |
+          sed "s/{{VERSION}}/${RELEASE_VERSION}/g" \
+            packages/csharp/Xberg/runtime.json.template > packages/csharp/Xberg/runtime.json
+        shell: bash
+
+      - name: Pack NuGet packages (meta + one per-RID runtime package)
+        run: |
+          set -euo pipefail
+          dotnet pack packages/csharp/Xberg/Xberg.csproj \
+            -c Release \
+            -p:Version="${RELEASE_VERSION}" \
+            -o dist/nuget
+
+          for dir in packages/csharp/Xberg/runtimes/*/; do
+            rid="$(basename "$dir")"
+            dotnet pack packages/csharp/Xberg.Runtime/Xberg.Runtime.csproj \
+              -c Release \
+              -p:Version="${RELEASE_VERSION}" \
+              -p:PublishedRID="${rid}" \
+              -o dist/nuget
+          done
+        shell: bash
+      - name: Check the four packed packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          for package in XbergIo.Xberg \
+            XbergIo.Xberg.runtime.linux-musl-x64 XbergIo.Xberg.runtime.linux-musl-arm64 \
+            XbergIo.Xberg.runtime.win-x64; do
+            test -s "dist/nuget/${package}.${RELEASE_VERSION}.nupkg"
+          done
+          test "$(find dist/nuget -name '*.nupkg' | wc -l)" -eq 4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: csharp-proof-nuget
+          path: dist/nuget/*.nupkg
+          if-no-files-found: error
+          retention-days: 7
+
+  restore-extract:
+    name: Restore and extract (${{ matrix.rid }})
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5871-csharp-native-restore' }}
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, rid: linux-musl-x64, arch: x64}
+          - {os: ubuntu-24.04-arm, rid: linux-musl-arm64, arch: arm64}
+          - {os: windows-2022, rid: win-x64, arch: x64}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.PRODUCT_SHA }}
+          persist-credentials: false
+          submodules: false
+      - name: Confirm exact product checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$PRODUCT_SHA"
+      - uses: actions/download-artifact@v8
+        with:
+          name: csharp-proof-nuget
+          path: proof/consumer/feed
+      - uses: actions/setup-dotnet@v6
+        if: runner.os == 'Windows'
+        with:
+          dotnet-version: "10.0.x"
+      - name: Restore the meta-package alone and call native extraction
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          # Keep code and fixture on the product SHA. The consumer references only the local feed.
+          cp scripts/ci/fixtures/csharp-smoke/Program.cs proof/consumer/
+          cp scripts/ci/fixtures/musl-python-smoke.pdf proof/consumer/fixture.pdf
+          cd proof/consumer
+          cat > Probe.csproj <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>enable</Nullable>
+              <RuntimeIdentifier>${RID}</RuntimeIdentifier>
+              <SelfContained>false</SelfContained>
+              <UseAppHost>false</UseAppHost>
+              <EnableRuntimePackDownload>false</EnableRuntimePackDownload>
+              <NuGetAudit>false</NuGetAudit>
+            </PropertyGroup>
+            <ItemGroup>
+              <PackageReference Include="XbergIo.Xberg" Version="[${RELEASE_VERSION}]" />
+            </ItemGroup>
+          </Project>
+          EOF
+          cat > extract.sh <<'EOF'
+          set -eu
+          dotnet --info
+          dotnet restore Probe.csproj --source ./feed --packages ./packages --no-http-cache
+          dotnet build Probe.csproj -c Release --no-restore -o ./out
+          fixture="$PWD/fixture.pdf"
+          if command -v cygpath >/dev/null 2>&1; then
+            fixture="$(cygpath -m "$fixture")"
+          fi
+          dotnet ./out/Probe.dll "$fixture" 'XBERG MUSL SMOKE 490'
+          EOF
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            [[ "$RID" == win-x64 && "$RUNNER_ARCH" == X64 ]]
+            bash extract.sh
+          else
+            case "$ARCH:$(uname -m)" in
+              x64:x86_64|arm64:aarch64) ;;
+              *) echo "Unexpected architecture for $RID"; exit 1 ;;
+            esac
+            docker run --rm --network none \
+              -v "$PWD:/work" -w /work \
+              mcr.microsoft.com/dotnet/sdk:10.0-alpine sh ./extract.sh
+          fi
+      - name: Verify the exact selected native package and asset
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          python - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          rid, version = os.environ["RID"], os.environ["RELEASE_VERSION"]
+          package = f"XbergIo.Xberg.runtime.{rid}/{version}"
+          library = "xberg_ffi.dll" if rid == "win-x64" else "libxberg_ffi.so"
+          assets = json.loads(Path("proof/consumer/obj/project.assets.json").read_text())
+          resolved = assets["targets"][f"net10.0/{rid}"]
+          native_packages = [key for key in resolved if key.startswith("XbergIo.Xberg.runtime.")]
+          assert f"XbergIo.Xberg/{version}" in resolved, list(resolved)
+          assert native_packages == [package], native_packages
+          native_path = f"runtimes/{rid}/native/{library}"
+          assert native_path in resolved[package]["native"], resolved[package]
+          print(f"{rid}: selected {package} and {native_path}")
+          PYTHON
+      - uses: actions/upload-artifact@v7
+        with:
+          name: csharp-proof-assets-${{ matrix.rid }}
+          path: proof/consumer/obj/project.assets.json
+          if-no-files-found: error
+          retention-days: 7
