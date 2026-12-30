@@ -2560,13 +2560,21 @@ fn push_current_run_property_changes(run: &Run, changes: &mut Vec<crate::types::
     }
 }
 
+/// `strikethrough` is the run's strikethrough with its styles counted. A change the old
+/// formatting records is compared with it. Strikethrough the old formatting does not mention
+/// is reported only when the run sets it itself, since a style gives both versions the same.
 fn finalize_run_property_changes(
     mut changes: Vec<crate::types::revisions::PropertyChange>,
     current_run: Option<&Run>,
+    strikethrough: bool,
 ) -> Vec<crate::types::revisions::PropertyChange> {
     if let Some(run) = current_run {
         for change in &mut changes {
-            change.to = run_property_value(run, &change.name);
+            change.to = if change.name == "strikethrough" {
+                Some(strikethrough.to_string())
+            } else {
+                run_property_value(run, &change.name)
+            };
         }
         push_current_run_property_changes(run, &mut changes);
     }
@@ -2579,6 +2587,7 @@ fn push_format_revision(
     attrs: (Option<String>, Option<String>, Option<String>),
     property_changes: Vec<crate::types::revisions::PropertyChange>,
     current_run: Option<&Run>,
+    strikethrough: bool,
     current_paragraph_index: usize,
     revision_id_counter: &mut usize,
 ) {
@@ -2598,7 +2607,7 @@ fn push_format_revision(
             index: current_paragraph_index,
         }),
         delta: crate::types::revisions::RevisionDelta {
-            property_changes: finalize_run_property_changes(property_changes, current_run),
+            property_changes: finalize_run_property_changes(property_changes, current_run, strikethrough),
             ..Default::default()
         },
     });
@@ -4765,42 +4774,34 @@ impl<R: Read + Seek> DocxParser<R> {
                             paragraph_property_change_depth = paragraph_property_change_depth.saturating_sub(1);
                         }
                         "w:rPr" if !in_run_property_change => {
-                            // Before a format revision is finalized, so it compares the old
-                            // formatting with what the run and its styles give.
-                            if let Some(run) = current_run.as_mut() {
-                                run.strikethrough = run_strike.resolved(
-                                    &style_toggles,
-                                    open_paragraph_style(&table_stack, &current_paragraph),
-                                    run_visibility.style(),
-                                );
-                            }
                             if let Some(attrs) = pending_format_revision_attrs.take() {
                                 push_format_revision(
                                     &mut out.revisions,
                                     attrs,
                                     std::mem::take(&mut pending_property_changes),
                                     current_run.as_ref(),
+                                    run_strike.resolved(
+                                        &style_toggles,
+                                        open_paragraph_style(&table_stack, &current_paragraph),
+                                        run_visibility.style(),
+                                    ),
                                     current_paragraph_index,
                                     &mut revision_id_counter,
                                 );
                             }
                         }
                         "w:r" => {
-                            // Before a format revision is finalized, so it compares the old
-                            // formatting with what the run and its styles give.
-                            if let Some(run) = current_run.as_mut() {
-                                run.strikethrough = run_strike.resolved(
-                                    &style_toggles,
-                                    open_paragraph_style(&table_stack, &current_paragraph),
-                                    run_visibility.style(),
-                                );
-                            }
                             if let Some(attrs) = pending_format_revision_attrs.take() {
                                 push_format_revision(
                                     &mut out.revisions,
                                     attrs,
                                     std::mem::take(&mut pending_property_changes),
                                     current_run.as_ref(),
+                                    run_strike.resolved(
+                                        &style_toggles,
+                                        open_paragraph_style(&table_stack, &current_paragraph),
+                                        run_visibility.style(),
+                                    ),
                                     current_paragraph_index,
                                     &mut revision_id_counter,
                                 );
@@ -4809,6 +4810,11 @@ impl<R: Read + Seek> DocxParser<R> {
                                 && move_from_depth == 0
                                 && !placeholder.active()
                             {
+                                run.strikethrough = run_strike.resolved(
+                                    &style_toggles,
+                                    open_paragraph_style(&table_stack, &current_paragraph),
+                                    run_visibility.style(),
+                                );
                                 if run_vanishes {
                                     paragraph_lost_hidden_run |= !in_instruction;
                                 } else {
@@ -10263,6 +10269,22 @@ mod tests {
             ),
             ("strikethrough", Some("false"), Some("true"))
         );
+    }
+
+    #[test]
+    fn a_format_revision_leaves_out_strikethrough_a_style_gives_both_versions() {
+        let xml = wrap_body(
+            r#"<w:p><w:pPr><w:pStyle w:val="StruckPara"/></w:pPr><w:r><w:rPr><w:b/><w:rPrChange w:id="1" w:author="A"><w:rPr/></w:rPrChange></w:rPr><w:t>Struck</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        assert!(doc.paragraphs[0].runs[0].strikethrough);
+        let names: Vec<&str> = doc.revisions[0]
+            .delta
+            .property_changes
+            .iter()
+            .map(|change| change.name.as_str())
+            .collect();
+        assert_eq!(names, ["bold"]);
     }
 
     #[test]
