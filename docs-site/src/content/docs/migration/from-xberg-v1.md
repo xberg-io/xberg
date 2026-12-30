@@ -1709,6 +1709,7 @@ crate-root re-exports and the modules `content`, `diagnostics`, `document`, `ele
 - the modules `search`, `api`, `fdf` and `redaction`, and the redaction types that the crate root re-exported;
 - the hierarchical and synthetic-structure extractors and `converters::whitespace::cleanup_markdown`;
 - the crypto provider setter, the security policy and CBOM functions, and the certificate and write encryption handlers;
+- the internal `recovery_tally` module and its re-export from `extractors`.
 - `PdfDocument::open_with_config`.
 
 **Resource limits.** The `parser_config` module and `set_max_ops_per_stream` are replaced by `ResourceLimits`, which

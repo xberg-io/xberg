@@ -41,6 +41,7 @@ and in the upstream project itself.
 
 ### Removed
 
+- **(pdf):** public access to the internal tally through `diagnostics::recovery_tally` and `extractors::recovery_tally`.
 - **(pdf):** the `search`, `api`, `fdf`, `redaction` and `parser_config` modules, with `ParserOptions` and the redaction and sanitisation types and functions (`redact_content_stream`, `RedactionOptions`, `RedactionRegion`, `RedactionReport`, `RegionSet`, `FontInfoMetrics`, `OcgPolicy`).
 - **(pdf):** `FormExtractor::export_fdf` and `export_xfdf`, `PdfDocument::prepare_search`, `clear_search_index`, `extract_hierarchical_content` and `open_with_config`, and the hierarchical and synthetic-structure extractors.
 - **(pdf):** `converters::whitespace::cleanup_markdown`, `content::parser::set_max_ops_per_stream`, `load_unicode_fallback_bytes` and `load_cjk_fallback_bytes`.
