@@ -539,6 +539,10 @@ mod tests {
         let other_columns: &[&[&str]] = &[&["1997", "Year"], &["12", "North"]];
         assert_eq!(both_ways(&words, page, other_columns), stay);
 
+        // As many filled cells, and one table has a wider row: neither grid is the finer one.
+        let wider_row: &[&[&str]] = &[&["Year", "1997", "North"], &["12"]];
+        assert_eq!(both_ways(&words, page, wider_row), stay);
+
         // A table has no field for a span; a cell that spans two columns prints as the cell and an
         // empty cell. One table reads `Year` over both columns of a third row, one reads it over
         // the second column only.
