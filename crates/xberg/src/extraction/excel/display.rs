@@ -444,8 +444,11 @@ fn render_fraction(value: f64, negative: bool, chars: &[(char, bool)], slash: us
     let places_only = whole_places
         .chars()
         .all(|symbol| matches!(symbol, '0' | '#' | '?' | ','));
-    // Excel refuses a numerator with a thousands separator.
-    if !places_only || (!whole_places.is_empty() && gap == ",") {
+    // Excel refuses a numerator with a thousands separator, and an exponent before a fraction.
+    let exponent = chars[start..above_end]
+        .iter()
+        .any(|entry| matches!(entry, ('E' | 'e', false)));
+    if !places_only || exponent || (!whole_places.is_empty() && gap == ",") {
         return None;
     }
 
@@ -1163,16 +1166,19 @@ mod tests {
             (0.25, "0 \"x\"?/4", "0 x1/4"),
             (1.25, "???,??? ?/4", "      1 1/4"),
             (1234.25, "#,##0 ?/4", "1,234 1/4"),
+            (1.25, "0###,### ?/4", "0,1 1/4"),
             (999_999_999.0, "# ?/9999", "999999999"),
         ]);
         // Excel 16 shows a minus for the first two, `-0` and `-0/4`.
         assert_shown(&[(-0.01, "# ?/4", "0"), (-0.01, "# 0/4", "0/4"), (-0.01, "0/4", "0/4")]);
-        // These keep the stored value: a denominator that Excel picks, a numerator of more than 15 digits, and one with a separator.
+        // These keep the stored value: a denominator that Excel picks, a numerator of more than 15 digits, and
+        // formats Excel refuses.
         assert_shown(&[
             (1.25, "# ?/?", "1.25"),
             (0.5, "# ??/??", "0.5"),
             (999_999_999.0, "0/9999999", "999999999"),
             (1000.0, "#,##0/4", "1000"),
+            (1.25, "0E+0/4", "1.25"),
         ]);
     }
 
