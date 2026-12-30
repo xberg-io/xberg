@@ -22,9 +22,15 @@ MAX_OUTPUT = 128 * 1024 * 1024
 PHASE = "preflight"
 
 
-def require(condition):
+class ProofFailure(ValueError):
+    def __init__(self, reason):
+        super().__init__()
+        self.reason = reason
+
+
+def require(condition, reason="precondition"):
     if not condition:
-        raise ValueError("proof precondition")
+        raise ProofFailure(reason)
 
 
 def git(repo, *args):
@@ -73,12 +79,12 @@ def read_pages(cli, file, config, cache, old=False, native=False, trace=False):
                             buffer.extend(chunk)
                         else:
                             selector.unregister(key.fileobj)
-            require(proc.wait(timeout=max(0.1, deadline - time.monotonic())) == 0)
+            require(proc.wait(timeout=max(0.1, deadline - time.monotonic())) == 0, "cli_exit")
             doc = json.loads(output)["result"]
             if isinstance(doc, list):
-                require(len(doc) == 1)
+                require(len(doc) == 1, "result_count")
                 doc = doc[0]
-            require(isinstance(doc["content"], str))
+            require(isinstance(doc["content"], str), "content_type")
             return doc, route_receipts(events)
         finally:
             if proc.poll() is None:
@@ -120,14 +126,14 @@ def lists(grader, content):
 
 def page_lists(grader, doc):
     pages = doc["pages"]
-    require(pages and [page["page_number"] for page in pages] == list(range(1, len(pages) + 1)))
+    require(pages and [page["page_number"] for page in pages] == list(range(1, len(pages) + 1)), "page_numbers")
     readings = [lists(grader, page["content"]) for page in pages]
-    require(sum((page.words for page in readings), Counter()) == grader["words_of"](doc["content"]))
+    require(sum((page.words for page in readings), Counter()) == grader["words_of"](doc["content"]), "page_content_parity")
     return readings
 
 
 def report_pages(grader, document, original, current, mode, number_reference):
-    require(len(original) == len(current))
+    require(len(original) == len(current), "page_count_parity")
     losses, number_losses = [], []
     for old_page, new_page in zip(original, current, strict=True):
         lost = grader["lost_words"](
@@ -191,7 +197,7 @@ def main():
         old_doc, _ = read_pages(args.old_cli, doc_path, tracked[0], cache, old=True)
         old_pages = page_lists(grader, old_doc)
         rebuilt = lists(grader, old_doc["content"])
-        require((rebuilt.words, rebuilt.other) == (reference.words, reference.other))
+        require((rebuilt.words, rebuilt.other) == (reference.words, reference.other), "reference_word_parity")
         number_reference = number_folder == args.reference and rebuilt.numbers == reference.numbers
 
         selection = private / "only.txt"
@@ -199,18 +205,18 @@ def main():
         prior_args = argparse.Namespace(repository=args.repo, cli=args.new_cli, corpus=args.corpus)
         for mode in ("native", "auto"):
             PHASE = "ledger_" + mode
-            require(prior["measure"](prior_args, private, selection, mode, grader, reference, newer))
+            require(prior["measure"](prior_args, private, selection, mode, grader, reference, newer), "prior_measure_failed")
             current = grader["lists_in"](private / mode, fixture)
             PHASE = "tracked_" + mode
             document, _ = read_pages(args.new_cli, doc_path, tracked[1], cache, native=mode == "native")
             pages = page_lists(grader, document)
-            require(lists(grader, document["content"]) == current)
+            require(lists(grader, document["content"]) == current, "ledger_content_parity")
             report_pages(grader, fixture, old_pages, pages, mode, number_reference)
         PHASE = "route"
         traced, receipt = read_pages(args.new_cli, doc_path, tracked[1], cache, trace=True)
-        require(traced["content"] == document["content"] and traced["pages"] == document["pages"])
-        require(traced.get("extraction_method") == document.get("extraction_method"))
-        require(traced["metadata"].get("ocr_used") == document["metadata"].get("ocr_used"))
+        require(traced["content"] == document["content"] and traced["pages"] == document["pages"], "trace_content_parity")
+        require(traced.get("extraction_method") == document.get("extraction_method"), "trace_method_parity")
+        require(traced["metadata"].get("ocr_used") == document["metadata"].get("ocr_used"), "trace_ocr_parity")
         receipt = receipt or {"route_available": 0}
         print("case=1 mode=auto route_equality=1 " + " ".join(f"{key}={value}" for key, value in receipt.items()), flush=True)
     return 0
@@ -219,6 +225,22 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, subprocess.SubprocessError):
-        print(f"case=1 phase={PHASE} comparable=0", flush=True)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, subprocess.SubprocessError) as error:
+        if isinstance(error, ProofFailure):
+            reason = error.reason
+        elif isinstance(error, subprocess.TimeoutExpired):
+            reason = "timeout"
+        elif isinstance(error, subprocess.SubprocessError):
+            reason = "subprocess"
+        elif isinstance(error, OSError):
+            reason = "io"
+        elif isinstance(error, json.JSONDecodeError):
+            reason = "json"
+        elif isinstance(error, (KeyError, AttributeError, IndexError)):
+            reason = "shape"
+        elif isinstance(error, TypeError):
+            reason = "type"
+        else:
+            reason = "value"
+        print(f"case=1 phase={PHASE} reason={reason} comparable=0", flush=True)
         sys.exit(1)
