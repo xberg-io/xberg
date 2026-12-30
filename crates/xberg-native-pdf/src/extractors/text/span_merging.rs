@@ -36,6 +36,21 @@ struct PairGap {
     line_threshold: Option<f32>,
 }
 
+/// The geometry and decisions for folding two adjacent spans.
+struct SpanPair {
+    same_line: bool,
+    gap: f32,
+    space_gap: f32,
+    font_size_ref: f32,
+    has_split_boundary: bool,
+    current_end_x: f32,
+    cross_font_word_glue: bool,
+    small_caps_glue: bool,
+    has_small_caps_size_step: bool,
+    same_mcid: bool,
+    should_merge: bool,
+}
+
 /// The shape of the accumulated span before the next one is appended.
 struct PreMerge {
     chars: usize,
@@ -196,17 +211,15 @@ impl<'doc> TextExtractor<'doc> {
         // letters. The flag on the span itself is cleared at a merge, so the fold keeps the tail here. ~keep
         let mut tail_is_expanded_ligature = false;
         // Whether the last run folded into `current_span` is OCR-layer text (`ocr_layer_spans`). ~keep
-        let mut tail_is_ocr_layer = false;
-        let mut tail_is_nonpainting_form = false;
+        let mut tail_marks = FoldMarks::default();
 
         for (span_idx, span) in spans.into_iter().enumerate() {
             let preceding_is_expanded_ligature =
                 std::mem::replace(&mut tail_is_expanded_ligature, span.is_expanded_ligature());
-            let span_is_ocr_layer = marks[span_idx].ocr_layer;
-            let preceding_is_ocr_layer = std::mem::replace(&mut tail_is_ocr_layer, span_is_ocr_layer);
-            let span_is_nonpainting_form = marks[span_idx].nonpainting_form;
-            let preceding_is_nonpainting_form =
-                std::mem::replace(&mut tail_is_nonpainting_form, span_is_nonpainting_form);
+            let mark = marks[span_idx];
+            let preceding_marks = std::mem::replace(&mut tail_marks, mark);
+            let span_is_ocr_layer = mark.ocr_layer;
+            let preceding_is_ocr_layer = preceding_marks.ocr_layer;
             if current_span.is_none() {
                 tally = FoldTally::of(&span);
                 current_span = Some(span);
@@ -231,201 +244,19 @@ impl<'doc> TextExtractor<'doc> {
                 continue;
             }
 
-            // Spans drawn under different writing modes must never merge,
-            // even when their baselines coincide. A horizontal (`wmode=0`)
-            // span advances along x; a vertical (`wmode=1`) span advances
-            // along y. The text-level merge semantics (same word, same line,
-            // gap small enough to glue) all assume a single advance axis,
-            // and the bbox-extension at the end of the merge branch grows
-            // a horizontal bbox even if the right-hand side was a vertical
-            // column. Fold per-span wmode into the line-equality test
-            // up-front so all downstream merge variants (same-font,
-            // cross-font glue, small-caps) inherit the
-            // gate. Without this, `BT 100 700 Td /F1 12 Tf (A) Tj
-            // /F2 12 Tf (B) Tj ET` with F1 horizontal + F2 vertical glues
-            // the two glyphs into a single horizontal span and clobbers
-            // the wmode metadata for the vertical glyph. ~keep
-            let wmode_compatible = current.wmode == span.wmode;
-            // The page-frame test below reads x as the advance and y as the line, which is false for
-            // a turned span: two words from adjacent lines of a rotated table share a page y and
-            // sit a word gap apart in x ("row" + "row" → "row row"). A turned span that continues
-            // a pen reaches this fold in its own frame, upright (`fold_turned_run`); a turned span
-            // seen here is on its own and stays per-literal, at any angle other than 0. ~keep
-            let rotation_compatible = current.rotation_degrees == 0.0 && span.rotation_degrees == 0.0;
-            let y_diff = (span.bbox.y - current.bbox.y).abs();
-            let same_line = y_diff < SAME_LINE_TOLERANCE_PT && wmode_compatible && rotation_compatible;
-
-            let current_end_x = current.bbox.x + current.bbox.width;
-            let gap = span.bbox.x - current_end_x;
-            // Fallback-width correction: When the previous
-            // span's font has no explicit `/Widths` array, every glyph in
-            // that span reports the 500/550/600-thousandths-of-em fallback
-            // from `FontInfo::new`. For proportional Latin fonts whose
-            // real glyphs are narrower than that fallback (`SR` in the
-            // NASA Apollo report is a concrete example), the span's
-            // `bbox.width` is systematically inflated and `current_end_x`
-            // overshoots the actual end of the rendered text — often by
-            // enough to swallow the real inter-word gap entirely, turning
-            // the visible word boundary into a negative `gap` value
-            // tripping merge logic that then glues the words without a
-            // space.
-            //
-            // `space_gap` is a corrected gap value used ONLY for the
-            // space-insertion decision below. The original `gap` is left
-            // unchanged so the merge-vs-column decision and any downstream branch that reasons about the
-            // actual bbox layout still see the real layout and don't
-            // suddenly reclassify legitimate adjacent words as column
-            // boundaries. In other words: the merge still happens exactly
-            // as before on fallback-width fonts, but once we're inside the
-            // merge branch we consult a more honest gap to decide whether
-            // a space is warranted.
-            //
-            // A span that starts where the previous `TJ` array left the pen (`pen_continuations`,
-            // GH#2664) sits at the producer's own pen: its gap is the real one and needs no
-            // correction. ~keep
-            let continues_pen = marks[span_idx].continues_pen;
-            // A standard-14 font has known glyph widths, so its gap is honest. A lower-case letter
-            // followed by an upper-case one is a word start ("Plans" + "Non-U.S."), and keeps the
-            // correction: a hair of overlap there still holds a space. ~keep
-            let starts_new_word = current.text.chars().last().is_some_and(char::is_lowercase)
-                && span.text.chars().next().is_some_and(char::is_uppercase);
-            // The strings of an OCR text layer sit at the boxes of the scan and their glyphs are a stock
-            // font's, so the standard metrics do not measure the gap between two of them: two words of
-            // the scan that the stock font sets a hair apart are still two words. The layer's own word
-            // break decides which pairs are two words, here and at the gap test below. ~keep
-            let ocr_layer_pair =
-                preceding_is_ocr_layer && span_is_ocr_layer && breaks_ocr_layer_word(&current.text, &tally, &span.text);
-            let reliable_widths = continues_pen
-                || self
-                    .fonts
-                    .get(current.font_name.as_str())
-                    .map(|f| {
-                        f.has_explicit_widths()
-                            || (f.has_standard_font_metrics() && !starts_new_word && !ocr_layer_pair)
-                    })
-                    .unwrap_or(true);
-            let space_gap = corrected_space_gap(
+            let SpanPair {
+                same_line,
                 gap,
-                reliable_widths,
-                current.bbox.width,
-                current.text.is_empty(),
-                current_end_x.abs().max(span.bbox.x.abs()),
-            );
-
-            // Column-boundary gap, font-size-aware. The same 6pt gap is
-            // a column gutter at 11pt body text but normal word kerning
-            // at a 36pt title; use 0.5em as a floor above the configured
-            // absolute threshold. ~keep
-            let font_size_ref = current.font_size.max(span.font_size);
-            let column_threshold = self
-                .merging_config
-                .column_boundary_threshold_pt
-                .max(font_size_ref * 0.5);
-            let large_gap_indicates_column = gap > column_threshold;
-
-            // SPLIT BOUNDARY CHECK: Respect boundaries from CamelCase splitting
-            // If a span has split_boundary_before=true, it represents a word boundary
-            // from a split operation (e.g., "the" + "General" from "theGeneral")
-            // These should always be merged WITH a space, never without. ~keep
-            let has_split_boundary = span.split_boundary_before;
-
-            let is_same_font = current.font_name == span.font_name
-                && (current.font_size - span.font_size).abs() < 0.01
-                && current.font_weight == span.font_weight
-                && current.is_italic == span.is_italic;
-
-            // MCID identity: per ISO 32000-1:2008 §14.6, two adjacent
-            // Tj operators that sit in different marked-content
-            // sequences belong to different *structure elements*.
-            // Merging them would silently fuse their identities (the
-            // merged span keeps `current.mcid`) and lose the
-            // boundary that downstream consumers — structure-tree
-            // reading order, tree-scope ActualText suppression,
-            // table-cell membership — rely on. Adjacent spans whose
-            // MCIDs differ (including one `None` ↔ one `Some(_)`)
-            // are kept separate. ~keep
-            let same_mcid = current.mcid == span.mcid;
-
-            let (cross_font_word_glue, small_caps_glue) =
-                Self::glue_kinds(&current, &span, &tally, same_line, is_same_font, gap, font_size_ref);
-
-            let has_small_caps_size_step =
-                (current.font_size - span.font_size).abs() > 0.1 * current.font_size.max(span.font_size);
-
-            // Merge threshold: Use configured values
-            // Negative gaps: use severe_overlap_threshold_pt (default -0.5pt)
-            // Positive gaps: use a threshold that allows for justified text but
-            // avoids merging across clear column boundaries.
-            // Same-font spans are merged more aggressively to reconstruct words. ~keep
-            let merge_threshold_pt = if is_same_font {
-                column_threshold.max(3.0)
-            } else {
-                // Different fonts: only merge if they are effectively overlapping
-                // to handle minor kerning/rounding issues, but generally keep separate. ~keep
-                0.5
-            };
-
-            // A sub/superscript left on its own row by the sort (a lowered subscript is never
-            // snapped onto its base line) still occupies the gap between the two base-line runs
-            // around it, as the `2` between `H` and `SO` of `H₂SO₄`. Folding those runs into one
-            // span closes the gap, so the script can never rejoin its base downstream. ~keep
-            // Kerning can place the next letter under the overhang of the last one across two aliases of one face. ~keep
-            let same_face = !is_same_font
-                && self.merging_config.merge_tm_tj_runs
-                && current.font_size == span.font_size
-                && current.font_weight == span.font_weight
-                && current.is_italic == span.is_italic
-                && match (
-                    self.fonts.get(current.font_name.as_str()),
-                    self.fonts.get(span.font_name.as_str()),
-                ) {
-                    (Some(left), Some(right)) => !left.base_font.is_empty() && left.base_font == right.base_font,
-                    _ => false,
-                };
-            let kerned_continuation = same_line
-                && same_face
-                && same_mcid
-                && gap < self.merging_config.severe_overlap_threshold_pt
-                && gap >= -(font_size_ref * 0.25)
-                && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox)
-                && span.bbox.x > current.bbox.x + current.bbox.width * 0.5
-                && current.text.chars().next_back().is_some_and(char::is_alphanumeric)
-                && span.text.chars().next().is_some_and(char::is_alphanumeric);
-            // Some fonts pull the second "1" of "11" closer, and a producer such as Chrome or Edge then starts a new
-            // run there. A raised "1" is a footnote mark, and OCR-layer boxes say nothing about kerning. ~keep
-            let kerned_ones = same_line
-                && is_same_font
-                && same_mcid
-                && current.text.ends_with('1')
-                && span.text.starts_with('1')
-                && gap < self.merging_config.severe_overlap_threshold_pt
-                && gap > -(font_size_ref * MAX_ONE_ONE_OVERLAP_EM)
-                && y_diff < font_size_ref * 0.04
-                && current.text_rise == span.text_rise
-                && !preceding_is_ocr_layer
-                && !span_is_ocr_layer
-                && !preceding_is_nonpainting_form
-                && !span_is_nonpainting_form
-                && !current.is_monospace
-                && !span.is_monospace
-                && current.artifact_type == span.artifact_type
-                && self
-                    .fonts
-                    .get(current.font_name.as_str())
-                    .is_some_and(|f| f.has_explicit_widths() || f.has_standard_font_metrics())
-                && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox)
-                && span.bbox.x > current.bbox.x + current.bbox.width * 0.5;
-            let should_merge = (same_line
-                && is_same_font
-                && same_mcid
-                && (self.merging_config.severe_overlap_threshold_pt..merge_threshold_pt).contains(&gap)
-                && !large_gap_indicates_column
-                && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox))
-                || kerned_continuation
-                || kerned_ones
-                || (same_line && has_split_boundary && same_mcid)
-                || (cross_font_word_glue && same_mcid)
-                || (small_caps_glue && same_mcid);
+                space_gap,
+                font_size_ref,
+                has_split_boundary,
+                current_end_x,
+                cross_font_word_glue,
+                small_caps_glue,
+                has_small_caps_size_step,
+                same_mcid,
+                should_merge,
+            } = self.classify_span_pair(&current, &span, &tally, &ink_rows, preceding_marks, mark);
 
             // Snapshot the pre-merge shape for the positional `char_widths`
             // maintenance below: the merged text is `current + [separator] +
@@ -519,6 +350,231 @@ impl<'doc> TextExtractor<'doc> {
         tracing::debug!(target: LOG_TARGET, "Merged adjacent spans: {} -> {} spans", old_len, merged.len());
 
         merged
+    }
+
+    /// Classifies a seam without modifying either span or the fold's accumulated state.
+    fn classify_span_pair(
+        &self,
+        current: &TextSpan,
+        span: &TextSpan,
+        tally: &FoldTally,
+        ink_rows: &InkRows,
+        preceding: FoldMarks,
+        mark: FoldMarks,
+    ) -> SpanPair {
+        let preceding_is_ocr_layer = preceding.ocr_layer;
+        let preceding_is_nonpainting_form = preceding.nonpainting_form;
+        let span_is_ocr_layer = mark.ocr_layer;
+        let span_is_nonpainting_form = mark.nonpainting_form;
+
+        // Spans drawn under different writing modes must never merge,
+        // even when their baselines coincide. A horizontal (`wmode=0`)
+        // span advances along x; a vertical (`wmode=1`) span advances
+        // along y. The text-level merge semantics (same word, same line,
+        // gap small enough to glue) all assume a single advance axis,
+        // and the bbox-extension at the end of the merge branch grows
+        // a horizontal bbox even if the right-hand side was a vertical
+        // column. Fold per-span wmode into the line-equality test
+        // up-front so all downstream merge variants (same-font,
+        // cross-font glue, small-caps) inherit the
+        // gate. Without this, `BT 100 700 Td /F1 12 Tf (A) Tj
+        // /F2 12 Tf (B) Tj ET` with F1 horizontal + F2 vertical glues
+        // the two glyphs into a single horizontal span and clobbers
+        // the wmode metadata for the vertical glyph. ~keep
+        let wmode_compatible = current.wmode == span.wmode;
+        // The page-frame test below reads x as the advance and y as the line, which is false for
+        // a turned span: two words from adjacent lines of a rotated table share a page y and
+        // sit a word gap apart in x ("row" + "row" → "row row"). A turned span that continues
+        // a pen reaches this fold in its own frame, upright (`fold_turned_run`); a turned span
+        // seen here is on its own and stays per-literal, at any angle other than 0. ~keep
+        let rotation_compatible = current.rotation_degrees == 0.0 && span.rotation_degrees == 0.0;
+        let y_diff = (span.bbox.y - current.bbox.y).abs();
+        let same_line = y_diff < SAME_LINE_TOLERANCE_PT && wmode_compatible && rotation_compatible;
+
+        let current_end_x = current.bbox.x + current.bbox.width;
+        let gap = span.bbox.x - current_end_x;
+        // Fallback-width correction: When the previous
+        // span's font has no explicit `/Widths` array, every glyph in
+        // that span reports the 500/550/600-thousandths-of-em fallback
+        // from `FontInfo::new`. For proportional Latin fonts whose
+        // real glyphs are narrower than that fallback (`SR` in the
+        // NASA Apollo report is a concrete example), the span's
+        // `bbox.width` is systematically inflated and `current_end_x`
+        // overshoots the actual end of the rendered text — often by
+        // enough to swallow the real inter-word gap entirely, turning
+        // the visible word boundary into a negative `gap` value
+        // tripping merge logic that then glues the words without a
+        // space.
+        //
+        // `space_gap` is a corrected gap value used ONLY for the
+        // space-insertion decision below. The original `gap` is left
+        // unchanged so the merge-vs-column decision and any downstream branch that reasons about the
+        // actual bbox layout still see the real layout and don't
+        // suddenly reclassify legitimate adjacent words as column
+        // boundaries. In other words: the merge still happens exactly
+        // as before on fallback-width fonts, but once we're inside the
+        // merge branch we consult a more honest gap to decide whether
+        // a space is warranted.
+        //
+        // A span that starts where the previous `TJ` array left the pen (`pen_continuations`,
+        // GH#2664) sits at the producer's own pen: its gap is the real one and needs no
+        // correction. ~keep
+        let continues_pen = mark.continues_pen;
+        // A standard-14 font has known glyph widths, so its gap is honest. A lower-case letter
+        // followed by an upper-case one is a word start ("Plans" + "Non-U.S."), and keeps the
+        // correction: a hair of overlap there still holds a space. ~keep
+        let starts_new_word = current.text.chars().last().is_some_and(char::is_lowercase)
+            && span.text.chars().next().is_some_and(char::is_uppercase);
+        // The strings of an OCR text layer sit at the boxes of the scan and their glyphs are a stock
+        // font's, so the standard metrics do not measure the gap between two of them: two words of
+        // the scan that the stock font sets a hair apart are still two words. The layer's own word
+        // break decides which pairs are two words, here and at the gap test below. ~keep
+        let ocr_layer_pair =
+            preceding_is_ocr_layer && span_is_ocr_layer && breaks_ocr_layer_word(&current.text, tally, &span.text);
+        let reliable_widths = continues_pen
+            || self
+                .fonts
+                .get(current.font_name.as_str())
+                .map(|f| {
+                    f.has_explicit_widths() || (f.has_standard_font_metrics() && !starts_new_word && !ocr_layer_pair)
+                })
+                .unwrap_or(true);
+        let space_gap = corrected_space_gap(
+            gap,
+            reliable_widths,
+            current.bbox.width,
+            current.text.is_empty(),
+            current_end_x.abs().max(span.bbox.x.abs()),
+        );
+
+        // Column-boundary gap, font-size-aware. The same 6pt gap is
+        // a column gutter at 11pt body text but normal word kerning
+        // at a 36pt title; use 0.5em as a floor above the configured
+        // absolute threshold. ~keep
+        let font_size_ref = current.font_size.max(span.font_size);
+        let column_threshold = self
+            .merging_config
+            .column_boundary_threshold_pt
+            .max(font_size_ref * 0.5);
+        let large_gap_indicates_column = gap > column_threshold;
+
+        // SPLIT BOUNDARY CHECK: Respect boundaries from CamelCase splitting
+        // If a span has split_boundary_before=true, it represents a word boundary
+        // from a split operation (e.g., "the" + "General" from "theGeneral")
+        // These should always be merged WITH a space, never without. ~keep
+        let has_split_boundary = span.split_boundary_before;
+
+        let is_same_font = current.font_name == span.font_name
+            && (current.font_size - span.font_size).abs() < 0.01
+            && current.font_weight == span.font_weight
+            && current.is_italic == span.is_italic;
+
+        // MCID identity: per ISO 32000-1:2008 §14.6, two adjacent
+        // Tj operators that sit in different marked-content
+        // sequences belong to different *structure elements*.
+        // Merging them would silently fuse their identities (the
+        // merged span keeps `current.mcid`) and lose the
+        // boundary that downstream consumers — structure-tree
+        // reading order, tree-scope ActualText suppression,
+        // table-cell membership — rely on. Adjacent spans whose
+        // MCIDs differ (including one `None` ↔ one `Some(_)`)
+        // are kept separate. ~keep
+        let same_mcid = current.mcid == span.mcid;
+
+        let (cross_font_word_glue, small_caps_glue) =
+            Self::glue_kinds(current, span, tally, same_line, is_same_font, gap, font_size_ref);
+
+        let has_small_caps_size_step =
+            (current.font_size - span.font_size).abs() > 0.1 * current.font_size.max(span.font_size);
+
+        // Merge threshold: Use configured values
+        // Negative gaps: use severe_overlap_threshold_pt (default -0.5pt)
+        // Positive gaps: use a threshold that allows for justified text but
+        // avoids merging across clear column boundaries.
+        // Same-font spans are merged more aggressively to reconstruct words. ~keep
+        let merge_threshold_pt = if is_same_font {
+            column_threshold.max(3.0)
+        } else {
+            // Different fonts: only merge if they are effectively overlapping
+            // to handle minor kerning/rounding issues, but generally keep separate. ~keep
+            0.5
+        };
+
+        // A sub/superscript left on its own row by the sort (a lowered subscript is never
+        // snapped onto its base line) still occupies the gap between the two base-line runs
+        // around it, as the `2` between `H` and `SO` of `H₂SO₄`. Folding those runs into one
+        // span closes the gap, so the script can never rejoin its base downstream. ~keep
+        // Kerning can place the next letter under the overhang of the last one across two aliases of one face. ~keep
+        let same_face = !is_same_font
+            && self.merging_config.merge_tm_tj_runs
+            && current.font_size == span.font_size
+            && current.font_weight == span.font_weight
+            && current.is_italic == span.is_italic
+            && match (
+                self.fonts.get(current.font_name.as_str()),
+                self.fonts.get(span.font_name.as_str()),
+            ) {
+                (Some(left), Some(right)) => !left.base_font.is_empty() && left.base_font == right.base_font,
+                _ => false,
+            };
+        let kerned_continuation = same_line
+            && same_face
+            && same_mcid
+            && gap < self.merging_config.severe_overlap_threshold_pt
+            && gap >= -(font_size_ref * 0.25)
+            && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox)
+            && span.bbox.x > current.bbox.x + current.bbox.width * 0.5
+            && current.text.chars().next_back().is_some_and(char::is_alphanumeric)
+            && span.text.chars().next().is_some_and(char::is_alphanumeric);
+        // Some fonts pull the second "1" of "11" closer, and a producer such as Chrome or Edge then starts a new
+        // run there. A raised "1" is a footnote mark, and OCR-layer boxes say nothing about kerning. ~keep
+        let kerned_ones = same_line
+            && is_same_font
+            && same_mcid
+            && current.text.ends_with('1')
+            && span.text.starts_with('1')
+            && gap < self.merging_config.severe_overlap_threshold_pt
+            && gap > -(font_size_ref * MAX_ONE_ONE_OVERLAP_EM)
+            && y_diff < font_size_ref * 0.04
+            && current.text_rise == span.text_rise
+            && !preceding_is_ocr_layer
+            && !span_is_ocr_layer
+            && !preceding_is_nonpainting_form
+            && !span_is_nonpainting_form
+            && !current.is_monospace
+            && !span.is_monospace
+            && current.artifact_type == span.artifact_type
+            && self
+                .fonts
+                .get(current.font_name.as_str())
+                .is_some_and(|f| f.has_explicit_widths() || f.has_standard_font_metrics())
+            && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox)
+            && span.bbox.x > current.bbox.x + current.bbox.width * 0.5;
+        let should_merge = (same_line
+            && is_same_font
+            && same_mcid
+            && (self.merging_config.severe_overlap_threshold_pt..merge_threshold_pt).contains(&gap)
+            && !large_gap_indicates_column
+            && !ink_rows.has_script_in_gap(&current.bbox, &span.bbox))
+            || kerned_continuation
+            || kerned_ones
+            || (same_line && has_split_boundary && same_mcid)
+            || (cross_font_word_glue && same_mcid)
+            || (small_caps_glue && same_mcid);
+
+        SpanPair {
+            same_line,
+            gap,
+            space_gap,
+            font_size_ref,
+            has_split_boundary,
+            current_end_x,
+            cross_font_word_glue,
+            small_caps_glue,
+            has_small_caps_size_step,
+            same_mcid,
+            should_merge,
+        }
     }
 
     /// Whether two runs of different fonts or sizes are pieces of one word, as a drop cap and as

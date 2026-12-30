@@ -148,7 +148,9 @@ mod imp {
         prefill_position_ids: &Tensor,
         config: &MtpConfig,
         limits: GenerationLimits,
-    ) -> Result<Vec<u32>> {
+    ) -> Result<(Vec<u32>, super::super::GlmOcrStopReason)> {
+        use super::super::GlmOcrStopReason;
+
         let GenerationLimits {
             next_text_pos_start,
             max_new_tokens,
@@ -174,7 +176,7 @@ mod imp {
             output_ids.push(token_id);
 
             if eos_token_ids.contains(&token_id) {
-                return Ok(output_ids);
+                return Ok((output_ids, GlmOcrStopReason::EndOfAnswer));
             }
 
             if let Some(period) = crate::generation::stop_if_degenerate(&mut output_ids) {
@@ -183,12 +185,12 @@ mod imp {
                     step = output_ids.len(),
                     "GLM-OCR: degenerate repetition, stopping"
                 );
-                break;
+                return Ok((output_ids, GlmOcrStopReason::Repetition));
             }
 
             if output_ids.len().is_multiple_of(RUNAWAY_CHECK_INTERVAL) && is_runaway(&output_ids) {
                 tracing::warn!(step = output_ids.len(), "GLM-OCR: runaway table cells, stopping");
-                break;
+                return Ok((output_ids, GlmOcrStopReason::RunawayTable));
             }
 
             let token_tensor = Tensor::new(&[token_id as i64], &dev)
@@ -209,7 +211,7 @@ mod imp {
             next_text_pos += 1;
         }
 
-        Ok(output_ids)
+        Ok((output_ids, GlmOcrStopReason::TokenLimit))
     }
 
     /// Apply repetition penalty to logits: reduce scores for tokens already in `recent_ids`.
@@ -476,7 +478,11 @@ mod tests {
     }
 
     /// Token 0 (the argmax of the all-zero logits) repeats; nothing in it is an EOS.
-    fn run_mrope(max_new_tokens: usize, is_runaway: &dyn Fn(&[u32]) -> bool) -> Vec<u32> {
+    fn run_mrope(
+        max_new_tokens: usize,
+        eos_token_ids: &[u32],
+        is_runaway: &dyn Fn(&[u32]) -> bool,
+    ) -> (Vec<u32>, super::super::GlmOcrStopReason) {
         use super::imp::{GenerationLimits, generate_mrope};
         use crate::models::glm_ocr::decoder::{DecoderConfig, Glm4Decoder, RopeParameters};
         use candle_core::DType;
@@ -492,7 +498,7 @@ mod tests {
             num_key_value_heads: 1,
             num_hidden_layers: 0,
             vocab_size: WIDTH,
-            max_position_embeddings: 64,
+            max_position_embeddings: 256,
             head_dim: WIDTH,
             rope_parameters: RopeParameters {
                 mrope_section: Vec::new(),
@@ -511,7 +517,7 @@ mod tests {
             GenerationLimits {
                 next_text_pos_start: 2,
                 max_new_tokens,
-                eos_token_ids: &[WIDTH as u32 + 1],
+                eos_token_ids,
                 should_stop: &|| false,
                 is_runaway,
             },
@@ -521,21 +527,40 @@ mod tests {
 
     #[test]
     fn an_mrope_loop_that_reaches_its_token_limit_is_reported_truncated() {
-        let ids = run_mrope(3, &|_| false);
+        let (ids, reason) = run_mrope(3, &[9], &|_| false);
+        assert_eq!(reason, super::super::GlmOcrStopReason::TokenLimit);
         assert_eq!(ids.len(), 3);
         assert!(crate::stopped_early(&ids, &[9]));
     }
 
     #[test]
+    fn glm_decode_stop_reasons_preserve_terminal_precedence_and_zero_budget() {
+        use super::super::GlmOcrStopReason;
+
+        let (ids, reason) = run_mrope(1, &[0], &|_| false);
+        assert_eq!(ids, [0]);
+        assert_eq!(reason, GlmOcrStopReason::EndOfAnswer);
+
+        let (ids, reason) = run_mrope(0, &[9], &|_| false);
+        assert!(ids.is_empty());
+        assert_eq!(reason, GlmOcrStopReason::TokenLimit);
+
+        let (ids, reason) = run_mrope(crate::generation::REPEAT_GUARD_WINDOW, &[9], &|_| false);
+        assert_eq!(ids, [0]);
+        assert_eq!(reason, GlmOcrStopReason::Repetition);
+    }
+
+    #[test]
     fn mrope_loop_stops_where_is_runaway_first_returns_true() {
-        let ids = run_mrope(40, &|ids| ids.len() >= 16);
+        let (ids, reason) = run_mrope(16, &[9], &|ids| ids.len() >= 16);
+        assert_eq!(reason, super::super::GlmOcrStopReason::RunawayTable);
         assert_eq!(ids.len(), 16);
     }
 
     #[test]
     fn mrope_loop_asks_is_runaway_every_eighth_token_and_runs_on_when_it_says_no() {
         let asked = std::cell::RefCell::new(Vec::new());
-        let ids = run_mrope(24, &|ids| {
+        let (ids, _) = run_mrope(24, &[9], &|ids| {
             asked.borrow_mut().push(ids.len());
             false
         });
