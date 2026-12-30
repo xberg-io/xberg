@@ -193,8 +193,14 @@ fn hides_minus(sections: &[Section], index: usize) -> bool {
     }
 }
 
-/// The index of the section `value` displays with, from the condition of each section.
-pub(super) fn select_section(conditions: &[Option<&str>], value: f64) -> usize {
+/// The index of the section `value` displays with, or of the last one if none is for `value`.
+fn select_section(conditions: &[Option<&str>], value: f64) -> usize {
+    matching_section(conditions, value).unwrap_or(conditions.len().saturating_sub(1))
+}
+
+/// The index of the section for `value`, from the condition of each section. Excel fills the cell with
+/// `#` if there is none.
+pub(super) fn matching_section(conditions: &[Option<&str>], value: f64) -> Option<usize> {
     if conditions.iter().any(Option::is_some) {
         return conditions
             .iter()
@@ -206,10 +212,9 @@ pub(super) fn select_section(conditions: &[Option<&str>], value: f64) -> usize {
                 (None, 0) => value > 0.0,
                 (None, 1) if conditions.len() > 2 => value < 0.0,
                 (None, _) => true,
-            })
-            .unwrap_or(conditions.len() - 1);
+            });
     }
-    match conditions.len() {
+    Some(match conditions.len() {
         0 | 1 => 0,
         2 => {
             if value < 0.0 {
@@ -227,7 +232,7 @@ pub(super) fn select_section(conditions: &[Option<&str>], value: f64) -> usize {
                 2
             }
         }
-    }
+    })
 }
 
 fn section_conditions(sections: &[Section]) -> Vec<Option<&str>> {
@@ -1259,6 +1264,9 @@ mod tests {
             (0.25, "# #/4", "1/4"),
             (327.67, "0/100", "32767/100"),
             (0.5, "0/32768", "16384/32768"),
+            (0.99998, "# ?/32768", " 32767/32768"),
+            (0.99999, "0/32767", "32767/32767"),
+            (0.99999, "# ?/32767", "1"),
         ]);
         // Excel 16 shows a minus for a mixed fraction, `-0` and `-0/4`.
         assert_shown(&[(-0.01, "# ?/4", "0"), (-0.01, "# 0/4", "0/4"), (-0.01, "0/4", "0/4")]);
@@ -1268,6 +1276,8 @@ mod tests {
             (1.25, "# ?/?", "1.25"),
             (0.5, "# ??/??", "0.5"),
             (327.68, "0/100", "327.68"),
+            (0.99999, "0/32768", "0.99999"),
+            (0.99999, "# ?/32768", "0.99999"),
             (0.5, "0/32769", "0.5"),
             (1000.0, "#,##0/4", "1000"),
             (1.25, "0E+0/4", "1.25"),

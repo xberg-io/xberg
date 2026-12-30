@@ -127,7 +127,12 @@ pub(super) fn is_time_only_format(code: &str, format_id: Option<u32>) -> bool {
     }
     let sections = format_sections(code);
     let conditions: Vec<_> = sections.iter().map(|section| section.condition.as_deref()).collect();
-    let text = &sections[super::display::select_section(&conditions, 0.0)].text;
+    // Excel has no text for a zero that no section is for. The first section without a condition decides
+    // then, or the last one if all have a condition.
+    let index = super::display::matching_section(&conditions, 0.0)
+        .or_else(|| conditions.iter().position(Option::is_none))
+        .unwrap_or(sections.len() - 1);
+    let text = &sections[index].text;
     let meridiem = text.contains("AM/PM") || text.contains("A/P");
     let letters = text
         .replace("AM/PM", "")
