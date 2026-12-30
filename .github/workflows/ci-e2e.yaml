@@ -33,7 +33,7 @@ jobs:
           trap 'rm -f -- "$projection/index"; rmdir -- "$projection"' EXIT
           GIT_INDEX_FILE="$projection/index" git read-tree "$base"
           GIT_INDEX_FILE="$projection/index" git apply --cached 5708-product.patch
-          test "$(GIT_INDEX_FILE="$projection/index" git write-tree)" = 783403a11e15b7755dfc93b8aa569cd8f11dfb40
+          test "$(GIT_INDEX_FILE="$projection/index" git write-tree)" = 523bcb9978a3c1542dd443c8ac48ca25d242783f
           git apply --check 5708-product.patch
           git apply 5708-product.patch
           git apply --check 5708-certified-receipt.patch
@@ -80,6 +80,7 @@ jobs:
             --font crates/xberg-native-pdf/src/fonts/assets/DejaVuSans.ttf \
             --cli target/debug/xberg > "$RUNNER_TEMP/outlined-pdf-counts"
           grep -Ex 'probe5708 case=(wide|close) certified=[0-9]+ tables=[0-9]+ shapes=[0-9]+ cells=[0-9]+ prose_in=[0-5] prose_out=[0-5]' "$RUNNER_TEMP/outlined-pdf-counts"
+          grep -Ex 'probe5708_stage case=(wide|close) (probe5708_primary visible=[0-9]+ tsv=[01] hocr=[01] filtered=[0-9]+|probe5708_grouped grids=[0-9]+ rebuild=[01]|probe5708_stock regions=[0-9]+ allowed=[01])' "$RUNNER_TEMP/outlined-pdf-counts" || test "$?" -eq 1
           for fixture in wide close; do
             test "$(grep -xc "probe5708 case=$fixture certified=1 tables=2 shapes=2 cells=24 prose_in=0 prose_out=5" "$RUNNER_TEMP/outlined-pdf-counts")" = 1
           done

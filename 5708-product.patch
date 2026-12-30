@@ -484,7 +484,7 @@ index c5213d1128..c395e128f0 100644
      fn a_pass_outside_a_recording_is_not_kept_for_the_next_read() {
          record(true);
 diff --git a/crates/xberg/src/ocr/processor/execution.rs b/crates/xberg/src/ocr/processor/execution.rs
-index 96f8c376d4..01f0ba406b 100644
+index 96f8c376d4..8defd4cd45 100644
 --- a/crates/xberg/src/ocr/processor/execution.rs
 +++ b/crates/xberg/src/ocr/processor/execution.rs
 @@ -350,6 +350,9 @@ mod native_resize_admission_tests;
@@ -497,11 +497,15 @@ index 96f8c376d4..01f0ba406b 100644
  mod native_image_budget;
  
  mod encoded_image;
-@@ -976,10 +979,11 @@ pub(super) fn perform_ocr_source(
+@@ -976,10 +979,15 @@ pub(super) fn perform_ocr_source(
          return Err(OcrError::ProcessingFailed(reason.to_string()));
      }
      let (ocr_image_width, ocr_image_height) = (image.width, image.height);
 +    let assigned_image = request.set_page_image(&api, &mut image)?;
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    let capture_ruled_hocr = assigned_image.visible_ruled_grids.is_some();
++    #[cfg(not(all(ocr_native, feature = "pdf", feature = "tokio-runtime")))]
++    let capture_ruled_hocr = false;
      #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
 -    let leader_raster = request.set_page_image(&api, &mut image)?;
 +    let leader_raster = assigned_image.leader_raster;
@@ -511,7 +515,12 @@ index 96f8c376d4..01f0ba406b 100644
      drop(std::mem::take(&mut image.data));
  
      let recognition = request.recognize(&api, image.source_dpi)?;
-@@ -1045,6 +1049,40 @@ pub(super) fn perform_ocr_source(
+@@ -1041,10 +1049,45 @@ pub(super) fn perform_ocr_source(
+             security_limits: &request.security_limits,
+             dimensions: (ocr_image_width, ocr_image_height),
+             capture_region_hocr,
++            capture_ruled_hocr,
+             observe_hyphens,
          },
      )?;
  
@@ -552,7 +561,7 @@ index 96f8c376d4..01f0ba406b 100644
      let (mut metadata, receipt) = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
          config,
          dimensions: (ocr_image_width, ocr_image_height),
-@@ -1104,6 +1142,7 @@ pub(super) fn perform_ocr_source(
+@@ -1104,6 +1147,7 @@ pub(super) fn perform_ocr_source(
                  leader_raster: leader_raster.as_ref(),
              },
              &mut page.metadata,
@@ -560,7 +569,7 @@ index 96f8c376d4..01f0ba406b 100644
          )?
      } else {
          if vertical_read {
-@@ -1138,7 +1177,9 @@ pub(super) fn perform_ocr_source(
+@@ -1138,7 +1182,9 @@ pub(super) fn perform_ocr_source(
          });
      #[cfg(not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
      let rebuilt_merge = false;
@@ -571,7 +580,7 @@ index 96f8c376d4..01f0ba406b 100644
          request.publish_table_rows(
              &mut page,
              hocr_for_tables.as_deref(),
-@@ -1445,11 +1486,7 @@ impl OcrRequest<'_> {
+@@ -1445,11 +1491,7 @@ impl OcrRequest<'_> {
  
      /// Hand the page raster to the engine, report its resolution, and return the leader raster the
      /// PDF full-scan table proof keeps when it can hold it.
@@ -584,7 +593,7 @@ index 96f8c376d4..01f0ba406b 100644
          let processed_pix = self.process_pix(image);
          if let Some(ref pix) = processed_pix {
              api.set_image_2(pix)
-@@ -1475,6 +1512,20 @@ impl OcrRequest<'_> {
+@@ -1475,6 +1517,20 @@ impl OcrRequest<'_> {
              )
              .map_err(|error| OcrError::ProcessingFailed(format!("Failed to set image: {error}")))?;
          }
@@ -605,7 +614,7 @@ index 96f8c376d4..01f0ba406b 100644
          #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
          let leader_raster = processed_pix.filter(|pix| {
              self.config.known_full_page_scan
-@@ -1491,10 +1542,7 @@ impl OcrRequest<'_> {
+@@ -1491,10 +1547,7 @@ impl OcrRequest<'_> {
                  )
          });
          #[cfg(not(all(feature = "pdf", not(target_arch = "wasm32"))))]
@@ -617,7 +626,7 @@ index 96f8c376d4..01f0ba406b 100644
  
          api.set_source_resolution(image.source_dpi)
              .map_err(|error| OcrError::ProcessingFailed(format!("Failed to set source resolution: {error}")))?;
-@@ -1506,7 +1554,12 @@ impl OcrRequest<'_> {
+@@ -1506,7 +1559,12 @@ impl OcrRequest<'_> {
              )
          });
  
@@ -631,7 +640,7 @@ index 96f8c376d4..01f0ba406b 100644
      }
  
      /// Recognize the page and report what the read and its optional script retry produced.
-@@ -1712,8 +1765,9 @@ impl OcrRequest<'_> {
+@@ -1712,8 +1770,9 @@ impl OcrRequest<'_> {
          &self,
          detection: TableDetection<'_>,
          metadata: &mut HashMap<String, serde_json::Value>,
@@ -642,7 +651,7 @@ index 96f8c376d4..01f0ba406b 100644
              crate::core::extractor::cacheability::ocr_stop_requested()
          })
      }
-@@ -1725,6 +1779,7 @@ impl OcrRequest<'_> {
+@@ -1725,6 +1784,7 @@ impl OcrRequest<'_> {
          &self,
          detection: TableDetection<'_>,
          metadata: &mut HashMap<String, serde_json::Value>,
@@ -650,7 +659,7 @@ index 96f8c376d4..01f0ba406b 100644
          stopped: &dyn Fn() -> bool,
      ) -> Result<DetectedTables, OcrError> {
          let config = self.config;
-@@ -1798,6 +1853,34 @@ impl OcrRequest<'_> {
+@@ -1798,6 +1858,23 @@ impl OcrRequest<'_> {
              detected.mark_words.extend(outcome.mark_words);
              detected.tables.extend(outcome.table);
          }
@@ -662,18 +671,7 @@ index 96f8c376d4..01f0ba406b 100644
 +        {
 +            if stopped() {
 +                skipped_for_stop = true;
-+            } else if detected.tables.iter().all(|existing| {
-+                existing.bounding_box.is_some_and(|existing| {
-+                    tables.iter().any(|ruled| {
-+                        ruled.bounding_box.is_some_and(|ruled| {
-+                            existing.left < ruled.right
-+                                && ruled.left < existing.right
-+                                && existing.top < ruled.bottom
-+                                && ruled.top < existing.bottom
-+                        })
-+                    })
-+                })
-+            }) {
++            } else if ruled_grids::can_replace_stock_tables(&detected.tables, &tables) {
 +                tracing::trace!(target: "xberg::ocr::tables", tables = tables.len(), "certified primary ruled grid grouping");
 +                detected.tables = tables;
 +                detected.used_ruled_grids = true;
@@ -685,7 +683,7 @@ index 96f8c376d4..01f0ba406b 100644
          if skipped_for_stop {
              let stop_token = crate::core::extractor::cacheability::ocr_stop_token();
              if stop_token.as_ref().is_none_or(|token| token.time_limit_reached()) {
-@@ -2444,6 +2527,13 @@ struct PageAssembly {
+@@ -2444,6 +2521,13 @@ struct PageAssembly {
      retained_hocr_read: Option<RetainedHocrRead>,
  }
  
@@ -699,7 +697,7 @@ index 96f8c376d4..01f0ba406b 100644
  /// The page and receipts the table phase reads while reconstructing its regions.
  struct TableDetection<'a> {
      api: &'a TesseractAPI,
-@@ -2467,6 +2557,7 @@ struct DetectedTables {
+@@ -2467,6 +2551,7 @@ struct DetectedTables {
      tables: Vec<OcrTable>,
      rejected_regions: Vec<Vec<HocrWord>>,
      fully_claimed: bool,
@@ -707,7 +705,7 @@ index 96f8c376d4..01f0ba406b 100644
      /// The words the mark filter dropped from the cells of `tables`. ~keep
      mark_words: Vec<HocrWord>,
  }
-@@ -2477,6 +2568,7 @@ impl DetectedTables {
+@@ -2477,6 +2562,7 @@ impl DetectedTables {
              tables: Vec::new(),
              rejected_regions: Vec::new(),
              fully_claimed: false,
@@ -715,7 +713,7 @@ index 96f8c376d4..01f0ba406b 100644
              mark_words: Vec::new(),
          }
      }
-@@ -2714,8 +2806,11 @@ fn process_source_resolved(
+@@ -2714,8 +2800,11 @@ fn process_source_resolved(
      policy: ImageOcrPolicy,
      request: ModelRequest<'_>,
  ) -> Result<OcrExtractionResult, OcrError> {
@@ -728,7 +726,7 @@ index 96f8c376d4..01f0ba406b 100644
          image_bytes.cache_hash()
      } else {
          Default::default()
-@@ -2759,7 +2854,7 @@ fn process_source_resolved(
+@@ -2759,7 +2848,7 @@ fn process_source_resolved(
      // document cached as one format for a request for another (#205).
      // A read that counts only when the classifier turns the page cannot take an upright one from
      // the cache. ~keep
@@ -737,7 +735,7 @@ index 96f8c376d4..01f0ba406b 100644
          && !request.read.turned_page_only
          && let Some((cached_result, observations)) =
              cache.get_cached_read(&image_hash, "tesseract", &config_str, output_format.as_ref())?
-@@ -2802,7 +2897,7 @@ fn process_source_resolved(
+@@ -2802,7 +2891,7 @@ fn process_source_resolved(
      if orientation_failed {
          crate::core::extractor::cacheability::block_outer_result_publication();
      }
@@ -777,12 +775,42 @@ index 6d0356e391..5ed0f7acfa 100644
                  }),
              ),
              &SecurityLimits::default(),
+diff --git a/crates/xberg/src/ocr/processor/execution/primary_output.rs b/crates/xberg/src/ocr/processor/execution/primary_output.rs
+index de763312ba..420deddd86 100644
+--- a/crates/xberg/src/ocr/processor/execution/primary_output.rs
++++ b/crates/xberg/src/ocr/processor/execution/primary_output.rs
+@@ -22,6 +22,7 @@ pub(super) struct Request<'a> {
+     pub(super) security_limits: &'a SecurityLimits,
+     pub(super) dimensions: (u32, u32),
+     pub(super) capture_region_hocr: bool,
++    pub(super) capture_ruled_hocr: bool,
+     pub(super) observe_hyphens: bool,
+ }
+ 
+@@ -128,6 +129,7 @@ fn read_markdown(request: &Request<'_>) -> Result<Output, OcrError> {
+         security_limits,
+         dimensions,
+         capture_region_hocr,
++        capture_ruled_hocr,
+         observe_hyphens,
+     } = *request;
+     let hocr = api
+@@ -161,7 +163,8 @@ fn read_markdown(request: &Request<'_>) -> Result<Output, OcrError> {
+     };
+     let dictionary_filtered_line_count = parse_result.dictionary_filtered_line_count;
+     let hocr_for_tables = if config.enable_table_detection
+-        && (dictionary_filtered_line_count > 0
++        && (capture_ruled_hocr
++            || dictionary_filtered_line_count > 0
+             || parse_result
+                 .document
+                 .elements
 diff --git a/crates/xberg/src/ocr/processor/execution/ruled_grids.rs b/crates/xberg/src/ocr/processor/execution/ruled_grids.rs
 new file mode 100644
-index 0000000000..f59d2081a0
+index 0000000000..cc254f43f1
 --- /dev/null
 +++ b/crates/xberg/src/ocr/processor/execution/ruled_grids.rs
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,429 @@
 +//! Native rules may group primary OCR occurrences only after the two raster frames agree.
 +
 +use super::{PreparedOcrImage, RgbPixels, table_to_markdown};
@@ -1057,6 +1085,46 @@ index 0000000000..f59d2081a0
 +    })
 +}
 +
++// A stock region may bridge multiple certified grids and the prose between them.
++// The caller has already proved every primary word either belongs to a grid or
++// survives in the exterior document. Refuse regions extending beyond the
++// certified envelope or crossing only one grid without being contained in it.
++pub(super) fn can_replace_stock_tables(stock: &[OcrTable], ruled: &[OcrTable]) -> bool {
++    use OcrTableBoundingBox as Bounds;
++
++    fn contains(outer: Bounds, inner: Bounds) -> bool {
++        outer.left <= inner.left
++            && outer.top <= inner.top
++            && outer.right >= inner.right
++            && outer.bottom >= inner.bottom
++    }
++
++    fn intersects(a: Bounds, b: Bounds) -> bool {
++        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
++    }
++
++    let Some(bounds) = ruled.iter().map(|table| table.bounding_box).collect::<Option<Vec<_>>>() else {
++        return false;
++    };
++    let Some(envelope) = bounds.iter().copied().reduce(|a, b| Bounds {
++        left: a.left.min(b.left),
++        top: a.top.min(b.top),
++        right: a.right.max(b.right),
++        bottom: a.bottom.max(b.bottom),
++    }) else {
++        return false;
++    };
++    stock.iter().all(|table| {
++        let Some(region) = table.bounding_box else {
++            return false;
++        };
++        if bounds.iter().any(|&grid| contains(grid, region)) {
++            return true;
++        }
++        contains(envelope, region) && bounds.iter().filter(|&&grid| intersects(grid, region)).count() >= 2
++    })
++}
++
 +fn cell_text(mut words: Vec<&Occurrence>) -> Option<String> {
 +    let line = words.first()?.line;
 +    if words.iter().any(|word| word.line != line) {
@@ -1116,6 +1184,22 @@ index 0000000000..f59d2081a0
 +        }
 +        hocr.push_str("</p></div>");
 +        (grids, tsv, hocr)
++    }
++
++    #[test]
++    fn stock_regions_must_fit_a_grid_or_bridge_certified_grids() {
++        let table = |left, top, right, bottom| OcrTable {
++            cells: Vec::new(),
++            markdown: String::new(),
++            page_number: 1,
++            bounding_box: Some(OcrTableBoundingBox { left, top, right, bottom }),
++        };
++        let grids = [table(10, 20, 110, 60), table(10, 100, 110, 140)];
++        assert!(can_replace_stock_tables(&[table(12, 22, 108, 58)], &grids));
++        assert!(can_replace_stock_tables(&[table(12, 22, 108, 138)], &grids));
++        assert!(!can_replace_stock_tables(&[table(12, 22, 108, 80)], &grids));
++        assert!(!can_replace_stock_tables(&[table(5, 22, 108, 138)], &grids));
++        assert!(!can_replace_stock_tables(&[table(12, 22, 108, 58), table(10, 145, 110, 155)], &grids));
 +    }
 +
 +    #[test]

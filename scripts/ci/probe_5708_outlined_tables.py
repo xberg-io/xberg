@@ -84,7 +84,15 @@ def probe(cli: Path, pdf: Path, name: str) -> None:
     args = [str(cli), "extract", str(pdf), "--format", "json", "--content-format", "markdown", "--no-cache"]
     result = subprocess.run(args, capture_output=True, timeout=180, check=True)
     receipt = b"probe5708_certified tables=2"
-    certified = result.stderr.splitlines().count(receipt)
+    errors = result.stderr.splitlines()
+    certified = errors.count(receipt)
+    stage = re.compile(
+        rb"probe5708_(?:primary visible=[0-9]+ tsv=[01] hocr=[01] filtered=[0-9]+"
+        rb"|grouped grids=[0-9]+ rebuild=[01]|stock regions=[0-9]+ allowed=[01])"
+    )
+    for line in errors:
+        if stage.fullmatch(line):
+            print(f"probe5708_stage case={name} {line.decode('ascii')}")  # noqa: T201
     data = json.loads(result.stdout)["result"]
     if isinstance(data, list):
         [data] = data

@@ -1,8 +1,40 @@
 --- a/crates/xberg/src/ocr/processor/execution.rs
 +++ b/crates/xberg/src/ocr/processor/execution.rs
-@@ -1874,6 +1874,7 @@
-                 })
-             }) {
+@@ -1056,6 +1056,13 @@
+ 
+     #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
+     let (ruled_tables, ruled_remainder) = (|| {
++        eprintln!(
++            "probe5708_primary visible={} tsv={} hocr={} filtered={}",
++            assigned_image.visible_ruled_grids.as_ref().map_or(0, Vec::len),
++            u8::from(tsv_data_for_tables.is_some()),
++            u8::from(hocr_for_tables.is_some()),
++            dictionary_filtered_line_count,
++        );
+         if !config.enable_table_detection
+             || config.auto_rotate
+             || config.output_format != "markdown"
+@@ -1082,7 +1089,9 @@
+             config.page_number,
+         )?;
+         let rebuilt = build_content_with_inline_tables(tsv, &tables, config.table_min_confidence);
+-        should_adopt_table_rebuild(&raw_content, &rebuilt).then_some((tables, exterior))
++        let rebuild_ok = should_adopt_table_rebuild(&raw_content, &rebuilt);
++        eprintln!("probe5708_grouped grids={} rebuild={}", tables.len(), u8::from(rebuild_ok));
++        rebuild_ok.then_some((tables, exterior))
+     })()
+     .map_or((None, None), |(tables, exterior)| (Some(tables), Some(exterior)));
+     #[cfg(not(all(ocr_native, feature = "pdf", feature = "tokio-runtime")))]
+@@ -1866,8 +1875,13 @@
+         {
+             if stopped() {
+                 skipped_for_stop = true;
+-            } else if ruled_grids::can_replace_stock_tables(&detected.tables, &tables) {
++            } else if {
++                let allowed = ruled_grids::can_replace_stock_tables(&detected.tables, &tables);
++                eprintln!("probe5708_stock regions={} allowed={}", detected.tables.len(), u8::from(allowed));
++                allowed
++            } {
                  tracing::trace!(target: "xberg::ocr::tables", tables = tables.len(), "certified primary ruled grid grouping");
 +                eprintln!("probe5708_certified tables={}", tables.len());
                  detected.tables = tables;
