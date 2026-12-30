@@ -3,6 +3,7 @@
 use super::*;
 use crate::ocr::processor::validation::{TessdataEnv, existing_tessdata_dir_for};
 use crate::ocr::table::tsv_parser::put_line_words_on_one_band;
+use crate::ocr_receipt::selected_word_count;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -256,7 +257,7 @@ fn checked_words_in_frame(
         .collect::<Vec<_>>();
     if words.is_empty()
         || words.len() > MAX_CERTIFICATE_WORDS
-        || usize::try_from(word_count_of(&result.metadata.additional)?)
+        || usize::try_from(selected_word_count(result)?)
             .ok()
             .is_none_or(|reported| {
                 if covering {

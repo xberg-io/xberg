@@ -13,6 +13,7 @@ use crate::core::config::{ExtractionConfig, OcrConfig, OcrQualityThresholds};
 #[cfg(auto_rotate)]
 use crate::doc_orientation::detector::tesseract_detector;
 use crate::ocr_metadata_keys::{OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY, OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY};
+use crate::ocr_receipt::selected_word_count;
 use crate::plugins::{ConfidenceSemantics, OcrBackend};
 use crate::security::SecurityBudget;
 #[cfg(any(auto_rotate, test))]
@@ -25,7 +26,7 @@ use super::document::page_read_dimensions;
 use super::document::processed_ocr_layout_dimensions;
 #[cfg(auto_rotate)]
 use super::document::resolved_ocr_correction_degrees;
-use super::scoring::{OcrRecognitionNoiseDecision, mean_text_conf_of, ocr_recognition_noise_decision, word_count_of};
+use super::scoring::{OcrRecognitionNoiseDecision, mean_text_conf_of, ocr_recognition_noise_decision};
 
 pub(crate) fn recognition_retry_eligible(plugins: &crate::plugins::set::PluginSet, config: &OcrConfig) -> bool {
     recognition::eligible(plugins, config)
@@ -808,7 +809,7 @@ fn complete_table_text(
     let (table, bbox) = single_table(result, dimensions)?;
     let markdown = crate::table_to_markdown(table);
     let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
-    if usize::try_from(word_count_of(&result.metadata.additional)?).ok()? != words.clone().count()
+    if usize::try_from(selected_word_count(result)?).ok()? != words.clone().count()
         || (markdown.trim() != result.content.trim() && !words.clone().eq(result.content.split_whitespace()))
     {
         return None;
@@ -1797,6 +1798,28 @@ mod tests {
             .unwrap();
         assert_eq!(selected.content, "primary OCR text");
         assert!(selected.tables.is_empty());
+    }
+
+    #[test]
+    #[cfg(auto_rotate)]
+    fn table_retry_uses_the_retained_native_count_even_if_metadata_disagrees() {
+        use crate::ocr_receipt::{OcrReadReceipt, RetainedWordCount};
+
+        let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+        let confidence = ConfidenceSemantics::Legibility { scale_max: 100.0 };
+        let mut candidate = table_candidate();
+        candidate.metadata.additional.insert("word_count".into(), 8.into());
+        assert!(!retry.accepts(&candidate, confidence, 0.5));
+
+        let mut receipt = OcrReadReceipt::from_metadata(&candidate.metadata);
+        receipt.retained_word_count = RetainedWordCount::Recorded(Some(9));
+        candidate.ocr_read_receipt = Some(receipt);
+        assert!(retry.accepts(&candidate, confidence, 0.5));
+
+        candidate.metadata.additional.insert("word_count".into(), 9.into());
+        receipt.retained_word_count = RetainedWordCount::Recorded(None);
+        candidate.ocr_read_receipt = Some(receipt);
+        assert!(!retry.accepts(&candidate, confidence, 0.5));
     }
 
     #[tokio::test]

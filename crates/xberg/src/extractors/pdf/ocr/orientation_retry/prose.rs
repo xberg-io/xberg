@@ -3,7 +3,7 @@
 #[cfg(any(auto_rotate, test))]
 use super::processed_ocr_layout_dimensions;
 use super::{single_table, table_matches_words};
-use crate::extractors::pdf::ocr::scoring::word_count_of;
+use crate::ocr_receipt::selected_word_count;
 /// Same limits as the orientation-evidence capture, kept local so this prose proof also
 /// compiles without the `auto-rotate` ORT feature.
 const MAX_BYTES: usize = 128 * 1024;
@@ -46,7 +46,7 @@ pub(super) fn complete_text_in_frame(
     let total = table_words.clone().count() + before.split_whitespace().count() + after.split_whitespace().count();
     if evidence.len() > MAX_WORDS
         || content.len() > MAX_BYTES
-        || usize::try_from(word_count_of(&result.metadata.additional)?).ok()? != total
+        || usize::try_from(selected_word_count(result)?).ok()? != total
     {
         return None;
     }
