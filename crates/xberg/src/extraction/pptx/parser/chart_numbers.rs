@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use roxmltree::Node;
 
-use super::CHART_NAMESPACE;
+use super::{CHART_NAMESPACE, MARKUP_COMPATIBILITY_NAMESPACE};
 
 /// Empty entries one chart may gain for its blank points, so that a made-up point number or point
 /// count cannot inflate the text.
@@ -12,10 +12,16 @@ pub(in crate::extraction::pptx) const MAX_BLANK_POINTS: usize = 1_000;
 /// position.
 pub(super) const UNPOSITIONED: &str = "(remaining entries unpositioned)";
 
+/// Data labels taken from cells are cached in this namespace, with points of the chart namespace.
+const CHART_2012_NAMESPACE: &str = "http://schemas.microsoft.com/office/drawing/2012/chart";
+
 pub(super) fn is_cache(node: Node<'_, '_>) -> bool {
-    node.is_element()
-        && node.tag_name().namespace() == Some(CHART_NAMESPACE)
-        && matches!(node.tag_name().name(), "strCache" | "numCache" | "strLit" | "numLit")
+    let name = node.tag_name();
+    match name.namespace() {
+        Some(CHART_NAMESPACE) => matches!(name.name(), "strCache" | "numCache" | "strLit" | "numLit"),
+        Some(CHART_2012_NAMESPACE) => name.name() == "dlblRangeCache",
+        _ => false,
+    }
 }
 
 /// Texts of one cached series in point number order, with an empty entry for each blank point up to
@@ -26,12 +32,16 @@ pub(super) fn cache_entries(
     blank_budget: &mut usize,
     unpositioned: &mut Option<usize>,
 ) -> Vec<String> {
-    let points: Vec<(Option<usize>, Option<String>)> = cache
-        .children()
+    let is_numeric = is_numeric_value(cache);
+    let points: Vec<(Option<usize>, Option<String>)> = chosen_children(cache)
+        .into_iter()
         .filter(|node| is_chart_element(node, "pt"))
         .map(|point| {
-            let value = point.children().find(|node| is_chart_element(node, "v"));
-            (number_attribute(point, "idx"), value.and_then(value_text))
+            let mut values = chosen_children(point)
+                .into_iter()
+                .filter(|node| is_chart_element(node, "v"));
+            let text = values.find_map(|value| value_text(value, is_numeric));
+            (number_attribute(point, "idx"), text)
         })
         .collect();
     if points.iter().any(|(index, _)| index.is_none()) {
@@ -86,12 +96,34 @@ fn is_chart_element(node: &Node<'_, '_>, name: &str) -> bool {
     node.is_element() && node.tag_name().namespace() == Some(CHART_NAMESPACE) && node.tag_name().name() == name
 }
 
-pub(super) fn value_text(node: Node<'_, '_>) -> Option<String> {
+/// The child elements of `node`, with those of the chosen branch in place of an `mc:AlternateContent`:
+/// its `mc:Choice`, or its `mc:Fallback` when the choice is empty.
+fn chosen_children<'a, 'input>(node: Node<'a, 'input>) -> Vec<Node<'a, 'input>> {
+    let mut children = Vec::new();
+    for child in node.children().filter(Node::is_element) {
+        if !child.has_tag_name((MARKUP_COMPATIBILITY_NAMESPACE, "AlternateContent")) {
+            children.push(child);
+            continue;
+        }
+        let branch = |name| {
+            child
+                .children()
+                .find(|node| node.has_tag_name((MARKUP_COMPATIBILITY_NAMESPACE, name)))
+                .filter(Node::has_children)
+        };
+        if let Some(chosen) = branch("Choice").or_else(|| branch("Fallback")) {
+            children.extend(chosen.children().filter(Node::is_element));
+        }
+    }
+    children
+}
+
+pub(super) fn value_text(node: Node<'_, '_>, is_numeric: bool) -> Option<String> {
     let text = node.text()?.trim();
     if text.is_empty() {
         return None;
     }
-    if !is_numeric_value(node) {
+    if !is_numeric {
         return Some(text.to_string());
     }
     let Some(value) = text.parse::<f64>().ok().filter(|value| value.is_finite()) else {
@@ -105,7 +137,7 @@ pub(super) fn value_text(node: Node<'_, '_>) -> Option<String> {
     Some(rounded.map_or_else(|| text.to_string(), |value| value.to_string()))
 }
 
-fn is_numeric_value(node: Node<'_, '_>) -> bool {
+pub(super) fn is_numeric_value(node: Node<'_, '_>) -> bool {
     let mut numeric = false;
     for ancestor in node.ancestors() {
         if ancestor.tag_name().namespace() != Some(CHART_NAMESPACE) {

@@ -292,6 +292,44 @@ fn should_read_a_series_with_an_unnumbered_blank_point_in_file_order() {
     );
 }
 
+/// Labels taken from cells, of which the second is empty.
+#[test]
+fn should_keep_the_place_of_a_blank_data_label_from_cells() {
+    let values = cache(&["10", "20", "30"], "numCache");
+    let labels = r#"<c:extLst><c:ext><c15:datalabelsRange xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart"><c15:f>Sheet1!$C$2:$C$4</c15:f><c15:dlblRangeCache><c:ptCount val="3"/><c:pt idx="0"><c:v>North</c:v></c:pt><c:pt idx="2"><c:v>East</c:v></c:pt></c15:dlblRangeCache></c15:datalabelsRange></c:ext></c:extLst>"#;
+    assert_eq!(
+        chart_text(&format!(
+            "<c:ser><c:val><c:numRef>{values}</c:numRef></c:val>{labels}</c:ser>"
+        )),
+        Some("10, 20, 30, North, , East".to_string())
+    );
+}
+
+#[test]
+fn should_read_points_and_values_of_the_chosen_alternate_content() {
+    let alternate = |choice: &str, fallback: &str| {
+        format!(
+            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="c15">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        )
+    };
+    let first = alternate(r#"<c:pt idx="0"><c:v>10</c:v></c:pt>"#, "");
+    let third = alternate("", "<c:v>30</c:v>");
+    assert_eq!(
+        chart_text(&format!(
+            r#"<c:numCache><c:ptCount val="3"/>{first}<c:pt idx="2">{third}</c:pt></c:numCache>"#
+        )),
+        Some("10, , 30".to_string())
+    );
+}
+
+#[test]
+fn should_read_the_value_after_an_empty_one_in_a_point() {
+    assert_eq!(
+        chart_text(r#"<c:numCache><c:pt idx="0"><c:v/><c:v>42</c:v></c:pt></c:numCache>"#),
+        Some("42".to_string())
+    );
+}
+
 fn spare_rows(point_count: &str, series: usize) -> String {
     let categories = sparse_cache(
         &[("0", "North"), ("1", "South"), ("2", "East")],
