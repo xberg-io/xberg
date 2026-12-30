@@ -266,6 +266,30 @@ fn test_bookmark_hyperlink_boundaries() {
     assert_eq!(url, "#bookmark_1");
 }
 
+/// The window and the screen tip of a link are not a part of its address.
+#[test]
+fn a_hyperlink_with_switches_keeps_its_address() {
+    for (instruction, target) in [
+        (
+            r#"HYPERLINK "https://example.com/?a=1&b=2" \\t "_blank" "#,
+            "https://example.com/?a=1&b=2",
+        ),
+        (
+            r#"HYPERLINK "https://example.com/page" \\l "part" \\o "A tip""#,
+            "https://example.com/page#part",
+        ),
+    ] {
+        let rtf = format!(r"{{\rtf1\ansi {{\field{{\*\fldinst {instruction}}}{{\fldrslt {{link}}}}}}\par}}");
+        let (text, _, _, _, formatting) = extract_text_from_rtf(&rtf, false);
+        let links: Vec<_> = formatting
+            .hyperlinks
+            .iter()
+            .map(|(start, end, url)| (&text[*start..*end], url.as_str()))
+            .collect();
+        assert_eq!(links, [("link", target)], "{instruction}");
+    }
+}
+
 #[test]
 fn test_rtf_ansicpg1251_hex_escape_extraction() {
     let rtf_content =

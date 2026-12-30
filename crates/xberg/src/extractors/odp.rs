@@ -33,16 +33,18 @@
 
 use crate::Result;
 use crate::core::config::{ContentFilterConfig, ExtractionConfig};
-use crate::extraction::odf::{OdtStyleProps, build_list_style_map, build_style_map, descendant_text, extract_node_text};
+use crate::extraction::odf::{
+    OdtStyleProps, build_list_style_map, build_style_map, descendant_text, extract_node_text,
+};
 use crate::extraction::office_metadata;
 use crate::extraction::package::{Package, optional};
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
 use crate::extractors::odt::{
-    build_internal_elements, extract_table_rows, odf_link_uri,
-    pre_extract_formulas, pre_extract_images, push_odt_comment,
+    build_internal_elements, extract_table_rows, odf_link_uri, pre_extract_formulas, pre_extract_images,
+    push_odt_comment,
 };
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::ExtractedImage;
 use crate::types::Metadata;
 use crate::types::document_structure::ContentLayer;
@@ -149,7 +151,7 @@ fn build_internal_document_with_objects<R: std::io::Read + std::io::Seek>(
     max_pages: Option<usize>,
     load_image_data: bool,
     include_comments: bool,
-    objects: Option<(&mut Vec<(String, Vec<u8>)>, &ExtractionConfig)>,
+    objects: Option<(&mut super::odt::EmbeddedOdfObjects, &ExtractionConfig)>,
 ) -> crate::error::Result<InternalDocument> {
     let image_data = pre_extract_images(package, load_image_data)?;
     let formula_data = pre_extract_formulas(package, budget)?;
@@ -340,7 +342,10 @@ fn process_page_object(
 ) -> crate::error::Result<()> {
     // `draw:a` links the shapes and frames it wraps, which have no inline text to annotate. ~keep
     if node.tag_name().name() == "a" {
-        let label: Vec<String> = odp_text_paragraphs(node, budget)?.into_iter().map(|(_, text)| text).collect();
+        let label: Vec<String> = odp_text_paragraphs(node, budget)?
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
         budget.account_text(label.len().saturating_sub(1))?;
         let label = (!label.is_empty()).then(|| label.join("\n"));
         if let Some(uri) = odf_link_uri(node, label) {
@@ -512,12 +517,12 @@ fn first_embedded_image<'a, 'input>(
 /// Whether the paragraphs inside a `draw:image` are to be read. The children of a frame are representations
 /// of one object, so a text box or table beside the image already holds its text, and of several images only
 /// the first with text is read.
-fn holds_the_object_text(
-    image: roxmltree::Node,
-    budget: &mut SecurityBudget,
-) -> crate::error::Result<bool> {
+fn holds_the_object_text(image: roxmltree::Node, budget: &mut SecurityBudget) -> crate::error::Result<bool> {
     let Some(parent) = image.parent() else { return Ok(true) };
-    if parent.children().any(|child| matches!(child.tag_name().name(), "text-box" | "table")) {
+    if parent
+        .children()
+        .any(|child| matches!(child.tag_name().name(), "text-box" | "table"))
+    {
         return Ok(false);
     }
     for child in parent.children().filter(|child| child.tag_name().name() == "image") {
@@ -686,7 +691,7 @@ fn extract_odp_with_objects_sync(
     content: &[u8],
     mime_type: &str,
     config: &ExtractionConfig,
-) -> Result<(InternalDocument, Vec<(String, Vec<u8>)>)> {
+) -> Result<(InternalDocument, super::odt::EmbeddedOdfObjects)> {
     tracing::debug!(format = "odp", size_bytes = content.len(), "extraction starting");
     let limits = config.security_limits.clone().unwrap_or_default();
 
@@ -906,7 +911,7 @@ fn extract_odp_with_objects_sync(
 }
 
 async fn finish_odp_children(
-    (mut doc, objects): (InternalDocument, Vec<(String, Vec<u8>)>),
+    (mut doc, objects): (InternalDocument, super::odt::EmbeddedOdfObjects),
     config: &ExtractionConfig,
 ) -> Result<InternalDocument> {
     let (children, warnings) =
@@ -1138,15 +1143,30 @@ mod tests {
         );
         let extract = |limits: &crate::security::SecurityLimits| {
             let mut package = Package::open(Cursor::new(bytes.as_slice()), &Default::default()).expect("package");
-            build_internal_document(&mut package, &mut SecurityBudget::from_limits(limits), None, false, true)
+            build_internal_document(
+                &mut package,
+                &mut SecurityBudget::from_limits(limits),
+                None,
+                false,
+                true,
+            )
         };
         let doc = extract(&Default::default()).expect("bounded nested table");
         assert_eq!(doc.tables[0].cells[0][0], "x | x\nx | x");
         assert_eq!(doc.tables[0].cells[0][1], "x | x\nx | x");
         for limits in [
-            crate::security::SecurityLimits { max_table_cells: 4, ..Default::default() },
-            crate::security::SecurityLimits { max_table_cells: 9, ..Default::default() },
-            crate::security::SecurityLimits { max_content_size: 2, ..Default::default() },
+            crate::security::SecurityLimits {
+                max_table_cells: 4,
+                ..Default::default()
+            },
+            crate::security::SecurityLimits {
+                max_table_cells: 9,
+                ..Default::default()
+            },
+            crate::security::SecurityLimits {
+                max_content_size: 2,
+                ..Default::default()
+            },
         ] {
             assert!(matches!(extract(&limits), Err(crate::XbergError::Security { .. })));
         }

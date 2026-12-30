@@ -60,6 +60,7 @@ pub(crate) trait SyncExtractor {
 pub mod code;
 
 pub mod asciidoc;
+mod ass;
 pub mod csv;
 pub mod ical_vcard;
 pub mod srt;
@@ -507,6 +508,7 @@ fn register_baseline_extractors(registry: &mut crate::plugins::registry::Documen
     registry.register_internal_if_absent(Arc::new(AsciiDocExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(WebVttExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(SrtExtractor::new()))?;
+    registry.register_internal_if_absent(Arc::new(ass::AssExtractor))?;
     registry.register_internal_if_absent(Arc::new(IcalVcardExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(MarkdownExtractor::new()))?;
     registry.register_internal_if_absent(Arc::new(StructuredExtractor::new()))?;

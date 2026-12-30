@@ -76,12 +76,8 @@ pub(crate) fn reject_for_pdf(plugins: &crate::plugins::set::PluginSet, config: &
     let requests_deskew = |backend: &str,
                            backend_options: Option<&serde_json::Value>,
                            preprocessing: Option<&crate::types::ImagePreprocessingConfig>| {
-        crate::plugins::registry::deskews_raster(plugins, backend)
-            && stage_requested(
-                backend_options,
-                preprocessing,
-                crate::plugins::registry::canonical_builtin_name(backend).is_some(),
-            )
+        crate::plugins::registry::raster_deskew_requires_explicit_request(plugins, backend)
+            .is_some_and(|explicit_only| stage_requested(backend_options, preprocessing, explicit_only))
     };
     let refused = if config.pipeline.is_some() {
         route_pipeline(config).is_some_and(|pipeline| {

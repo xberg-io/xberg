@@ -164,7 +164,7 @@ fn exact_mixed_origin_twin_is_skipped_without_claiming_page_text() {
     assert_eq!(tables.len(), 1);
     let engine = tables[0].clone();
     append_recognized_tables(&outcome, 4, frame(), Some(0), &mut tables, &mut grids);
-    assert_eq!(tables, [engine.clone()]);
+    assert_eq!(tables.as_slice(), std::slice::from_ref(&engine));
     let mut paragraphs = Vec::new();
     append_unrecognized_table_fallback_paragraphs(&mut paragraphs, &outcome.unrecognized_table_text);
     assert_eq!(paragraphs.len(), 1);

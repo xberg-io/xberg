@@ -7,10 +7,11 @@ Patch releases are back-ported to the current minor series when the
 vulnerability is rated High or Critical. Older minor series receive no
 security back-ports.
 
-| Version | Supported |
-| ------- | --------- |
-| 2.x     | Yes       |
-| < 2.0   | No        |
+| Version           | Supported              |
+| ----------------- | ---------------------- |
+| 2.x (pre-release) | Yes                    |
+| 1.5.x             | Yes, until 2.0.0 ships |
+| < 1.5             | No                     |
 
 ## Threat Model
 

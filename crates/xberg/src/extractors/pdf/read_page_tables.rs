@@ -158,7 +158,14 @@ fn column_bands(table: &Table, elements: &[InternalElement]) -> Option<[Vec<usiz
         || !(2..=8).contains(&table.cells.first()?.len())
         || table.cells.iter().any(|row| row.len() != table.cells[0].len())
         || table.cells.iter().flatten().map(String::len).sum::<usize>() > 1_048_576
-        || table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace()).take(2049).count() > 2048
+        || table
+            .cells
+            .iter()
+            .flatten()
+            .flat_map(|cell| cell.split_whitespace())
+            .take(2049)
+            .count()
+            > 2048
         || width <= 0.0
         || height <= 0.0
     {
@@ -171,7 +178,11 @@ fn column_bands(table: &Table, elements: &[InternalElement]) -> Option<[Vec<usiz
     let mut covered = ahash::AHashMap::<String, usize>::new();
     let mut tall = false;
     let mut edges = [bounds.x0, bounds.x1];
-    for (index, element) in elements.iter().enumerate().filter(|(_, element)| is_read_text(element, table.page_number)) {
+    for (index, element) in elements
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| is_read_text(element, table.page_number))
+    {
         let Some(line) = element.bbox else {
             continue;
         };
@@ -250,12 +261,12 @@ struct ReadColumnWord {
     range: Range<usize>,
 }
 
+type ReadColumnRepair = (Vec<usize>, Vec<(usize, String)>);
+type ReadColumnAlignment = (usize, [Vec<(String, String)>; 2], [Vec<(usize, usize)>; 2]);
+
 /// Align each spatial band with a contiguous group of native columns. Only a
 /// unique best alignment can place native-only words without changing the read. ~keep
-fn repair_read_columns(
-    table: &Table,
-    elements: &[InternalElement],
-) -> Option<(Vec<usize>, Vec<(usize, String)>)> {
+fn repair_read_columns(table: &Table, elements: &[InternalElement]) -> Option<ReadColumnRepair> {
     // Declared column labels carry a row-pairing contract even when the read split
     // the columns into separate blocks. Keep the ordinary grid rendering. ~keep
     if table.columns.is_some() {
@@ -304,7 +315,7 @@ fn repair_read_columns(
     if read_words.iter().any(|(_, words)| words.len() > 2048) {
         return None;
     }
-    let mut best: Option<(usize, [Vec<(String, String)>; 2], [Vec<(usize, usize)>; 2])> = None;
+    let mut best: Option<ReadColumnAlignment> = None;
     let mut ambiguous = false;
     for split in 1..columns {
         for column_first in [false, true] {
@@ -429,9 +440,7 @@ fn repair_read_columns(
     // text. Leave their elements intact rather than invalidate those offsets. ~keep
     if insertions.keys().any(|&index| {
         let element = &elements[index];
-        !element.annotations.is_empty()
-            || !element.ocr_source_spans.is_empty()
-            || element.without_table_lines.is_some()
+        !element.annotations.is_empty() || !element.ocr_source_spans.is_empty() || element.without_table_lines.is_some()
     }) {
         return None;
     }
@@ -1833,7 +1842,10 @@ mod tests {
             element
         };
         let column = |side: usize, range: Range<usize>| {
-            range.map(|index| rows[index][side].as_str()).collect::<Vec<_>>().join(" ")
+            range
+                .map(|index| rows[index][side].as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
         };
         let elements = vec![
             text_block(column(0, 0..16), bounds(0.0, 20.0, 0.0, 100.0)),
@@ -1864,7 +1876,11 @@ mod tests {
         });
 
         assert!(!withheld.contains(&0));
-        assert!(doc.elements.iter().any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 })));
+        assert!(
+            doc.elements
+                .iter()
+                .any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 }))
+        );
         assert_eq!(doc.tables[0].cells[0], ["left0", "right0"]);
         assert_eq!(doc.tables.len(), 1);
     }
@@ -1903,7 +1919,11 @@ mod tests {
         crate::extractors::pdf::reconcile::inject_unrepresented_table_elements(&mut doc, true, &withheld, |_| {
             ElementSource::Native
         });
-        assert!(doc.elements.iter().any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 })));
+        assert!(
+            doc.elements
+                .iter()
+                .any(|element| matches!(element.kind, ElementKind::Table { table_index: 0 }))
+        );
         assert_eq!(doc.tables[0].cells[3][0], "✓");
     }
 
@@ -1945,11 +1965,24 @@ mod tests {
             row[0] = format!("label{index}");
             row[1] = (100 + index).to_string();
         }
-        elements[0].text = table.cells.iter().enumerate()
+        elements[0].text = table
+            .cells
+            .iter()
+            .enumerate()
             .filter(|(index, _)| *index != 5)
-            .map(|(_, row)| row[0].as_str()).collect::<Vec<_>>().join(" ");
-        elements[1].text = table.cells[..8].iter().map(|row| row[1].as_str()).collect::<Vec<_>>().join(" ");
-        elements[2].text = table.cells[8..].iter().map(|row| row[1].as_str()).collect::<Vec<_>>().join(" ");
+            .map(|(_, row)| row[0].as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        elements[1].text = table.cells[..8]
+            .iter()
+            .map(|row| row[1].as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        elements[2].text = table.cells[8..]
+            .iter()
+            .map(|row| row[1].as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(repair_read_columns(&table, &elements).is_none());
 
         let mut doc = InternalDocument::new("pdf");

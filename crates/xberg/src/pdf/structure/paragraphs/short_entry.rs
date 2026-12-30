@@ -152,6 +152,9 @@ const AVERAGE_CHAR_WIDTH_EM: f32 = 0.5;
 /// where the next word does not fit and starts at the column's left edge or a first-line indent.
 /// This one starts far right of that edge, or leaves room for the first word of `next` (#5160).
 pub(super) fn line_stands_apart(current: &PdfParagraph, next: &PdfParagraph) -> bool {
+    if detached_numbered_heading(current, next) {
+        return true;
+    }
     let ([line], [first, second, ..]) = (current.lines.as_slice(), next.lines.as_slice()) else {
         return false;
     };
@@ -201,11 +204,100 @@ pub(super) fn line_stands_apart(current: &PdfParagraph, next: &PdfParagraph) -> 
             .filter(|segment| !segment.text.trim().is_empty())
             .all(|segment| (segment.font_size - size).abs() <= SAME_SIZE_TOLERANCE_PT)
     });
+    let line_has_phrase = line
+        .segments
+        .iter()
+        .flat_map(|segment| segment.text.split_whitespace())
+        .filter(|word| word.chars().any(char::is_alphabetic))
+        .take(2)
+        .count()
+        == 2;
     pitch > 0.0
         && baseline - first_baseline >= pitch * APART_PITCH_FACTOR
         && line_words >= 2
         && line_has_letter
         && next_opens_with_letter
-        && line_single_size
+        && (line_single_size || line_has_phrase)
         && (left - next_left >= size * APART_INDENT_FONT_FACTOR || right + word_width <= first_right.max(second_right))
+}
+
+/// A one-line running heading can end in a separately set folio. With only one
+/// line below it there is no body pitch to measure. Require independent evidence
+/// from the heading's typography and the forward gap and inset before separating
+/// it. A numeral alone or a normal aligned continuation is insufficient.
+fn detached_numbered_heading(current: &PdfParagraph, next: &PdfParagraph) -> bool {
+    let ([heading], [body]) = (current.lines.as_slice(), next.lines.as_slice()) else {
+        return false;
+    };
+    if current.is_formula || next.is_formula || current.is_code_block || next.is_code_block {
+        return false;
+    }
+    let size = next.dominant_font_size;
+    let heading_size = current.dominant_font_size;
+    if !size.is_finite() || size <= 0.0 || !heading_size.is_finite() || (heading_size - size).abs() > size * 0.1 {
+        return false;
+    }
+    let (Some(heading_y), Some(body_y)) = (heading.baseline_y, body.baseline_y) else {
+        return false;
+    };
+    let mut segments = heading
+        .segments
+        .iter()
+        .filter(|segment| !segment.text.trim().is_empty());
+    let Some(first) = segments.next() else {
+        return false;
+    };
+    let Some(last) = segments.next_back() else {
+        return false;
+    };
+    let numeral = last.text.trim();
+    if numeral.is_empty()
+        || !numeral.chars().all(|c| c.is_ascii_digit())
+        || !first.font_size.is_finite()
+        || !last.font_size.is_finite()
+        || (first.font_size - last.font_size).abs() <= SAME_SIZE_TOLERANCE_PT
+    {
+        return false;
+    }
+    // Require a word phrase before the numeral, with no mathematical operators.
+    let mut phrase_words = 0usize;
+    let mut previous = first;
+    for segment in std::iter::once(first).chain(segments) {
+        for word in segment.text.split_whitespace() {
+            if !word.chars().all(char::is_alphabetic) {
+                return false;
+            }
+            phrase_words += 1;
+        }
+        previous = segment;
+    }
+    if phrase_words < 2 {
+        return false;
+    }
+    let (heading_left, previous_right, numeral_left) = (
+        first.upright_advance_extent().0,
+        previous.upright_advance_extent().1,
+        last.upright_advance_extent().0,
+    );
+    let Some(body_first) = body.segments.iter().find(|segment| !segment.text.trim().is_empty()) else {
+        return false;
+    };
+    if !body_first
+        .text
+        .trim_start()
+        .chars()
+        .next()
+        .is_some_and(char::is_alphabetic)
+    {
+        return false;
+    }
+    let body_left = body_first.upright_advance_extent().0;
+    let gap = heading_y - body_y;
+    [heading_left, previous_right, numeral_left, body_left, gap]
+        .into_iter()
+        .all(f32::is_finite)
+        && numeral_left - previous_right > SAME_SIZE_TOLERANCE_PT
+        && gap > size * 1.5
+        && gap < size * 2.0
+        && heading_left - body_left > size
 }

@@ -306,38 +306,6 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod reader_tests {
-    use super::*;
-    use std::io::{Cursor, Write};
-
-    fn compound(streams: &[(&str, usize)]) -> cfb::CompoundFile<Cursor<Vec<u8>>> {
-        let mut comp = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create");
-        for &(name, len) in streams {
-            let mut stream = comp.create_stream(name).expect("stream");
-            stream.write_all(&vec![7u8; len]).expect("write");
-        }
-        comp
-    }
-
-    #[test]
-    fn should_charge_every_read_against_one_budget() {
-        let mut comp = compound(&[("a", 6), ("b", 5), ("c", 4)]);
-        let mut reader = OleReader::new(10);
-
-        assert_eq!(reader.read_stream(&mut comp, "a").expect("6 of 10").len(), 6);
-        assert!(matches!(
-            reader.read_stream(&mut comp, "b"),
-            Err(StreamError::TooLarge { size: 5, max: 10 })
-        ));
-        assert_eq!(reader.read_stream(&mut comp, "c").expect("4 of 4").len(), 4);
-        assert!(matches!(
-            reader.read_stream(&mut comp, "a"),
-            Err(StreamError::TooLarge { size: 6, max: 10 })
-        ));
-    }
-}
-
 /// Attempt to identify and unwrap an OLE (CFB) compound-file embedded object.
 ///
 /// Two shapes are recognized:
@@ -401,4 +369,36 @@ pub(crate) fn read_ole_package_stream<F: Read + Seek>(
     let limits = config.security_limits.clone().unwrap_or_default();
     let mime = crate::core::mime::detect_mime_type_from_bytes_with_limits(&buf, &limits).ok()?;
     Some((buf, mime))
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+
+    fn compound(streams: &[(&str, usize)]) -> cfb::CompoundFile<Cursor<Vec<u8>>> {
+        let mut comp = cfb::CompoundFile::create(Cursor::new(Vec::new())).expect("create");
+        for &(name, len) in streams {
+            let mut stream = comp.create_stream(name).expect("stream");
+            stream.write_all(&vec![7u8; len]).expect("write");
+        }
+        comp
+    }
+
+    #[test]
+    fn should_charge_every_read_against_one_budget() {
+        let mut comp = compound(&[("a", 6), ("b", 5), ("c", 4)]);
+        let mut reader = OleReader::new(10);
+
+        assert_eq!(reader.read_stream(&mut comp, "a").expect("6 of 10").len(), 6);
+        assert!(matches!(
+            reader.read_stream(&mut comp, "b"),
+            Err(StreamError::TooLarge { size: 5, max: 10 })
+        ));
+        assert_eq!(reader.read_stream(&mut comp, "c").expect("4 of 4").len(), 4);
+        assert!(matches!(
+            reader.read_stream(&mut comp, "a"),
+            Err(StreamError::TooLarge { size: 6, max: 10 })
+        ));
+    }
 }
