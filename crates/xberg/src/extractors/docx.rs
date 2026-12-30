@@ -4526,6 +4526,25 @@ mod tests {
         }
     }
 
+    /// A text box in a field instruction is not shown, but the deletions in it are deletions as well.
+    #[tokio::test]
+    async fn a_deletion_in_a_field_instruction_takes_what_it_refers_to() {
+        let content = format!("<w:txbxContent>{DELETED_MARKS}</w:txbxContent>");
+        for text_box in [
+            format!("<w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict>"),
+            format!("<w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing>"),
+        ] {
+            let body = format!(
+                r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/>{text_box}<w:fldChar w:fldCharType="separate"/><w:t>high</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+            );
+            assert_eq!(
+                note_and_comment_7_stay(&body, "", "").await,
+                (false, false),
+                "{text_box}"
+            );
+        }
+    }
+
     /// The deletion of a row or cell is marked in its properties, also in the table of a text box.
     #[tokio::test]
     async fn a_deleted_row_or_cell_of_a_text_box_takes_its_references_with_it() {

@@ -2780,6 +2780,8 @@ fn apply_fld_char(
                 "end" => {
                     *in_field_instruction = false;
                     toc.field_end();
+                    // The field around this one goes on, and its result has nothing to do with this one.
+                    field_instruction.clear();
                     if let Some(saved) = field_hyperlink_stack.pop() {
                         *current_hyperlink_url = saved;
                     }
@@ -2861,7 +2863,7 @@ fn apply_comment_reference(e: &BytesStart, place: Place, current_run: &mut Optio
 /// How many complex fields (`w:fldChar`) are open: those that began in kept content, and those that
 /// began in content that is read but not kept, such as a tracked deletion. The latter must not act on
 /// the text around them.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct OpenFields {
     kept: usize,
     dropped: usize,
@@ -3930,6 +3932,10 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut field_instruction = String::new();
         let mut open_fields = OpenFields::default();
         let mut instructions = FieldInstructions::default();
+        let mut in_instruction = false;
+        // The length of the open run's text, and `content_read`, when the instruction began.
+        let mut kept_run_text = 0usize;
+        let mut content_before_instruction = 0usize;
         let mut field_hyperlink_stack: Vec<Option<String>> = Vec::new();
         let mut current_hyperlink_url: Option<String> = None;
         let mut hyperlink_scope = ExplicitHyperlink::default();
@@ -3984,19 +3990,16 @@ impl<R: Read + Seek> DocxParser<R> {
         let hidden_text =
             (!self.options.include_hidden_text).then(|| super::hidden_text::HiddenText::new(self.styles.as_ref()));
         let mut run_visibility = super::hidden_text::RunVisibility::default();
-        let mut run_hidden = false;
+        let mut run_vanishes = false;
         // The open paragraph lost a run to hidden text. Left with no text or equation, it is
         // dropped whole, so it adds no empty paragraph and takes no list number.
         let mut paragraph_lost_hidden_run = false;
 
         loop {
             budget.step()?;
+            // What stands in a field instruction is read but not kept either.
+            let run_hidden = run_vanishes || in_instruction;
             match reader.read_event_into(&mut buf) {
-                Ok(Event::Start(ref e)) if move_from_depth == 0 && instructions.hide(e, reader.get_ref().len()) => {
-                    budget.enter()?;
-                    skip_subtree(reader, budget)?;
-                }
-                Ok(Event::Empty(ref e)) if move_from_depth == 0 && instructions.hide(e, reader.get_ref().len()) => {}
                 Ok(Event::Start(ref e)) => {
                     budget.enter()?;
                     let name = e.name();
@@ -4024,8 +4027,9 @@ impl<R: Read + Seek> DocxParser<R> {
                                 run.hyperlink_url = Some(url.clone());
                             }
                             current_run = Some(run);
+                            kept_run_text = 0;
                             run_visibility = super::hidden_text::RunVisibility::default();
-                            run_hidden = move_from_depth > 0
+                            run_vanishes = move_from_depth > 0
                                 || run_is_hidden(
                                     hidden_text.as_ref(),
                                     &table_stack,
@@ -4044,7 +4048,9 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "w:fldChar" => {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
-                                instructions.follow(e, reader.get_ref(), budget)?;
+                                if current_paragraph_mut(&mut table_stack, &mut current_paragraph).is_some() {
+                                    instructions.follow(e, reader.get_ref(), &open_fields, budget)?;
+                                }
                                 apply_fld_char(
                                     e,
                                     &mut in_field_instruction,
@@ -4145,7 +4151,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         "m:oMathPara" => {
                             let latex = super::math::collect_and_convert_omath_para(reader, budget)?;
                             content_read += usize::from(!latex.is_empty());
-                            if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() {
+                            if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() && !run_hidden {
                                 let run = Run {
                                     math_latex: Some((latex, true)),
                                     ..Default::default()
@@ -4157,7 +4163,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         "m:oMath" => {
                             let latex = super::math::collect_and_convert_omath(reader, budget)?;
                             content_read += usize::from(!latex.is_empty());
-                            if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() {
+                            if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() && !run_hidden {
                                 let run = Run {
                                     math_latex: Some((latex, false)),
                                     ..Default::default()
@@ -4244,7 +4250,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             if current_run.is_some() && !in_run_property_change && move_from_depth == 0 =>
                         {
                             run_visibility.apply(e);
-                            run_hidden =
+                            run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
@@ -4438,7 +4444,9 @@ impl<R: Read + Seek> DocxParser<R> {
                     match name.as_ref() {
                         "w:fldChar" => {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
-                                instructions.follow(e, reader.get_ref(), budget)?;
+                                if current_paragraph_mut(&mut table_stack, &mut current_paragraph).is_some() {
+                                    instructions.follow(e, reader.get_ref(), &open_fields, budget)?;
+                                }
                                 apply_fld_char(
                                     e,
                                     &mut in_field_instruction,
@@ -4465,7 +4473,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             if current_run.is_some() && !in_run_property_change && move_from_depth == 0 =>
                         {
                             run_visibility.apply(e);
-                            run_hidden =
+                            run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
                         "w:b" | "w:i" | "w:u" | "w:strike" | "w:dstrike" | "w:vertAlign" | "w:sz" | "w:color"
@@ -4718,17 +4726,20 @@ impl<R: Read + Seek> DocxParser<R> {
                                     &mut revision_id_counter,
                                 );
                             }
-                            if let Some(run) = current_run.take()
+                            if let Some(mut run) = current_run.take()
                                 && move_from_depth == 0
                                 && !placeholder.active()
                             {
-                                if run_hidden {
-                                    paragraph_lost_hidden_run = true;
+                                if run_vanishes {
+                                    paragraph_lost_hidden_run |= !in_instruction;
                                 } else {
+                                    if in_instruction {
+                                        run.text.truncate(kept_run_text);
+                                    }
                                     push_run_to_current(&mut table_stack, &mut current_paragraph, run);
                                 }
                             }
-                            run_hidden = false;
+                            run_vanishes = false;
                         }
                         "w:p" => {
                             paragraph_mark_deleted = false;
@@ -4960,6 +4971,21 @@ impl<R: Read + Seek> DocxParser<R> {
                 }
                 Err(e) => return Err(e.into()),
                 _ => {}
+            }
+            // An instruction can start or end within a run, whose other text is kept.
+            if instructions.contain(reader.get_ref().len()) != in_instruction {
+                if in_instruction {
+                    if let Some(ref mut run) = current_run {
+                        run.text.truncate(kept_run_text);
+                    }
+                    // Nothing in it counts as contributed, also when it began before the `mc:Choice`.
+                    let before_choice = alternate_content.last().map_or(0, |a| a.content_before_choice);
+                    content_read = content_before_instruction.max(before_choice);
+                } else {
+                    kept_run_text = current_run.as_ref().map_or(0, |run| run.text.len());
+                    content_before_instruction = content_read;
+                }
+                in_instruction = !in_instruction;
             }
             buf.clear();
         }
@@ -6553,6 +6579,10 @@ mod tests {
     }
 
     fn parse_footnotes_xml(xml: &str) -> Vec<Note> {
+        parse_footnotes_with_budget(xml, &mut SecurityBudget::with_defaults()).unwrap()
+    }
+
+    fn parse_footnotes_with_budget(xml: &str, budget: &mut SecurityBudget) -> Result<Vec<Note>, DocxParseError> {
         let parser_struct = DocxParser {
             archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
             relationships: PartRelationships::default(),
@@ -6561,19 +6591,16 @@ mod tests {
             options: ParseOptions::default(),
         };
         let mut notes = Vec::new();
-        let mut budget = crate::security::SecurityBudget::with_defaults();
         let mut warnings = Vec::new();
-        parser_struct
-            .parse_notes(
-                xml,
-                &mut notes,
-                NoteType::Footnote,
-                &mut DocumentReferences::default(),
-                &mut budget,
-                &mut warnings,
-            )
-            .unwrap();
-        notes
+        parser_struct.parse_notes(
+            xml,
+            &mut notes,
+            NoteType::Footnote,
+            &mut DocumentReferences::default(),
+            budget,
+            &mut warnings,
+        )?;
+        Ok(notes)
     }
 
     #[test]
@@ -7655,7 +7682,7 @@ mod tests {
         let amount = field("MERGEFIELD Amount", &text_run("1500"));
         let other = field(
             "MERGEFIELD Other",
-            r#"<w:r><w:t>555</w:t><w:noBreakHyphen/><w:tab/><w:br/><w:sym w:font="Arial" w:char="0041"></w:sym></w:r>
+            r#"<w:r><w:t>555</w:t><w:noBreakHyphen/><w:tab/><w:br/><w:sym w:font="Arial" w:char="0041"/></w:r>
             <m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"#,
         );
         let compare = instruction_run(r#"> 1000 "high" "low""#);
@@ -7693,8 +7720,9 @@ mod tests {
         ];
         for split in 0..parts.len() {
             let (first, second) = parts.split_at(split);
-            let runs = format!("<w:r>{}</w:r><w:r>{}</w:r>", first.concat(), second.concat());
-            assert_eq!(parse_paragraph(&runs).to_text(), "Größe: high now", "split at {split}");
+            let run = |parts: &[&str]| format!("<w:r><w:rPr><w:b/></w:rPr>{}</w:r>", parts.concat());
+            let paragraph = parse_paragraph(&format!("{}{}", run(first), run(second)));
+            assert_eq!(paragraph.runs_to_markdown(), "**Größe: high now**", "split at {split}");
         }
     }
 
@@ -7771,6 +7799,89 @@ mod tests {
             try_parse_xml_with_budget(&paragraph(&equation), &mut budget(10_000, 16)),
             Err(DocxParseError::SecurityLimit(_))
         ));
+    }
+
+    #[test]
+    fn a_field_outside_of_a_paragraph_does_not_read_ahead() {
+        let note = format!(
+            r#"<w:footnote w:id="2"><w:p>{}</w:p>{FIELD_BEGIN}</w:footnote>"#,
+            text_run("x")
+        );
+        let xml = format!("<w:footnotes>{}</w:footnotes>", note.repeat(10));
+        let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits {
+            max_iterations: 200,
+            ..Default::default()
+        });
+        assert_eq!(parse_footnotes_with_budget(&xml, &mut budget).unwrap().len(), 10);
+    }
+
+    #[test]
+    fn a_field_instruction_keeps_the_limits_for_tokens_and_depth() {
+        let limits = crate::security::SecurityLimits {
+            max_iterations: 90,
+            max_nesting_depth: 16,
+            max_entity_length: 8,
+            ..Default::default()
+        };
+        let error = |instruction: &str| {
+            let xml = wrap_body(&format!(
+                "<w:p>{FIELD_BEGIN}{instruction}{FIELD_SEPARATE}{FIELD_END}</w:p>"
+            ));
+            match try_parse_xml_with_budget(&xml, &mut SecurityBudget::from_limits(&limits)) {
+                Err(DocxParseError::SecurityLimit(message)) => message,
+                other => panic!("{other:?}"),
+            }
+        };
+        let token = error(&field("REF x", &text_run("123456789")));
+        assert_eq!(token, SecurityError::EntityTooLong { length: 9, max: 8 }.to_string());
+        // Reading ahead stops at the depth limit, not when it runs out of iterations, and what follows
+        // the paragraph is as deep as before.
+        let nested = |depth| format!("{}{}", "<w:x>".repeat(depth), "</w:x>".repeat(depth));
+        let next = format!("{FIELD_SEPARATE}{FIELD_END}</w:p>{}<w:p>", nested(15));
+        for instruction in [nested(100), next] {
+            let too_deep = SecurityError::NestingTooDeep { depth: 17, max: 16 };
+            assert_eq!(error(&instruction), too_deep.to_string(), "{instruction}");
+        }
+    }
+
+    /// A deleted `end` closes the inner field, as it does for its link, but a deleted `begin` opens none.
+    #[test]
+    fn a_field_in_an_instruction_can_have_its_end_in_a_deletion() {
+        let deleted = |mark: &str| format!(r#"<w:del w:id="1" w:author="A">{mark}</w:del>"#);
+        let inner = format!("{FIELD_BEGIN}{FIELD_SEPARATE}{}", text_run("1500"));
+        let result = text_run("high");
+        for inner in [
+            format!("{inner}{}", deleted(FIELD_END)),
+            format!("{inner}{FIELD_END}{}", deleted(FIELD_BEGIN)),
+        ] {
+            let paragraph = parse_paragraph(&format!("{FIELD_BEGIN}{inner}{FIELD_SEPARATE}{result}{FIELD_END}"));
+            assert_eq!(paragraph.to_text(), "high", "{inner}");
+        }
+    }
+
+    /// The paragraph stays, unlike one that is left empty by hidden text.
+    #[test]
+    fn an_insertion_in_an_instruction_keeps_its_revision_text() {
+        let inserted = format!(r#"<w:ins w:id="7" w:author="A">{}</w:ins>"#, text_run("1500"));
+        let inner = field("REF x", &inserted);
+        let doc = parse_xml(&wrap_body(&format!(
+            "<w:p>{FIELD_BEGIN}{inner}{FIELD_SEPARATE}{FIELD_END}</w:p>"
+        )));
+        assert_eq!(doc.paragraphs.len(), 1);
+        assert_eq!(doc.paragraphs[0].to_text(), "");
+        let added = crate::types::revisions::DiffLine::Added("1500".to_string());
+        assert_eq!(doc.revisions[0].delta.content, [added]);
+    }
+
+    #[test]
+    fn a_result_does_not_get_the_link_of_a_field_in_the_instruction() {
+        let start = instruction_run("IF");
+        let inner = field(r#"HYPERLINK "https://a.example""#, &text_run("5"));
+        let result = text_run("high");
+        let paragraph = parse_paragraph(&format!(
+            "{FIELD_BEGIN}{start}{inner}{FIELD_SEPARATE}{result}{FIELD_END}"
+        ));
+        assert_eq!(links(&paragraph), [("high", None)]);
     }
 
     #[test]
@@ -10115,6 +10226,25 @@ mod tests {
             );
             assert_eq!(doc.paragraphs[0].to_text(), "fallback", "{hidden}");
         }
+    }
+
+    /// A field can begin before the choice, but nothing in the fallback belongs to a field outside of it.
+    #[test]
+    fn a_field_is_matched_with_the_choice_and_not_with_the_fallback() {
+        let choice_and_fallback = |choice: &str, fallback: &str| {
+            format!(
+                "<mc:AlternateContent><mc:Choice>{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"
+            )
+        };
+        let inner = field("REF x", &text_run("3"));
+        let backup = format!("{FIELD_SEPARATE}{}", text_run("backup"));
+        let button = choice_and_fallback(&inner, &backup);
+        let paragraph = parse_paragraph(&format!("{FIELD_BEGIN}{button}{FIELD_END}"));
+        assert_eq!(paragraph.to_text(), "3");
+
+        let result = choice_and_fallback(&format!("{FIELD_SEPARATE}{}", text_run("high")), &backup);
+        let paragraph = parse_paragraph(&format!("{FIELD_BEGIN}{inner}{result}{FIELD_END}"));
+        assert_eq!(paragraph.to_text(), "high");
     }
 
     #[test]
