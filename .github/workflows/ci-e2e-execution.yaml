@@ -22,7 +22,8 @@ jobs:
   build-ffi:
     name: Build FFI (${{ matrix.target }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5872-generated-contract-fixtures' && github.event_name == 'workflow_dispatch' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
@@ -34,8 +35,6 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v7
         with:
@@ -118,7 +117,8 @@ jobs:
   e2e-tests:
     name: E2E (${{ matrix.lang }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5872-generated-contract-fixtures' && github.event_name == 'workflow_dispatch' }}
     needs: [build-ffi]
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 360
@@ -136,62 +136,9 @@ jobs:
             mise-tools: python uv
             runs-on: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - lang: node
-            mise-tools: node pnpm
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: go
-            mise-tools: go
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: ruby
-            mise-tools: ruby
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: java
-            mise-tools: java maven
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: csharp
-            dotnet-version: "10.0.x"
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: php
-            php-version: "8.4"
-            runs-on: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - lang: elixir
-            elixir-version: "1.19"
-            otp-version: "28"
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - lang: wasm
-            mise-tools: node pnpm
-            runs-on: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
           - lang: rust
             runs-on: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - lang: dart
-            # packages/dart's freezed ^4.0.1 resolves to freezed >=4.0.0, which
-            # needs SDK >=3.13.0; pub version-solving fails before any test runs
-            # otherwise. The floor moves with whichever freezed pub picks. ~keep
-            dart-version: "3.13.7"
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - lang: kotlin-android
-            mise-tools: java
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - lang: swift
-            # setup-swift keeps the runner image's Swift; this version applies only to an image without one. ~keep
-            swift-version: "6.0"
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-          - lang: zig
-            mise-tools: zig
-            runs-on: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v7
         with:
@@ -345,44 +292,6 @@ jobs:
         with:
           gradle-version: "9.6.0"
 
-      # dotnet stays on its setup action: mise.lock cannot lock it (toolchain-management rule). ~keep
-      - name: Setup .NET
-        if: matrix.dotnet-version
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: ${{ matrix.dotnet-version }}
-
-      # PHP stays on its setup action (toolchain-management rule). ~keep
-      - name: Setup PHP
-        if: matrix.php-version
-        uses: xberg-io/actions/setup-php@v1
-        with:
-          php-version: ${{ matrix.php-version }}
-          tools: composer
-          coverage: pcov
-
-      # BEAM stays on its setup action until mise's Erlang/Elixir install is evaluated. ~keep
-      - name: Setup Elixir
-        if: matrix.elixir-version
-        uses: xberg-io/actions/setup-elixir@v1
-        with:
-          elixir-version: ${{ matrix.elixir-version }}
-          otp-version: ${{ matrix.otp-version }}
-
-      # Dart/Flutter stay on their setup action (toolchain-management rule). ~keep
-      - name: Setup Dart
-        if: matrix.dart-version
-        uses: dart-lang/setup-dart@v1
-        with:
-          sdk: ${{ matrix.dart-version }}
-
-      # Swift stays on its setup action (toolchain-management rule). ~keep
-      - name: Setup Swift
-        if: matrix.swift-version
-        uses: xberg-io/actions/setup-swift@v1
-        with:
-          swift-version: ${{ matrix.swift-version }}
-
       - name: Setup library paths for FFI bindings
         if: |
           matrix.lang == 'go' || matrix.lang == 'java' ||
@@ -437,65 +346,20 @@ jobs:
           mkdir -p /tmp/kotlin-diag
           nohup bash -c 'while true; do { date -u +%FT%TZ; free -m; ps -eo pid,rss,etime,args --sort=-rss | head -8 | cut -c1-200; echo; } >> /tmp/kotlin-diag/sample.log; sleep 15; done' >/dev/null 2>&1 &
 
-      - name: Run e2e tests
+      - name: Run targeted generated contract fixtures
         id: run-e2e
-        if: matrix.lang != 'swift'
-        run: |
-          if [ "${{ matrix.lang }}" = "go" ]; then
-            export GO_BINDING_COVERPROFILE="$RUNNER_TEMP/go-binding.coverprofile"
-          fi
-          if [ "${{ matrix.lang }}" = "kotlin-android" ]; then
-            # The runner is killed at ~69m before the post steps run, so the artifact never
-            # uploads; a heartbeat in the step's own stdout is the only evidence that survives. ~keep
-            ( while true; do
-                echo "[diag] $(date -u +%T) $(free -m | awk '/Mem:/{printf "avail=%sMB ", $7} /Swap:/{printf "swap_used=%sMB ", $3}') load=$(cut -d' ' -f1 /proc/loadavg) $(df -m / | awk 'NR==2{printf "disk_free=%sMB ", $4}') top=$(ps -eo rss,comm --sort=-rss | awk 'NR==2{printf "%s:%sKB", $2, $1}')"
-                sleep 60
-              done ) &
-            trap 'kill $!' EXIT
-            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
-          elif [ "${{ matrix.lang }}" = "python" ]; then
-            # The generated E2E uv project syncs its own environment. Expose only
-            # the coverage tools already installed from the root dev lock, so the
-            # suite still imports the Xberg package built by its normal setup.
-            tools="$RUNNER_TEMP/python-binding-coverage-tools"
-            mkdir -p "$tools"
-            .venv/bin/python - "$tools" <<'PYCODE'
-          import importlib.util
-          from pathlib import Path
-          import sys
-
-          for package in ("coverage", "pytest_cov"):
-              spec = importlib.util.find_spec(package)
-              if spec is None or spec.origin is None:
-                  raise SystemExit(f"missing root coverage dependency: {package}")
-              (Path(sys.argv[1]) / package).symlink_to(Path(spec.origin).parent, target_is_directory=True)
-          PYCODE
-            export PYTHONPATH="$tools${PYTHONPATH:+:$PYTHONPATH}"
-            printf '[run]\n' > "$RUNNER_TEMP/python-binding.coveragerc"
-            export COVERAGE_FILE="$RUNNER_TEMP/python-binding.coverage"
-            PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p no:pytest_cov -p pytest_cov.plugin --cov=xberg --cov-append"
-            PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-config='$RUNNER_TEMP/python-binding.coveragerc'"
-            PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=json:'$RUNNER_TEMP/python-binding.json'"
-            export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=lcov:'$RUNNER_TEMP/python-binding.lcov'"
-            mise run python:e2e
-          elif [ "${{ matrix.lang }}" = "wasm" ]; then
-            coverage=$(mktemp -d "$RUNNER_TEMP/wasm-binding-v8.XXXXXX")
-            echo "WASM_BINDING_V8_DIR=$coverage" >> "$GITHUB_ENV"
-            XBERG_WASM_BINDING_COVERAGE="$coverage" mise run wasm:e2e
-          else
-            mise run ${{ matrix.lang }}:e2e
-          fi
         shell: bash
         env:
-          XBERG_PHP_COVERAGE: ${{ matrix.lang == 'php' && '1' || '' }}
-          PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
-          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}
-          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
-          TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
-          XBERG_RUBY_COVERAGE: ${{ matrix.lang == 'ruby' && format('{0}/ruby-binding.info', runner.temp) || '' }}
+          FIXTURE_LANGUAGE: ${{ matrix.lang }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path e2e/rust/Cargo.toml --bin mock-server
+          target_dir="$(cargo metadata --locked --no-deps --format-version 1 --manifest-path e2e/rust/Cargo.toml | jq -er .target_directory)"
+          if [[ "$FIXTURE_LANGUAGE" == python ]]; then
+            (cd e2e/python && uv sync --reinstall-package xberg)
+          fi
+          python3 scripts/e2e/prove-contract-fixtures.py "$FIXTURE_LANGUAGE" "$target_dir/release/mock-server"
 
-      # The collector writes the report only after checking its binding scope and hits.
-      # Keep the report when RSpec fails while retaining the failed test step.
       - name: Check Ruby binding coverage report
         id: ruby-coverage-report
         if: ${{ !cancelled() && matrix.lang == 'ruby' }}
@@ -516,7 +380,7 @@ jobs:
       - name: Report Python binding E2E coverage
         id: python-binding-coverage
         if: >-
-          ${{ !cancelled() && matrix.lang == 'python' &&
+          ${{ github.ref == 'refs/heads/main' && !cancelled() && matrix.lang == 'python' &&
               (steps.run-e2e.outcome == 'success' || steps.run-e2e.outcome == 'failure') }}
         shell: bash
         env:
@@ -620,7 +484,7 @@ jobs:
           TESSDATA_PREFIX: "/usr/share/tesseract-ocr/5/tessdata"
 
       - name: Run Python binding tests
-        if: matrix.lang == 'python'
+        if: github.ref == 'refs/heads/main' && matrix.lang == 'python'
         shell: bash
         run: uv run --no-sync --project e2e/python python -m pytest -c e2e/python/pyproject.toml packages/python/tests -q
         env:

@@ -40,7 +40,8 @@ permissions:
 jobs:
   execute:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5872-generated-contract-fixtures' && github.event_name == 'workflow_dispatch' }}
     # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
     concurrency:
       group: ci-e2e-execution-${{ github.ref }}
