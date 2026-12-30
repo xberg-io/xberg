@@ -3260,7 +3260,13 @@ impl PdfDocument {
                 self.combine_content_array(contents_array, page_index, generation)?
             } else {
                 let decoded = self.decode_stream_with_encryption(&contents, contents_ref_val);
-                self.check_page_content(page_index, generation, Some(contents_ref_val), &contents, decoded.is_ok());
+                self.check_page_content(
+                    page_index,
+                    generation,
+                    Some(contents_ref_val),
+                    &contents,
+                    decoded.is_ok(),
+                );
                 decoded?
             }
         } else if let Some(contents_array) = contents_ref.as_array() {
@@ -3322,7 +3328,13 @@ impl PdfDocument {
                         .inspect_err(|_| self.note_unreadable_content(page_index, generation))
                         .and_then(|content_obj| {
                             let decoded = self.decode_stream_with_encryption(&content_obj, ref_val);
-                            self.check_page_content(page_index, generation, Some(ref_val), &content_obj, decoded.is_ok());
+                            self.check_page_content(
+                                page_index,
+                                generation,
+                                Some(ref_val),
+                                &content_obj,
+                                decoded.is_ok(),
+                            );
                             decoded
                         });
                     let entry = self

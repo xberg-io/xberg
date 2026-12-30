@@ -1,6 +1,6 @@
 //! The vertically separated groups of table words that each become one table.
 
-use crate::ocr::table::{TableWords, shading_mark_keep_mask};
+use crate::ocr::table::{TableWords, shading_mark_keep_mask, word_region_bounds};
 use crate::table_core::{
     HocrWord, cluster_word_indices_into_table_regions, detect_rows, find_row_index, median_word_height,
 };
@@ -53,10 +53,11 @@ pub(super) fn is_small_aligned_value_grid(words: &[HocrWord], row_threshold_rati
     let height = median_word_height(words).max(1);
     let aligned = (0..2).all(|column| {
         let (top, bottom) = (bands[0][column], bands[1][column]);
-        top.left.abs_diff(bottom.left) <= height / 2
-            || top.right().abs_diff(bottom.right()) <= height / 2
+        top.left.abs_diff(bottom.left) <= height / 2 || top.right().abs_diff(bottom.right()) <= height / 2
     });
-    let separated = bands.iter().all(|row| row[1].left.saturating_sub(row[0].right()) >= height);
+    let separated = bands
+        .iter()
+        .all(|row| row[1].left.saturating_sub(row[0].right()) >= height);
     let labels = bands[0].iter().all(|word| word.text.chars().any(char::is_alphabetic));
     let values = bands[1].iter().all(|word| word.text.chars().any(char::is_alphanumeric))
         && bands[1].iter().any(|word| crate::table_core::text_is_value(&word.text));
@@ -220,12 +221,7 @@ impl TableRegion {
     /// outside the table is picked by the centres of the same boxes, so every word of the table
     /// falls inside it. ~keep
     pub(super) fn bounding_box(&self) -> OcrTableBoundingBox {
-        OcrTableBoundingBox {
-            left: self.read_boxes.iter().map(|w| w.left).min().unwrap_or(0),
-            top: self.read_boxes.iter().map(|w| w.top).min().unwrap_or(0),
-            right: self.read_boxes.iter().map(|w| w.right()).max().unwrap_or(0),
-            bottom: self.read_boxes.iter().map(|w| w.bottom()).max().unwrap_or(0),
-        }
+        word_region_bounds(&self.read_boxes)
     }
 }
 

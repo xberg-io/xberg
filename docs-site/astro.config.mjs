@@ -302,6 +302,10 @@ export default defineConfig({
                 label: "Batch Examples (prototype)",
                 slug: "reference/examples/batch",
               },
+              {
+                label: "Polygon Annotations in C",
+                slug: "reference/examples/c-polygon-annotations",
+              },
               { label: "Benchmarks", link: "https://xberg.io/benchmarks" },
             ],
           },

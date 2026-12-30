@@ -13,7 +13,8 @@ The supported API is the items re-exported at the crate root and the modules `co
 `diagnostics`, `document`, `elements`, `error`, `extractors`, `fonts`, `geometry`, `layout`,
 `limits`, `object`, `optional_content`, `pipeline`, `rendering`, `structure`, `text` and `xfa`.
 Semantic versioning covers these. `#[doc(hidden)]` modules and items are public for `xberg`, tests
-and fuzz targets, and can change in any release.
+and fuzz targets, and can change in any release. Import annotation, outline, and structured page
+types from the crate root.
 
 ## What it does
 

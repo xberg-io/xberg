@@ -816,7 +816,11 @@ impl GraphicsStateStack {
     /// Whether this many nested saves can be made without using the overflow state.
     pub(crate) fn has_save_capacity(&self, additional: usize) -> bool {
         self.overflow == 0
-            && self.stack.len().checked_add(additional).is_some_and(|depth| depth <= MAX_GRAPHICS_STATE_DEPTH)
+            && self
+                .stack
+                .len()
+                .checked_add(additional)
+                .is_some_and(|depth| depth <= MAX_GRAPHICS_STATE_DEPTH)
     }
 }
 

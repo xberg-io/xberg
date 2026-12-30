@@ -74,26 +74,38 @@ fn shading_pixel_budget(pixmap: &Pixmap) -> u64 {
 /// renderer so mesh colours travel the standard §8.6 resolution path.
 pub(crate) type ColorResolver<'a> = dyn Fn(&[f32]) -> Option<(f32, f32, f32, f32)> + 'a;
 
+type MeshColorMapper<'a> = dyn Fn(&[f32]) -> (f32, f32, f32, f32) + 'a;
+
+/// The resolved shading dictionary and the document that owns its stream and functions.
+pub(crate) struct MeshShadingSource<'a> {
+    pub(crate) dictionary: &'a HashMap<String, Object>,
+    pub(crate) object: &'a Object,
+    pub(crate) shading_type: i64,
+    pub(crate) document: &'a PdfDocument,
+}
+
 /// Entry point invoked from the `sh`/`render_shading` dispatcher for
 /// shading types tiny-skia cannot express as a gradient shader.
 ///
-/// `shading` is the shading dictionary; `shading_obj` is the full resolved
-/// object (a stream for Types 4–7, whose bytes carry the geometry).
+/// For Types 4–7, the source object carries the geometry stream.
 /// `transform` maps shading space to device space. `resolve_color` maps
 /// colour-space components to RGBA. Returns `Ok(())` in every non-fatal
 /// case — an unsupported bit depth or malformed stream logs and paints
 /// nothing rather than erroring.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_mesh_shading(
     pixmap: &mut Pixmap,
-    shading: &HashMap<String, Object>,
-    shading_obj: &Object,
-    shading_type: i64,
+    source: MeshShadingSource<'_>,
     transform: Transform,
-    doc: &PdfDocument,
     clip_mask: Option<&Mask>,
     resolve_color: &ColorResolver<'_>,
 ) -> Result<()> {
+    let MeshShadingSource {
+        dictionary: shading,
+        object: shading_obj,
+        shading_type,
+        document: doc,
+    } = source;
+
     // The optional `/Function` remaps a single parametric value carried by
     // each vertex/patch corner (or, for Type 1, the 2-D domain point) into
     // the shading colour space's components. When absent the stream carries
@@ -607,7 +619,7 @@ fn render_patches(
     is_tensor: bool,
     transform: Transform,
     clip_mask: Option<&Mask>,
-    to_rgba: &dyn Fn(&[f32]) -> (f32, f32, f32, f32),
+    to_rgba: &MeshColorMapper<'_>,
     pixel_budget: &mut u64,
 ) {
     let (w, h) = (pixmap.width() as f32, pixmap.height() as f32);
@@ -645,7 +657,7 @@ fn render_patches(
         let n = ((extent / 16.0).ceil() as usize).clamp(1, MAX_SUBDIV);
 
         // Precompute grid nodes: device point + bilinear RGBA per (i, j). ~keep
-        let node = |i: usize, j: usize| -> ((f32, f32), (f32, f32, f32, f32)) {
+        let node = |i: usize, j: usize| -> ColoredVertex {
             let s = i as f32 / n as f32;
             let t = j as f32 / n as f32;
             let sp = if is_tensor {
@@ -703,7 +715,7 @@ fn render_function_based(
     shading: &HashMap<String, Object>,
     transform: Transform,
     clip_mask: Option<&Mask>,
-    to_rgba: &dyn Fn(&[f32]) -> (f32, f32, f32, f32),
+    to_rgba: &MeshColorMapper<'_>,
     pixel_budget: &mut u64,
 ) -> Result<()> {
     // Domain [x0 x1 y0 y1], default [0 1 0 1]. ~keep
@@ -746,7 +758,7 @@ fn render_function_based(
     let n = (extent.ceil() as usize).clamp(2, MAX_TYPE1_GRID);
 
     // Precompute the (device point, RGBA) grid. ~keep
-    let mut grid: Vec<((f32, f32), (f32, f32, f32, f32))> = Vec::with_capacity((n + 1) * (n + 1));
+    let mut grid: Vec<ColoredVertex> = Vec::with_capacity((n + 1) * (n + 1));
     for i in 0..=n {
         for j in 0..=n {
             let u = dx0 + (dx1 - dx0) * (i as f32 / n as f32);
@@ -777,7 +789,7 @@ fn rasterize_raw_triangles(
     tris: &[[RawVertex; 3]],
     transform: Transform,
     clip_mask: Option<&Mask>,
-    to_rgba: &dyn Fn(&[f32]) -> (f32, f32, f32, f32),
+    to_rgba: &MeshColorMapper<'_>,
     pixel_budget: &mut u64,
 ) {
     for tri in tris {
@@ -813,7 +825,7 @@ fn bbox_intersects_canvas(corners: &[Pt], w: f32, h: f32) -> bool {
     minx <= w && maxx >= 0.0 && miny <= h && maxy >= 0.0
 }
 
-type ColoredVertex = ((f32, f32), (f32, f32, f32, f32));
+type ColoredVertex = (Pt, (f32, f32, f32, f32));
 
 /// Barycentric-interpolated triangle fill directly into the pixmap's
 /// premultiplied RGBA buffer, honouring the clip mask. Colours are
@@ -1679,11 +1691,13 @@ mod tests {
         };
         render_mesh_shading(
             &mut pixmap,
-            &shading,
-            &Object::Dictionary(shading.clone()),
-            1,
+            MeshShadingSource {
+                dictionary: &shading,
+                object: &Object::Dictionary(shading.clone()),
+                shading_type: 1,
+                document: &doc,
+            },
             Transform::identity(),
-            &doc,
             None,
             &resolve,
         )

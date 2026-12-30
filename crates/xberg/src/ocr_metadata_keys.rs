@@ -96,6 +96,40 @@ pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY: &str = "ocr_sour
 /// Compatibility object for the first entry of `ocr_source_strip_original_frames`.
 pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY: &str = "ocr_source_strip_original_frame";
 
+/// Public table metadata for the retained tables of a read. Word-based backends report
+/// the first retained grid; other backends can publish the count alone.
+pub(crate) fn table_grid_metadata(table_count: u32, first_cells: Option<&[Vec<String>]>) -> crate::types::OcrMetadata {
+    crate::types::OcrMetadata {
+        table_count,
+        table_rows: first_cells.map(|rows| rows.len() as u32),
+        table_cols: first_cells.and_then(|rows| rows.first()).map(|row| row.len() as u32),
+        ..Default::default()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn table_grid_metadata_reports_the_first_grid_or_the_count_alone() {
+    let first_cells = vec![
+        vec!["Item".into(), "Qty".into()],
+        vec!["Bolt".into(), "4".into(), "extra".into()],
+    ];
+    let word_based = table_grid_metadata(3, Some(&first_cells));
+    assert_eq!(
+        (word_based.table_count, word_based.table_rows, word_based.table_cols),
+        (3, Some(2), Some(2))
+    );
+
+    let count_only = table_grid_metadata(3, None);
+    let public = serde_json::to_value(count_only).expect("serialize OCR metadata");
+    assert_eq!(public["table_count"], 3);
+    assert!(public.get("table_rows").is_none());
+    assert!(public.get("table_cols").is_none());
+
+    let empty = table_grid_metadata(0, None);
+    assert_eq!((empty.table_count, empty.table_rows, empty.table_cols), (0, None, None));
+}
+
 /// The metadata of one OCR page read by a backend that takes encoded image bytes: the table count,
 /// `ocr_used` and the image dimensions. Dimensions that cannot be read from the header are left out.
 #[cfg(any(
@@ -109,10 +143,10 @@ pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY: &str = "ocr_sourc
 ))]
 pub(crate) fn ocr_page_metadata(image_bytes: &[u8], table_count: u32) -> crate::types::Metadata {
     let mut metadata = crate::types::Metadata {
-        format: Some(crate::types::FormatMetadata::Ocr(crate::types::OcrMetadata {
+        format: Some(crate::types::FormatMetadata::Ocr(table_grid_metadata(
             table_count,
-            ..Default::default()
-        })),
+            None,
+        ))),
         ocr_used: true,
         ..Default::default()
     };
@@ -148,9 +182,20 @@ mod tests {
             .write_to(&mut png, image::ImageFormat::Png)
             .expect("encode a 3x2 PNG");
 
-        let metadata = ocr_page_metadata(png.get_ref(), 0);
+        let metadata = ocr_page_metadata(png.get_ref(), 2);
 
         assert!(metadata.ocr_used);
+        let Some(crate::types::FormatMetadata::Ocr(table_metadata)) = metadata.format else {
+            panic!("expected OCR metadata");
+        };
+        assert_eq!(
+            (
+                table_metadata.table_count,
+                table_metadata.table_rows,
+                table_metadata.table_cols
+            ),
+            (2, None, None)
+        );
         assert_eq!(
             metadata.additional.get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
             Some(&serde_json::json!(3))

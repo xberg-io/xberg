@@ -788,16 +788,33 @@ fn marker_prefix<'a>(line: &Line, proposed: &'a [WordReading]) -> Option<&'a Wor
     let first = line.words.first()?;
     if is_list_marker_token(&first.text)
         || !is_list_marker_token(&marker.text)
-        || proposed_body.len() != line.words.len()
-        || !proposed_body
-            .iter()
-            .zip(&line.words)
-            .all(|(after, before)| words_coincide(after, before))
+        || !marker_body_matches(proposed_body, &line.words)
         || alphabetic_words(&line.text) == 0
     {
         return None;
     }
     marker_precedes(marker, first).then_some(marker)
+}
+
+/// Match each original word in place. On a long, identical line the other word boxes can establish
+/// ownership even if one retry box is displaced. No retry body word is copied into the output.
+fn marker_body_matches(proposed: &[WordReading], original: &[WordReading]) -> bool {
+    const MIN_WORDS_FOR_ONE_DISPLACED_BOX: usize = 12;
+    if proposed.len() != original.len() {
+        return false;
+    }
+    let allowed_displacements = usize::from(original.len() >= MIN_WORDS_FOR_ONE_DISPLACED_BOX);
+    let mut displacements = 0;
+    for (after, before) in proposed.iter().zip(original) {
+        if !after.text.eq_ignore_ascii_case(&before.text) {
+            return false;
+        }
+        displacements += usize::from(!word_boxes_coincide(after, before));
+        if displacements > allowed_displacements {
+            return false;
+        }
+    }
+    true
 }
 
 fn marker_precedes(marker: &WordReading, first: &WordReading) -> bool {
@@ -1260,6 +1277,42 @@ mod tests {
     /// The text of a read, one paragraph per line as the processor flattens it.
     fn text_of(lines: &[([u32; 4], u32, &str)]) -> String {
         lines.iter().map(|(_, _, text)| *text).collect::<Vec<_>>().join("\n\n")
+    }
+
+    #[test]
+    fn healthy_marker_prefix_requires_a_long_exact_body_for_one_displaced_box() {
+        let body = "Members who lend a tool should return it before the end of Sunday";
+        let hocr = hocr(&[([40, 20, 300, 30], 82, body)]);
+        let original = Line::from(&hocr_line_summaries(&hocr, None, None)[0]);
+        let mut marker = original.words[0].clone();
+        marker.text = "e.".to_owned();
+        marker.bbox = [25, 20, 37, 30];
+        let exact: Vec<_> = std::iter::once(marker).chain(original.words.iter().cloned()).collect();
+
+        let mut one_displaced = exact.clone();
+        one_displaced[5].bbox = [115, 30, 130, 41];
+        assert!(!word_boxes_coincide(&one_displaced[5], &original.words[4]));
+        assert!(marker_prefix(&original, &one_displaced).is_some());
+
+        let mut two_displaced = one_displaced.clone();
+        two_displaced[6].bbox = [135, 30, 150, 41];
+        assert!(marker_prefix(&original, &two_displaced).is_none());
+
+        let mut changed_word = one_displaced.clone();
+        changed_word[5].text.push('.');
+        assert!(marker_prefix(&original, &changed_word).is_none());
+
+        let mut repeated_on_another_line = exact;
+        for word in &mut repeated_on_another_line[1..] {
+            word.bbox[1] += 20;
+            word.bbox[3] += 20;
+        }
+        assert!(marker_prefix(&original, &repeated_on_another_line).is_none());
+
+        let short = &original.words[..4];
+        let mut weak_short_match = short.to_vec();
+        weak_short_match[2].bbox = [80, 31, 100, 40];
+        assert!(!marker_body_matches(&weak_short_match, short));
     }
 
     #[test]

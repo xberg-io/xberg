@@ -5,8 +5,7 @@
 //! document is object number 6. Both routes to a destination are covered —
 //! a `/A` GoTo action and a direct `/Dest` entry.
 
-use xberg_native_pdf::PdfDocument;
-use xberg_native_pdf::annotations::{LinkAction, LinkDestination};
+use xberg_native_pdf::{LinkAction, LinkDestination, PdfDocument};
 
 fn two_page_link_pdf() -> Vec<u8> {
     let content: &[u8] = b"BT /F1 12 Tf 20 100 Td (Page One) Tj ET";

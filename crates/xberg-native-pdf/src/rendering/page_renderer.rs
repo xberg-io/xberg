@@ -557,6 +557,14 @@ struct PaintModulatorContext<'a> {
     knockout_coverage: Option<&'a [u8]>,
 }
 
+#[derive(Clone, Copy)]
+struct ImagePaintReplay<'a> {
+    transform: Transform,
+    gs: &'a GraphicsState,
+    doc: &'a PdfDocument,
+    clip: Option<&'a tiny_skia::Mask>,
+}
+
 /// Pre-paint snapshots consumed by `PageRenderer::apply_paint_modulators`.
 /// This is the cadence shared by the combo path ops (`B`/`b`/`B*`/`b*`),
 /// text-showing (`Tj`/`'`/`"`/`TJ`), `Do`, and `sh`. ~keep
@@ -1770,6 +1778,12 @@ impl PageRenderer {
             return;
         };
         let budgeted = self.source_image_budget.is_some();
+        let replay = ImagePaintReplay {
+            transform,
+            gs,
+            doc,
+            clip: clip_mask,
+        };
         let mut last_paint = None;
         let mut named = [false; 4];
         for (colorant, name) in plan.colorants.iter().enumerate() {
@@ -1781,15 +1795,7 @@ impl PageRenderer {
             else {
                 return;
             };
-            let Some(paint) = self.rasterise_image_object_paint(
-                &single,
-                (single_ref, image_ref),
-                transform,
-                gs,
-                doc,
-                clip_mask,
-                false,
-            ) else {
+            let Some(paint) = self.rasterise_image_object_paint(&single, (single_ref, image_ref), replay, false) else {
                 return;
             };
             if let Some(shape) = shape {

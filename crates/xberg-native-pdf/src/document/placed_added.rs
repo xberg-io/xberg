@@ -448,9 +448,10 @@ fn has_run_advances(span: &TextSpan, glyphs: &[TextChar]) -> bool {
     let widths = span.char_widths.len() == count && span.char_widths.iter().all(|width| width.is_finite());
     // Match the offset acceptance used by TextSpan::to_chars.
     let offsets = span.char_x_offsets.len() == count
-        && span.char_x_offsets.iter().all(|&x| {
-            x.is_finite() && x >= span.bbox.x - 0.5 && x <= span.bbox.x + span.bbox.width + 0.5
-        });
+        && span
+            .char_x_offsets
+            .iter()
+            .all(|&x| x.is_finite() && x >= span.bbox.x - 0.5 && x <= span.bbox.x + span.bbox.width + 0.5);
     span.bbox.x.is_finite()
         && span.bbox.y.is_finite()
         && span.bbox.width.is_finite()
