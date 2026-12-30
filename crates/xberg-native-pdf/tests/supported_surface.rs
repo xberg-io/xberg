@@ -17,10 +17,23 @@ use xberg_native_pdf::{
 };
 
 use xberg_native_pdf::{
-    content::Operator, document::parse_header, elements::ContentElement, error::Error as FacadeError,
-    extractors::TextExtractor, fonts::FontInfo, geometry::Rect, layout::TextSpan, limits::ResourceLimits as Limits,
-    object::Object, optional_content::ExcludedLayers, pipeline::TextPipeline, rendering::RenderOptions,
-    structure::StructureConverter, text::HyphenationHandler, xfa::XfaParser,
+    content::Operator,
+    diagnostics::{RenderDiagnostic, RenderDiagnosticKind, collect},
+    document::parse_header,
+    elements::ContentElement,
+    error::Error as FacadeError,
+    extractors::TextExtractor,
+    fonts::FontInfo,
+    geometry::Rect,
+    layout::TextSpan,
+    limits::ResourceLimits as Limits,
+    object::Object,
+    optional_content::ExcludedLayers,
+    pipeline::TextPipeline,
+    rendering::RenderOptions,
+    structure::StructureConverter,
+    text::HyphenationHandler,
+    xfa::XfaParser,
 };
 
 #[test]
