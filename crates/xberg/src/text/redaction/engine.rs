@@ -98,8 +98,11 @@ const HTML_REGEX_SIZE_LIMITS: [usize; 5] = [256, 512, 1024, 2048, 4096];
 
 /// Run pattern redaction (and optional NER-driven redaction) over `result` and
 /// rewrite every textual field. Populates `result.redaction_report`.
+/// Apply redaction during extraction when the result needs to be packaged as DOCX or PDF.
 pub async fn redact(result: &mut ExtractedDocument, config: &RedactionConfig) -> Result<()> {
-    redact_with_security_limits(result, config, &SecurityLimits::default(), &(), None).await
+    let limits = SecurityLimits::default();
+    validate_owned_redaction_input(result, &limits)?;
+    redact_with_security_limits(result, config, &limits, &(), None).await
 }
 
 /// Redact an owned document using a JSON array or JSON Lines payload from an external inspection engine.
@@ -107,6 +110,8 @@ pub async fn redact(result: &mut ExtractedDocument, config: &RedactionConfig) ->
 /// The payload is parsed in Rust so vendor aliases and nested fields remain intact across language bindings.
 /// `offset_encoding` defaults to `unicode_code_points` and `max_findings` defaults to 10,000 when omitted.
 /// Unknown encodings return a validation error.
+/// A finished DOCX or PDF, including one in a child result, also returns a validation error.
+/// Use `extract_with_external_redaction` to apply findings before packaging.
 #[cfg_attr(feature = "alef-meta", alef(since = "1.3.1"))]
 pub async fn redact_external(
     document: ExtractedDocument,
@@ -135,6 +140,7 @@ pub(crate) async fn redact_external_with_findings(
 ) -> Result<ExtractedDocument> {
     let requested_limit = max_findings.unwrap_or(super::external::DEFAULT_MAX_FINDINGS);
     let default_limits = SecurityLimits::default();
+    validate_owned_redaction_input(&document, &default_limits)?;
     let security_limit = super::external::security_finding_limit(&default_limits);
     let effective_limit = security_limit.min(requested_limit as usize);
     if findings.len() > effective_limit {
@@ -232,12 +238,14 @@ pub async fn redact_capturing_rehydration_map(
     result: &mut ExtractedDocument,
     config: &RedactionConfig,
 ) -> Result<super::rehydration::RehydrationMap> {
+    let limits = SecurityLimits::default();
+    validate_owned_redaction_input(result, &limits)?;
     let counter = redact_counted(
         result,
         config,
         CompiledExternalFindings::default(),
         true,
-        (&(), &SecurityLimits::default()),
+        (&(), &limits),
         None,
     )
     .await?;
@@ -259,17 +267,12 @@ pub fn redact_with_entities(
     config: &RedactionConfig,
     entities: &[Entity],
 ) -> Result<()> {
+    let limits = SecurityLimits::default();
+    validate_owned_redaction_input(result, &limits)?;
     config.validate()?;
-    let configured = compile_configured_findings(&result.content, config, &SecurityLimits::default())?;
+    let configured = compile_configured_findings(&result.content, config, &limits)?;
     let external_terms = NerTerms::build(with_decoded_forms(&result.content, configured.terms))?;
-    redact_pass(
-        result,
-        config,
-        entities,
-        &external_terms,
-        true,
-        (&(), &SecurityLimits::default()),
-    )?;
+    redact_pass(result, config, entities, &external_terms, true, (&(), &limits))?;
     Ok(())
 }
 
@@ -519,13 +522,31 @@ fn redact_pass(
     Ok(pass.counter)
 }
 
-pub(crate) fn validate_nested_markup(doc: &ExtractedDocument, max_iterations: usize) -> Result<()> {
-    let mut remaining = max_iterations;
-    reject_nested_markup(doc, 0, &mut remaining)
+pub(crate) fn validate_owned_redaction_input(doc: &ExtractedDocument, limits: &SecurityLimits) -> Result<()> {
+    let mut remaining = limits.max_iterations;
+    validate_redaction_tree(doc, 0, &mut remaining, true)
 }
 
-fn reject_nested_markup(doc: &ExtractedDocument, depth: usize, remaining: &mut usize) -> Result<()> {
-    if let Some(FormatMetadata::Code(code)) = &doc.metadata.format
+pub(crate) fn validate_nested_markup(doc: &ExtractedDocument, max_iterations: usize) -> Result<()> {
+    let mut remaining = max_iterations;
+    validate_redaction_tree(doc, 0, &mut remaining, false)
+}
+
+fn validate_redaction_tree(
+    doc: &ExtractedDocument,
+    depth: usize,
+    remaining: &mut usize,
+    reject_packages: bool,
+) -> Result<()> {
+    if reject_packages
+        && crate::plugins::registry::holds_encoded_package(doc.metadata.output_format.as_deref(), &doc.content)
+    {
+        return Err(crate::XbergError::validation(
+            "Cannot redact a packaged document; apply redaction before generating the DOCX or PDF",
+        ));
+    }
+    if !reject_packages
+        && let Some(FormatMetadata::Code(code)) = &doc.metadata.format
         && code
             .data
             .as_ref()
@@ -561,7 +582,7 @@ fn reject_nested_markup(doc: &ExtractedDocument, depth: usize, remaining: &mut u
                 "Nested Djot redaction requires verified renderer output",
             ));
         }
-        reject_nested_markup(nested, depth + 1, remaining)?;
+        validate_redaction_tree(nested, depth + 1, remaining, reject_packages)?;
     }
     Ok(())
 }
@@ -1441,6 +1462,7 @@ impl<'a> RedactionPass<'a> {
         // A nested result that its own pipeline already packaged (DOCX, PDF) holds base64 in
         // `content`. That pipeline ran with the same redaction config and redacted the
         // text before packaging it; masking a stretch of the encoding would corrupt it.
+        // Owned-document entry points reject these packages before reaching this pass.
         let packaged = depth > 0
             && crate::plugins::registry::holds_encoded_package(doc.metadata.output_format.as_deref(), &doc.content);
         let mut edits = Some(Vec::new());

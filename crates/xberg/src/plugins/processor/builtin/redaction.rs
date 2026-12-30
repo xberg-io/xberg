@@ -14,7 +14,9 @@ use async_trait::async_trait;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::plugins::{FailurePolicy, Plugin, PostProcessor, ProcessingStage};
-use crate::text::redaction::engine::{redact_with_external_findings, redact_with_security_limits};
+use crate::text::redaction::engine::{
+    redact_with_external_findings, redact_with_security_limits, validate_owned_redaction_input,
+};
 use crate::types::ExtractedDocument;
 
 /// Redaction post-processor.
@@ -77,6 +79,16 @@ impl RedactionProcessor {
         config: &ExtractionConfig,
         surfaces: &impl crate::extraction::derive::surfaces::RedactionSurfaces,
     ) -> Result<()> {
+        self.process_document(result, config, surfaces, false).await
+    }
+
+    async fn process_document(
+        &self,
+        result: &mut ExtractedDocument,
+        config: &ExtractionConfig,
+        surfaces: &impl crate::extraction::derive::surfaces::RedactionSurfaces,
+        verify_owned_input: bool,
+    ) -> Result<()> {
         let external = crate::text::redaction::external::current_external_redaction();
         let Some(redaction_config) = selected_redaction_config(config, external.is_some()) else {
             return Ok(());
@@ -124,12 +136,18 @@ impl RedactionProcessor {
             .unwrap_or_else(|| Cow::Owned(crate::security::SecurityLimits::default()));
 
         let cancel = config.runtime.cancel_token.as_ref();
-        let outcome = match external.as_ref() {
-            Some(request) => {
-                redact_with_external_findings(result, &redaction_config, request, &limits, surfaces, cancel).await
+        let outcome = async {
+            if verify_owned_input {
+                validate_owned_redaction_input(result, &limits)?;
             }
-            None => redact_with_security_limits(result, &redaction_config, &limits, surfaces, cancel).await,
-        };
+            match external.as_ref() {
+                Some(request) => {
+                    redact_with_external_findings(result, &redaction_config, request, &limits, surfaces, cancel).await
+                }
+                None => redact_with_security_limits(result, &redaction_config, &limits, surfaces, cancel).await,
+            }
+        }
+        .await;
         let outcome = outcome.map_err(|err| match err {
             fatal @ (crate::XbergError::Io(_)
             | crate::XbergError::LockPoisoned(_)
@@ -153,7 +171,7 @@ impl RedactionProcessor {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl PostProcessor for RedactionProcessor {
     async fn process(&self, result: &mut ExtractedDocument, config: &ExtractionConfig) -> Result<()> {
-        self.process_with_surfaces(result, config, &()).await
+        self.process_document(result, config, &(), true).await
     }
 
     fn processing_stage(&self) -> ProcessingStage {
