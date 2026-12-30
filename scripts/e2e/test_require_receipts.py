@@ -233,3 +233,65 @@ def test_rust_requires_a_passing_named_case_in_the_contract_binary(tmp_path: Pat
             require_pass(report, "rust")
     report.write_text(header + case + summary, encoding="utf-8")
     assert require_pass(report, "rust") == 1
+
+
+def test_elixir_requires_a_passing_test_finished_before_suite_completion(tmp_path: Path) -> None:
+    report = tmp_path / "elixir.log"
+    for output in (
+        "",
+        "suite_finished\n",
+        "nonpassing\nsuite_finished\n",
+        "passed\n",
+        "passed\npassed\nsuite_finished\n",
+    ):
+        report.write_text(output, encoding="utf-8")
+        with pytest.raises(ValueError, match="expected exactly one passing"):
+            require_pass(report, "elixir")
+    report.write_text("passed\nsuite_finished\n", encoding="utf-8")
+    assert require_pass(report, "elixir") == 1
+
+
+def test_kotlin_requires_both_unit_test_variants_to_pass(tmp_path: Path) -> None:
+    classname = "io.xberg.e2e.ContractTest"
+    tasks = ("testDebugUnitTest", "testReleaseUnitTest")
+    for task in tasks:
+        (tmp_path / task).mkdir()
+    case = f'<testcase classname="{classname}" name="testApiExtractUri()">{{}}</testcase>'
+    paths = [tmp_path / task / f"TEST-{classname}.xml" for task in tasks]
+    for path in paths:
+        path.write_text(f"<testsuite>{case.format('')}</testsuite>", encoding="utf-8")
+    for selected in ("", case.format("<skipped/>"), case.format("<failure/>"), case.format("") * 2):
+        paths[1].write_text(f"<testsuite>{selected}</testsuite>", encoding="utf-8")
+        with pytest.raises(ValueError, match="expected exactly one passing"):
+            require_pass(tmp_path, "kotlin-android")
+    paths[1].write_text(f"<testsuite>{case.format('')}</testsuite>", encoding="utf-8")
+    assert require_pass(tmp_path, "kotlin-android") == 2
+
+
+def test_swift_requires_a_named_completed_xctest(tmp_path: Path) -> None:
+    report = tmp_path / "swift.log"
+    start = "Test Case 'ContractTests.testApiExtractUri' started at now\n"
+    passed = "Test Case 'ContractTests.testApiExtractUri' passed (0.1 seconds).\n"
+    for output in ("", start, passed, start + passed.replace("passed", "skipped"), start + passed * 2):
+        report.write_text(output, encoding="utf-8")
+        with pytest.raises(ValueError, match="expected exactly one passing"):
+            require_pass(report, "swift")
+    report.write_text(start + passed, encoding="utf-8")
+    assert require_pass(report, "swift") == 1
+
+
+def test_zig_requires_the_named_contract_test_to_finish_ok(tmp_path: Path) -> None:
+    report = tmp_path / "zig.log"
+    passed = "1/20 contract_test.test.api_extract_uri...OK\n"
+    for output in (
+        "",
+        passed.replace("OK", "SKIP"),
+        passed.replace("OK", "FAIL"),
+        passed * 2,
+        passed.replace("contract_test", "other"),
+    ):
+        report.write_text(output, encoding="utf-8")
+        with pytest.raises(ValueError, match="expected exactly one passing"):
+            require_pass(report, "zig")
+    report.write_text(passed, encoding="utf-8")
+    assert require_pass(report, "zig") == 1

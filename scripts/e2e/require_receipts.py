@@ -194,6 +194,55 @@ def require_rust_pass(report: Path) -> int:
     return int(passed.group(1))
 
 
+def require_elixir_pass(report: Path) -> int:
+    if report.read_text(encoding="utf-8").splitlines() != ["passed", "suite_finished"]:
+        raise ValueError("elixir: expected exactly one passing E2e.ContractTest api_extract_uri")
+    return 1
+
+
+def require_kotlin_pass(report: Path) -> int:
+    classname = "io.xberg.e2e.ContractTest"
+    count = 0
+    for task in ("testDebugUnitTest", "testReleaseUnitTest"):
+        path = report / task / f"TEST-{classname}.xml"
+        root = ET.parse(path).getroot()  # noqa: S314 -- local runner output
+        cases = list(root.iter("testcase"))
+        matches = [
+            case
+            for case in cases
+            if case.get("classname") == classname and case.get("name") in {"testApiExtractUri", "testApiExtractUri()"}
+        ]
+        if len(matches) != 1 or any(child.tag in {"failure", "error", "skipped"} for child in matches[0]):
+            raise ValueError(f"kotlin-android: expected exactly one passing {classname}.testApiExtractUri in {task}")
+        count += 1
+    return count
+
+
+def require_swift_pass(report: Path) -> int:
+    output = report.read_text(encoding="utf-8")
+    names = {
+        "ContractTests.testApiExtractUri",
+        "XbergE2ETests.ContractTests.testApiExtractUri",
+        "-[XbergE2ETests.ContractTests testApiExtractUri]",
+    }
+    events = [
+        (name, state)
+        for name, state in re.findall(r"(?m)^Test Case '([^']+)' (started|passed|skipped|failed)\b", output)
+        if name in names
+    ]
+    if len(events) != 2 or events[0][0] != events[1][0] or [state for _, state in events] != ["started", "passed"]:
+        raise ValueError("swift: expected exactly one passing ContractTests.testApiExtractUri")
+    return 1
+
+
+def require_zig_pass(report: Path) -> int:
+    output = report.read_text(encoding="utf-8")
+    results = re.findall(r"(?m)^\d+/\d+ contract_test\.test\.api_extract_uri\.\.\.(.+)$", output)
+    if results != ["OK"]:
+        raise ValueError("zig: expected exactly one passing contract_test.test.api_extract_uri")
+    return 1
+
+
 def require_csharp_pass(report: Path) -> int:
     root = ET.parse(report).getroot()  # noqa: S314 -- local runner output
     definitions = [
@@ -213,24 +262,42 @@ def require_csharp_pass(report: Path) -> int:
 
 
 def require_pass(report: Path, framework: str) -> int:
-    if framework == "dart":
-        return require_dart_pass(report)
-    if framework == "rust":
-        return require_rust_pass(report)
-    if framework == "ruby":
-        return require_ruby_pass(report)
-    if framework == "csharp":
-        return require_csharp_pass(report)
-    if framework == "node":
-        return require_node_pass(report)
-    if framework == "go":
-        return require_go_pass(report)
+    handlers = {
+        "elixir": require_elixir_pass,
+        "kotlin-android": require_kotlin_pass,
+        "swift": require_swift_pass,
+        "zig": require_zig_pass,
+        "dart": require_dart_pass,
+        "rust": require_rust_pass,
+        "ruby": require_ruby_pass,
+        "csharp": require_csharp_pass,
+        "node": require_node_pass,
+        "go": require_go_pass,
+    }
+    if framework in handlers:
+        return handlers[framework](report)
     return require_junit_pass(report, framework)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("corpus", *JUNIT_CASES, "node", "go", "ruby", "csharp", "dart", "rust"))
+    parser.add_argument(
+        "kind",
+        choices=(
+            "corpus",
+            *JUNIT_CASES,
+            "node",
+            "go",
+            "ruby",
+            "csharp",
+            "dart",
+            "rust",
+            "elixir",
+            "kotlin-android",
+            "swift",
+            "zig",
+        ),
+    )
     parser.add_argument("path", type=Path)
     args = parser.parse_args()
     try:

@@ -455,7 +455,9 @@ jobs:
                 sleep 60
               done ) &
             trap 'kill $!' EXIT
-            timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+            report_dir=$(mktemp -d "$RUNNER_TEMP/kotlin-android-e2e.XXXXXX")
+            XBERG_E2E_TEST_REPORT_DIR="$report_dir" timeout --signal=TERM --kill-after=60 100m mise run kotlin-android:e2e
+            python3 scripts/e2e/require_receipts.py kotlin-android "$report_dir"
           elif [ "${{ matrix.lang }}" = "python" ]; then
             # The generated E2E uv project syncs its own environment. Expose only
             # the coverage tools already installed from the root dev lock, so the
@@ -489,6 +491,15 @@ jobs:
             test ! -e "$report"
             mise run java:e2e
             python3 scripts/e2e/require_receipts.py java "$report"
+          elif [[ "$E2E_LANGUAGE" == elixir || "$E2E_LANGUAGE" == zig ]]; then
+            report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
+            report="$report_dir/results.log"
+            if [[ "$E2E_LANGUAGE" == elixir ]]; then
+              bash scripts/e2e/run-elixir-receipt.sh "$report"
+            else
+              XBERG_ZIG_E2E_RECEIPT=1 mise run zig:e2e 2>&1 | tee "$report"
+            fi
+            python3 scripts/e2e/require_receipts.py "$E2E_LANGUAGE" "$report"
           elif [[ "$E2E_LANGUAGE" == dart || "$E2E_LANGUAGE" == rust ]]; then
             report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
             if [[ "$E2E_LANGUAGE" == dart ]]; then
@@ -737,6 +748,7 @@ jobs:
           # even if the console truncates or the crash report lands only on stderr.
           set -o pipefail
           mise run swift:e2e 2>&1 | tee /tmp/swift-crash/e2e-full.log
+          python3 scripts/e2e/require_receipts.py swift /tmp/swift-crash/e2e-full.log
 
       - name: Capture swift crash backtrace
         if: ${{ matrix.lang == 'swift' && failure() }}
