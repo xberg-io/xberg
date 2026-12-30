@@ -7,8 +7,8 @@ permissions:
   contents: read
 
 env:
-  SOURCE_SHA: 24ad6d10c873aeadc7cf47af1f44436c9df148bb
-  PROJECTED_TREE: d06ed1089d64cf43e9078313e3e911d47c1e0ba4
+  SOURCE_SHA: cca4bd6698e19c57dc24a0cb0ee4cf016bc5e2d4
+  PROJECTED_TREE: e6dc1d68b53b6f2b6766b1c78f5cabf5925174c6
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_LTO: thin
   RUST_MIN_STACK: "16777216"
@@ -79,7 +79,8 @@ jobs:
 
       - name: Package the local Java binding
         working-directory: packages/java
-        run: mvn --batch-mode --no-transfer-progress -T 1 clean package -DskipTests
+        # Exercise the native callback independently of the generated docs fix in Alef #1335.
+        run: mvn --batch-mode --no-transfer-progress -T 1 clean package -DskipTests -Dmaven.javadoc.skip=true
 
       - name: Run the Java callback lifecycle test
         shell: bash
