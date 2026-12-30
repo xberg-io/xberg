@@ -3,10 +3,7 @@
 
 use quick_xml::events::BytesStart;
 
-use super::styles::{StyleCatalog, StyleDefinition, StyleType};
-
-/// Most `basedOn` links followed before a style chain is treated as cyclic.
-const MAX_STYLE_DEPTH: usize = 20;
+use super::style_toggles::{ParsedStyles, StyleToggles};
 
 /// The run properties that decide whether a run is hidden: its own `w:vanish`
 /// and its character style (`w:rStyle`).
@@ -25,81 +22,30 @@ impl RunVisibility {
             _ => {}
         }
     }
+
+    /// The run's character style (`w:rStyle`).
+    pub(crate) fn style(&self) -> Option<&str> {
+        self.style.as_deref()
+    }
 }
 
 /// Decides whether a run is hidden from its own properties and the styles it uses.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct HiddenText<'a> {
-    catalog: Option<&'a StyleCatalog>,
-    default_paragraph_style: Option<&'a StyleDefinition>,
-    default_character_style: Option<&'a StyleDefinition>,
-}
+pub(crate) struct HiddenText<'a>(StyleToggles<'a>);
 
 impl<'a> HiddenText<'a> {
-    pub(crate) fn new(catalog: Option<&'a StyleCatalog>) -> Self {
-        let default_style = |kind: StyleType| {
-            catalog.and_then(|catalog| {
-                catalog
-                    .styles
-                    .values()
-                    .filter(|style| style.is_default && style.style_type == kind)
-                    .min_by(|a, b| a.id.cmp(&b.id))
-            })
-        };
-        Self {
-            catalog,
-            default_paragraph_style: default_style(StyleType::Paragraph),
-            default_character_style: default_style(StyleType::Character),
-        }
+    pub(crate) fn new(styles: Option<&'a ParsedStyles>) -> Self {
+        Self(StyleToggles::new(styles))
     }
 
-    /// Whether a run in a paragraph of `paragraph_style` is hidden.
-    ///
-    /// `w:vanish` is a toggle property (ECMA-376 Part 1, 17.7.3). A value on the
-    /// run itself is final. Otherwise the document default is the starting value,
-    /// and the paragraph style and the character style each flip it when their
-    /// own resolved value is on, so hidden text in a hidden paragraph style shows.
+    /// Whether a run in a paragraph of `paragraph_style` is hidden. `w:vanish` is a
+    /// toggle property, so hidden text in a hidden paragraph style shows.
     pub(crate) fn is_hidden(&self, paragraph_style: Option<&str>, run: &RunVisibility) -> bool {
-        if let Some(vanish) = run.vanish {
-            return vanish;
-        }
-        let Some(catalog) = self.catalog else {
-            return false;
-        };
-        let mut hidden = catalog.default_run_properties.vanish.unwrap_or(false);
-        if self.style_vanish(paragraph_style, StyleType::Paragraph) {
-            hidden = !hidden;
-        }
-        if self.style_vanish(run.style.as_deref(), StyleType::Character) {
-            hidden = !hidden;
-        }
-        hidden
-    }
-
-    /// The `w:vanish` a style resolves to through its `basedOn` chain. A missing or
-    /// unknown style reference falls back to the default style of its type.
-    fn style_vanish(&self, style_id: Option<&str>, kind: StyleType) -> bool {
-        let Some(catalog) = self.catalog else {
-            return false;
-        };
-        let default = match kind {
-            StyleType::Paragraph => self.default_paragraph_style,
-            _ => self.default_character_style,
-        };
-        let mut current = style_id
-            .and_then(|id| catalog.styles.get(id))
-            .filter(|style| style.style_type == kind)
-            .or(default);
-        for _ in 0..MAX_STYLE_DEPTH {
-            let Some(style) = current else {
-                return false;
-            };
-            if let Some(vanish) = style.run_properties.vanish {
-                return vanish;
-            }
-            current = style.based_on.as_deref().and_then(|id| catalog.styles.get(id));
-        }
-        false
+        self.0
+            .resolve(run.vanish, paragraph_style, run.style(), |styles, style| match style {
+                Some(style) => style.run_properties.vanish,
+                None => styles.catalog.default_run_properties.vanish,
+            })
     }
 }
 
@@ -109,8 +55,8 @@ mod tests {
     use quick_xml::Reader;
     use quick_xml::events::Event;
 
-    fn catalog(styles: &str) -> StyleCatalog {
-        super::super::styles::parse_styles_xml(&format!(
+    fn catalog(styles: &str) -> ParsedStyles {
+        ParsedStyles::parse(&format!(
             r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{styles}</w:styles>"#
         ))
         .expect("test styles parse")

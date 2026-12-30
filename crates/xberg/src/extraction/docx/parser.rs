@@ -9,6 +9,7 @@
 //! - Removed file-path based APIs (we only need bytes/reader)
 //! - Added markdown rendering and formatting support (fixes #376)
 
+use super::style_toggles::Strike;
 use crate::error::XbergError;
 use crate::extraction::field_code::hyperlink_field_target;
 use crate::extraction::math_symbols::needs_space_after_latex;
@@ -452,15 +453,14 @@ fn get_val_attr(e: &BytesStart) -> Option<i64> {
     None
 }
 
-/// Read `w:val` attribute as String.
+/// Read `w:val` attribute as String, as an XML reader gives it: `&#65;` is `A`. A
+/// value with a malformed reference is returned as written.
 pub(super) fn get_val_attr_string(e: &BytesStart) -> Option<String> {
-    for attr in e.attributes().flatten() {
-        if attr.key.as_ref() == "w:val" {
-            let val = attr.value.as_ref();
-            return Some(val.to_string());
-        }
-    }
-    None
+    let attr = e.attributes().flatten().find(|attr| attr.key.as_ref() == "w:val")?;
+    Some(match attr.normalized_value(quick_xml::XmlVersion::Explicit1_0) {
+        Ok(value) => value.into_owned(),
+        Err(_) => attr.value.as_ref().to_string(),
+    })
 }
 
 /// The list kind a `w:numFmt` value stands for. `bullet` is a bullet list, and `none`, a
@@ -2371,14 +2371,18 @@ struct ParsedSection {
 ///
 /// Handles `<w:b>`, `<w:i>`, `<w:u>`, `<w:strike>`, `<w:dstrike>`,
 /// `<w:vertAlign>`, `<w:sz>`, `<w:color>`, and `<w:highlight>`.
-/// Works for both `Event::Start` and `Event::Empty` events.
-fn apply_run_formatting(e: &BytesStart, current_run: &mut Option<Run>) {
+/// Works for both `Event::Start` and `Event::Empty` events. `direct_strike` records the
+/// strikethrough the run sets itself, which its styles do not override.
+fn apply_run_formatting(e: &BytesStart, current_run: &mut Option<Run>, direct_strike: &mut Strike) {
     if let Some(run) = current_run {
         match e.name().as_ref() {
             "w:b" => run.bold = is_format_enabled(e),
             "w:i" => run.italic = is_format_enabled(e),
             "w:u" => run.underline = is_format_enabled(e),
-            "w:strike" | "w:dstrike" => run.strikethrough = is_format_enabled(e),
+            "w:strike" | "w:dstrike" => {
+                direct_strike.record(e);
+                run.strikethrough = direct_strike.on();
+            }
             "w:vertAlign" => {
                 if let Some(val) = get_val_attr_string(e) {
                     match val.as_str() {
@@ -2524,15 +2528,59 @@ fn push_current_run_property_changes(run: &Run, changes: &mut Vec<crate::types::
     }
 }
 
+/// A run's strikethrough before and after a tracked format change, each with the styles
+/// that version uses counted.
+#[derive(Debug, Clone, Copy)]
+struct StrikeChange {
+    from: bool,
+    to: bool,
+}
+
+impl StrikeChange {
+    /// `old` and `new` are each version's own strikethrough and character style.
+    fn between(
+        toggles: &super::style_toggles::StyleToggles,
+        paragraph_style: Option<&str>,
+        old: (Strike, Option<&str>),
+        new: (Strike, Option<&str>),
+    ) -> Self {
+        Self {
+            from: old.0.resolved(toggles, paragraph_style, old.1),
+            to: new.0.resolved(toggles, paragraph_style, new.1),
+        }
+    }
+}
+
+/// Strikethrough is reported from `strikethrough`, the two resolved values, and only when
+/// they differ: a style can strike a run through with nothing on the run itself, and a style
+/// both versions use changes nothing.
 fn finalize_run_property_changes(
     mut changes: Vec<crate::types::revisions::PropertyChange>,
     current_run: Option<&Run>,
+    strikethrough: StrikeChange,
 ) -> Vec<crate::types::revisions::PropertyChange> {
+    const STRIKETHROUGH: &str = "strikethrough";
     if let Some(run) = current_run {
         for change in &mut changes {
             change.to = run_property_value(run, &change.name);
         }
+        let recorded = changes.iter().position(|change| change.name == STRIKETHROUGH);
         push_current_run_property_changes(run, &mut changes);
+        let position = recorded
+            .or_else(|| changes.iter().position(|change| change.name == STRIKETHROUGH))
+            .unwrap_or(changes.len());
+        changes.retain(|change| change.name != STRIKETHROUGH);
+        if strikethrough.from != strikethrough.to {
+            changes.insert(
+                position.min(changes.len()),
+                crate::types::revisions::PropertyChange {
+                    name: STRIKETHROUGH.to_string(),
+                    // An old version that says nothing about a strikethrough it lacks has none to name.
+                    from: (recorded.is_some() || strikethrough.from).then(|| strikethrough.from.to_string()),
+                    to: Some(strikethrough.to.to_string()),
+                },
+            );
+        }
     }
 
     changes.into_iter().filter(|change| change.from != change.to).collect()
@@ -2543,6 +2591,7 @@ fn push_format_revision(
     attrs: (Option<String>, Option<String>, Option<String>),
     property_changes: Vec<crate::types::revisions::PropertyChange>,
     current_run: Option<&Run>,
+    strikethrough: StrikeChange,
     current_paragraph_index: usize,
     revision_id_counter: &mut usize,
 ) {
@@ -2562,7 +2611,7 @@ fn push_format_revision(
             index: current_paragraph_index,
         }),
         delta: crate::types::revisions::RevisionDelta {
-            property_changes: finalize_run_property_changes(property_changes, current_run),
+            property_changes: finalize_run_property_changes(property_changes, current_run, strikethrough),
             ..Default::default()
         },
     });
@@ -3083,13 +3132,20 @@ fn run_is_hidden(
     current_paragraph: &Option<Paragraph>,
     run: &super::hidden_text::RunVisibility,
 ) -> bool {
-    hidden_text.is_some_and(|hidden_text| {
-        let paragraph = match table_stack.last() {
-            Some(ctx) => ctx.paragraph.as_ref(),
-            None => current_paragraph.as_ref(),
-        };
-        hidden_text.is_hidden(paragraph.and_then(|paragraph| paragraph.style.as_deref()), run)
-    })
+    hidden_text
+        .is_some_and(|hidden_text| hidden_text.is_hidden(open_paragraph_style(table_stack, current_paragraph), run))
+}
+
+/// The style of the paragraph being read, in the innermost open table cell or the body.
+fn open_paragraph_style<'a>(
+    table_stack: &'a [TableContext],
+    current_paragraph: &'a Option<Paragraph>,
+) -> Option<&'a str> {
+    let paragraph = match table_stack.last() {
+        Some(ctx) => ctx.paragraph.as_ref(),
+        None => current_paragraph.as_ref(),
+    };
+    paragraph.and_then(|paragraph| paragraph.style.as_deref())
 }
 
 /// Mark the open paragraph as part of a table of contents.
@@ -3596,7 +3652,7 @@ impl NotePart {
 struct DocxParser<R: Read + Seek> {
     archive: Package<R>,
     relationships: PartRelationships,
-    styles: Option<super::styles::StyleCatalog>,
+    styles: Option<super::style_toggles::ParsedStyles>,
     /// Parts whose non-conventional namespace prefixes could not be canonicalized.
     namespace_failures: Vec<String>,
     options: ParseOptions,
@@ -3679,7 +3735,7 @@ impl<R: Read + Seek> DocxParser<R> {
             .retain(|note| !dropped.has_note(note.note_type, &note.id));
         document.comments.retain(|comment| !dropped.has_comment(&comment.id));
 
-        document.style_catalog = self.styles.take();
+        document.style_catalog = self.styles.take().map(|styles| styles.catalog);
         if let Some(catalog) = document.style_catalog.take() {
             apply_style_numbering(&catalog, &mut document);
             document.style_catalog = Some(catalog);
@@ -3759,7 +3815,7 @@ impl<R: Read + Seek> DocxParser<R> {
         // Not `read_file`: roxmltree resolves the prefixes itself and only needs the strict URIs mapped.
         let styles = match self.archive.read_member_to_string(PATH) {
             Ok(None) => return Ok(()),
-            Ok(Some(xml)) => super::styles::parse_styles_xml(&super::namespace::strict_to_transitional(&xml))
+            Ok(Some(xml)) => super::style_toggles::ParsedStyles::parse(&super::namespace::strict_to_transitional(&xml))
                 .map_err(|error| error.to_string()),
             Err(error @ XbergError::Security { .. }) => return Err(error.into()),
             Err(error) => Err(error.to_string()),
@@ -3972,6 +4028,14 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut run_visibility = super::hidden_text::RunVisibility::default();
         let mut run_vanishes = false;
         let mut run_symbol_fonts = super::symbol_fonts::RunSymbolFonts::default();
+        // Strikethrough the open run sets itself. A run that sets none takes it from its styles.
+        let style_toggles = super::style_toggles::StyleToggles::new(self.styles.as_ref());
+        let mut run_strike = Strike::default();
+        // The same for the run's old formatting in a `w:rPrChange`, with its old character style.
+        let mut old_run_strike = Strike::default();
+        let mut old_run_style: Option<String> = None;
+        // The character style of a run being moved away, which `run_visibility` does not read.
+        let mut moved_run_style: Option<String> = None;
         // The open paragraph lost a run to hidden text. Left with no text or equation, it is
         // dropped whole, so it adds no empty paragraph and takes no list number.
         let mut paragraph_lost_hidden_run = false;
@@ -4011,6 +4075,10 @@ impl<R: Read + Seek> DocxParser<R> {
                             current_run = Some(run);
                             kept_run_text = 0;
                             run_visibility = super::hidden_text::RunVisibility::default();
+                            run_strike = Strike::default();
+                            old_run_strike = Strike::default();
+                            old_run_style = None;
+                            moved_run_style = None;
                             run_vanishes = move_from_depth > 0
                                 || run_is_hidden(
                                     hidden_text.as_ref(),
@@ -4235,6 +4303,13 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
+                        "w:rStyle" if current_run.is_some() => {
+                            if in_run_property_change {
+                                old_run_style = get_val_attr_string(e);
+                            } else {
+                                moved_run_style = get_val_attr_string(e);
+                            }
+                        }
                         "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
                             if current_run.is_some() && !in_run_property_change =>
                         {
@@ -4244,8 +4319,9 @@ impl<R: Read + Seek> DocxParser<R> {
                         | "w:highlight" => {
                             if in_run_property_change {
                                 collect_run_property_change(e, &mut pending_property_changes);
+                                old_run_strike.record(e);
                             } else {
-                                apply_run_formatting(e, &mut current_run);
+                                apply_run_formatting(e, &mut current_run, &mut run_strike);
                             }
                         }
                         // Inside `w:pPrChange` these are the paragraph's properties before a tracked change.
@@ -4434,6 +4510,8 @@ impl<R: Read + Seek> DocxParser<R> {
                         "w:rPrChange" => {
                             in_run_property_change = true;
                             pending_property_changes.clear();
+                            old_run_strike = Strike::default();
+                            old_run_style = None;
                             if revision_kind.is_none() {
                                 pending_format_revision_attrs = Some(collect_revision_attrs(e));
                             }
@@ -4482,6 +4560,13 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
+                        "w:rStyle" if current_run.is_some() => {
+                            if in_run_property_change {
+                                old_run_style = get_val_attr_string(e);
+                            } else {
+                                moved_run_style = get_val_attr_string(e);
+                            }
+                        }
                         "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
                             if current_run.is_some() && !in_run_property_change =>
                         {
@@ -4491,8 +4576,9 @@ impl<R: Read + Seek> DocxParser<R> {
                         | "w:highlight" => {
                             if in_run_property_change {
                                 collect_run_property_change(e, &mut pending_property_changes);
+                                old_run_strike.record(e);
                             } else {
-                                apply_run_formatting(e, &mut current_run);
+                                apply_run_formatting(e, &mut current_run, &mut run_strike);
                             }
                         }
                         // Inside `w:pPrChange` these are the paragraph's properties before a tracked change.
@@ -4724,6 +4810,12 @@ impl<R: Read + Seek> DocxParser<R> {
                                     attrs,
                                     std::mem::take(&mut pending_property_changes),
                                     current_run.as_ref(),
+                                    StrikeChange::between(
+                                        &style_toggles,
+                                        open_paragraph_style(&table_stack, &current_paragraph),
+                                        (old_run_strike, old_run_style.as_deref()),
+                                        (run_strike, run_visibility.style().or(moved_run_style.as_deref())),
+                                    ),
                                     current_paragraph_index,
                                     &mut revision_id_counter,
                                 );
@@ -4736,6 +4828,12 @@ impl<R: Read + Seek> DocxParser<R> {
                                     attrs,
                                     std::mem::take(&mut pending_property_changes),
                                     current_run.as_ref(),
+                                    StrikeChange::between(
+                                        &style_toggles,
+                                        open_paragraph_style(&table_stack, &current_paragraph),
+                                        (old_run_strike, old_run_style.as_deref()),
+                                        (run_strike, run_visibility.style().or(moved_run_style.as_deref())),
+                                    ),
                                     current_paragraph_index,
                                     &mut revision_id_counter,
                                 );
@@ -4744,6 +4842,11 @@ impl<R: Read + Seek> DocxParser<R> {
                                 && move_from_depth == 0
                                 && !placeholder.active()
                             {
+                                run.strikethrough = run_strike.resolved(
+                                    &style_toggles,
+                                    open_paragraph_style(&table_stack, &current_paragraph),
+                                    run_visibility.style(),
+                                );
                                 if run_vanishes {
                                     paragraph_lost_hidden_run |= !in_instruction;
                                 } else {
@@ -10124,6 +10227,177 @@ mod tests {
         let xml = wrap_body(r#"<w:p><w:r><w:rPr><w:dstrike/></w:rPr><w:t>DStruck</w:t></w:r></w:p>"#);
         let doc = parse_xml(&xml);
         assert!(doc.paragraphs[0].runs[0].strikethrough);
+    }
+
+    /// Parse document XML with the styles of a `word/styles.xml` body.
+    fn parse_xml_with_styles(xml: &str, styles: &str) -> Document {
+        let styles = super::super::style_toggles::ParsedStyles::parse(&format!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{styles}</w:styles>"#
+        ))
+        .unwrap();
+        let parser_struct = DocxParser {
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
+            styles: Some(styles),
+            namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
+        };
+        let mut document = Document::new();
+        let mut budget = crate::security::SecurityBudget::with_defaults();
+        parser_struct
+            .parse_document_xml(xml, &mut document, &mut budget)
+            .unwrap();
+        document
+    }
+
+    const STRUCK_STYLES: &str = r#"
+        <w:style w:type="paragraph" w:default="1" w:styleId="Normal"/>
+        <w:style w:type="paragraph" w:styleId="StruckPara"><w:rPr><w:strike/></w:rPr></w:style>
+        <w:style w:type="paragraph" w:styleId="StruckParaChild"><w:basedOn w:val="StruckPara"/></w:style>
+        <w:style w:type="character" w:styleId="StruckChar"><w:rPr><w:strike/></w:rPr></w:style>
+        <w:style w:type="paragraph" w:styleId="DoubleStruckPara"><w:rPr><w:dstrike/></w:rPr></w:style>
+        <w:style w:type="character" w:styleId="DoubleStruckChar"><w:rPr><w:dstrike/></w:rPr></w:style>
+    "#;
+
+    #[test]
+    fn test_double_strikethrough_from_styles_does_not_toggle() {
+        let run = |paragraph_style: &str, run_properties: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="{paragraph_style}"/></w:pPr><w:r><w:rPr>{run_properties}</w:rPr><w:t>Text</w:t></w:r></w:p>"#
+            )
+        };
+        let xml = wrap_body(
+            &[
+                run("DoubleStruckPara", r#"<w:rStyle w:val="DoubleStruckChar"/>"#),
+                run("StruckPara", r#"<w:rStyle w:val="DoubleStruckChar"/>"#),
+                run("StruckPara", r#"<w:dstrike w:val="0"/>"#),
+                run("DoubleStruckPara", r#"<w:dstrike w:val="0"/>"#),
+            ]
+            .concat(),
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        let struck: Vec<bool> = doc
+            .paragraphs
+            .iter()
+            .map(|paragraph| paragraph.runs[0].strikethrough)
+            .collect();
+        assert_eq!(struck, [true, true, true, false]);
+    }
+
+    #[test]
+    fn a_format_revision_reports_strikethrough_a_style_gives() {
+        let xml = wrap_body(
+            r#"<w:p><w:pPr><w:pStyle w:val="StruckPara"/></w:pPr><w:r><w:rPr><w:rPrChange w:id="1" w:author="A"><w:rPr><w:strike w:val="0"/></w:rPr></w:rPrChange></w:rPr><w:t>Struck</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        assert!(doc.paragraphs[0].runs[0].strikethrough);
+        let changes = &doc.revisions[0].delta.property_changes;
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert_eq!(
+            (
+                changes[0].name.as_str(),
+                changes[0].from.as_deref(),
+                changes[0].to.as_deref()
+            ),
+            ("strikethrough", Some("false"), Some("true"))
+        );
+    }
+
+    #[test]
+    fn a_format_revision_reports_strikethrough_from_a_changed_character_style() {
+        let run = |new: &str, old: &str| {
+            format!(
+                r#"<w:p><w:r><w:rPr><w:rStyle w:val="{new}"/><w:rPrChange w:id="1" w:author="A"><w:rPr><w:rStyle w:val="{old}"/></w:rPr></w:rPrChange></w:rPr><w:t>Text</w:t></w:r></w:p>"#
+            )
+        };
+        let xml = wrap_body(&[run("StruckChar", "PlainChar"), run("PlainChar", "StruckChar")].concat());
+        let styles = format!(r#"{STRUCK_STYLES}<w:style w:type="character" w:styleId="PlainChar"/>"#);
+        let doc = parse_xml_with_styles(&xml, &styles);
+        let changes: Vec<_> = doc
+            .revisions
+            .iter()
+            .map(|revision| {
+                let changes = &revision.delta.property_changes;
+                assert_eq!(changes.len(), 1, "{changes:?}");
+                (
+                    changes[0].name.as_str(),
+                    changes[0].from.as_deref(),
+                    changes[0].to.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                ("strikethrough", None, Some("true")),
+                ("strikethrough", Some("true"), Some("false"))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_format_revision_in_moved_text_reads_the_runs_character_style() {
+        let xml = wrap_body(
+            r#"<w:p><w:moveFrom w:id="1" w:author="A"><w:r><w:rPr><w:rStyle w:val="StruckChar"/><w:b/><w:rPrChange w:id="2" w:author="A"><w:rPr><w:rStyle w:val="StruckChar"/></w:rPr></w:rPrChange></w:rPr><w:t>Moved</w:t></w:r></w:moveFrom></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        let names: Vec<&str> = doc
+            .revisions
+            .iter()
+            .flat_map(|revision| &revision.delta.property_changes)
+            .map(|change| change.name.as_str())
+            .collect();
+        assert_eq!(names, ["bold"]);
+    }
+
+    #[test]
+    fn a_format_revision_leaves_out_strikethrough_a_style_gives_both_versions() {
+        let xml = wrap_body(
+            r#"<w:p><w:pPr><w:pStyle w:val="StruckPara"/></w:pPr><w:r><w:rPr><w:b/><w:rPrChange w:id="1" w:author="A"><w:rPr/></w:rPrChange></w:rPr><w:t>Struck</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        assert!(doc.paragraphs[0].runs[0].strikethrough);
+        let names: Vec<&str> = doc.revisions[0]
+            .delta
+            .property_changes
+            .iter()
+            .map(|change| change.name.as_str())
+            .collect();
+        assert_eq!(names, ["bold"]);
+    }
+
+    #[test]
+    fn test_strikethrough_from_a_character_style() {
+        let xml = wrap_body(
+            r#"<w:p><w:r><w:t>Kept </w:t></w:r><w:r><w:rPr><w:rStyle w:val="StruckChar"/></w:rPr><w:t>Struck</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        let runs = &doc.paragraphs[0].runs;
+        assert!(!runs[0].strikethrough);
+        assert!(runs[1].strikethrough);
+        let md = doc.to_markdown(true);
+        assert!(md.contains("Kept ~~Struck~~"), "Markdown: {}", md);
+    }
+
+    #[test]
+    fn test_strikethrough_from_a_paragraph_style_and_its_direct_override() {
+        let xml = wrap_body(
+            r#"<w:p><w:pPr><w:pStyle w:val="StruckParaChild"/></w:pPr><w:r><w:t>Struck </w:t></w:r><w:r><w:rPr><w:strike w:val="0"/></w:rPr><w:t>Kept</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        let runs = &doc.paragraphs[0].runs;
+        assert!(runs[0].strikethrough);
+        assert!(!runs[1].strikethrough);
+    }
+
+    #[test]
+    fn test_strikethrough_from_a_paragraph_style_in_a_table_cell() {
+        let xml = wrap_body(
+            r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:pStyle w:val="StruckPara"/></w:pPr><w:r><w:t>Struck</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>Kept</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        assert!(doc.tables[0].rows[0].cells[0].paragraphs[0].runs[0].strikethrough);
+        assert!(!doc.paragraphs[0].runs[0].strikethrough);
     }
 
     #[test]
