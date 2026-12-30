@@ -10,7 +10,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      SOURCE_SHA: b08de969f19bbf7ffb25a111f86ec8cb2b958375
+      SOURCE_SHA: 886bb1cd22150d2a50f8a047aca69a684428185d
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v7
@@ -24,9 +24,12 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -cne $env:SOURCE_SHA) { throw "Unexpected source revision" }
-          $selector = 'core::path_resolver::tests::rejects_windows_roots_and_non_normal_segments'
+          $selector = 'core::path_resolver::tests::resolves_only_ordinary_windows_image_names'
           $listed = cargo test --locked -j 2 -p xberg --lib $selector -- --exact --list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (@($listed -ceq "${selector}: test").Count -ne 1) { throw "Expected one Windows-specific test" }
-          cargo test --locked -j 2 -p xberg --lib core::path_resolver::tests::
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $results = cargo test --locked -j 2 -p xberg --lib core::path_resolver::tests::
+          $testExit = $LASTEXITCODE
+          $results | Write-Output
+          if ($testExit -ne 0) { exit $testExit }
+          if (@($results -match "^test result: ok\. 23 passed; 0 failed;").Count -ne 1) { throw "Expected 23 passing resolver tests" }
