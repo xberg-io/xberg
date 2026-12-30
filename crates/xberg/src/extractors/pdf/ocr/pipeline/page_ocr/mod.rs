@@ -7,6 +7,7 @@
 mod batches;
 mod finish;
 mod pages;
+mod publish_page;
 mod raster;
 mod reads;
 mod setup;
