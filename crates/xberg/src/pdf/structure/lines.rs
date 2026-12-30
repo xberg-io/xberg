@@ -523,6 +523,10 @@ fn segments_need_space_with(
         return true;
     }
 
+    if numeric_ink_separates_runs(prev_seg, prev_word, next_seg, next_word, advance_gap) {
+        return true;
+    }
+
     let holds_one_glyph = |segment: &SegmentData| segment.text.trim().chars().nth(1).is_none();
     let gap_ratio = if !prev_seg.is_unrotated() && !holds_one_glyph(prev_seg) && !holds_one_glyph(next_seg) {
         ROTATED_SEGMENT_GAP_SPACE_RATIO
@@ -530,6 +534,44 @@ fn segments_need_space_with(
         SEGMENT_GAP_SPACE_RATIO
     };
     advance_gap > next_seg.font_size * gap_ratio
+}
+
+/// Native ink can reveal separate numeric labels when padded advances overlap. ~keep
+fn numeric_ink_separates_runs(
+    previous: &SegmentData,
+    previous_word: &str,
+    next: &SegmentData,
+    next_word: &str,
+    advance_gap: f32,
+) -> bool {
+    let digits_only = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit());
+    if previous.text != previous_word
+        || next.text != next_word
+        || !digits_only(previous_word)
+        || !digits_only(next_word)
+    {
+        return false;
+    }
+
+    let font_size = previous.font_size.max(next.font_size).max(1.0);
+    let (previous_start, _) = previous.upright_advance_extent();
+    let (next_start, _) = next.upright_advance_extent();
+    if next_start <= previous_start + 0.5
+        || advance_gap >= -font_size * SEGMENT_GAP_SPACE_RATIO
+        || advance_gap < -font_size
+        || !same_line_gap_in_em(previous, next).is_some_and(|gap| gap < 0.0)
+    {
+        return false;
+    }
+    let (Some((previous_ink_start, previous_ink_end)), Some((next_ink_start, next_ink_end))) = (
+        previous.measured_upright_ink_extent(),
+        next.measured_upright_ink_extent(),
+    ) else {
+        return false;
+    };
+    previous_ink_start < previous_ink_end
+        && next_ink_start < next_ink_end
+        && next_ink_start - previous_ink_end > font_size * SEGMENT_GAP_SPACE_RATIO
 }
 
 /// Whether a full word starts inside the previous run as a separate label drawn over it. Shared by
