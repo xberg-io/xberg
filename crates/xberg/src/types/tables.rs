@@ -140,6 +140,38 @@ pub struct Table {
 #[derive(Debug, Clone, Default)]
 pub struct TableOcrRead(pub(crate) Option<Arc<OcrTableRead>>);
 
+impl TableOcrRead {
+    #[cfg(all(pdf_ocr, feature = "layout-detection"))]
+    pub(crate) fn recognized_layout(rows: Vec<Vec<LayoutOcrWord>>) -> Self {
+        Self(Some(Arc::new(OcrTableRead {
+            layout_words: Some(rows),
+            ..Default::default()
+        })))
+    }
+
+    /// The same record with the words that the cells of the table print and whether these are all of
+    /// them. `layout_words` keeps its rows: it leaves words out where a line of the page is not proven,
+    /// and these words are every word of the cells. ~keep
+    #[cfg(all(pdf_ocr, feature = "layout-detection"))]
+    pub(crate) fn with_cell_words(mut self, (cell_words, cell_words_complete): (Vec<OcrCellWord>, bool)) -> Self {
+        if let Some(read) = self.0.as_mut() {
+            let read = Arc::make_mut(read);
+            (read.cell_words, read.cell_words_complete) = (cell_words, cell_words_complete);
+        }
+        self
+    }
+
+    #[cfg(feature = "pdf")]
+    pub(crate) fn layout_words(&self) -> Option<&[Vec<LayoutOcrWord>]> {
+        self.0.as_deref()?.layout_words.as_deref()
+    }
+
+    #[cfg(feature = "pdf")]
+    pub(crate) fn backend_read(&self) -> Option<&OcrTableRead> {
+        self.0.as_deref().filter(|read| read.layout_words.is_none())
+    }
+}
+
 impl PartialEq for TableOcrRead {
     fn eq(&self, _: &Self) -> bool {
         true
@@ -166,8 +198,12 @@ pub(crate) fn forget_ocr_cell_words(tables: &mut [Arc<Table>]) {
 
 /// The lines of an OCR read of a page, sorted by their place at one table of that page. The page
 /// assembly drops a line of text only when this record shows that the table prints it. ~keep
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct OcrTableRead {
+    /// Source words printed by a recognized layout table, grouped by the original physical row.
+    /// An empty receipt still identifies a layout table whose paragraph ownership is unproved.
+    #[cfg(feature = "pdf")]
+    pub layout_words: Option<Vec<Vec<LayoutOcrWord>>>,
     /// The lines with their centre in the box of the table.
     pub inside: Vec<String>,
     /// All other lines of the page.
@@ -180,9 +216,6 @@ pub(crate) struct OcrTableRead {
     /// Whether `cell_words` holds every word that the cells print. Only such a table can leave the
     /// page for another table that holds its words.
     pub cell_words_complete: bool,
-    /// Whether the layout model built the table, and not the OCR engine. Such a table gets its lines
-    /// only when it stays on the page.
-    pub from_layout: bool,
 }
 
 /// One word of an OCR read with its place on the page: `[left, top, right, bottom]` as parts of
@@ -235,6 +268,17 @@ impl OcrCellWord {
         let is_printed = |word: &Self| printed.get(&*word.text).is_some_and(|count| read[&word.text] <= *count);
         (at_table.into_iter().filter(is_printed).collect(), complete)
     }
+}
+
+/// A positioned source word actually assigned to a retained layout table cell.
+#[cfg(any(
+    feature = "pdf",
+    all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LayoutOcrWord {
+    pub(crate) text: Box<str>,
+    pub(crate) bounds: BoundingBox,
 }
 
 /// An inline annotation of a single table cell's text, located by grid position.

@@ -59,40 +59,6 @@ pub(super) fn mark_filtered_lines(result: &mut OcrExtractionResult) {
     }
 }
 
-/// Give each table of the layout model in `tables` the lines of the read at its place, so that the page
-/// assembly can ask them as it asks the lines at a table of the engine. The place is the box around the
-/// words of the cells. Nothing is added when the lines are not known or the dictionary filter judged one. ~keep
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub(crate) fn add_lines_to_layout_tables(
-    tables: &mut [crate::types::Table],
-    document: &crate::types::internal::InternalDocument,
-) {
-    let lines = &document.ocr_word_lines;
-    if lines.is_empty() || document.ocr_word_lines_filtered {
-        return;
-    }
-    for table in tables {
-        let Some(read) = table.ocr_read.0.as_mut().filter(|read| read.from_layout) else {
-            continue;
-        };
-        let bounds = read.cell_words.iter().map(|word| word.bounds.map(u32::from));
-        let Some([left, top, right, bottom]) =
-            bounds.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
-        else {
-            continue;
-        };
-        let place = OcrTableBoundingBox {
-            left,
-            top,
-            right,
-            bottom,
-        };
-        let placed = read_at(&place, (65535.0, 65535.0), lines);
-        let read = std::sync::Arc::make_mut(read);
-        (read.inside, read.outside, read.strays) = (placed.inside, placed.outside, placed.strays);
-    }
-}
-
 /// The words of `lines` with their centre in the box `table` that `cells` print, and whether these are
 /// all the words of the cells. ~keep
 fn cell_words(
@@ -254,7 +220,6 @@ mod tests {
         let read = of(&result()).remove(1).expect("the table has a box");
         assert_eq!(texts(&read.cell_words), ["Ada", "38"]);
         assert!(read.cell_words_complete);
-        assert!(!read.from_layout);
         let ada = OcrCellWord::placed("Ada", [10.0, 10.0, 50.0, 30.0], (1000.0, 500.0));
         assert_eq!(read.cell_words[0], ada);
     }
@@ -307,56 +272,6 @@ mod tests {
         let (words, complete) = cell_words(&cells, &TABLE, (1000.0, 500.0), &lines);
         assert_eq!(texts(&words), ["Ada"]);
         assert!(!complete);
-    }
-
-    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    #[test]
-    fn a_layout_table_takes_the_lines_at_the_box_of_its_words() {
-        let mut document = super::super::hocr_parser::parse_hocr_to_internal_document(
-            &[
-                r#"<div class="ocr_page" title="bbox 0 0 1000 500; ppageno 0">"#.to_string(),
-                line(&[("Ada", [10, 10, 50, 30]), ("38", [60, 10, 90, 30])]),
-                line(&[("Posted", [10, 300, 90, 320])]),
-                "</div>".to_string(),
-            ]
-            .concat(),
-        );
-        let place = |text: &str, bounds: [f64; 4]| OcrCellWord::placed(text, bounds, (1000.0, 500.0));
-        let record = |from_layout| {
-            crate::types::TableOcrRead(Some(std::sync::Arc::new(OcrTableRead {
-                cell_words: vec![
-                    place("Ada", [10.0, 10.0, 50.0, 30.0]),
-                    place("38", [60.0, 10.0, 90.0, 30.0]),
-                ],
-                cell_words_complete: true,
-                from_layout,
-                ..Default::default()
-            })))
-        };
-        let table = |from_layout| crate::types::Table {
-            ocr_read: record(from_layout),
-            ..Default::default()
-        };
-        let mut tables = [table(true), table(false), crate::types::Table::default()];
-        add_lines_to_layout_tables(&mut tables, &document);
-        let read = tables[0].ocr_read.0.as_deref().expect("the record stays");
-        assert_eq!(
-            (&read.inside, &read.outside),
-            (&vec!["Ada 38".to_string()], &vec!["Posted".to_string()])
-        );
-        assert_eq!(read.cell_words.len(), 2);
-        assert!(
-            tables[1].ocr_read.0.as_deref().unwrap().inside.is_empty(),
-            "an engine table has its own read"
-        );
-
-        document.ocr_word_lines_filtered = true;
-        let mut tables = [table(true)];
-        add_lines_to_layout_tables(&mut tables, &document);
-        assert!(
-            tables[0].ocr_read.0.as_deref().unwrap().inside.is_empty(),
-            "not all lines are known"
-        );
     }
 
     #[test]

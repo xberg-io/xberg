@@ -803,6 +803,9 @@ pub(crate) struct WithoutTableLines {
     pub(crate) rest: Option<TableLinesRest>,
     /// The cells of each table of the page that the assembly asked.
     pub(crate) tables: Vec<Vec<Vec<String>>>,
+    /// The exact positioned layout tables that paid for these lines.
+    #[cfg(feature = "pdf")]
+    pub(crate) layout_tables: Vec<std::sync::Arc<Table>>,
 }
 
 /// The parts of an element that differ without the lines of a table.

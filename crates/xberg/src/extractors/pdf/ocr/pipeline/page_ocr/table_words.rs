@@ -10,9 +10,27 @@
 use crate::types::internal::table_grid::TableGridSidecar;
 use crate::types::{OcrCellWord, OcrTableRead, Table};
 
+/// The step of one page: [`drop_tables_held_by_another`], only for a read whose receipt says that its
+/// backend did not turn the raster. The places of the words of a turned read are parts of the turned
+/// raster, so all tables of such a read stay, and so do the tables of a read without a receipt.
+///
+/// A receipt that a later step builds by default also says that the raster was not turned. Such a
+/// read has no engine table with words: only the Tesseract backend records them, and it writes the
+/// turn into its receipt. ~keep
+pub(super) fn drop_tables_of_an_unturned_read(
+    receipt: Option<crate::ocr_receipt::OcrReadReceipt>,
+    tables: &mut Vec<Table>,
+    grids: &mut Vec<TableGridSidecar>,
+    from: usize,
+) {
+    if receipt.is_some_and(|receipt| receipt.backend_rotation == crate::ocr_receipt::OcrBackendRotation::Unturned) {
+        drop_tables_held_by_another(tables, grids, from);
+    }
+}
+
 /// Remove each table of `tables[from..]` whose words another table of its page holds, with its grid.
 /// The tables that stay are numbered again, because the number of a table is its place on its page.
-pub(super) fn drop_tables_held_by_another(tables: &mut Vec<Table>, grids: &mut Vec<TableGridSidecar>, from: usize) {
+fn drop_tables_held_by_another(tables: &mut Vec<Table>, grids: &mut Vec<TableGridSidecar>, from: usize) {
     let page = tables.get(from..).unwrap_or_default();
     let held = tables_held_by_another(page);
     if !held.contains(&true) {
@@ -85,7 +103,7 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
         let words = reads[index].map_or(0, |read| read.cell_words.len());
         let turn = match can_leave(index) {
             None => 0,
-            Some(read) if !read.from_layout => 1,
+            Some(read) if read.layout_words.is_none() => 1,
             Some(_) => 2,
         };
         (std::cmp::Reverse((words, filled[index], widest[index])), turn)
@@ -106,8 +124,9 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
                         || same_cells(&tables[other], &tables[index]))
                     && numbers[index].iter().all(|number| numbers[other].contains(number))
             };
-            let of_the_other_builder =
-                |other: usize| reads[other].is_some_and(|holder| holder.from_layout != read.from_layout);
+            let of_the_other_builder = |other: usize| {
+                reads[other].is_some_and(|holder| holder.layout_words.is_some() != read.layout_words.is_some())
+            };
             leaves[index] = (0..tables.len()).any(|other| of_the_other_builder(other) && holds_its_words(other))
                 && (0..tables.len()).any(|other| !leaves[other] && holds_its_words(other));
         }
@@ -238,7 +257,7 @@ mod tests {
             ocr_read: TableOcrRead(Some(Arc::new(OcrTableRead {
                 cell_words: words.to_vec(),
                 cell_words_complete: complete,
-                from_layout,
+                layout_words: from_layout.then(Vec::new),
                 ..Default::default()
             }))),
             ..Default::default()
@@ -614,6 +633,37 @@ mod tests {
             }
             drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
             assert_eq!(tables.len(), 2);
+        }
+    }
+
+    #[test]
+    fn the_step_of_a_page_removes_a_table_only_for_a_read_that_says_it_was_not_turned() {
+        use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
+        let values = [word("12", 1, 1), word("34", 2, 1)];
+        let copies = || vec![table(1, false, true, &values), table(2, true, true, &values)];
+        let receipt = |backend_rotation| {
+            Some(OcrReadReceipt {
+                backend_rotation,
+                ..Default::default()
+            })
+        };
+
+        let mut tables = copies();
+        drop_tables_of_an_unturned_read(receipt(OcrBackendRotation::Unturned), &mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 1, "a read that was not turned");
+
+        let turned = [
+            OcrBackendRotation::Clockwise90,
+            OcrBackendRotation::HalfTurn,
+            OcrBackendRotation::Clockwise270,
+            OcrBackendRotation::Undone,
+            OcrBackendRotation::Unmapped,
+            OcrBackendRotation::Unrecorded,
+        ];
+        for stays in turned.map(receipt).into_iter().chain([None]) {
+            let mut tables = copies();
+            drop_tables_of_an_unturned_read(stays, &mut tables, &mut Vec::new(), 0);
+            assert_eq!(tables.len(), 2, "{stays:?}");
         }
     }
 

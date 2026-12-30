@@ -68,7 +68,7 @@ pub(crate) mod shaded_rows;
 /// TSV and hOCR table reconstruction utilities.
 pub(crate) mod table;
 #[cfg(feature = "ocr")]
-pub(crate) mod table_reads;
+mod table_reads;
 #[cfg(feature = "ocr")]
 /// Runtime tessdata language pack download utilities.
 pub(crate) mod tessdata_download;

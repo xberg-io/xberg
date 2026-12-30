@@ -10947,7 +10947,12 @@ enum RecognizedTableFrame {
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 impl RecognizedTableFrame {
-    fn place(self, table: &mut crate::types::Table, grid: Option<&mut crate::types::TableGrid>) {
+    fn place(
+        self,
+        table: &mut crate::types::Table,
+        grid: Option<&mut crate::types::TableGrid>,
+        word_rows: &mut [Vec<crate::types::tables::LayoutOcrWord>],
+    ) {
         let (scale, height, origin_x, place_table) = match self {
             Self::ImagePixels => return,
             Self::DetachedPdfRaster { height } => ((1.0, 1.0), f64::from(height), 0.0, false),
@@ -10969,8 +10974,13 @@ impl RecognizedTableFrame {
             bbox.y0 = height - bbox.y1 * scale.1;
             bbox.y1 = height - top * scale.1;
         };
-        if place_table && let Some(bbox) = table.bounding_box.as_mut() {
-            place(bbox);
+        if place_table {
+            if let Some(bbox) = table.bounding_box.as_mut() {
+                place(bbox);
+            }
+            for word in word_rows.iter_mut().flatten() {
+                place(&mut word.bounds);
+            }
         }
         // Detached page assembly expects table rectangles in top-left raster pixels, but its
         // retained cell boxes already share the bottom-left raster frame of document elements.
@@ -11005,8 +11015,27 @@ fn append_recognized_tables(
             .map(|sidecar| sidecar.table.clone())
             .unwrap_or_else(|| recognized_table_to_public_table(recognized, page_number, page_index));
         table.table_id = Some(format!("table-{}", page_index + 1));
-        table.ocr_read = outcome.read_at(index);
-        frame.place(&mut table, sidecar.as_mut().map(|sidecar| &mut sidecar.grid));
+        // Rejected regions may rely on positioned body lines. OCR paragraphs can also
+        // reach assembly in extent-scaled coordinates without a MediaBox origin. ~keep
+        let mut word_rows = if outcome.unrecognized_table_text.is_empty()
+            && matches!(
+                frame,
+                RecognizedTableFrame::PdfPage { raster: (width, height), page_box }
+                    if width > 0 && height > 0 && page_box.llx == 0.0 && page_box.lly == 0.0
+                        && page_box.urx.is_finite() && page_box.urx > 0.0
+                        && page_box.ury.is_finite() && page_box.ury > 0.0
+            )
+            && sidecar.is_some()
+        {
+            outcome.word_rows.get(index).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        frame.place(
+            &mut table,
+            sidecar.as_mut().map(|sidecar| &mut sidecar.grid),
+            &mut word_rows,
+        );
         // Refs #4825. Drop only the layout copy of an exact positioned table. Its grid, if
         // present, may carry additional structure. Keep the engine's read and all paragraph text.
         if sidecar.is_none()
@@ -11024,6 +11053,11 @@ fn append_recognized_tables(
             }
             table.table_id = layout_id;
         }
+        #[cfg(pdf_ocr)]
+        {
+            table.ocr_read = crate::types::TableOcrRead::recognized_layout(word_rows)
+                .with_cell_words(outcome.cell_words_at(index));
+        }
         page_index += 1;
         if let Some(mut sidecar) = sidecar {
             sidecar.table = table.clone();
@@ -11036,6 +11070,10 @@ fn append_recognized_tables(
 #[cfg(all(test, feature = "layout-detection", feature = "ocr"))]
 #[path = "pipeline/recognized_table_grid_tests.rs"]
 mod recognized_table_grid_tests;
+
+#[cfg(all(test, feature = "layout-detection", feature = "ocr"))]
+#[path = "pipeline/recognized_table_ownership_tests.rs"]
+mod recognized_table_ownership_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "memory_recovery_tests.rs"]

@@ -32,7 +32,9 @@ async fn invoke_processor<R: crate::extraction::derive::surfaces::ProcessingDocu
                 .process_with_surfaces(document, config, surfaces)
                 .await
         } else {
-            processor.process(result.document_mut(), config).await
+            crate::plugins::processor::builtin::redaction::RedactionProcessor
+                .process_with_surfaces(result.document_mut(), config, &())
+                .await
         };
         result.seal_processor_witness();
         if outcome.is_ok() {
