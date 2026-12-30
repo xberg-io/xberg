@@ -76,7 +76,8 @@ impl<'a> StyleToggles<'a> {
     }
 
     /// The value a style sets, itself or through its `basedOn` chain. A missing or
-    /// unknown style reference falls back to the default style of its type.
+    /// unknown style reference falls back to the default style of its type, and a
+    /// `basedOn` naming a style of another type is not followed.
     fn style_value(
         &self,
         style_id: Option<&str>,
@@ -97,7 +98,11 @@ impl<'a> StyleToggles<'a> {
             if let Some(value) = property(&style.run_properties) {
                 return Some(value);
             }
-            current = style.based_on.as_deref().and_then(|id| catalog.styles.get(id));
+            current = style
+                .based_on
+                .as_deref()
+                .and_then(|id| catalog.styles.get(id))
+                .filter(|parent| parent.style_type == kind);
         }
         None
     }
@@ -133,6 +138,8 @@ mod tests {
         <w:style w:type="character" w:styleId="PlainChar">
             <w:basedOn w:val="StruckChar"/><w:rPr><w:strike w:val="0"/></w:rPr>
         </w:style>
+        <w:style w:type="character" w:styleId="CharOnStruckPara"><w:basedOn w:val="StruckPara"/></w:style>
+        <w:style w:type="character" w:styleId="CharOnDoubleStruckPara"><w:basedOn w:val="DoubleStruckPara"/></w:style>
         <w:style w:type="character" w:styleId="LoopA"><w:basedOn w:val="LoopB"/></w:style>
         <w:style w:type="character" w:styleId="LoopB"><w:basedOn w:val="LoopA"/></w:style>
     "#;
@@ -217,6 +224,9 @@ mod tests {
         // A paragraph style named as a character style is not applied to the run.
         assert!(!struck(&catalog, None, None, Some("StruckPara")));
         assert!(!struck(&catalog, None, None, Some("LoopA")));
+        // A character style based on a paragraph style takes nothing from it.
+        assert!(!struck(&catalog, None, None, Some("CharOnStruckPara")));
+        assert!(!double_struck(&catalog, None, None, Some("CharOnDoubleStruckPara")));
     }
 
     #[test]

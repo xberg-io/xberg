@@ -2379,6 +2379,20 @@ impl DirectStrike {
     fn on(self) -> bool {
         self.single == Some(true) || self.double == Some(true)
     }
+
+    /// Whether the run is struck through once the styles it uses are counted.
+    fn resolved(
+        self,
+        toggles: &super::style_toggles::StyleToggles,
+        paragraph_style: Option<&str>,
+        character_style: Option<&str>,
+    ) -> bool {
+        toggles.resolve(self.single, paragraph_style, character_style, |properties| {
+            properties.strikethrough
+        }) || toggles.inherited(self.double, paragraph_style, character_style, |properties| {
+            properties.double_strikethrough
+        })
+    }
 }
 
 /// Apply run-level formatting from run property child elements.
@@ -4751,6 +4765,15 @@ impl<R: Read + Seek> DocxParser<R> {
                             paragraph_property_change_depth = paragraph_property_change_depth.saturating_sub(1);
                         }
                         "w:rPr" if !in_run_property_change => {
+                            // Before a format revision is finalized, so it compares the old
+                            // formatting with what the run and its styles give.
+                            if let Some(run) = current_run.as_mut() {
+                                run.strikethrough = run_strike.resolved(
+                                    &style_toggles,
+                                    open_paragraph_style(&table_stack, &current_paragraph),
+                                    run_visibility.style(),
+                                );
+                            }
                             if let Some(attrs) = pending_format_revision_attrs.take() {
                                 push_format_revision(
                                     &mut out.revisions,
@@ -4763,6 +4786,15 @@ impl<R: Read + Seek> DocxParser<R> {
                             }
                         }
                         "w:r" => {
+                            // Before a format revision is finalized, so it compares the old
+                            // formatting with what the run and its styles give.
+                            if let Some(run) = current_run.as_mut() {
+                                run.strikethrough = run_strike.resolved(
+                                    &style_toggles,
+                                    open_paragraph_style(&table_stack, &current_paragraph),
+                                    run_visibility.style(),
+                                );
+                            }
                             if let Some(attrs) = pending_format_revision_attrs.take() {
                                 push_format_revision(
                                     &mut out.revisions,
@@ -4777,18 +4809,6 @@ impl<R: Read + Seek> DocxParser<R> {
                                 && move_from_depth == 0
                                 && !placeholder.active()
                             {
-                                let paragraph_style = open_paragraph_style(&table_stack, &current_paragraph);
-                                run.strikethrough = style_toggles.resolve(
-                                    run_strike.single,
-                                    paragraph_style,
-                                    run_visibility.style(),
-                                    |properties| properties.strikethrough,
-                                ) || style_toggles.inherited(
-                                    run_strike.double,
-                                    paragraph_style,
-                                    run_visibility.style(),
-                                    |properties| properties.double_strikethrough,
-                                );
                                 if run_vanishes {
                                     paragraph_lost_hidden_run |= !in_instruction;
                                 } else {
@@ -10224,6 +10244,25 @@ mod tests {
             .map(|paragraph| paragraph.runs[0].strikethrough)
             .collect();
         assert_eq!(struck, [true, true, true, false]);
+    }
+
+    #[test]
+    fn a_format_revision_reports_strikethrough_a_style_gives() {
+        let xml = wrap_body(
+            r#"<w:p><w:pPr><w:pStyle w:val="StruckPara"/></w:pPr><w:r><w:rPr><w:rPrChange w:id="1" w:author="A"><w:rPr><w:strike w:val="0"/></w:rPr></w:rPrChange></w:rPr><w:t>Struck</w:t></w:r></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        assert!(doc.paragraphs[0].runs[0].strikethrough);
+        let changes = &doc.revisions[0].delta.property_changes;
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert_eq!(
+            (
+                changes[0].name.as_str(),
+                changes[0].from.as_deref(),
+                changes[0].to.as_deref()
+            ),
+            ("strikethrough", Some("false"), Some("true"))
+        );
     }
 
     #[test]
