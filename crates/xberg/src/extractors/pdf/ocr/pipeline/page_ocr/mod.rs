@@ -7,6 +7,7 @@
 mod batches;
 mod finish;
 mod pages;
+mod publish_page;
 mod raster;
 mod reads;
 mod setup;
@@ -275,6 +276,7 @@ pub(super) struct BatchReads {
     /// read only glyph ink of the text layer over a flat ground, for the band pass after the run. ~keep
     pub(super) band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
     pub(super) upright_correction: Vec<(u32, u32, u32)>,
+    /// Each selected document owns the native receipt for its own processed raster.
     pub(super) results: Vec<Option<crate::types::ExtractedDocument>>,
     pub(super) errors: Vec<Option<(crate::XbergError, String)>>,
     /// Run positions of the pages whose read found no text and whose embedded images the time limit

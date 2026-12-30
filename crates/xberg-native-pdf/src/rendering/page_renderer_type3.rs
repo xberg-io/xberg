@@ -22,11 +22,8 @@ impl PageRenderer {
         &mut self,
         pixmap: &mut Pixmap,
         array: &[crate::content::operators::TextElement],
-        base_transform: Transform,
+        env: OpEnv<'_>,
         gs: &GraphicsState,
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
         clip: Option<&Arc<tiny_skia::Mask>>,
     ) -> Result<f32> {
         use crate::content::operators::TextElement;
@@ -37,16 +34,7 @@ impl PageRenderer {
         for element in array {
             match element {
                 TextElement::String(text) => {
-                    let adv = self.render_type3_text(
-                        pixmap,
-                        text,
-                        base_transform,
-                        &gs_local,
-                        doc,
-                        page_num,
-                        resources,
-                        clip,
-                    )?;
+                    let adv = self.render_type3_text(pixmap, text, env, &gs_local, clip)?;
                     gs_local.advance_text_matrix(adv);
                     total += adv;
                 }
@@ -69,13 +57,16 @@ impl PageRenderer {
         &mut self,
         pixmap: &mut Pixmap,
         text: &[u8],
-        base_transform: Transform,
+        env: OpEnv<'_>,
         gs: &GraphicsState,
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
         clip: Option<&Arc<tiny_skia::Mask>>,
     ) -> Result<f32> {
+        let OpEnv {
+            base_transform,
+            doc,
+            page_num,
+            resources,
+        } = env;
         let font_name = match gs.font_name.as_deref() {
             Some(n) => n,
             None => return Ok(0.0),
@@ -168,10 +159,12 @@ impl PageRenderer {
                             let _ = self.render_type3_glyph(
                                 pixmap,
                                 &data,
-                                glyph_transform,
-                                doc,
-                                page_num,
-                                &font_resources,
+                                OpEnv {
+                                    base_transform: glyph_transform,
+                                    doc,
+                                    page_num,
+                                    resources: &font_resources,
+                                },
                                 gs.fill_color_rgb,
                                 clip,
                             );
@@ -201,13 +194,16 @@ impl PageRenderer {
         &mut self,
         pixmap: &mut Pixmap,
         data: &[u8],
-        glyph_transform: Transform,
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
+        env: OpEnv<'_>,
         fill_rgb: (f32, f32, f32),
         clip: Option<&Arc<tiny_skia::Mask>>,
     ) -> Result<()> {
+        let OpEnv {
+            base_transform: glyph_transform,
+            doc,
+            page_num,
+            resources,
+        } = env;
         if self.type3_depth >= MAX_TYPE3_DEPTH {
             return Ok(());
         }

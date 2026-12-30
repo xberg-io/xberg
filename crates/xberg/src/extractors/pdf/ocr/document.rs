@@ -3790,7 +3790,8 @@ pub(super) fn undo_auto_rotate_point(
 /// Some backends (currently PaddleOCR, see
 /// `paddle_ocr::backend::rotate_for_detected_orientation`) detect a scanned
 /// page's orientation and rotate their input image before OCR when
-/// `OcrConfig::auto_rotate` is set, recording that in the result metadata
+/// `OcrConfig::auto_rotate` is set, recording the applied correction in the native read receipt.
+/// Legacy backends describe the same frame through the result metadata
 /// (`ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY` /
 /// `OCR_ORIENTATION_DEGREES_METADATA_KEY` /
 /// `OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY` / `..._HEIGHT_...`). Their
@@ -3809,30 +3810,40 @@ pub(super) fn undo_auto_rotate_point(
 #[cfg(pdf_ocr)]
 pub(super) fn undo_auto_rotate_document_bboxes(
     doc: &mut crate::types::internal::InternalDocument,
-    metadata: &crate::types::Metadata,
+    read: &crate::types::ExtractedDocument,
     render_width: u32,
     render_height: u32,
 ) {
-    let Some(correction_degrees) = resolved_ocr_correction_degrees(metadata) else {
+    let Some(correction_degrees) = selected_backend_correction_degrees(read) else {
         return;
     };
     if correction_degrees == 0 {
         return;
     }
-    // The word boxes are fractions of the processed image: a corrected rotation leaves them in the wrong frame. ~keep
-    doc.ocr_word_lines.clear();
     // Prefer the backend's own reported processed-image size; fall back to the
     // swap a lossless quarter-turn of the original raster implies, in case a
     // future backend sets `auto_rotated` without the paired width/height keys.
-    let (reported_width, reported_height) = crate::ocr_receipt::processed_size_values(metadata);
-    let reported_dimensions = reported_width
-        .and_then(serde_json::Value::as_u64)
-        .zip(reported_height.and_then(serde_json::Value::as_u64));
+    let reported_dimensions = match read.ocr_read_receipt {
+        Some(_) => {
+            let Some((width, height)) = page_read_dimensions(read) else {
+                return;
+            };
+            Some((u64::from(width), u64::from(height)))
+        }
+        None => {
+            let (width, height) = crate::ocr_receipt::processed_size_values(&read.metadata);
+            width
+                .and_then(serde_json::Value::as_u64)
+                .zip(height.and_then(serde_json::Value::as_u64))
+        }
+    };
     let (processed_width, processed_height) = match reported_dimensions {
         Some((width, height)) => (width as f64, height as f64),
         None if matches!(correction_degrees, 90 | 270) => (f64::from(render_height), f64::from(render_width)),
         None => (f64::from(render_width), f64::from(render_height)),
     };
+    // The word boxes are fractions of the processed image: a corrected rotation leaves them in the wrong frame. ~keep
+    doc.ocr_word_lines.clear();
     for element in &mut doc.elements {
         let Some(bbox) = element.bbox.as_mut() else {
             continue;
@@ -3849,8 +3860,8 @@ pub(super) fn undo_auto_rotate_document_bboxes(
 /// Build the per-page structured document for the single-backend mixed OCR route,
 /// carrying the backend's tables and OCR elements instead of dropping them (#60).
 ///
-/// Returns `None` only when the backend produced nothing structured at all, which
-/// keeps the raw-text replacement path unchanged for plain-text pages.
+/// Returns `None` when the backend produced no structure. If a rotated read has no usable
+/// dimensions, the structure is retained without coordinates.
 ///
 /// `image_width_px`/`image_height_px` are the rendered page raster's pixel
 /// dimensions and `page_width_pt`/`page_height_pt` are the PDF page's own MediaBox
@@ -3920,7 +3931,9 @@ pub(super) fn build_mixed_ocr_page_document_in_page_box(
             .map(std::sync::Arc::new)
             .collect();
     }
-    super::pipeline::undo_backend_raster_correction(result, image_width_px, image_height_px);
+    if !super::pipeline::undo_backend_raster_correction(result, image_width_px, image_height_px) {
+        super::pipeline::discard_unplaced_ocr_geometry(result);
+    }
     let mut backend_tables = crate::types::tables::into_owned_tables(std::mem::take(&mut result.tables));
     let mut raw_backend_elements = std::mem::take(&mut result.ocr_elements);
     let (element_layout_width, element_layout_height) =
@@ -3938,7 +3951,7 @@ pub(super) fn build_mixed_ocr_page_document_in_page_box(
         None if backend_tables.is_empty() && backend_elements.is_empty() => return None,
         None => flat_ocr_page_document(&result.content),
     };
-    undo_auto_rotate_document_bboxes(&mut doc, &result.metadata, image_width_px, image_height_px);
+    undo_auto_rotate_document_bboxes(&mut doc, result, image_width_px, image_height_px);
     // ~keep The pixel frame is the backend's PROCESSED image, not the page render: preprocessing
     // resamples a sub-300 dpi render up to `target_dpi` before recognition, so the boxes come back
     // in the resampled frame and dividing by the render's size makes them too large by exactly that
@@ -4977,6 +4990,26 @@ pub(super) fn processed_ocr_layout_dimensions(metadata: &crate::types::Metadata)
         .zip(height.and_then(valid_ocr_layout_dimension))
 }
 
+/// The selected read's processed raster. Legacy plugins still supply this through metadata.
+#[cfg(feature = "ocr-pipeline")]
+pub(super) fn page_read_dimensions(read: &crate::types::ExtractedDocument) -> Option<(u32, u32)> {
+    match read.ocr_read_receipt {
+        Some(receipt) => receipt
+            .processed_size
+            .filter(|&(width, height)| width > 0 && height > 0),
+        None => processed_ocr_layout_dimensions(&read.metadata),
+    }
+}
+
+/// Update both representations when a PDF transform moves geometry into another raster.
+#[cfg(feature = "ocr-pipeline")]
+pub(super) fn set_page_read_dimensions(read: &mut crate::types::ExtractedDocument, (width, height): (u32, u32)) {
+    if let Some(receipt) = &mut read.ocr_read_receipt {
+        receipt.processed_size = Some((width, height));
+    }
+    crate::ocr_receipt::set_processed_size(&mut read.metadata.additional, width, height);
+}
+
 // Defined exactly where it is called, which is not a single feature set. Three
 // call sites, none of which subsumes the others:
 //   * `extract_with_ocr_for_page`'s `layout-detection` branch, which additionally
@@ -5062,6 +5095,15 @@ pub(super) fn resolved_ocr_correction_degrees(metadata: &crate::types::Metadata)
     }
     Some(((360 - orientation) % 360) as u16)
 }
+
+/// Geometry follows the selected native read; legacy backend responses still use their public keys.
+#[cfg(feature = "ocr-pipeline")]
+pub(super) fn selected_backend_correction_degrees(read: &crate::types::ExtractedDocument) -> Option<u16> {
+    match read.ocr_read_receipt {
+        Some(receipt) => receipt.backend_rotation.correction_degrees(),
+        None => resolved_ocr_correction_degrees(&read.metadata),
+    }
+}
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 pub(super) fn rotate_detection(
     mut detection: crate::layout::DetectionResult,
@@ -5105,14 +5147,14 @@ pub(super) fn rotate_detection(
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 pub(super) fn scale_detection_to_ocr_coordinates(
     detection: &crate::layout::DetectionResult,
-    metadata: &crate::types::Metadata,
+    read: &crate::types::ExtractedDocument,
     render_width: u32,
     render_height: u32,
 ) -> crate::layout::DetectionResult {
-    let Some((final_width, final_height)) = processed_ocr_layout_dimensions(metadata) else {
+    let Some((final_width, final_height)) = page_read_dimensions(read) else {
         return scale_detection_to_dimensions(detection, render_width, render_height);
     };
-    let Some(correction_degrees) = resolved_ocr_correction_degrees(metadata) else {
+    let Some(correction_degrees) = selected_backend_correction_degrees(read) else {
         return scale_detection_to_dimensions(detection, final_width, final_height);
     };
     let (pre_rotation_width, pre_rotation_height) = if matches!(correction_degrees, 90 | 270) {
@@ -5248,18 +5290,21 @@ fn ocr_render_scale_is_trustworthy(processed_dimensions: (u32, u32), render_dime
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 pub(super) fn transform_ocr_elements_to_render_space(
     elements: &[crate::types::OcrElement],
-    metadata: &crate::types::Metadata,
+    read: &crate::types::ExtractedDocument,
     render_width: u32,
     render_height: u32,
 ) -> Option<Vec<crate::types::OcrElement>> {
-    let (final_width, final_height) = processed_ocr_layout_dimensions(metadata)?;
-    let auto_rotated = metadata
-        .additional
-        .get(OCR_AUTO_ROTATED_METADATA_KEY)
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    let correction_degrees = resolved_ocr_correction_degrees(metadata);
-    if auto_rotated && correction_degrees.is_none() {
+    let (final_width, final_height) = page_read_dimensions(read)?;
+    let correction_degrees = selected_backend_correction_degrees(read);
+    if read.ocr_read_receipt.is_none()
+        && correction_degrees.is_none()
+        && read
+            .metadata
+            .additional
+            .get(OCR_AUTO_ROTATED_METADATA_KEY)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    {
         return None;
     }
     let correction_degrees = correction_degrees.unwrap_or(0);

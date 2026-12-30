@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 use bytes::Bytes;
 
 use super::{RasterizeOptions, pages_for_call_with_options, pages_for_call_with_security_limits};
-use crate::security::SecurityLimits;
 use crate::heuristics::StructuredCallMode;
+use crate::security::SecurityLimits;
 
 fn bounded(max_edge: u32) -> RasterizeOptions {
     RasterizeOptions::default().with_max_image_edge(NonZeroU32::new(max_edge).expect("a positive edge"))

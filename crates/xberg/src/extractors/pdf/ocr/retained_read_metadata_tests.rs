@@ -1,8 +1,8 @@
 use super::super::pipeline::{ProvenReadPolicy, XObjectRecoveryContext};
 use super::{XObjectRecoveryOutcome, recover_image_xobjects};
 use crate::core::config::{OcrConfig, OcrQualityThresholds};
-use crate::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::types::internal::ElementKind;
 use crate::types::{ExtractedDocument, FormatMetadata, ImagePreprocessingMetadata, OcrMetadata};
 use std::sync::Arc;

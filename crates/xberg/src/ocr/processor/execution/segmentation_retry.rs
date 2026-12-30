@@ -50,6 +50,8 @@ pub(super) struct Source<'a> {
     pub(super) models: &'a ModelContext,
     pub(super) pool: &'a RetryApiPools,
     pub(super) source_dpi: i32,
+    pub(super) table_tsv: Option<&'a str>,
+    pub(super) security_limits: &'a crate::security::SecurityLimits,
     pub(super) dictionary_filter: &'a DictionaryLineFilter<'a>,
 }
 
@@ -69,8 +71,15 @@ pub(super) struct MergeInputs {
     first_text: String,
     page_offset: u32,
     markdown: bool,
+    policy: MergePolicy,
     /// The dictionary line filter dropped a line of the first read. ~keep
     pub(super) first_filtered: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum MergePolicy {
+    RepairPoorRead,
+    AttachMarkers,
 }
 
 /// Merges the second read into `output` when the first read is poor and the second read gives a
@@ -87,7 +96,13 @@ pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i3
     );
     let markdown = source.config.output_format == "markdown";
     let first_filtered = output.dictionary_filtered_line_count > 0;
-    match read_and_merge(source, &output.raw_content, markdown, first_filtered, poor) {
+    let policy = if poor {
+        MergePolicy::RepairPoorRead
+    } else {
+        MergePolicy::AttachMarkers
+    };
+    match read_and_merge(source, &output.raw_content, markdown, first_filtered, policy) {
+        Ok(Some(_)) if !poor && has_primary_table(source, output) => {}
         Ok(Some((merged, inputs))) => {
             tracing::debug!(accepted = true, "finished segmentation retry");
             output.raw_content = merged.text;
@@ -112,6 +127,38 @@ pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i3
     }
 }
 
+// A merged page cannot send its mutated hOCR document to the first read's table proofs. ~keep
+fn has_primary_table(source: &Source<'_>, output: &Output) -> bool {
+    if output.hocr_for_tables.is_none() {
+        return false;
+    }
+    let Some(tsv) = source
+        .table_tsv
+        .filter(|tsv| tsv.len() <= super::MAX_FRAGMENTED_HOCR_INPUT_BYTES)
+    else {
+        return true;
+    };
+    let Ok(words) = super::extract_table_words_from_tsv(tsv, source.config.table_min_confidence, &[]) else {
+        return true;
+    };
+    if words.words.len() > super::MAX_FRAGMENTED_HOCR_WORDS {
+        return true;
+    }
+    let regions = super::table_regions(&words);
+    regions.iter().any(|region| {
+        let (grid, _) = super::reconstruct_cleaned_table(&region.words, source.config);
+        super::proves_a_table(&grid)
+            || (regions.len() == 1
+                && super::full_scan_table::recover(
+                    tsv,
+                    &output.raw_content,
+                    &region.bounding_box(),
+                    source.security_limits,
+                )
+                .is_some())
+    })
+}
+
 /// The first read's quality score and whether it is below the bar or too short
 /// to judge reliably.
 fn assess_first_read(text: &str, mean_text_conf: i32) -> (f64, bool) {
@@ -132,7 +179,7 @@ fn read_and_merge(
     first_text: &str,
     markdown: bool,
     first_filtered: bool,
-    poor: bool,
+    policy: MergePolicy,
 ) -> Result<Option<(Merged, MergeInputs)>, OcrError> {
     if crate::core::extractor::cacheability::ocr_stop_requested() {
         return Ok(None);
@@ -141,6 +188,7 @@ fn read_and_merge(
         .api
         .get_hocr_text(0)
         .map_err(|error| engine_error("first hOCR", error))?;
+    let poor = matches!(policy, MergePolicy::RepairPoorRead);
     let marker_candidate = !poor && first_read_may_lose_list_markers(&first_hocr);
     let retry = poor || marker_candidate;
     tracing::debug!(
@@ -198,7 +246,14 @@ fn read_and_merge(
         return Ok(None);
     };
     let filter = markdown.then_some(source.dictionary_filter);
-    let merged = merge_reads(&first_hocr, &second_hocr, filter, source.config.page_number, first_text);
+    let merged = merge_reads_with_policy(
+        &first_hocr,
+        &second_hocr,
+        filter,
+        source.config.page_number,
+        first_text,
+        policy,
+    );
     Ok(merged.map(|merged| {
         let inputs = MergeInputs {
             first_hocr,
@@ -206,6 +261,7 @@ fn read_and_merge(
             first_text: first_text.to_owned(),
             page_offset: source.config.page_number,
             markdown,
+            policy,
             first_filtered,
         };
         (merged, inputs)
@@ -226,7 +282,7 @@ pub(super) fn rebuild_with_table(
         &inputs.second_hocr,
         filter,
         inputs.page_offset,
-        &inputs.first_text,
+        (&inputs.first_text, inputs.policy),
         table,
         protected,
     )
@@ -580,6 +636,10 @@ fn number_key(token: &str) -> String {
 
 /// Whether two readings are the same word of the page: the same letters and boxes that overlap by half.
 fn words_coincide(a: &WordReading, b: &WordReading) -> bool {
+    a.text.eq_ignore_ascii_case(&b.text) && word_boxes_coincide(a, b)
+}
+
+fn word_boxes_coincide(a: &WordReading, b: &WordReading) -> bool {
     let overlap = |lo: fn(&[u32; 4]) -> (u32, u32)| {
         let ((a0, a1), (b0, b1)) = (lo(&a.bbox), lo(&b.bbox));
         f64::from(a1.min(b1).saturating_sub(a0.max(b0)))
@@ -587,7 +647,7 @@ fn words_coincide(a: &WordReading, b: &WordReading) -> bool {
     let (width, height) = (overlap(|r| (r[0], r[2])), overlap(|r| (r[1], r[3])));
     let area =
         |w: &WordReading| f64::from(w.bbox[2].saturating_sub(w.bbox[0]) * w.bbox[3].saturating_sub(w.bbox[1])).max(1.0);
-    a.text.eq_ignore_ascii_case(&b.text) && width * height >= MIN_ALIGNED_SHARE * area(a).min(area(b))
+    width * height >= MIN_ALIGNED_SHARE * area(a).min(area(b))
 }
 
 /// The first-read line with the nearest middle height among `candidates` whose row and column are
@@ -723,6 +783,106 @@ fn reflow_place(
     }
 }
 
+fn marker_prefix<'a>(line: &Line, proposed: &'a [WordReading]) -> Option<&'a WordReading> {
+    let (marker, proposed_body) = proposed.split_first()?;
+    let first = line.words.first()?;
+    if is_list_marker_token(&first.text)
+        || !is_list_marker_token(&marker.text)
+        || !marker_body_matches(proposed_body, &line.words)
+        || alphabetic_words(&line.text) == 0
+    {
+        return None;
+    }
+    marker_precedes(marker, line).then_some(marker)
+}
+
+/// Match each original word in place. On a long, identical line the other word boxes can establish
+/// ownership even if one retry box is displaced. No retry body word is copied into the output.
+fn marker_body_matches(proposed: &[WordReading], original: &[WordReading]) -> bool {
+    const MIN_WORDS_FOR_ONE_DISPLACED_BOX: usize = 12;
+    if proposed.len() != original.len() {
+        return false;
+    }
+    let allowed_displacements = usize::from(original.len() >= MIN_WORDS_FOR_ONE_DISPLACED_BOX);
+    let mut displacements = 0;
+    for (after, before) in proposed.iter().zip(original) {
+        if !after.text.eq_ignore_ascii_case(&before.text) {
+            return false;
+        }
+        displacements += usize::from(!word_boxes_coincide(after, before));
+        if displacements > allowed_displacements {
+            return false;
+        }
+    }
+    true
+}
+
+fn marker_precedes(marker: &WordReading, line: &Line) -> bool {
+    let Some(first) = line.words.first() else {
+        return false;
+    };
+    let [left, top, right, bottom] = marker.bbox;
+    let [body_left, body_top, body_right, body_bottom] = first.bbox;
+    let height = body_bottom.saturating_sub(body_top).max(1);
+    let center = top.saturating_add(bottom.saturating_sub(top) / 2);
+    let tolerance = height / 4;
+    if center < body_top.saturating_sub(tolerance) || center > body_bottom.saturating_add(tolerance) {
+        return false;
+    }
+    let max_gap = height.saturating_mul(2);
+    if reads_right_to_left(line.words.iter().map(|word| (word.text.as_str(), word.bbox[0]))) {
+        right > body_right && left >= body_right.saturating_sub(tolerance) && left.saturating_sub(body_right) <= max_gap
+    } else {
+        left < body_left && right <= body_left.saturating_add(tolerance) && body_left.saturating_sub(right) <= max_gap
+    }
+}
+
+fn attach_place_markers(
+    place: &Place,
+    first: &[Line],
+    second: &[Line],
+    keep: &mut HashSet<[u32; 4]>,
+    replacements: &mut HashMap<[u32; 4], Vec<WordReading>>,
+) -> bool {
+    let lines = || place.first.iter().map(|&id| &first[id]);
+    keep.extend(lines().map(|line| line.key));
+    if place.first.is_empty() || better_reading(place, first, second) != Reading::Second {
+        return false;
+    }
+    let mut proposed = HashMap::new();
+    reflow_place(place, first, second, &mut proposed);
+    let mut attached = false;
+    for line in lines() {
+        let Some(marker) = proposed.get(&line.key).and_then(|words| marker_prefix(line, words)) else {
+            continue;
+        };
+        let has_other_owner = lines().any(|candidate| {
+            candidate.key != line.key && !is_detached_marker_line(candidate) && marker_precedes(marker, candidate)
+        });
+        if has_other_owner {
+            continue;
+        }
+        let mut coincident = lines().filter_map(|candidate| match candidate.words.as_slice() {
+            [word] if word_boxes_coincide(word, marker) => Some((candidate, word)),
+            _ => None,
+        });
+        // A coincident lone glyph is ambiguous unless it repeats the marker's token. ~keep
+        if let Some((bare, word)) = coincident.next()
+            && (coincident.next().is_some()
+                || word_counts(&word.text) != word_counts(&marker.text)
+                || !keep.remove(&bare.key))
+        {
+            continue;
+        }
+        let mut words = Vec::with_capacity(line.words.len() + 1);
+        words.push(marker.clone());
+        words.extend_from_slice(&line.words);
+        replacements.insert(line.key, words);
+        attached = true;
+    }
+    attached
+}
+
 /// The words of one line, taken from one or more second-read lines. The words of a second-read line
 /// keep its order, which is right to left for a right-to-left line. Pieces that lie side by side are
 /// ordered in the direction of the words; pieces that share a horizontal extent keep the order of
@@ -786,6 +946,7 @@ fn reflow_holds_first_words(place: &Place, first: &[Line], reflowed: &HashMap<[u
 /// place is better read by the second, the merged text lacks a word of the first read's text, or
 /// the merge tips a page that the first read keeps into symbol-noise dominance. The page decision
 /// is the one the later noise prune asks, so a page the prune would then empty keeps its first read.
+#[cfg(test)]
 fn merge_reads(
     first_hocr: &str,
     second_hocr: &str,
@@ -793,7 +954,33 @@ fn merge_reads(
     page_offset: u32,
     first_text: &str,
 ) -> Option<Merged> {
-    let merged = merge_reads_claiming(first_hocr, second_hocr, filter, page_offset, first_text, None, None)?;
+    merge_reads_with_policy(
+        first_hocr,
+        second_hocr,
+        filter,
+        page_offset,
+        first_text,
+        MergePolicy::RepairPoorRead,
+    )
+}
+
+fn merge_reads_with_policy(
+    first_hocr: &str,
+    second_hocr: &str,
+    filter: Option<&DictionaryLineFilter<'_>>,
+    page_offset: u32,
+    first_text: &str,
+    policy: MergePolicy,
+) -> Option<Merged> {
+    let merged = merge_reads_claiming(
+        first_hocr,
+        second_hocr,
+        filter,
+        page_offset,
+        (first_text, policy),
+        None,
+        None,
+    )?;
     let tips_page =
         !page_is_dominated_by_noise_lines(first_text.lines()) && page_is_dominated_by_noise_lines(merged.text.lines());
     (!tips_page).then_some(merged)
@@ -878,7 +1065,7 @@ fn merge_reads_claiming(
     second_hocr: &str,
     filter: Option<&DictionaryLineFilter<'_>>,
     page_offset: u32,
-    first_text: &str,
+    (first_text, policy): (&str, MergePolicy),
     table: Option<TableRead<'_>>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<Merged> {
@@ -903,33 +1090,39 @@ fn merge_reads_claiming(
     let places = places(&first, &second);
     let place_count = places.len();
     for (place_index, place) in places.into_iter().enumerate() {
-        let action = match better_reading(&place, &first, &second) {
-            Reading::First => {
-                keep_first.extend(place.first.iter().map(|&id| first[id].key));
-                "kept_first"
-            }
-            Reading::Second if place.first.is_empty() => {
-                from_second += 1;
-                keep_second.extend(place.second.iter().map(|&id| second[id].key));
-                "added_second_only"
-            }
-            Reading::Second => {
-                let mut reflowed = HashMap::new();
-                reflow_place(&place, &first, &second, &mut reflowed);
-                if reflow_holds_first_words(&place, &first, &reflowed) {
-                    from_second += 1;
-                    keep_first.extend(
-                        place
-                            .first
-                            .iter()
-                            .map(|&id| first[id].key)
-                            .filter(|key| reflowed.contains_key(key)),
-                    );
-                    replacements.extend(reflowed);
-                    "reflowed_second"
-                } else {
+        let action = if matches!(policy, MergePolicy::AttachMarkers) {
+            let attached = attach_place_markers(&place, &first, &second, &mut keep_first, &mut replacements);
+            from_second += usize::from(attached);
+            if attached { "attached_marker" } else { "kept_first" }
+        } else {
+            match better_reading(&place, &first, &second) {
+                Reading::First => {
                     keep_first.extend(place.first.iter().map(|&id| first[id].key));
-                    "kept_first_after_reflow"
+                    "kept_first"
+                }
+                Reading::Second if place.first.is_empty() => {
+                    from_second += 1;
+                    keep_second.extend(place.second.iter().map(|&id| second[id].key));
+                    "added_second_only"
+                }
+                Reading::Second => {
+                    let mut reflowed = HashMap::new();
+                    reflow_place(&place, &first, &second, &mut reflowed);
+                    if reflow_holds_first_words(&place, &first, &reflowed) {
+                        from_second += 1;
+                        keep_first.extend(
+                            place
+                                .first
+                                .iter()
+                                .map(|&id| first[id].key)
+                                .filter(|key| reflowed.contains_key(key)),
+                        );
+                        replacements.extend(reflowed);
+                        "reflowed_second"
+                    } else {
+                        keep_first.extend(place.first.iter().map(|&id| first[id].key));
+                        "kept_first_after_reflow"
+                    }
                 }
             }
         };
@@ -1089,6 +1282,229 @@ mod tests {
     /// The text of a read, one paragraph per line as the processor flattens it.
     fn text_of(lines: &[([u32; 4], u32, &str)]) -> String {
         lines.iter().map(|(_, _, text)| *text).collect::<Vec<_>>().join("\n\n")
+    }
+
+    fn marker_test_line(bbox: [u32; 4], confidence: f64, words: &[(&str, [u32; 4])]) -> Line {
+        Line::from(&HocrLineSummary {
+            bbox,
+            text: words.iter().map(|(text, _)| *text).collect::<Vec<_>>().join(" "),
+            confidence,
+            words: words
+                .iter()
+                .map(|&(text, bbox)| WordReading {
+                    bbox,
+                    text: text.to_owned(),
+                    confidence,
+                })
+                .collect(),
+        })
+    }
+
+    fn rtl_marker_reads() -> (Line, Line) {
+        let body = [("שלום", [210, 100, 310, 130]), ("עולם", [110, 100, 205, 130])];
+        let first = marker_test_line([110, 100, 310, 130], 82.0, &body);
+        let second = marker_test_line(
+            [110, 100, 335, 130],
+            95.0,
+            &[("1.", [315, 100, 335, 130]), body[0], body[1]],
+        );
+        (first, second)
+    }
+
+    #[test]
+    fn healthy_rtl_marker_retry_restores_the_marker_on_the_right() {
+        let (first, second) = rtl_marker_reads();
+        let mut keep = HashSet::new();
+        let mut replacements = HashMap::new();
+        let place = Place {
+            first: vec![0],
+            second: vec![0],
+        };
+        assert!(attach_place_markers(
+            &place,
+            std::slice::from_ref(&first),
+            &[second],
+            &mut keep,
+            &mut replacements,
+        ));
+        let restored = &replacements[&first.key];
+        assert_eq!(
+            restored.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            ["1.", "שלום", "עולם"]
+        );
+        for (observed, original) in restored[1..].iter().zip(&first.words) {
+            assert_eq!(observed.bbox, original.bbox);
+            assert_eq!(observed.confidence, original.confidence);
+        }
+    }
+
+    #[test]
+    fn healthy_rtl_marker_retry_rejects_bad_placement_or_a_second_owner() {
+        let (first, second) = rtl_marker_reads();
+        for bbox in [[185, 100, 205, 130], [295, 100, 315, 130], [315, 142, 335, 172]] {
+            let mut misplaced = second.words.clone();
+            misplaced[0].bbox = bbox;
+            assert!(marker_prefix(&first, &misplaced).is_none());
+        }
+
+        let other = marker_test_line(
+            [10, 107, 295, 137],
+            82.0,
+            &[("בית", [225, 107, 295, 137]), ("פתוח", [10, 107, 85, 137])],
+        );
+        let place = Place {
+            first: vec![0, 1],
+            second: vec![0, 1],
+        };
+        let first = [first, other.clone()];
+        let second = [second, other];
+        assert_eq!(better_reading(&place, &first, &second), Reading::Second);
+        let mut proposed = HashMap::new();
+        reflow_place(&place, &first, &second, &mut proposed);
+        assert!(marker_prefix(&first[0], &proposed[&first[0].key]).is_some());
+
+        let mut keep = HashSet::new();
+        let mut replacements = HashMap::new();
+        assert!(!attach_place_markers(
+            &place,
+            &first,
+            &second,
+            &mut keep,
+            &mut replacements,
+        ));
+        assert_eq!(keep, HashSet::from([first[0].key, first[1].key]));
+        assert!(replacements.is_empty());
+    }
+
+    #[test]
+    fn healthy_marker_prefix_requires_a_long_exact_body_for_one_displaced_box() {
+        let body = "Members who lend a tool should return it before the end of Sunday";
+        let hocr = hocr(&[([40, 20, 300, 30], 82, body)]);
+        let original = Line::from(&hocr_line_summaries(&hocr, None, None)[0]);
+        let mut marker = original.words[0].clone();
+        marker.text = "e.".to_owned();
+        marker.bbox = [25, 20, 37, 30];
+        let exact: Vec<_> = std::iter::once(marker).chain(original.words.iter().cloned()).collect();
+
+        let mut one_displaced = exact.clone();
+        one_displaced[5].bbox = [115, 30, 130, 41];
+        assert!(!word_boxes_coincide(&one_displaced[5], &original.words[4]));
+        assert!(marker_prefix(&original, &one_displaced).is_some());
+
+        let mut two_displaced = one_displaced.clone();
+        two_displaced[6].bbox = [135, 30, 150, 41];
+        assert!(marker_prefix(&original, &two_displaced).is_none());
+
+        let mut changed_word = one_displaced.clone();
+        changed_word[5].text.push('.');
+        assert!(marker_prefix(&original, &changed_word).is_none());
+
+        let mut repeated_on_another_line = exact;
+        for word in &mut repeated_on_another_line[1..] {
+            word.bbox[1] += 20;
+            word.bbox[3] += 20;
+        }
+        assert!(marker_prefix(&original, &repeated_on_another_line).is_none());
+
+        let short = &original.words[..4];
+        let mut weak_short_match = short.to_vec();
+        weak_short_match[2].bbox = [80, 31, 100, 40];
+        assert!(!marker_body_matches(&weak_short_match, short));
+    }
+
+    #[test]
+    fn healthy_marker_retry_rejects_leading_numbers_on_a_numeric_row() {
+        let original = hocr(&[([40, 20, 100, 30], 82, "42 50,406")]);
+        let retry = hocr(&[([10, 20, 100, 30], 95, "(42) 42 50,406")]);
+        assert!(merge_reads(&original, &retry, None, 0, "42 50,406").is_some());
+        assert!(
+            merge_reads_with_policy(&original, &retry, None, 0, "42 50,406", MergePolicy::AttachMarkers,).is_none()
+        );
+    }
+
+    #[test]
+    fn healthy_marker_retry_refuses_conflicting_coincident_glyphs() {
+        let read = hocr(&[([10, 20, 40, 30], 82, "a"), ([40, 20, 130, 30], 82, "I write notes")]);
+        let retry = hocr(&[([10, 20, 130, 30], 95, "a. I write notes")]);
+        let mut first: Vec<_> = hocr_line_summaries(&read, None, None).iter().map(Line::from).collect();
+        let second: Vec<_> = hocr_line_summaries(&retry, None, None).iter().map(Line::from).collect();
+        let place = Place {
+            first: vec![0, 1],
+            second: vec![0],
+        };
+        for glyph in [".", "?"] {
+            first[0].text = glyph.into();
+            first[0].words[0].text = glyph.into();
+            assert_eq!(better_reading(&place, &first, &second), Reading::Second);
+            let mut keep = HashSet::new();
+            let mut replacements = HashMap::new();
+            assert!(!attach_place_markers(
+                &place,
+                &first,
+                &second,
+                &mut keep,
+                &mut replacements
+            ));
+            assert_eq!(keep, HashSet::from([first[0].key, first[1].key]));
+            assert!(replacements.is_empty());
+        }
+
+        // A detached glyph outside the marker box is not evidence against the attachment.
+        first[0].words[0].bbox = [100, 20, 128, 30];
+        first[0].key = first[0].words[0].bbox;
+        first[0].left = 100.0;
+        first[0].right = 128.0;
+        let mut keep = HashSet::new();
+        let mut replacements = HashMap::new();
+        assert!(attach_place_markers(
+            &place,
+            &first,
+            &second,
+            &mut keep,
+            &mut replacements
+        ));
+        assert!(keep.contains(&first[0].key));
+        let words = &replacements[&first[1].key];
+        assert_eq!(
+            words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            ["a.", "I", "write", "notes"]
+        );
+    }
+
+    #[test]
+    fn healthy_marker_retry_attaches_a_marker_without_reflowing_other_regions() {
+        let original_lines = [
+            ([10, 20, 40, 30], 82, "a"),
+            ([40, 20, 100, 30], 82, "Water trees"),
+            ([10, 60, 106, 70], 82, "Bridge paint 42 500"),
+        ];
+        let original = hocr(&original_lines);
+        let retry = hocr(&[
+            ([10, 20, 100, 30], 95, "a. Water trees"),
+            ([10, 60, 106, 70], 99, "Bridge paint 500 42"),
+            ([10, 90, 106, 100], 99, "Another read"),
+        ]);
+        let first = text_of(&original_lines);
+        let expected = "a. Water trees\n\nBridge paint 42 500";
+        let merged = merge_reads_with_policy(&original, &retry, None, 0, &first, MergePolicy::AttachMarkers)
+            .expect("a detached marker has one body owner");
+        assert_eq!(merged.text, expected);
+        for markdown in [false, true] {
+            let mut inputs = merge_inputs(&original, &retry, &first, markdown);
+            inputs.policy = MergePolicy::AttachMarkers;
+            let filter = DictionaryLineFilter {
+                is_valid_word: &|_| Some(true),
+                max_invalid_ratio: 1.0,
+            };
+            let (text, _) = rebuild_with_table(&inputs, &filter, None, None).expect("settled marker policy rebuilds");
+            assert_eq!(text, expected);
+        }
+        let first_body = "Water trees";
+        let original = hocr(&[([40, 20, 100, 30], 82, first_body)]);
+        let retry = hocr(&[([10, 20, 100, 30], 95, "1. Water trees")]);
+        let merged = merge_reads_with_policy(&original, &retry, None, 0, first_body, MergePolicy::AttachMarkers)
+            .expect("first read missed a valid marker");
+        assert_eq!(merged.text, "1. Water trees");
     }
 
     #[test]
@@ -1448,8 +1864,16 @@ mod tests {
             !page_is_dominated_by_noise_lines(first_text.lines()),
             "the first read is clean"
         );
-        let merged = merge_reads_claiming(&first, &second, None, 0, &first_text, None, None)
-            .expect("the claiming merge has no page decision");
+        let merged = merge_reads_claiming(
+            &first,
+            &second,
+            None,
+            0,
+            (&first_text, MergePolicy::RepairPoorRead),
+            None,
+            None,
+        )
+        .expect("the claiming merge has no page decision");
         assert!(
             page_is_dominated_by_noise_lines(merged.text.lines()),
             "the spliced page is dominated by noise lines: {:?}",
@@ -1740,6 +2164,7 @@ mod tests {
             first_text: first_text.to_owned(),
             page_offset: 0,
             markdown,
+            policy: MergePolicy::RepairPoorRead,
             first_filtered: false,
         }
     }
@@ -1901,7 +2326,15 @@ mod tests {
                 is_valid_word,
                 max_invalid_ratio: 0.5,
             };
-            let merged = merge_reads_claiming(&first, &second, Some(&filter), 0, "zulu", None, None);
+            let merged = merge_reads_claiming(
+                &first,
+                &second,
+                Some(&filter),
+                0,
+                ("zulu", MergePolicy::RepairPoorRead),
+                None,
+                None,
+            );
             word_line_texts(&merged.expect("the second read has more").document)
         };
         assert_eq!(merged(&|_| Some(true)), ["zzqx zzqy", "zulu yankee"], "the control");

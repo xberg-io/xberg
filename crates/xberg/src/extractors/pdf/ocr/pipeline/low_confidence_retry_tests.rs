@@ -1,8 +1,8 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrQualityThresholds};
-use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin};
+use crate::security::SecurityLimits;
 use std::sync::Arc;
 
 const BACKEND: &str = "low-confidence-retry-backend";

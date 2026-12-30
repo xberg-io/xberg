@@ -798,18 +798,19 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **ocr:** Healthy scan retries attach list markers without reordering body words. Cached Tesseract reads use a new schema so earlier retries do not hide the fix. (#5740)
 - **python:** the Linux wheels carry each bundled native library once. They also shipped ONNX Runtime and the other
   bundled libraries a second time in a `xberg.libs/` directory that nothing loaded, 47 MB of the unpacked 1.5.5
   x86_64 wheel; removing it makes that wheel 18 MB smaller to download.
 - **packaging:** add missing MIT declarations to the Python package and LlamaIndex integration, include missing
   `LICENSE` files in affected packages, and fill in missing project links. The Apache-2.0 `xberg-gliner` crate gains
   a link to its API documentation (refs #5664).
-- **pdf:** with the native PDF backend, a `pdf_truncated` warning reports a PDF that stops before its end, as after an incomplete download, and a `pdf_unreadable_pages` warning names pages whose content stream is missing, cannot be decoded or ends early. Such pages used to lose text without a warning. The extracted text is unchanged.
+- **pdf:** with the native PDF backend, a `pdf_truncated` warning reports a PDF that stops before its end, as after an incomplete download, and a `pdf_unreadable_pages` warning names pages whose content stream is missing, cannot be decoded or ends early. Such pages used to lose text without a warning.
 - **sqlite:** `STORED` generated columns are extracted like ordinary columns instead of being left out silently, and a warning reports the `VIRTUAL` generated columns that are left out because they are not evaluated.
 - **pdf:** a number with two 1s side by side is no longer split where the font pulls the second 1 closer, as in PDFs printed from Chrome or Edge.
 - **csv:** the delimiter is found below title lines that hold no separator, so semicolon, tab or pipe data under a title is no longer split at its commas.
 - **pdf:** a date, an amount or another word of a row that a table missed stays in the text more often when another row of the table holds an equal one. A table now takes only as many copies of a word as its cells print, and a number only whole and with its sign (a fraction is compared without one).
-- **pptx:** a blank point in a chart series keeps its place as an empty entry, so later values stay with their own categories.
+- **pptx:** blank points in indexed chart series and data labels taken from cells keep their places, up to 1,000 empty entries per chart.
 - **ocr:** PaddleOCR reuses uniquely owned pixels for right-angle orientation and can use one scratch channel for deskew when a full copy would exceed the image memory limit. Shared rasters use a separate corrected image. When a full rotated copy exceeds the limit, PaddleOCR reduces the image resolution to perform the rotation within the budget. It reports when a correction is reduced or skipped. (#5072)
 - **excel:** with `spreadsheet_options.final_view`, an `.xls` sheet skipped for its size no longer changes the number formats and hidden rows of the sheet before it, and an embedded chart no longer changes the formats of its own sheet.
 - **docx:** a field nested in the instruction of another field in the same paragraph no longer leaks its result into the text: `{ IF { MERGEFIELD Amount } > 1000 "high" "low" }` shows only `high`, as Word and LibreOffice do, instead of `1500high`.
@@ -828,7 +829,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **ocr:** a restored native row whose value sign touches its number in the OCR text but stands apart in the text layer matches the OCR row once, so the row no longer prints twice (#5281).
 - **ocr:** forced OCR keeps a native table on a page whose text layer already has one, so its printed values do not depend on whether the OCR engine reads a competing table on that machine (#5276).
 - **pdf:** an opening bracket stays attached to the following word when the producer sets them as separate spans, so `(Continued)` prints without a gap (#5262).
-- **html:** one conversion now builds the element tree, metadata and inline images, and pictures are matched from the source DOM when the structure keeps them, restoring the faster extraction path (#5225).
+- **html:** the element tree and inline images are built together, and pictures are matched from the source DOM when the structure keeps them (#5225). Public metadata keeps ordered link and image records inside emphasis, including distinct links to the same destination (#5941).
 - **typst:** escaped signs in inline Typst math keep their backslash instead of turning into another formula (#5277).
 - **ocr:** a line above a scanned table that the grid reads as a caption row stays in the document instead of being dropped as a copy of a row below, and the table box no longer covers that caption (#5250).
 - **ocr:** a scanned page whose list markers the sparse first read drops or splits off reads the page a second time and prints each marker in front of its item, so `a.`, `1.` and `(a)` stay beside the item text and no word of the first read is lost (#5233).

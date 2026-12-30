@@ -1,11 +1,11 @@
 //! Bounded, atomic proof of fragmented hOCR table ownership against TSV source words.
 
 use super::{ocr_table_bbox, sort_ocr_line_word_refs};
-use crate::security::SecurityLimits;
 use crate::ocr::hocr_parser::{
     parse_hocr_to_internal_document_with_page_offset_and_stats, parse_hocr_without_proved_table_fragments,
 };
 use crate::ocr::types::TesseractConfig;
+use crate::security::SecurityLimits;
 use crate::table_core::{HocrWord, detect_rows, find_row_index, table_to_markdown};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::InternalDocument;

@@ -11,15 +11,15 @@
 //! - Code block and link extraction
 //! - Data URI image extraction
 //!
-use crate::extraction::annotation_utils::adjust_annotations_for_trim;
 use super::frontmatter_utils::{
     extract_frontmatter_with_warning, extract_metadata_from_yaml, extract_title_from_content,
 };
 use super::markdown_utils::{FootnoteRefHolder, PendingFootnoteRefs, PendingInlineImages};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::security::SecurityBudget;
+use crate::extraction::annotation_utils::adjust_annotations_for_trim;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::uri::{ExtractedUri, UriKind, classify_uri};

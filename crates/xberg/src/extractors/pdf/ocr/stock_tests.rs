@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::security::SecurityLimits;
 use crate::ocr::tesseract_backend::read_counter;
+use crate::security::SecurityLimits;
 
 const ARABIC: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),

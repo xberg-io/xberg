@@ -458,8 +458,10 @@ fn should_publish_only_retained_hocr_word_confidence_metadata() {
     let result = parse_hocr_to_internal_document_with_page_offset_and_stats(hocr, Some(&filter), 1);
     let mut metadata = HashMap::new();
 
-    insert_retained_word_confidence_metadata(&mut metadata, &result.retained_word_confidence_stats);
+    let retained_count =
+        insert_retained_word_confidence_metadata(&mut metadata, &result.retained_word_confidence_stats);
 
+    assert_eq!(retained_count, 2);
     assert_eq!(flatten_hocr_elements_to_text(&result.document.elements), "CLEAR WORDS");
     assert_eq!(metadata.get("word_count"), Some(&serde_json::json!(2)));
     assert_eq!(metadata.get("mean_text_conf"), Some(&serde_json::json!(55)));
@@ -581,7 +583,7 @@ fn should_publish_zero_text_confidence_words_when_every_iterator_word_is_filtere
         ("p10_word_conf".to_string(), serde_json::json!(95)),
     ]);
 
-    insert_retained_word_confidence_metadata(&mut metadata, &stats);
+    assert_eq!(insert_retained_word_confidence_metadata(&mut metadata, &stats), 0);
 
     assert_eq!(metadata.get("word_count"), Some(&serde_json::json!(0)));
     assert_eq!(metadata.get("low_conf_word_count"), Some(&serde_json::json!(0)));
@@ -1192,7 +1194,10 @@ fn a_small_aligned_value_table_survives_as_a_second_region() {
     let (grid, _) = reconstruct_cleaned_table(&regions[1], &TesseractConfig::default());
     assert_eq!(grid, [vec!["Item", "Qty"], vec!["Bolt", "4"]]);
     #[cfg(feature = "pdf")]
-    assert_eq!(post_process_table(grid, false, true).unwrap(), [vec!["Item", "Qty"], vec!["Bolt", "4"]]);
+    assert_eq!(
+        post_process_table(grid, false, true).unwrap(),
+        [vec!["Item", "Qty"], vec!["Bolt", "4"]]
+    );
 
     let mut prose = small.clone();
     prose[3].text = "word".to_string();
@@ -2417,10 +2422,11 @@ fn restore_rejected_table_words_records_the_kept_numeral_line_count_of_the_new_p
     insert_retained_word_confidence_metadata(&mut metadata, &first.retained_word_confidence_stats);
     assert_eq!(metadata.get("word_count"), Some(&serde_json::json!(5)));
 
-    let (content, _) = restore_rejected_table_words(hocr, &filter, 1, &rejected, &mut metadata)
+    let (content, _, restored_count) = restore_rejected_table_words(hocr, &filter, 1, &rejected, &mut metadata)
         .expect("the restore judges one line fewer as noise");
 
     assert_eq!(content, "RIGHT ELEVATION\nOWATS DNDEVET\nQZVRT PLMKR 2024");
+    assert_eq!(restored_count, 7);
     assert_eq!(
         metadata.get("dictionary_filtered_line_count"),
         Some(&serde_json::json!(1))

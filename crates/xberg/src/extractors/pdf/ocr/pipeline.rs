@@ -32,8 +32,6 @@ mod per_page_flat_metadata;
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-wasm"), feature = "layout-detection"))]
 use super::document::assemble_ocr_page_paragraphs;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-use super::document::resolved_ocr_layout_dimensions;
 #[cfg(pdf_ocr)]
 #[path = "pipeline/mixed_plain.rs"]
 mod mixed_plain;
@@ -4587,6 +4585,7 @@ impl MixedOcrContext<'_> {
         backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     ) -> OcrRunResult<()> {
         let page_number = (page_idx + 1) as u32;
+        discard_unplaceable_native_rotation(&mut extraction_result);
         #[cfg(ocr_native)]
         if let Some(serde_json::Value::String(text)) = extraction_result
             .metadata
@@ -10681,43 +10680,127 @@ pub(super) fn undo_upright_raster_correction(
     correction_degrees: u32,
     upright_width: u32,
     upright_height: u32,
-) {
-    undo_backend_raster_correction(result, upright_width, upright_height);
-    if correction_degrees == 0 {
-        return;
+) -> bool {
+    if result
+        .ocr_read_receipt
+        .is_some_and(|receipt| receipt.backend_rotation == crate::ocr_receipt::OcrBackendRotation::Unmapped)
+    {
+        return false;
     }
-    let dimensions =
-        super::document::processed_ocr_layout_dimensions(&result.metadata).unwrap_or((upright_width, upright_height));
+    if !undo_backend_raster_correction(result, upright_width, upright_height) {
+        discard_unplaced_ocr_geometry(result);
+        return false;
+    }
+    if correction_degrees == 0 {
+        return true;
+    }
+    let dimensions = super::document::page_read_dimensions(result).unwrap_or((upright_width, upright_height));
     undo_result_rotation(result, correction_degrees as u16, dimensions);
     result.metadata.additional.insert(
         crate::ocr_metadata_keys::OCR_PAGE_CORRECTION_METADATA_KEY.into(),
         correction_degrees.into(),
     );
+    true
 }
 
 #[cfg(pdf_ocr)]
+fn discard_unplaceable_native_rotation(result: &mut crate::types::ExtractedDocument) {
+    if result.ocr_read_receipt.is_some_and(|receipt| {
+        receipt
+            .backend_rotation
+            .correction_degrees()
+            .is_some_and(|correction| correction != 0)
+    }) && super::document::page_read_dimensions(result).is_none()
+    {
+        discard_unplaced_ocr_geometry(result);
+    }
+}
+
+#[cfg(pdf_ocr)]
+pub(super) fn discard_unplaced_ocr_geometry(result: &mut crate::types::ExtractedDocument) {
+    // The failed frame belongs to a native read. Its text, table contents, and formulas remain useful. ~keep
+    result.ocr_elements.clear();
+    result.raw_ocr_source_frame = None;
+    result.ocr_first_read = None;
+    result.retained_hocr_read = None;
+    if let Some(structure) = &mut result.document {
+        for node in &mut structure.nodes {
+            node.bbox = None;
+            if let crate::types::document_structure::NodeContent::Table { grid } = &mut node.content {
+                for cell in &mut grid.cells {
+                    cell.bbox = None;
+                }
+            }
+        }
+    }
+    if let Some(document) = &mut result.ocr_internal_document {
+        document.ocr_word_lines.clear();
+        document.prebuilt_ocr_elements = None;
+        crate::types::internal::table_grid::edit_retained_grid_bboxes(document, &result.tables, |bbox| *bbox = None);
+        for element in &mut document.elements {
+            element.bbox = None;
+            element.ocr_geometry = None;
+        }
+        for table in &mut document.tables {
+            table.bounding_box = None;
+        }
+        for formula in &mut document.formulas {
+            formula.bbox = None;
+        }
+    }
+    for table in &mut result.tables {
+        std::sync::Arc::make_mut(table).bounding_box = None;
+    }
+    for formula in &mut result.formulas {
+        formula.bbox = None;
+    }
+    if let Some(receipt) = &mut result.ocr_read_receipt {
+        receipt.processed_size = None;
+        receipt.backend_rotation = crate::ocr_receipt::OcrBackendRotation::Unmapped;
+    }
+    crate::ocr_receipt::clear_processed_size(&mut result.metadata);
+    crate::core::diagnostics::push_warning_deduped(
+        &mut result.processing_warnings,
+        crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Borrowed(
+                "The rotated OCR read had no usable raster dimensions. Its text was retained without coordinates.",
+            ),
+        },
+    );
+}
+
+#[cfg(pdf_ocr)]
+/// Return whether the result's geometry can be placed back in the backend's input frame.
 pub(super) fn undo_backend_raster_correction(
     result: &mut crate::types::ExtractedDocument,
     input_width: u32,
     input_height: u32,
-) {
-    let Some(correction) = super::document::resolved_ocr_correction_degrees(&result.metadata) else {
-        return;
+) -> bool {
+    let Some(correction) = super::document::selected_backend_correction_degrees(result) else {
+        return true;
     };
     if correction == 0 {
-        return;
+        return true;
     }
     let rotated_input = if matches!(correction, 90 | 270) {
         (input_height, input_width)
     } else {
         (input_width, input_height)
     };
-    let dimensions = super::document::processed_ocr_layout_dimensions(&result.metadata).unwrap_or(rotated_input);
+    let dimensions = super::document::page_read_dimensions(result);
+    let Some(dimensions) = dimensions.or_else(|| result.ocr_read_receipt.is_none().then_some(rotated_input)) else {
+        return false;
+    };
     undo_result_rotation(result, correction, dimensions);
+    if let Some(receipt) = &mut result.ocr_read_receipt {
+        receipt.backend_rotation = crate::ocr_receipt::OcrBackendRotation::Undone;
+    }
     result.metadata.additional.insert(
         crate::ocr_metadata_keys::OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY.into(),
         true.into(),
     );
+    true
 }
 
 #[cfg(pdf_ocr)]
@@ -10769,8 +10852,8 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
 }
 #[cfg(pdf_ocr)]
 fn rotate_processed_ocr_frame(result: &mut crate::types::ExtractedDocument, correction: u16, dimensions: (u32, u32)) {
-    if matches!(correction, 90 | 270) && super::document::processed_ocr_layout_dimensions(&result.metadata).is_some() {
-        crate::ocr_receipt::set_processed_size(&mut result.metadata.additional, dimensions.1, dimensions.0);
+    if matches!(correction, 90 | 270) && super::document::page_read_dimensions(result).is_some() {
+        super::document::set_page_read_dimensions(result, (dimensions.1, dimensions.0));
     }
 }
 

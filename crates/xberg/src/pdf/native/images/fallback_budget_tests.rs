@@ -87,8 +87,7 @@ fn one_undecodable_enumerated_xobject_sets_the_failure_flag() {
 #[test]
 fn jpeg2000_fallback_preserves_compressed_pixels_without_png_reencoding() {
     let doc = image_document(120, 40, false);
-    let images =
-        page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::security::SecurityLimits::default());
+    let images = page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::security::SecurityLimits::default());
     assert_eq!(images.len(), 1, "the valid tiny JP2 must remain recoverable");
     assert_eq!(images[0].format, "jpeg2000");
     assert_eq!(images[0].bytes.as_ref(), JP2);
@@ -100,8 +99,7 @@ fn oversized_pdf_dimensions_do_not_require_decoding_a_small_jpeg2000_payload() {
     let doc = image_document(i64::from(u32::MAX), i64::from(u32::MAX), false);
     let handles = doc.page_image_handles(0).unwrap();
     assert_eq!((handles[0].width, handles[0].height), (u32::MAX, u32::MAX));
-    let images =
-        page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::security::SecurityLimits::default());
+    let images = page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::security::SecurityLimits::default());
     assert_eq!(
         images.len(),
         1,
@@ -116,10 +114,7 @@ fn jpeg2000_behind_an_outer_filter_is_not_treated_as_direct_compressed_bytes() {
     let doc = image_document(120, 40, true);
     let handles = doc.page_image_handles(0).unwrap();
     assert_eq!(handles[0].filter_chain.len(), 2);
-    assert!(
-        page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::security::SecurityLimits::default())
-            .is_empty()
-    );
+    assert!(page_ocr_fallback_image_bytes_with_limits(&doc, 0, &crate::security::SecurityLimits::default()).is_empty());
 }
 
 #[test]

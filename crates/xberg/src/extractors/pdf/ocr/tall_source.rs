@@ -580,6 +580,9 @@ fn apply_recovery(original: &mut ExtractedDocument, recovered: TextAccumulator, 
     super::document::copy_source_strip_frames(&original.metadata, &mut document.metadata);
     original.ocr_internal_document = Some(document);
     original.metadata.image_preprocessing = None;
+    // The recovered text no longer has the native read's geometry. Keep native provenance so stale
+    // compatibility fields cannot promote it back into the old frame. ~keep
+    original.ocr_read_receipt = original.ocr_read_receipt.map(|_| Default::default());
     crate::ocr_receipt::clear_processed_size(&mut original.metadata);
     let additional = &mut original.metadata.additional;
     // Neither the old raster frame nor the old word percentiles describe the recovered text. ~keep

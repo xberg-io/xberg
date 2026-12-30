@@ -69,12 +69,33 @@ fn paddle_accel_builder_fn(
     builder: ort::session::builder::SessionBuilder,
 ) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
     let accel = PADDLE_TL_ACCEL.with(|cell| cell.borrow().clone());
-    let builder = if accel.is_some() {
-        crate::inference::discovery::apply_execution_providers(builder, accel.as_ref())?
+    let builder = if let Some(accel) = accel {
+        crate::inference::discovery::apply_resolved_execution_provider(builder, accel.provider, accel.device_id)?
     } else {
         builder
     };
     apply_paddle_session_options(builder, &PADDLE_TL_OPTIONS.with(|cell| cell.borrow().clone()))
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
+fn paddle_ort_acceleration(
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+) -> std::result::Result<
+    Option<crate::core::config::acceleration::AccelerationConfig>,
+    crate::inference::discovery::InvalidProviderOverride,
+> {
+    use crate::core::config::acceleration::AccelerationConfig;
+
+    let provider = crate::inference::discovery::validated_execution_provider_override()?;
+    Ok(provider.map_or_else(
+        || accel.cloned(),
+        |provider| {
+            Some(AccelerationConfig {
+                provider,
+                device_id: accel.map_or(0, |config| config.device_id),
+            })
+        },
+    ))
 }
 
 /// Apply the process-wide memory options to a PaddleOCR session builder; a default
@@ -777,7 +798,7 @@ impl PageInput {
 
 #[derive(Debug)]
 struct RotationOutcome {
-    rotated: bool,
+    backend_rotation: crate::ocr_receipt::OcrBackendRotation,
     downsampled: bool,
     processed_width: u32,
     processed_height: u32,
@@ -862,7 +883,7 @@ struct PaddlePageOcr {
 impl RotationOutcome {
     fn unrotated(width: u32, height: u32) -> Self {
         Self {
-            rotated: false,
+            backend_rotation: crate::ocr_receipt::OcrBackendRotation::Unturned,
             downsampled: false,
             processed_width: width,
             processed_height: height,
@@ -871,17 +892,28 @@ impl RotationOutcome {
     }
 
     fn auto_rotated(&self) -> bool {
-        self.rotated
+        self.backend_rotation.correction_degrees().is_some()
     }
 }
 
 /// Report the dimensions of the pixels actually passed to recognition.
-fn paddle_page_read(document: ExtractedDocument, processed_size: (u32, u32)) -> OcrPageRead {
-    OcrPageRead {
-        document,
+fn paddle_page_read(
+    mut document: ExtractedDocument,
+    processed_size: (u32, u32),
+    backend_rotation: crate::ocr_receipt::OcrBackendRotation,
+) -> OcrPageRead {
+    let receipt = crate::ocr_receipt::OcrReadReceipt {
         processed_size: Some(processed_size),
         // Paddle publishes a compatibility PSM in FormatMetadata, not a read segmentation mode.
         psm: None,
+        backend_rotation,
+        ..Default::default()
+    };
+    document.ocr_read_receipt = Some(receipt);
+    OcrPageRead {
+        document,
+        processed_size: receipt.processed_size,
+        psm: receipt.psm,
     }
 }
 
@@ -956,7 +988,7 @@ fn rotate_for_detected_orientation(
         rotate_rgb_bounded(image, degrees, retained_source_bytes, limits)?;
     }
     Ok(RotationOutcome {
-        rotated: degrees != 0,
+        backend_rotation: crate::ocr_receipt::OcrBackendRotation::from_applied_degrees(degrees),
         downsampled: image.as_raw().len() < source_pixels,
         processed_width: image.width(),
         processed_height: image.height(),
@@ -1505,6 +1537,25 @@ impl PaddleOcrBackend {
         let version = &config.model_version;
         let backend = Self::effective_backend(config)?;
         let resolved = model_manager.resolve_rec_model_versioned(version, family, tier)?;
+        // Use the same provider snapshot for both the pool key and the builder hook. ~keep
+        #[cfg(feature = "paddle-ocr-ort")]
+        let selected = if backend == PaddleInferenceBackend::Ort {
+            paddle_ort_acceleration(accel).map_err(|error| {
+                engine_init_error(
+                    family,
+                    &resolved.model_key,
+                    "ort",
+                    xberg_paddle_ocr::OcrError::Inference {
+                        message: error.to_string(),
+                        source: Some(Box::new(error)),
+                    },
+                )
+            })?
+        } else {
+            accel.cloned()
+        };
+        #[cfg(feature = "paddle-ocr-ort")]
+        let accel = selected.as_ref();
         let options = crate::inference::options::ort_session_options();
         let plan = EnginePlan::new(
             config,
@@ -1672,14 +1723,6 @@ impl PaddleOcrBackend {
         dict_path: &str,
         accel: Option<crate::core::config::acceleration::AccelerationConfig>,
     ) -> std::result::Result<(), xberg_paddle_ocr::OcrError> {
-        // The builder hook is not installed for the default configuration, so it cannot report
-        // this. ~keep
-        crate::inference::discovery::validate_execution_provider_override().map_err(|error| {
-            xberg_paddle_ocr::OcrError::Inference {
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            }
-        })?;
         let _acceleration_guard = PaddleAccelerationGuard::set(accel);
         crate::inference::discovery::ensure_ort_available();
         // An unloaded runtime must not become an `ort::Error`: building one makes ort retry
@@ -2708,7 +2751,7 @@ impl PaddleOcrBackend {
             .await;
             match orientation {
                 Ok(outcome) => {
-                    let rotated = outcome.rotated;
+                    let rotated = outcome.auto_rotated();
                     if outcome.downsampled {
                         crate::core::diagnostics::push_warning(
                             &mut processing_warnings,
@@ -2852,7 +2895,11 @@ impl PaddleOcrBackend {
             },
             &languages,
         );
-        Ok(paddle_page_read(document, (processed_width, processed_height)))
+        Ok(paddle_page_read(
+            document,
+            (processed_width, processed_height),
+            rotation_outcome.backend_rotation,
+        ))
     }
 }
 
@@ -3426,6 +3473,59 @@ mod tests {
             paddle_builder_hook(false, &capped).is_none(),
             "the thread cap alone needs no hook"
         );
+    }
+
+    #[cfg(feature = "paddle-ocr-ort")]
+    #[test]
+    fn paddle_environment_provider_selects_the_hook_and_engine_pool() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+        use crate::inference::options::OrtSessionOptions;
+
+        const CHILD: &str = "XBERG_PADDLE_PROVIDER_POOL_CHILD";
+        if let Ok(case) = std::env::var(CHILD) {
+            let defaults = OrtSessionOptions::default();
+            let key = |accel| engine_pool_key("v6", "small", "latin", accel, PaddleInferenceBackend::Ort, &defaults);
+            if case == "invalid" {
+                let error = paddle_ort_acceleration(None).expect_err("invalid override");
+                assert!(error.to_string().contains("XBERG_ORT_EP"));
+                return;
+            }
+
+            let provider = paddle_ort_acceleration(None).expect("valid override");
+            let expected = if case == "cuda" { "cuda:0" } else { "auto" };
+            assert_eq!(acceleration_pool_key(provider.as_ref()), expected);
+            assert_ne!(key(provider.as_ref()), key(None));
+            assert!(paddle_builder_hook(provider.is_some(), &defaults).is_some());
+            if case == "cuda" {
+                let configured = AccelerationConfig {
+                    provider: ExecutionProviderType::CoreMl,
+                    device_id: 3,
+                };
+                let selected = paddle_ort_acceleration(Some(&configured)).expect("valid override");
+                assert_eq!(acceleration_pool_key(selected.as_ref()), "cuda:3");
+                assert_ne!(key(selected.as_ref()), key(provider.as_ref()));
+            }
+            return;
+        }
+
+        for (case, value) in [("cuda", " CUDA "), ("auto", "auto"), ("invalid", "cudaa")] {
+            let output = std::process::Command::new(std::env::current_exe().expect("locate the test executable"))
+                .args([
+                    "--exact",
+                    "paddle_ocr::backend::tests::paddle_environment_provider_selects_the_hook_and_engine_pool",
+                    "--nocapture",
+                ])
+                .env(CHILD, case)
+                .env("XBERG_ORT_EP", value)
+                .output()
+                .expect("run the isolated Paddle provider test");
+            assert!(
+                output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+                "{case}: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
     }
 
     #[cfg(feature = "paddle-ocr-ort")]
@@ -4819,7 +4919,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(!outcome.rotated);
+        assert!(!outcome.auto_rotated());
         assert!(Arc::ptr_eq(&page, &image));
         assert_eq!((outcome.processed_width, outcome.processed_height), (3, 2));
 
@@ -4858,7 +4958,8 @@ mod tests {
         )
         .unwrap();
 
-        assert!(outcome.rotated);
+        assert!(outcome.auto_rotated());
+        assert_eq!(outcome.backend_rotation.correction_degrees(), Some(270));
         assert_eq!((outcome.processed_width, outcome.processed_height), (2, 3));
         assert_eq!(rotated.dimensions(), (2, 3));
         assert_eq!(*rotated.get_pixel(0, 2), marker);
@@ -4880,6 +4981,20 @@ mod tests {
             metadata.get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY),
             Some(&serde_json::json!(true))
         );
+        let read = paddle_page_read(
+            ExtractedDocument::default(),
+            rotated.dimensions(),
+            outcome.backend_rotation,
+        );
+        assert_eq!(read.processed_size, Some((2, 3)));
+        assert_eq!(
+            read.document
+                .ocr_read_receipt
+                .unwrap()
+                .backend_rotation
+                .correction_degrees(),
+            Some(270),
+        );
     }
 
     #[test]
@@ -4894,9 +5009,19 @@ mod tests {
             },
             ..Default::default()
         };
-        let page = paddle_page_read(document, (13, 7));
+        let rotation = crate::ocr_receipt::OcrBackendRotation::Unturned;
+        let page = paddle_page_read(document, (13, 7), rotation);
         assert_eq!(page.processed_size, Some((13, 7)));
         assert_eq!(page.psm, None);
+        assert_eq!(
+            page.document.ocr_read_receipt,
+            Some(crate::ocr_receipt::OcrReadReceipt {
+                processed_size: Some((13, 7)),
+                psm: None,
+                backend_rotation: rotation,
+                ..Default::default()
+            })
+        );
         let Some(FormatMetadata::Ocr(metadata)) = page.document.metadata.format else {
             panic!("expected public OCR metadata");
         };
@@ -4929,7 +5054,7 @@ mod tests {
             &limits,
         )
         .unwrap();
-        assert!(!outcome.rotated);
+        assert!(!outcome.auto_rotated());
         assert!(Arc::ptr_eq(&page, &image));
     }
 
@@ -4988,11 +5113,11 @@ mod tests {
             };
             let limits = crate::security::SecurityLimits::default();
             let (outcome, unique) = rotate_for_test(Arc::new(original.clone()), orientation(), &limits).unwrap();
-            assert!(outcome.rotated);
+            assert!(outcome.auto_rotated());
             assert_eq!(unique.as_ref(), &expected);
             let shared = Arc::new(original.clone());
             let (outcome, rotated) = rotate_for_test(Arc::clone(&shared), orientation(), &limits).unwrap();
-            assert!(outcome.rotated);
+            assert!(outcome.auto_rotated());
             assert_eq!(rotated.as_ref(), &expected);
             assert_eq!(shared.as_ref(), &original);
         }
@@ -5017,7 +5142,7 @@ mod tests {
                 confidence: 1.0,
             };
             let (outcome, rotated) = rotate_for_test(Arc::clone(&shared), orientation, &limits).unwrap();
-            assert!(outcome.rotated && outcome.downsampled);
+            assert!(outcome.auto_rotated() && outcome.downsampled);
             assert_eq!(
                 (outcome.processed_width, outcome.processed_height),
                 expected.dimensions()
@@ -5067,7 +5192,7 @@ mod tests {
         let initial_pixels = unique.as_raw().as_ptr();
         let (rotated, result) =
             detect_and_rotate_on_worker(unique, 0, limits.clone(), move |_, _| Ok(orientation())).await;
-        assert!(result.unwrap().rotated);
+        assert!(result.unwrap().auto_rotated());
         assert_eq!(rotated.as_raw().as_ptr(), initial_pixels);
         assert_eq!(rotated.as_ref(), &expected);
 

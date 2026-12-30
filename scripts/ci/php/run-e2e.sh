@@ -46,14 +46,14 @@ done
 test_outcome=0
 php run_tests.php --configuration phpunit-coverage.xml --coverage-clover "$probe_report" || test_outcome=$?
 coverage_outcome=0
-if [[ -f "$probe_report" ]] || (( test_outcome == 0 )); then
+if [[ -f "$probe_report" ]] || ((test_outcome == 0)); then
   if python3 "$root/scripts/ci/php/verify-coverage.py" "$probe_report" "$root/crates/xberg-php/src/Xberg.php"; then
     mv "$probe_report" "$report"
   else
     coverage_outcome=$?
   fi
 fi
-if (( test_outcome != 0 )); then
+if ((test_outcome != 0)); then
   exit "$test_outcome"
 fi
 exit "$coverage_outcome"

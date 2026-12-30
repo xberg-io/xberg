@@ -1,7 +1,7 @@
 use crate::core::config::{ExtractionConfig, OcrConfig};
-use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::security::SecurityLimits;
 use crate::types::ExtractedDocument;
 use lopdf::{Document, Object, Stream, dictionary};
 use std::sync::{Arc, Mutex};

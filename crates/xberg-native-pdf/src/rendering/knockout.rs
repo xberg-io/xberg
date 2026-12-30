@@ -835,6 +835,7 @@ impl PageRenderer {
 
 #[cfg(test)]
 mod tests {
+    use super::super::OpEnv;
     use super::*;
     use crate::object::ObjectRef;
     use crate::rendering::{RenderOptions, sidecar::CmykSidecar};
@@ -973,10 +974,12 @@ mod tests {
                 &mut pixmap,
                 dict,
                 &data,
-                Transform::identity(),
-                &doc,
-                0,
-                dict.get("Resources").expect("form resources"),
+                OpEnv {
+                    base_transform: Transform::identity(),
+                    doc: &doc,
+                    page_num: 0,
+                    resources: dict.get("Resources").expect("form resources"),
+                },
             );
             assert!(result.is_err(), "outer group must report its child's failure");
             assert_eq!(pixmap.data(), parent_rgb);

@@ -50,8 +50,9 @@ fn a_tall_second_owned_ocr_box_makes_the_match_ambiguous() {
             LineAt::new("Another line", rect(68.0, 82.0)),
         ],
     };
-    let first = band_lines_to_put_first_with_boxes(native, read, PlainOcrRows::every(), &Default::default(), Some(&boxes))
-        .expect("the native footer remains");
+    let first =
+        band_lines_to_put_first_with_boxes(native, read, PlainOcrRows::every(), &Default::default(), Some(&boxes))
+            .expect("the native footer remains");
     let text = text_with_layer_first(read, &first);
     assert_eq!(text.matches(native).count(), 1);
     assert!(text.contains("Footer form 11-8"), "ambiguous OCR stays");

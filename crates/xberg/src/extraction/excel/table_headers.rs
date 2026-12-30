@@ -104,8 +104,8 @@ pub(crate) fn read_xlsx_table_headers<R: Read + Seek>(reader: R, limits: &Securi
             if !seen_parts.insert(part.clone()) {
                 continue;
             }
-            if let Some(table) = read_table_part(&mut package, &part)
-                .and_then(|xml| declared_table(&xml, limits.max_iterations))
+            if let Some(table) =
+                read_table_part(&mut package, &part).and_then(|xml| declared_table(&xml, limits.max_iterations))
             {
                 tables.push(table);
             }

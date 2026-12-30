@@ -70,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1720622062; // alef:dart-schema-salt original=-782147959
+  int get rustContentHash => 125804478; // alef:dart-schema-salt original=-782147959
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -20821,8 +20821,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ConversionOptions dco_decode_conversion_options(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 51)
-      throw Exception('unexpected arr length: expect 51 but see ${arr.length}');
+    if (arr.length != 52)
+      throw Exception('unexpected arr length: expect 52 but see ${arr.length}');
     return ConversionOptions(
       headingStyle: dco_decode_heading_style(arr[0]),
       listIndentType: dco_decode_list_indent_type(arr[1]),
@@ -20875,6 +20875,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tierStrategy: dco_decode_tier_strategy(arr[48]),
       baseUrl: dco_decode_opt_String(arr[49]),
       underlineSymbol: dco_decode_String(arr[50]),
+      preserveLinksInPre: dco_decode_bool(arr[51]),
     );
   }
 
@@ -30568,6 +30569,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_tierStrategy = sse_decode_tier_strategy(deserializer);
     var var_baseUrl = sse_decode_opt_String(deserializer);
     var var_underlineSymbol = sse_decode_String(deserializer);
+    var var_preserveLinksInPre = sse_decode_bool(deserializer);
     return ConversionOptions(
       headingStyle: var_headingStyle,
       listIndentType: var_listIndentType,
@@ -30620,6 +30622,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tierStrategy: var_tierStrategy,
       baseUrl: var_baseUrl,
       underlineSymbol: var_underlineSymbol,
+      preserveLinksInPre: var_preserveLinksInPre,
     );
   }
 
@@ -43438,6 +43441,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_tier_strategy(self.tierStrategy, serializer);
     sse_encode_opt_String(self.baseUrl, serializer);
     sse_encode_String(self.underlineSymbol, serializer);
+    sse_encode_bool(self.preserveLinksInPre, serializer);
   }
 
   @protected

@@ -5,6 +5,8 @@
 //! A child module's `impl` is the same inherent impl and sees the parent's private
 //! items unchanged. ~keep
 
+use crate::optional_content::ResolvedBdcProperties;
+
 use super::*;
 
 /// Keep placed text that is mostly unique; suppress it once half or more of it
@@ -672,10 +674,7 @@ impl<'doc> TextExtractor<'doc> {
     pub(super) fn resolve_bdc_properties_with_ref<'a>(
         &self,
         properties: &'a Object,
-    ) -> Option<(
-        std::borrow::Cow<'a, std::collections::HashMap<String, Object>>,
-        Option<crate::object::ObjectRef>,
-    )> {
+    ) -> Option<ResolvedBdcProperties<'a>> {
         crate::optional_content::resolve_bdc_properties_cow_with_ref(
             properties,
             self.resources.as_deref(),

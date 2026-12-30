@@ -143,6 +143,19 @@ pub(crate) fn transform_retained_grid_bboxes(
     external_tables: &[impl std::borrow::Borrow<Table>],
     mut transform: impl FnMut(&mut BoundingBox),
 ) {
+    edit_retained_grid_bboxes(document, external_tables, |bbox| {
+        if let Some(bbox) = bbox {
+            transform(bbox);
+        }
+    });
+}
+
+#[cfg(pdf_ocr)]
+pub(crate) fn edit_retained_grid_bboxes(
+    document: &mut InternalDocument,
+    external_tables: &[impl std::borrow::Borrow<Table>],
+    mut edit: impl FnMut(&mut Option<BoundingBox>),
+) {
     for element in &mut document.elements {
         let ElementKind::Table { table_index } = element.kind else {
             continue;
@@ -157,8 +170,8 @@ pub(crate) fn transform_retained_grid_bboxes(
         let Some(mut grid) = retained_grid(table, element.attributes.as_ref()) else {
             continue;
         };
-        for bbox in grid.cells.iter_mut().filter_map(|cell| cell.bbox.as_mut()) {
-            transform(bbox);
+        for cell in &mut grid.cells {
+            edit(&mut cell.bbox);
         }
         match serde_json::to_string(&grid) {
             Ok(encoded) => {

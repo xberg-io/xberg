@@ -6,6 +6,8 @@
 
 use super::*;
 
+type ZoneTextOccurrences = std::collections::HashMap<String, Vec<(usize, crate::geometry::Rect)>>;
+
 impl PdfDocument {
     /// Mark a specific rectangular region on a page for erasure.
     ///
@@ -107,19 +109,11 @@ impl PdfDocument {
     /// cross-page running-artifact pass, which verified its position
     /// consistency) is erased here and counted, since a span whose digits vary
     /// per page (`1 com`, `2 com`) never repeats verbatim. ~keep
-    fn collect_zone_text_occurrences(
-        &self,
-        area: PageArea,
-        page_count: usize,
-    ) -> Result<(
-        std::collections::HashMap<String, Vec<(usize, crate::geometry::Rect)>>,
-        usize,
-    )> {
+    fn collect_zone_text_occurrences(&self, area: PageArea, page_count: usize) -> Result<(ZoneTextOccurrences, usize)> {
         use crate::extractors::text::{ArtifactType, PaginationSubtype};
-        use std::collections::HashMap;
 
         let mut tagged_removed = 0;
-        let mut occurrences: HashMap<String, Vec<(usize, crate::geometry::Rect)>> = HashMap::new();
+        let mut occurrences = ZoneTextOccurrences::new();
         for page_idx in 0..page_count {
             let height = self.get_page_media_box(page_idx)?.3;
             let zone = match area {
@@ -160,7 +154,7 @@ impl PdfDocument {
     /// [`Self::remove_repeated_text`] to keep it short. ~keep
     fn erase_position_locked_occurrences(
         &self,
-        occurrences: std::collections::HashMap<String, Vec<(usize, crate::geometry::Rect)>>,
+        occurrences: ZoneTextOccurrences,
         min_occurrences: usize,
     ) -> Result<usize> {
         use std::collections::HashSet;

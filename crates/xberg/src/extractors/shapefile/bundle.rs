@@ -9,8 +9,8 @@ use super::{
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::SHAPEFILE_ZIP_MIME_TYPE;
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;

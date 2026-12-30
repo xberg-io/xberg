@@ -1,8 +1,8 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrQualityThresholds};
-use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{ConfidenceSemantics, OcrBackend, OcrBackendType, Plugin};
+use crate::security::SecurityLimits;
 use crate::types::ImagePreprocessingMetadata;
 use lopdf::{Document, Object, Stream, dictionary};
 use std::sync::Arc;

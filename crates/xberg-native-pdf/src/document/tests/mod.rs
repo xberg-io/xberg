@@ -15,6 +15,7 @@ mod annotations;
 mod catalog;
 mod columns;
 mod comment_boundaries;
+mod compressed_contents;
 mod core;
 mod escaped_placed_forms;
 mod escaped_placed_page;

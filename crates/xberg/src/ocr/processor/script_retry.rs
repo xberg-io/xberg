@@ -1197,8 +1197,8 @@ fn read_retry_words(
 }
 
 /// Record the outcome in the result metadata: the merge counts and, for a page that took the
-/// retry, the merged confidence.
-pub(super) fn record(metadata: &mut HashMap<String, serde_json::Value>, outcome: &Outcome) {
+/// retry, the merged confidence and retained count.
+pub(super) fn record(metadata: &mut HashMap<String, serde_json::Value>, outcome: &Outcome) -> Option<u32> {
     let merged = &outcome.merged;
     metadata.insert(
         METADATA_KEY.to_string(),
@@ -1230,8 +1230,11 @@ pub(super) fn record(metadata: &mut HashMap<String, serde_json::Value>, outcome:
         for word in merged.words() {
             stats.record(word.conf);
         }
-        super::execution::insert_retained_word_confidence_metadata(metadata, &stats);
+        return Some(super::execution::insert_retained_word_confidence_metadata(
+            metadata, &stats,
+        ));
     }
+    None
 }
 
 /// One level-5 row of a Tesseract TSV word table.
@@ -2476,14 +2479,14 @@ mod tests {
         let mut metadata = HashMap::from([("mean_text_conf".to_string(), first_read_mean.clone())]);
         let refused = line(&[("Client", 60.0, 0, 120)], 1, 100);
         let reread = line(&[("Client", 95.0, 0, 120)], 1, 100);
-        record(&mut metadata, &outcome(refused, reread));
+        assert_eq!(record(&mut metadata, &outcome(refused, reread)), None);
         assert_eq!(metadata["script_retry"]["lines_refused"], 1);
         assert_eq!(metadata["mean_text_conf"], first_read_mean);
         assert!(!metadata.contains_key("word_count"));
 
         let marks = line(&[("|", 20.0, 0, 120), ("~", 25.0, 140, 160)], 1, 300);
         let han = line(&[("今天天", 92.0, 0, 120), ("气", 92.0, 140, 160)], 1, 300);
-        record(&mut metadata, &outcome(marks, han));
+        assert_eq!(record(&mut metadata, &outcome(marks, han)), Some(2));
         assert_eq!(metadata["script_retry"]["lines_admitted"], 1);
         assert_eq!(metadata["mean_text_conf"], serde_json::json!(92));
         assert_eq!(metadata["word_count"], 2);
@@ -2964,7 +2967,7 @@ mod tests {
         .unwrap();
         assert_eq!(result.merged.text(), "漢字 Ref3124");
         let mut metadata = HashMap::new();
-        record(&mut metadata, &result);
+        assert_eq!(record(&mut metadata, &result), None);
         assert!(!result.replaces_primary());
         assert_eq!(metadata[KHMER_SUPPLEMENT_KEY], "漢字\n\nកម្ពុជា");
         assert_eq!(metadata[METADATA_KEY]["model"], HAN_MODEL);

@@ -24,8 +24,8 @@ mod text_layer_policy_tests;
 
 use super::NativeDocument;
 use crate::cancellation::CancellationToken;
-use crate::security::SecurityLimits;
 use crate::pdf::error::{PdfError, Result};
+use crate::security::SecurityLimits;
 use bytes::Bytes;
 use image::{DynamicImage, ImageFormat};
 use soft_mask::decode_handle;

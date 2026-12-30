@@ -14,9 +14,9 @@ use tree_sitter_language_pack as tslp;
 use crate::Result;
 use crate::core::config::{CodeContentMode, ExtractionConfig};
 use crate::core::mime::SOURCE_CODE_MIME_TYPE;
-use crate::security::SecurityBudget;
 use crate::plugins::InternalDocumentExtractor;
 use crate::plugins::Plugin;
+use crate::security::SecurityBudget;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::{

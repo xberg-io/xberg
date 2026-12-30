@@ -1,5 +1,12 @@
 use super::*;
 
+fn legacy_read(metadata: crate::types::Metadata) -> crate::types::ExtractedDocument {
+    crate::types::ExtractedDocument {
+        metadata,
+        ..Default::default()
+    }
+}
+
 /// Verifies that formulas returned by a per-page OCR backend are accumulated and
 /// renumbered to 1-indexed document page numbers by `extract_with_ocr`.
 ///
@@ -189,8 +196,8 @@ fn tesseract_reads_a_pdf_page_with_the_injected_layout_flag() {
 #[test]
 fn layout_chart_flag_does_not_invalidate_other_candle_options() {
     use crate::core::config::{LayoutDetectionConfig, OcrConfig};
-    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use crate::plugins::set::PluginSet;
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use serde_json::json;
     use std::sync::Arc;
 
@@ -263,7 +270,10 @@ fn layout_chart_flag_does_not_invalidate_other_candle_options() {
             ..Default::default()
         };
         let injected = inject_layout_config_to_backend(&custom_config, &custom_extraction);
-        assert_eq!(injected.backend_options, Some(json!({"enable_chart_understanding": enabled})));
+        assert_eq!(
+            injected.backend_options,
+            Some(json!({"enable_chart_understanding": enabled}))
+        );
 
         for backend in ["candle-glm-ocr", "custom-chart-ocr"] {
             let config = OcrConfig {
@@ -271,7 +281,10 @@ fn layout_chart_flag_does_not_invalidate_other_candle_options() {
                 ..Default::default()
             };
             let injected = inject_layout_config_to_backend(&config, &extraction_config);
-            assert_eq!(injected.backend_options, Some(json!({"enable_chart_understanding": enabled})));
+            assert_eq!(
+                injected.backend_options,
+                Some(json!({"enable_chart_understanding": enabled}))
+            );
             #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
             if backend == "candle-glm-ocr" {
                 crate::candle_ocr::validate_backend_options(backend, injected.backend_options.as_ref()).unwrap();
@@ -696,7 +709,11 @@ fn single_stage_pipeline_for_layout_keeps_the_vlm_config() {
 #[test]
 fn ocr_detection_rotation_matches_clockwise_90_pixel_transform() {
     let metadata = rotated_ocr_metadata(200, 100, 270);
-    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &metadata, 100, 200);
+    let read = crate::types::ExtractedDocument {
+        metadata,
+        ..Default::default()
+    };
+    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &read, 100, 200);
     let bbox = scaled.detections[0].bbox;
 
     assert_eq!((scaled.page_width, scaled.page_height), (200, 100));
@@ -707,7 +724,11 @@ fn ocr_detection_rotation_matches_clockwise_90_pixel_transform() {
 #[test]
 fn ocr_detection_rotation_matches_180_pixel_transform() {
     let metadata = rotated_ocr_metadata(100, 200, 180);
-    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &metadata, 100, 200);
+    let read = crate::types::ExtractedDocument {
+        metadata,
+        ..Default::default()
+    };
+    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &read, 100, 200);
     let bbox = scaled.detections[0].bbox;
 
     assert_eq!((scaled.page_width, scaled.page_height), (100, 200));
@@ -718,7 +739,11 @@ fn ocr_detection_rotation_matches_180_pixel_transform() {
 #[test]
 fn ocr_detection_rotation_matches_clockwise_270_pixel_transform() {
     let metadata = rotated_ocr_metadata(200, 100, 90);
-    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &metadata, 100, 200);
+    let read = crate::types::ExtractedDocument {
+        metadata,
+        ..Default::default()
+    };
+    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &read, 100, 200);
     let bbox = scaled.detections[0].bbox;
 
     assert_eq!((scaled.page_width, scaled.page_height), (200, 100));
@@ -855,7 +880,11 @@ fn disabled_table_model_turns_off_tatr_on_the_force_ocr_route() {
 #[test]
 fn invalid_rotation_metadata_preserves_dimension_only_fallback() {
     let metadata = rotated_ocr_metadata(200, 400, 45);
-    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &metadata, 100, 200);
+    let read = crate::types::ExtractedDocument {
+        metadata,
+        ..Default::default()
+    };
+    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &read, 100, 200);
     let bbox = scaled.detections[0].bbox;
 
     assert_eq!((scaled.page_width, scaled.page_height), (200, 400));
@@ -888,7 +917,7 @@ fn rotated_ocr_elements_transform_back_to_render_coordinates() {
             ..Default::default()
         };
 
-        let transformed = transform_ocr_elements_to_render_space(&[element], &metadata, 100, 200)
+        let transformed = transform_ocr_elements_to_render_space(&[element], &legacy_read(metadata), 100, 200)
             .expect("a usable orientation and a 1:1 scale must produce a transform");
 
         assert_eq!(
@@ -924,7 +953,8 @@ fn invalid_ocr_element_metadata_reports_no_usable_transform() {
     };
 
     assert!(
-        transform_ocr_elements_to_render_space(std::slice::from_ref(&element), &metadata, 100, 200).is_none(),
+        transform_ocr_elements_to_render_space(std::slice::from_ref(&element), &legacy_read(metadata), 100, 200)
+            .is_none(),
         "auto_rotated with an unusable orientation must not yield a transform"
     );
 }
@@ -950,7 +980,7 @@ fn untrustworthy_processed_dimensions_report_no_usable_transform() {
     assert!(
         transform_ocr_elements_to_render_space(
             std::slice::from_ref(&element),
-            &crate::types::Metadata::default(),
+            &crate::types::ExtractedDocument::default(),
             100,
             200
         )
@@ -968,7 +998,8 @@ fn untrustworthy_processed_dimensions_report_no_usable_transform() {
         serde_json::json!(200),
     );
     assert!(
-        transform_ocr_elements_to_render_space(std::slice::from_ref(&element), &mismatched, 100, 200).is_none(),
+        transform_ocr_elements_to_render_space(std::slice::from_ref(&element), &legacy_read(mismatched), 100, 200)
+            .is_none(),
         "a 0.5x/1.0x scale pair is not one raster scaled to another, so no transform exists"
     );
 
@@ -981,8 +1012,9 @@ fn untrustworthy_processed_dimensions_report_no_usable_transform() {
         crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(),
         serde_json::json!(400),
     );
-    let transformed = transform_ocr_elements_to_render_space(std::slice::from_ref(&element), &uniform, 100, 200)
-        .expect("a uniform 0.5x downscale is exactly what this transform exists to apply");
+    let transformed =
+        transform_ocr_elements_to_render_space(std::slice::from_ref(&element), &legacy_read(uniform), 100, 200)
+            .expect("a uniform 0.5x downscale is exactly what this transform exists to apply");
     assert_eq!(
         transformed[0].geometry,
         crate::types::OcrBoundingGeometry::Rectangle {
@@ -1326,7 +1358,7 @@ fn should_undo_auto_rotate_bboxes_before_rescaling_to_page_points() {
     );
 
     // Original (pre-rotation) 200x100 raster.
-    undo_auto_rotate_document_bboxes(&mut doc, &metadata, 200, 100);
+    undo_auto_rotate_document_bboxes(&mut doc, &legacy_read(metadata), 200, 100);
 
     // A 200x100pt page so the pixel->point rescale is 1:1 and does not obscure
     // the rotation fix.
@@ -1365,7 +1397,7 @@ fn should_leave_bboxes_unchanged_when_backend_did_not_auto_rotate() {
     doc.push_element(element);
 
     let metadata = crate::types::Metadata::default();
-    undo_auto_rotate_document_bboxes(&mut doc, &metadata, 200, 100);
+    undo_auto_rotate_document_bboxes(&mut doc, &legacy_read(metadata), 200, 100);
 
     let bbox = doc.elements[0].bbox.expect("element must keep its bbox");
     assert_eq!(bbox.x0, 10.0);
@@ -1403,7 +1435,7 @@ fn a_backend_rotation_drops_the_word_boxes_of_the_read() {
         serde_json::json!(200),
     );
 
-    undo_auto_rotate_document_bboxes(&mut doc, &metadata, 200, 100);
+    undo_auto_rotate_document_bboxes(&mut doc, &legacy_read(metadata), 200, 100);
 
     assert!(doc.ocr_word_lines.is_empty());
 }
@@ -1419,7 +1451,7 @@ fn a_read_that_was_not_rotated_keeps_the_word_boxes() {
         bounds: [0.1, 0.1, 0.2, 0.2],
     }]);
 
-    undo_auto_rotate_document_bboxes(&mut doc, &crate::types::Metadata::default(), 200, 100);
+    undo_auto_rotate_document_bboxes(&mut doc, &crate::types::ExtractedDocument::default(), 200, 100);
 
     assert_eq!(doc.ocr_word_lines.len(), 1);
 }

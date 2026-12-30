@@ -1,8 +1,8 @@
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::security::SecurityLimits;
 use std::error::Error as _;
 use std::sync::Arc;
 

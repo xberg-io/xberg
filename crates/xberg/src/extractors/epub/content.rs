@@ -46,6 +46,7 @@ struct SpineReadContext<'a> {
     depth_limit: usize,
     html_cap: &'a mut crate::extraction::html::HtmlElementCap,
     warnings: &'a mut Vec<ProcessingWarning>,
+    strict_parse: bool,
 }
 
 fn push_epub_warning(warnings: &mut Vec<ProcessingWarning>, message: String) {
@@ -58,41 +59,23 @@ fn push_epub_warning(warnings: &mut Vec<ProcessingWarning>, message: String) {
 fn resolve_spine_document(
     package: &EpubPackageDocument,
     spine_item: &EpubSpineItem,
-    warnings: &mut Vec<ProcessingWarning>,
-) -> Option<ResolvedSpineDocument> {
-    let Some(source_item) = package.manifest.get(&spine_item.idref) else {
-        push_epub_warning(
-            warnings,
-            format!("Spine item '{}' references a missing manifest entry", spine_item.idref),
-        );
-        return None;
-    };
-    let render_item = match resolve_renderable_manifest_item(package, &spine_item.idref) {
-        Ok(render_item) => render_item,
-        Err(error) => {
-            push_epub_warning(
-                warnings,
-                format!(
-                    "Skipping spine item '{}' (href '{}'): {}",
-                    spine_item.idref, source_item.raw_href, error
-                ),
-            );
-            return None;
-        }
-    };
-    let file_path = match render_item.resolved_path() {
-        Ok(path) => path.to_owned(),
-        Err(message) => {
-            push_epub_warning(
-                warnings,
-                format!(
-                    "Skipping spine item '{}' (href '{}'): unsafe manifest href: {}",
-                    spine_item.idref, render_item.raw_href, message
-                ),
-            );
-            return None;
-        }
-    };
+) -> Result<ResolvedSpineDocument, String> {
+    let source_item = package
+        .manifest
+        .get(&spine_item.idref)
+        .ok_or_else(|| format!("Spine item '{}' references a missing manifest entry", spine_item.idref))?;
+    let render_item = resolve_renderable_manifest_item(package, &spine_item.idref).map_err(|error| {
+        format!(
+            "Skipping spine item '{}' (href '{}'): {}",
+            spine_item.idref, source_item.raw_href, error
+        )
+    })?;
+    let file_path = render_item.resolved_path().map_err(|message| {
+        format!(
+            "Skipping spine item '{}' (href '{}'): unsafe manifest href: {}",
+            spine_item.idref, render_item.raw_href, message
+        )
+    })?;
     let navigation_candidate = source_item.is_nav()
         || render_item.is_nav()
         || source_item
@@ -103,8 +86,8 @@ fn resolve_spine_document(
             .path
             .as_deref()
             .is_some_and(|path| package.is_guide_toc_candidate_path(path));
-    Some(ResolvedSpineDocument {
-        file_path,
+    Ok(ResolvedSpineDocument {
+        file_path: file_path.to_owned(),
         idref: spine_item.idref.clone(),
         navigation_candidate,
     })
@@ -117,15 +100,19 @@ fn read_spine_document(
 ) -> crate::Result<Option<EpubSpineDocument>> {
     let raw_xhtml = match read_file_from_zip(package_reader, &resolved.file_path) {
         Ok(raw_xhtml) => raw_xhtml,
-        Err(error @ crate::XbergError::Security { .. }) => return Err(error),
+        Err(error @ (crate::XbergError::Security { .. } | crate::XbergError::Cancelled)) => return Err(error),
         Err(error) => {
-            push_epub_warning(
-                context.warnings,
-                format!(
-                    "Failed to read body spine item '{}' (idref '{}') from EPUB archive: {}",
-                    resolved.file_path, resolved.idref, error
-                ),
+            let message = format!(
+                "Failed to read body spine item '{}' (idref '{}') from EPUB archive: {}",
+                resolved.file_path, resolved.idref, error
             );
+            if context.strict_parse {
+                return Err(crate::XbergError::Parsing {
+                    message,
+                    source: Some(Box::new(error)),
+                });
+            }
+            push_epub_warning(context.warnings, message);
             return Ok(None);
         }
     };
@@ -180,14 +167,15 @@ fn read_spine_document(
     }))
 }
 
-/// Read all body documents from the EPUB archive and downgrade per-item I/O
-/// failures into processing warnings.
+/// Read the selected body documents. Unavailable spine items produce warnings in
+/// default mode and fail the EPUB in strict mode.
 pub(super) fn read_body_documents(
     package_reader: &mut Package<Cursor<&[u8]>>,
     package: &EpubPackageDocument,
     encrypted_members: &std::collections::BTreeSet<String>,
     limits: &crate::security::SecurityLimits,
     cancel: Option<&crate::cancellation::CancellationToken>,
+    strict_parse: bool,
 ) -> crate::Result<(Vec<EpubSpineDocument>, Vec<ProcessingWarning>)> {
     let depth_limit = SecurityBudget::from_limits(limits).depth_limit();
     // One cap for the whole spine: the archive's compression lets a small EPUB carry far more
@@ -198,10 +186,24 @@ pub(super) fn read_body_documents(
     let mut encrypted_count = 0usize;
 
     for spine_item in &package.spine_items {
-        let Some(resolved) = resolve_spine_document(package, spine_item, &mut warnings) else {
-            continue;
+        let resolved = match resolve_spine_document(package, spine_item) {
+            Ok(resolved) => resolved,
+            Err(message) if strict_parse => return Err(crate::XbergError::parsing(message)),
+            Err(message) => {
+                push_epub_warning(&mut warnings, message);
+                continue;
+            }
         };
         if encrypted_members.contains(&resolved.file_path) {
+            if strict_parse {
+                return Err(crate::XbergError::encrypted(
+                    "epub",
+                    format!(
+                        "EPUB body spine item '{}' (idref '{}') is encrypted",
+                        resolved.file_path, resolved.idref
+                    ),
+                ));
+            }
             encrypted_count += 1;
             continue;
         }
@@ -211,6 +213,7 @@ pub(super) fn read_body_documents(
             depth_limit,
             html_cap: &mut html_cap,
             warnings: &mut warnings,
+            strict_parse,
         };
         if let Some(document) = read_spine_document(package_reader, resolved, &mut context)? {
             documents.push(document);

@@ -27,10 +27,7 @@ pub(in crate::extractors) fn referenced_objects(
     config: &ExtractionConfig,
 ) -> Vec<String> {
     let limits = config.security_limits.clone().unwrap_or_default();
-    if config.max_archive_depth == 0
-        || limits.max_files_in_archive == 0
-        || crate::security::is_cancelled(config)
-    {
+    if config.max_archive_depth == 0 || limits.max_files_in_archive == 0 || crate::security::is_cancelled(config) {
         return Vec::new();
     }
     let mut seen = HashSet::new();

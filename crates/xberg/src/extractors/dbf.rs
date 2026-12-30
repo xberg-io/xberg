@@ -4,8 +4,8 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::security::{SecurityError, SecurityLimits, TableValidator};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::{SecurityError, SecurityLimits, TableValidator};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::{DbfFieldInfo, DbfMetadata, FormatMetadata, Metadata};
@@ -526,7 +526,10 @@ mod tests {
             ..SecurityLimits::default()
         };
 
-        assert!(matches!(parse_dbf(&bytes, &limits(79)), Err(crate::XbergError::Security { .. })));
+        assert!(matches!(
+            parse_dbf(&bytes, &limits(79)),
+            Err(crate::XbergError::Security { .. })
+        ));
         let parsed = parse_dbf(&bytes, &limits(80)).unwrap();
         assert_eq!(parsed.record_count, 19);
         assert_eq!(parsed.rows.len(), 19);

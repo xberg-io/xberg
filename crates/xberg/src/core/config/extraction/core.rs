@@ -742,9 +742,7 @@ impl ExtractionConfig {
         child.runtime.ocr_call_budget = None;
         if child.runtime.archive_budget.is_none() {
             let limits = self.security_limits.clone().unwrap_or_default();
-            child.runtime.archive_budget = Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(
-                &limits,
-            )));
+            child.runtime.archive_budget = Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(&limits)));
         }
         child
     }
