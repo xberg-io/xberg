@@ -427,6 +427,12 @@ fn order_rotated_run(spans: &[TextSpan], run: &[usize]) -> Vec<Vec<usize>> {
 /// Runs are ordered one at a time, so a rotated block split in two by upright
 /// spans between its members is not ordered as a whole.
 fn assemble_in_reading_frames(spans: &[TextSpan], order: &[usize]) -> String {
+    let leftmost_position = order
+        .iter()
+        .enumerate()
+        .filter(|&(_, &index)| !spans[index].text.trim().is_empty())
+        .min_by(|&(_, &left), &(_, &right)| spans[left].x.total_cmp(&spans[right].x))
+        .map(|(position, _)| position);
     let mut text = String::new();
     let mut run_start = 0;
     while run_start < order.len() {
@@ -437,9 +443,10 @@ fn assemble_in_reading_frames(spans: &[TextSpan], order: &[usize]) -> String {
         }
         let run = &order[run_start..run_end];
         if run_start > 0 && !text.is_empty() && !text.ends_with(char::is_whitespace) {
-            let previous = &spans[order[run_start - 1]];
-            let next = &spans[run[0]];
-            if run.len() == 1 && standalone_initial_after_oblique_run(previous, next) {
+            if run.len() == 1
+                && leftmost_position == Some(run_start)
+                && standalone_initial_after_oblique_run(spans, order, run_start)
+            {
                 text.push('\n');
             } else {
                 text.push(' ');
@@ -460,20 +467,56 @@ fn assemble_in_reading_frames(spans: &[TextSpan], order: &[usize]) -> String {
     text
 }
 
-/// A left-hand upright initial on a different baseline cannot continue the
-/// preceding oblique run: its box ends before that run even starts.
-fn standalone_initial_after_oblique_run(previous: &TextSpan, next: &TextSpan) -> bool {
-    let relative_angle = previous.rotation_degrees.abs();
+/// Keep an upright initial outside the angled text, unless any nearby span
+/// can continue it on the page baseline or in its own reading frame.
+fn standalone_initial_after_oblique_run(spans: &[TextSpan], order: &[usize], label_position: usize) -> bool {
+    let next = &spans[order[label_position]];
+    let previous = &spans[order[label_position - 1]];
+    let angle = previous.rotation_degrees.abs();
     let label = next.text.trim().as_bytes();
-    is_unrotated(next.rotation_degrees)
-        && matches!(label, [letter] if letter.is_ascii_uppercase())
-        && relative_angle > ROTATION_TOLERANCE_DEGREES
-        && relative_angle < 90.0 - ROTATION_TOLERANCE_DEGREES
-        && next.width > 0.0
-        && next.height > 0.0
-        && previous.height > 0.0
-        && next.x + next.width <= previous.x
-        && (next.y - previous.y).abs() > next.height.min(previous.height) * ROTATED_LINE_CROSS_TOLERANCE_RATIO
+    if !is_unrotated(next.rotation_degrees)
+        || !matches!(label, [letter] if letter.is_ascii_uppercase())
+        || !(angle > ROTATION_TOLERANCE_DEGREES && angle < 90.0 - ROTATION_TOLERANCE_DEGREES)
+        || !valid_initial_geometry(next)
+    {
+        return false;
+    }
+
+    let right = next.x + next.width;
+    for (position, &index) in order.iter().enumerate() {
+        let span = &spans[index];
+        if position == label_position || span.text.trim().is_empty() {
+            continue;
+        }
+        if !valid_initial_geometry(span) || !span.rotation_degrees.is_finite() {
+            return false;
+        }
+        let gap = span.x - right;
+        if gap <= 0.0 {
+            return false;
+        }
+        if gap > span.height.max(next.height) {
+            continue;
+        }
+
+        let rise = span.y - next.y;
+        let tolerance = span.height.max(next.height) * ROTATED_LINE_CROSS_TOLERANCE_RATIO;
+        let (sin, cos) = (-span.rotation_degrees).to_radians().sin_cos();
+        if rise.abs() <= tolerance || (gap * sin + rise * cos).abs() <= tolerance {
+            return false;
+        }
+    }
+    true
+}
+
+fn valid_initial_geometry(span: &TextSpan) -> bool {
+    span.x.is_finite()
+        && span.y.is_finite()
+        && span.height.is_finite()
+        && span.height > 0.0
+        && span.width.is_finite()
+        && span.width > 0.0
+        && (span.x + span.width).is_finite()
 }
 
 /// Sort one rotated-frame line by advance-axis position and join it,
@@ -899,6 +942,34 @@ mod tests {
                 repair_rotated_page_text(&[oblique, near_baseline]).as_deref(),
                 Some("north A")
             );
+        }
+
+        #[test]
+        fn should_keep_an_upright_initial_with_a_nearby_oblique_continuation_on_a_mixed_page() {
+            let adjacent = TextSpan {
+                y: 212.0,
+                rotation_degrees: 20.0,
+                ..upright_word("rchive", 193.0, 40.0)
+            };
+            let earlier = TextSpan {
+                y: 212.0,
+                ..upright_word("x", 255.0, 5.0)
+            };
+            let previous = TextSpan {
+                y: 180.0,
+                rotation_degrees: 40.0,
+                ..upright_word("north", 305.0, 35.0)
+            };
+            let initial = TextSpan {
+                y: 212.0,
+                height: 24.0,
+                ..upright_word("A", 176.0, 16.0)
+            };
+
+            let spans = [adjacent, earlier, previous, initial];
+            assert!(!standalone_initial_after_oblique_run(&spans, &[0, 1, 2, 3], 3));
+            let repaired = repair_rotated_page_text(&spans).expect("dominant oblique text");
+            assert!(repaired.ends_with("north A"), "{repaired:?}");
         }
 
         #[test]
