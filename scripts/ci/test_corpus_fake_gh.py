@@ -148,6 +148,12 @@ def by_id(state: dict, ident: int) -> int | None:
 
 def fail_if_planned(state: dict, method: str, path: str) -> None:
     key = f"{method} {path}"
+    ordinal = state.get("fail_on", {}).get(key, 0)
+    if ordinal:
+        state["fail_on"][key] = ordinal - 1
+        save(state)
+        if ordinal == 1:
+            die(1, f"gh: Server Error (HTTP 500) for {key}")
     left = state["fail_next"].get(key, 0)
     if left:
         state["fail_next"][key] = left - 1
