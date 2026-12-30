@@ -1,0 +1,100 @@
+diff --git a/.github/workflows/ci-e2e.yaml b/.github/workflows/ci-e2e.yaml
+index 9c89ee359f..ca01c745cc 100644
+--- a/.github/workflows/ci-e2e.yaml
++++ b/.github/workflows/ci-e2e.yaml
+@@ -17,0 +18 @@ on:
++      - "scripts/ci/report-csharp-binding-coverage.py"
+@@ -524,0 +526 @@ jobs:
++          XBERG_CSHARP_COVERAGE: ${{ matrix.lang == 'csharp' && '1' || '' }}
+@@ -526,0 +529,15 @@ jobs:
++      - name: Report C# managed binding coverage
++        id: report-csharp-coverage
++        if: >-
++          ${{ !cancelled() && matrix.lang == 'csharp' &&
++              (steps.run-e2e.outcome == 'success' || hashFiles('e2e/csharp/TestResults/**/*.cobertura.xml') != '') }}
++        run: python3 scripts/ci/report-csharp-binding-coverage.py e2e/csharp/TestResults
++
++      - name: Upload C# managed binding coverage
++        if: ${{ !cancelled() && steps.report-csharp-coverage.outcome == 'success' }}
++        uses: actions/upload-artifact@v7
++        with:
++          name: csharp-binding-coverage
++          path: e2e/csharp/TestResults/**/*.cobertura.xml
++          if-no-files-found: error
++
+diff --git a/e2e/csharp/Directory.Build.props b/e2e/csharp/Directory.Build.props
+new file mode 100644
+index 0000000000..7a0a3ee080
+--- /dev/null
++++ b/e2e/csharp/Directory.Build.props
+@@ -0,0 +1,6 @@
++<Project>
++  <!-- Enable coverage for the existing generated E2E run only when requested. -->
++  <PropertyGroup Condition="'$(XBERG_CSHARP_COVERAGE)' == '1'">
++    <RunSettingsFilePath>$(MSBuildThisFileDirectory)binding-coverage.runsettings</RunSettingsFilePath>
++  </PropertyGroup>
++</Project>
+diff --git a/e2e/csharp/binding-coverage.runsettings b/e2e/csharp/binding-coverage.runsettings
+new file mode 100644
+index 0000000000..23aea91193
+--- /dev/null
++++ b/e2e/csharp/binding-coverage.runsettings
+@@ -0,0 +1,20 @@
++<?xml version="1.0" encoding="utf-8"?>
++<RunSettings>
++  <DataCollectionRunSettings>
++    <DataCollectors>
++      <DataCollector friendlyName="Code Coverage" uri="datacollector://Microsoft/CodeCoverage/2.0">
++        <Configuration>
++          <Format>Cobertura</Format>
++          <IncludeTestAssembly>False</IncludeTestAssembly>
++          <CodeCoverage>
++            <ModulePaths>
++              <Include>
++                <ModulePath>(^|[\\/])Xberg\.dll$</ModulePath>
++              </Include>
++            </ModulePaths>
++          </CodeCoverage>
++        </Configuration>
++      </DataCollector>
++    </DataCollectors>
++  </DataCollectionRunSettings>
++</RunSettings>
+diff --git a/scripts/ci/report-csharp-binding-coverage.py b/scripts/ci/report-csharp-binding-coverage.py
+new file mode 100644
+index 0000000000..6e3a0234a5
+--- /dev/null
++++ b/scripts/ci/report-csharp-binding-coverage.py
+@@ -0,0 +1,32 @@
++#!/usr/bin/env python3
++"""Check and summarize the managed Xberg assembly's Cobertura report."""
++
++import os
++from pathlib import Path
++import sys
++import xml.etree.ElementTree as ET
++
++
++def main():
++    reports = sorted(Path(sys.argv[1]).rglob("*.cobertura.xml"))
++    if len(reports) != 1:
++        raise SystemExit(f"Expected one C# coverage report, found {len(reports)}")
++    coverage = ET.parse(reports[0]).getroot()
++    covered = int(coverage.attrib["lines-covered"])
++    total = int(coverage.attrib["lines-valid"])
++    classes = coverage.findall(".//class")
++    if not (0 < covered <= total) or not any(c.get("name", "").startswith("Xberg.") for c in classes):
++        raise SystemExit("C# coverage must contain executed lines in the Xberg managed binding")
++    summary = (
++        f"### C# binding E2E coverage\n\n"
++        f"Managed line coverage: **{100 * covered / total:.2f}%** ({covered}/{total}).\n\n"
++        "Scope: the Xberg managed assembly; native Rust code and the E2E test assembly are excluded.\n"
++    )
++    print(summary)
++    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
++        with open(path, "a", encoding="utf-8") as output:
++            output.write(summary)
++
++
++if __name__ == "__main__":
++    main()
