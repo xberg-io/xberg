@@ -849,11 +849,33 @@ pub(crate) fn build_session_pool(
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
     err: ErrCtor,
 ) -> crate::Result<SessionPool> {
+    build_session_pool_with_auto_cpu(model_path, accel, err, false)
+}
+
+/// Build a pool with an optional CPU-only route for automatic provider selection.
+#[cfg(all(
+    onnx_retrieval,
+    any(
+        feature = "embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction"
+    )
+))]
+pub(crate) fn build_session_pool_with_auto_cpu(
+    model_path: &Path,
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    err: ErrCtor,
+    auto_cpu: bool,
+) -> crate::Result<SessionPool> {
     let options = ort_session_options();
     crate::inference::pool::build_pool(model_path, |weights, shared| {
-        build_session_with_weights(&options, accel, err, weights, shared, |b| {
-            b.commit_from_file(model_path)
-        })
+        let commit = |b: &mut ort::session::builder::SessionBuilder| b.commit_from_file(model_path);
+        if auto_cpu {
+            build_session_with_weights_and_auto_cpu(&options, accel, err, weights, shared, true, commit)
+        } else {
+            build_session_with_weights(&options, accel, err, weights, shared, commit)
+        }
     })
 }
 
@@ -892,6 +914,18 @@ pub(crate) fn build_session_with_weights(
     shared_initializers: &[(String, std::sync::Arc<ort::value::DynValue>)],
     commit: impl FnOnce(&mut ort::session::builder::SessionBuilder) -> ort::Result<ort::session::Session>,
 ) -> crate::Result<ort::session::Session> {
+    build_session_with_weights_and_auto_cpu(options, accel, err, weights, shared_initializers, false, commit)
+}
+
+fn build_session_with_weights_and_auto_cpu(
+    options: &OrtSessionOptions,
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    err: ErrCtor,
+    weights: Option<&ort::session::builder::PrepackedWeights>,
+    shared_initializers: &[(String, std::sync::Arc<ort::value::DynValue>)],
+    auto_cpu: bool,
+    commit: impl FnOnce(&mut ort::session::builder::SessionBuilder) -> ort::Result<ort::session::Session>,
+) -> crate::Result<ort::session::Session> {
     let thread_budget = intra_thread_count(options);
     // Resolved before any ort call: an unloaded runtime must not become an `ort::Error`, whose
     // construction makes ort retry its own library search. ~keep
@@ -903,7 +937,7 @@ pub(crate) fn build_session_with_weights(
             .with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
             .map_err(|e| ort::Error::new(e.message()))?;
         builder = crate::inference::discovery::with_session_threads(builder, thread_budget)?;
-        builder = crate::inference::discovery::apply_execution_providers(builder, accel)?;
+        builder = crate::inference::discovery::apply_execution_providers_with_auto_cpu(builder, accel, auto_cpu)?;
         if let Some(weights) = weights {
             builder = builder
                 .with_prepacked_weights(weights)
