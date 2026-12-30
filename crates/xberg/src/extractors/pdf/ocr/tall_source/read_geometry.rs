@@ -2,7 +2,7 @@ use crate::ocr_metadata_keys::{
     OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY, OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY,
     OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY, OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY,
 };
-use crate::ocr_receipt::{OcrReadReceipt, processed_size_values};
+use crate::ocr_receipt::{processed_size_values, selected_processed_size};
 use crate::types::ExtractedDocument;
 
 pub(super) fn select_read_width(original: &ExtractedDocument, (width, height): (u32, u32)) -> Option<u32> {
@@ -16,8 +16,7 @@ pub(super) fn select_read_width(original: &ExtractedDocument, (width, height): (
     {
         return None;
     }
-    let Some((read_width, read_height)) = OcrReadReceipt::from_metadata(&original.metadata)
-        .processed_size
+    let Some((read_width, read_height)) = selected_processed_size(original)
         .filter(|&(read_width, read_height)| (1..=width).contains(&read_width) && (1..=height).contains(&read_height))
     else {
         return Some(width);
@@ -88,6 +87,24 @@ mod tests {
         assert_eq!(
             select_read_width(&read(Some(json!(1000)), Some(json!(8000))), (1000, 8000)),
             Some(1000)
+        );
+    }
+
+    #[test]
+    fn native_read_width_uses_the_selected_frame_ahead_of_legacy_metadata() {
+        let mut document = read(Some(json!(500)), Some(json!(4000)));
+        assert_eq!(select_read_width(&document, (1000, 8000)), Some(500));
+
+        document.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            processed_size: Some((250, 2000)),
+            psm: Some(11),
+        });
+        assert_eq!(select_read_width(&document, (1000, 8000)), Some(250));
+        document.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt::default());
+        assert_eq!(select_read_width(&document, (1000, 8000)), Some(1000));
+        assert_eq!(
+            processed_size_values(&document.metadata),
+            (Some(&json!(500)), Some(&json!(4000)))
         );
     }
 

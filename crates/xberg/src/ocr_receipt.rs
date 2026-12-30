@@ -1,7 +1,7 @@
-//! The read receipt an OCR backend leaves in `Metadata::additional`: the size of the raster its
-//! geometry counts pixels of, and the page segmentation mode it read with.
+//! Native OCR read provenance and the corresponding public metadata keys.
 //!
-//! Readers and writers of those public keys go through here. Ungated for the same reason as
+//! The receipt records the processed raster size and page segmentation mode. Legacy backends
+//! supply those observations through `Metadata::additional`. Ungated for the same reason as
 //! [`crate::ocr_metadata_keys`]. ~keep
 
 // Reduced feature sets use only some of these accessors. ~keep
@@ -10,8 +10,8 @@
 use serde_json::Value;
 
 use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
-use crate::types::Metadata;
 use crate::types::metadata_keys::PSM;
+use crate::types::{ExtractedDocument, Metadata};
 
 /// The typed receipt of one read. A field is `None` when the backend left the value out or wrote
 /// one of another type or range.
@@ -31,6 +31,25 @@ impl OcrReadReceipt {
             processed_size: width.zip(height),
             psm: psm_text(metadata).and_then(|psm| psm.parse().ok()),
         }
+    }
+}
+
+/// The selected read's raster for routes that require integer dimensions from legacy backends.
+pub(crate) fn selected_processed_size(read: &ExtractedDocument) -> Option<(u32, u32)> {
+    match read.ocr_read_receipt {
+        Some(receipt) => receipt.processed_size,
+        None => {
+            let (width, height) = processed_sides(&read.metadata);
+            width.zip(height)
+        }
+    }
+}
+
+/// Whether the selected read used sparse text mode. The legacy route requires the exact published string.
+pub(crate) fn is_sparse_text_read(read: &ExtractedDocument) -> bool {
+    match read.ocr_read_receipt {
+        Some(receipt) => receipt.psm == Some(11),
+        None => psm_text(&read.metadata) == Some("11"),
     }
 }
 
