@@ -3,7 +3,8 @@ title: "Polygon Annotations in C"
 description: "Append one or several polygon annotations to a PDF using the Xberg C API."
 ---
 
-import ApiSnippetGroup from "../../../../components/ApiSnippetGroup.astro";
+import { Content as AppendPolygon } from "../../../../snippets-generated/c/contract/api_append_polygon_annotation.md";
+import { Content as AppendPolygons } from "../../../../snippets-generated/c/contract/api_append_polygon_annotations.md";
 
 Both examples take an input PDF path and an output path. The declarations for
 `xberg_append_polygon_annotation` and `xberg_append_polygon_annotations` are in the maintained
@@ -11,8 +12,8 @@ Both examples take an input PDF path and an output path. The declarations for
 
 ## Append one polygon annotation
 
-<ApiSnippetGroup topic="contract/api_append_polygon_annotation" target="c" />
+<AppendPolygon />
 
 ## Append multiple polygon annotations
 
-<ApiSnippetGroup topic="contract/api_append_polygon_annotations" target="c" />
+<AppendPolygons />
