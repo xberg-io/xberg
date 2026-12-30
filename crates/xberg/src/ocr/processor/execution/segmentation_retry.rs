@@ -793,7 +793,7 @@ fn marker_prefix<'a>(line: &Line, proposed: &'a [WordReading]) -> Option<&'a Wor
     {
         return None;
     }
-    marker_precedes(marker, first).then_some(marker)
+    marker_precedes(marker, line).then_some(marker)
 }
 
 /// Match each original word in place. On a long, identical line the other word boxes can establish
@@ -817,16 +817,24 @@ fn marker_body_matches(proposed: &[WordReading], original: &[WordReading]) -> bo
     true
 }
 
-fn marker_precedes(marker: &WordReading, first: &WordReading) -> bool {
+fn marker_precedes(marker: &WordReading, line: &Line) -> bool {
+    let Some(first) = line.words.first() else {
+        return false;
+    };
     let [left, top, right, bottom] = marker.bbox;
-    let [body_left, body_top, _, body_bottom] = first.bbox;
+    let [body_left, body_top, body_right, body_bottom] = first.bbox;
     let height = body_bottom.saturating_sub(body_top).max(1);
     let center = top.saturating_add(bottom.saturating_sub(top) / 2);
-    left < body_left
-        && right <= body_left.saturating_add(height / 4)
-        && body_left.saturating_sub(right) <= height.saturating_mul(2)
-        && center >= body_top.saturating_sub(height / 4)
-        && center <= body_bottom.saturating_add(height / 4)
+    let tolerance = height / 4;
+    if center < body_top.saturating_sub(tolerance) || center > body_bottom.saturating_add(tolerance) {
+        return false;
+    }
+    let max_gap = height.saturating_mul(2);
+    if reads_right_to_left(line.words.iter().map(|word| (word.text.as_str(), word.bbox[0]))) {
+        right > body_right && left >= body_right.saturating_sub(tolerance) && left.saturating_sub(body_right) <= max_gap
+    } else {
+        left < body_left && right <= body_left.saturating_add(tolerance) && body_left.saturating_sub(right) <= max_gap
+    }
 }
 
 fn attach_place_markers(
@@ -849,12 +857,7 @@ fn attach_place_markers(
             continue;
         };
         let has_other_owner = lines().any(|candidate| {
-            candidate.key != line.key
-                && !is_detached_marker_line(candidate)
-                && candidate
-                    .words
-                    .first()
-                    .is_some_and(|first| marker_precedes(marker, first))
+            candidate.key != line.key && !is_detached_marker_line(candidate) && marker_precedes(marker, candidate)
         });
         if has_other_owner {
             continue;
@@ -1279,6 +1282,98 @@ mod tests {
     /// The text of a read, one paragraph per line as the processor flattens it.
     fn text_of(lines: &[([u32; 4], u32, &str)]) -> String {
         lines.iter().map(|(_, _, text)| *text).collect::<Vec<_>>().join("\n\n")
+    }
+
+    fn marker_test_line(bbox: [u32; 4], confidence: f64, words: &[(&str, [u32; 4])]) -> Line {
+        Line::from(&HocrLineSummary {
+            bbox,
+            text: words.iter().map(|(text, _)| *text).collect::<Vec<_>>().join(" "),
+            confidence,
+            words: words
+                .iter()
+                .map(|&(text, bbox)| WordReading {
+                    bbox,
+                    text: text.to_owned(),
+                    confidence,
+                })
+                .collect(),
+        })
+    }
+
+    fn rtl_marker_reads() -> (Line, Line) {
+        let body = [("שלום", [210, 100, 310, 130]), ("עולם", [110, 100, 205, 130])];
+        let first = marker_test_line([110, 100, 310, 130], 82.0, &body);
+        let second = marker_test_line(
+            [110, 100, 335, 130],
+            95.0,
+            &[("1.", [315, 100, 335, 130]), body[0], body[1]],
+        );
+        (first, second)
+    }
+
+    #[test]
+    fn healthy_rtl_marker_retry_restores_the_marker_on_the_right() {
+        let (first, second) = rtl_marker_reads();
+        let mut keep = HashSet::new();
+        let mut replacements = HashMap::new();
+        let place = Place {
+            first: vec![0],
+            second: vec![0],
+        };
+        assert!(attach_place_markers(
+            &place,
+            std::slice::from_ref(&first),
+            &[second],
+            &mut keep,
+            &mut replacements,
+        ));
+        let restored = &replacements[&first.key];
+        assert_eq!(
+            restored.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            ["1.", "שלום", "עולם"]
+        );
+        for (observed, original) in restored[1..].iter().zip(&first.words) {
+            assert_eq!(observed.bbox, original.bbox);
+            assert_eq!(observed.confidence, original.confidence);
+        }
+    }
+
+    #[test]
+    fn healthy_rtl_marker_retry_rejects_bad_placement_or_a_second_owner() {
+        let (first, second) = rtl_marker_reads();
+        for bbox in [[185, 100, 205, 130], [295, 100, 315, 130], [315, 142, 335, 172]] {
+            let mut misplaced = second.words.clone();
+            misplaced[0].bbox = bbox;
+            assert!(marker_prefix(&first, &misplaced).is_none());
+        }
+
+        let other = marker_test_line(
+            [10, 107, 295, 137],
+            82.0,
+            &[("בית", [225, 107, 295, 137]), ("פתוח", [10, 107, 85, 137])],
+        );
+        let place = Place {
+            first: vec![0, 1],
+            second: vec![0, 1],
+        };
+        let first = [first, other.clone()];
+        let second = [second, other];
+        assert_eq!(better_reading(&place, &first, &second), Reading::Second);
+        let mut proposed = HashMap::new();
+        reflow_place(&place, &first, &second, &mut proposed);
+        assert!(marker_prefix(&first[0], &proposed[&first[0].key]).is_some());
+
+        let mut keep = HashSet::new();
+        let mut replacements = HashMap::new();
+        assert!(!attach_place_markers(
+            &place,
+            &first,
+            &second,
+            &mut keep,
+            &mut replacements,
+        ));
+        assert_eq!(keep, HashSet::from([first[0].key, first[1].key]));
+        assert!(replacements.is_empty());
     }
 
     #[test]
