@@ -183,8 +183,8 @@ fn should_keep_a_fraction_under_a_row_of_prescripts() {
 
 /// Gutenberg 38769 p338 and p490: the `m` numerator of the p338 expansion binds to its `n-1`
 /// denominator, and p490's `(n-1)!` binds to the `xn` numerator it sits under, rather than
-/// standing as a base-less left index and subscript. The p490 base-less left index
-/// (`{}^{X^\infty}`) is still published with the expression it scripts.
+/// standing as a base-less left index and subscript. The p490 sum and its upper bound
+/// stay with the expression they precede.
 #[test]
 fn should_keep_a_left_index_and_the_index_on_its_other_side() {
     let Some(left) = formulas("pdf/regression_pages/gutenberg-38769-p338.pdf") else {
@@ -200,16 +200,16 @@ fn should_keep_a_left_index_and_the_index_on_its_other_side() {
     assert!(
         formulas
             .iter()
-            .any(|formula| formula.contains("{}^{X^{\\infty}}P_{r}(n)")),
-        "the left index is not published"
+            .any(|formula| formula.contains("\\sum") && formula.contains("^{\\infty}") && formula.contains("P_{r}(n)")),
+        "the sum, its upper limit and the polynomial operand must stay together"
     );
     // The raw-span rebuild spells the numerator `xn`: the superscript `n` is a separate span the
     // plain extraction does not join to its base. The published page binds it, so the snapshot
     // guards the exponent the rebuild cannot see.
     assert!(
-        formulas
-            .iter()
-            .any(|formula| formula.contains("A_{1}{}^{X^{\\infty}}\\frac{xn}{(n-1)!}")),
+        formulas.iter().any(|formula| {
+            formula.contains("A_{1}") && formula.contains("\\sum") && formula.contains("\\frac{xn}{(n-1)!}")
+        }),
         "the factorial denominator is not bound to its numerator: {formulas:?}"
     );
     let snapshot = std::fs::read_to_string(concat!(
@@ -218,23 +218,25 @@ fn should_keep_a_left_index_and_the_index_on_its_other_side() {
     ))
     .expect("the p490 snapshot is committed");
     assert!(
-        snapshot.contains("A_{1}{}^{X^{\\infty}}\\frac{x^{n}}{(n-1)!}"),
+        snapshot.contains("\\frac{x^{n}}{(n-1)!}"),
         "the published formula lost the numerator's exponent"
     );
 }
 
-/// Gutenberg 38769 p458: `{}^{Z}{}_{0}^{\infty}` of an integral, a full-size big-operator sign
-/// read as its slot letter, with a script on no base between its limits.
+/// Gutenberg 38769 p458: the integral sign is published with both limits and its integrand.
 #[test]
-fn should_keep_a_big_operator_read_as_its_slot_letter() {
+fn should_keep_the_integral_with_its_limits_and_integrand() {
     let Some(formulas) = formulas("pdf/regression_pages/gutenberg-38769-p458.pdf") else {
         return;
     };
     assert!(
-        formulas
-            .iter()
-            .any(|formula| formula.contains("{}^{Z}{}_{0}{}^{\\infty}")),
-        "the integral is not published"
+        formulas.iter().any(|formula| {
+            formula.contains("\\int")
+                && formula.contains("_{0}")
+                && formula.contains("^{\\infty}")
+                && formula.contains("\\frac{1}{2}ax+\\frac{b}{x}")
+        }),
+        "the integral, its limits and its integrand must stay together"
     );
 }
 
@@ -259,16 +261,21 @@ fn should_keep_equation_five_one_and_write_its_full_stop_as_punctuation() {
     );
 }
 
-/// arXiv 2403.01153 p4: a sum whose sign the text layer drops arrives as `{}_{j=1}e`, which is
-/// main's reading and stays.
+/// arXiv 2403.01153 p4: display sums belong to both terms of the loss function.
 #[test]
-fn should_keep_the_base_less_index_of_a_sum() {
+fn should_keep_display_sums_in_both_terms_of_the_loss() {
     let Some(formulas) = formulas("pdf/regression_pages/arxiv-2403.01153v1-p4.pdf") else {
         return;
     };
     assert!(
-        formulas.iter().any(|formula| formula.contains("{}_{j=1}e")),
-        "the sum index is not published"
+        formulas.iter().any(|formula| {
+            formula.matches("\\sum").count() == 2
+                && formula.contains("i\\in P")
+                && formula.contains("j\\in N")
+                && formula.contains("\\max(0,\\gamma-s_{i})")
+                && formula.contains("\\max(0,s_{j}-\\gamma)")
+        }),
+        "both sums must keep their index sets and loss terms"
     );
 }
 
