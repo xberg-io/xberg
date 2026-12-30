@@ -815,7 +815,7 @@ jobs:
                   message = json.loads(line)
                   target = message.get("target", {})
                   if (message.get("reason") == "compiler-artifact" and target.get("name") == "xberg"
-                          and "lib" in target.get("kind", [])):
+                          and "rlib" in target.get("kind", [])):
                       artifacts.append(set(message["features"]))
           if not artifacts:
               sys.exit("no xberg library artifact receipt")
