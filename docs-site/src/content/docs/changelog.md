@@ -778,7 +778,6 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Rust and language bindings
 
-- **Breaking, rust:** `InternalDocument` has a new public field, `ocr_word_lines_filtered`. Code outside `xberg` that builds the document with a struct literal must set it; `false` is the value for a document that no OCR backend made (#4825).
 - **langchain:** `XbergLoader.lazy_load` and `alazy_load` extract a multi-input load in groups of 32 and yield each group's documents before reading the next, instead of holding the whole directory's results (#3885).
 - **wasm:** `XbergEngine.extract` reads a `Uint8Array` `bytes` field with one copy instead of deserialising it byte by byte through the JS iterator, which cost seconds for a multi-megabyte document. Retaining the layout and orientation models across calls and enabling `simd128` are not part of this change (#3871).
 - **wasm:** The Tesseract WebAssembly backend keeps one initialised engine per model and language and shares its cached tessdata, instead of rebuilding the engine and copying about 4 MB of tessdata for every page. Caller-supplied tessdata still builds a fresh engine per call (#3884).

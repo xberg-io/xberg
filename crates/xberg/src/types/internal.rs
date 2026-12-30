@@ -475,13 +475,6 @@ pub struct InternalDocument {
     #[serde(skip)]
     #[cfg(feature = "ocr-pipeline")]
     pub ocr_word_lines: Vec<Vec<OcrWordBox>>,
-
-    /// Set by an OCR backend when the dictionary filter judged a line of the read. `ocr_word_lines` can
-    /// then lack a line of the page, so no reader may take them as all lines. The backend sets it on each
-    /// call, from a cache or not. Never crosses the plugin-bridge JSON wire format. ~keep
-    #[serde(skip)]
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    pub ocr_word_lines_filtered: bool,
 }
 
 impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
@@ -689,8 +682,6 @@ impl InternalDocument {
             ocr_text_claimed_by_tables: false,
             #[cfg(feature = "ocr-pipeline")]
             ocr_word_lines: Vec::new(),
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            ocr_word_lines_filtered: false,
         }
     }
 

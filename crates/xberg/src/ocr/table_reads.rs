@@ -48,17 +48,6 @@ pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
         .collect()
 }
 
-/// Note on the document of `result` whether the dictionary filter judged a line of the read. The mark in
-/// the metadata does not leave the backend. ~keep
-pub(super) fn mark_filtered_lines(result: &mut OcrExtractionResult) {
-    let filtered = result
-        .metadata
-        .contains_key(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
-    if let Some(document) = result.internal_document.as_mut() {
-        document.ocr_word_lines_filtered = filtered;
-    }
-}
-
 /// The words of `lines` with their centre in the box `table` that `cells` print, and whether these are
 /// all the words of the cells. ~keep
 fn cell_words(
