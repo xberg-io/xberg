@@ -22,13 +22,18 @@ jobs:
         run: |
           set -euo pipefail
           base=478de65a0e94506aee6e6cd9060448dd43aa5185
-          test "$(git rev-parse HEAD^)" = "$base"
+          git merge-base --is-ancestor "$base" HEAD
+          git diff --quiet "$base" HEAD -- . \
+            ':(exclude).github/workflows/ci-e2e.yaml' \
+            ':(exclude)scripts/ci/probe_5708_outlined_tables.py' \
+            ':(exclude)5708-product.patch' \
+            ':(exclude)5708-certified-receipt.patch'
           git cat-file commit "$base" | grep '^gpgsig ' > /dev/null
           projection=$(mktemp -d "$RUNNER_TEMP/outlined-pdf-projection.XXXXXX")
           trap 'rm -f -- "$projection/index"; rmdir -- "$projection"' EXIT
           GIT_INDEX_FILE="$projection/index" git read-tree "$base"
           GIT_INDEX_FILE="$projection/index" git apply --cached 5708-product.patch
-          test "$(GIT_INDEX_FILE="$projection/index" git write-tree)" = 3d94494e8e44b6d0719c6a148ea0e46694f36121
+          test "$(GIT_INDEX_FILE="$projection/index" git write-tree)" = 783403a11e15b7755dfc93b8aa569cd8f11dfb40
           git apply --check 5708-product.patch
           git apply 5708-product.patch
           git apply --check 5708-certified-receipt.patch

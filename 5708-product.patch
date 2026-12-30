@@ -331,7 +331,7 @@ index c6d68b6f06..705a92c07f 100644
  fn one_shared_grid_serves_configs_with_different_column_bounds() {
      let lines = interior_ruled_table(false);
 diff --git a/crates/xberg/src/core/extractor/cache_key.rs b/crates/xberg/src/core/extractor/cache_key.rs
-index 02274c0ed6..6bf279a5e2 100644
+index 02274c0ed6..5df7eacd9e 100644
 --- a/crates/xberg/src/core/extractor/cache_key.rs
 +++ b/crates/xberg/src/core/extractor/cache_key.rs
 @@ -49,6 +49,17 @@ pub(crate) fn config_fingerprint(config: &ExtractionConfig, mime: Option<&str>)
@@ -347,7 +347,7 @@ index 02274c0ed6..6bf279a5e2 100644
 +                || super::cache_context::extracts_children(config, mime)
 +        })
 +    {
-+        update_field(&mut hasher, Some(b"pdf-ruled-ocr-grids-v1"));
++        update_field(&mut hasher, Some(b"pdf-ruled-ocr-grids-v2"));
 +    }
      update_field(&mut hasher, mime.map(str::as_bytes));
      update_field(&mut hasher, Some(&canonical_json(&encoded)?));
@@ -484,7 +484,7 @@ index c5213d1128..c395e128f0 100644
      fn a_pass_outside_a_recording_is_not_kept_for_the_next_read() {
          record(true);
 diff --git a/crates/xberg/src/ocr/processor/execution.rs b/crates/xberg/src/ocr/processor/execution.rs
-index 96f8c376d4..af177e6a39 100644
+index 96f8c376d4..01f0ba406b 100644
 --- a/crates/xberg/src/ocr/processor/execution.rs
 +++ b/crates/xberg/src/ocr/processor/execution.rs
 @@ -350,6 +350,9 @@ mod native_resize_admission_tests;
@@ -497,22 +497,21 @@ index 96f8c376d4..af177e6a39 100644
  mod native_image_budget;
  
  mod encoded_image;
-@@ -977,7 +980,13 @@ pub(super) fn perform_ocr_source(
+@@ -976,10 +979,11 @@ pub(super) fn perform_ocr_source(
+         return Err(OcrError::ProcessingFailed(reason.to_string()));
      }
      let (ocr_image_width, ocr_image_height) = (image.width, image.height);
++    let assigned_image = request.set_page_image(&api, &mut image)?;
      #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
 -    let leader_raster = request.set_page_image(&api, &mut image)?;
-+    let (leader_raster, assigned_pix) = request.set_page_image(&api, &mut image)?;
-+    #[cfg(all(
-+        feature = "pdf",
-+        not(target_arch = "wasm32"),
-+        not(all(ocr_native, feature = "tokio-runtime"))
-+    ))]
-+    let _ = assigned_pix;
++    let leader_raster = assigned_image.leader_raster;
      #[cfg(not(all(feature = "pdf", not(target_arch = "wasm32"))))]
-     request.set_page_image(&api, &mut image)?;
+-    request.set_page_image(&api, &mut image)?;
++    let _ = assigned_image;
      drop(std::mem::take(&mut image.data));
-@@ -1045,6 +1054,39 @@ pub(super) fn perform_ocr_source(
+ 
+     let recognition = request.recognize(&api, image.source_dpi)?;
+@@ -1045,6 +1049,40 @@ pub(super) fn perform_ocr_source(
          },
      )?;
  
@@ -532,11 +531,12 @@ index 96f8c376d4..af177e6a39 100644
 +            return None;
 +        }
 +        let dimensions = (ocr_image_width, ocr_image_height);
-+        let grids = ruled_grids::project(source.raw()?, &image, assigned_pix)?;
++        let grids = assigned_image.visible_ruled_grids.as_deref()?;
 +        let tsv = tsv_data_for_tables?;
++        let canonical = ruled_grids::canonical_primary_tsv(tsv, dimensions)?;
 +        let (tables, exterior) = ruled_grids::group(
-+            &grids,
-+            tsv,
++            grids,
++            &canonical,
 +            hocr_for_tables.as_deref()?,
 +            dimensions,
 +            config.table_min_confidence,
@@ -552,7 +552,7 @@ index 96f8c376d4..af177e6a39 100644
      let (mut metadata, receipt) = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
          config,
          dimensions: (ocr_image_width, ocr_image_height),
-@@ -1104,6 +1146,7 @@ pub(super) fn perform_ocr_source(
+@@ -1104,6 +1142,7 @@ pub(super) fn perform_ocr_source(
                  leader_raster: leader_raster.as_ref(),
              },
              &mut page.metadata,
@@ -560,7 +560,7 @@ index 96f8c376d4..af177e6a39 100644
          )?
      } else {
          if vertical_read {
-@@ -1138,7 +1181,9 @@ pub(super) fn perform_ocr_source(
+@@ -1138,7 +1177,9 @@ pub(super) fn perform_ocr_source(
          });
      #[cfg(not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
      let rebuilt_merge = false;
@@ -571,35 +571,67 @@ index 96f8c376d4..af177e6a39 100644
          request.publish_table_rows(
              &mut page,
              hocr_for_tables.as_deref(),
-@@ -1449,7 +1494,7 @@ impl OcrRequest<'_> {
-         &self,
-         api: &TesseractAPI,
-         image: &mut PreparedOcrImage,
+@@ -1445,11 +1486,7 @@ impl OcrRequest<'_> {
+ 
+     /// Hand the page raster to the engine, report its resolution, and return the leader raster the
+     /// PDF full-scan table proof keeps when it can hold it.
+-    fn set_page_image(
+-        &self,
+-        api: &TesseractAPI,
+-        image: &mut PreparedOcrImage,
 -    ) -> Result<Option<xberg_tesseract::Pix>, OcrError> {
-+    ) -> Result<(Option<xberg_tesseract::Pix>, Option<(u32, u32)>), OcrError> {
++    fn set_page_image(&self, api: &TesseractAPI, image: &mut PreparedOcrImage) -> Result<AssignedPageImage, OcrError> {
          let processed_pix = self.process_pix(image);
          if let Some(ref pix) = processed_pix {
              api.set_image_2(pix)
-@@ -1475,6 +1520,9 @@ impl OcrRequest<'_> {
+@@ -1475,6 +1512,20 @@ impl OcrRequest<'_> {
              )
              .map_err(|error| OcrError::ProcessingFailed(format!("Failed to set image: {error}")))?;
          }
-+        let assigned = processed_pix
-+            .as_ref()
-+            .and_then(|pix| Some((u32::try_from(pix.width()).ok()?, u32::try_from(pix.height()).ok()?)));
++        #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++        let visible_ruled_grids = if self.config.enable_table_detection
++            && self.config.output_format == "markdown"
++            && self.config.language == "eng"
++            && !self.config.auto_rotate
++            && !crate::core::extractor::cacheability::ocr_stop_requested()
++        {
++            self.source
++                .raw()
++                .zip(processed_pix.as_ref())
++                .and_then(|(raw, pix)| ruled_grids::visible_projection(raw, image, pix))
++        } else {
++            None
++        };
          #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
          let leader_raster = processed_pix.filter(|pix| {
              self.config.known_full_page_scan
-@@ -1506,7 +1554,7 @@ impl OcrRequest<'_> {
+@@ -1491,10 +1542,7 @@ impl OcrRequest<'_> {
+                 )
+         });
+         #[cfg(not(all(feature = "pdf", not(target_arch = "wasm32"))))]
+-        let leader_raster: Option<xberg_tesseract::Pix> = {
+-            drop(processed_pix);
+-            None
+-        };
++        drop(processed_pix);
+ 
+         api.set_source_resolution(image.source_dpi)
+             .map_err(|error| OcrError::ProcessingFailed(format!("Failed to set source resolution: {error}")))?;
+@@ -1506,7 +1554,12 @@ impl OcrRequest<'_> {
              )
          });
  
 -        Ok(leader_raster)
-+        Ok((leader_raster, assigned))
++        Ok(AssignedPageImage {
++            #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
++            leader_raster,
++            #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++            visible_ruled_grids,
++        })
      }
  
      /// Recognize the page and report what the read and its optional script retry produced.
-@@ -1712,8 +1760,9 @@ impl OcrRequest<'_> {
+@@ -1712,8 +1765,9 @@ impl OcrRequest<'_> {
          &self,
          detection: TableDetection<'_>,
          metadata: &mut HashMap<String, serde_json::Value>,
@@ -610,7 +642,7 @@ index 96f8c376d4..af177e6a39 100644
              crate::core::extractor::cacheability::ocr_stop_requested()
          })
      }
-@@ -1725,6 +1774,7 @@ impl OcrRequest<'_> {
+@@ -1725,6 +1779,7 @@ impl OcrRequest<'_> {
          &self,
          detection: TableDetection<'_>,
          metadata: &mut HashMap<String, serde_json::Value>,
@@ -618,7 +650,7 @@ index 96f8c376d4..af177e6a39 100644
          stopped: &dyn Fn() -> bool,
      ) -> Result<DetectedTables, OcrError> {
          let config = self.config;
-@@ -1798,6 +1848,34 @@ impl OcrRequest<'_> {
+@@ -1798,6 +1853,34 @@ impl OcrRequest<'_> {
              detected.mark_words.extend(outcome.mark_words);
              detected.tables.extend(outcome.table);
          }
@@ -653,7 +685,21 @@ index 96f8c376d4..af177e6a39 100644
          if skipped_for_stop {
              let stop_token = crate::core::extractor::cacheability::ocr_stop_token();
              if stop_token.as_ref().is_none_or(|token| token.time_limit_reached()) {
-@@ -2467,6 +2545,7 @@ struct DetectedTables {
+@@ -2444,6 +2527,13 @@ struct PageAssembly {
+     retained_hocr_read: Option<RetainedHocrRead>,
+ }
+ 
++struct AssignedPageImage {
++    #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
++    leader_raster: Option<xberg_tesseract::Pix>,
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    visible_ruled_grids: Option<Vec<[Vec<f64>; 2]>>,
++}
++
+ /// The page and receipts the table phase reads while reconstructing its regions.
+ struct TableDetection<'a> {
+     api: &'a TesseractAPI,
+@@ -2467,6 +2557,7 @@ struct DetectedTables {
      tables: Vec<OcrTable>,
      rejected_regions: Vec<Vec<HocrWord>>,
      fully_claimed: bool,
@@ -661,7 +707,7 @@ index 96f8c376d4..af177e6a39 100644
      /// The words the mark filter dropped from the cells of `tables`. ~keep
      mark_words: Vec<HocrWord>,
  }
-@@ -2477,6 +2556,7 @@ impl DetectedTables {
+@@ -2477,6 +2568,7 @@ impl DetectedTables {
              tables: Vec::new(),
              rejected_regions: Vec::new(),
              fully_claimed: false,
@@ -669,7 +715,7 @@ index 96f8c376d4..af177e6a39 100644
              mark_words: Vec::new(),
          }
      }
-@@ -2714,8 +2794,11 @@ fn process_source_resolved(
+@@ -2714,8 +2806,11 @@ fn process_source_resolved(
      policy: ImageOcrPolicy,
      request: ModelRequest<'_>,
  ) -> Result<OcrExtractionResult, OcrError> {
@@ -682,7 +728,7 @@ index 96f8c376d4..af177e6a39 100644
          image_bytes.cache_hash()
      } else {
          Default::default()
-@@ -2759,7 +2842,7 @@ fn process_source_resolved(
+@@ -2759,7 +2854,7 @@ fn process_source_resolved(
      // document cached as one format for a request for another (#205).
      // A read that counts only when the classifier turns the page cannot take an upright one from
      // the cache. ~keep
@@ -691,7 +737,7 @@ index 96f8c376d4..af177e6a39 100644
          && !request.read.turned_page_only
          && let Some((cached_result, observations)) =
              cache.get_cached_read(&image_hash, "tesseract", &config_str, output_format.as_ref())?
-@@ -2802,7 +2885,7 @@ fn process_source_resolved(
+@@ -2802,7 +2897,7 @@ fn process_source_resolved(
      if orientation_failed {
          crate::core::extractor::cacheability::block_outer_result_publication();
      }
@@ -733,10 +779,10 @@ index 6d0356e391..5ed0f7acfa 100644
              &SecurityLimits::default(),
 diff --git a/crates/xberg/src/ocr/processor/execution/ruled_grids.rs b/crates/xberg/src/ocr/processor/execution/ruled_grids.rs
 new file mode 100644
-index 0000000000..a48ce86d6a
+index 0000000000..f59d2081a0
 --- /dev/null
 +++ b/crates/xberg/src/ocr/processor/execution/ruled_grids.rs
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,373 @@
 +//! Native rules may group primary OCR occurrences only after the two raster frames agree.
 +
 +use super::{PreparedOcrImage, RgbPixels, table_to_markdown};
@@ -748,14 +794,35 @@ index 0000000000..a48ce86d6a
 +const MAX_WORDS: usize = 1024;
 +const MAX_SOURCE_BYTES: usize = 512 * 1024;
 +
-+pub(super) fn project(
++mod raster_visibility;
++
++const TSV_HEADER: &str =
++    "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext";
++
++pub(super) fn canonical_primary_tsv(tsv: &str, (width, height): (u32, u32)) -> Option<std::borrow::Cow<'_, str>> {
++    if tsv.len() > MAX_SOURCE_BYTES {
++        return None;
++    }
++    let first = tsv.lines().next()?;
++    if first == TSV_HEADER {
++        return Some(tsv.into());
++    }
++    // GetTSVText emits a page record; the CLI renderer adds the column headings.
++    let native_page = format!("1\t1\t0\t0\t0\t0\t0\t0\t{width}\t{height}\t-1\t");
++    (first == native_page).then(|| format!("{TSV_HEADER}\n{tsv}").into())
++}
++
++pub(super) fn visible_projection(
 +    raw: RgbPixels<'_>,
 +    image: &PreparedOcrImage,
-+    assigned: Option<(u32, u32)>,
++    assigned: &xberg_tesseract::Pix,
 +) -> Option<Vec<[Vec<f64>; 2]>> {
 +    let hint = raw.ruled_grid_hint?;
 +    let grids = hint.grids_for((raw.width, raw.height))?;
-+    let (width, height) = assigned?;
++    let (width, height) = (
++        u32::try_from(assigned.width()).ok()?,
++        u32::try_from(assigned.height()).ok()?,
++    );
 +    if (width, height) != (image.width, image.height)
 +        || image.raw_ocr_source_frame.is_some()
 +        || !crate::ocr::preprocessing::geometry_evidence::observed_no_deskew_turn()
@@ -787,15 +854,14 @@ index 0000000000..a48ce86d6a
 +                } => {}
 +        _ => return None,
 +    }
-+    Some(
-+        grids
-+            .iter()
-+            .map(|axes| {
-+                axes.each_ref()
-+                    .map(|axis| axis.iter().map(|&point| f64::from(point) * scale).collect())
-+            })
-+            .collect(),
-+    )
++    let projected: Vec<_> = grids
++        .iter()
++        .map(|axes| {
++            axes.each_ref()
++                .map(|axis| axis.iter().map(|&point| f64::from(point) * scale).collect())
++        })
++        .collect();
++    raster_visibility::proves_rules(assigned, &projected).then_some(projected)
 +}
 +
 +struct Occurrence {
@@ -809,10 +875,8 @@ index 0000000000..a48ce86d6a
 +    }
 +    let mut words = Vec::new();
 +    let mut lines = tsv.lines();
-+    let header = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext";
-+    if lines.next()? != header {
-+        // The native API may omit the header. Check its first row without dropping a word.
-+        lines = tsv.lines();
++    if lines.next()? != TSV_HEADER {
++        return None;
 +    }
 +    for line in lines.filter(|line| !line.trim().is_empty()) {
 +        let fields: Vec<_> = line.splitn(12, '\t').collect();
@@ -1017,7 +1081,7 @@ index 0000000000..a48ce86d6a
 +        let grid = |top| [vec![10.0, 60.0, 110.0], vec![top, top + 20.0, top + 40.0]];
 +        let second = 60 + separation;
 +        let grids = vec![grid(20.0), grid(f64::from(second))];
-+        let mut tsv = String::new();
++        let mut tsv = format!("{TSV_HEADER}\n");
 +        let mut hocr = String::from(r#"<div class="ocr_page" title="bbox 0 0 160 160; ppageno 0"><p class="ocr_par">"#);
 +        for (row, entries) in [
 +            vec![("Header", 20, 5)],
@@ -1072,11 +1136,149 @@ index 0000000000..a48ce86d6a
 +    }
 +
 +    #[test]
++    fn only_a_canonical_header_or_verified_native_page_can_start_a_primary_read() {
++        let (_, tsv, _) = source(20, false, false);
++        let bare = tsv.split_once('\n').unwrap().1;
++        assert!(primary_words(bare, (160, 160), 50.0).is_none());
++        assert!(canonical_primary_tsv(bare, (160, 160)).is_none());
++
++        let native = format!("1\t1\t0\t0\t0\t0\t0\t0\t160\t160\t-1\t\n{bare}");
++        assert!(canonical_primary_tsv(&native, (159, 160)).is_none());
++        let canonical = canonical_primary_tsv(&native, (160, 160)).unwrap();
++        assert_eq!(primary_words(&canonical, (160, 160), 50.0).unwrap().len(), 10);
++    }
++
++    #[test]
 +    fn a_crossed_rule_or_a_mismatched_exterior_occurrence_refuses_both_grids() {
 +        for (cross_rule, shift_hocr) in [(true, false), (false, true)] {
 +            let (grids, tsv, hocr) = source(20, cross_rule, shift_hocr);
 +            assert!(group(&grids, &tsv, &hocr, (160, 160), 50.0, 1).is_none());
 +        }
++    }
++}
+diff --git a/crates/xberg/src/ocr/processor/execution/ruled_grids/raster_visibility.rs b/crates/xberg/src/ocr/processor/execution/ruled_grids/raster_visibility.rs
+new file mode 100644
+index 0000000000..e57b052a6c
+--- /dev/null
++++ b/crates/xberg/src/ocr/processor/execution/ruled_grids/raster_visibility.rs
+@@ -0,0 +1,119 @@
++//! Require painted rules in the same binary Pix assigned to the primary recognizer.
++
++use xberg_tesseract::Pix;
++
++const RAIL_TOLERANCE_PX: i32 = 2;
++const FLANK_OFFSET_PX: i32 = 6;
++const STRIP_WIDTH: i32 = 2 * FLANK_OFFSET_PX + 1;
++const MIN_RUN_PX: i32 = 24;
++const MAX_CROP_WORK_BYTES: usize = 2 * 1024 * 1024;
++
++pub(super) fn proves_rules(pix: &Pix, grids: &[[Vec<f64>; 2]]) -> bool {
++    if pix.depth() != 1 {
++        return false;
++    }
++    let mut budget = MAX_CROP_WORK_BYTES;
++    grids.iter().all(|[x, y]| {
++        x.iter().all(|&track| proves_strip(pix, track, y, true, &mut budget))
++            && y.iter().all(|&track| proves_strip(pix, track, x, false, &mut budget))
++    })
++}
++
++/// Check one vertical or horizontal rail without duplicating the full assignment.
++fn proves_strip(pix: &Pix, track: f64, crossings: &[f64], vertical: bool, budget: &mut usize) -> bool {
++    let Some((start, end)) = crossings.first().zip(crossings.last()) else {
++        return false;
++    };
++    let Some(from) = (start.ceil() as i32).checked_add(RAIL_TOLERANCE_PX) else {
++        return false;
++    };
++    let to = (end.floor() as i32).saturating_sub(RAIL_TOLERANCE_PX);
++    let cross = (track.floor() as i32).saturating_sub(FLANK_OFFSET_PX);
++    let run = to.saturating_sub(from);
++    let (x, y, w, h) = if vertical {
++        (cross, from, STRIP_WIDTH, run)
++    } else {
++        (from, cross, run, STRIP_WIDTH)
++    };
++    if run < MIN_RUN_PX
++        || x < 0
++        || y < 0
++        || x.checked_add(w).is_none_or(|right| right > pix.width())
++        || y.checked_add(h).is_none_or(|bottom| bottom > pix.height())
++        || crate::core::extractor::cacheability::ocr_stop_requested()
++    {
++        return false;
++    }
++    let area = w as usize * h as usize;
++    let Some(remaining) = area.checked_mul(2).and_then(|work| budget.checked_sub(work)) else {
++        return false;
++    };
++    *budget = remaining;
++    let Ok(bytes) = pix.clip_rectangle(x, y, w, h).and_then(|crop| crop.binary_bytes()) else {
++        return false;
++    };
++    if bytes.len() != area {
++        return false;
++    }
++    let pixel = |along: i32, across: i32| {
++        let index = if vertical {
++            along * w + across
++        } else {
++            across * w + along
++        };
++        bytes[index as usize] == 1
++    };
++    strip_supported(run, from, crossings, pixel)
++}
++
++/// One candidate pixel lane must carry ink along the entire run. Both flanks must be light
++/// except at the expected intersections with the perpendicular rules.
++fn strip_supported(run: i32, from: i32, crossings: &[f64], pixel: impl Fn(i32, i32) -> bool) -> bool {
++    let mut clear_samples = 0;
++    for along in 0..run {
++        let centre = f64::from(from + along) + 0.5;
++        if crossings
++            .iter()
++            .any(|edge| (edge - centre).abs() <= f64::from(FLANK_OFFSET_PX))
++        {
++            continue;
++        }
++        if pixel(along, 0) || pixel(along, STRIP_WIDTH - 1) {
++            return false;
++        }
++        clear_samples += 1;
++    }
++    clear_samples >= run / 2
++        && (FLANK_OFFSET_PX - RAIL_TOLERANCE_PX..=FLANK_OFFSET_PX + RAIL_TOLERANCE_PX)
++            .any(|lane| (0..run).all(|along| pixel(along, lane)))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn admits_continuous_rails_with_expected_junctions_at_both_spacings() {
++        for gap in [27, 38] {
++            let from = 2;
++            let run = 2 * gap - 4;
++            let crossings = [0.0, f64::from(gap), f64::from(2 * gap)];
++            assert!(strip_supported(run, from, &crossings, |along, across| {
++                across == FLANK_OFFSET_PX || from + along == gap
++            }));
++        }
++    }
++
++    #[test]
++    fn rejects_blank_white_rules_overpainted_gaps_and_filled_bands() {
++        let crossings = [0.0, 40.0, 80.0];
++        assert!(!strip_supported(76, 2, &crossings, |_, _| false));
++        assert!(!strip_supported(76, 2, &crossings, |along, across| {
++            across == FLANK_OFFSET_PX && along != 17
++        }));
++        assert!(!strip_supported(76, 2, &crossings, |_, _| true));
++        assert!(!strip_supported(76, 2, &crossings, |_, across| {
++            across == FLANK_OFFSET_PX + RAIL_TOLERANCE_PX + 1
++        }));
 +    }
 +}
 diff --git a/crates/xberg/src/ocr/processor/execution/tests.rs b/crates/xberg/src/ocr/processor/execution/tests.rs

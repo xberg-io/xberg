@@ -1,6 +1,6 @@
 --- a/crates/xberg/src/ocr/processor/execution.rs
 +++ b/crates/xberg/src/ocr/processor/execution.rs
-@@ -1869,6 +1869,7 @@
+@@ -1874,6 +1874,7 @@
                  })
              }) {
                  tracing::trace!(target: "xberg::ocr::tables", tables = tables.len(), "certified primary ruled grid grouping");
