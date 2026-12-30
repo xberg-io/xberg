@@ -578,30 +578,33 @@ async fn test_epub_ignores_invalid_unused_manifest_assets_when_body_content_is_v
 async fn test_epub_manifest_fallback_resolves_renderable_body_document() {
     let bytes = build_epub_with_fallback_content_document();
     let extractor = EpubExtractor;
-    let config = ExtractionConfig {
-        output_format: OutputFormat::Markdown,
-        ..Default::default()
-    };
+    for strict_parse in [false, true] {
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            strict_parse,
+            ..Default::default()
+        };
 
-    let result = extractor
-        .extract_content(&bytes, "application/epub+zip", &config)
-        .await
-        .expect("EPUB extraction should succeed");
+        let result = extractor
+            .extract_content(&bytes, "application/epub+zip", &config)
+            .await
+            .expect("EPUB extraction should succeed");
 
-    assert!(
-        result.processing_warnings.is_empty(),
-        "Expected fallback resolution without warnings, got: {:?}",
-        result.processing_warnings
-    );
-    assert!(
-        markdown(&result).contains("# Fallback Chapter"),
-        "Expected heading from fallback XHTML document:\n{}",
-        markdown(&result)
-    );
-    assert!(
-        markdown(&result).contains("Resolved through manifest fallback."),
-        "Expected body text from fallback XHTML document"
-    );
+        assert!(
+            result.processing_warnings.is_empty(),
+            "Expected fallback resolution without warnings, got: {:?}",
+            result.processing_warnings
+        );
+        assert!(
+            markdown(&result).contains("# Fallback Chapter"),
+            "Expected heading from fallback XHTML document:\n{}",
+            markdown(&result)
+        );
+        assert!(
+            markdown(&result).contains("Resolved through manifest fallback."),
+            "Expected body text from fallback XHTML document"
+        );
+    }
 }
 
 #[tokio::test]
