@@ -8,14 +8,14 @@ pub(super) fn complete_region(
     dimensions: (u32, u32),
     thresholds: &OcrQualityThresholds,
 ) -> Option<BoundingBox> {
-    if !primary_supported(candidate) {
+    if !plain_primary(candidate) {
         return None;
     }
     let [paragraph] = candidate.ocr_internal_document.as_ref()?.elements.as_slice() else {
         return None;
     };
     let elements = Some(candidate.ocr_elements.as_slice()).filter(|items| !items.is_empty())?;
-    let words = checked_words(candidate)?;
+    let words = checked_words_in_frame(candidate, false, dimensions)?;
     let bbox = paragraph_region(paragraph, original, &words)?;
     let tokens = words.iter().map(|word| word.text.as_str());
     if !tokens.clone().eq(candidate.content.split_whitespace())
@@ -270,7 +270,7 @@ mod tests {
     fn selected(original: &ExtractedDocument, candidate: &ExtractedDocument, allow_prose: bool) -> bool {
         accepts(
             original,
-            candidate,
+            Candidate::from_legacy(candidate),
             &OcrQualityThresholds::default(),
             ConfidenceSemantics::Legibility { scale_max: 100.0 },
             0.5,

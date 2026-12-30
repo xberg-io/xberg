@@ -261,10 +261,7 @@ fn a_clipped_or_transparent_form_redraw_does_not_cover_intervening_text() {
     let between = text_lines_stream(&[intervening.to_string()], 20, 100);
     let form = format!("{FORM_FILL}0 g\n{}", target_at(100));
     let resources = "/ExtGState << /Off << /ca 0 /CA 0 >> >>";
-    for hidden_draw in [
-        "q 0 400 600 400 re W n /Fm Do Q\n",
-        "q /Off gs /Fm Do Q\n",
-    ] {
+    for hidden_draw in ["q 0 400 600 400 re W n /Fm Do Q\n", "q /Off gs /Fm Do Q\n"] {
         let stream = format!("{}{}", body(), placed(&format!("/Fm Do\n{between}{hidden_draw}")));
         let pdf = build_pages_pdf(
             &[("[0 0 600 800]", &stream)],
@@ -292,7 +289,11 @@ fn a_text_form_at_a_different_placement_remains_independent() {
         let spans = open(pdf)
             .extract_spans_with_reading_order(0, ReadingOrder::TopToBottom)
             .unwrap();
-        let mut positions: Vec<_> = spans.iter().filter(|span| span.text.contains(HIDDEN)).map(|span| span.bbox.y).collect();
+        let mut positions: Vec<_> = spans
+            .iter()
+            .filter(|span| span.text.contains(HIDDEN))
+            .map(|span| span.bbox.y)
+            .collect();
         positions.sort_by(f32::total_cmp);
         assert_eq!(positions.len(), expected, "{spans:?}");
         if expected == 2 {
@@ -322,7 +323,9 @@ fn repeated_text_form_keeps_each_show_on_its_own_side_of_a_fill() {
         assert_count(&text, later, 1);
         assert_count(&text, intervening, expected_intervening);
         assert_eq!(
-            doc.structured_warnings().iter().any(|warning| warning.message.contains("Form XObject content limit")),
+            doc.structured_warnings()
+                .iter()
+                .any(|warning| warning.message.contains("Form XObject content limit")),
             limit == 4096,
         );
     }
@@ -338,7 +341,9 @@ fn repeated_form_fill_is_charged_as_another_walk() {
         doc.placed_text_by_visibility.store(true, Ordering::Relaxed);
         assert_count(&doc.extract_text(0).unwrap(), HIDDEN, expected);
         assert_eq!(
-            doc.structured_warnings().iter().any(|warning| warning.message.contains("Form XObject content limit")),
+            doc.structured_warnings()
+                .iter()
+                .any(|warning| warning.message.contains("Form XObject content limit")),
             limit == 4096,
         );
     }
@@ -907,10 +912,7 @@ fn a_later_cover_keeps_the_clip_shape_at_its_draw() {
 #[test]
 fn paints_in_hidden_marked_content_do_not_cover_placed_text() {
     let resources = "/Properties << /Layer 5 0 R >>";
-    let content = format!(
-        "{} /OC /Layer BDC 1 g 0 270 600 80 re f /Fm Do EMC\n",
-        target_at(300)
-    );
+    let content = format!("{} /OC /Layer BDC 1 g 0 270 600 80 re f /Fm Do EMC\n", target_at(300));
     let stream = placed(&content);
     for (state, count) in [("/OFF", 1), ("/ON", 0)] {
         let catalog = format!("/OCProperties << /OCGs [5 0 R] /D << {state} [5 0 R] >> >>");
@@ -1494,7 +1496,12 @@ fn the_second_reader_takes_the_size_limits() {
     };
     let doc = PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf");
     doc.shown_placed_spans(0).unwrap();
-    let reader = doc.shown_reader_state.lock_or_recover().reader.clone().expect("second reader");
+    let reader = doc
+        .shown_reader_state
+        .lock_or_recover()
+        .reader
+        .clone()
+        .expect("second reader");
     assert_eq!(reader.limits().max_operators, 123_456);
 }
 
@@ -1508,7 +1515,12 @@ fn the_second_reader_takes_the_interrupt() {
     let doc = PdfDocument::from_bytes_with_limits(pdf, limits).expect("parse pdf");
     doc.shown_placed_spans(0).unwrap();
     flag.store(true, Ordering::Relaxed);
-    let reader = doc.shown_reader_state.lock_or_recover().reader.clone().expect("second reader");
+    let reader = doc
+        .shown_reader_state
+        .lock_or_recover()
+        .reader
+        .clone()
+        .expect("second reader");
     assert!(reader.limits().check_interrupt().is_err());
 }
 
@@ -1611,10 +1623,12 @@ fn placed_text_drawn_with_alpha_0_is_not_added() {
 fn buffered_placed_text_uses_the_alpha_at_its_draw() {
     let resources = "/ExtGState << /Off << /ca 0 >> /On << /ca 1 >> >>";
     for (before, after, count) in [("/Off", "/On", 0), ("/On", "/Off", 1)] {
-        let content = format!(
-            "{before} gs BT /F2 12 Tf 20 300 Td ({HIDDEN}) Tj {after} gs ET\n"
+        let content = format!("{before} gs BT /F2 12 Tf 20 300 Td ({HIDDEN}) Tj {after} gs ET\n");
+        assert_eq!(
+            page(&placed(&content), resources).matches(HIDDEN).count(),
+            count,
+            "{before} then {after}"
         );
-        assert_eq!(page(&placed(&content), resources).matches(HIDDEN).count(), count, "{before} then {after}");
     }
 }
 
@@ -1674,11 +1688,21 @@ fn placed_reader_obeys_current_erasure_regions() {
     doc.erase_region(0, region).unwrap();
     assert!(doc.shown_placed_spans(0).unwrap().is_empty());
     doc.clear_erase_regions(0).unwrap();
-    assert!(doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN)));
+    assert!(
+        doc.shown_placed_spans(0)
+            .unwrap()
+            .iter()
+            .any(|span| span.text.contains(HIDDEN))
+    );
     doc.erase_region(0, region).unwrap();
     assert!(doc.shown_placed_spans(0).unwrap().is_empty());
     doc.clear_erase_regions(0).unwrap();
-    assert!(doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN)));
+    assert!(
+        doc.shown_placed_spans(0)
+            .unwrap()
+            .iter()
+            .any(|span| span.text.contains(HIDDEN))
+    );
 }
 
 /// Changing the white-text policy also changes an already initialized second reader.
@@ -1688,7 +1712,12 @@ fn placed_reader_obeys_current_white_text_policy() {
     let stream = format!("{}{}", body(), placed(&white));
     let pdf = build_pages_pdf(&[("[0 0 600 800]", &stream)], &[], "", "");
     let doc = PdfDocument::from_bytes(pdf).expect("parse pdf");
-    let contains_target = || doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN));
+    let contains_target = || {
+        doc.shown_placed_spans(0)
+            .unwrap()
+            .iter()
+            .any(|span| span.text.contains(HIDDEN))
+    };
     assert!(!contains_target());
     doc.set_keep_white_text(true);
     assert!(contains_target());
@@ -1705,14 +1734,17 @@ fn placed_reader_is_created_only_after_authentication() {
     assert!(doc.shown_reader_state.lock_or_recover().reader.is_none());
     assert!(doc.authenticate(b"secret").expect("authenticate"));
     let spans = doc.shown_placed_spans(0).unwrap();
-    assert_eq!(spans.first().map(|span| span.text.as_str()), Some("placed behind a password"));
+    assert_eq!(
+        spans.first().map(|span| span.text.as_str()),
+        Some("placed behind a password")
+    );
 }
 
 /// An interrupt callback may change the snapshot while a read is in progress.
 #[test]
 fn placed_reader_discards_a_snapshot_invalidated_by_an_interrupt_callback() {
-    use std::sync::{Arc, OnceLock, Weak};
     use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, OnceLock, Weak};
 
     let document = Arc::new(OnceLock::<Weak<PdfDocument>>::new());
     let fired = Arc::new(AtomicBool::new(false));
@@ -1732,7 +1764,12 @@ fn placed_reader_discards_a_snapshot_invalidated_by_an_interrupt_callback() {
     assert!(document.set(Arc::downgrade(&doc)).is_ok());
     assert!(doc.shown_placed_spans(0).unwrap().is_empty());
     assert!(fired.load(Ordering::SeqCst));
-    assert!(doc.shown_placed_spans(0).unwrap().iter().any(|span| span.text.contains(HIDDEN)));
+    assert!(
+        doc.shown_placed_spans(0)
+            .unwrap()
+            .iter()
+            .any(|span| span.text.contains(HIDDEN))
+    );
 }
 
 fn inherited_placed_form_pdf(relay_resources: &str) -> Vec<u8> {
