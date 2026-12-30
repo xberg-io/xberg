@@ -90,6 +90,7 @@ pub(super) async fn recognize(
                 &scaled_det,
                 &render_ocr_elements,
                 &mut model,
+                true,
             );
             (model, outcome)
         })
