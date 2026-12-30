@@ -1,5 +1,5 @@
 diff --git a/crates/xberg/src/extractors/pdf/extraction.rs b/crates/xberg/src/extractors/pdf/extraction.rs
-index 4bc84369c97da2593f418f26cba2a81663b66bee..ed06a549e1dd7bdd4e1bf3a1305596c23710abc9 100644
+index 4bc84369c97da2593f418f26cba2a81663b66bee..865eeea06b78e2296eeff833717fe7230e8251d1 100644
 --- a/crates/xberg/src/extractors/pdf/extraction.rs
 +++ b/crates/xberg/src/extractors/pdf/extraction.rs
 @@ -20,0 +21,4 @@ mod image_anchor_tests;
@@ -562,9 +562,9 @@ index 4bc84369c97da2593f418f26cba2a81663b66bee..ed06a549e1dd7bdd4e1bf3a1305596c2
 +    gap: &'a mut crate::extraction::image_ocr::pdf_gap::Published,
 +}
 +
-+fn extract_native_images(
-+    input: NativeImageInput<'_>,
-+) -> Result<(Option<Vec<crate::types::ExtractedImage>>, Vec<(u32, u32)>)> {
++type NativeImageExtraction = (Option<Vec<crate::types::ExtractedImage>>, Vec<(u32, u32)>);
++
++fn extract_native_images(input: NativeImageInput<'_>) -> Result<NativeImageExtraction> {
 +    let NativeImageInput {
 +        doc,
 +        config,
