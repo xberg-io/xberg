@@ -69,6 +69,20 @@ struct CachedOcrResultRef<'a> {
 }
 
 impl CachedOcrResult {
+    fn needs_fresh_rotation_evidence(&self) -> bool {
+        use crate::ocr_receipt::OcrBackendRotation;
+        match self.read_receipt {
+            Some(receipt) => receipt.backend_rotation == OcrBackendRotation::Unrecorded,
+            None => {
+                self.result
+                    .metadata
+                    .get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY)
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+            }
+        }
+    }
+
     /// Reattach the out-of-band structured document to the decoded result.
     fn into_result(self) -> OcrExtractionResult {
         let mut result = self.result;
@@ -146,6 +160,14 @@ impl OcrCache {
         };
 
         match rmp_serde::from_slice::<CachedOcrResult>(&cached_bytes) {
+            Ok(cached) if cached.needs_fresh_rotation_evidence() => {
+                tracing::debug!(
+                    cache_key = cache_key.as_str(),
+                    "OCR cache entry lacks typed rotation evidence; re-running OCR"
+                );
+                Self::record_lookup(&cache_key, false);
+                Ok(None)
+            }
             Ok(mut cached) => {
                 Self::record_lookup(&cache_key, true);
                 let observations = std::mem::take(&mut cached.observations);
@@ -1101,6 +1123,7 @@ mod tests {
         let receipt = crate::ocr_receipt::OcrReadReceipt {
             processed_size: Some((300, 400)),
             psm: Some(11),
+            backend_rotation: crate::ocr_receipt::OcrBackendRotation::Clockwise90,
         };
         fresh.read_receipt = Some(receipt);
         assert!(serde_json::to_value(&fresh).unwrap().get("read_receipt").is_none());
@@ -1154,6 +1177,69 @@ mod tests {
         assert_eq!(cached.content, "no structure");
         assert!(cached.internal_document.is_none());
         assert!(cached.read_receipt.is_none());
+    }
+
+    #[test]
+    fn an_old_rotated_receipt_decodes_but_requires_a_fresh_read() {
+        #[derive(Serialize)]
+        struct OldReceipt {
+            processed_size: Option<(u32, u32)>,
+            psm: Option<i32>,
+        }
+
+        #[derive(Serialize)]
+        struct OldCacheEntry<'a> {
+            result: &'a OcrExtractionResult,
+            read_receipt: Option<OldReceipt>,
+            observations: ReadObservations,
+        }
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = OcrCache::new(Some(temp_dir.path().to_path_buf())).unwrap();
+        let mut result = result_with_internal_document();
+        result.metadata.insert(
+            crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY.to_owned(),
+            true.into(),
+        );
+        result.metadata.insert(
+            crate::ocr_metadata_keys::OCR_ORIENTATION_DEGREES_METADATA_KEY.to_owned(),
+            270.into(),
+        );
+        crate::ocr_receipt::set_processed_size(&mut result.metadata, 200, 100);
+        let key = cache.generate_cache_key("img", "tesseract", "eng", None);
+
+        for read_receipt in [
+            None,
+            Some(OldReceipt {
+                processed_size: Some((200, 100)),
+                psm: Some(11),
+            }),
+        ] {
+            let has_receipt = read_receipt.is_some();
+            let bytes = rmp_serde::to_vec_named(&OldCacheEntry {
+                result: &result,
+                read_receipt,
+                observations: ReadObservations::default(),
+            })
+            .unwrap();
+            let decoded =
+                rmp_serde::from_slice::<CachedOcrResult>(&bytes).expect("old named cache shape still decodes");
+            assert_eq!(
+                decoded.read_receipt.map(|receipt| receipt.backend_rotation),
+                has_receipt.then_some(crate::ocr_receipt::OcrBackendRotation::Unrecorded),
+            );
+            fs::write(cache.get_cache_path(&key), bytes).unwrap();
+            assert!(
+                cache
+                    .get_cached_result("img", "tesseract", "eng", None)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                cache.get_cache_path(&key).exists(),
+                "old entries are stale, not corrupt"
+            );
+        }
     }
 
     #[test]

@@ -837,6 +837,7 @@ mod tests {
         read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
             processed_size: Some((100, 100)),
             psm: Some(11),
+            ..Default::default()
         });
         let native = PrimaryProof::capture(&read, &elements, (100, 100, 0)).expect("native sparse read");
         assert_eq!(native.frame, proof.frame);
@@ -848,10 +849,12 @@ mod tests {
             crate::ocr_receipt::OcrReadReceipt {
                 processed_size: Some((80, 80)),
                 psm: Some(11),
+                ..Default::default()
             },
             crate::ocr_receipt::OcrReadReceipt {
                 processed_size: Some((100, 100)),
                 psm: Some(3),
+                ..Default::default()
             },
             crate::ocr_receipt::OcrReadReceipt::default(),
         ] {

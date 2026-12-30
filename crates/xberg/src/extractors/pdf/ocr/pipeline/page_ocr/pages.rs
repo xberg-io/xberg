@@ -305,6 +305,7 @@ impl PageOcrContext<'_> {
             apply_anchored_source_plan(&mut ocr_result, plan);
         }
 
+        discard_unplaceable_native_rotation(&mut ocr_result);
         #[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
         if let Some(read) = ocr_result.retained_hocr_read.as_ref() {
             tracing::trace!(total_pages, has_stored_scan, tall_source_used,
@@ -457,10 +458,6 @@ impl PageOcrContext<'_> {
         if let Some(metadata) = ocr_result.metadata.image_preprocessing.clone() {
             preprocessing_by_page.insert(document_page_number, metadata);
         }
-        crate::core::diagnostics::dedup_extend_warnings(
-            &mut backend_page_warnings,
-            std::mem::take(&mut ocr_result.processing_warnings),
-        );
         // ~keep Whether a detached-stage normalizer below already put this page's backend
         // tables in the render frame the page owner scales to points.
         #[cfg_attr(
@@ -470,53 +467,60 @@ impl PageOcrContext<'_> {
         let mut tables_in_render = false;
         {
             let (correction_degrees, upright_width, upright_height) = reads.upright_correction[offset];
+            let backend_correction = super::document::selected_backend_correction_degrees(&ocr_result);
             #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
             let normalize_recovered_table = xobject_document.is_some()
                 && (orientation_retry.is_some() || base_ocr_config.auto_rotate == Some(true))
                 && !ocr_result.tables.is_empty()
-                && super::document::resolved_ocr_correction_degrees(&ocr_result.metadata)
-                    .is_some_and(|angle| angle != 0);
-            page_turns[page_idx] = super::half_turn::read_turn(
-                correction_degrees,
-                super::document::resolved_ocr_correction_degrees(&ocr_result.metadata),
-            );
-            undo_upright_raster_correction(&mut ocr_result, correction_degrees, upright_width, upright_height);
-            #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-            if let Some(scan) = stored_scan {
-                stored_scan_retry::place_in_render_frame(&mut ocr_result, scan)?;
-            }
-            let render = (encoded_batch[offset].2, encoded_batch[offset].3);
-            let normalized_raw = (xobject_document.is_some() || lazy_pdf_render_state.is_some())
-                && raw_workspace_geometry::normalize(&mut ocr_result, render, matches!(correction_degrees, 90 | 270));
-            #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
-            if normalize_recovered_table && !normalized_raw {
-                // The detached stage's owner will place raw tables using the render raster. ~keep
-                tables_in_render = super::orientation_retry::scale_recovered_table_to_raster(&mut ocr_result, render);
-            }
-            #[cfg(not(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32"))))]
-            let _ = normalized_raw;
-            #[cfg(ocr_native)]
-            if detached_page.is_some()
-                && can_retry_orientation
-                && !has_stored_scan
-                && total_pages == 1
-                && ocr_result.document.is_none()
-                && ocr_result.formulas.is_empty()
-                && ocr_result.ocr_internal_document.as_ref().is_some_and(|doc| {
-                    doc.ocr_text_claimed_by_tables && doc.elements.is_empty() && doc.tables.is_empty()
-                })
-                && let Some(processed) = page_read_dimensions(&ocr_result)
-            {
-                // The raw path rewrites the processed dimensions to render size. The certified
-                // orientation path already rescales its tables but leaves the text frame alone. ~keep
-                #[cfg(auto_rotate)]
-                let processed = if normalize_recovered_table { render } else { processed };
-                detached_table_pair = crate::types::tables::edit_tables(&mut ocr_result.tables, |tables| {
-                    detached_table_pair::normalize(tables, processed, render)
-                });
-                tables_in_render |= detached_table_pair;
+                && backend_correction.is_some_and(|angle| angle != 0);
+            if undo_upright_raster_correction(&mut ocr_result, correction_degrees, upright_width, upright_height) {
+                page_turns[page_idx] = super::half_turn::read_turn(correction_degrees, backend_correction);
+                #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+                if let Some(scan) = stored_scan {
+                    stored_scan_retry::place_in_render_frame(&mut ocr_result, scan)?;
+                }
+                let render = (encoded_batch[offset].2, encoded_batch[offset].3);
+                let normalized_raw = (xobject_document.is_some() || lazy_pdf_render_state.is_some())
+                    && raw_workspace_geometry::normalize(
+                        &mut ocr_result,
+                        render,
+                        matches!(correction_degrees, 90 | 270),
+                    );
+                #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
+                if normalize_recovered_table && !normalized_raw {
+                    // The detached stage's owner will place raw tables using the render raster. ~keep
+                    tables_in_render =
+                        super::orientation_retry::scale_recovered_table_to_raster(&mut ocr_result, render);
+                }
+                #[cfg(not(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32"))))]
+                let _ = normalized_raw;
+                #[cfg(ocr_native)]
+                if detached_page.is_some()
+                    && can_retry_orientation
+                    && !has_stored_scan
+                    && total_pages == 1
+                    && ocr_result.document.is_none()
+                    && ocr_result.formulas.is_empty()
+                    && ocr_result.ocr_internal_document.as_ref().is_some_and(|doc| {
+                        doc.ocr_text_claimed_by_tables && doc.elements.is_empty() && doc.tables.is_empty()
+                    })
+                    && let Some(processed) = page_read_dimensions(&ocr_result)
+                {
+                    // The raw path rewrites the processed dimensions to render size. The certified
+                    // orientation path already rescales its tables but leaves the text frame alone. ~keep
+                    #[cfg(auto_rotate)]
+                    let processed = if normalize_recovered_table { render } else { processed };
+                    detached_table_pair = crate::types::tables::edit_tables(&mut ocr_result.tables, |tables| {
+                        detached_table_pair::normalize(tables, processed, render)
+                    });
+                    tables_in_render |= detached_table_pair;
+                }
             }
         }
+        crate::core::diagnostics::dedup_extend_warnings(
+            &mut backend_page_warnings,
+            std::mem::take(&mut ocr_result.processing_warnings),
+        );
         #[cfg(feature = "layout-detection")]
         let _height = encoded_batch[offset].3;
 
@@ -1585,6 +1589,7 @@ mod embedded_image_read_tests {
         selected.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
             processed_size: Some((300, 400)),
             psm: Some(6),
+            ..Default::default()
         });
         assert_eq!(page_read_dimensions(&selected), Some((300, 400)));
         assert_eq!(
@@ -1621,6 +1626,7 @@ mod embedded_image_read_tests {
                 ocr_read_receipt: Some(crate::ocr_receipt::OcrReadReceipt {
                     processed_size: Some((300, 400)),
                     psm: Some(6),
+                    ..Default::default()
                 }),
                 ..Default::default()
             };

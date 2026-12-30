@@ -53,7 +53,7 @@ pub(super) async fn recognize(
     let elements = &ocr_result.ocr_elements;
     let (_, _, ocr_render_width, ocr_render_height) = input.encoded;
     let render_ocr_elements =
-        transform_ocr_elements_to_render_space(elements, &ocr_result.metadata, *ocr_render_width, *ocr_render_height);
+        transform_ocr_elements_to_render_space(elements, ocr_result, *ocr_render_width, *ocr_render_height);
     // ~keep A `None` transform means the word boxes cannot be placed in the raster
     // TATR crops from. Running TATR anyway loses every word to the cell-overlap
     // filter and publishes a table holding none of the page's values, so skip the

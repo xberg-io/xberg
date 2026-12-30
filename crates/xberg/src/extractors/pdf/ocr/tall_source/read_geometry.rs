@@ -98,6 +98,7 @@ mod tests {
         document.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
             processed_size: Some((250, 2000)),
             psm: Some(11),
+            ..Default::default()
         });
         assert_eq!(select_read_width(&document, (1000, 8000)), Some(250));
         document.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt::default());

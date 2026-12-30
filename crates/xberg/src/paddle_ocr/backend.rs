@@ -777,7 +777,7 @@ impl PageInput {
 
 #[derive(Debug)]
 struct RotationOutcome {
-    rotated: bool,
+    backend_rotation: crate::ocr_receipt::OcrBackendRotation,
     downsampled: bool,
     processed_width: u32,
     processed_height: u32,
@@ -862,7 +862,7 @@ struct PaddlePageOcr {
 impl RotationOutcome {
     fn unrotated(width: u32, height: u32) -> Self {
         Self {
-            rotated: false,
+            backend_rotation: crate::ocr_receipt::OcrBackendRotation::Unturned,
             downsampled: false,
             processed_width: width,
             processed_height: height,
@@ -871,16 +871,21 @@ impl RotationOutcome {
     }
 
     fn auto_rotated(&self) -> bool {
-        self.rotated
+        self.backend_rotation.correction_degrees().is_some()
     }
 }
 
 /// Report the dimensions of the pixels actually passed to recognition.
-fn paddle_page_read(mut document: ExtractedDocument, processed_size: (u32, u32)) -> OcrPageRead {
+fn paddle_page_read(
+    mut document: ExtractedDocument,
+    processed_size: (u32, u32),
+    backend_rotation: crate::ocr_receipt::OcrBackendRotation,
+) -> OcrPageRead {
     let receipt = crate::ocr_receipt::OcrReadReceipt {
         processed_size: Some(processed_size),
         // Paddle publishes a compatibility PSM in FormatMetadata, not a read segmentation mode.
         psm: None,
+        backend_rotation,
     };
     document.ocr_read_receipt = Some(receipt);
     OcrPageRead {
@@ -961,7 +966,7 @@ fn rotate_for_detected_orientation(
         rotate_rgb_bounded(image, degrees, retained_source_bytes, limits)?;
     }
     Ok(RotationOutcome {
-        rotated: degrees != 0,
+        backend_rotation: crate::ocr_receipt::OcrBackendRotation::from_applied_degrees(degrees),
         downsampled: image.as_raw().len() < source_pixels,
         processed_width: image.width(),
         processed_height: image.height(),
@@ -2713,7 +2718,7 @@ impl PaddleOcrBackend {
             .await;
             match orientation {
                 Ok(outcome) => {
-                    let rotated = outcome.rotated;
+                    let rotated = outcome.auto_rotated();
                     if outcome.downsampled {
                         crate::core::diagnostics::push_warning(
                             &mut processing_warnings,
@@ -2857,7 +2862,11 @@ impl PaddleOcrBackend {
             },
             &languages,
         );
-        Ok(paddle_page_read(document, (processed_width, processed_height)))
+        Ok(paddle_page_read(
+            document,
+            (processed_width, processed_height),
+            rotation_outcome.backend_rotation,
+        ))
     }
 }
 
@@ -4824,7 +4833,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(!outcome.rotated);
+        assert!(!outcome.auto_rotated());
         assert!(Arc::ptr_eq(&page, &image));
         assert_eq!((outcome.processed_width, outcome.processed_height), (3, 2));
 
@@ -4863,7 +4872,8 @@ mod tests {
         )
         .unwrap();
 
-        assert!(outcome.rotated);
+        assert!(outcome.auto_rotated());
+        assert_eq!(outcome.backend_rotation.correction_degrees(), Some(270));
         assert_eq!((outcome.processed_width, outcome.processed_height), (2, 3));
         assert_eq!(rotated.dimensions(), (2, 3));
         assert_eq!(*rotated.get_pixel(0, 2), marker);
@@ -4885,6 +4895,20 @@ mod tests {
             metadata.get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY),
             Some(&serde_json::json!(true))
         );
+        let read = paddle_page_read(
+            ExtractedDocument::default(),
+            rotated.dimensions(),
+            outcome.backend_rotation,
+        );
+        assert_eq!(read.processed_size, Some((2, 3)));
+        assert_eq!(
+            read.document
+                .ocr_read_receipt
+                .unwrap()
+                .backend_rotation
+                .correction_degrees(),
+            Some(270),
+        );
     }
 
     #[test]
@@ -4899,7 +4923,8 @@ mod tests {
             },
             ..Default::default()
         };
-        let page = paddle_page_read(document, (13, 7));
+        let rotation = crate::ocr_receipt::OcrBackendRotation::Unturned;
+        let page = paddle_page_read(document, (13, 7), rotation);
         assert_eq!(page.processed_size, Some((13, 7)));
         assert_eq!(page.psm, None);
         assert_eq!(
@@ -4907,6 +4932,7 @@ mod tests {
             Some(crate::ocr_receipt::OcrReadReceipt {
                 processed_size: Some((13, 7)),
                 psm: None,
+                backend_rotation: rotation,
             })
         );
         let Some(FormatMetadata::Ocr(metadata)) = page.document.metadata.format else {
@@ -4941,7 +4967,7 @@ mod tests {
             &limits,
         )
         .unwrap();
-        assert!(!outcome.rotated);
+        assert!(!outcome.auto_rotated());
         assert!(Arc::ptr_eq(&page, &image));
     }
 
@@ -5000,11 +5026,11 @@ mod tests {
             };
             let limits = crate::security::SecurityLimits::default();
             let (outcome, unique) = rotate_for_test(Arc::new(original.clone()), orientation(), &limits).unwrap();
-            assert!(outcome.rotated);
+            assert!(outcome.auto_rotated());
             assert_eq!(unique.as_ref(), &expected);
             let shared = Arc::new(original.clone());
             let (outcome, rotated) = rotate_for_test(Arc::clone(&shared), orientation(), &limits).unwrap();
-            assert!(outcome.rotated);
+            assert!(outcome.auto_rotated());
             assert_eq!(rotated.as_ref(), &expected);
             assert_eq!(shared.as_ref(), &original);
         }
@@ -5029,7 +5055,7 @@ mod tests {
                 confidence: 1.0,
             };
             let (outcome, rotated) = rotate_for_test(Arc::clone(&shared), orientation, &limits).unwrap();
-            assert!(outcome.rotated && outcome.downsampled);
+            assert!(outcome.auto_rotated() && outcome.downsampled);
             assert_eq!(
                 (outcome.processed_width, outcome.processed_height),
                 expected.dimensions()
@@ -5079,7 +5105,7 @@ mod tests {
         let initial_pixels = unique.as_raw().as_ptr();
         let (rotated, result) =
             detect_and_rotate_on_worker(unique, 0, limits.clone(), move |_, _| Ok(orientation())).await;
-        assert!(result.unwrap().rotated);
+        assert!(result.unwrap().auto_rotated());
         assert_eq!(rotated.as_raw().as_ptr(), initial_pixels);
         assert_eq!(rotated.as_ref(), &expected);
 

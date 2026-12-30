@@ -781,12 +781,16 @@ fn auto_rotate_rgb(
     height: &mut u32,
     bytes_per_pixel: u32,
     ci_debug_enabled: bool,
-) -> crate::Result<(i32, f32)> {
+) -> crate::Result<PageOrientation> {
     let (orient_deg, orient_conf) = detect_rgb_orientation(image_data, *width, *height, bytes_per_pixel)?;
     log_ci_debug(ci_debug_enabled, "orientation_detection", || {
         format!("orientation={}° confidence={:.2}", orient_deg, orient_conf)
     });
 
+    let mut orientation = PageOrientation {
+        detected: Some((orient_deg, orient_conf)),
+        ..Default::default()
+    };
     if turns_page((orient_deg, orient_conf)) {
         tracing::info!(
             "Auto-rotating image by {} degrees (confidence: {:.2})",
@@ -799,6 +803,8 @@ fn auto_rotate_rgb(
         *image_data = rotated_data;
         *width = new_width;
         *height = new_height;
+        orientation.backend_rotation =
+            crate::ocr_receipt::OcrBackendRotation::from_applied_degrees(correction_deg as u32);
 
         log_ci_debug(ci_debug_enabled, "auto_rotate", || {
             format!("rotated={}° new_dimensions={}x{}", orient_deg, new_width, new_height)
@@ -811,7 +817,7 @@ fn auto_rotate_rgb(
             "auto_rotate: keeping original orientation"
         );
     }
-    Ok((orient_deg, orient_conf))
+    Ok(orientation)
 }
 
 /// What the orientation stage did to a page.
@@ -819,6 +825,7 @@ fn auto_rotate_rgb(
 struct PageOrientation {
     /// Degrees and confidence, when the detector ran.
     detected: Option<(i32, f32)>,
+    backend_rotation: crate::ocr_receipt::OcrBackendRotation,
     /// `auto_rotate` was requested but this build cannot detect orientation.
     unavailable: bool,
     /// Detection failed, so the page was read as it is.
@@ -963,6 +970,7 @@ pub(super) fn perform_ocr_source(
 
     let PageOrientation {
         detected: detected_orientation,
+        backend_rotation,
         unavailable: auto_rotate_unavailable,
         failed: auto_rotate_failed,
     } = request.orient_page(&mut image);
@@ -1056,6 +1064,7 @@ pub(super) fn perform_ocr_source(
         mean_text_conf: recognition.mean_text_conf,
         word_confidence_stats: recognition.word_confidence_stats,
         detected_orientation,
+        backend_rotation,
     })?;
     if let Some(outcome) = recognition.script_retry.as_ref() {
         // After the first read's confidence metadata, so the merged page reports its own. ~keep
@@ -1353,7 +1362,7 @@ impl OcrRequest<'_> {
                 RGB_BYTES_PER_PIXEL,
                 self.ci_debug_enabled,
             ) {
-                Ok(detected) => orientation.detected = Some(detected),
+                Ok(applied) => orientation = applied,
                 Err(error) => {
                     tracing::warn!(%error, "Orientation detection failed, proceeding without rotation");
                     orientation.failed = true;

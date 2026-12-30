@@ -1,7 +1,7 @@
 //! Native OCR read provenance and the corresponding public metadata keys.
 //!
-//! The receipt records the processed raster size and page segmentation mode. Legacy backends
-//! supply those observations through `Metadata::additional`. Ungated for the same reason as
+//! The receipt records processed raster geometry and page segmentation mode. Legacy backends
+//! supply their observations through `Metadata::additional`. Ungated for the same reason as
 //! [`crate::ocr_metadata_keys`]. ~keep
 
 // Reduced feature sets use only some of these accessors. ~keep
@@ -13,6 +13,46 @@ use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROC
 use crate::types::metadata_keys::PSM;
 use crate::types::{ExtractedDocument, Metadata};
 
+/// The backend's turn relative to its input, in the frame that owns the current geometry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum OcrBackendRotation {
+    #[default]
+    Unturned,
+    Clockwise90,
+    HalfTurn,
+    Clockwise270,
+    Undone,
+    /// The geometry could not be placed and has been dropped.
+    Unmapped,
+    /// An older cache entry did not record rotation in the receipt.
+    Unrecorded,
+}
+
+impl OcrBackendRotation {
+    fn missing_from_cache() -> Self {
+        Self::Unrecorded
+    }
+
+    pub(crate) fn from_applied_degrees(degrees: u32) -> Self {
+        match degrees {
+            90 => Self::Clockwise90,
+            180 => Self::HalfTurn,
+            270 => Self::Clockwise270,
+            _ => Self::Unturned,
+        }
+    }
+
+    pub(crate) fn correction_degrees(self) -> Option<u16> {
+        match self {
+            Self::Unturned | Self::Unmapped | Self::Unrecorded => None,
+            Self::Clockwise90 => Some(90),
+            Self::HalfTurn => Some(180),
+            Self::Clockwise270 => Some(270),
+            Self::Undone => Some(0),
+        }
+    }
+}
+
 /// The typed receipt of one read. A field is `None` when the backend left the value out or wrote
 /// one of another type or range.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -22,6 +62,8 @@ pub(crate) struct OcrReadReceipt {
     pub(crate) processed_size: Option<(u32, u32)>,
     /// The page segmentation mode, which backends publish as a string.
     pub(crate) psm: Option<i32>,
+    #[serde(default = "OcrBackendRotation::missing_from_cache")]
+    pub(crate) backend_rotation: OcrBackendRotation,
 }
 
 impl OcrReadReceipt {
@@ -30,6 +72,7 @@ impl OcrReadReceipt {
         Self {
             processed_size: width.zip(height),
             psm: psm_text(metadata).and_then(|psm| psm.parse().ok()),
+            ..Self::default()
         }
     }
 }
@@ -144,6 +187,7 @@ mod tests {
             OcrReadReceipt {
                 processed_size: Some((640, 480)),
                 psm: Some(11),
+                ..Default::default()
             }
         );
     }
