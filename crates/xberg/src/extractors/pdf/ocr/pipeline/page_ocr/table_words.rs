@@ -474,6 +474,59 @@ mod tests {
         assert_eq!(tables_held_by_another(&tables), [false, false]);
     }
 
+    /// A table with the cells `cells` that records `words`.
+    fn with_cells(id: usize, from_layout: bool, words: &[OcrCellWord], cells: &[&[&str]]) -> Table {
+        Table {
+            cells: cells
+                .iter()
+                .map(|row| row.iter().map(|cell| cell.to_string()).collect())
+                .collect(),
+            ..table(id, from_layout, true, words)
+        }
+    }
+
+    /// Whether each of two tables leaves, for both input orders and with the builders swapped.
+    fn both_ways(words: &[OcrCellWord], one: &[&[&str]], other: &[&[&str]]) -> Vec<[bool; 2]> {
+        let mut answers = Vec::new();
+        for one_from_layout in [false, true] {
+            let mut tables = vec![
+                with_cells(1, one_from_layout, words, one),
+                with_cells(2, !one_from_layout, words, other),
+            ];
+            let first = tables_held_by_another(&tables);
+            tables.reverse();
+            let second = tables_held_by_another(&tables);
+            answers.push([first[0], first[1]]);
+            answers.push([second[1], second[0]]);
+        }
+        answers
+    }
+
+    #[test]
+    fn two_tables_that_put_the_same_words_into_other_cells_stay() {
+        // The page: `Year 1997` on one line, `North 12` on the next. Each pair of tables holds the
+        // same words at the same places, in as many filled cells and in rows as wide.
+        let words = [word("Year", 1, 1), word("1997", 2, 1), word("North", 1, 2), word("12", 2, 2)];
+        let stay = vec![[false, false]; 4];
+        let page: &[&[&str]] = &[&["Year", "1997"], &["North", "12"]];
+
+        // Other rows: one table reads the columns of the page as its rows.
+        let other_rows: &[&[&str]] = &[&["Year", "North"], &["1997", "12"]];
+        assert_eq!(both_ways(&words, page, other_rows), stay);
+
+        // Other columns: one table puts each value before its label.
+        let other_columns: &[&[&str]] = &[&["1997", "Year"], &["12", "North"]];
+        assert_eq!(both_ways(&words, page, other_columns), stay);
+
+        // A table has no field for a span; a cell that spans two columns prints as the cell and an
+        // empty cell. One table reads `Year` over both columns of a third row, one reads it over
+        // the second column only.
+        let words = [words[0].clone(), words[2].clone(), words[3].clone()];
+        let span: &[&[&str]] = &[&["Year", ""], &["North", "12"]];
+        let no_span: &[&[&str]] = &[&["", "Year"], &["North", "12"]];
+        assert_eq!(both_ways(&words, span, no_span), stay);
+    }
+
     #[test]
     fn two_tables_of_one_builder_stay() {
         let words = [word("Year", 1, 1), word("1997", 1, 2)];
