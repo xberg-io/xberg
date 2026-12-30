@@ -78,7 +78,7 @@ def make_document(
         chunks=chunks if chunks is not None else [],
         extracted_keywords=[Keyword(text="test", score=0.9, algorithm=KeywordAlgorithm.YAKE)],
         quality_score=0.95,
-        entities=entities,
+        entities=entities if entities is not None else [],
         tables=tables if tables is not None else [],
         summary=DocumentSummary(text=summary, strategy=SummaryStrategy.ABSTRACTIVE) if summary is not None else None,
     )
