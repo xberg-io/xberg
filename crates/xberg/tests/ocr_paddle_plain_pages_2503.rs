@@ -36,9 +36,29 @@ fn model_cache() -> std::path::PathBuf {
 #[tokio::test]
 #[ignore = "requires ONNX Runtime and XBERG_2503_PADDLE_CACHE"]
 async fn paddle_plain_page_retains_exact_rows_of_standalone_table() {
+    assert_paddle_plain_table_rows(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires ONNX Runtime and XBERG_2503_PADDLE_CACHE"]
+async fn paddle_explicit_cpu_retains_exact_rows_of_standalone_table() {
+    assert_paddle_plain_table_rows(Some(xberg::AccelerationConfig {
+        provider: xberg::ExecutionProviderType::Cpu,
+        ..Default::default()
+    }))
+    .await;
+}
+
+async fn assert_paddle_plain_table_rows(acceleration: Option<xberg::AccelerationConfig>) {
     let cache = model_cache();
+    let engine = xberg::engine::Engine::builder()
+        .with_plugins(std::sync::Arc::new(
+            xberg::plugins::PluginSet::new().expect("build a fresh plugin set"),
+        ))
+        .expect("install the isolated plugin set")
+        .build();
     for (image, expected) in [(TINTED, TINTED_ROWS), (CLEAN, CLEAN_ROWS)] {
-        let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
+        let mut config: ExtractionConfig = serde_json::from_value(serde_json::json!({
             "use_cache": false,
             "output_format": "plain",
             "pages": {"extract_pages": true},
@@ -52,7 +72,13 @@ async fn paddle_plain_page_retains_exact_rows_of_standalone_table() {
             }
         }))
         .unwrap();
-        let batch = xberg::extract(ExtractInput::from_bytes(image.to_vec(), "image/png", None), &config)
+        config.acceleration = acceleration.clone();
+        let batch = engine
+            .extract(
+                ExtractInput::from_bytes(image.to_vec(), "image/png", None),
+                &config,
+                &Default::default(),
+            )
             .await
             .expect("standalone Paddle OCR succeeds");
         assert!(batch.errors.is_empty());

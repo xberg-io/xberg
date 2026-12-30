@@ -59,9 +59,19 @@ pub(crate) struct InvalidProviderOverride {
 /// builds its own sessions and does not read the variable.
 #[cfg(ort_session_providers)]
 pub(crate) fn validate_execution_provider_override() -> Result<(), InvalidProviderOverride> {
-    std::env::var_os(XBERG_ORT_EP_ENV_VAR).map_or(Ok(()), |value| {
-        check_execution_provider_override(&value.to_string_lossy())
-    })
+    validated_execution_provider_override().map(|_| ())
+}
+
+/// Snapshot the override for clients that key sessions by the selected provider.
+#[cfg(ort_session_providers)]
+pub(crate) fn validated_execution_provider_override()
+-> Result<Option<crate::core::config::acceleration::ExecutionProviderType>, InvalidProviderOverride> {
+    let Some(value) = std::env::var_os(XBERG_ORT_EP_ENV_VAR) else {
+        return Ok(None);
+    };
+    let value = value.to_string_lossy();
+    check_execution_provider_override(&value)?;
+    Ok(parse_execution_provider_override(&value))
 }
 
 #[cfg(any(test, ort_session_providers))]
@@ -653,7 +663,7 @@ fn provider_with_auto_cpu(
 }
 
 #[cfg(ort_session_providers)]
-fn apply_resolved_execution_provider(
+pub(crate) fn apply_resolved_execution_provider(
     builder: ort::session::builder::SessionBuilder,
     provider: crate::core::config::acceleration::ExecutionProviderType,
     device_id: u32,
