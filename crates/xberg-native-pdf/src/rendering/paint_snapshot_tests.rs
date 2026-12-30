@@ -1089,21 +1089,28 @@ fn sidecar_group_document(
     document_from_objects(&objects)
 }
 
+struct GroupRender {
+    pixels: Vec<u8>,
+    process_plane: Vec<u8>,
+    spot_plane: Vec<u8>,
+    allocated_bytes: usize,
+}
+
 /// The rendered pixels and both sidecar planes, with the narrowed and whole-page group snapshots,
 /// and the sidecar snapshot bytes each run allocated.
-fn render_sidecar_both(doc: &PdfDocument) -> [(Vec<u8>, Vec<u8>, Vec<u8>, usize); 2] {
+fn render_sidecar_both(doc: &PdfDocument) -> [GroupRender; 2] {
     let render = |full: bool| {
         let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
         renderer.force_cmyk_sidecar = true;
         renderer.full_group_snapshots = full;
         let image = renderer.render_page(doc, 0).expect("synthetic page renders");
         let sidecar = renderer.cmyk_sidecar.as_ref().expect("the page declares a sidecar");
-        (
-            image.data,
-            sidecar.cmyk().to_vec(),
-            sidecar.spot_state().to_vec(),
-            renderer.sidecar_snapshot_bytes.load(Ordering::Relaxed),
-        )
+        GroupRender {
+            pixels: image.data,
+            process_plane: sidecar.cmyk().to_vec(),
+            spot_plane: sidecar.spot_state().to_vec(),
+            allocated_bytes: renderer.sidecar_snapshot_bytes.load(Ordering::Relaxed),
+        }
     };
     [render(false), render(true)]
 }
@@ -1164,14 +1171,17 @@ fn sidecar_groups_render_the_same_planes_as_whole_page_snapshots() {
                 let doc = sidecar_group_document(group, ext, "[8 8 36 28]", form_content, &page_content);
                 let [narrowed, full] = render_sidecar_both(&doc);
                 let case = format!("group {group} ext {ext} clip {clip}");
-                assert_eq!(narrowed.0, full.0, "{case}: rendered pixels differ");
-                assert_eq!(narrowed.1, full.1, "{case}: process planes differ");
-                assert_eq!(narrowed.2, full.2, "{case}: spot planes differ");
+                assert_eq!(narrowed.pixels, full.pixels, "{case}: rendered pixels differ");
+                assert_eq!(
+                    narrowed.process_plane, full.process_plane,
+                    "{case}: process planes differ"
+                );
+                assert_eq!(narrowed.spot_plane, full.spot_plane, "{case}: spot planes differ");
                 assert!(
-                    narrowed.3 > 0 && narrowed.3 < full.3,
+                    narrowed.allocated_bytes > 0 && narrowed.allocated_bytes < full.allocated_bytes,
                     "{case}: sidecar snapshots must stay bounded ({} of {} bytes)",
-                    narrowed.3,
-                    full.3
+                    narrowed.allocated_bytes,
+                    full.allocated_bytes
                 );
             }
         }
@@ -1200,19 +1210,19 @@ fn a_soft_masked_inline_image_stencil_keeps_the_whole_process_plane() {
 
 /// The rendered pixels, both sidecar planes and the group canvas bytes with narrowed and
 /// whole-page group snapshots.
-fn render_group_both(doc: &PdfDocument) -> [(Vec<u8>, Vec<u8>, Vec<u8>, usize); 2] {
+fn render_group_both(doc: &PdfDocument) -> [GroupRender; 2] {
     let render = |full: bool| {
         let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
         renderer.force_cmyk_sidecar = true;
         renderer.full_group_snapshots = full;
         let image = renderer.render_page(doc, 0).expect("synthetic page renders");
         let sidecar = renderer.cmyk_sidecar.as_ref().expect("the page declares a sidecar");
-        (
-            image.data,
-            sidecar.cmyk().to_vec(),
-            sidecar.spot_state().to_vec(),
-            renderer.group_canvas_bytes.load(Ordering::Relaxed),
-        )
+        GroupRender {
+            pixels: image.data,
+            process_plane: sidecar.cmyk().to_vec(),
+            spot_plane: sidecar.spot_state().to_vec(),
+            allocated_bytes: renderer.group_canvas_bytes.load(Ordering::Relaxed),
+        }
     };
     [render(false), render(true)]
 }
@@ -1236,15 +1246,21 @@ fn a_group_canvas_holds_only_the_pixels_its_bbox_and_clip_can_reach() {
     ] {
         let doc = group_document(ext, group, "[18 18 34 34]", content);
         let [narrowed, full] = render_group_both(&doc);
-        assert_eq!(narrowed.0, full.0, "{case}: rendered pixels differ");
-        assert_eq!(narrowed.1, full.1, "{case}: process planes differ");
-        assert_eq!(narrowed.2, full.2, "{case}: spot planes differ");
-        assert!(full.3 >= FULL_BYTES, "{case}: control canvases cover at least the page");
+        assert_eq!(narrowed.pixels, full.pixels, "{case}: rendered pixels differ");
+        assert_eq!(
+            narrowed.process_plane, full.process_plane,
+            "{case}: process planes differ"
+        );
+        assert_eq!(narrowed.spot_plane, full.spot_plane, "{case}: spot planes differ");
         assert!(
-            narrowed.3 > 0 && narrowed.3 < full.3,
+            full.allocated_bytes >= FULL_BYTES,
+            "{case}: control canvases cover at least the page"
+        );
+        assert!(
+            narrowed.allocated_bytes > 0 && narrowed.allocated_bytes < full.allocated_bytes,
             "{case}: group canvases took {} of {} bytes",
-            narrowed.3,
-            full.3
+            narrowed.allocated_bytes,
+            full.allocated_bytes
         );
     }
 }
@@ -1267,15 +1283,18 @@ fn a_cropped_group_shape_merges_at_its_offset_in_a_knockout_page() {
     ];
     let doc = document_from_objects(&objects);
     let [narrowed, full] = render_group_both(&doc);
-    assert_eq!(narrowed.0, full.0, "the nested group's shape must merge at its offset");
-    assert_eq!(narrowed.1, full.1, "process planes differ");
-    assert_eq!(narrowed.2, full.2, "spot planes differ");
-    assert!(full.3 >= FULL_BYTES);
+    assert_eq!(
+        narrowed.pixels, full.pixels,
+        "the nested group's shape must merge at its offset"
+    );
+    assert_eq!(narrowed.process_plane, full.process_plane, "process planes differ");
+    assert_eq!(narrowed.spot_plane, full.spot_plane, "spot planes differ");
+    assert!(full.allocated_bytes >= FULL_BYTES);
     assert!(
-        narrowed.3 > 0 && narrowed.3 < full.3,
+        narrowed.allocated_bytes > 0 && narrowed.allocated_bytes < full.allocated_bytes,
         "group canvases took {} of {} bytes",
-        narrowed.3,
-        full.3
+        narrowed.allocated_bytes,
+        full.allocated_bytes
     );
 }
 
@@ -1310,14 +1329,23 @@ fn nested_cropped_groups_match_whole_page_canvases() {
     ];
     let doc = document_from_objects(&objects);
     let [narrowed, full] = render_group_both(&doc);
-    assert_eq!(narrowed.0, full.0, "nested groups render the same pixels");
-    assert_eq!(narrowed.1, full.1, "nested groups render the same process planes");
-    assert_eq!(narrowed.2, full.2, "nested groups render the same spot planes");
-    assert!(full.3 >= 2 * FULL_BYTES, "both group canvases are controls");
+    assert_eq!(narrowed.pixels, full.pixels, "nested groups render the same pixels");
+    assert_eq!(
+        narrowed.process_plane, full.process_plane,
+        "nested groups render the same process planes"
+    );
+    assert_eq!(
+        narrowed.spot_plane, full.spot_plane,
+        "nested groups render the same spot planes"
+    );
     assert!(
-        narrowed.3 > 0 && narrowed.3 < full.3,
+        full.allocated_bytes >= 2 * FULL_BYTES,
+        "both group canvases are controls"
+    );
+    assert!(
+        narrowed.allocated_bytes > 0 && narrowed.allocated_bytes < full.allocated_bytes,
         "nested group canvases took {} of {} bytes",
-        narrowed.3,
-        full.3
+        narrowed.allocated_bytes,
+        full.allocated_bytes
     );
 }
