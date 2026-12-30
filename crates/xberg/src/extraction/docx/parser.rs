@@ -2367,21 +2367,39 @@ struct ParsedSection {
     end_element_index: Option<usize>,
 }
 
+/// The strikethrough a run sets itself: `w:strike`, a toggle property, and `w:dstrike`,
+/// which is not one.
+#[derive(Debug, Clone, Copy, Default)]
+struct DirectStrike {
+    single: Option<bool>,
+    double: Option<bool>,
+}
+
+impl DirectStrike {
+    fn on(self) -> bool {
+        self.single == Some(true) || self.double == Some(true)
+    }
+}
+
 /// Apply run-level formatting from run property child elements.
 ///
 /// Handles `<w:b>`, `<w:i>`, `<w:u>`, `<w:strike>`, `<w:dstrike>`,
 /// `<w:vertAlign>`, `<w:sz>`, `<w:color>`, and `<w:highlight>`.
-/// Works for both `Event::Start` and `Event::Empty` events. `direct_strike` records a
+/// Works for both `Event::Start` and `Event::Empty` events. `direct_strike` records the
 /// strikethrough the run sets itself, which its styles do not override.
-fn apply_run_formatting(e: &BytesStart, current_run: &mut Option<Run>, direct_strike: &mut Option<bool>) {
+fn apply_run_formatting(e: &BytesStart, current_run: &mut Option<Run>, direct_strike: &mut DirectStrike) {
     if let Some(run) = current_run {
         match e.name().as_ref() {
             "w:b" => run.bold = is_format_enabled(e),
             "w:i" => run.italic = is_format_enabled(e),
             "w:u" => run.underline = is_format_enabled(e),
-            "w:strike" | "w:dstrike" => {
-                run.strikethrough = is_format_enabled(e);
-                *direct_strike = Some(run.strikethrough);
+            "w:strike" => {
+                direct_strike.single = Some(is_format_enabled(e));
+                run.strikethrough = direct_strike.on();
+            }
+            "w:dstrike" => {
+                direct_strike.double = Some(is_format_enabled(e));
+                run.strikethrough = direct_strike.on();
             }
             "w:vertAlign" => {
                 if let Some(val) = get_val_attr_string(e) {
@@ -3985,7 +4003,7 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut run_symbol_fonts = super::symbol_fonts::RunSymbolFonts::default();
         // Strikethrough the open run sets itself. A run that sets none takes it from its styles.
         let style_toggles = super::style_toggles::StyleToggles::new(self.styles.as_ref());
-        let mut run_strike: Option<bool> = None;
+        let mut run_strike = DirectStrike::default();
         // The open paragraph lost a run to hidden text. Left with no text or equation, it is
         // dropped whole, so it adds no empty paragraph and takes no list number.
         let mut paragraph_lost_hidden_run = false;
@@ -4025,7 +4043,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             current_run = Some(run);
                             kept_run_text = 0;
                             run_visibility = super::hidden_text::RunVisibility::default();
-                            run_strike = None;
+                            run_strike = DirectStrike::default();
                             run_vanishes = move_from_depth > 0
                                 || run_is_hidden(
                                     hidden_text.as_ref(),
@@ -4759,11 +4777,17 @@ impl<R: Read + Seek> DocxParser<R> {
                                 && move_from_depth == 0
                                 && !placeholder.active()
                             {
+                                let paragraph_style = open_paragraph_style(&table_stack, &current_paragraph);
                                 run.strikethrough = style_toggles.resolve(
-                                    run_strike,
-                                    open_paragraph_style(&table_stack, &current_paragraph),
+                                    run_strike.single,
+                                    paragraph_style,
                                     run_visibility.style(),
                                     |properties| properties.strikethrough,
+                                ) || style_toggles.inherited(
+                                    run_strike.double,
+                                    paragraph_style,
+                                    run_visibility.style(),
+                                    |properties| properties.double_strikethrough,
                                 );
                                 if run_vanishes {
                                     paragraph_lost_hidden_run |= !in_instruction;
@@ -10173,7 +10197,34 @@ mod tests {
         <w:style w:type="paragraph" w:styleId="StruckPara"><w:rPr><w:strike/></w:rPr></w:style>
         <w:style w:type="paragraph" w:styleId="StruckParaChild"><w:basedOn w:val="StruckPara"/></w:style>
         <w:style w:type="character" w:styleId="StruckChar"><w:rPr><w:strike/></w:rPr></w:style>
+        <w:style w:type="paragraph" w:styleId="DoubleStruckPara"><w:rPr><w:dstrike/></w:rPr></w:style>
+        <w:style w:type="character" w:styleId="DoubleStruckChar"><w:rPr><w:dstrike/></w:rPr></w:style>
     "#;
+
+    #[test]
+    fn test_double_strikethrough_from_styles_does_not_toggle() {
+        let run = |paragraph_style: &str, run_properties: &str| {
+            format!(
+                r#"<w:p><w:pPr><w:pStyle w:val="{paragraph_style}"/></w:pPr><w:r><w:rPr>{run_properties}</w:rPr><w:t>Text</w:t></w:r></w:p>"#
+            )
+        };
+        let xml = wrap_body(
+            &[
+                run("DoubleStruckPara", r#"<w:rStyle w:val="DoubleStruckChar"/>"#),
+                run("StruckPara", r#"<w:rStyle w:val="DoubleStruckChar"/>"#),
+                run("StruckPara", r#"<w:dstrike w:val="0"/>"#),
+                run("DoubleStruckPara", r#"<w:dstrike w:val="0"/>"#),
+            ]
+            .concat(),
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        let struck: Vec<bool> = doc
+            .paragraphs
+            .iter()
+            .map(|paragraph| paragraph.runs[0].strikethrough)
+            .collect();
+        assert_eq!(struck, [true, true, true, false]);
+    }
 
     #[test]
     fn test_strikethrough_from_a_character_style() {

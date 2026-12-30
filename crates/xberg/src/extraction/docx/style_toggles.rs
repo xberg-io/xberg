@@ -1,12 +1,13 @@
-//! Toggle run properties (ECMA-376 Part 1, 17.7.3) resolved through the styles a
-//! run uses, for the ones a run does not set itself. ~keep
+//! Run properties resolved through the styles a run uses, for the ones a run does
+//! not set itself: the toggle properties (ECMA-376 Part 1, 17.7.3), and on/off
+//! properties that are inherited without toggling. ~keep
 
 use super::styles::{RunProperties, StyleCatalog, StyleDefinition, StyleType};
 
 /// Most `basedOn` links followed before a style chain is treated as cyclic.
 const MAX_STYLE_DEPTH: usize = 20;
 
-/// Resolves a toggle property of a run from its paragraph style, its character
+/// Resolves an on/off property of a run from its paragraph style, its character
 /// style and the document defaults.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StyleToggles<'a> {
@@ -17,24 +18,18 @@ pub(crate) struct StyleToggles<'a> {
 
 impl<'a> StyleToggles<'a> {
     pub(crate) fn new(catalog: Option<&'a StyleCatalog>) -> Self {
-        let default_style = |kind: StyleType| {
-            catalog.and_then(|catalog| {
-                catalog
-                    .styles
-                    .values()
-                    .filter(|style| style.is_default && style.style_type == kind)
-                    .min_by(|a, b| a.id.cmp(&b.id))
-            })
+        let default_style = |id: fn(&StyleCatalog) -> &Option<String>| {
+            catalog.and_then(|catalog| id(catalog).as_ref().and_then(|id| catalog.styles.get(id)))
         };
         Self {
             catalog,
-            default_paragraph_style: default_style(StyleType::Paragraph),
-            default_character_style: default_style(StyleType::Character),
+            default_paragraph_style: default_style(|catalog| &catalog.default_paragraph_style),
+            default_character_style: default_style(|catalog| &catalog.default_character_style),
         }
     }
 
-    /// Whether `property` is on for a run with the character style `character_style`
-    /// in a paragraph of `paragraph_style`.
+    /// Whether the toggle property `property` is on for a run with the character
+    /// style `character_style` in a paragraph of `paragraph_style`.
     ///
     /// `direct`, the value on the run itself, is final. Otherwise the document
     /// default is the starting value, and the paragraph style and the character
@@ -54,26 +49,41 @@ impl<'a> StyleToggles<'a> {
             return false;
         };
         let mut on = property(&catalog.default_run_properties).unwrap_or(false);
-        if self.style_value(paragraph_style, StyleType::Paragraph, property) {
+        if self.style_value(paragraph_style, StyleType::Paragraph, property) == Some(true) {
             on = !on;
         }
-        if self.style_value(character_style, StyleType::Character, property) {
+        if self.style_value(character_style, StyleType::Character, property) == Some(true) {
             on = !on;
         }
         on
     }
 
-    /// The value a style resolves to through its `basedOn` chain. A missing or
+    /// Whether `property`, one that is not a toggle, is on for the run. The nearest
+    /// setting wins: the run's own, then its character style, its paragraph style and
+    /// the document default.
+    pub(crate) fn inherited(
+        &self,
+        direct: Option<bool>,
+        paragraph_style: Option<&str>,
+        character_style: Option<&str>,
+        property: fn(&RunProperties) -> Option<bool>,
+    ) -> bool {
+        direct
+            .or_else(|| self.style_value(character_style, StyleType::Character, property))
+            .or_else(|| self.style_value(paragraph_style, StyleType::Paragraph, property))
+            .or_else(|| property(&self.catalog?.default_run_properties))
+            .unwrap_or(false)
+    }
+
+    /// The value a style sets, itself or through its `basedOn` chain. A missing or
     /// unknown style reference falls back to the default style of its type.
     fn style_value(
         &self,
         style_id: Option<&str>,
         kind: StyleType,
         property: fn(&RunProperties) -> Option<bool>,
-    ) -> bool {
-        let Some(catalog) = self.catalog else {
-            return false;
-        };
+    ) -> Option<bool> {
+        let catalog = self.catalog?;
         let default = match kind {
             StyleType::Paragraph => self.default_paragraph_style,
             _ => self.default_character_style,
@@ -83,15 +93,13 @@ impl<'a> StyleToggles<'a> {
             .filter(|style| style.style_type == kind)
             .or(default);
         for _ in 0..MAX_STYLE_DEPTH {
-            let Some(style) = current else {
-                return false;
-            };
+            let style = current?;
             if let Some(value) = property(&style.run_properties) {
-                return value;
+                return Some(value);
             }
             current = style.based_on.as_deref().and_then(|id| catalog.styles.get(id));
         }
-        false
+        None
     }
 }
 
@@ -117,7 +125,10 @@ mod tests {
         <w:style w:type="paragraph" w:styleId="StruckParaChild"><w:basedOn w:val="StruckPara"/></w:style>
         <w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont"/>
         <w:style w:type="character" w:styleId="StruckChar"><w:rPr><w:strike/></w:rPr></w:style>
+        <w:style w:type="paragraph" w:styleId="DoubleStruckPara"><w:rPr><w:dstrike/></w:rPr></w:style>
         <w:style w:type="character" w:styleId="DoubleStruckChar"><w:rPr><w:dstrike/></w:rPr></w:style>
+        <w:style w:type="character" w:styleId="DoubleStruckCharChild"><w:basedOn w:val="DoubleStruckChar"/></w:style>
+        <w:style w:type="character" w:styleId="NotDoubleStruckChar"><w:rPr><w:dstrike w:val="0"/></w:rPr></w:style>
         <w:style w:type="character" w:styleId="StruckCharChild"><w:basedOn w:val="StruckChar"/></w:style>
         <w:style w:type="character" w:styleId="PlainChar">
             <w:basedOn w:val="StruckChar"/><w:rPr><w:strike w:val="0"/></w:rPr>
@@ -130,7 +141,6 @@ mod tests {
     fn a_style_turns_the_property_on_through_its_chain() {
         let catalog = catalog(STYLES);
         assert!(struck(&catalog, None, None, Some("StruckChar")));
-        assert!(struck(&catalog, None, None, Some("DoubleStruckChar")));
         assert!(struck(&catalog, None, None, Some("StruckCharChild")));
         assert!(!struck(&catalog, None, None, Some("PlainChar")));
         assert!(struck(&catalog, None, Some("StruckPara"), None));
@@ -151,6 +161,53 @@ mod tests {
         let catalog = catalog(STYLES);
         assert!(!struck(&catalog, None, Some("StruckPara"), Some("StruckChar")));
         assert!(struck(&catalog, None, Some("StruckPara"), Some("PlainChar")));
+    }
+
+    /// Whether a run is double struck, by the rule for a property that is not a toggle.
+    fn double_struck(
+        catalog: &StyleCatalog,
+        direct: Option<bool>,
+        paragraph: Option<&str>,
+        character: Option<&str>,
+    ) -> bool {
+        StyleToggles::new(Some(catalog)).inherited(direct, paragraph, character, |properties| {
+            properties.double_strikethrough
+        })
+    }
+
+    #[test]
+    fn a_property_that_is_not_a_toggle_takes_the_nearest_setting() {
+        let document_default =
+            catalog(r#"<w:docDefaults><w:rPrDefault><w:rPr><w:dstrike/></w:rPr></w:rPrDefault></w:docDefaults>"#);
+        let catalog = catalog(STYLES);
+        assert!(double_struck(&catalog, None, None, Some("DoubleStruckChar")));
+        assert!(double_struck(&catalog, None, None, Some("DoubleStruckCharChild")));
+        assert!(double_struck(&catalog, None, Some("DoubleStruckPara"), None));
+        // Both styles turning it on leaves it on, where a toggle would turn off.
+        assert!(double_struck(
+            &catalog,
+            None,
+            Some("DoubleStruckPara"),
+            Some("DoubleStruckChar")
+        ));
+        assert!(!double_struck(
+            &catalog,
+            None,
+            Some("DoubleStruckPara"),
+            Some("NotDoubleStruckChar")
+        ));
+        assert!(!double_struck(
+            &catalog,
+            Some(false),
+            Some("DoubleStruckPara"),
+            Some("DoubleStruckChar")
+        ));
+        assert!(double_struck(&catalog, Some(true), None, Some("NotDoubleStruckChar")));
+        assert!(!double_struck(&catalog, None, Some("StruckPara"), Some("StruckChar")));
+        assert!(!double_struck(&catalog, None, None, Some("LoopA")));
+
+        assert!(double_struck(&document_default, None, None, None));
+        assert!(!StyleToggles::new(None).inherited(None, None, None, |properties| properties.double_strikethrough));
     }
 
     #[test]
