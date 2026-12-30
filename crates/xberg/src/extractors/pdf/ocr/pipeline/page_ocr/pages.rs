@@ -1549,7 +1549,7 @@ impl PageOcrContext<'_> {
 }
 
 enum EmbeddedImageReadPlan {
-    Replace(EmbeddedImageReadReplacement),
+    Replace(Box<EmbeddedImageReadReplacement>),
     KeepPrimaryWithTables(String),
     KeepPrimary,
 }
@@ -1562,7 +1562,7 @@ impl EmbeddedImageReadPlan {
         read_is_noise: bool,
     ) -> Self {
         if !read_is_noise && should_adopt_xobject_retry_text(primary_text, &retry.text) {
-            Self::Replace(retry)
+            Self::Replace(Box::new(retry))
         } else if recovered_tables {
             Self::KeepPrimaryWithTables(retry.text_outside_tables)
         } else {

@@ -243,14 +243,13 @@ pub(super) async fn reread(
         {
             return Ok(None);
         }
-        if index < 2 {
-            if !matching_psm
+        if index < 2
+            && (!matching_psm
                 || parts
                     .first()
-                    .is_some_and(|first| first.document.content.trim() != document.content.trim())
-            {
-                return Ok(None);
-            }
+                    .is_some_and(|first| first.document.content.trim() != document.content.trim()))
+        {
+            return Ok(None);
         }
         parts.push(read);
     }
