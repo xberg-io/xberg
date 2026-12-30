@@ -195,6 +195,17 @@ struct FlatAnnotationFields {
     interior_color: Option<Vec<f64>>,
 }
 
+#[derive(Default)]
+struct WidgetAnnotationFields {
+    field_type: Option<WidgetFieldType>,
+    field_name: Option<String>,
+    field_value: Option<String>,
+    default_value: Option<String>,
+    field_flags: Option<u32>,
+    options: Option<Vec<String>>,
+    appearance_state: Option<String>,
+}
+
 impl PdfDocument {
     /// Get all annotations for a specific page.
     ///
@@ -257,12 +268,11 @@ impl PdfDocument {
             None
         };
         let (destination, action) = self.parse_link_destination_and_action(dict, f.subtype_enum, budget);
-        let (field_type, field_name, field_value, default_value, field_flags, options, appearance_state) =
-            if f.subtype_enum == AnnotationSubtype::Widget {
-                self.parse_widget_fields(dict, budget)
-            } else {
-                (None, None, None, None, None, None, None)
-            };
+        let widget = if f.subtype_enum == AnnotationSubtype::Widget {
+            self.parse_widget_fields(dict, budget)
+        } else {
+            WidgetAnnotationFields::default()
+        };
         let vertices = if matches!(
             f.subtype_enum,
             AnnotationSubtype::Line | AnnotationSubtype::Polygon | AnnotationSubtype::PolyLine
@@ -296,13 +306,13 @@ impl PdfDocument {
             flags: f.flags,
             border: f.border,
             interior_color: f.interior_color,
-            field_type,
-            field_name,
-            field_value,
-            default_value,
-            field_flags,
-            options,
-            appearance_state,
+            field_type: widget.field_type,
+            field_name: widget.field_name,
+            field_value: widget.field_value,
+            default_value: widget.default_value,
+            field_flags: widget.field_flags,
+            options: widget.options,
+            appearance_state: widget.appearance_state,
             vertices,
             ink_list,
             measure,
@@ -333,15 +343,7 @@ impl PdfDocument {
         &self,
         dict: &std::collections::HashMap<String, Object>,
         budget: &AtomicUsize,
-    ) -> (
-        Option<WidgetFieldType>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<u32>,
-        Option<Vec<String>>,
-        Option<String>,
-    ) {
+    ) -> WidgetAnnotationFields {
         let mut ft = dict.get("FT").and_then(|f| f.as_name()).map(|s| s.to_string());
         let mut field_flags = dict.get("Ff").and_then(|f| match f {
             Object::Integer(n) => Some(*n as u32),
@@ -366,7 +368,7 @@ impl PdfDocument {
         let field_type =
             Self::resolve_widget_field_type(ft.as_deref(), field_flags, &appearance_state, &field_value, &options);
 
-        (
+        WidgetAnnotationFields {
             field_type,
             field_name,
             field_value,
@@ -374,7 +376,7 @@ impl PdfDocument {
             field_flags,
             options,
             appearance_state,
-        )
+        }
     }
 
     /// Walk up /Parent to inherit unset fields (PDF spec 12.7.3.1). ~keep
