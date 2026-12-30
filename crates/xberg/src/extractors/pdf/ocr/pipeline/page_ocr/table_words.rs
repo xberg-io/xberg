@@ -618,6 +618,32 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_table_stays_beside_an_engine_table_with_a_cell_that_is_not_a_word_of_its_region() {
+        // The engine table prints `3` in a cell that is not a word of its region: a quantity from a
+        // second read, or a cell of a grid from the whole scan. The read has another `3` in the box of
+        // the table, which only the layout table prints.
+        let stray = word("3", 4, 4);
+        let of_the_layout = table(2, true, true, &[word("Ada", 1, 1), stray.clone()]);
+
+        // A record that gave the cell the place of the stray would let the layout table leave, and
+        // no table would print the stray word.
+        let wrong = table(1, false, true, &[word("Ada", 1, 1), stray, word("Sum", 2, 1)]);
+        let mut tables = vec![wrong.clone(), of_the_layout.clone()];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(ids(&tables), [("table-1", 3)]);
+
+        // The engine table of such a read records no words. Both tables stay, in each order.
+        let marked = Table {
+            ocr_read: TableOcrRead(Some(Arc::new(OcrTableRead::default()))),
+            ..wrong
+        };
+        for mut tables in [vec![marked.clone(), of_the_layout.clone()], vec![of_the_layout, marked]] {
+            drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+            assert_eq!(tables.len(), 2);
+        }
+    }
+
+    #[test]
     fn a_table_that_prints_a_word_outside_its_record_stays() {
         let words = [word("Year", 1, 1), word("1997", 1, 2)];
         let mut tables = vec![table(1, false, false, &words), table(2, true, true, &words)];

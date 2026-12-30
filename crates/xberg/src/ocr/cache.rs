@@ -45,6 +45,11 @@ struct CachedOcrResult {
     /// The document field of the same name, which its own `Serialize` impl skips.
     #[serde(default)]
     ocr_word_lines: Vec<Vec<OcrWordBox>>,
+    /// Whether the read was stored by a build that marks a read whose table cells can hold a text that
+    /// is not a word of their region. An entry without this is of a build that did not mark such a
+    /// read, so its tables count as marked. ~keep
+    #[serde(default)]
+    table_text_marked: bool,
     /// Required, so that an entry written without it is read again instead of reused. ~keep
     observations: ReadObservations,
 }
@@ -65,6 +70,7 @@ struct CachedOcrResultRef<'a> {
     read_receipt: Option<crate::ocr_receipt::OcrReadReceipt>,
     ocr_text_claimed_by_tables: bool,
     ocr_word_lines: &'a [Vec<OcrWordBox>],
+    table_text_marked: bool,
     observations: &'a ReadObservations,
 }
 
@@ -105,6 +111,12 @@ impl CachedOcrResult {
         result.internal_document = self.internal_document;
         result.raw_ocr_source_frame = self.raw_ocr_source_frame;
         result.read_receipt = self.read_receipt;
+        if !self.table_text_marked && !result.tables.is_empty() {
+            result.metadata.insert(
+                crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY.to_string(),
+                serde_json::Value::Bool(true),
+            );
+        }
         if let Some(document) = result.internal_document.as_mut() {
             crate::rendering::table_math::drop_invalid_cached_internal_annotations(document);
             document.ocr_text_claimed_by_tables = self.ocr_text_claimed_by_tables;
@@ -278,6 +290,7 @@ impl OcrCache {
                 .internal_document
                 .as_ref()
                 .map_or(&[], |document| document.ocr_word_lines.as_slice()),
+            table_text_marked: true,
             observations,
         };
         rmp_serde::to_vec_named(&envelope).map_err(|e| {
@@ -1194,6 +1207,43 @@ mod tests {
         assert_eq!(cached.content, "no structure");
         assert!(cached.internal_document.is_none());
         assert!(cached.read_receipt.is_none());
+    }
+
+    #[test]
+    fn a_stored_read_of_a_build_without_the_table_text_mark_counts_as_marked() {
+        #[derive(Serialize)]
+        struct EntryBeforeTheMark<'a> {
+            result: &'a OcrExtractionResult,
+            observations: ReadObservations,
+        }
+
+        let key = crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY;
+        let mut result = result_with_internal_document();
+        result.tables.push(crate::types::OcrTable {
+            cells: vec![vec!["Ada".to_string(), "3".to_string()]],
+            markdown: String::new(),
+            page_number: 1,
+            bounding_box: None,
+        });
+
+        // An entry of a build that did not mark such a read: nothing says that its cells are words of
+        // their regions, so its tables record no words.
+        let bytes = rmp_serde::to_vec_named(&EntryBeforeTheMark {
+            result: &result,
+            observations: ReadObservations::default(),
+        })
+        .unwrap();
+        let old = rmp_serde::from_slice::<CachedOcrResult>(&bytes).expect("the old shape still decodes");
+        assert_eq!(old.into_result().metadata.get(key), Some(&true.into()));
+
+        // An entry of this build carries what the read said: no mark here, and the mark when it was set.
+        let stored = |result: &OcrExtractionResult| {
+            let bytes = OcrCache::serialize_cached_result(result, &ReadObservations::default(), "key").unwrap();
+            rmp_serde::from_slice::<CachedOcrResult>(&bytes).unwrap().into_result()
+        };
+        assert!(!stored(&result).metadata.contains_key(key));
+        result.metadata.insert(key.to_string(), true.into());
+        assert_eq!(stored(&result).metadata.get(key), Some(&true.into()));
     }
 
     #[test]

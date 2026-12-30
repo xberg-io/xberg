@@ -15,6 +15,9 @@ pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
     let filtered = result
         .metadata
         .contains_key(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
+    let text_not_of_region = result
+        .metadata
+        .contains_key(crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY);
     let document = result.internal_document.as_ref();
     let lines = document.map(|document| &document.ocr_word_lines);
     let raster = result
@@ -35,7 +38,11 @@ pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
         .map(|table| {
             let place = table.bounding_box.as_ref()?;
             let mut read = read_at(place, raster, lines);
-            (read.cell_words, read.cell_words_complete) = cell_words(&table.cells, place, raster, lines);
+            // A cell with a text that is not a word of its region would take the place of another
+            // word of the lines with that text. The tables of such a read record no words. ~keep
+            if !text_not_of_region {
+                (read.cell_words, read.cell_words_complete) = cell_words(&table.cells, place, raster, lines);
+            }
             Some(read)
         })
         .collect()
@@ -250,6 +257,29 @@ mod tests {
         assert!(!read.from_layout);
         let ada = OcrCellWord::placed("Ada", [10.0, 10.0, 50.0, 30.0], (1000.0, 500.0));
         assert_eq!(read.cell_words[0], ada);
+    }
+
+    #[test]
+    fn a_read_whose_cells_can_hold_text_that_is_not_of_their_region_records_no_words() {
+        // The cell `note` is not a word of the region of the table: it is a quantity from a second read
+        // of a crop, or a cell of a grid that was built again from the whole scan. The lines of the read
+        // hold another `note` in the box of the table, which no cell prints: a word of `Margin note`.
+        let mut read = result();
+        read.tables[1].cells = vec![vec!["Ada".to_string(), "38".to_string(), "note".to_string()]];
+        let stray = OcrCellWord::placed("note", [150.0, 60.0, 190.0, 80.0], (1000.0, 500.0));
+
+        // Without the mark, the counts agree, and the cell takes the place of the stray word.
+        let unmarked = of(&read).remove(1).expect("the table has a box");
+        assert!(unmarked.cell_words_complete);
+        assert!(unmarked.cell_words.contains(&stray));
+
+        // With the mark, the table records no words. It still has the lines of the read at its place.
+        let key = crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY;
+        read.metadata.insert(key.to_string(), true.into());
+        let marked = of(&read).remove(1).expect("the table has a box");
+        assert!(marked.cell_words.is_empty() && !marked.cell_words_complete);
+        assert_eq!(marked.inside, unmarked.inside);
+        assert_eq!(marked.strays, unmarked.strays);
     }
 
     #[test]
