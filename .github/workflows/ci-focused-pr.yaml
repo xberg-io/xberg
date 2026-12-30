@@ -98,6 +98,7 @@ jobs:
           from importlib.machinery import ExtensionFileLoader
           from pathlib import Path
           import os
+          import re
           import sys
 
           import pytest
@@ -112,12 +113,26 @@ jobs:
               collected = 0
               passed = 0
 
+              def __init__(self):
+                  self.failures = []
+
               def pytest_collection_finish(self, session):
                   self.collected = len(session.items)
 
               def pytest_runtest_logreport(self, report):
                   if report.when == "call" and report.passed and not hasattr(report, "wasxfail"):
                       self.passed += 1
+
+              @pytest.hookimpl(hookwrapper=True)
+              def pytest_runtest_makereport(self, item, call):
+                  outcome = yield
+                  report = outcome.get_result()
+                  if report.failed or report.skipped:
+                      case = item.name if re.fullmatch(r"test_[A-Za-z0-9_]+", item.name) else "unknown"
+                      exception = type(call.excinfo.value).__name__ if call.excinfo else "Unknown"
+                      if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", exception):
+                          exception = "Unknown"
+                      self.failures.append(f"python_native_failure case={case} exception={exception}{chr(10)}")
 
           counts = Counts()
           tests = [
@@ -127,7 +142,8 @@ jobs:
           ]
           status = pytest.main(["-c", "e2e/python/pyproject.toml", *tests], plugins=[counts])
           Path(os.environ["XBERG_PYTHON_TEST_COUNTS"]).write_text(
-              f"python_native_tests_collected={counts.collected} python_native_tests_passed={counts.passed}{chr(10)}",
+              f"python_native_tests_collected={counts.collected} python_native_tests_passed={counts.passed}{chr(10)}"
+              + "".join(counts.failures),
               encoding="utf-8",
           )
           raise SystemExit(int(status != pytest.ExitCode.OK or (counts.collected, counts.passed) != (11, 11)))
@@ -135,5 +151,6 @@ jobs:
           echo "python_native_test_exit=$status"
           if [ -f "$result" ]; then
             grep -Ex 'python_native_tests_collected=[0-9]+ python_native_tests_passed=[0-9]+' "$result"
+            grep -Ex 'python_native_failure case=test_[A-Za-z0-9_]+ exception=[A-Za-z_][A-Za-z0-9_]*' "$result" || true
           fi
           test "$status" -eq 0
