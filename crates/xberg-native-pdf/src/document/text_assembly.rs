@@ -1420,8 +1420,24 @@ impl PdfDocument {
         else {
             return false;
         };
-        // Apply the usual word-gap threshold to the measured ink of these labels. ~keep
-        left_start < left_end && right_start < right_end && right_start - left_end > previous.font_size.max(1.0) * 0.15
+        let mut ink_gap = right_start - left_end;
+        if previous.char_spacing > 0.0 {
+            let Some(glyph_widths) = previous.glyph_widths() else {
+                return false;
+            };
+            if glyph_widths.len() != previous.text.len() || previous.char_widths.len() != previous.text.len() {
+                return false;
+            }
+            // Tc advances the pen after the final digit. Measure it in page units so
+            // scaled text does not turn ordinary tracking into a word gap. ~keep
+            let last = previous.text.len() - 1;
+            let tracking = previous.char_widths[last] - glyph_widths[last];
+            if !tracking.is_finite() {
+                return false;
+            }
+            ink_gap -= tracking.max(0.0);
+        }
+        left_start < left_end && right_start < right_end && ink_gap > previous.font_size.max(1.0) * 0.15
     }
 
     /// Walk `input` and repair runs of Latin-1 Supplement characters
@@ -1906,6 +1922,16 @@ mod numeric_span_seam_tests {
             joined, "17 42",
             "the geometric join must emit a separator between the labels"
         );
+    }
+
+    #[test]
+    fn geometric_join_keeps_numeric_labels_with_a_gap_beyond_character_spacing() {
+        let mut left = number_span("17", 100.0, (100.0, 107.0));
+        left.char_spacing = 1.0;
+        left.char_widths = vec![4.0, 4.0];
+        left.set_ink_and_glyph_widths(Some((100.0, 107.0)), vec![3.0, 3.0]);
+        let right = number_span("42", 108.75, (109.5, 116.25));
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "17 42");
     }
 
     #[test]
