@@ -8,6 +8,8 @@ use super::document::page_read_dimensions;
 use super::*;
 use std::sync::Arc;
 
+#[path = "pages/backend_failure.rs"]
+mod backend_failure;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 #[path = "pages/layout_tables.rs"]
 mod layout_tables;
@@ -906,33 +908,18 @@ impl PageOcrContext<'_> {
         // its chance to recover it (#1444). Either way the failure is visible: a page
         // that vanishes silently is the defect this replaces.
         if let Some((backend_error, error)) = reads.errors[offset].take() {
-            let recovered = !ocr_result.content.trim().is_empty() || pages_with_recovered_xobject_payload[page_idx];
-            if !recovered && xobject_retry_ran_empty {
+            let report = backend_failure::report(
+                document_page_number,
+                error,
+                &ocr_result.content,
+                pages_with_recovered_xobject_payload[page_idx],
+                xobject_retry_ran_empty,
+            );
+            if report.empty_xobject_retry {
                 pages_with_empty_xobject_retry.push(document_page_number);
             }
-            let warning = crate::types::ProcessingWarning {
-                source: std::borrow::Cow::Borrowed("ocr"),
-                message: std::borrow::Cow::Owned(if recovered {
-                    let recovered_kind = if ocr_result.content.trim().is_empty() {
-                        "content"
-                    } else {
-                        "text"
-                    };
-                    format!(
-                        "OCR of page {} failed ({error}); its {recovered_kind} was recovered from the page's \
-                         embedded image XObjects instead.",
-                        document_page_number
-                    )
-                } else {
-                    unread_page_failure_message(document_page_number, &error, xobject_retry_ran_empty)
-                }),
-            };
-            pending_page_failure_warnings.push((page_idx, recovered, warning));
-            page_failures.push(crate::types::OcrPageFailure {
-                page: document_page_number,
-                error,
-                recovered,
-            });
+            pending_page_failure_warnings.push((page_idx, report.failure.recovered, report.warning));
+            page_failures.push(report.failure);
             page_backend_errors.push(backend_error);
         }
 
