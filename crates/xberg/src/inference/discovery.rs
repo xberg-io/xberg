@@ -623,12 +623,33 @@ pub(crate) fn apply_execution_providers(
     builder: ort::session::builder::SessionBuilder,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
 ) -> Result<ort::session::builder::SessionBuilder, ort::Error> {
+    apply_execution_providers_with_auto_cpu(builder, accel, false)
+}
+
+/// A model can require CPU for automatic selection while retaining explicit provider requests.
+/// Resolve the environment override first so even an environment value of `auto` is covered.
+#[cfg(ort_session_providers)]
+pub(crate) fn apply_execution_providers_with_auto_cpu(
+    builder: ort::session::builder::SessionBuilder,
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    auto_cpu: bool,
+) -> Result<ort::session::builder::SessionBuilder, ort::Error> {
     validate_execution_provider_override().map_err(|error| ort::Error::new(error.to_string()))?;
-    apply_resolved_execution_provider(
-        builder,
-        resolve_execution_provider(accel),
-        accel.map_or(0, |config| config.device_id),
-    )
+    let provider = provider_with_auto_cpu(resolve_execution_provider(accel), auto_cpu);
+    apply_resolved_execution_provider(builder, provider, accel.map_or(0, |config| config.device_id))
+}
+
+#[cfg(any(test, ort_session_providers))]
+fn provider_with_auto_cpu(
+    provider: crate::core::config::acceleration::ExecutionProviderType,
+    auto_cpu: bool,
+) -> crate::core::config::acceleration::ExecutionProviderType {
+    use crate::core::config::acceleration::ExecutionProviderType;
+
+    match provider {
+        ExecutionProviderType::Auto if auto_cpu => ExecutionProviderType::Cpu,
+        provider => provider,
+    }
 }
 
 #[cfg(ort_session_providers)]
@@ -1562,7 +1583,8 @@ mod runtime_route_tests;
 mod auto_cpu_retry_tests {
     use super::{
         CpuRetryFailure, cpu_recovery_warning, cpu_retry_acceleration, execution_provider_override,
-        explicit_provider_note, provider_name, run_with_auto_cpu_retry,
+        explicit_provider_note, parse_execution_provider_override, provider_name, provider_with_auto_cpu,
+        run_with_auto_cpu_retry,
     };
     use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
 
@@ -1570,6 +1592,21 @@ mod auto_cpu_retry_tests {
         AccelerationConfig {
             provider,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn model_cpu_policy_changes_only_automatic_provider_selection() {
+        let auto = parse_execution_provider_override("auto").expect("valid environment override");
+        assert_eq!(provider_with_auto_cpu(auto.clone(), false), ExecutionProviderType::Auto);
+        assert_eq!(provider_with_auto_cpu(auto, true), ExecutionProviderType::Cpu);
+        for provider in [
+            ExecutionProviderType::Cpu,
+            ExecutionProviderType::CoreMl,
+            ExecutionProviderType::Cuda,
+            ExecutionProviderType::TensorRt,
+        ] {
+            assert_eq!(provider_with_auto_cpu(provider.clone(), true), provider);
         }
     }
 

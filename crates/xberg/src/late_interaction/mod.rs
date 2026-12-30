@@ -455,6 +455,31 @@ fn role_marker_ids(tokenizer: &tokenizers::Tokenizer, repo_name: &str, model_fil
     (tokenizer.token_to_id(query), tokenizer.token_to_id(document))
 }
 
+/// CoreML fails at inference for this pinned preset on macOS, although session creation succeeds.
+/// Keep explicit provider requests and custom models on their requested routes.
+#[cfg(feature = "late-interaction")]
+fn use_cpu_for_preset(
+    model: &crate::core::config::LateInteractionModelType,
+    provider: crate::core::config::acceleration::ExecutionProviderType,
+    is_macos: bool,
+    revision: &str,
+) -> bool {
+    use crate::core::config::LateInteractionModelType;
+    use crate::core::config::acceleration::ExecutionProviderType;
+
+    is_macos
+        && provider == ExecutionProviderType::Auto
+        && matches!(model, LateInteractionModelType::Preset { name } if name == "gte-moderncolbert")
+        && revision == "bcaafd6b4e8f0e1da252661f80ca894c714d1f62"
+        && get_preset("gte-moderncolbert").is_some_and(|preset| {
+            preset.model_repo == "xberg-io/late-interaction-models"
+                && preset.model_file == "gte-moderncolbert-v1/model.onnx"
+        })
+}
+
+#[cfg(all(test, feature = "late-interaction"))]
+mod provider_selection_tests;
+
 /// Get or initialize a late-interaction engine from cache.
 #[cfg(feature = "late-interaction")]
 fn get_or_init_engine(
@@ -462,6 +487,7 @@ fn get_or_init_engine(
     cache_dir: Option<std::path::PathBuf>,
     progress: crate::core::config::DownloadProgress,
     accel: Option<crate::core::config::acceleration::AccelerationConfig>,
+    auto_cpu: bool,
 ) -> crate::Result<Arc<LateInteractionEngine>> {
     let EngineModel {
         repo_name,
@@ -476,7 +502,14 @@ fn get_or_init_engine(
         model,
         revision,
         crate::models::download::hf_cache_key(cache_dir.as_deref()),
-        crate::inference::ort::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
+        if auto_cpu {
+            crate::inference::ort::onnx::OnnxAccelerationCacheKey::from_resolved(
+                crate::core::config::acceleration::ExecutionProviderType::Cpu,
+                0,
+            )
+        } else {
+            crate::inference::ort::onnx::OnnxAccelerationCacheKey::new(accel.as_ref())
+        },
     );
 
     let files = ModelFiles {
@@ -488,7 +521,11 @@ fn get_or_init_engine(
     };
     FAMILY.get_or_init(engine_key, files, cache_dir.as_deref(), progress, |files| {
         let tokenizer = crate::inference::ort::onnx::load_tokenizer(files, max_length, late_err)?;
-        let sessions = crate::inference::ort::onnx::build_session_pool(&files.model, accel.as_ref(), late_err)?;
+        let sessions = if auto_cpu {
+            crate::inference::ort::onnx::build_session_pool_with_auto_cpu(&files.model, accel.as_ref(), late_err, true)?
+        } else {
+            crate::inference::ort::onnx::build_session_pool(&files.model, accel.as_ref(), late_err)?
+        };
 
         let (query_marker_id, doc_marker_id) = role_marker_ids(&tokenizer, repo_name, model_file);
         let mask_id = tokenizer.token_to_id("[MASK]");
@@ -514,6 +551,15 @@ fn engine_for(config: &crate::core::config::LateInteractionConfig) -> crate::Res
         crate::core::config::LateInteractionModelType::Custom { revision, .. } => revision.as_deref(),
         _ => None,
     };
+    let auto_cpu = use_cpu_for_preset(
+        &config.model,
+        crate::inference::discovery::resolve_execution_provider(config.acceleration.as_ref()),
+        cfg!(target_os = "macos"),
+        LATE_INTERACTION_REVISION,
+    );
+    if auto_cpu {
+        tracing::debug!("using CPU for the pinned gte-moderncolbert preset on macOS");
+    }
     get_or_init_engine(
         EngineModel {
             repo_name: &repo,
@@ -526,6 +572,7 @@ fn engine_for(config: &crate::core::config::LateInteractionConfig) -> crate::Res
         config.cache_dir.clone(),
         config.into(),
         config.acceleration.clone(),
+        auto_cpu,
     )
 }
 
