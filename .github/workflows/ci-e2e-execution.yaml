@@ -489,6 +489,16 @@ jobs:
             test ! -e "$report"
             mise run java:e2e
             python3 scripts/e2e/require_receipts.py java "$report"
+          elif [[ "$E2E_LANGUAGE" == ruby || "$E2E_LANGUAGE" == csharp ]]; then
+            report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
+            if [[ "$E2E_LANGUAGE" == ruby ]]; then
+              report="$report_dir/results.json"
+              SPEC_OPTS="${SPEC_OPTS:+$SPEC_OPTS }--format progress --format json --out $report" mise run ruby:e2e
+            else
+              report="$report_dir/results.trx"
+              XBERG_E2E_TEST_REPORT="$report" mise run csharp:e2e
+            fi
+            python3 scripts/e2e/require_receipts.py "$E2E_LANGUAGE" "$report"
           elif [[ "$E2E_LANGUAGE" == node || "$E2E_LANGUAGE" == go || "$E2E_LANGUAGE" == php ]]; then
             report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
             report="$report_dir/results"

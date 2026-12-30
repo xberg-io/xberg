@@ -598,8 +598,8 @@ fn detect_page_columns(spans: &[TextSpan]) -> Vec<(f32, f32)> {
         let right = s.bbox.x + s.bbox.width;
         let b_start = ((left - page_x_min) / bucket_size).floor() as usize;
         let b_end = ((right - page_x_min) / bucket_size).ceil() as usize;
-        for b in b_start..b_end.min(n_buckets) {
-            histogram[b] += 1;
+        for bucket in histogram.iter_mut().take(b_end.min(n_buckets)).skip(b_start) {
+            *bucket += 1;
         }
     }
 
@@ -972,8 +972,8 @@ impl GridStructure {
         let new_columns: Vec<ColumnCluster> = active_cols.iter().map(|&c| self.columns[c].clone()).collect();
 
         let mut new_cells = Vec::with_capacity(num_rows);
-        for r in 0..num_rows {
-            let row_cells = active_cols.iter().map(|&c| self.cells[r][c].clone()).collect();
+        for row in &self.cells {
+            let row_cells = active_cols.iter().map(|&c| row[c].clone()).collect();
             new_cells.push(row_cells);
         }
 
@@ -1603,8 +1603,7 @@ fn group_lines_into_clusters(
     valid_indices.sort_by(|&a, &b| crate::utils::safe_float_cmp(rendered[a].x, rendered[b].x));
 
     const EXPANSION: f32 = 3.0;
-    for i in 0..valid_indices.len() {
-        let idx_a = valid_indices[i];
+    for (i, &idx_a) in valid_indices.iter().enumerate() {
         let bbox_a = &rendered[idx_a];
         let expanded_a = crate::geometry::Rect::new(
             bbox_a.x - EXPANSION,
@@ -1613,8 +1612,7 @@ fn group_lines_into_clusters(
             bbox_a.height + EXPANSION * 2.0,
         );
 
-        for j in (i + 1)..valid_indices.len() {
-            let idx_b = valid_indices[j];
+        for &idx_b in &valid_indices[i + 1..] {
             let bbox_b = &rendered[idx_b];
 
             // Optimization: If the next path's X-start is beyond our search threshold,

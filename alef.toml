@@ -3008,7 +3008,7 @@ e2e = "cd e2e/java && mvn test"
 [crates.test.csharp]
 precondition = "command -v dotnet >/dev/null 2>&1"
 before = "bash scripts/e2e/build-mock-server.sh && cargo build --release -p xberg-ffi && bash scripts/stage_csharp_native_local.sh"
-e2e = "dotnet test e2e/csharp"
+e2e = "bash scripts/e2e/run-csharp.sh"
 
 [crates.test.elixir]
 precondition = "command -v mix >/dev/null 2>&1"
@@ -3194,6 +3194,10 @@ result_fields = [
 [crates.e2e.snippets]
 output = "docs-site/src/snippets-generated"
 mock_only = true
+curated_snippets = [
+  "docs-site/src/snippets-generated/c/contract/api_append_polygon_annotation.md",
+  "docs-site/src/snippets-generated/c/contract/api_append_polygon_annotations.md",
+]
 languages = [
   "python",
   "rust",

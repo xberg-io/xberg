@@ -104,7 +104,44 @@ def require_go_pass(report: Path) -> int:
     return passed
 
 
+def require_ruby_pass(report: Path) -> int:
+    result = json.loads(report.read_text(encoding="utf-8"))
+    examples = result["examples"]
+    description = "contract api_extract_uri: Tests URI extraction API"
+    matches = [
+        example
+        for example in examples
+        if Path(example["file_path"]).parts[-2:] == ("spec", "contract_spec.rb")
+        and example["full_description"] == description
+    ]
+    if len(matches) != 1 or matches[0]["status"] != "passed":
+        raise ValueError(f"ruby: expected exactly one passing {description}")
+    return sum(example["status"] == "passed" for example in examples)
+
+
+def require_csharp_pass(report: Path) -> int:
+    root = ET.parse(report).getroot()  # noqa: S314 -- local runner output
+    definitions = [
+        test
+        for test in root.findall(".//{*}TestDefinitions/{*}UnitTest")
+        if (method := test.find("{*}TestMethod")) is not None
+        and method.get("className") == "Xberg.ContractTests"
+        and method.get("name") == "Test_ApiExtractUri"
+    ]
+    if len(definitions) != 1 or not definitions[0].get("id"):
+        raise ValueError("csharp: expected exactly one passing Xberg.ContractTests.Test_ApiExtractUri")
+    results = root.findall(".//{*}Results/{*}UnitTestResult")
+    matches = [result for result in results if result.get("testId") == definitions[0].get("id")]
+    if len(matches) != 1 or matches[0].get("outcome") != "Passed":
+        raise ValueError("csharp: expected exactly one passing Xberg.ContractTests.Test_ApiExtractUri")
+    return sum(result.get("outcome") == "Passed" for result in results)
+
+
 def require_pass(report: Path, framework: str) -> int:
+    if framework == "ruby":
+        return require_ruby_pass(report)
+    if framework == "csharp":
+        return require_csharp_pass(report)
     if framework == "node":
         return require_node_pass(report)
     if framework == "go":
@@ -114,7 +151,7 @@ def require_pass(report: Path, framework: str) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("corpus", *JUNIT_CASES, "node", "go"))
+    parser.add_argument("kind", choices=("corpus", *JUNIT_CASES, "node", "go", "ruby", "csharp"))
     parser.add_argument("path", type=Path)
     args = parser.parse_args()
     try:

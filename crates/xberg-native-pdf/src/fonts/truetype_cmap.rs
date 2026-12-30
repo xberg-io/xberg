@@ -421,8 +421,8 @@ impl TrueTypeCMap {
         seg_count: usize,
     ) -> Result<(Vec<u16>, Vec<u16>, Vec<i16>, Vec<u16>, Vec<u16>), String> {
         let mut end_codes = vec![0u16; seg_count];
-        for i in 0..seg_count {
-            end_codes[i] = cursor
+        for (i, entry) in end_codes.iter_mut().enumerate() {
+            *entry = cursor
                 .read_u16::<BigEndian>()
                 .map_err(|e| format!("Failed to read endCode[{}]: {}", i, e))?;
         }
@@ -436,22 +436,22 @@ impl TrueTypeCMap {
         }
 
         let mut start_codes = vec![0u16; seg_count];
-        for i in 0..seg_count {
-            start_codes[i] = cursor
+        for (i, entry) in start_codes.iter_mut().enumerate() {
+            *entry = cursor
                 .read_u16::<BigEndian>()
                 .map_err(|e| format!("Failed to read startCode[{}]: {}", i, e))?;
         }
 
         let mut id_deltas = vec![0i16; seg_count];
-        for i in 0..seg_count {
-            id_deltas[i] = cursor
+        for (i, entry) in id_deltas.iter_mut().enumerate() {
+            *entry = cursor
                 .read_i16::<BigEndian>()
                 .map_err(|e| format!("Failed to read idDelta[{}]: {}", i, e))?;
         }
 
         let mut id_range_offsets = vec![0u16; seg_count];
-        for i in 0..seg_count {
-            id_range_offsets[i] = cursor
+        for (i, entry) in id_range_offsets.iter_mut().enumerate() {
+            *entry = cursor
                 .read_u16::<BigEndian>()
                 .map_err(|e| format!("Failed to read idRangeOffset[{}]: {}", i, e))?;
         }

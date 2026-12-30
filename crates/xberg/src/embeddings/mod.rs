@@ -1277,8 +1277,13 @@ fn onnx_engine_with(
 ///
 /// # Errors
 ///
-/// Returns `XbergError::MissingDependency` when the preset's backend is disabled, its model files
-/// cannot be loaded, or ONNX Runtime cannot be loaded.
+/// Returns `XbergError::MissingDependency` when the backend is disabled, model files cannot
+/// be fetched, or ONNX Runtime cannot be loaded. For ONNX models, failures to load
+/// `tokenizer.json`, `config.json`, or a provided `tokenizer_config.json`, or to create a
+/// session return `XbergError::Embedding`. Warming a static model maps the loader's
+/// `XbergError::Embedding` failures to `XbergError::MissingDependency`.
+/// An unknown preset returns `XbergError::Embedding`. Hosted and plugin models return
+/// a validation error because they have no local engine to warm.
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
 #[cfg_attr(alef, alef(skip))]
 pub fn warm_embedding_config(config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
