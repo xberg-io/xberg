@@ -11055,8 +11055,8 @@ fn append_recognized_tables(
         }
         #[cfg(pdf_ocr)]
         {
-            table.ocr_read = crate::types::TableOcrRead::recognized_layout(word_rows)
-                .with_cell_words(outcome.cell_words_at(index));
+            table.ocr_read =
+                crate::types::TableOcrRead::recognized_layout(word_rows).with_cell_words(outcome.cell_words_at(index));
         }
         page_index += 1;
         if let Some(mut sidecar) = sidecar {

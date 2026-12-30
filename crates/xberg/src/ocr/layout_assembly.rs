@@ -68,9 +68,11 @@ impl RecognizedTablesOutcome {
             }
             open.values().all(|count| *count == 0)
         };
-        words.filter(printed_as_read).map_or((Vec::new(), false), |(words, table)| {
-            OcrCellWord::printed_by(&table.cells, words.clone())
-        })
+        words
+            .filter(printed_as_read)
+            .map_or((Vec::new(), false), |(words, table)| {
+                OcrCellWord::printed_by(&table.cells, words.clone())
+            })
     }
 
     pub(crate) fn grid_sidecars(&self, page_number: u32) -> Vec<TableGridSidecar> {

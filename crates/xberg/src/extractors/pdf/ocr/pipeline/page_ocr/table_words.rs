@@ -783,7 +783,12 @@ mod tests {
     fn two_tables_that_put_the_same_words_into_other_cells_stay() {
         // The page: `Year 1997` on one line, `North 12` on the next. Each pair of tables holds the
         // same words at the same places, in as many filled cells and in rows as wide.
-        let words = [word("Year", 1, 1), word("1997", 2, 1), word("North", 1, 2), word("12", 2, 2)];
+        let words = [
+            word("Year", 1, 1),
+            word("1997", 2, 1),
+            word("North", 1, 2),
+            word("12", 2, 2),
+        ];
         let stay = vec![[false, false]; 4];
         let page: &[&[&str]] = &[&["Year", "1997"], &["North", "12"]];
 
@@ -811,7 +816,12 @@ mod tests {
     #[test]
     fn a_twin_with_an_empty_row_or_column_more_leaves() {
         // An empty row or column holds no word and puts no word beside another one.
-        let words = [word("Year", 1, 1), word("1997", 2, 1), word("North", 1, 2), word("12", 2, 2)];
+        let words = [
+            word("Year", 1, 1),
+            word("1997", 2, 1),
+            word("North", 1, 2),
+            word("12", 2, 2),
+        ];
         let page: &[&[&str]] = &[&["Year", "1997"], &["North", "12"]];
         let wider: &[&[&str]] = &[&["Year", "", "1997"], &["", "", ""], &["North", " ", "12"]];
         // The layout table leaves for the engine table, whichever of the two has the empty cells.

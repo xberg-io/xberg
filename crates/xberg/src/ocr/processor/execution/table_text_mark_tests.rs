@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::core::config::OutputFormat;
-use crate::ocr_metadata_keys::{OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY, OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY};
+use crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY;
 
 fn marked(result: &OcrExtractionResult) -> bool {
     result.metadata.contains_key(OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY)
@@ -14,10 +14,10 @@ fn two_tables_tsv(amount: &str) -> String {
     let mut tsv =
         "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n".to_owned();
     let rows = [
-        ["Item", "Colour", "Amount"],
-        ["Apple", "red", "10"],
-        ["Banana", "yellow", amount],
-        ["Cherry", "dark", "30"],
+        ["Item", "Qty", "Amount"],
+        ["Apple", "1", "10"],
+        ["Banana", "2", amount],
+        ["Cherry", "3", "30"],
     ];
     let mut line = 1usize;
     for (block, top) in [(1usize, 100usize), (2, 500)] {
@@ -90,7 +90,7 @@ fn tables_of_the_words_of_one_upright_read_carry_no_mark() {
     let (tables, marked) = tables_of(&two_tables_tsv("20"));
 
     assert_eq!(tables.len(), 2, "{tables:?}");
-    assert_eq!(tables[0].cells[2], ["Banana", "yellow", "20"]);
+    assert_eq!(tables[0].cells[2], ["Banana", "2", "20"]);
     assert!(!marked);
 }
 
@@ -103,7 +103,7 @@ fn a_text_that_the_cleaning_of_a_table_changed_marks_the_read() {
     let (tables, marked) = tables_of(&two_tables_tsv("\u{2212}20"));
 
     assert_eq!(tables.len(), 2, "{tables:?}");
-    assert_eq!(tables[0].cells[2], ["Banana", "yellow", "-20"]);
+    assert_eq!(tables[0].cells[2], ["Banana", "2", "-20"]);
     assert!(marked);
 }
 
@@ -209,7 +209,9 @@ fn a_table_of_a_turned_read_marks_the_read() {
     .unwrap();
 
     assert!(
-        result.metadata.contains_key(OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY),
+        result
+            .metadata
+            .contains_key(crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY),
         "the engine reports the turn: {:?}",
         result.metadata
     );

@@ -1576,7 +1576,12 @@ fn a_layout_table_that_stays_alone_keeps_the_blocks_that_both_tables_kept() {
     let stays = |line: &str| format!("{line} {NOTE}");
     for (line, row, beside_both, beside_one) in [
         ("Late crew", 2, stays("Late crew"), stays("Late crew")),
-        ("Early crew bonus", 2, stays("Early crew bonus"), stays("Early crew bonus")),
+        (
+            "Early crew bonus",
+            2,
+            stays("Early crew bonus"),
+            stays("Early crew bonus"),
+        ),
         ("Early crew", 2, NOTE.to_string(), stays("Early crew")),
         ("Lindqvist 21.0", 1, NOTE.to_string(), NOTE.to_string()),
     ] {
