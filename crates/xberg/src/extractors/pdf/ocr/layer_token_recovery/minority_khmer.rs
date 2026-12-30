@@ -1,5 +1,5 @@
 use super::*;
-use crate::extractors::pdf::reconcile::span_edit::{self, ReadSurfaces, SpanEdit};
+use crate::extractors::pdf::reconcile::span_edit::{self, ReadSurfaces};
 use crate::extractors::pdf::{ink_probe, unreadable_script};
 
 pub(in crate::extractors::pdf::ocr) fn is_english_read(read: &ExtractedDocument) -> bool {
@@ -39,19 +39,46 @@ pub(in crate::extractors::pdf::ocr) fn plan_minority_khmer(
     (leading.is_none() || additions.len() == count).then_some((additions, leading))
 }
 
-pub(in crate::extractors::pdf::ocr) fn apply_minority_khmer(
-    read: &mut ExtractedDocument,
+pub(in crate::extractors::pdf::ocr) struct MinorityKhmerPlan {
+    edits: Vec<SpanEdit>,
+    leading: Option<leading_khmer::LeadingKhmerPlan>,
+}
+
+impl MinorityKhmerPlan {
+    pub(in crate::extractors::pdf::ocr) fn apply(self, read: &mut ExtractedDocument) -> Option<LeadingKhmerRows> {
+        span_edit::apply(ReadSurfaces::of(read), self.edits);
+        self.leading.map(|leading| leading.apply(read))
+    }
+}
+
+pub(in crate::extractors::pdf::ocr) fn plan_minority_khmer_edits(
+    read: &ExtractedDocument,
     additions: &[AddedWord],
     leading: Option<String>,
     cancelled: &dyn Fn() -> bool,
-) -> Option<LeadingKhmerRows> {
+) -> MinorityKhmerPlan {
     if let Some(source) = leading {
-        return leading_khmer::insert(read, additions, source, cancelled);
+        return MinorityKhmerPlan {
+            edits: Vec::new(),
+            leading: leading_khmer::plan(read, additions, source, cancelled),
+        };
     }
+    MinorityKhmerPlan {
+        edits: plan_inline_and_blocks(read, additions, cancelled),
+        leading: None,
+    }
+}
+
+fn plan_inline_and_blocks(
+    read: &ExtractedDocument,
+    additions: &[AddedWord],
+    cancelled: &dyn Fn() -> bool,
+) -> Vec<SpanEdit> {
     let mut blocks = Vec::new();
     let mut inline = std::collections::BTreeMap::<usize, Vec<_>>::new();
     let page = read.ocr_elements.first().map_or(1, |word| word.page_number);
-    for (run, place) in additions {
+    for addition in additions {
+        let (run, place) = addition;
         if cancelled() {
             break;
         }
@@ -68,96 +95,77 @@ pub(in crate::extractors::pdf::ocr) fn apply_minority_khmer(
         match inline_khmer_anchor(read, &area) {
             InlineAnchor::Word(index, after) => inline.entry(index).or_default().push((after, (run.as_str(), *place))),
             InlineAnchor::Ambiguous => {}
-            InlineAnchor::Separate => blocks.push((run, *place, area)),
+            InlineAnchor::Separate => blocks.push((addition, area)),
         }
     }
-    let has_existing_khmer = read.content.chars().any(is_khmer);
-    let edits = inline_run_edits(read, inline);
-    span_edit::apply(ReadSurfaces::of(read), edits);
-    if has_existing_khmer {
-        return None;
+    let mut edits = inline_run_edits(read, inline);
+    if !blocks.is_empty() && !read.content.chars().any(is_khmer) {
+        append_block_edits(read, blocks, page, cancelled, &mut edits);
     }
-    let mut text = PageText::of(read);
-    for (run, place, area) in blocks {
+    edits
+}
+
+fn append_block_edits(
+    read: &ExtractedDocument,
+    blocks: Vec<(&AddedWord, PixelBox)>,
+    page: u32,
+    cancelled: &dyn Fn() -> bool,
+    edits: &mut Vec<SpanEdit>,
+) {
+    // Every block sees earlier edits to the flat text, words and structured elements.
+    let mut staged = ExtractedDocument {
+        content: read.content.clone(),
+        ocr_elements: read.ocr_elements.clone(),
+        ocr_internal_document: read.ocr_internal_document.as_ref().map(|doc| {
+            let mut staged = crate::types::internal::InternalDocument::new("ocr");
+            staged.elements.clone_from(&doc.elements);
+            staged
+        }),
+        ..Default::default()
+    };
+    span_edit::apply(ReadSurfaces::of(&mut staged), edits.clone());
+    let mut text = PageText::of(&staged);
+    for ((run, place), area) in blocks {
         if cancelled() {
             break;
         }
-        if let Some(plan) = plan_block(read, &text, run, place, page, &area) {
-            // Each following block must be planned against the updated surfaces and word boxes.
-            plan.apply(read, &mut text);
-        }
+        let block = plan_block(&staged, &mut text, run, *place, page, &area);
+        span_edit::apply(ReadSurfaces::of(&mut staged), block.clone());
+        edits.extend(block);
     }
-    None
 }
 
-enum BlockInsertion<'a> {
-    Line {
-        run: &'a str,
-        place: (u32, u32, u32, u32),
-        page: u32,
-        insertion: (Insertion, Option<usize>),
-    },
-    Shared {
-        run: &'a str,
-        flat: usize,
-        index: usize,
-        offset: usize,
-    },
-}
-
-fn plan_block<'a>(
+fn plan_block(
     read: &ExtractedDocument,
-    text: &PageText,
-    run: &'a str,
+    text: &mut PageText,
+    run: &str,
     place: (u32, u32, u32, u32),
     page: u32,
     area: &PixelBox,
-) -> Option<BlockInsertion<'a>> {
+) -> Vec<SpanEdit> {
     if let Some(insertion) = line_insertion(read, text, area) {
-        Some(BlockInsertion::Line {
-            run,
-            place,
-            page,
-            insertion,
-        })
-    } else {
-        let (flat, index, offset) = shared_line_boundary(read, text, area)?;
-        Some(BlockInsertion::Shared {
-            run,
-            flat,
-            index,
-            offset,
-        })
+        text.insert(run, *area);
+        return recovered_text_edits(read, run, place, page, insertion);
     }
-}
-
-impl BlockInsertion<'_> {
-    fn apply(self, read: &mut ExtractedDocument, text: &mut PageText) {
-        match self {
-            Self::Line {
-                run,
-                place,
-                page,
-                insertion,
-            } => insert_recovered_text(read, text, run, place, page, insertion),
-            Self::Shared {
-                run,
-                flat,
-                index,
-                offset,
-            } => {
-                let prefix = format!("{run}\n");
-                read.content.insert_str(flat, &prefix);
-                if let Some(doc) = read.ocr_internal_document.as_mut() {
-                    doc.elements[index].text.insert_str(offset, &prefix);
-                }
-                // Shared insertions add text to an existing element without supplying word boxes.
-                for token in run.split_whitespace() {
-                    text.record_token(token);
-                }
-            }
-        }
+    let Some((flat, element, offset)) = shared_line_boundary(read, text, area) else {
+        return Vec::new();
+    };
+    // These words share an element's text without adding separate OCR word boxes.
+    for token in run.split_whitespace() {
+        text.record_token(token);
     }
+    let prefix = format!("{run}\n");
+    vec![
+        SpanEdit::Text {
+            range: flat..flat,
+            replacement: prefix.clone(),
+        },
+        SpanEdit::ElementText {
+            element,
+            range: offset..offset,
+            replacement: prefix,
+        },
+    ]
 }
 
 #[path = "leading_khmer.rs"]
@@ -831,6 +839,58 @@ fn partial_khmer_read_spends_one_of_two_identical_occurrences() {
 
 #[cfg(test)]
 #[test]
+fn separate_khmer_blocks_plan_against_prior_edits_and_stop_at_cancellation() {
+    let source = "Before\nAfter";
+    let mut document = crate::types::internal::InternalDocument::new("ocr");
+    let mut paragraph = InternalElement::text(ElementKind::Paragraph, source, 0);
+    paragraph.bbox = Some(crate::types::BoundingBox {
+        x0: 0.0,
+        y0: 10.0,
+        x1: 30.0,
+        y1: 90.0,
+    });
+    document.push_element(paragraph);
+    let read = ExtractedDocument {
+        content: source.into(),
+        ocr_elements: [("Before", 10), ("After", 80)]
+            .into_iter()
+            .map(|(word, top)| OcrElement {
+                text: word.into(),
+                geometry: OcrBoundingGeometry::Rectangle {
+                    left: 0,
+                    top,
+                    width: 30,
+                    height: 10,
+                },
+                level: OcrElementLevel::Word,
+                ..Default::default()
+            })
+            .collect(),
+        ocr_internal_document: Some(document),
+        ..Default::default()
+    };
+    let additions = [("ក".into(), (0, 35, 30, 10)), ("ខ".into(), (0, 55, 30, 10))];
+    for (cancel_after, expected, edit_count) in [(3, "Before\nក\nAfter", 2), (usize::MAX, "Before\nក\nខ\nAfter", 4)]
+    {
+        let polls = std::cell::Cell::new(0);
+        let plan = plan_minority_khmer_edits(&read, &additions, None, &|| {
+            let poll = polls.get();
+            polls.set(poll + 1);
+            poll >= cancel_after
+        });
+        assert_eq!(polls.get(), 4);
+        assert_eq!(plan.edits.len(), edit_count);
+        assert_eq!(read.content, source);
+        let mut published = read.clone();
+        assert!(plan.apply(&mut published).is_none());
+        assert_eq!(published.content, expected);
+        assert_eq!(published.ocr_internal_document.unwrap().elements[0].text, expected);
+        assert_eq!(published.ocr_elements.len(), 2);
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn shared_khmer_insertion_cannot_leave_a_repeated_word_as_a_later_anchor() {
     let mut document = crate::types::internal::InternalDocument::new("ocr");
     let mut paragraph = InternalElement::text(ElementKind::Paragraph, "ក\nEnglish", 0);
@@ -867,9 +927,13 @@ fn shared_khmer_insertion_cannot_leave_a_repeated_word_as_a_later_anchor() {
         right: 30,
         bottom: 55,
     };
-    let plan = plan_block(&read, &text, "ក ខ", (0, 45, 30, 10), 1, &shared_area).unwrap();
-    assert!(matches!(plan, BlockInsertion::Shared { .. }));
-    plan.apply(&mut read, &mut text);
+    let edits = plan_block(&read, &mut text, "ក ខ", (0, 45, 30, 10), 1, &shared_area);
+    assert!(matches!(
+        edits.as_slice(),
+        [SpanEdit::Text { .. }, SpanEdit::ElementText { element: 0, .. }]
+    ));
+    assert_eq!(read.content, "ក\nEnglish");
+    span_edit::apply(ReadSurfaces::of(&mut read), edits);
 
     assert_eq!(read.content, "ក\nក ខ\nEnglish");
     let document = read.ocr_internal_document.as_ref().unwrap();
@@ -945,7 +1009,25 @@ fn assert_inline_surfaces(
             .collect(),
         ..Default::default()
     };
-    apply_minority_khmer(&mut read, additions, None, &|| false);
+    let plan = plan_minority_khmer_edits(&read, additions, None, &|| false);
+    if input != expected {
+        assert!(plan.edits.iter().any(|edit| matches!(edit, SpanEdit::Text { .. })));
+        assert!(
+            plan.edits
+                .iter()
+                .any(|edit| matches!(edit, SpanEdit::ElementText { .. }))
+        );
+        assert!(plan.edits.iter().any(|edit| matches!(edit, SpanEdit::WordRange { .. })));
+    } else {
+        assert!(plan.edits.is_empty());
+    }
+    assert_eq!(read.content, input);
+    assert_eq!(
+        read.ocr_internal_document.as_ref().unwrap().elements[0].text,
+        structured_input
+    );
+    assert_eq!(read.ocr_elements.len(), words.len());
+    assert!(plan.apply(&mut read).is_none());
     assert_eq!(read.content, expected);
     let document = read.ocr_internal_document.as_ref().unwrap();
     assert_eq!(document.elements.len(), 1);
@@ -1113,7 +1195,9 @@ fn same_height_columns_with_repeated_words_do_not_share_an_inline_anchor() {
             .collect(),
         ..Default::default()
     };
-    apply_minority_khmer(&mut read, &[("ខ".into(), (40, 10, 10, 20))], None, &|| false);
+    let plan = plan_minority_khmer_edits(&read, &[("ខ".into(), (40, 10, 10, 20))], None, &|| false);
+    assert!(plan.edits.is_empty());
+    assert!(plan.apply(&mut read).is_none());
     assert_eq!(read.content, "Right ក\n\nLeft ក");
     let elements = &read.ocr_internal_document.as_ref().unwrap().elements;
     assert_eq!(

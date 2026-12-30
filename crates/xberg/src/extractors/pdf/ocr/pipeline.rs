@@ -4974,15 +4974,16 @@ impl MixedOcrContext<'_> {
         {
             plan.apply(extraction_result, limits.cancelled);
         }
-        if let Some((additions, leading)) = khmer
-            && let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
+        if let Some((additions, leading)) = khmer {
+            let plan = super::layer_token_recovery::plan_minority_khmer_edits(
                 extraction_result,
                 &additions,
                 leading,
                 limits.cancelled,
-            )
-        {
-            self.leading_khmer_rows.insert(page_number, rows);
+            );
+            if let Some(rows) = plan.apply(extraction_result) {
+                self.leading_khmer_rows.insert(page_number, rows);
+            }
         }
     }
 
