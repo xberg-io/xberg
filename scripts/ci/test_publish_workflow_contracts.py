@@ -2168,7 +2168,7 @@ def test_xberg_unit_artifacts_are_reclaimed_before_workspace_tests() -> None:
 
 
 def test_rust_unit_shards_cover_every_phase_and_integration_slice_once_per_os() -> None:
-    workflow_text = (WORKFLOW.parent / "ci-rust.yaml").read_text()
+    workflow_text = (WORKFLOW.parent / "ci-rust-execution.yaml").read_text()
     jobs = yaml.safe_load(workflow_text)["jobs"]
     legs = jobs["rust-tests"]["strategy"]["matrix"]["include"]
     assert legs, "the rust-tests matrix lists no legs"
@@ -2205,7 +2205,7 @@ def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
     assert len(re.findall(r"#\[tokio::test\]", regression)) == 4
     sources = (
         (RUST_UNIT_SCRIPT.read_text(), "xberg_test_features"),
-        ((WORKFLOW.parent / "ci-rust.yaml").read_text(), "features"),
+        ((WORKFLOW.parent / "ci-rust-execution.yaml").read_text(), "features"),
     )
     checked = 0
     for system, machine in (("Linux", "x86_64"), ("Linux", "aarch64"), ("Darwin", "arm64")):
@@ -2559,9 +2559,7 @@ def test_direct_pubdev_requires_same_dry_run_proof_before_publishing() -> None:
         "TAG": "${{ github.ref_name }}",
     }
 
-    [parent_gate] = [
-        step for step in release_jobs(WORKFLOW)["prepare"]["steps"] if step.get("name") == gate["name"]
-    ]
+    [parent_gate] = [step for step in release_jobs(WORKFLOW)["prepare"]["steps"] if step.get("name") == gate["name"]]
     # The stubbed parent tests exercise this exact inline Bash body in both workflows.
     assert gate["shell"] == parent_gate["shell"]
     assert gate["run"] == parent_gate["run"]
@@ -2719,7 +2717,7 @@ def test_swift_package_build_preserves_selective_callback_symbol_lookup() -> Non
 
 
 def test_memory_heavy_e2e_native_builds_use_thin_lto() -> None:
-    workflow = (WORKFLOW.parent / "ci-e2e.yaml").read_text()
+    workflow = (WORKFLOW.parent / "ci-e2e-execution.yaml").read_text()
     job = job_block(workflow, "e2e-tests")
     environment = re.search(r"(?ms)^    env:\n(.*?)(?=^    \S)", job)
     assert environment is not None, "e2e job does not configure the nested JNI Cargo build"
@@ -2845,7 +2843,7 @@ def test_dart_e2e_freshness_resolves_package_language_version() -> None:
 
 
 def test_tract_parity_step_requires_the_saved_graph_bit_identity_test_by_name() -> None:
-    workflow = (WORKFLOW.parent / "ci-rust.yaml").read_text()
+    workflow = (WORKFLOW.parent / "ci-rust-execution.yaml").read_text()
     step = workflow.split("- name: Run tract/ORT parity tests", 1)[1].split("\n      - ", 1)[0]
     test = "saved_layout_graphs_reproduce_online_outputs_bit_for_bit"
     source = Path(__file__).parents[2] / "crates/xberg/src/inference/ort/optimized/tests.rs"
@@ -2856,7 +2854,7 @@ def test_tract_parity_step_requires_the_saved_graph_bit_identity_test_by_name() 
 
 
 def test_rust_ci_step_names_show_the_features_the_step_runs() -> None:
-    workflow = (WORKFLOW.parent / "ci-rust.yaml").read_text()
+    workflow = (WORKFLOW.parent / "ci-rust-execution.yaml").read_text()
     feature = r'--features "?(\$\{\{ matrix\.(\w+) \}\}|[^"\s]+)'
     checked = 0
     for job in re.split(r"(?m)^(?=  [\w-]+:$)", workflow):
@@ -2914,7 +2912,7 @@ def test_caption_ci_selects_its_locked_python_without_changing_the_baseline() ->
 
 
 def test_standalone_sceptre_ort_ci_checks_its_independent_feature_closure() -> None:
-    workflow = (WORKFLOW.parent / "ci-rust.yaml").read_text()
+    workflow = (WORKFLOW.parent / "ci-rust-execution.yaml").read_text()
     job = job_block(workflow, "narrow-feature-legs")
     # scripts/ci/rust/test_feature_matrix.py checks the legs themselves, the Sceptre ORT one included. ~keep
     assert "      matrix: ${{ fromJSON(needs.feature-matrix.outputs.matrix) }}\n" in job
@@ -3407,7 +3405,9 @@ def test_windows_ruby_build_selects_wrapper_features_from_release_source() -> No
         if "actions/checkout@" in step.get("uses", "")
         and step["with"].get("ref") == "${{ needs.prepare.outputs.checkout_ref }}"
     ]
-    [select] = [index for index, step in enumerate(steps) if step.get("name") == "Select Windows GNU Ruby wrapper features"]
+    [select] = [
+        index for index, step in enumerate(steps) if step.get("name") == "Select Windows GNU Ruby wrapper features"
+    ]
     [build] = [index for index, step in enumerate(steps) if "xberg-io/actions/build-ruby-gem@" in step.get("uses", "")]
     [tools] = [index for index, step in enumerate(steps) if step.get("name") == "Checkout Ruby release tools"]
     helper = "scripts/ci/select-ruby-windows-features.py"
@@ -3432,8 +3432,15 @@ def test_windows_ruby_build_selects_wrapper_features_from_release_source() -> No
         env_file = tmp_path / "github_env"
         required = windows["ruby_required_features"].split(",")
         legacy = [
-            "office", "paddle-ocr-types", "presets", "quality", "reranker-presets",
-            "sparse-embedding-presets", "transcription-types", "tree-sitter", "xml",
+            "office",
+            "paddle-ocr-types",
+            "presets",
+            "quality",
+            "reranker-presets",
+            "sparse-embedding-presets",
+            "transcription-types",
+            "tree-sitter",
+            "xml",
         ]
         declared = tomllib.loads(current)["features"]
         historical_names = (declared.keys() - {"static-embeddings"}) | set(legacy)
