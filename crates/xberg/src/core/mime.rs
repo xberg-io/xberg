@@ -10,7 +10,7 @@ use crate::security::SecurityLimits;
 use crate::{Result, XbergError};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -1433,6 +1433,11 @@ pub(crate) fn detect_or_validate_bytes(
             let from_content = detect_mime_type_from_bytes_with_limits(content, limits);
             match (extension, from_content) {
                 (Some(extension), Ok(content_mime)) => {
+                    if is_email_mbox_mismatch(&extension, &content_mime)
+                        && is_single_mbox_message(std::io::Cursor::new(content), limits)
+                    {
+                        return validate_mime_type(&extension);
+                    }
                     prefer_content_mime(&extension, &content_mime, filename.map(Path::new))
                 }
                 (Some(extension), Err(_)) => validate_mime_type(&extension),
@@ -1572,6 +1577,10 @@ fn magic_override(
     limits: &SecurityLimits,
 ) -> Option<String> {
     let from_magic = detect_mime_type_from_file_content(file, PackageInspection::FullArchive, limits)?;
+
+    if is_email_mbox_mismatch(extension_mime, &from_magic) && is_single_mbox_file(file, limits) {
+        return None;
+    }
 
     #[cfg(feature = "tree-sitter")]
     if is_plain_graphviz_dot(Some(_path), &from_magic) {
@@ -2154,6 +2163,83 @@ pub(crate) fn is_mbox_envelope(line: &[u8]) -> bool {
         last = field;
     }
     count >= 7 && has_time && last.len() == 4 && last.iter().all(u8::is_ascii_digit)
+}
+
+/// A named EML may carry a single Unix envelope, which is also valid mbox content.
+fn is_email_mbox_mismatch(extension_mime: &str, content_mime: &str) -> bool {
+    extension_mime == "message/rfc822" && content_mime == "application/mbox"
+}
+
+pub(crate) fn is_mboxrd_quoted_line(line: &[u8]) -> bool {
+    let quotes = line.iter().take_while(|byte| **byte == b'>').count();
+    quotes > 0 && line[quotes..].starts_with(b"From ")
+}
+
+/// Keep the mailbox route for mboxrd quoting and ambiguous or incomplete scans. ~keep
+fn is_single_mbox_message(mut reader: impl BufRead, limits: &SecurityLimits) -> bool {
+    let mut prefix = Vec::with_capacity(MIME_SNIFF_LENGTH);
+    let mut truncated = false;
+    let mut bytes_read = 0usize;
+    let mut lines_read = 0usize;
+    let mut in_body = false;
+    loop {
+        let buffer = match reader.fill_buf() {
+            Ok(buffer) => buffer,
+            Err(_) => return false,
+        };
+        if buffer.is_empty() && prefix.is_empty() && !truncated {
+            return lines_read > 0;
+        }
+        let eof = buffer.is_empty();
+        let available = &buffer[..buffer.len().min(limits.max_archive_size.saturating_sub(bytes_read))];
+        if !eof && available.is_empty() {
+            return false;
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let line_len = newline.unwrap_or(available.len());
+        let keep = line_len.min(MIME_SNIFF_LENGTH - prefix.len());
+        prefix.extend_from_slice(&available[..keep]);
+        truncated |= keep < line_len;
+        let consumed = line_len + usize::from(newline.is_some());
+        bytes_read += consumed;
+        reader.consume(consumed);
+
+        if newline.is_some() || eof {
+            if lines_read >= limits.max_iterations {
+                return false;
+            }
+            if lines_read == 0 {
+                if truncated || !is_mbox_envelope(&prefix) {
+                    return false;
+                }
+            } else if (truncated && prefix.starts_with(b"From ")) || (!truncated && is_mbox_envelope(&prefix)) {
+                return false;
+            } else if in_body {
+                if is_mboxrd_quoted_line(&prefix) || (truncated && prefix.starts_with(b">")) {
+                    return false;
+                }
+            } else if !truncated && prefix.trim_ascii().is_empty() {
+                in_body = true;
+            }
+            lines_read += 1;
+            if eof {
+                return true;
+            }
+            prefix.clear();
+            truncated = false;
+        }
+    }
+}
+
+fn is_single_mbox_file(file: &mut std::fs::File, limits: &SecurityLimits) -> bool {
+    let Ok(position) = file.stream_position() else {
+        return false;
+    };
+    if file.seek(SeekFrom::Start(0)).is_err() {
+        return false;
+    }
+    let single = is_single_mbox_message(BufReader::new(&mut *file), limits);
+    file.seek(SeekFrom::Start(position)).is_ok() && single
 }
 
 /// Require a mail header after the envelope when sniffing unnamed input.
@@ -4810,6 +4896,211 @@ mod tests {
         .unwrap();
 
         assert_eq!(detected, PLAIN_TEXT_MIME_TYPE);
+    }
+
+    #[test]
+    fn named_eml_with_one_envelope_keeps_email_but_multiple_messages_keep_mbox() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let first = "From alice@example.org Sat Jan  1 00:00:00 2022\r\nFrom: Alice <alice@example.org>\r\nSubject: First\r\n\r\n";
+        let second = "From bob@example.org Sun Jan  2 00:00:00 2022\r\nFrom: Bob <bob@example.org>\r\nSubject: Second\r\n\r\nSecond body\r\n";
+        // Put the second envelope beyond the file sniff window.
+        let single = format!("{first}{}\r\n>Ordinary quote\r\n", "x".repeat(MIME_SNIFF_LENGTH * 2));
+        let quoted = format!("{single}>From quoted message\r\n");
+        let multiple = format!("{single}{second}");
+        let directory = tempdir().unwrap();
+        let limits = SecurityLimits::default();
+        for (name, content, policy, explicit, expected) in [
+            (
+                "single.eml",
+                single.as_str(),
+                MimeDetectionPolicy::PreferContent,
+                None,
+                "message/rfc822",
+            ),
+            (
+                "quoted.eml",
+                quoted.as_str(),
+                MimeDetectionPolicy::PreferContent,
+                None,
+                "application/mbox",
+            ),
+            (
+                "multiple.eml",
+                multiple.as_str(),
+                MimeDetectionPolicy::PreferContent,
+                None,
+                "application/mbox",
+            ),
+            (
+                "single.mbox",
+                single.as_str(),
+                MimeDetectionPolicy::PreferContent,
+                None,
+                "application/mbox",
+            ),
+            (
+                "single.eml",
+                single.as_str(),
+                MimeDetectionPolicy::ContentOnly,
+                None,
+                "application/mbox",
+            ),
+            (
+                "multiple.eml",
+                multiple.as_str(),
+                MimeDetectionPolicy::TrustExtension,
+                None,
+                "message/rfc822",
+            ),
+            (
+                "multiple.eml",
+                multiple.as_str(),
+                MimeDetectionPolicy::PreferContent,
+                Some("message/rfc822"),
+                "message/rfc822",
+            ),
+            (
+                "single.eml",
+                single.as_str(),
+                MimeDetectionPolicy::PreferContent,
+                Some("application/mbox"),
+                "application/mbox",
+            ),
+        ] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            let mut file = File::open(&path).unwrap();
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, explicit, policy, &limits).unwrap(),
+                expected
+            );
+            assert_eq!(
+                detect_or_validate_bytes(content.as_bytes(), Some(name), explicit, policy, &limits).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[cfg(all(feature = "email", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn named_eml_with_mboxrd_quoting_retains_mailbox_unescaping() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("quoted.eml");
+        let content = b"From alice@example.org Sat Jan  1 00:00:00 2022\r\n\
+From: Alice <alice@example.org>\r\n\
+Subject: First\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+>From a quoted mailbox line\r\n";
+        std::fs::write(&path, content).unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            output_format: crate::core::config::OutputFormat::Plain,
+            ..Default::default()
+        };
+        let document = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .unwrap();
+        assert_eq!(document.mime_type, "application/mbox");
+        assert!(document.content.contains("From a quoted mailbox line"));
+        assert!(!document.content.contains(">From a quoted mailbox line"));
+    }
+
+    #[cfg(all(feature = "email", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn named_eml_with_a_unix_envelope_uses_the_email_extractor() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("message.eml");
+        let content = b"From alice@example.org Sat Jan  1 00:00:00 2022\r\n\
+From: Alice Example <alice@example.org>\r\n\
+To: Bob <bob@example.org>\r\n\
+Subject: First\r\n\
+MIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=part\r\n\
+\r\n\
+--part\r\n\
+Content-Type: text/html; charset=utf-8\r\n\
+\r\n\
+<h1>Sample heading</h1><p>Body marker</p>\r\n\
+--part\r\n\
+Content-Type: text/plain; name=notes.txt\r\n\
+Content-Disposition: attachment; filename=notes.txt\r\n\
+\r\n\
+Attachment marker\r\n\
+--part--\r\n";
+        std::fs::write(&path, content).unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            max_archive_depth: 1,
+            ..Default::default()
+        };
+        let document = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .unwrap();
+        assert_eq!(document.mime_type, "message/rfc822");
+        assert!(document.content.contains("Sample heading"));
+        assert!(document.content.contains("Body marker"));
+        assert!(document.content.contains("Alice Example"));
+        assert!(document.content.contains("alice@example.org"));
+        assert!(document.content.contains("Attachments:"));
+        assert!(document.content.contains("notes.txt"));
+        assert!(document.content.contains("Attachment marker"));
+        assert_eq!(document.metadata.subject.as_deref(), Some("First"));
+        assert_eq!(document.metadata.authors, Some(vec!["Alice Example".to_string()]));
+        let Some(crate::types::FormatMetadata::Email(email)) = document.metadata.format.as_ref() else {
+            panic!("expected email metadata");
+        };
+        assert_eq!(email.from_name.as_deref(), Some("Alice Example"));
+        assert_eq!(email.from_email.as_deref(), Some("alice@example.org"));
+        assert_eq!(email.to_emails, vec!["bob@example.org"]);
+        assert_eq!(email.attachments, vec!["notes.txt"]);
+        let children = &document.children;
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].path, "notes.txt");
+        assert!(children[0].result.content.contains("Attachment marker"));
+    }
+
+    #[test]
+    fn named_eml_keeps_mbox_when_the_full_scan_exceeds_limits_or_is_ambiguous() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let head = "From alice@example.org Sat Jan  1 00:00:00 2022\nFrom: Alice\nSubject: First\n\n";
+        let overlong_envelope = format!(
+            "{head}From {} Sat Jan  1 00:00:00 2022\n",
+            "x".repeat(MIME_SNIFF_LENGTH)
+        );
+        let oversized = format!("{head}{}", "x".repeat(MIME_SNIFF_LENGTH));
+        let directory = tempdir().unwrap();
+        for (content, limits) in [
+            (overlong_envelope, SecurityLimits::default()),
+            (
+                oversized,
+                SecurityLimits {
+                    max_archive_size: MIME_SNIFF_LENGTH,
+                    ..SecurityLimits::default()
+                },
+            ),
+        ] {
+            let path = directory.path().join("message.eml");
+            std::fs::write(&path, &content).unwrap();
+            let mut file = File::open(&path).unwrap();
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, None, MimeDetectionPolicy::PreferContent, &limits).unwrap(),
+                "application/mbox"
+            );
+            assert_eq!(
+                detect_or_validate_bytes(
+                    content.as_bytes(),
+                    Some("message.eml"),
+                    None,
+                    MimeDetectionPolicy::PreferContent,
+                    &limits
+                )
+                .unwrap(),
+                "application/mbox"
+            );
+        }
     }
 
     #[test]

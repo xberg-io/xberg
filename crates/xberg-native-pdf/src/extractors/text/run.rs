@@ -372,7 +372,8 @@ impl<'doc> TextExtractor<'doc> {
                 },
             )
         };
-        self.placed_paint.finish_cover_replay(matches!(&completed, Ok(true)) && execution.is_ok());
+        self.placed_paint
+            .finish_cover_replay(matches!(&completed, Ok(true)) && execution.is_ok());
         execution?;
         completed
     }
@@ -448,7 +449,10 @@ impl<'doc> TextExtractor<'doc> {
             && !bytes.is_empty()
             && self.state_stack.current().text_wmode == 0
             && self.tj_span_buffer.as_ref().is_none_or(|buffer| buffer.is_empty())
-            && self.marked_content_stack.iter().all(|scope| scope.actual_text.is_none())
+            && self
+                .marked_content_stack
+                .iter()
+                .all(|scope| scope.actual_text.is_none())
             && self.cached_current_font.as_ref().is_some_and(|font| {
                 if !matches!(font.subtype.as_str(), "Type1" | "TrueType") {
                     return false;

@@ -7,6 +7,7 @@ use super::tall_geometry::{StripLimits, plan_strips};
 use crate::cancellation::CancellationToken;
 use crate::core::config::{ExtractionConfig, OcrConfig};
 use crate::extractors::image::optional_read_failed;
+use crate::extractors::pdf::reconcile::span_edit::{OcrSourceAnnotation, SpanEdit};
 use crate::ocr_receipt::psm_value;
 use crate::plugins::{OcrBackend, OcrPageRead, set::PluginSet};
 use crate::types::{ExtractedDocument, ProcessingWarning};
@@ -260,10 +261,8 @@ pub(in crate::extractors::pdf) fn with_document_region_ocr_budget(
 /// the page text or the ownership inventory used by later reconciliation.
 #[derive(Default)]
 pub(super) struct AnchoredPlan {
-    insertion: Option<crate::types::internal::OcrGapInsertion>,
-    panel_order: Option<crate::types::internal::OcrPanelOrder>,
-    replacements: Option<Vec<(usize, String, String)>>,
-    read_error: Option<crate::XbergError>,
+    pub(super) edits: Vec<SpanEdit>,
+    pub(super) read_error: Option<crate::XbergError>,
 }
 
 pub(super) async fn plan_anchored_occurrences(
@@ -364,77 +363,73 @@ pub(super) async fn plan_anchored_occurrences(
         None
     };
     Ok(AnchoredPlan {
-        insertion,
-        panel_order,
-        replacements: edits,
+        edits: selected
+            .ocr_internal_document
+            .as_ref()
+            .map_or_else(Vec::new, |document| {
+                anchored_span_edits(document, insertion, panel_order, edits)
+            }),
         read_error: attempt.read_error.into_inner(),
     })
 }
 
-impl AnchoredPlan {
-    pub(super) fn apply(self, selected: &mut ExtractedDocument) {
-        let Self {
-            insertion,
-            panel_order,
-            replacements,
-            read_error,
-        } = self;
-        if let Some(insertion) = insertion
-            && let Some(doc) = selected.ocr_internal_document.as_mut()
-        {
-            let id = insertion.anchors[1][0];
-            let mut matches = doc
-                .elements
-                .iter_mut()
-                .flat_map(|element| &mut element.ocr_source_spans)
-                .filter(|span| span.occurrence == id);
-            if let Some(owner) = matches.next()
-                && matches.next().is_none()
-            {
-                owner.insertion = Some(insertion);
-            }
-        }
-        if let Some(order) = panel_order
-            && let Some(doc) = selected.ocr_internal_document.as_mut()
-        {
-            let mut matches = doc
-                .elements
-                .iter_mut()
-                .flat_map(|element| &mut element.ocr_source_spans)
-                .filter(|span| span.occurrence == order.panel[2]);
-            if let Some(owner) = matches.next()
-                && matches.next().is_none()
-            {
-                owner.panel_order = Some(order);
-            }
-        }
-        if let Some(edits) = replacements
-            && let Some(doc) = selected.ocr_internal_document.as_mut()
-            && edits.iter().all(|(id, _, _)| {
-                doc.elements
-                    .iter()
-                    .flat_map(|element| &element.ocr_source_spans)
-                    .filter(|span| span.occurrence == *id)
-                    .count()
-                    == 1
-            })
-        {
-            let edit_count = edits.len();
-            for (id, expected, replacement) in edits {
-                if let Some(owner) = doc
-                    .elements
-                    .iter_mut()
-                    .flat_map(|element| &mut element.ocr_source_spans)
-                    .find(|span| span.occurrence == id)
-                {
-                    owner.replacement = Some((expected, replacement, edit_count));
-                }
-            }
-        }
-        if let Some(error) = read_error.as_ref() {
-            optional_read_failed(&mut selected.processing_warnings, "source strips", error);
-        }
+fn unique_source_span(document: &crate::types::internal::InternalDocument, id: usize) -> Option<(usize, usize)> {
+    let mut owners = document.elements.iter().enumerate().flat_map(|(element, value)| {
+        value
+            .ocr_source_spans
+            .iter()
+            .enumerate()
+            .filter_map(move |(span, value)| (value.occurrence == id).then_some((element, span)))
+    });
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
+}
+
+fn anchored_span_edits(
+    document: &crate::types::internal::InternalDocument,
+    insertion: Option<crate::types::internal::OcrGapInsertion>,
+    panel_order: Option<crate::types::internal::OcrPanelOrder>,
+    replacements: Option<Vec<(usize, String, String)>>,
+) -> Vec<SpanEdit> {
+    let mut edits = Vec::new();
+    if let Some(insertion) = insertion
+        && let Some((element, span)) = unique_source_span(document, insertion.anchors[1][0])
+    {
+        edits.push(SpanEdit::AnnotateSourceSpan {
+            element,
+            span,
+            annotation: OcrSourceAnnotation::Gap(insertion),
+        });
     }
+    if let Some(order) = panel_order
+        && let Some((element, span)) = unique_source_span(document, order.panel[2])
+    {
+        edits.push(SpanEdit::AnnotateSourceSpan {
+            element,
+            span,
+            annotation: OcrSourceAnnotation::PanelOrder(order),
+        });
+    }
+    if let Some(replacements) = replacements {
+        let count = replacements.len();
+        let replacement_edits: Option<Vec<_>> = replacements
+            .into_iter()
+            .map(|(id, expected, replacement)| {
+                let (element, span) = unique_source_span(document, id)?;
+                Some(SpanEdit::AnnotateSourceSpan {
+                    element,
+                    span,
+                    annotation: OcrSourceAnnotation::Replacement {
+                        expected,
+                        replacement,
+                        count,
+                    },
+                })
+            })
+            .collect();
+        edits.extend(replacement_edits.into_iter().flatten());
+    }
+    edits
 }
 
 #[cfg(test)]
@@ -758,7 +753,10 @@ async fn recover(
             else {
                 return Ok(None);
             };
-            if !replacement.into_iter().all(|part| output.add(part)) {
+            if !replacement
+                .into_iter()
+                .all(|part| output.add(part, reader.builtin_tesseract))
+            {
                 return Ok(None);
             }
             continue;
@@ -766,7 +764,7 @@ async fn recover(
         if !ink_rows.is_empty() {
             output.complete_source_rows &= certified;
         }
-        if !output.add(result.document) {
+        if !output.add(result, reader.builtin_tesseract) {
             return Ok(None);
         }
     }
@@ -1176,6 +1174,10 @@ struct RecognitionQuality {
 
 impl RecognitionQuality {
     fn from_result(result: &ExtractedDocument) -> Option<Self> {
+        Self::from_result_with_psm(result, None)
+    }
+
+    fn from_result_with_psm(result: &ExtractedDocument, native_psm: Option<i32>) -> Option<Self> {
         let metadata = &result.metadata.additional;
         let words = super::word_count_of(metadata)?;
         // A standalone picture keeps an `Image` format record and reports the OCR PSM in
@@ -1189,10 +1191,10 @@ impl RecognitionQuality {
             })
         };
         let psm = match result.metadata.format.as_ref() {
-            Some(crate::types::FormatMetadata::Ocr(format)) => format.psm,
+            Some(crate::types::FormatMetadata::Ocr(format)) => native_psm.unwrap_or(format.psm),
             // A standalone picture records its format after the OCR read and keeps the
             // PSM in additional metadata. ~keep
-            Some(crate::types::FormatMetadata::Image(_)) | None => additional_psm()?,
+            Some(crate::types::FormatMetadata::Image(_)) | None => native_psm.or_else(additional_psm)?,
             _ => return None,
         };
         // A page read may return no words at all. The strips still need its PSM, and an
@@ -1238,7 +1240,11 @@ struct TextAccumulator {
 }
 
 impl TextAccumulator {
-    fn add(&mut self, result: ExtractedDocument) -> bool {
+    fn add(&mut self, read: OcrPageRead, builtin_tesseract: bool) -> bool {
+        // Only the built-in backend supplies the effective engine mode. Custom reads keep their
+        // format-metadata contract even when the adapter parsed a PSM from additional metadata.
+        let native_psm = if builtin_tesseract { read.psm } else { None };
+        let result = read.document;
         let text = result.content.trim();
         if text.is_empty()
             || !result.tables.is_empty()
@@ -1266,7 +1272,7 @@ impl TextAccumulator {
         {
             return false;
         }
-        let Some(quality) = RecognitionQuality::from_result(&result) else {
+        let Some(quality) = RecognitionQuality::from_result_with_psm(&result, native_psm) else {
             return false;
         };
         let Some(total_words) = self.words.checked_add(quality.words) else {
@@ -1325,11 +1331,15 @@ mod tests {
             }),
             ..Default::default()
         };
-        let plan = || AnchoredPlan {
-            replacements: Some(vec![(1, "a".into(), "A".into()), (2, "b".into(), "B".into())]),
-            ..Default::default()
+        let plan = |read: &ExtractedDocument| {
+            anchored_span_edits(
+                read.ocr_internal_document.as_ref().expect("internal document"),
+                None,
+                None,
+                Some(vec![(1, "a".into(), "A".into()), (2, "b".into(), "B".into())]),
+            )
         };
-        plan().apply(&mut read);
+        assert!(plan(&read).is_empty());
         let document = read.ocr_internal_document.as_mut().expect("internal document");
         assert!(
             document.elements[0]
@@ -1338,7 +1348,24 @@ mod tests {
                 .all(|span| span.replacement.is_none())
         );
         document.elements[0].ocr_source_spans.pop();
-        plan().apply(&mut read);
+        let edits = plan(&read);
+        assert!(matches!(
+            edits.as_slice(),
+            [
+                SpanEdit::AnnotateSourceSpan {
+                    element: 0,
+                    span: 0,
+                    ..
+                },
+                SpanEdit::AnnotateSourceSpan {
+                    element: 0,
+                    span: 1,
+                    ..
+                }
+            ]
+        ));
+        use crate::extractors::pdf::reconcile::span_edit::{ReadSurfaces, apply};
+        apply(ReadSurfaces::of(&mut read), edits);
         let element = &read.ocr_internal_document.as_ref().expect("internal document").elements[0];
         assert_eq!(element.text, "unchanged");
         assert_eq!(
@@ -1349,6 +1376,58 @@ mod tests {
             element.ocr_source_spans[1].replacement,
             Some(("b".into(), "B".into(), 2))
         );
+    }
+
+    #[test]
+    fn anchored_span_edits_preserve_all_annotations_on_one_owner() {
+        use crate::extractors::pdf::reconcile::span_edit::{ReadSurfaces, apply};
+        use crate::types::internal::{
+            ElementKind, InternalDocument, InternalElement, OcrGapInsertion, OcrPanelOrder, OcrSourceSpan,
+        };
+
+        let mut element = InternalElement::text(ElementKind::Paragraph, "body", 0);
+        element.ocr_source_spans.push(OcrSourceSpan {
+            owner: element.id.clone(),
+            occurrence: 3,
+            replacement: None,
+            insertion: None,
+            panel_order: None,
+            source: 0..4,
+            destination: 0,
+        });
+        let document = InternalDocument {
+            elements: vec![element],
+            ..Default::default()
+        };
+        let gap = OcrGapInsertion {
+            anchors: [[1, 2], [3, 4]],
+            text: "gap".into(),
+        };
+        let order = OcrPanelOrder {
+            heading: [5, 6],
+            panel: [1, 2, 3, 4, 7],
+        };
+        let edits = anchored_span_edits(
+            &document,
+            Some(gap.clone()),
+            Some(order.clone()),
+            Some(vec![(3, "body".into(), "replacement".into())]),
+        );
+        assert_eq!(edits.len(), 3);
+        let mut read = ExtractedDocument {
+            content: "body".into(),
+            ocr_internal_document: Some(document),
+            ..Default::default()
+        };
+        apply(ReadSurfaces::of(&mut read), edits);
+        let element = &read.ocr_internal_document.as_ref().expect("internal document").elements[0];
+        let owner = &element.ocr_source_spans[0];
+        assert_eq!(owner.insertion.as_ref(), Some(&gap));
+        assert_eq!(owner.panel_order.as_ref(), Some(&order));
+        assert_eq!(owner.replacement, Some(("body".into(), "replacement".into(), 1)));
+        assert_eq!(owner.source, 0..4);
+        assert_eq!(element.text, "body");
+        assert_eq!(read.content, "body");
     }
 
     const TALL_FIXTURE: &[u8] = include_bytes!(concat!(
@@ -1369,7 +1448,7 @@ mod tests {
             complete_source_rows: true,
             ..Default::default()
         };
-        assert!(recovered.add(recognized(content, 95.0, invalid, words)));
+        assert!(recovered.add(recognized(content, 95.0, invalid, words).into(), false));
         recovered
     }
 
@@ -1444,13 +1523,38 @@ mod tests {
         let invalid_words = recognized("The clean original xzzz yyzz", 98.0, 0.4, 5);
         for candidate in [low_confidence, invalid_words] {
             let mut recovered = TextAccumulator::default();
-            assert!(recovered.add(candidate));
+            assert!(recovered.add(candidate.into(), false));
             assert!(!should_replace(
                 &original.content,
                 RecognitionQuality::from_result(&original).unwrap(),
                 &recovered
             ));
         }
+    }
+
+    #[test]
+    fn strip_accumulation_uses_native_mode_and_preserves_legacy_mode() {
+        let strip = |text, psm| OcrPageRead {
+            document: recognized(text, 95.0, 0.0, 2),
+            processed_size: None,
+            psm,
+        };
+        let mut native = TextAccumulator::default();
+        assert!(native.add(strip("first strip", Some(6)), true));
+        assert!(!native.add(strip("different mode", Some(11)), true));
+        assert!(native.add(strip("second strip", Some(6)), true));
+        assert_eq!(native.text, "first strip\n\nsecond strip");
+        assert_eq!(native.psm, Some(6));
+
+        let mut legacy = TextAccumulator::default();
+        assert!(legacy.add(strip("first strip", Some(6)), false));
+        assert!(legacy.add(strip("second strip", Some(11)), false));
+        assert_eq!(legacy.text, native.text);
+        assert_eq!(legacy.psm, Some(11));
+
+        let mut without_receipt = TextAccumulator::default();
+        assert!(without_receipt.add(strip("first strip", None), true));
+        assert_eq!(without_receipt.psm, Some(11));
     }
 
     #[test]
@@ -1461,7 +1565,7 @@ mod tests {
             .additional
             .insert(Cow::Borrowed("word_iterator_skipped_count"), 1.into());
         let mut recovered = TextAccumulator::default();
-        assert!(!recovered.add(result));
+        assert!(!recovered.add(result.into(), false));
         assert!(recovered.text.is_empty());
     }
 
@@ -1469,7 +1573,7 @@ mod tests {
     fn uncounted_extra_words_in_downscaled_text_do_not_veto_better_strips() {
         let original = recognized(&repeated_words("garbage", 728), 39.0, 0.0, 347);
         let mut recovered = TextAccumulator::default();
-        assert!(recovered.add(recognized(&repeated_words("source", 440), 95.0, 0.0, 440)));
+        assert!(recovered.add(recognized(&repeated_words("source", 440), 95.0, 0.0, 440).into(), false));
         assert!(
             should_replace(
                 &original.content,
@@ -1489,7 +1593,7 @@ mod tests {
             complete_source_rows: true,
             ..Default::default()
         };
-        assert!(accepted.add(recognized(&candidate_text, 95.0, 0.061, 440)));
+        assert!(accepted.add(recognized(&candidate_text, 95.0, 0.061, 440).into(), false));
         assert!(should_replace(
             &original.content,
             RecognitionQuality::from_result(&original).unwrap(),
@@ -1509,7 +1613,7 @@ mod tests {
             complete_source_rows: true,
             ..Default::default()
         };
-        assert!(low_confidence.add(recognized(&candidate_text, 84.0, 0.061, 440)));
+        assert!(low_confidence.add(recognized(&candidate_text, 84.0, 0.061, 440).into(), false));
         assert!(
             !should_replace(
                 &original.content,
@@ -1714,8 +1818,8 @@ mod tests {
             message: Cow::Borrowed("original diagnostic"),
         });
         let mut recovered = TextAccumulator::default();
-        assert!(recovered.add(recognized("The clean original", 94.0, 0.0, 3)));
-        assert!(recovered.add(recognized("has more words", 96.0, 0.0, 3)));
+        assert!(recovered.add(recognized("The clean original", 94.0, 0.0, 3).into(), false));
+        assert!(recovered.add(recognized("has more words", 96.0, 0.0, 3).into(), false));
         assert!(should_replace(
             &original.content,
             RecognitionQuality::from_result(&original).unwrap(),

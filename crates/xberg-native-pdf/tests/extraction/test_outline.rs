@@ -2,9 +2,8 @@
 //!
 //! Does very basic testing of outline parsing.
 
-use xberg_native_pdf::document::PdfDocument;
-use xberg_native_pdf::outline::Destination::PageIndex;
-use xberg_native_pdf::outline::OutlineItem;
+use xberg_native_pdf::Destination::PageIndex;
+use xberg_native_pdf::{OutlineItem, PdfDocument};
 
 const SIMPLE_PDF_PATH: &str = "tests/fixtures/simple.pdf";
 const OUTLINE_PDF_PATH: &str = "tests/fixtures/outline.pdf";

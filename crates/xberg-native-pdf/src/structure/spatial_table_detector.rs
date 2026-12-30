@@ -3668,6 +3668,21 @@ struct GridCells {
     cells_are_intersections: bool,
 }
 
+/// A connected group of ruled cells with ordered grid boundaries.
+#[cfg_attr(test, derive(Debug))]
+struct IntersectionTableGroup {
+    cells: Vec<IntersectionCell>,
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+    num_cols: usize,
+}
+
+/// Reading-order rows and the source span indices of their cells.
+struct AssignedIntersectionRows {
+    rows: Vec<TableRow>,
+    cell_span_indices: Vec<Vec<Vec<usize>>>,
+}
+
 fn detect_intersections(
     spans: &[TextSpan],
     lines: &[crate::elements::PathContent],
@@ -3693,11 +3708,19 @@ fn detect_intersection_tables(
 
     let mut tables = Vec::new();
     let mut closed_box_groups: Vec<[f32; 4]> = Vec::new();
-    for (group_cells, xs, ys, num_cols) in &groups {
+    for IntersectionTableGroup {
+        cells: group_cells,
+        xs,
+        ys,
+        num_cols,
+    } in &groups
+    {
         #[cfg(test)]
         header_source_diagnostic::grid(group_cells, xs, ys, v_edges, cells_are_intersections);
-        let Some((mut table_rows, mut row_cell_span_indices)) =
-            assign_spans_to_intersection_grid(group_cells, xs, ys, *num_cols, spans, v_edges, cells_are_intersections)
+        let Some(AssignedIntersectionRows {
+            rows: mut table_rows,
+            cell_span_indices: mut row_cell_span_indices,
+        }) = assign_spans_to_intersection_grid(group_cells, xs, ys, *num_cols, spans, v_edges, cells_are_intersections)
         else {
             continue;
         };
@@ -3805,7 +3828,7 @@ fn build_grid_from_lines(
     spans: &[TextSpan],
     text_centers: &[(f32, f32)],
     config: &TableDetectionConfig,
-) -> (Vec<(Vec<IntersectionCell>, Vec<f32>, Vec<f32>, usize)>, Vec<Edge>, bool) {
+) -> (Vec<IntersectionTableGroup>, Vec<Edge>, bool) {
     let (h_edges, v_edges) = extract_edges(lines);
     let grid = build_grid_cells(h_edges, v_edges, spans, text_centers);
     (
@@ -3898,12 +3921,8 @@ fn build_grid_cells(
     }
 }
 
-/// Rest of step 4: the cell groups a configuration accepts, each as a
-/// `(group_cells, xs, ys, num_cols)` tuple with its grid boundaries.
-fn table_groups_from_cells(
-    grid: &GridCells,
-    config: &TableDetectionConfig,
-) -> Vec<(Vec<IntersectionCell>, Vec<f32>, Vec<f32>, usize)> {
+/// Rest of step 4: the cell groups a configuration accepts, with their grid boundaries.
+fn table_groups_from_cells(grid: &GridCells, config: &TableDetectionConfig) -> Vec<IntersectionTableGroup> {
     let cells = &grid.cells;
     if cells.is_empty() {
         return Vec::new();
@@ -3950,7 +3969,12 @@ fn table_groups_from_cells(
             continue;
         }
 
-        result.push((group_cells, xs, ys, num_cols));
+        result.push(IntersectionTableGroup {
+            cells: group_cells,
+            xs,
+            ys,
+            num_cols,
+        });
     }
     result
 }
@@ -4351,7 +4375,7 @@ fn assign_spans_to_intersection_grid(
     spans: &[TextSpan],
     v_edges: &[Edge],
     cells_are_intersections: bool,
-) -> Option<(Vec<TableRow>, Vec<Vec<Vec<usize>>>)> {
+) -> Option<AssignedIntersectionRows> {
     let num_rows = if ys.len() >= 2 {
         ys.len() - 1
     } else {
@@ -4473,7 +4497,10 @@ fn assign_spans_to_intersection_grid(
         row_cell_span_indices.push(cell_indices_for_row);
     }
 
-    Some((table_rows, row_cell_span_indices))
+    Some(AssignedIntersectionRows {
+        rows: table_rows,
+        cell_span_indices: row_cell_span_indices,
+    })
 }
 
 /// Return the grid interval containing `point`.
