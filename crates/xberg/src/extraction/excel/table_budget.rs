@@ -5,9 +5,7 @@ use std::io::{Read, Seek};
 
 use calamine::{DataRef, Reader};
 
-use crate::security::{
-    SecurityBudget, SecurityError, SecurityLimits, StringGrowthValidator, TableValidator,
-};
+use crate::security::{SecurityBudget, SecurityError, SecurityLimits, StringGrowthValidator, TableValidator};
 use crate::{Result, XbergError};
 
 mod fair;

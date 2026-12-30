@@ -477,10 +477,7 @@ fn validate_thread_budget(thread_budget: usize) -> Result<usize, LayoutError> {
     Ok(thread_budget)
 }
 
-fn validate_layout_peak(
-    image: &RgbImage,
-    security_limits: &crate::security::SecurityLimits,
-) -> crate::Result<()> {
+fn validate_layout_peak(image: &RgbImage, security_limits: &crate::security::SecurityLimits) -> crate::Result<()> {
     validate_layout_batch_peak(&[image], security_limits)
 }
 

@@ -231,8 +231,14 @@ async fn an_unfinished_xref_after_a_completed_revision_warns() {
 #[tokio::test]
 async fn a_live_null_is_blank_and_a_dictionary_is_missing_content() {
     let pages = vec![
-        Page { contents: "5 0 R".into(), stream: Some(b"null".to_vec()) },
-        Page { contents: "7 0 R".into(), stream: Some(b"<< /Length 0 >>".to_vec()) },
+        Page {
+            contents: "5 0 R".into(),
+            stream: Some(b"null".to_vec()),
+        },
+        Page {
+            contents: "7 0 R".into(),
+            stream: Some(b"<< /Length 0 >>".to_vec()),
+        },
         text_page(2),
     ];
     let warnings = loss_warnings(build_pdf(&pages)).await;

@@ -3,8 +3,8 @@ use std::io::Cursor;
 use bytes::Bytes;
 
 use super::{RasterizeError, pages_for_call, pages_for_call_with_security_limits};
-use crate::security::SecurityLimits;
 use crate::heuristics::StructuredCallMode;
+use crate::security::SecurityLimits;
 
 const WIDTH: u32 = 256;
 const HEIGHT: u32 = 128;

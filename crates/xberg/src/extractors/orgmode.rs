@@ -19,9 +19,9 @@ use crate::Result;
 #[cfg(feature = "office")]
 use crate::core::config::ExtractionConfig;
 #[cfg(feature = "office")]
-use crate::security::SecurityBudget;
-#[cfg(feature = "office")]
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+#[cfg(feature = "office")]
+use crate::security::SecurityBudget;
 #[cfg(feature = "office")]
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 #[cfg(feature = "office")]

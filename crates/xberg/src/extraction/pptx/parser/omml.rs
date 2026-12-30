@@ -113,11 +113,10 @@ pub(super) fn omml_node_to_run(container: &Node) -> Option<Run> {
         buf.clear();
     }
 
-    let mut budget =
-        crate::security::SecurityBudget::from_limits(&crate::security::SecurityLimits {
-            max_xml_depth: MAX_MATH_DEPTH,
-            ..Default::default()
-        });
+    let mut budget = crate::security::SecurityBudget::from_limits(&crate::security::SecurityLimits {
+        max_xml_depth: MAX_MATH_DEPTH,
+        ..Default::default()
+    });
     let latex = if is_display {
         crate::extraction::docx::math::collect_and_convert_omath_para(&mut reader, &mut budget).ok()?
     } else {

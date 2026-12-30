@@ -29,6 +29,10 @@ mod mixed_plain;
 #[cfg(feature = "ocr-pipeline")]
 #[path = "pipeline/page_ocr/mod.rs"]
 mod page_ocr;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+mod rejected_tables;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+pub(super) use rejected_tables::{RejectedTableEvidence, append_unrecognized_table_fallback_paragraphs};
 #[cfg(feature = "ocr-pipeline")]
 #[path = "pipeline/stages.rs"]
 mod stages;
@@ -91,12 +95,12 @@ use super::rendering::open_pdf_for_full_ocr;
 #[cfg(pdf_ocr)]
 use super::rendering::{
     OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCODE_FIXED_BYTES, PageBoxPt, PreRenderedPageGeometry,
-    XObjectRecoveryOutcome, admit_render_pages, fallback_render_document, open_pdf_for_full_ocr_limited,
-    open_pdf_for_page_ocr_limited, page_dimensions_pt, page_source_needs_xobject_fallback, pre_rendered_page_geometry,
-    pre_rendered_page_source_dpi, raster_page_from_owned_image, recover_page_text_from_bounded_image_xobjects,
-    recover_page_text_from_image_xobjects, render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config,
-    rgb_for_png_encode, share_rendered_page_images, single_block_for_ocr_page, valid_page_indices,
-    validate_png_encode_pages_individually, whole_page_raster_for_ocr_page,
+    XObjectRecoveryOutcome, admit_render_pages, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited,
+    page_dimensions_pt, page_source_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
+    raster_page_from_owned_image, recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
+    render_full_pdf_ocr_batch_with_dpi, render_selected_pages_with_image_config, rgb_for_png_encode,
+    share_rendered_page_images, single_block_for_ocr_page, valid_page_indices, validate_png_encode_pages_individually,
+    whole_page_raster_for_ocr_page,
 };
 #[cfg(feature = "ocr-pipeline")]
 use super::scoring::{
@@ -4651,6 +4655,7 @@ impl MixedOcrContext<'_> {
         backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     ) -> OcrRunResult<()> {
         let page_number = (page_idx + 1) as u32;
+        discard_unplaceable_native_rotation(&mut extraction_result);
         #[cfg(ocr_native)]
         if let Some(serde_json::Value::String(text)) = extraction_result
             .metadata
@@ -10384,60 +10389,6 @@ pub(super) fn discard_rejected_ocr_page_payloads(
             .is_none_or(|page_number| !ocr_page_is_rejected(page_number, rejected_pages, page_index_offset))
     });
 }
-/// Default font size for a synthetic fallback paragraph: matches
-/// `pdf::structure::adapters::DEFAULT_OCR_FONT_SIZE_PT`, the value the rest of the OCR paragraph
-/// pipeline uses when no real font-size evidence is available.
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-const FALLBACK_TABLE_TEXT_FONT_SIZE_PT: f32 = 12.0;
-
-/// Append reading-order text from `Table` regions TATR could not structurally reconstruct (an
-/// invalid or degenerate cell grid, see [`crate::ocr::layout_assembly::TableRegionOutcome`]) as
-/// ordinary paragraphs, so OCR text is never silently discarded when table recognition fails
-/// (xberg-io/xberg#1622).
-///
-/// Skips any fallback text already present verbatim in one of the page's existing paragraphs:
-/// `assemble_ocr_page_paragraphs`'s own `Table`-tagged paragraph is built from a separate OCR
-/// representation (the hOCR-derived `InternalDocument`) and, in the common case, already carries
-/// the same text as the `OcrElement` list this fallback is drawn from. The check guards only the
-/// case where the two representations diverge, avoiding a duplicate paragraph in the ordinary
-/// case. ~keep
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-pub(super) fn append_unrecognized_table_fallback_paragraphs(
-    paragraphs: &mut Vec<crate::pdf::structure::types::PdfParagraph>,
-    fallback_texts: &[String],
-) {
-    if fallback_texts.is_empty() {
-        return;
-    }
-    let existing_text = paragraphs
-        .iter()
-        .map(|paragraph| paragraph.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    for text in fallback_texts {
-        let trimmed = text.trim();
-        if trimmed.is_empty() || existing_text.contains(trimmed) {
-            continue;
-        }
-        paragraphs.push(crate::pdf::structure::types::PdfParagraph {
-            text: trimmed.to_string(),
-            lines: Vec::new(),
-            dominant_font_size: FALLBACK_TABLE_TEXT_FONT_SIZE_PT,
-            heading_level: None,
-            is_bold: false,
-            is_list_item: false,
-            is_code_block: false,
-            is_formula: false,
-            is_page_furniture: false,
-            layout_class: None,
-            layout_region_path: None,
-            ocr_source_spans: Vec::new(),
-            caption_for: None,
-            block_bbox: None,
-            word_count: crate::pdf::structure::types::PdfParagraph::compute_word_count(trimmed, &[]),
-        });
-    }
-}
 #[cfg(feature = "ocr-pipeline")]
 pub(super) fn retain_ocr_formulas_for_accepted_pages(
     formulas: &mut Vec<crate::types::Formula>,
@@ -10702,10 +10653,19 @@ pub(super) fn undo_upright_raster_correction(
     correction_degrees: u32,
     upright_width: u32,
     upright_height: u32,
-) {
-    undo_backend_raster_correction(result, upright_width, upright_height);
+) -> bool {
+    if result
+        .ocr_read_receipt
+        .is_some_and(|receipt| receipt.backend_rotation == crate::ocr_receipt::OcrBackendRotation::Unmapped)
+    {
+        return false;
+    }
+    if !undo_backend_raster_correction(result, upright_width, upright_height) {
+        discard_unplaced_ocr_geometry(result);
+        return false;
+    }
     if correction_degrees == 0 {
-        return;
+        return true;
     }
     let dimensions = super::document::page_read_dimensions(result).unwrap_or((upright_width, upright_height));
     undo_result_rotation(result, correction_degrees as u16, dimensions);
@@ -10713,31 +10673,107 @@ pub(super) fn undo_upright_raster_correction(
         crate::ocr_metadata_keys::OCR_PAGE_CORRECTION_METADATA_KEY.into(),
         correction_degrees.into(),
     );
+    true
 }
 
 #[cfg(pdf_ocr)]
+fn discard_unplaceable_native_rotation(result: &mut crate::types::ExtractedDocument) {
+    if result.ocr_read_receipt.is_some_and(|receipt| {
+        receipt
+            .backend_rotation
+            .correction_degrees()
+            .is_some_and(|correction| correction != 0)
+    }) && super::document::page_read_dimensions(result).is_none()
+    {
+        discard_unplaced_ocr_geometry(result);
+    }
+}
+
+#[cfg(pdf_ocr)]
+pub(super) fn discard_unplaced_ocr_geometry(result: &mut crate::types::ExtractedDocument) {
+    // The failed frame belongs to a native read. Its text, table contents, and formulas remain useful. ~keep
+    result.ocr_elements.clear();
+    result.raw_ocr_source_frame = None;
+    result.ocr_first_read = None;
+    result.retained_hocr_read = None;
+    if let Some(structure) = &mut result.document {
+        for node in &mut structure.nodes {
+            node.bbox = None;
+            if let crate::types::document_structure::NodeContent::Table { grid } = &mut node.content {
+                for cell in &mut grid.cells {
+                    cell.bbox = None;
+                }
+            }
+        }
+    }
+    if let Some(document) = &mut result.ocr_internal_document {
+        document.ocr_word_lines.clear();
+        document.prebuilt_ocr_elements = None;
+        crate::types::internal::table_grid::edit_retained_grid_bboxes(document, &result.tables, |bbox| *bbox = None);
+        for element in &mut document.elements {
+            element.bbox = None;
+            element.ocr_geometry = None;
+        }
+        for table in &mut document.tables {
+            table.bounding_box = None;
+        }
+        for formula in &mut document.formulas {
+            formula.bbox = None;
+        }
+    }
+    for table in &mut result.tables {
+        std::sync::Arc::make_mut(table).bounding_box = None;
+    }
+    for formula in &mut result.formulas {
+        formula.bbox = None;
+    }
+    if let Some(receipt) = &mut result.ocr_read_receipt {
+        receipt.processed_size = None;
+        receipt.backend_rotation = crate::ocr_receipt::OcrBackendRotation::Unmapped;
+    }
+    crate::ocr_receipt::clear_processed_size(&mut result.metadata);
+    crate::core::diagnostics::push_warning_deduped(
+        &mut result.processing_warnings,
+        crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Borrowed(
+                "The rotated OCR read had no usable raster dimensions. Its text was retained without coordinates.",
+            ),
+        },
+    );
+}
+
+#[cfg(pdf_ocr)]
+/// Return whether the result's geometry can be placed back in the backend's input frame.
 pub(super) fn undo_backend_raster_correction(
     result: &mut crate::types::ExtractedDocument,
     input_width: u32,
     input_height: u32,
-) {
-    let Some(correction) = super::document::resolved_ocr_correction_degrees(&result.metadata) else {
-        return;
+) -> bool {
+    let Some(correction) = super::document::selected_backend_correction_degrees(result) else {
+        return true;
     };
     if correction == 0 {
-        return;
+        return true;
     }
     let rotated_input = if matches!(correction, 90 | 270) {
         (input_height, input_width)
     } else {
         (input_width, input_height)
     };
-    let dimensions = super::document::page_read_dimensions(result).unwrap_or(rotated_input);
+    let dimensions = super::document::page_read_dimensions(result);
+    let Some(dimensions) = dimensions.or_else(|| result.ocr_read_receipt.is_none().then_some(rotated_input)) else {
+        return false;
+    };
     undo_result_rotation(result, correction, dimensions);
+    if let Some(receipt) = &mut result.ocr_read_receipt {
+        receipt.backend_rotation = crate::ocr_receipt::OcrBackendRotation::Undone;
+    }
     result.metadata.additional.insert(
         crate::ocr_metadata_keys::OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY.into(),
         true.into(),
     );
+    true
 }
 
 #[cfg(pdf_ocr)]

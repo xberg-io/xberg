@@ -1,7 +1,7 @@
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
-use crate::security::SecurityLimits;
 use crate::ocr::preprocessing::geometry_evidence::WordInventory;
-use crate::ocr_receipt::OcrReadReceipt;
+use crate::ocr_receipt::{is_sparse_text_read, selected_processed_size};
+use crate::security::SecurityLimits;
 use crate::types::document_structure::ContentLayer;
 use crate::types::formats::OcrTableBoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipTarget};
@@ -64,9 +64,7 @@ pub(super) fn capture(
     {
         return None;
     }
-    if crate::ocr_receipt::psm_text(&result.metadata)? != "11"
-        || OcrReadReceipt::from_metadata(&result.metadata).processed_size != Some(frame)
-    {
+    if !is_sparse_text_read(result) || selected_processed_size(result) != Some(frame) {
         return None;
     }
     let bounds = table.bounding_box.as_ref()?;
@@ -499,6 +497,17 @@ mod tests {
         let mut untrusted = result.clone();
         untrusted.metadata.additional.insert("psm".into(), "3".into());
         assert!(capture(&untrusted, frame, &mut SecurityLimits::default(), inventory).is_none());
+
+        crate::ocr_receipt::set_processed_size(&mut untrusted.metadata.additional, frame.0 / 2, frame.1 / 2);
+        untrusted.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            processed_size: Some(frame),
+            psm: Some(11),
+            ..Default::default()
+        });
+        let (native, _) = capture(&untrusted, frame, &mut SecurityLimits::default(), inventory)
+            .expect("caption proof follows the native sparse read's frame");
+        assert_eq!(native.prose, rewrite.prose);
+        assert_eq!(native.cells, rewrite.cells);
     }
 
     async fn paint_verified(

@@ -8,8 +8,8 @@ use crate::extraction::excel::{
     read_excel_bytes_with_options, read_excel_file_with_options, read_xlsx_family_file_with_options,
     read_xlsx_table_headers, utf16_file_parts_to_utf8, utf16_parts_to_utf8,
 };
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata_keys;

@@ -4,7 +4,7 @@ use super::indexed::IndexedSource;
 use super::ordered::{BoxPx, SourceColumn, right_column};
 use super::{Attempt, MAX_TILE_SIDE, STRIP_OCR, StripReader, wait_for_cancel};
 use crate::core::config::{ExtractionConfig, OcrConfig};
-use crate::ocr_receipt::OcrReadReceipt;
+use crate::ocr_receipt::{is_sparse_text_read, selected_processed_size};
 use crate::plugins::OcrBackend;
 use crate::table_core::HocrWord;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -51,10 +51,6 @@ fn metadata_u32(result: &ExtractedDocument, key: &str) -> Option<u32> {
     u32::try_from(result.metadata.additional.get(key)?.as_u64()?).ok()
 }
 
-fn processed_frame(result: &ExtractedDocument) -> Option<(u32, u32)> {
-    OcrReadReceipt::from_metadata(&result.metadata).processed_size
-}
-
 fn clean_raw_read(result: &ExtractedDocument) -> bool {
     crate::ocr_metadata_keys::is_clean_read(&result.processing_warnings)
         && result.formulas.is_empty()
@@ -67,7 +63,7 @@ fn clean_raw_read(result: &ExtractedDocument) -> bool {
 }
 
 fn accepted_raw_read(result: &ExtractedDocument) -> bool {
-    crate::ocr_receipt::psm_text(&result.metadata) == Some("11") && clean_raw_read(result)
+    is_sparse_text_read(result) && clean_raw_read(result)
 }
 
 fn accepted_tile_read(read: &crate::plugins::OcrPageRead, builtin_tesseract: bool) -> bool {
@@ -93,7 +89,7 @@ impl PrimaryProof {
         let [table] = primary.tables.as_slice() else {
             return None;
         };
-        let frame = processed_frame(primary)?;
+        let frame = selected_processed_size(primary)?;
         let bounds = table.bounding_box?;
         let bounds = OcrTableBoundingBox {
             left: exact_pixel(bounds.x0, frame.0)?,
@@ -148,7 +144,7 @@ impl PrimaryProof {
     }
     pub(in super::super) fn matches(&self, selected: &ExtractedDocument) -> bool {
         selected.content == self.original_page
-            && processed_frame(selected) == Some(self.frame)
+            && selected_processed_size(selected) == Some(self.frame)
             && accepted_raw_read(selected)
             && matches!(selected.tables.as_slice(), [table]
                 if table.bounding_box == self.original_table.bounding_box
@@ -825,6 +821,46 @@ mod tests {
             let (read, elements) = read_of_two_words_and_a_table(counted);
             let proof = PrimaryProof::capture(&read, &elements, (100, 100, 0));
             assert_eq!(proof.is_some(), captured, "{counted}");
+        }
+    }
+
+    #[test]
+    fn primary_strip_proof_uses_the_selected_native_mode_and_frame() {
+        let (mut read, elements) = read_of_two_words_and_a_table(2);
+        let proof = PrimaryProof::capture(&read, &elements, (100, 100, 0)).expect("legacy sparse read");
+        read.metadata.additional.insert("psm".into(), "011".into());
+        assert!(
+            !proof.matches(&read),
+            "legacy recognition requires the canonical PSM string"
+        );
+        crate::ocr_receipt::set_processed_size(&mut read.metadata.additional, 80, 80);
+        read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            processed_size: Some((100, 100)),
+            psm: Some(11),
+            ..Default::default()
+        });
+        let native = PrimaryProof::capture(&read, &elements, (100, 100, 0)).expect("native sparse read");
+        assert_eq!(native.frame, proof.frame);
+        assert!(proof.matches(&read));
+
+        crate::ocr_receipt::set_psm(&mut read.metadata.additional, 11);
+        crate::ocr_receipt::set_processed_size(&mut read.metadata.additional, 100, 100);
+        for receipt in [
+            crate::ocr_receipt::OcrReadReceipt {
+                processed_size: Some((80, 80)),
+                psm: Some(11),
+                ..Default::default()
+            },
+            crate::ocr_receipt::OcrReadReceipt {
+                processed_size: Some((100, 100)),
+                psm: Some(3),
+                ..Default::default()
+            },
+            crate::ocr_receipt::OcrReadReceipt::default(),
+        ] {
+            read.ocr_read_receipt = Some(receipt);
+            assert!(!proof.matches(&read), "selected read changed");
+            assert!(PrimaryProof::capture(&read, &elements, (100, 100, 0)).is_none());
         }
     }
 

@@ -12,8 +12,8 @@ use super::frontmatter_utils::{
 use super::markdown::{MarkdownExtractor, markdown_options};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;
 use async_trait::async_trait;

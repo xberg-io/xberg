@@ -242,7 +242,10 @@ impl FormBBoxClip {
     /// remain; returns the original span untouched when every glyph stays.
     #[cfg(test)]
     fn clip_span(&self, span: TextSpan) -> Vec<TextSpan> {
-        self.clip_span_with_ranges(span).into_iter().map(|(span, _)| span).collect()
+        self.clip_span_with_ranges(span)
+            .into_iter()
+            .map(|(span, _)| span)
+            .collect()
     }
 
     fn clip_span_with_ranges(&self, span: TextSpan) -> Vec<(TextSpan, std::ops::Range<usize>)> {
@@ -852,7 +855,11 @@ mod tests {
 
         extractor.clip_form_spans_to_bbox(0, &clip);
 
-        let spans: Vec<_> = extractor.spans.iter().map(|span| (span.text.as_str(), span.sequence)).collect();
+        let spans: Vec<_> = extractor
+            .spans
+            .iter()
+            .map(|span| (span.text.as_str(), span.sequence))
+            .collect();
         assert_eq!(spans, [("A", 0), ("D", 1)]);
         assert_eq!(extractor.nonpainting_form_spans, ahash::AHashSet::from_iter([0, 1]));
 

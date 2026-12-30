@@ -25,6 +25,81 @@ fn content(html: &str, output_format: OutputFormat) -> String {
 }
 
 #[test]
+fn should_keep_ordered_link_and_image_metadata_under_preserved_emphasis() {
+    let html = r#"<html><body>
+<p><a href="https://example.test/one" title="First">First label</a>
+<img src="outside.png" alt="Outside image" width="12" height="10"></p>
+<p><strong><em><a href="https://example.test/one" title="Second">Second label</a>
+<img src="inside.png" alt="Inside image" width="14" height="11"></em></strong></p>
+<p><a href="https://example.test/one" title="Third">Third label</a></p>
+<p>Keep <strong>visible emphasis</strong>.</p>
+</body></html>"#;
+
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let doc = extract_with(html, output_format.clone(), None);
+        let metadata = doc
+            .metadata
+            .format
+            .as_ref()
+            .and_then(xberg::types::FormatMetadata::html)
+            .expect("HTML metadata");
+        let links: Vec<_> = metadata
+            .links
+            .iter()
+            .map(|link| (link.href.as_str(), link.text.as_str(), link.title.as_deref()))
+            .collect();
+        assert_eq!(
+            links,
+            [
+                ("https://example.test/one", "First label", Some("First")),
+                ("https://example.test/one", "Second label", Some("Second")),
+                ("https://example.test/one", "Third label", Some("Third")),
+            ]
+        );
+        let images: Vec<_> = metadata
+            .images
+            .iter()
+            .map(|image| {
+                (
+                    image.src.as_str(),
+                    image.alt.as_deref(),
+                    image.dimensions.as_ref().map(|d| (d.width, d.height)),
+                )
+            })
+            .collect();
+        assert_eq!(
+            images,
+            [
+                ("outside.png", Some("Outside image"), Some((12, 10))),
+                ("inside.png", Some("Inside image"), Some((14, 11))),
+            ]
+        );
+        if output_format == OutputFormat::Markdown {
+            assert!(doc.content.contains("Keep **visible emphasis**."));
+        }
+    }
+}
+
+#[test]
+fn should_honor_caller_preserve_tags_for_html_metadata() {
+    let html = r#"<html><body><p><a href="https://example.test/one">Outside</a>
+<strong><a href="https://example.test/two">Inside</a></strong></p></body></html>"#;
+    let options = ConversionOptions {
+        preserve_tags: vec!["strong".to_string()],
+        ..Default::default()
+    };
+    let doc = extract_with(html, OutputFormat::Markdown, Some(options));
+    let metadata = doc
+        .metadata
+        .format
+        .as_ref()
+        .and_then(xberg::types::FormatMetadata::html)
+        .expect("HTML metadata");
+    let links: Vec<_> = metadata.links.iter().map(|link| link.text.as_str()).collect();
+    assert_eq!(links, ["Outside"]);
+}
+
+#[test]
 fn should_write_a_block_quote() {
     let html = "<blockquote><p>Quoted <strong>words</strong>.</p></blockquote><p>After.</p>";
 

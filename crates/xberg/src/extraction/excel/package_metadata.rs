@@ -463,10 +463,9 @@ fn reachable_embeddings<R: Read + Seek>(
                 continue;
             }
             // A target that leaves the package names no part. ~keep
-            let Ok(resolved) = crate::security::resolve_container_entry(
-                directory.trim_end_matches('/'),
-                &relationship.target,
-            ) else {
+            let Ok(resolved) =
+                crate::security::resolve_container_entry(directory.trim_end_matches('/'), &relationship.target)
+            else {
                 continue;
             };
             let key = part_key(&resolved);

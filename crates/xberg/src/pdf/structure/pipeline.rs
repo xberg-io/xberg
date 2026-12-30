@@ -43,6 +43,7 @@ use super::text_repair::{
 use super::types::{LayoutHint, LayoutHintClass, LineEnd, PdfLine, PdfParagraph};
 
 mod linked_footnote;
+mod upright_labels;
 
 const SPARSE_REPEATED_TIER_MIN_PAGES: usize = 2;
 const SPARSE_FONT_TIER_CLUSTER_COUNT: usize = 2;
@@ -6942,6 +6943,7 @@ fn native_heading_evidence(
 
 struct NativeAssemblyInputs<'a> {
     all_page_paragraphs: Vec<Vec<PdfParagraph>>,
+    isolated_labels: ahash::AHashMap<usize, upright_labels::IsolatedLabel>,
     native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
     native_document: Option<&'a xberg_native_pdf::PdfDocument>,
     config: &'a SegmentStructureConfig<'a>,
@@ -6963,6 +6965,7 @@ struct NativeAssemblyInputs<'a> {
 fn assemble_native_structure(inputs: NativeAssemblyInputs<'_>) -> Result<crate::types::internal::InternalDocument> {
     let NativeAssemblyInputs {
         mut all_page_paragraphs,
+        isolated_labels,
         native_pages,
         native_document,
         config,
@@ -7016,8 +7019,11 @@ fn assemble_native_structure(inputs: NativeAssemblyInputs<'_>) -> Result<crate::
             && emitted_tables.is_empty()
             && images.is_none_or(|images| images.is_empty())
             && layout_hints.is_none_or(|hints| hints.iter().all(Vec::is_empty));
-        for (paragraphs, page) in all_page_paragraphs.iter_mut().zip(native_pages) {
+        for (index, (paragraphs, page)) in all_page_paragraphs.iter_mut().zip(native_pages).enumerate() {
             script_evidence::associate_surviving_suffixes(paragraphs, &page);
+            if let Some(label) = isolated_labels.get(&index) {
+                label.preserve_role(paragraphs);
+            }
             if preserve_prose_rows {
                 prose_rows::preserve_certified_panel_rows(paragraphs, &page, &witnesses.hyphens);
             }
@@ -7425,6 +7431,23 @@ fn build_document_structure_with_native(
         "native structure pipeline: starting from pre-extracted segments"
     );
 
+    let isolated_labels = if native_pages.is_some()
+        && !ocr_text
+        && !used_structure_tree
+        && outline_entries.is_empty()
+        && layout_hints.is_none_or(|hints| hints.iter().all(Vec::is_empty))
+    {
+        all_page_segments
+            .iter()
+            .enumerate()
+            .filter_map(|(index, segments)| {
+                upright_labels::IsolatedLabel::capture(segments).map(|label| (index, label))
+            })
+            .collect()
+    } else {
+        ahash::AHashMap::new()
+    };
+
     let (heading_map, doc_body_font_size, bold_heading_body_font_size) =
         native_heading_evidence(&mut all_page_segments, used_structure_tree, k_clusters)?;
 
@@ -7601,6 +7624,7 @@ fn build_document_structure_with_native(
     super::references::mark_author_year_bibliography_entries(&mut all_page_paragraphs);
     assemble_native_structure(NativeAssemblyInputs {
         all_page_paragraphs,
+        isolated_labels,
         native_pages,
         native_document,
         config: &config,

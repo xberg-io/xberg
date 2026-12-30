@@ -1525,8 +1525,7 @@ pub(crate) fn mean_text_conf_of(
 /// cannot silently wrap into a small one. ~keep
 #[cfg(feature = "ocr-pipeline")]
 pub(crate) fn word_count_of(metadata: &ahash::AHashMap<std::borrow::Cow<'_, str>, serde_json::Value>) -> Option<u32> {
-    let count = metadata.get("word_count")?.as_u64()?;
-    Some(u32::try_from(count).unwrap_or(u32::MAX))
+    crate::ocr_receipt::word_count_value(metadata.get(crate::types::metadata_keys::WORD_COUNT)?)
 }
 /// Build the page-level OCR confidence summary attached to [`crate::types::page::PageContent`].
 ///

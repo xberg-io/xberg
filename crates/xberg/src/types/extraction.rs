@@ -509,10 +509,7 @@ pub struct ExtractedDocument {
     pub(crate) ocr_first_read: Option<Box<ExtractedDocument>>,
     #[serde(skip)]
     #[cfg_attr(alef, alef(skip))]
-    #[cfg_attr(
-        not(all(feature = "pdf", feature = "ocr-pipeline")),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(all(feature = "pdf", feature = "ocr-pipeline")), allow(dead_code))]
     pub(crate) retained_hocr_read: Option<super::formats::RetainedHocrRead>,
 
     /// The original `InternalDocument` from the extractor, preserved before derivation.

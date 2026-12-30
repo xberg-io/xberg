@@ -220,10 +220,7 @@ pub(super) async fn compile_configured_findings_async(
     compile_configured_with_loaded(content, config, limits, loaded)
 }
 
-fn configured_finding_capacity(
-    inline_count: usize,
-    limits: &crate::security::SecurityLimits,
-) -> Result<usize> {
+fn configured_finding_capacity(inline_count: usize, limits: &crate::security::SecurityLimits) -> Result<usize> {
     let limit = security_finding_limit(limits);
     limit.checked_sub(inline_count).ok_or_else(|| {
         XbergError::validation(format!(

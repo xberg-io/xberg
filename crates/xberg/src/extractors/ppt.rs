@@ -7,8 +7,8 @@ use crate::cancellation::check_cancelled;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::LEGACY_POWERPOINT_MIME_TYPE;
 use crate::extraction::ppt::{EmbeddedObjectLimits, PptEmbeddedObject, PptSlideText};
-use crate::security::{SecurityBudget, charge_child_output, is_cancelled};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::{SecurityBudget, charge_child_output, is_cancelled};
 use crate::types::ExtractedImage;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -616,9 +616,7 @@ mod tests {
         let config = ExtractionConfig {
             max_archive_depth: 1,
             runtime: crate::core::config::extraction::ExtractionRuntime {
-                archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(
-                    &limits,
-                ))),
+                archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(&limits))),
                 ..Default::default()
             },
             ..Default::default()

@@ -20,8 +20,8 @@ mod utilities;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::InternalDocument;
 use crate::types::internal::{RelationshipKind, RelationshipTarget};

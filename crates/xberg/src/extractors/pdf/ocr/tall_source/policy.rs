@@ -2,7 +2,7 @@
 
 use super::{MAX_TILE_SIDE, MIN_STANDARD_SOURCE_DPI, read_geometry};
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat, PdfBackend, PdfConfig};
-use crate::ocr_receipt::OcrReadReceipt;
+use crate::ocr_receipt::selected_processed_size;
 use crate::plugins::OcrBackend;
 use crate::types::{ExtractedDocument, ProcessingWarning};
 use std::borrow::Cow;
@@ -216,7 +216,7 @@ pub(in super::super) fn note_unrecovered(
 
 fn reduced_ocr_height(original: &ExtractedDocument, raster: (u32, u32)) -> Option<u32> {
     let resize = original.metadata.image_preprocessing.as_ref()?;
-    let processed = OcrReadReceipt::from_metadata(&original.metadata).processed_size?;
+    let processed = selected_processed_size(original)?;
     // Require the selected read's dimensions and rotation, not just an intermediate resize. ~keep
     (resize.scale_factor < 1.0
         && !resize.skipped_resize

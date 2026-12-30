@@ -2510,6 +2510,24 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "url-ingestion-browser")]
+    fn should_isolate_operator_browser_endpoint_on_mcp_http() {
+        let mut operator = ExtractionConfig::default();
+        operator.url.crawl.browser.endpoint = Some("ws://browser.example.invalid/devtools".to_string());
+
+        let stdio = XbergMcp::with_config(operator.clone());
+        let http = XbergMcp::with_config(operator.clone()).for_http(false, false);
+        let stdio_config = stdio.request_config(None).unwrap();
+        let http_config = http.request_config(None).unwrap();
+
+        assert_eq!(
+            stdio_config.url.crawl.browser.endpoint,
+            operator.url.crawl.browser.endpoint
+        );
+        assert!(http_config.url.crawl.browser.endpoint.is_none());
+    }
+
+    #[test]
     #[cfg(feature = "url-config-types")]
     fn should_preserve_operator_crawl_egress_in_mcp_per_input_override() {
         let mut operator = ExtractionConfig::default();

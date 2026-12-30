@@ -521,10 +521,7 @@ pub(crate) fn normalize_rendered_page_for_ocr(
     rotate_png_page_if_needed(png_data, width, height, ocr_page_correction_degrees(rotation_degrees))
 }
 
-#[cfg(any(
-    feature = "layout-detection",
-    all(test, feature = "ocr-pipeline")
-))]
+#[cfg(any(feature = "layout-detection", all(test, feature = "ocr-pipeline")))]
 pub(crate) fn normalize_rendered_page_for_ocr_with_security_limits(
     png_data: Vec<u8>,
     width: u32,
@@ -777,10 +774,7 @@ impl OcrRasterDpi {
     }
 }
 
-#[cfg(any(
-    feature = "layout-detection",
-    all(test, feature = "ocr-pipeline")
-))]
+#[cfg(any(feature = "layout-detection", all(test, feature = "ocr-pipeline")))]
 pub(crate) fn render_pdf_ocr_page_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
@@ -799,10 +793,7 @@ pub(crate) fn render_pdf_ocr_page_with_dpi(
     )
 }
 
-#[cfg(any(
-    feature = "layout-detection",
-    all(test, feature = "ocr-pipeline")
-))]
+#[cfg(any(feature = "layout-detection", all(test, feature = "ocr-pipeline")))]
 pub(crate) fn render_pdf_ocr_page_with_budget_evidence(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,

@@ -390,10 +390,7 @@ fn model_load_error(error: &dyn std::fmt::Display) -> XbergError {
     }
 }
 
-fn validate_orientation_peak(
-    image: &RgbImage,
-    security_limits: &crate::security::SecurityLimits,
-) -> Result<()> {
+fn validate_orientation_peak(image: &RgbImage, security_limits: &crate::security::SecurityLimits) -> Result<()> {
     let (width, height) = image.dimensions();
     validate_orientation_peak_dimensions(width, height, security_limits)
 }

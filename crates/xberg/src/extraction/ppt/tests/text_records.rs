@@ -782,11 +782,10 @@ fn should_stop_walking_records_at_the_iteration_limit() {
         persist: ahash::AHashMap::new(),
         document_payload: (0, 0),
     };
-    let mut limited =
-        crate::security::SecurityBudget::from_limits(&crate::security::SecurityLimits {
-            max_iterations: 150,
-            ..Default::default()
-        });
+    let mut limited = crate::security::SecurityBudget::from_limits(&crate::security::SecurityLimits {
+        max_iterations: 150,
+        ..Default::default()
+    });
 
     let result = extract_texts_from_records(&data, false, Some(&live), &mut Vec::new(), &mut limited);
 

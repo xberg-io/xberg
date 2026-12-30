@@ -5,9 +5,9 @@ use super::super::{
 };
 use super::support::{Observed, Records, TEXT, fixture};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig};
-use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
+use crate::security::SecurityLimits;
 use crate::types::ExtractedDocument;
 use std::sync::{Arc, Mutex};
 use xberg_native_pdf::rendering::{ImageFormat, RenderOptions, render_page};

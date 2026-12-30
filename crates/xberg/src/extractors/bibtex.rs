@@ -5,9 +5,9 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::plugins::{InternalDocumentExtractor, Plugin};
 #[cfg(feature = "office")]
 use crate::security::SecurityBudget;
-use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::{BibtexMetadata, FormatMetadata, Metadata, YearRange};

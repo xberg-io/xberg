@@ -43,7 +43,6 @@ mod types;
 pub use converter::convert_html_to_markdown;
 #[cfg(test)]
 pub(crate) use converter::convert_html_to_markdown_with_tables;
-#[cfg(feature = "email")]
 pub(crate) use converter::convert_html_to_text;
 #[cfg(feature = "office")]
 pub(crate) use converter::convert_html_to_text_checking_images;

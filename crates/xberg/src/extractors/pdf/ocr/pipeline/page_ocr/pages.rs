@@ -4,12 +4,14 @@
 #![allow(unused_mut, unused_imports, unused_variables)]
 
 use super::super::*;
-use super::document::page_read_dimensions;
+use super::document::{page_read_dimensions, processed_ocr_layout_dimensions};
 use super::*;
 use std::sync::Arc;
 
 #[path = "pages/backend_failure.rs"]
 mod backend_failure;
+#[path = "pages/embedded_image_recovery.rs"]
+mod embedded_image_recovery;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 #[path = "pages/layout_tables.rs"]
 mod layout_tables;
@@ -21,6 +23,8 @@ mod native_evidence;
 mod paragraph_filtering;
 #[path = "pages/primary_tables.rs"]
 mod primary_tables;
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+use super::publish_page::NumberRead;
 use primary_tables::{PrimaryTableFrame, PrimaryTableSetup, prepare_primary_tables};
 
 impl PageOcrContext<'_> {
@@ -212,10 +216,6 @@ impl PageOcrContext<'_> {
         let external_image_page_dimensions: Option<&[(f32, f32)]> = external_image_page_geometry
             .as_ref()
             .map(|geometry| geometry.dimensions_pt.as_slice());
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        let detached_number_source = page_ocr_hints.as_ref().and_then(|hints| hints.number_source.as_ref());
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        let number_config = detached_number_source.map_or(config, |source| &source.config);
         let encoded_batch = rendered.encoded.as_slice();
         #[allow(unused_variables)]
         let batch_slice = rendered.slice.as_deref();
@@ -305,6 +305,7 @@ impl PageOcrContext<'_> {
             apply_anchored_source_plan(&mut ocr_result, plan);
         }
 
+        discard_unplaceable_native_rotation(&mut ocr_result);
         #[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
         if let Some(read) = ocr_result.retained_hocr_read.as_ref() {
             tracing::trace!(total_pages, has_stored_scan, tall_source_used,
@@ -457,10 +458,6 @@ impl PageOcrContext<'_> {
         if let Some(metadata) = ocr_result.metadata.image_preprocessing.clone() {
             preprocessing_by_page.insert(document_page_number, metadata);
         }
-        crate::core::diagnostics::dedup_extend_warnings(
-            &mut backend_page_warnings,
-            std::mem::take(&mut ocr_result.processing_warnings),
-        );
         // ~keep Whether a detached-stage normalizer below already put this page's backend
         // tables in the render frame the page owner scales to points.
         #[cfg_attr(
@@ -470,53 +467,60 @@ impl PageOcrContext<'_> {
         let mut tables_in_render = false;
         {
             let (correction_degrees, upright_width, upright_height) = reads.upright_correction[offset];
+            let backend_correction = super::document::selected_backend_correction_degrees(&ocr_result);
             #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
             let normalize_recovered_table = xobject_document.is_some()
                 && (orientation_retry.is_some() || base_ocr_config.auto_rotate == Some(true))
                 && !ocr_result.tables.is_empty()
-                && super::document::resolved_ocr_correction_degrees(&ocr_result.metadata)
-                    .is_some_and(|angle| angle != 0);
-            page_turns[page_idx] = super::half_turn::read_turn(
-                correction_degrees,
-                super::document::resolved_ocr_correction_degrees(&ocr_result.metadata),
-            );
-            undo_upright_raster_correction(&mut ocr_result, correction_degrees, upright_width, upright_height);
-            #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-            if let Some(scan) = stored_scan {
-                stored_scan_retry::place_in_render_frame(&mut ocr_result, scan)?;
-            }
-            let render = (encoded_batch[offset].2, encoded_batch[offset].3);
-            let normalized_raw = (xobject_document.is_some() || lazy_pdf_render_state.is_some())
-                && raw_workspace_geometry::normalize(&mut ocr_result, render, matches!(correction_degrees, 90 | 270));
-            #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
-            if normalize_recovered_table && !normalized_raw {
-                // The detached stage's owner will place raw tables using the render raster. ~keep
-                tables_in_render = super::orientation_retry::scale_recovered_table_to_raster(&mut ocr_result, render);
-            }
-            #[cfg(not(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32"))))]
-            let _ = normalized_raw;
-            #[cfg(ocr_native)]
-            if detached_page.is_some()
-                && can_retry_orientation
-                && !has_stored_scan
-                && total_pages == 1
-                && ocr_result.document.is_none()
-                && ocr_result.formulas.is_empty()
-                && ocr_result.ocr_internal_document.as_ref().is_some_and(|doc| {
-                    doc.ocr_text_claimed_by_tables && doc.elements.is_empty() && doc.tables.is_empty()
-                })
-                && let Some(processed) = page_read_dimensions(&ocr_result)
-            {
-                // The raw path rewrites the processed dimensions to render size. The certified
-                // orientation path already rescales its tables but leaves the text frame alone. ~keep
-                #[cfg(auto_rotate)]
-                let processed = if normalize_recovered_table { render } else { processed };
-                detached_table_pair = crate::types::tables::edit_tables(&mut ocr_result.tables, |tables| {
-                    detached_table_pair::normalize(tables, processed, render)
-                });
-                tables_in_render |= detached_table_pair;
+                && backend_correction.is_some_and(|angle| angle != 0);
+            if undo_upright_raster_correction(&mut ocr_result, correction_degrees, upright_width, upright_height) {
+                page_turns[page_idx] = super::half_turn::read_turn(correction_degrees, backend_correction);
+                #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
+                if let Some(scan) = stored_scan {
+                    stored_scan_retry::place_in_render_frame(&mut ocr_result, scan)?;
+                }
+                let render = (encoded_batch[offset].2, encoded_batch[offset].3);
+                let normalized_raw = (xobject_document.is_some() || lazy_pdf_render_state.is_some())
+                    && raw_workspace_geometry::normalize(
+                        &mut ocr_result,
+                        render,
+                        matches!(correction_degrees, 90 | 270),
+                    );
+                #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
+                if normalize_recovered_table && !normalized_raw {
+                    // The detached stage's owner will place raw tables using the render raster. ~keep
+                    tables_in_render =
+                        super::orientation_retry::scale_recovered_table_to_raster(&mut ocr_result, render);
+                }
+                #[cfg(not(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32"))))]
+                let _ = normalized_raw;
+                #[cfg(ocr_native)]
+                if detached_page.is_some()
+                    && can_retry_orientation
+                    && !has_stored_scan
+                    && total_pages == 1
+                    && ocr_result.document.is_none()
+                    && ocr_result.formulas.is_empty()
+                    && ocr_result.ocr_internal_document.as_ref().is_some_and(|doc| {
+                        doc.ocr_text_claimed_by_tables && doc.elements.is_empty() && doc.tables.is_empty()
+                    })
+                    && let Some(processed) = page_read_dimensions(&ocr_result)
+                {
+                    // The raw path rewrites the processed dimensions to render size. The certified
+                    // orientation path already rescales its tables but leaves the text frame alone. ~keep
+                    #[cfg(auto_rotate)]
+                    let processed = if normalize_recovered_table { render } else { processed };
+                    detached_table_pair = crate::types::tables::edit_tables(&mut ocr_result.tables, |tables| {
+                        detached_table_pair::normalize(tables, processed, render)
+                    });
+                    tables_in_render |= detached_table_pair;
+                }
             }
         }
+        crate::core::diagnostics::dedup_extend_warnings(
+            &mut backend_page_warnings,
+            std::mem::take(&mut ocr_result.processing_warnings),
+        );
         #[cfg(feature = "layout-detection")]
         let _height = encoded_batch[offset].3;
 
@@ -722,171 +726,64 @@ impl PageOcrContext<'_> {
             accumulated_formulas.push(formula);
         }
 
-        // force_ocr image-XObject fallback (#1355): xberg_native_pdf can catch an
-        // image-decode error internally and substitute a blank white bitmap for
-        // the whole-page render, so the page comes back from OCR as blank with no
-        // indication anything was wrong. When that happens and the page actually
-        // carries image XObjects, retry OCR directly on the embedded image bytes
-        // (decoded pixels re-encoded to PNG, or the raw JPEG/JP2 stream) and always
-        // surface a warning so the silent drop becomes visible.
-        //
-        // #1444 widened when this runs: a page whose backend call *failed* arrives here
-        // as an empty document (see `reads.errors`), and a page the backend merely
-        // *described* as blank is caught by the ink probe in
-        // `page_needs_xobject_fallback` -- both used to sail past this block.
-        let default_security_limits = crate::security::SecurityLimits::default();
-        let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-        // Set when the embedded-image retry ran (attempted at least one image) but the
-        // backend returned successfully with empty content on every one of them (#1673).
+        let fallback = embedded_image_recovery::read(
+            &ocr_result.content,
+            embedded_image_recovery::PageInput {
+                content,
+                document: lazy_pdf_render_state
+                    .as_ref()
+                    .map(|(doc, _, _)| doc.as_ref())
+                    .or(xobject_document),
+                reopen: &page_reopen,
+                raster: &encoded_batch[offset].1,
+                document_index: document_page_idx,
+                document_pages: progress_total_pages,
+                has_stored_scan,
+                #[cfg(async_native)]
+                detached: detached_page.is_some(),
+                #[cfg(async_native)]
+                backend_failed: reads.errors[offset].is_some(),
+            },
+            embedded_image_recovery::Reader {
+                config,
+                ocr_config: &ocr_config_owned,
+                thresholds: &ocr_output_thresholds,
+                backend: &backend,
+            },
+            embedded_image_recovery::ReadState {
+                fallback_document: &mut fallback_pdf_state,
+                budget: &mut xobject_recovery_budget,
+                no_admitted_images: can_prove_no_admitted_images.then_some(&mut no_admitted_images),
+                image_warnings: &mut image_fallback_warnings,
+                #[cfg(async_native)]
+                timeout_warnings: &mut page_failure_warnings,
+            },
+        )
+        .await?;
+        if fallback.unread_at_limit {
+            reads.unrecovered_at_limit.push(page_idx);
+        }
         let mut xobject_retry_ran_empty = false;
-        let xobject_trigger = if has_stored_scan {
-            super::rendering::XObjectFallbackTrigger {
-                needs_fallback: false,
-                draw_failed: false,
+        if let Some(recovery) = fallback.recovery {
+            let mut recovered = recovery.apply(
+                document_page_number,
+                &mut ocr_result,
+                &mut retry_texts_outside_tables[page_idx],
+                &mut public_ocr_pages,
+                &mut image_fallback_warnings,
+            );
+            xobject_retry_ran_empty = recovered.ran_empty;
+            pages_with_recovered_xobject_payload[page_idx] = recovered.recovered_payload;
+            accumulated_llm_usage.append(&mut recovered.llm_usage);
+            collected_tables.append(&mut recovered.tables);
+            accumulated_formulas.append(&mut recovered.formulas);
+            if let Some(metadata) = recovered.image_preprocessing {
+                preprocessing_by_page.insert(document_page_number, metadata);
             }
-        } else {
-            page_source_needs_xobject_fallback(&ocr_result.content, &encoded_batch[offset].1, security_limits)
-        };
-        if xobject_trigger.needs_fallback {
-            // The layout-detection route hands in pre-rendered `images`, which leaves
-            // `lazy_pdf_render_state` unopened; that used to disable this fallback
-            // entirely for exactly the scanned documents most likely to need it. The
-            // fallback needs nothing from the render state but the page's XObject
-            // table, so it opens its own handle rather than perturbing the rotation and
-            // points-per-pixel lookups that state is indexed for (#1444).
-            let render_doc = match lazy_pdf_render_state.as_ref() {
-                Some((doc, _, _)) => Some(doc.as_ref()),
-                None => xobject_document
-                    .or_else(|| fallback_render_document(&mut fallback_pdf_state, content, &page_reopen)),
-            };
-            // Past the time limit the embedded images are not read: finished pages of an abandoned
-            // batch would otherwise issue one backend read after another inside the grace. ~keep
-            #[cfg(async_native)]
-            let render_doc = render_doc.filter(|doc| {
-                let skipped = doc
-                    .page_image_handles(document_page_idx)
-                    .is_ok_and(|handles| !handles.is_empty())
-                    && skip_optional_read_at_limit(
-                        config,
-                        content,
-                        detached_page.is_some(),
-                        &mut page_failure_warnings,
-                    );
-                // A failed read is already reported with its own error. ~keep
-                if skipped
-                    && reads.errors[offset].is_none()
-                    && crate::extraction::blank_detection::is_page_text_blank(&ocr_result.content)
-                {
-                    reads.unrecovered_at_limit.push(page_idx);
-                }
-                !skipped
-            });
-            if let Some(render_doc) = render_doc
-                && let Some(recovery) = recover_page_text_from_image_xobjects(
-                    &backend,
-                    render_doc,
-                    document_page_idx,
-                    progress_total_pages,
-                    // A blank raster was never read, so the page's images are its first read. ~keep
-                    &if xobject_trigger.draw_failed {
-                        ocr_config_owned.clone()
-                    } else {
-                        config.ocr_for_page(&ocr_config_owned, document_page_idx)
-                    },
-                    XObjectRecoveryContext {
-                        plugins: config.plugins(),
-                        budget: &mut xobject_recovery_budget,
-                        blank_raster_warnings: xobject_trigger.draw_failed.then_some(&mut image_fallback_warnings),
-                        no_admitted_images: can_prove_no_admitted_images.then_some(&mut no_admitted_images),
-                        stored_jpegs: None,
-                        cancel_token: config.runtime.cancel_token.as_ref(),
-                        use_proven_source_dpi: false,
-                        // The caller's thresholds reach the page-level gate. With no proven
-                        // resolution the per-image judge stays off. ~keep
-                        proven_read: Some(ProvenReadPolicy {
-                            thresholds: &ocr_output_thresholds,
-                            warn_when_kept: false,
-                        }),
-                        emit_progress: true,
-                    },
-                )
-                .await?
-            {
-                let XObjectRecoveryOutcome {
-                    text,
-                    text_outside_tables,
-                    attempted,
-                    images,
-                    mut llm_usage,
-                    mut tables,
-                    mut formulas,
-                    image_preprocessing,
-                    tesseract_psm: _,
-                    failure_causes,
-                    warnings: _,
-                    mean_confidence: _,
-                    read_is_noise,
-                    document,
-                } = recovery;
-                let recovered_tables = !tables.is_empty();
-                // A parsed page (VLM or candle Markdown) becomes the page document instead of the
-                // flat text, so its headings and lists survive (#3579).
-                let recovered_document = document.map(|document| {
-                    xobject_recovery_page_document(Some(document), &text_outside_tables, document_page_number)
-                });
-                // A retry that only reads as noise is what the source-image strip recovery exists
-                // to replace: counting it as recovered skips that recovery. ~keep
-                let recovered_payload =
-                    (!text.trim().is_empty() || recovered_tables || !formulas.is_empty()) && !read_is_noise;
-                push_unread_xobject_images_warning(
-                    &mut image_fallback_warnings,
-                    document_page_number,
-                    recovered_payload,
-                    &failure_causes,
-                );
-                let plan = EmbeddedImageReadPlan::plan(
-                    &ocr_result.content,
-                    EmbeddedImageReadReplacement {
-                        text,
-                        text_outside_tables,
-                        document: recovered_document,
-                    },
-                    recovered_tables,
-                    read_is_noise,
-                );
-                match plan {
-                    EmbeddedImageReadPlan::Replace(replacement) => replacement.apply(
-                        &mut ocr_result,
-                        &mut retry_texts_outside_tables[page_idx],
-                        &mut public_ocr_pages,
-                        document_page_number,
-                        &mut tables,
-                    ),
-                    EmbeddedImageReadPlan::KeepPrimaryWithTables(text_outside_tables) => {
-                        retry_texts_outside_tables[page_idx] = Some(text_outside_tables);
-                    }
-                    EmbeddedImageReadPlan::KeepPrimary => {
-                        if attempted > 0 && !recovered_payload {
-                            xobject_retry_ran_empty = true;
-                        }
-                    }
-                }
-                pages_with_recovered_xobject_payload[page_idx] = recovered_payload;
-                accumulated_llm_usage.append(&mut llm_usage);
-                collected_tables.append(&mut tables);
-                accumulated_formulas.append(&mut formulas);
-                if let Some(metadata) = image_preprocessing {
-                    preprocessing_by_page.insert(document_page_number, metadata);
-                }
-                if capture_rasters {
-                    captured_rasters.extend(images);
-                }
-                image_fallback_warnings.push(xobject_fallback_warning(
-                    document_page_idx,
-                    attempted,
-                    xobject_trigger.draw_failed,
-                ));
+            if capture_rasters {
+                captured_rasters.extend(recovered.images);
             }
+            image_fallback_warnings.push(recovered.warning);
         }
 
         // Read after the fallback above, which drops the metadata of a read it replaces. ~keep
@@ -941,49 +838,12 @@ impl PageOcrContext<'_> {
         let mut margin_filter_complete = false;
 
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        let number_page = super::number_recovery::PreparedPage {
-            policy: super::number_recovery::PagePolicy {
-                page_index_offset: if detached_number_source.is_some() {
-                    0
-                } else {
-                    page_index_offset
-                },
-                accepted: false,
-                scale_only: reads.number_frames[offset],
-                deferred_structure: skip_document_global_heuristic && detached_number_source.is_none(),
-                raster: detached_number_source
-                    .and_then(|source| source.raster.as_ref())
-                    .or_else(|| raster_dpis.get(&page_idx)),
-                layout: has_layout_detections,
-                transformed: tall_source_used
-                    || reads.upright_correction[offset].0 != 0
-                    || pages_with_recovered_xobject_payload[page_idx],
-                structured: false,
-                builtin: config.plugins().ocr().read().is_builtin_tesseract(&backend),
-            },
-            source: detached_number_source
-                .and_then(|source| {
-                    source
-                        .layer(document_page_number)
-                        .map(|layer| (Arc::clone(&source.document), layer))
-                })
-                .or_else(|| {
-                    lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| Arc::clone(pdf)).zip(
-                        page_ocr_hints
-                            .as_ref()
-                            .and_then(|hints| hints.native_layer(document_page_number)),
-                    )
-                })
-                .map(|(document, layer)| super::number_recovery::PageSource {
-                    document,
-                    index: document_page_idx,
-                    layer,
-                    raster: encoded_batch[offset].1.clone(),
-                    dimensions: (encoded_batch[offset].2, encoded_batch[offset].3),
-                    metadata: &ocr_result.metadata,
-                }),
-            config: number_config,
-            run: &number_recovery,
+        let number_read = NumberRead {
+            scale_only: reads.number_frames[offset],
+            transformed: tall_source_used
+                || reads.upright_correction[offset].0 != 0
+                || pages_with_recovered_xobject_payload[page_idx],
+            builtin: config.plugins().ocr().read().is_builtin_tesseract(&backend),
         };
 
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -1045,8 +905,7 @@ impl PageOcrContext<'_> {
                 document_page_number,
                 table_frame,
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                engine_twin_candidate
-                    .filter(|&index| !xobject_trigger.needs_fallback && index + 1 == collected_tables.len()),
+                engine_twin_candidate.filter(|&index| !fallback.needed && index + 1 == collected_tables.len()),
                 #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
                 None,
                 &mut collected_tables,
@@ -1193,9 +1052,22 @@ impl PageOcrContext<'_> {
                     }
                     column_order = None;
                 }
+                // Claims refer to the untransformed word receipt and a paragraph that is still printed.
+                let fallback_evidence = (turned_frame.is_none()
+                    && page_margins.top == 0.0
+                    && page_margins.bottom == 0.0
+                    && config.content_filter.is_none()
+                    && processed_ocr_layout_dimensions(&ocr_result.metadata)
+                        == Some((ocr_layout_width, ocr_layout_height)))
+                .then_some(RejectedTableEvidence {
+                    elements: &ocr_result.ocr_elements,
+                    word_lines: &ocr_doc.ocr_word_lines,
+                    raster: (ocr_layout_width, ocr_layout_height),
+                });
                 append_unrecognized_table_fallback_paragraphs(
                     &mut paragraphs,
                     &recognized_tables.unrecognized_table_text,
+                    fallback_evidence,
                 );
                 (margin_filter_complete, margin_filtered_content) =
                     paragraph_filtering::filter(&mut paragraphs, config, ocr_layout_height as f32, page_margins);
@@ -1246,7 +1118,7 @@ impl PageOcrContext<'_> {
                         .is_none()
                         .then_some((ocr_layout_width, ocr_layout_height));
                     if primary_tables_have_page_boxes
-                        && !xobject_trigger.needs_fallback
+                        && !fallback.needed
                         && ocr_scaled_detection.is_none()
                         && layout_paragraph_scale.is_none()
                         && recognition_added_no_table
@@ -1296,7 +1168,7 @@ impl PageOcrContext<'_> {
                 paragraph_rasters[page_idx] = Some(raster_px);
                 // Both boxes come from this read at the same processed resolution.
                 // Detached pages and pages with a secondary image read have other frames.
-                if primary_tables_have_page_boxes && !xobject_trigger.needs_fallback {
+                if primary_tables_have_page_boxes && !fallback.needed {
                     sideways_table_page_boxes[page_idx] = table_page_box;
                 }
             }
@@ -1310,76 +1182,7 @@ impl PageOcrContext<'_> {
             pages_text_claimed_by_tables[page_idx] = ocr_doc.ocr_text_claimed_by_tables;
         }
 
-        let _ = page_idx;
-        if capture_rasters {
-            let (_, png_arc, w, h) = &encoded_batch[offset];
-            let png_bytes = crate::plugins::shared_image_bytes(&png_arc.png_for_output_async().await?);
-            captured_rasters.push(build_page_raster_image(document_page_idx, png_bytes, *w, *h));
-        }
-        let dict_invalid_word_ratio = ocr_result
-            .metadata
-            .additional
-            .get(crate::ocr_metadata_keys::OCR_TESSERACT_DICT_INVALID_WORD_RATIO_METADATA_KEY)
-            .and_then(|v| v.as_f64());
-        let confidence = mean_text_conf_of(&ocr_result.metadata.additional);
-        if let Some(summary) = page_ocr_confidence(
-            backend_confidence_semantics,
-            confidence,
-            word_count_of(&ocr_result.metadata.additional).unwrap_or(0),
-            &backend_name,
-        ) {
-            ocr_confidence_by_page.insert(document_page_number, summary);
-        }
-        if (page_margins.top != 0.0 || page_margins.bottom != 0.0)
-            && !margin_filter_complete
-            && !ocr_result.content.trim().is_empty()
-        {
-            crate::core::diagnostics::push_warning_deduped(
-                &mut margin_filter_warnings,
-                ocr_margin_filter_capability_warning(),
-            );
-        }
-        let page_content = margin_filtered_content.unwrap_or(ocr_result.content);
-        let acceptance = accept_or_reject_ocr_page(
-            document_page_idx,
-            page_content,
-            &ocr_output_thresholds,
-            &mut recognition_noise_warnings,
-            dict_invalid_word_ratio,
-            backend_confidence_semantics,
-            confidence,
-        );
-        page_texts[page_idx] = acceptance.content;
-        rejected_pages[page_idx] = acceptance.discarded;
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        {
-            let original = detached_number_source.is_some().then(|| page_texts[page_idx].clone());
-            let plan = number_page
-                .plan(
-                    super::number_recovery::AcceptedRead {
-                        accepted: !acceptance.discarded && acceptance.verdict.is_none(),
-                        paragraphs: all_page_paragraphs[page_idx].as_deref(),
-                        text: &page_texts[page_idx],
-                        warnings: &mut backend_page_warnings,
-                    },
-                    &collected_tables,
-                    &accumulated_formulas,
-                )
-                .await;
-            number_recovered_pages[page_idx] = match (plan, all_page_paragraphs[page_idx].as_deref_mut()) {
-                (Some(plan), Some(paragraphs)) => plan.apply(paragraphs, &mut page_texts[page_idx]),
-                _ => false,
-            };
-            if number_recovered_pages[page_idx] && original.is_some() {
-                number_primary_text = original;
-            }
-        }
-
-        if let Some(verdict) = acceptance.verdict {
-            recognition_noise_verdicts.push(verdict);
-        }
-
-        Ok(Self {
+        let mut context = Self {
             content,
             images,
             #[cfg(feature = "layout-detection")]
@@ -1524,70 +1327,18 @@ impl PageOcrContext<'_> {
             recognition_noise_verdicts,
             #[cfg(feature = "layout-detection")]
             tatr_model,
-        })
-    }
-}
-
-enum EmbeddedImageReadPlan {
-    Replace(Box<EmbeddedImageReadReplacement>),
-    KeepPrimaryWithTables(String),
-    KeepPrimary,
-}
-
-impl EmbeddedImageReadPlan {
-    fn plan(
-        primary_text: &str,
-        retry: EmbeddedImageReadReplacement,
-        recovered_tables: bool,
-        read_is_noise: bool,
-    ) -> Self {
-        if !read_is_noise && should_adopt_xobject_retry_text(primary_text, &retry.text) {
-            Self::Replace(Box::new(retry))
-        } else if recovered_tables {
-            Self::KeepPrimaryWithTables(retry.text_outside_tables)
-        } else {
-            Self::KeepPrimary
-        }
-    }
-}
-
-struct EmbeddedImageReadReplacement {
-    text: String,
-    text_outside_tables: String,
-    document: Option<crate::types::internal::InternalDocument>,
-}
-
-impl EmbeddedImageReadReplacement {
-    fn apply(
-        self,
-        read: &mut crate::types::ExtractedDocument,
-        retry_text_outside_tables: &mut Option<String>,
-        public_pages: &mut ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
-        page_number: u32,
-        tables: &mut Vec<crate::types::Table>,
-    ) {
-        read.content = self.text;
-        *retry_text_outside_tables = Some(self.text_outside_tables);
-        if let Some(document) = self.document {
-            // The parsed page already carries the recovered tables (#2014).
-            tables.clear();
-            public_pages.insert(page_number, document);
-        } else {
-            // A parsed document from the primary read no longer describes the page.
-            public_pages.remove(&page_number);
-        }
-        // Structure and confidence from the replaced read do not describe the adopted text.
-        read.ocr_internal_document = None;
-        read.ocr_elements = Vec::new();
-        // Keep the published metadata, but the original raster no longer describes the selected text.
-        read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt::default());
-        for key in [
-            "mean_text_conf",
-            "word_count",
-            crate::ocr_metadata_keys::OCR_TESSERACT_DICT_INVALID_WORD_RATIO_METADATA_KEY,
-        ] {
-            read.metadata.additional.remove(key);
-        }
+        };
+        context
+            .publish_page(
+                page_idx,
+                &encoded_batch[offset],
+                ocr_result,
+                (margin_filter_complete, margin_filtered_content),
+                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                number_read,
+            )
+            .await?;
+        Ok(context)
     }
 }
 
@@ -1604,6 +1355,7 @@ mod embedded_image_read_tests {
         selected.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
             processed_size: Some((300, 400)),
             psm: Some(6),
+            ..Default::default()
         });
         assert_eq!(page_read_dimensions(&selected), Some((300, 400)));
         assert_eq!(
@@ -1621,105 +1373,5 @@ mod embedded_image_read_tests {
             super::document::processed_ocr_layout_dimensions(&selected.metadata),
             Some((400, 300))
         );
-    }
-
-    #[test]
-    fn replacement_swaps_page_structure_and_drops_primary_read_evidence() {
-        for has_parsed_retry in [false, true] {
-            let page_number = 3;
-            let evidence_keys = [
-                "mean_text_conf",
-                "word_count",
-                crate::ocr_metadata_keys::OCR_TESSERACT_DICT_INVALID_WORD_RATIO_METADATA_KEY,
-            ];
-            let primary_doc = xobject_recovery_page_document(None, "old page", page_number);
-            let mut read = crate::types::ExtractedDocument {
-                content: "old page".into(),
-                ocr_internal_document: Some(primary_doc.clone()),
-                ocr_elements: vec![crate::types::OcrElement::default()],
-                ocr_read_receipt: Some(crate::ocr_receipt::OcrReadReceipt {
-                    processed_size: Some((300, 400)),
-                    psm: Some(6),
-                }),
-                ..Default::default()
-            };
-            crate::ocr_receipt::set_processed_size(&mut read.metadata.additional, 100, 200);
-            for key in evidence_keys {
-                read.metadata.additional.insert(key.into(), 1.into());
-            }
-            read.metadata.additional.insert("other".into(), 2.into());
-            let mut public_pages = ahash::AHashMap::from([(page_number, primary_doc)]);
-            let mut table_text = None;
-            let mut tables = vec![crate::types::Table::default()];
-            let plan = EmbeddedImageReadPlan::plan(
-                &read.content,
-                EmbeddedImageReadReplacement {
-                    text: "recovered page text".into(),
-                    text_outside_tables: "recovered text".into(),
-                    document: has_parsed_retry.then(|| {
-                        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
-                        builder.push_heading(2, "recovered page", None, None);
-                        builder.push_table_from_cells(&[vec!["cell".to_owned()]], None, None);
-                        xobject_recovery_page_document(Some(builder.build()), "recovered text", page_number)
-                    }),
-                },
-                true,
-                false,
-            );
-            let EmbeddedImageReadPlan::Replace(replacement) = plan else {
-                panic!("the longer non-noise read must replace the primary read");
-            };
-            replacement.apply(&mut read, &mut table_text, &mut public_pages, page_number, &mut tables);
-            assert_eq!(read.content, "recovered page text");
-            assert_eq!(table_text.as_deref(), Some("recovered text"));
-            assert!(read.ocr_internal_document.is_none());
-            assert!(read.ocr_elements.is_empty());
-            assert_eq!(page_read_dimensions(&read), None);
-            assert_eq!(
-                super::document::processed_ocr_layout_dimensions(&read.metadata),
-                Some((100, 200))
-            );
-            assert!(
-                evidence_keys
-                    .iter()
-                    .all(|key| !read.metadata.additional.contains_key(*key))
-            );
-            assert_eq!(read.metadata.additional.get("other"), Some(&serde_json::json!(2)));
-            assert_eq!(
-                public_pages.get(&page_number).map(|doc| doc.elements[0].text.as_str()),
-                has_parsed_retry.then_some("recovered page")
-            );
-            if let Some(doc) = public_pages.get(&page_number) {
-                assert_eq!(doc.tables.len(), 1);
-                assert!(tables.is_empty());
-            } else {
-                assert_eq!(tables.len(), 1);
-            }
-        }
-    }
-
-    #[test]
-    fn noisy_or_empty_retries_keep_primary_text_and_can_keep_tables() {
-        for (retry_text, is_noise) in [("", false), ("a longer but noisy retry", true)] {
-            for recovered_tables in [false, true] {
-                let plan = EmbeddedImageReadPlan::plan(
-                    "primary",
-                    EmbeddedImageReadReplacement {
-                        text: retry_text.into(),
-                        text_outside_tables: "outside tables".into(),
-                        document: None,
-                    },
-                    recovered_tables,
-                    is_noise,
-                );
-                match plan {
-                    EmbeddedImageReadPlan::KeepPrimaryWithTables(text) if recovered_tables => {
-                        assert_eq!(text, "outside tables");
-                    }
-                    EmbeddedImageReadPlan::KeepPrimary if !recovered_tables => {}
-                    _ => panic!("a rejected retry must not replace the primary read"),
-                }
-            }
-        }
     }
 }

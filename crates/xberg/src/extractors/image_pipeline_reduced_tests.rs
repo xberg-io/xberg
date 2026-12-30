@@ -1,8 +1,8 @@
 //! The explicit OCR pipeline decodes an oversized standalone JPEG at a reduced size (#2339).
 use super::*;
 use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
-use crate::security::SecurityLimits;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::security::SecurityLimits;
 use crate::types::ExtractedDocument;
 use std::sync::{Arc, Mutex};
 

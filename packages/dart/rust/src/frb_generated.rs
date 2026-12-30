@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1720622062; // alef:dart-schema-salt original=-782147959
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 125804478; // alef:dart-schema-salt original=-782147959
 
 // Section: executor
 
@@ -14101,6 +14101,7 @@ const _: fn() = || {
         let _: crate::TierStrategy = ConversionOptions.tier_strategy;
         let _: Option<String> = ConversionOptions.base_url;
         let _: String = ConversionOptions.underline_symbol;
+        let _: bool = ConversionOptions.preserve_links_in_pre;
     }
     {
         let CoreProperties = None::<crate::CoreProperties>.unwrap();
@@ -18850,6 +18851,7 @@ impl SseDecode for crate::ConversionOptions {
         let mut var_tierStrategy = <crate::TierStrategy>::sse_decode(deserializer);
         let mut var_baseUrl = <Option<String>>::sse_decode(deserializer);
         let mut var_underlineSymbol = <String>::sse_decode(deserializer);
+        let mut var_preserveLinksInPre = <bool>::sse_decode(deserializer);
         return crate::ConversionOptions {
             heading_style: var_headingStyle,
             list_indent_type: var_listIndentType,
@@ -18902,6 +18904,7 @@ impl SseDecode for crate::ConversionOptions {
             tier_strategy: var_tierStrategy,
             base_url: var_baseUrl,
             underline_symbol: var_underlineSymbol,
+            preserve_links_in_pre: var_preserveLinksInPre,
         };
     }
 }
@@ -30469,6 +30472,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::ConversionOptions> {
             self.0.tier_strategy.into_into_dart().into_dart(),
             self.0.base_url.into_into_dart().into_dart(),
             self.0.underline_symbol.into_into_dart().into_dart(),
+            self.0.preserve_links_in_pre.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -38583,6 +38587,7 @@ impl SseEncode for crate::ConversionOptions {
         <crate::TierStrategy>::sse_encode(self.tier_strategy, serializer);
         <Option<String>>::sse_encode(self.base_url, serializer);
         <String>::sse_encode(self.underline_symbol, serializer);
+        <bool>::sse_encode(self.preserve_links_in_pre, serializer);
     }
 }
 

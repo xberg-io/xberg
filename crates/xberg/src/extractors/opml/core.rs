@@ -5,8 +5,8 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::internal::InternalDocument;
 use crate::types::metadata::Metadata;
 #[cfg(feature = "office")]

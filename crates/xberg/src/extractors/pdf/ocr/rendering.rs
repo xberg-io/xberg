@@ -565,10 +565,7 @@ pub(super) fn raster_page_from_owned_image(
 ///
 /// [`is_page_text_blank`]: crate::extraction::blank_detection::is_page_text_blank
 #[cfg(pdf_ocr)]
-pub(super) fn page_raster_is_blank(
-    png_bytes: &[u8],
-    security_limits: &crate::security::SecurityLimits,
-) -> bool {
+pub(super) fn page_raster_is_blank(png_bytes: &[u8], security_limits: &crate::security::SecurityLimits) -> bool {
     let Ok(luma) =
         crate::extraction::image_decode::decode_standard_luma8_with_security_limits(png_bytes, security_limits)
     else {

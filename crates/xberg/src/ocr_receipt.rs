@@ -1,7 +1,7 @@
-//! The read receipt an OCR backend leaves in `Metadata::additional`: the size of the raster its
-//! geometry counts pixels of, and the page segmentation mode it read with.
+//! Native OCR read provenance and the corresponding public metadata keys.
 //!
-//! Readers and writers of those public keys go through here. Ungated for the same reason as
+//! The receipt records raster geometry, page segmentation mode and retained words. Legacy backends
+//! supply their observations through `Metadata::additional`. Ungated for the same reason as
 //! [`crate::ocr_metadata_keys`]. ~keep
 
 // Reduced feature sets use only some of these accessors. ~keep
@@ -10,8 +10,58 @@
 use serde_json::Value;
 
 use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
-use crate::types::Metadata;
-use crate::types::metadata_keys::PSM;
+use crate::types::metadata_keys::{PSM, WORD_COUNT};
+use crate::types::{ExtractedDocument, Metadata};
+
+/// The backend's turn relative to its input, in the frame that owns the current geometry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum OcrBackendRotation {
+    #[default]
+    Unturned,
+    Clockwise90,
+    HalfTurn,
+    Clockwise270,
+    Undone,
+    /// The geometry could not be placed and has been dropped.
+    Unmapped,
+    /// An older cache entry did not record rotation in the receipt.
+    Unrecorded,
+}
+
+impl OcrBackendRotation {
+    fn missing_from_cache() -> Self {
+        Self::Unrecorded
+    }
+
+    pub(crate) fn from_applied_degrees(degrees: u32) -> Self {
+        match degrees {
+            90 => Self::Clockwise90,
+            180 => Self::HalfTurn,
+            270 => Self::Clockwise270,
+            _ => Self::Unturned,
+        }
+    }
+
+    pub(crate) fn correction_degrees(self) -> Option<u16> {
+        match self {
+            Self::Unturned | Self::Unmapped | Self::Unrecorded => None,
+            Self::Clockwise90 => Some(90),
+            Self::HalfTurn => Some(180),
+            Self::Clockwise270 => Some(270),
+            Self::Undone => Some(0),
+        }
+    }
+}
+
+/// Retained word evidence from the selected backend read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum RetainedWordCount {
+    /// A legacy receipt or a producer that supplies this information through metadata.
+    #[default]
+    Unrecorded,
+    /// A native producer recorded the count, or recorded that it could not measure one.
+    Recorded(Option<u32>),
+}
 
 /// The typed receipt of one read. A field is `None` when the backend left the value out or wrote
 /// one of another type or range.
@@ -22,6 +72,10 @@ pub(crate) struct OcrReadReceipt {
     pub(crate) processed_size: Option<(u32, u32)>,
     /// The page segmentation mode, which backends publish as a string.
     pub(crate) psm: Option<i32>,
+    #[serde(default = "OcrBackendRotation::missing_from_cache")]
+    pub(crate) backend_rotation: OcrBackendRotation,
+    #[serde(default)]
+    pub(crate) retained_word_count: RetainedWordCount,
 }
 
 impl OcrReadReceipt {
@@ -30,8 +84,41 @@ impl OcrReadReceipt {
         Self {
             processed_size: width.zip(height),
             psm: psm_text(metadata).and_then(|psm| psm.parse().ok()),
+            ..Self::default()
         }
     }
+}
+
+/// The selected read's raster for routes that require integer dimensions from legacy backends.
+pub(crate) fn selected_processed_size(read: &ExtractedDocument) -> Option<(u32, u32)> {
+    match read.ocr_read_receipt {
+        Some(receipt) => receipt.processed_size,
+        None => {
+            let (width, height) = processed_sides(&read.metadata);
+            width.zip(height)
+        }
+    }
+}
+
+/// Whether the selected read used sparse text mode. The legacy route requires the exact published string.
+pub(crate) fn is_sparse_text_read(read: &ExtractedDocument) -> bool {
+    match read.ocr_read_receipt {
+        Some(receipt) => receipt.psm == Some(11),
+        None => psm_text(&read.metadata) == Some("11"),
+    }
+}
+
+/// The selected read's retained word count, including an authoritative lack of a measurement.
+pub(crate) fn selected_word_count(read: &ExtractedDocument) -> Option<u32> {
+    match read.ocr_read_receipt.map(|receipt| receipt.retained_word_count) {
+        Some(RetainedWordCount::Recorded(count)) => count,
+        _ => word_count_value(read.metadata.additional.get(WORD_COUNT)?),
+    }
+}
+
+/// The legacy ABI publishes an unsigned count, saturated for private `u32` consumers.
+pub(crate) fn word_count_value(value: &Value) -> Option<u32> {
+    Some(u32::try_from(value.as_u64()?).unwrap_or(u32::MAX))
 }
 
 /// Width and height, each on its own, for readers that accept a receipt with one side.
@@ -125,6 +212,7 @@ mod tests {
             OcrReadReceipt {
                 processed_size: Some((640, 480)),
                 psm: Some(11),
+                ..Default::default()
             }
         );
     }
@@ -180,6 +268,23 @@ mod tests {
         assert_eq!(OcrReadReceipt::from_metadata(&number).psm, None);
         assert_eq!(psm_value(&number), Some(&json!(11)));
         assert_eq!(psm_text(&number), None);
+    }
+
+    #[test]
+    fn legacy_word_counts_accept_only_unsigned_values_and_saturate() {
+        for (value, expected) in [
+            (json!("2"), None),
+            (json!(2.0), None),
+            (json!(-1), None),
+            (json!(0), Some(0)),
+            (json!(u64::MAX), Some(u32::MAX)),
+        ] {
+            let read = ExtractedDocument {
+                metadata: metadata(&[(WORD_COUNT, value)]),
+                ..Default::default()
+            };
+            assert_eq!(selected_word_count(&read), expected);
+        }
     }
 
     #[test]

@@ -16,9 +16,9 @@ use crate::core::config::{ExtractionConfig, JupyterCellRendering};
 #[cfg(feature = "notebook")]
 use crate::extractors::myst::{TextNotebook, TextNotebookCellType, preprocess_myst};
 #[cfg(feature = "notebook")]
-use crate::security::SecurityBudget;
-#[cfg(feature = "notebook")]
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+#[cfg(feature = "notebook")]
+use crate::security::SecurityBudget;
 #[cfg(feature = "notebook")]
 use crate::types::ProcessingWarning;
 #[cfg(feature = "notebook")]
@@ -1504,8 +1504,8 @@ impl InternalDocumentExtractor for JupyterExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::security::SecurityLimits;
     use crate::plugins::InternalDocumentExtractor;
+    use crate::security::SecurityLimits;
 
     fn test_budget() -> SecurityBudget {
         SecurityBudget::from_limits(&SecurityLimits::default())

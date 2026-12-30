@@ -1,6 +1,12 @@
 use super::undo_upright_raster_correction;
-use crate::extractors::pdf::ocr::document::{processed_ocr_layout_dimensions, transform_ocr_elements_to_render_space};
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+use crate::extractors::pdf::ocr::document::{
+    page_read_dimensions, processed_ocr_layout_dimensions, transform_ocr_elements_to_render_space,
+};
+use crate::ocr_metadata_keys::{
+    OCR_AUTO_ROTATED_METADATA_KEY, OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY,
+    OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+};
+use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{BoundingBox, ExtractedDocument, Formula, OcrBoundingGeometry, OcrConfidence, OcrElement, Table};
 
@@ -98,13 +104,9 @@ fn assert_geometry(result: &ExtractedDocument, expected: (u32, u32, u32, u32)) {
 }
 
 fn assert_render_geometry(result: &ExtractedDocument, expected: (u32, u32, u32, u32)) {
-    let elements = transform_ocr_elements_to_render_space(
-        &result.ocr_elements,
-        &result.metadata,
-        RENDER_DIMENSIONS.0,
-        RENDER_DIMENSIONS.1,
-    )
-    .expect("corrected processed geometry must map onto the original table raster");
+    let elements =
+        transform_ocr_elements_to_render_space(&result.ocr_elements, result, RENDER_DIMENSIONS.0, RENDER_DIMENSIONS.1)
+            .expect("corrected processed geometry must map onto the original table raster");
     assert_eq!(elements.len(), 1);
     assert_eq!(
         elements[0].geometry,
@@ -112,6 +114,157 @@ fn assert_render_geometry(result: &ExtractedDocument, expected: (u32, u32, u32, 
     );
     assert_eq!(elements[0].text, "count 17");
     assert_eq!(elements[0].confidence.recognition, 0.97);
+}
+
+#[test]
+fn selected_native_rotation_ignores_public_conflicts_and_is_undone_once() {
+    let mut legacy = fixture(Some(SCALED_QUARTER_TURN));
+    legacy
+        .metadata
+        .additional
+        .insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+    legacy
+        .metadata
+        .additional
+        .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 270.into());
+    let mut native = legacy.clone();
+    native.ocr_read_receipt = Some(OcrReadReceipt {
+        processed_size: Some(SCALED_QUARTER_TURN),
+        backend_rotation: OcrBackendRotation::Clockwise90,
+        ..Default::default()
+    });
+    set_processed_dimensions(&mut native, Some((19, 23)));
+    native
+        .metadata
+        .additional
+        .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 90.into());
+    native
+        .metadata
+        .additional
+        .insert(OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY.into(), true.into());
+
+    for read in [&legacy, &native] {
+        assert_render_geometry(read, (20, 175, 10, 15));
+    }
+
+    for read in [&mut legacy, &mut native] {
+        for _ in 0..2 {
+            assert!(super::undo_backend_raster_correction(
+                read,
+                RENDER_DIMENSIONS.0,
+                RENDER_DIMENSIONS.1
+            ));
+            assert_geometry(read, (40, 350, 20, 30));
+            assert_eq!(page_read_dimensions(read), Some((200, 400)));
+            assert_render_geometry(read, (20, 175, 10, 15));
+        }
+    }
+    assert_eq!(
+        native.ocr_read_receipt.unwrap().backend_rotation,
+        OcrBackendRotation::Undone
+    );
+    assert_eq!(native.metadata.additional[OCR_ORIENTATION_DEGREES_METADATA_KEY], 90);
+}
+
+#[test]
+fn a_selected_native_retry_does_not_inherit_the_replaced_reads_turn_or_size() {
+    let mut retry = fixture(Some(SCALED_QUARTER_TURN));
+    retry
+        .metadata
+        .additional
+        .insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+    retry
+        .metadata
+        .additional
+        .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 270.into());
+    retry.ocr_read_receipt = Some(OcrReadReceipt {
+        processed_size: Some(RENDER_DIMENSIONS),
+        ..Default::default()
+    });
+    assert!(super::undo_backend_raster_correction(
+        &mut retry,
+        RENDER_DIMENSIONS.0,
+        RENDER_DIMENSIONS.1
+    ));
+    assert_geometry(&retry, (20, 40, 30, 20));
+    assert_render_geometry(&retry, (20, 40, 30, 20));
+
+    retry.ocr_read_receipt = Some(OcrReadReceipt {
+        backend_rotation: OcrBackendRotation::Clockwise90,
+        ..Default::default()
+    });
+    assert!(!super::undo_backend_raster_correction(
+        &mut retry,
+        RENDER_DIMENSIONS.0,
+        RENDER_DIMENSIONS.1
+    ));
+    assert_geometry(&retry, (20, 40, 30, 20));
+    assert!(transform_ocr_elements_to_render_space(&retry.ocr_elements, &retry, 100, 200).is_none());
+}
+
+#[test]
+fn an_unmapped_rotated_read_keeps_values_and_omits_coordinates() {
+    use crate::types::document_structure::{GridCell, TableGrid, decode_retained_grid};
+    use crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE;
+
+    let mut read = fixture(Some(SCALED_QUARTER_TURN));
+    std::sync::Arc::make_mut(&mut read.tables[0]).cells = vec![vec!["17".into()]];
+    let document = read.ocr_internal_document.as_mut().unwrap();
+    document.ocr_word_lines.push(vec![crate::types::internal::OcrWordBox {
+        text: "count 17".into(),
+        bounds: [0.1, 0.1, 0.2, 0.2],
+    }]);
+    document.elements[0].ocr_geometry = Some(rectangle(20, 40, 30, 20));
+    let grid = TableGrid {
+        rows: 1,
+        cols: 1,
+        cells: vec![GridCell {
+            content: "17".into(),
+            row: 0,
+            col: 0,
+            row_span: 1,
+            col_span: 1,
+            is_header: true,
+            bbox: read.tables[0].bounding_box,
+            heading_level: None,
+            style_name: None,
+        }],
+    };
+    let mut table = InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0);
+    table.attributes.get_or_insert_with(Default::default).insert(
+        NATIVE_TABLE_GRID_ATTRIBUTE.into(),
+        serde_json::to_string(&grid).unwrap(),
+    );
+    document.push_element(table);
+    read.ocr_read_receipt = Some(OcrReadReceipt {
+        backend_rotation: OcrBackendRotation::Clockwise90,
+        ..Default::default()
+    });
+
+    for _ in 0..2 {
+        assert!(!undo_upright_raster_correction(&mut read, 270, 200, 100));
+        assert_eq!(read.content, "count 17");
+        assert_eq!(read.tables[0].cells, [vec!["17".to_string()]]);
+        assert!(read.tables[0].bounding_box.is_none());
+        assert_eq!(read.formulas[0].latex, "x=17");
+        assert!(read.formulas[0].bbox.is_none());
+        assert!(read.ocr_elements.is_empty());
+        assert!(processed_ocr_layout_dimensions(&read.metadata).is_none());
+        let document = read.ocr_internal_document.as_ref().unwrap();
+        assert_eq!(document.elements[0].text, "count 17");
+        assert!(document.elements[0].bbox.is_none());
+        assert!(document.elements[0].ocr_geometry.is_none());
+        assert!(document.ocr_word_lines.is_empty());
+        let grid = decode_retained_grid(document.elements[1].attributes.as_ref()).unwrap();
+        assert!(grid.cells[0].bbox.is_none());
+        assert_eq!(grid.cells[0].content, "17");
+        assert!(grid.cells[0].is_header);
+        assert_eq!(read.processing_warnings.len(), 1);
+        assert_eq!(
+            read.ocr_read_receipt.unwrap().backend_rotation,
+            OcrBackendRotation::Unmapped
+        );
+    }
 }
 
 #[test]
@@ -205,9 +358,8 @@ fn should_map_scaled_two_seventy_degree_quadrilaterals_to_the_original_table_ras
     let mut quad_result = fixture(Some(SCALED_QUARTER_TURN));
     quad_result.ocr_elements = vec![quadrilateral];
     undo_upright_raster_correction(&mut quad_result, 270, QUARTER_TURN_INPUT.0, QUARTER_TURN_INPUT.1);
-    let transformed =
-        transform_ocr_elements_to_render_space(&quad_result.ocr_elements, &quad_result.metadata, 100, 200)
-            .expect("quadrilateral words must retain the table's render frame");
+    let transformed = transform_ocr_elements_to_render_space(&quad_result.ocr_elements, &quad_result, 100, 200)
+        .expect("quadrilateral words must retain the table's render frame");
     assert_eq!(
         transformed[0].geometry,
         OcrBoundingGeometry::Quadrilateral {
@@ -237,7 +389,7 @@ fn should_preserve_unscaled_legacy_geometry_without_inventing_processed_dimensio
         undo_upright_raster_correction(&mut result, rotation, QUARTER_TURN_INPUT.0, QUARTER_TURN_INPUT.1);
         assert_geometry(&result, expected);
         assert_eq!(processed_ocr_layout_dimensions(&result.metadata), None);
-        assert!(transform_ocr_elements_to_render_space(&result.ocr_elements, &result.metadata, 100, 200,).is_none());
+        assert!(transform_ocr_elements_to_render_space(&result.ocr_elements, &result, 100, 200,).is_none());
     }
 }
 
@@ -257,7 +409,7 @@ fn should_reject_missing_invalid_or_unrelated_processed_metadata_for_table_mappi
         let mut result = fixture(dimensions);
         undo_upright_raster_correction(&mut result, 90, QUARTER_TURN_INPUT.0, QUARTER_TURN_INPUT.1);
         assert!(
-            transform_ocr_elements_to_render_space(&result.ocr_elements, &result.metadata, 100, 200,).is_none(),
+            transform_ocr_elements_to_render_space(&result.ocr_elements, &result, 100, 200,).is_none(),
             "untrustworthy dimensions {dimensions:?} must not become a valid table frame"
         );
     }

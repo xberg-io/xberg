@@ -470,7 +470,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn should_count_opf_siblings_as_equal_depth() {
         let siblings = (0..100)
@@ -486,9 +485,8 @@ mod tests {
         };
         let mut budget = SecurityBudget::from_limits(&limits);
 
-        let (package, warnings) =
-            parse_opf(&xml, "OEBPS", &mut budget, SecurityLimits::default().max_iterations)
-                .expect("a shallow OPF with many sibling elements should parse");
+        let (package, warnings) = parse_opf(&xml, "OEBPS", &mut budget, SecurityLimits::default().max_iterations)
+            .expect("a shallow OPF with many sibling elements should parse");
 
         assert_eq!(package.manifest.len(), 100);
         assert_eq!(package.metadata.title.as_deref(), Some("Book"));
@@ -519,8 +517,8 @@ mod tests {
         </manifest></package>"#;
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
 
-        let (package, _) = parse_opf(xml, "EPUB", &mut budget, SecurityLimits::default().max_iterations)
-            .expect("OPF should parse");
+        let (package, _) =
+            parse_opf(xml, "EPUB", &mut budget, SecurityLimits::default().max_iterations).expect("OPF should parse");
 
         assert!(package.manifest["page"].is_renderable_body_document());
         assert!(!package.manifest["css"].is_renderable_body_document());

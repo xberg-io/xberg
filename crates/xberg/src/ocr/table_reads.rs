@@ -393,6 +393,7 @@ mod tests {
             read.read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
                 processed_size,
                 psm: None,
+                ..Default::default()
             });
             assert_eq!(of(&read), [Some(outside.clone())]);
         }
@@ -400,6 +401,7 @@ mod tests {
         read.read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
             processed_size: Some((1000, 500)),
             psm: None,
+            ..Default::default()
         });
         let inside = OcrTableRead {
             inside: vec!["Right edge".into(), "Bottom edge".into()],

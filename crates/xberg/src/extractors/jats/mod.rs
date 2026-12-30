@@ -20,8 +20,8 @@ mod parser;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::text::utf8_validation;
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;

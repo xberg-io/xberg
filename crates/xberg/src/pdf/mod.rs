@@ -27,12 +27,12 @@ pub(crate) mod layout_gate;
 pub mod metadata;
 pub(crate) mod native;
 pub(crate) mod object_graph;
-#[cfg(feature = "pdf")]
-/// PDF page rendering to raster images.
-pub mod render;
 #[cfg(feature = "layout-detection")]
 /// Layout-guided PDF reading order.
 pub(crate) mod reading_order;
+#[cfg(feature = "pdf")]
+/// PDF page rendering to raster images.
+pub mod render;
 /// Rotation-aware text-run assembly, independent of layout inference.
 pub(crate) mod rotation;
 /// Drawn ruling-line detection shared by the layout gate and the table gate.

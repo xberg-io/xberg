@@ -23,10 +23,10 @@ pub(crate) use named::{
     unregister_unlocked,
 };
 pub use ocr::OcrBackendRegistry;
-#[cfg(feature = "pdf")]
-pub(crate) use ocr::raster_deskew_requires_explicit_request;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::ocr_backend_answers_in_markdown;
+#[cfg(feature = "pdf")]
+pub(crate) use ocr::raster_deskew_requires_explicit_request;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::uses_stock_tesseract_profile;
 pub(crate) use ocr::{

@@ -9,9 +9,9 @@ use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderTyp
 use crate::extraction::image_decode::{
     decode_standard_image_with_security_limits, decode_standard_rgb8_with_security_limits,
 };
-use crate::security::SecurityLimits;
 use crate::inference::InferenceTensor;
 use crate::inference::recording::{Captures, record_session, with_profile};
+use crate::security::SecurityLimits;
 
 const MODEL_SHA256: &str = "45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba";
 const PAGE_COUNT: usize = 2;

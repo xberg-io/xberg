@@ -1,7 +1,7 @@
 use super::accepted_single_page_first_pass;
 use crate::core::config::{ExtractionConfig, OcrConfig, PdfConfig};
-use crate::security::SecurityLimits;
 use crate::ocr::tesseract_backend::read_counter;
+use crate::security::SecurityLimits;
 
 const ORDINARY_SCAN: &[u8] =
     include_bytes!("../../../../../tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf");

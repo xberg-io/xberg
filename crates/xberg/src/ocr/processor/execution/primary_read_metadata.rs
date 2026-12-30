@@ -1,8 +1,8 @@
-use super::{insert_dictionary_line_counts, insert_retained_word_confidence_metadata, turns_page};
+use super::{insert_dictionary_line_counts, insert_retained_word_confidence_metadata, publish_word_count, turns_page};
 use crate::ocr::error::OcrError;
 use crate::ocr::hocr_parser::RetainedWordConfidenceStats;
 use crate::ocr::types::TesseractConfig;
-use crate::ocr_receipt::{OcrReadReceipt, set_processed_size, set_psm};
+use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt, set_processed_size, set_psm};
 use crate::types::ImagePreprocessingMetadata;
 use std::collections::HashMap;
 
@@ -19,12 +19,21 @@ pub(super) struct PrimaryRead<'a> {
     pub(super) mean_text_conf: i32,
     pub(super) word_confidence_stats: Option<WordConfidenceStats>,
     pub(super) detected_orientation: Option<(i32, f32)>,
+    pub(super) backend_rotation: OcrBackendRotation,
 }
 
-pub(super) fn build(read: PrimaryRead<'_>) -> Result<(HashMap<String, serde_json::Value>, OcrReadReceipt), OcrError> {
+pub(super) struct ReadMetadata {
+    pub(super) values: HashMap<String, serde_json::Value>,
+    pub(super) receipt: OcrReadReceipt,
+    pub(super) word_count: Option<u32>,
+}
+
+pub(super) fn build(read: PrimaryRead<'_>) -> Result<ReadMetadata, OcrError> {
     let receipt = OcrReadReceipt {
         processed_size: Some(read.dimensions),
         psm: Some(i32::from(read.config.psm)),
+        backend_rotation: read.backend_rotation,
+        ..Default::default()
     };
     let mut metadata: HashMap<String, serde_json::Value> = HashMap::new();
     if let Some(image_preprocessing) = read.image_preprocessing {
@@ -68,7 +77,7 @@ pub(super) fn build(read: PrimaryRead<'_>) -> Result<(HashMap<String, serde_json
         read.dictionary_line_counts.0,
         read.dictionary_line_counts.1,
     );
-    insert_initial_confidence(
+    let word_count = insert_initial_confidence(
         &mut metadata,
         &read.config.output_format,
         read.retained_hocr_confidence_stats,
@@ -76,7 +85,11 @@ pub(super) fn build(read: PrimaryRead<'_>) -> Result<(HashMap<String, serde_json
         read.word_confidence_stats,
     );
     insert_orientation(&mut metadata, read.detected_orientation);
-    Ok((metadata, receipt))
+    Ok(ReadMetadata {
+        values: metadata,
+        receipt,
+        word_count,
+    })
 }
 
 fn insert_initial_confidence(
@@ -85,36 +98,22 @@ fn insert_initial_confidence(
     retained_hocr_confidence_stats: Option<&RetainedWordConfidenceStats>,
     mean_text_conf: i32,
     word_confidence_stats: Option<WordConfidenceStats>,
-) {
+) -> Option<u32> {
     if let Some(stats) = retained_hocr_confidence_stats {
-        insert_retained_word_confidence_metadata(metadata, stats);
-    } else if output_format != "text" {
-        if mean_text_conf >= 0 {
-            metadata.insert(
-                "mean_text_conf".to_string(),
-                serde_json::Value::Number(serde_json::Number::from(mean_text_conf)),
-            );
-        }
-
-        if let Some((median_conf, p10_conf, word_count, low_conf_count)) = word_confidence_stats {
-            metadata.insert(
-                "median_word_conf".to_string(),
-                serde_json::Value::Number(serde_json::Number::from(median_conf)),
-            );
-            metadata.insert(
-                "p10_word_conf".to_string(),
-                serde_json::Value::Number(serde_json::Number::from(p10_conf)),
-            );
-            metadata.insert(
-                "word_count".to_string(),
-                serde_json::Value::Number(serde_json::Number::from(word_count)),
-            );
-            metadata.insert(
-                "low_conf_word_count".to_string(),
-                serde_json::Value::Number(serde_json::Number::from(low_conf_count)),
-            );
-        }
+        return Some(insert_retained_word_confidence_metadata(metadata, stats));
     }
+    if output_format == "text" {
+        return None;
+    }
+    if mean_text_conf >= 0 {
+        metadata.insert("mean_text_conf".to_owned(), mean_text_conf.into());
+    }
+    let (median_conf, p10_conf, word_count, low_conf_count) = word_confidence_stats?;
+    metadata.insert("median_word_conf".to_owned(), median_conf.into());
+    metadata.insert("p10_word_conf".to_owned(), p10_conf.into());
+    let count = publish_word_count(metadata, word_count);
+    metadata.insert("low_conf_word_count".to_owned(), low_conf_count.into());
+    Some(count)
 }
 
 fn insert_orientation(metadata: &mut HashMap<String, serde_json::Value>, detected_orientation: Option<(i32, f32)>) {
@@ -166,6 +165,7 @@ mod tests {
             mean_text_conf: 80,
             word_confidence_stats: Some((71, 24, 6, 1)),
             detected_orientation: None,
+            backend_rotation: OcrBackendRotation::Unturned,
         }
     }
 
@@ -193,7 +193,11 @@ mod tests {
             resize_error: None,
         });
         let expected_preprocessing = serde_json::to_value(read.image_preprocessing.as_ref().unwrap()).unwrap();
-        let (values, receipt) = build(read).unwrap();
+        let ReadMetadata {
+            values,
+            receipt,
+            word_count,
+        } = build(read).unwrap();
         assert_eq!(receipt.processed_size, Some((400, 200)));
         assert_eq!(values["psm"], json!(receipt.psm.unwrap().to_string()));
         assert_eq!(values[OCR_IMAGE_PREPROCESSING_METADATA_KEY], expected_preprocessing);
@@ -205,6 +209,7 @@ mod tests {
         assert_eq!(values["tables_detected"], json!(0));
         assert!(!values.contains_key("mean_text_conf"));
         assert!(!values.contains_key("word_count"));
+        assert_eq!(word_count, None);
         assert!(!values.contains_key("source_format"));
         assert!(!values.contains_key("auto_rotate_unavailable"));
     }
@@ -222,12 +227,19 @@ mod tests {
         read.retained_hocr_confidence_stats = Some(&stats);
         read.dictionary_line_counts = (3, 1);
         read.detected_orientation = Some((180, 0.75));
-        let (values, _) = build(read).unwrap();
+        read.backend_rotation = OcrBackendRotation::HalfTurn;
+        let ReadMetadata {
+            values,
+            receipt,
+            word_count,
+        } = build(read).unwrap();
+        assert_eq!(receipt.backend_rotation.correction_degrees(), Some(180));
         assert_eq!(values["source_format"], json!("hocr"));
         assert_eq!(values["mean_text_conf"], json!(52));
         assert_eq!(values["median_word_conf"], json!(52));
         assert_eq!(values["p10_word_conf"], json!(21));
         assert_eq!(values["word_count"], json!(2));
+        assert_eq!(word_count, Some(2));
         assert_eq!(values["low_conf_word_count"], json!(1));
         assert_eq!(values["dictionary_filtered_line_count"], json!(3));
         assert_eq!(values["dictionary_kept_numeral_line_count"], json!(1));
@@ -246,7 +258,8 @@ mod tests {
             let mut read = primary_read(&config);
             read.auto_rotate_unavailable = true;
             read.detected_orientation = Some((180, MIN_ORIENTATION_CONFIDENCE));
-            let (values, _) = build(read).unwrap();
+            let ReadMetadata { values, word_count, .. } = build(read).unwrap();
+            assert_eq!(word_count, Some(6));
             assert_eq!(values["mean_text_conf"], json!(80));
             assert_eq!(values["median_word_conf"], json!(71));
             assert_eq!(values["p10_word_conf"], json!(24));
@@ -267,7 +280,7 @@ mod tests {
         };
         let mut read = primary_read(&config);
         read.detected_orientation = Some((0, 0.9));
-        let (values, _) = build(read).unwrap();
+        let ReadMetadata { values, .. } = build(read).unwrap();
         assert_eq!(values[OCR_ORIENTATION_DEGREES_METADATA_KEY], json!(0));
         assert_eq!(
             values[OCR_ORIENTATION_CONFIDENCE_METADATA_KEY],
@@ -284,7 +297,7 @@ mod tests {
         };
         let mut read = primary_read(&config);
         read.mean_text_conf = -1;
-        let (values, _) = build(read).unwrap();
+        let ReadMetadata { values, .. } = build(read).unwrap();
         assert!(!values.contains_key("mean_text_conf"));
         assert_eq!(values["median_word_conf"], json!(71));
         assert_eq!(values["word_count"], json!(6));
