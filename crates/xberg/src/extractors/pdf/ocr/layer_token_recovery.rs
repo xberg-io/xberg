@@ -630,43 +630,6 @@ fn surfaces_agree(read: &ExtractedDocument, from: &str) -> Option<usize> {
     Some(words)
 }
 
-/// Rewrite every whole-token occurrence of `from` in every form the read holds, when each form
-/// holds it exactly as often as the read has words of it.
-fn correct(read: &mut ExtractedDocument, from: &str, to: &str) -> bool {
-    if surfaces_agree(read, from).is_none() {
-        return false;
-    }
-    replace_token(&mut read.content, from, to);
-    for element in &mut read.ocr_elements {
-        replace_token(&mut element.text, from, to);
-    }
-    for table in &mut read.tables {
-        let table = std::sync::Arc::make_mut(table);
-        for cell in table
-            .cells
-            .iter_mut()
-            .flatten()
-            .chain(table.columns.iter_mut().flatten())
-        {
-            replace_token(cell, from, to);
-        }
-    }
-    if let Some(document) = read.ocr_internal_document.as_mut() {
-        for element in &mut document.elements {
-            replace_token(&mut element.text, from, to);
-        }
-        for element in document.prebuilt_ocr_elements.iter_mut().flatten() {
-            replace_token(&mut element.text, from, to);
-        }
-        for table in &mut document.tables {
-            for cell in table.cells.iter_mut().flatten() {
-                replace_token(cell, from, to);
-            }
-        }
-    }
-    true
-}
-
 /// The read's words and tokens, counted once per page and kept current as words are added.
 struct PageText {
     boxes: HashMap<String, Vec<PixelBox>>,
@@ -962,6 +925,9 @@ mod tests;
 #[cfg(test)]
 #[path = "layer_token_recovery_pdf_tests.rs"]
 mod pdf_tests;
+
+mod correction_edits;
+use correction_edits::correct;
 
 #[path = "layer_token_recovery/minority_khmer.rs"]
 mod minority_khmer;
