@@ -1589,6 +1589,19 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_a_cell_that_shows_only_the_point() {
+        let grid = build_final_view_grid(
+            vec![((0, 0), Data::Float(-0.001))],
+            &SheetVisibilityHints::default(),
+            &[],
+            |_, _| Some("#.##".to_string()),
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
+        assert_eq!(grid.cells, vec![vec![".".to_string()]]);
+    }
+
+    #[test]
     fn should_keep_a_visible_blank_column_between_stored_cells() {
         let grid = build_final_view_grid(
             vec![

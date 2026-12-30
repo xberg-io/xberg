@@ -117,44 +117,14 @@ fn format_sections(code: &str) -> Vec<FormatSection> {
     sections
 }
 
-fn condition_admits_zero(condition: &str) -> bool {
-    let operator_len = condition
-        .find(|c: char| !matches!(c, '<' | '>' | '='))
-        .unwrap_or(condition.len());
-    let (operator, operand) = condition.split_at(operator_len);
-    let Ok(operand) = operand.trim().parse::<f64>() else {
-        return false;
-    };
-    match operator {
-        "<" => 0.0 < operand,
-        "<=" => 0.0 <= operand,
-        ">" => 0.0 > operand,
-        ">=" => 0.0 >= operand,
-        "=" => operand == 0.0,
-        "<>" => operand != 0.0,
-        _ => false,
-    }
-}
-
-/// The section Excel applies to zero: the first whose condition holds, else the third of an unconditional
-/// three-section format, else the first.
-fn section_for_zero(sections: &[FormatSection]) -> &FormatSection {
-    if sections.iter().any(|section| section.condition.is_some()) {
-        let admitted = sections
-            .iter()
-            .find(|section| section.condition.as_deref().is_none_or(condition_admits_zero));
-        return admitted.unwrap_or(&sections[sections.len() - 1]);
-    }
-    &sections[if sections.len() >= 3 { 2 } else { 0 }]
-}
-
 pub(super) fn is_time_only_format(code: &str, format_id: Option<u32>) -> bool {
     if code == "General" {
         // Calamine reports "General" for built-in ids it has no code for; 18-21, 32, 33 and 45-47 are clock times.
         return matches!(format_id, Some(18..=21 | 32 | 33 | 45..=47));
     }
     let sections = format_sections(code);
-    let text = &section_for_zero(&sections).text;
+    let conditions: Vec<_> = sections.iter().map(|section| section.condition.as_deref()).collect();
+    let text = &sections[super::display::select_section(&conditions, 0.0)].text;
     let meridiem = text.contains("AM/PM") || text.contains("A/P");
     let letters = text
         .replace("AM/PM", "")
