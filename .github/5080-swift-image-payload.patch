@@ -1,0 +1,46 @@
+diff --git a/e2e/swift_e2e/Tests/XbergE2ETests/ExtractedImageTests.swift b/e2e/swift_e2e/Tests/XbergE2ETests/ExtractedImageTests.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a14be1358a3bcab3500bd0ed40715e8b4515ec1
+--- /dev/null
++++ b/e2e/swift_e2e/Tests/XbergE2ETests/ExtractedImageTests.swift
+@@ -0,0 +1,40 @@
++import Foundation
++import XCTest
++import Xberg
++
++final class ExtractedImageTests: XCTestCase {
++    func testExtractedImagePayloadSurvivesCodableRoundTrip() async throws {
++        let png = try XCTUnwrap(Data(base64Encoded:
++            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
++        ))
++        let input = try JSONSerialization.data(withJSONObject: [
++            "kind": "bytes",
++            "mime_type": "image/png",
++            "bytes": png.base64EncodedString(),
++        ])
++        let result = try await Xberg.extract(
++            String(decoding: input, as: UTF8.self),
++            #"{"images":{"extract_images":true},"ocr_mode":{"mode":"disabled"},"use_cache":false}"#
++        )
++        let document = try XCTUnwrap(result.results.first)
++        XCTAssertEqual(document.mimeType, "image/png")
++        guard case .array(let images)? = document.images else {
++            XCTFail("Expected extracted images as a JSON array")
++            return
++        }
++        XCTAssertEqual(images.count, 1)
++        guard case .object(let image) = try XCTUnwrap(images.first),
++              case .string(let encoded)? = image["data"] else {
++            XCTFail("Expected image data as a base64 string")
++            return
++        }
++        let payload = try XCTUnwrap(Data(base64Encoded: encoded))
++        XCTAssertFalse(payload.isEmpty)
++        XCTAssertEqual(payload, png)
++        XCTAssertEqual(image["format"], .string("png"))
++
++        let encodedDocument = try JSONEncoder().encode(document)
++        let decoded = try JSONDecoder().decode(ExtractedDocument.self, from: encodedDocument)
++        XCTAssertEqual(decoded.images, document.images)
++    }
++}
