@@ -1,5 +1,5 @@
 # Local diagnostic projection only. No findings, document text, or word lists leave the runner.
-name: Verify PDF reconciliation refactor counts
+name: Verify PDF reconciliation raw content parity
 
 on:
   workflow_dispatch:
@@ -21,6 +21,7 @@ env:
 
 jobs:
   compare:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5073-raw-content-parity'
     name: ${{ matrix.revision }} shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -117,11 +118,61 @@ jobs:
           github-token: ${{ github.token }}
           path: reference
 
+      - name: Instrument raw content hashes in the private grader
+        run: |
+          if ! python3 - >"$RUNNER_TEMP/instrument.log" 2>&1 <<'PY'
+          from pathlib import Path
+
+          path = Path("scripts/ci/corpus-baseline.py")
+          source = path.read_text(encoding="utf-8")
+          content = '                text = result["content"]\n'
+          runs = '    runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]\n'
+          if source.count(content) != 1 or source.count(runs) != 1:
+              raise SystemExit(1)
+          source = source.replace(
+              content,
+              content + '                rec["_raw_content_hash"] = hashlib.sha256(text.encode("utf-8")).digest()\n',
+          )
+          receipt = (
+              '    raw_passes = []\n'
+              '    stable_ok = sum(all(run[label]["status"] == "ok" for run in runs) for label in mine)\n'
+              '    for run in runs:\n'
+              '        digest = hashlib.sha256()\n'
+              '        count = 0\n'
+              '        for label in sorted(mine):\n'
+              '            row = run[label]\n'
+              '            raw_hash = row.pop("_raw_content_hash", None)\n'
+              '            if row["status"] != "ok":\n'
+              '                continue\n'
+              '            if not isinstance(raw_hash, bytes) or len(raw_hash) != 32:\n'
+              '                raise RuntimeError("Missing raw content digest")\n'
+              '            name = label.encode("utf-8")\n'
+              '            digest.update(len(name).to_bytes(8, "big"))\n'
+              '            digest.update(name)\n'
+              '            digest.update(raw_hash)\n'
+              '            count += 1\n'
+              '        raw_passes.append({"ok": count, "sha256": digest.hexdigest()})\n'
+              '    if len(set(mine)) != len(mine):\n'
+              '        raise RuntimeError("Duplicate scope")\n'
+              '    Path(os.environ["RAW_PARITY_RECEIPT"]).write_text(\n'
+              '        json.dumps({"attempted": len(mine), "stable_ok": stable_ok, "passes": raw_passes}),\n'
+              '        encoding="utf-8",\n'
+              '    )\n'
+          )
+          source = source.replace(runs, runs + receipt)
+          path.write_text(source, encoding="utf-8")
+          PY
+          then
+            echo "Private instrumentation failed"
+            exit 1
+          fi
+
       - name: Grade and report aggregate counts only
         env:
           SHARD: ${{ matrix.shard }}
         shell: bash
         run: |
+          export RAW_PARITY_RECEIPT="$RUNNER_TEMP/raw-parity.json"
           mkdir "$RUNNER_TEMP/empty-readings"
           set +e
           "$RUNNER_TEMP/venv/bin/python" scripts/ci/corpus-baseline.py run \
@@ -229,8 +280,20 @@ jobs:
                   for file in sorted(base.rglob("*.tsv"), key=lambda p: p.relative_to(base).as_posix()):
                       feed(directory + "/" + file.relative_to(base).as_posix(), file.read_bytes())
           print(f"stable_output_sha256={digest.hexdigest()}")
+
+          raw = json.loads((tmp / "raw-parity.json").read_text(encoding="utf-8"))
+          expected_ok = {"0/2": 1884, "1/2": 1880}[os.environ["SHARD"]]
+          raw_passes = raw["passes"]
+          if (len(expected) != 1894 or ok != expected_ok or raw["attempted"] != len(expected)
+                  or raw["stable_ok"] != ok or len(raw_passes) != 2
+                  or any(not ok <= entry["ok"] <= len(expected)
+                         or not re.fullmatch(r"[a-f0-9]{64}", entry["sha256"]) for entry in raw_passes)):
+              raise SystemExit("Raw content coverage differs")
+          for index, entry in enumerate(raw_passes):
+              print(f"raw_pass_{index}_ok={entry['ok']} raw_pass_{index}_sha256={entry['sha256']}")
+          print(f"raw_stable_ok={raw['stable_ok']}")
           PY
-          grep -Ex 'expected=[0-9]+ read_ok=[0-9]+ read_error=[0-9]+ read_timeout=[0-9]+ graded_ok=[0-9]+ comparable=1|baseline_nonok=[0-9]+ preexisting_nonok=[0-9]+ new_nonok=[0-9]+ recovered=[0-9]+ ungraded_ok=[0-9]+|unreferenced=[0-9]+ unreferenced_nonok=[0-9]+|loss_documents=[0-9]+ lost_words=[0-9]+ lost_numbers=[0-9]+ other_rows=[0-9]+ run_flags=[0-9]+|stable_output_sha256=[a-f0-9]{64}' \
+          grep -Ex 'expected=[0-9]+ read_ok=[0-9]+ read_error=[0-9]+ read_timeout=[0-9]+ graded_ok=[0-9]+ comparable=1|baseline_nonok=[0-9]+ preexisting_nonok=[0-9]+ new_nonok=[0-9]+ recovered=[0-9]+ ungraded_ok=[0-9]+|unreferenced=[0-9]+ unreferenced_nonok=[0-9]+|loss_documents=[0-9]+ lost_words=[0-9]+ lost_numbers=[0-9]+ other_rows=[0-9]+ run_flags=[0-9]+|stable_output_sha256=[a-f0-9]{64}|raw_pass_[01]_ok=[0-9]+ raw_pass_[01]_sha256=[a-f0-9]{64}|raw_stable_ok=[0-9]+' \
             "$RUNNER_TEMP/summary.log" || true
           if [[ "$summary_rc" != 0 ]]; then
             echo "Aggregate proof failed to verify comparable coverage"
