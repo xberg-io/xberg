@@ -7,6 +7,7 @@ on:
       - ".cargo/**"
       - ".github/workflows/ci-focused-pr.yaml"
       - ".github/workflows/ci-rust.yaml"
+      - ".github/workflows/ci-rust-execution.yaml"
       - ".github/actions/setup-onnx-runtime/**"
       - ".github/actions/setup-layout-models/**"
       # The word check installs its system libraries with a local action, which runs the scripts of the

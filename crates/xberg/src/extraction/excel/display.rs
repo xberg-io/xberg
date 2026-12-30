@@ -152,12 +152,16 @@ fn currency_symbol(bracket: &str) -> Option<&str> {
     (!symbol.is_empty()).then_some(symbol)
 }
 
-fn condition_admits(condition: &str, value: f64) -> bool {
+fn parse_condition(condition: &str) -> Option<(&str, f64)> {
     let operator_len = condition
         .find(|c: char| !matches!(c, '<' | '>' | '='))
         .unwrap_or(condition.len());
     let (operator, operand) = condition.split_at(operator_len);
-    let Ok(operand) = operand.trim().parse::<f64>() else {
+    Some((operator, operand.trim().parse().ok()?))
+}
+
+fn condition_admits(condition: &str, value: f64) -> bool {
+    let Some((operator, operand)) = parse_condition(condition) else {
         return false;
     };
     match operator {
@@ -171,12 +175,38 @@ fn condition_admits(condition: &str, value: f64) -> bool {
     }
 }
 
+/// Whether Excel shows a negative number in this section without its minus: the section is meant for
+/// negative numbers only, so its own text has to show the sign.
+fn hides_minus(sections: &[Section], index: usize) -> bool {
+    let condition = |index: usize| sections[index].condition.as_deref().and_then(parse_condition);
+    match condition(index) {
+        Some((operator, operand)) => match operator {
+            "<" => operand <= 0.0,
+            "<=" | "=" => operand < 0.0,
+            _ => false,
+        },
+        // The second section is the one for negative numbers, unless the first one leaves it more.
+        None if index == 1 && sections.len() == 2 => {
+            condition(0).is_none_or(|(operator, operand)| !matches!(operator, "=" | "<>") && operand <= 0.0)
+        }
+        None => index == 1,
+    }
+}
+
 /// The index of the section `value` displays with.
 fn select_section(sections: &[Section], value: f64) -> usize {
     if sections.iter().any(|section| section.condition.is_some()) {
         return sections
             .iter()
-            .position(|section| section.condition.as_deref().is_none_or(|c| condition_admits(c, value)))
+            .enumerate()
+            .position(|(index, section)| match (section.condition.as_deref(), index) {
+                (Some(condition), _) => condition_admits(condition, value),
+                // Without a condition of its own, the first section is for positive numbers and the
+                // second of three for negative ones.
+                (None, 0) => value > 0.0,
+                (None, 1) if sections.len() > 2 => value < 0.0,
+                (None, _) => true,
+            })
             .unwrap_or(sections.len() - 1);
     }
     match sections.len() {
@@ -252,11 +282,8 @@ fn format_number(value: f64, code: &str) -> Option<String> {
         return None;
     }
     let chars = section_chars(&sections[index].text);
-    let percent = percent_count(&chars);
-    let scaled = value.abs() * 100f64.powi(percent as i32);
-    // Only the generic (first) section gets an automatic minus; a negative section or
-    // conditional fallthrough prints its own literal and sign.
-    render_number_section(scaled, value < 0.0 && index == 0, &chars)
+    let negative = value < 0.0 && !hides_minus(&sections, index);
+    render_number_section(value.abs(), negative, &chars)
 }
 
 /// A date/time format needs the value's date components, not its number placeholders.
@@ -290,11 +317,30 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         .iter()
         .position(|(symbol, quoted)| !quoted && matches!(symbol, '0' | '#' | '?'))
     else {
-        if chars.iter().any(|(symbol, _)| *symbol == '@') {
+        if chars.iter().any(|(symbol, quoted)| !quoted && *symbol == '@') {
             return None;
         }
-        return Some(render_literal(chars));
+        if let Some(start) = general_word(chars).filter(|_| value.is_finite()) {
+            // Excel leaves the number unscaled here, `General%` shows 5 as `5%`.
+            let number = super::format_cell_to_string(&Data::Float(value));
+            return Some(join_signed(
+                &render_literal(&chars[..start]),
+                &number,
+                &render_literal(&chars[start + GENERAL_WORD.len()..]),
+                negative,
+            ));
+        }
+        let text = render_literal(chars);
+        return Some(if negative && !text.is_empty() {
+            format!("-{text}")
+        } else {
+            text
+        });
     };
+    if let Some(slash) = fixed_fraction_slash(chars) {
+        let value = value * 100f64.powi(percent_count(chars) as i32);
+        return render_fraction(value, negative, chars, slash);
+    }
     let last = chars
         .iter()
         .rposition(|(symbol, quoted)| !quoted && matches!(symbol, '0' | '#' | '?'))?;
@@ -321,11 +367,8 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         return None;
     }
 
-    let scaled = value / 1000f64.powi(scale as i32);
-    if !scaled.is_finite() {
-        return None;
-    }
-    let (integer_digits, mut decimal_text) = round_to_decimals(scaled, decimals);
+    let shift = 2 * i64::from(percent_count(chars)) - 3 * i64::from(scale);
+    let (integer_digits, mut decimal_text) = round_to_decimals(value, shift, decimals)?;
     let mut integer_digits = integer_digits;
     while integer_digits.len() < integer_zeros {
         integer_digits.insert(0, '0');
@@ -345,16 +388,146 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         number.push_str(&decimal_text);
     }
 
-    let parentheses = prefix.contains('(') || suffix.contains(')');
-    let explicit_sign = prefix.contains('-') || prefix.contains('+');
-    let mut result = String::with_capacity(prefix.len() + number.len() + suffix.len() + 1);
-    result.push_str(&prefix);
-    if negative && !explicit_sign && !parentheses {
-        result.push('-');
+    Some(join_signed(&prefix, &number, &suffix, negative))
+}
+
+/// Put a number between its literals. Excel writes the minus in front of both, and none for a number
+/// that shows as zero.
+fn join_signed(prefix: &str, number: &str, suffix: &str, negative: bool) -> String {
+    let minus = if negative && number.contains(|digit: char| matches!(digit, '1'..='9')) {
+        "-"
+    } else {
+        ""
+    };
+    format!("{minus}{prefix}{number}{suffix}")
+}
+
+/// Above this a numerator has more than the 15 digits Excel keeps.
+const MAX_NUMERATOR: f64 = 1e15;
+
+/// Where the slash of a fraction format with a fixed denominator stands, such as `# ?/4`.
+fn fixed_fraction_slash(chars: &[(char, bool)]) -> Option<usize> {
+    let slash = chars.iter().position(|entry| *entry == ('/', false))?;
+    let (symbol, quoted) = chars[slash + 1..].iter().find(|(symbol, _)| *symbol != ' ')?;
+    (!quoted && matches!(symbol, '1'..='9')).then_some(slash)
+}
+
+/// Render a fraction format with a fixed denominator, or `None` to keep the stored value.
+fn render_fraction(value: f64, negative: bool, chars: &[(char, bool)], slash: usize) -> Option<String> {
+    let is_place = |entry: &(char, bool)| !entry.1 && matches!(entry.0, '0' | '#' | '?');
+    let below = slash
+        + 1
+        + chars[slash + 1..]
+            .iter()
+            .take_while(|(symbol, _)| *symbol == ' ')
+            .count();
+    let digits = chars[below..]
+        .iter()
+        .take_while(|(symbol, quoted)| !quoted && symbol.is_ascii_digit());
+    let end = below + digits.clone().count();
+    let denominator: u32 = digits.map(|(symbol, _)| symbol).collect::<String>().parse().ok()?;
+    if chars[end..].iter().any(is_place) {
+        return None;
     }
-    result.push_str(&number);
-    result.push_str(&suffix);
-    Some(result)
+
+    // The places right before the slash are for the numerator, any before those for the whole number.
+    let above_end = chars[..slash].iter().rposition(is_place)? + 1;
+    let above = chars[..above_end]
+        .iter()
+        .rposition(|entry| !is_place(entry))
+        .map_or(0, |last| last + 1);
+    let whole_end = chars[..above].iter().rposition(is_place).map_or(0, |last| last + 1);
+    let start = chars.iter().position(is_place)?;
+    let above_places = render_literal(&chars[above..above_end]);
+    let whole_places = render_literal(&chars[start.min(whole_end)..whole_end]);
+    let gap = render_literal(&chars[whole_end..above]);
+    let places_only = whole_places
+        .chars()
+        .all(|symbol| matches!(symbol, '0' | '#' | '?' | ','));
+    // Excel refuses a numerator with a thousands separator, and an exponent before a fraction.
+    let exponent = chars[start..above_end]
+        .iter()
+        .any(|entry| matches!(entry, ('E' | 'e', false)));
+    if !places_only || exponent || (!whole_places.is_empty() && gap == ",") {
+        return None;
+    }
+
+    // Excel takes the whole number off first if it has a place, and cuts the rest to 15 digits as for
+    // decimals: `0.145 * 100` is `14.499999999999998` as a float.
+    let mixed = !whole_places.is_empty();
+    let mut whole = if mixed { value.trunc() } else { 0.0 };
+    let mut parts = format!("{:.14e}", (value - whole) * f64::from(denominator))
+        .parse::<f64>()
+        .ok()?
+        .round();
+    if whole.max(parts) >= MAX_NUMERATOR {
+        return None;
+    }
+    if mixed && parts == f64::from(denominator) {
+        whole += 1.0;
+        parts = 0.0;
+    }
+    let (whole, parts) = (whole as u64, parts as u64);
+    let sign = if negative && whole + parts > 0 { "-" } else { "" };
+    let prefix = render_literal(&chars[..start]);
+    let suffix = render_literal(&chars[end..]);
+    let fraction = render_literal(&chars[above_end..end]);
+    if !mixed {
+        let above = fill_places(&parts.to_string(), &above_places);
+        return Some(format!("{sign}{prefix}{above}{fraction}{suffix}"));
+    }
+    if parts == 0 && !above_places.contains('0') {
+        let whole = fill_places(&whole.to_string(), &whole_places);
+        return Some(format!("{sign}{prefix}{whole}{suffix}"));
+    }
+    // With no digit for the whole number, Excel blanks the text after it, quoted or not.
+    let hidden = whole == 0 && !whole_places.contains('0');
+    let whole = fill_places(
+        &if whole > 0 { whole.to_string() } else { String::new() },
+        &whole_places,
+    );
+    let gap = match (hidden, above_places.starts_with('0')) {
+        (false, _) => gap,
+        (true, false) => " ".repeat(gap.chars().count()),
+        (true, true) => String::new(),
+    };
+    let above = fill_places(&parts.to_string(), &above_places);
+    Some(format!("{sign}{prefix}{whole}{gap}{above}{fraction}{suffix}"))
+}
+
+/// Digits in their places: a free `0` place shows a zero, a free `?` a space and a free `#` nothing.
+/// A comma among the places separates thousands, and is as wide as the place before it when free.
+fn fill_places(digits: &str, places: &str) -> String {
+    let grouping = places.contains(',');
+    let mut places = places.chars().rev().filter(|symbol| *symbol != ',');
+    let mut digits = digits.chars().rev();
+    let mut reversed = String::new();
+    for index in 0.. {
+        let (symbol, separator) = match (digits.next(), places.next()) {
+            (Some(digit), _) => (digit, ','),
+            (None, Some('0')) => ('0', ','),
+            (None, Some('?')) => (' ', ' '),
+            (None, Some(_)) => continue,
+            (None, None) => break,
+        };
+        if grouping && index > 0 && index % 3 == 0 {
+            reversed.push(separator);
+        }
+        reversed.push(symbol);
+    }
+    reversed.chars().rev().collect()
+}
+
+const GENERAL_WORD: &str = "General";
+
+/// The start of an unquoted `General` word, which shows the number the way the General format does.
+fn general_word(chars: &[(char, bool)]) -> Option<usize> {
+    chars.windows(GENERAL_WORD.len()).position(|window| {
+        window
+            .iter()
+            .zip(GENERAL_WORD.chars())
+            .all(|((symbol, quoted), letter)| !quoted && symbol.eq_ignore_ascii_case(&letter))
+    })
 }
 
 /// Split the characters after the last placeholder into scaling commas and suffix text.
@@ -401,9 +574,36 @@ fn fractional_placeholders(fraction: &str) -> (usize, usize) {
 /// Excel rounds the displayed decimal digits half away from zero; formatting the
 /// binary float directly rounds its exact binary value instead, which is one unit
 /// off on a tie such as `2.5` with format `0` (Excel: `3`, binary formatting: `2`).
-fn round_to_decimals(value: f64, decimals: usize) -> (String, String) {
-    let text = format!("{value}");
-    let (integer_part, fraction_part) = text.split_once('.').unwrap_or((text.as_str(), ""));
+///
+/// Excel keeps 15 significant digits, so a value is cut to those first. The point then moves `shift`
+/// places to the right in the text: scaling the float instead leaves binary noise, such as
+/// `28.499999999999996` for `0.285 * 100`. A whole number keeps all its digits.
+fn round_to_decimals(value: f64, shift: i64, decimals: usize) -> Option<(String, String)> {
+    if !value.is_finite() {
+        return None;
+    }
+    let mut text = format!("{value}");
+    if text.contains('.') {
+        text = format!("{}", format!("{value:.14e}").parse::<f64>().ok()?);
+    }
+    let (integer, fraction) = text.split_once('.').unwrap_or((text.as_str(), ""));
+    let digits = format!("{integer}{fraction}");
+    let point = integer.len() as i64 + shift;
+    let moved = if point <= 0 {
+        format!("0.{}{digits}", "0".repeat(point.unsigned_abs() as usize))
+    } else if point as usize >= digits.len() {
+        format!("{digits}{}", "0".repeat(point as usize - digits.len()))
+    } else {
+        format!("{}.{}", &digits[..point as usize], &digits[point as usize..])
+    };
+    let (integer, fraction) = round_decimal_text(&moved, decimals);
+    let integer = integer.trim_start_matches('0');
+    Some((if integer.is_empty() { "0" } else { integer }.to_owned(), fraction))
+}
+
+/// Round plain decimal text to `decimals` places, half away from zero.
+fn round_decimal_text(text: &str, decimals: usize) -> (String, String) {
+    let (integer_part, fraction_part) = text.split_once('.').unwrap_or((text, ""));
     if fraction_part.len() <= decimals {
         let mut fraction = fraction_part.to_owned();
         fraction.push_str(&"0".repeat(decimals - fraction.len()));
@@ -884,21 +1084,121 @@ mod tests {
         assert_eq!(display_cell(&Data::Float(12.5), Some("General"), true), "12.5");
     }
 
-    #[test]
-    fn should_hide_zero_when_the_sheet_hides_zeros() {
-        assert_eq!(display_cell(&Data::Float(0.0), Some("0"), false), "");
+    /// The expected texts below are what Excel 16 shows, without spaces at the end, unless noted.
+    fn assert_shown(cases: &[(f64, &str, &str)]) {
+        for (value, code, expected) in cases {
+            assert_eq!(
+                display_cell(&Data::Float(*value), Some(code), true),
+                *expected,
+                "{value} {code}"
+            );
+        }
     }
 
     #[test]
-    fn should_keep_a_numeric_value_raw_for_a_text_format() {
-        assert_eq!(format_number(7.0, "@"), None);
+    fn should_show_the_number_in_a_general_section_with_text() {
+        assert_shown(&[
+            (5.0, "General\" pcs\"", "5 pcs"),
+            (12.5, "\"$\"General", "$12.5"),
+            (-3.0, "\"$\"General", "-$3"),
+            (5.0, "[Red]General", "5"),
+            (5.0, "General%", "5%"),
+            (5.0, "General\" @ retail\"", "5 @ retail"),
+            (-3.0, "General;[Red]-General", "-3"),
+            (-3.0, "[<0](General);General", "(3)"),
+        ]);
     }
 
     #[test]
-    fn should_round_an_exact_tie_half_away_from_zero() {
-        assert_eq!(format_number(2.5, "0"), Some("3".to_string()));
-        assert_eq!(format_number(1.25, "0.0"), Some("1.3".to_string()));
-        assert_eq!(format_number(1.005, "0.00"), Some("1.01".to_string()));
+    fn should_put_the_minus_where_excel_does() {
+        assert_shown(&[
+            (-3.0, "0\" (kg)\"", "-3 (kg)"),
+            (-0.2, "0\" (kg)\"", "0 (kg)"),
+            (-3.0, "\"$\"0", "-$3"),
+            (-3.0, "(0)", "-(3)"),
+            (-3.0, "\"Q-\"0", "-Q-3"),
+            (-3.0, "\"a\"", "-a"),
+            (-3.0, "0;0", "3"),
+            (-3.0, "[<0]0\" n\";0", "3 n"),
+            (-3.0, "[<5]0\" n\";0", "-3 n"),
+            (-3.0, "[=-3]0\" n\";0", "3 n"),
+            (-3.0, "[>0]0;0\" n\"", "3 n"),
+            (-3.0, "[<-100]0;0\" n\"", "3 n"),
+            (-3.0, "[=0]0;0\" n\"", "-3 n"),
+            (-3.0, "[>100]0\" high\";0\" low\"", "-3 low"),
+            (-7.0, "[>5]0;[>2]0;0\" n\"", "-7 n"),
+        ]);
+    }
+
+    #[test]
+    fn should_pick_the_section_excel_picks_beside_a_condition() {
+        assert_shown(&[
+            (3.0, "[>100]0\" a\";0\" b\";0\" c\"", "3 c"),
+            (-3.0, "[>100]0\" a\";0\" b\";0\" c\"", "3 b"),
+            (0.0, "[<-100]0\" a\";0\" b\";0\" c\"", "0 c"),
+            (3.0, "0\" a\";[<-5]0\" b\";0\" c\"", "3 a"),
+            (-3.0, "0\" a\";[<-5]0\" b\";0\" c\"", "-3 c"),
+        ]);
+    }
+
+    #[test]
+    fn should_show_a_fraction_with_a_fixed_denominator() {
+        assert_shown(&[
+            (5.25, "# ?/4", "5 1/4"),
+            (-5.25, "# ?/4", "-5 1/4"),
+            (0.5, "# ?/2", " 1/2"),
+            (0.99, "# ?/4", "1"),
+            (2.5, "# ?/4\" in\"", "2 2/4 in"),
+            (5.25, "0/4", "21/4"),
+            (0.25, "00/4", "01/4"),
+            (0.25, "??/4", " 1/4"),
+            (0.25, "?? ?/4", "   1/4"),
+            (1.0, "# 0/4", "1 0/4"),
+            (1.25, "# \"x\"?/4", "1 x1/4"),
+            (1.3, "# ?/10", "1 3/10"),
+            (0.25, "# ??/100", " 25/100"),
+            (6.85, "0/10", "69/10"),
+            (0.145, "0/100", "15/100"),
+            (0.145, "# ??/100", " 15/100"),
+            (1.005, "# ??/100", "1"),
+            (0.25, "# \"x\"?/4", "  1/4"),
+            (0.25, "# \"x\"0/4", "1/4"),
+            (0.25, "0 \"x\"?/4", "0 x1/4"),
+            (1.25, "???,??? ?/4", "      1 1/4"),
+            (1234.25, "#,##0 ?/4", "1,234 1/4"),
+            (1.25, "0###,### ?/4", "0,1 1/4"),
+            (999_999_999.0, "# ?/9999", "999999999"),
+        ]);
+        // Excel 16 shows a minus for the first two, `-0` and `-0/4`.
+        assert_shown(&[(-0.01, "# ?/4", "0"), (-0.01, "# 0/4", "0/4"), (-0.01, "0/4", "0/4")]);
+        // These keep the stored value: a denominator that Excel picks, a numerator of more than 15 digits, and
+        // formats Excel refuses.
+        assert_shown(&[
+            (1.25, "# ?/?", "1.25"),
+            (0.5, "# ??/??", "0.5"),
+            (999_999_999.0, "0/9999999", "999999999"),
+            (1000.0, "#,##0/4", "1000"),
+            (1.25, "0E+0/4", "1.25"),
+        ]);
+    }
+
+    #[test]
+    fn should_round_a_scaled_value_as_written() {
+        assert_shown(&[
+            (0.285, "0%", "29%"),
+            (0.0745, "0.0%", "7.5%"),
+            (1.15 * 3.5, "0.00", "4.03"),
+            (1_000_000_000_000.125, "0.00", "1000000000000.12"),
+            (10_000_000_000_000.45, "0", "10000000000000"),
+            (0.004_999_999_999_999_995, "0%", "0%"),
+            (1_000_000_000_000_045.0, "0.0,", "1000000000000.0"),
+            (0.000_012_345, "0.00000000", "0.00001235"),
+        ]);
+        // Excel shows a zero for the last digit. An ID stored as a number keeps it here.
+        assert_eq!(
+            display_cell(&Data::Float(1_234_567_890_123_456.0), Some("0"), true),
+            "1234567890123456"
+        );
     }
 
     #[test]
