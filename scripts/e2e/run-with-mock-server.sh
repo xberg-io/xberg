@@ -9,9 +9,23 @@ fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export XBERG_TEST_DOCUMENTS_DIR="${XBERG_TEST_DOCUMENTS_DIR:-$repo_root/test_documents}"
 
-"$repo_root/scripts/e2e/build-mock-server.sh" e2e
-
-mock_server_bin="$repo_root/e2e/rust/target/release/mock-server"
+if [ -n "${XBERG_MOCK_SERVER_BIN:-}" ]; then
+  mock_server_bin="$XBERG_MOCK_SERVER_BIN"
+  case "$mock_server_bin" in
+  /*) ;;
+  *)
+    printf 'prebuilt mock-server must have an absolute path\n' >&2
+    exit 2
+    ;;
+  esac
+  if [ ! -f "$mock_server_bin" ] || [ ! -x "$mock_server_bin" ]; then
+    printf 'prebuilt mock-server must be an executable file\n' >&2
+    exit 2
+  fi
+else
+  "$repo_root/scripts/e2e/build-mock-server.sh" e2e
+  mock_server_bin="$repo_root/e2e/rust/target/release/mock-server"
+fi
 fixtures_dir="$repo_root/fixtures"
 
 tmp_dir="$(mktemp -d)"

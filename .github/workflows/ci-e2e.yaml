@@ -34,6 +34,21 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      # Keep the native build pinned to the proven revision above while using
+      # the wrapper from the dispatched proof revision. ~keep
+      - name: Checkout the proof wrapper
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .proof-source
+          sparse-checkout: scripts/e2e/run-with-mock-server.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Install the proof wrapper
+        shell: bash
+        run: cp .proof-source/scripts/e2e/run-with-mock-server.sh scripts/e2e/run-with-mock-server.sh
+
       - name: Fetch test_documents fixtures
         uses: xberg-io/actions/fetch-test-documents@v1
 
@@ -218,7 +233,7 @@ jobs:
           status=0
           RUST_LOG=info cargo build --release --manifest-path "$GITHUB_WORKSPACE/e2e/rust/Cargo.toml" --bin mock-server --message-format=json >"$messages" 2>"$log" || status=$?
           echo "Swift mock build exit status: $status; elapsed seconds: $((SECONDS - start))"
-          python3 - "$log" "$messages" <<'PYTHON' || echo "Swift mock build classification unavailable"
+          python3 - "$log" "$messages" "$status" <<'PYTHON'
           import collections
           import json
           import os
@@ -243,6 +258,7 @@ jobs:
           patterns = {name: re.compile(pattern) for name, pattern in patterns.items()}
           error_header = re.compile(r"^\s*error(?:\[E[0-9]{4}\])?:")
           counts = collections.Counter()
+          executables = []
 
           def classify(text, source):
               for line in ansi.sub("", text).splitlines():
@@ -288,8 +304,17 @@ jobs:
                       executable = record.get("executable")
                       if isinstance(target, dict) and target.get("name") == "mock-server" and isinstance(executable, str):
                           counts["mock-artifact-observed"] += 1
-                          if os.path.isfile(executable) and os.access(executable, os.X_OK):
+                          if (
+                              "bin" in (target.get("kind") or [])
+                              and os.path.isabs(executable)
+                              and os.path.basename(executable) == "mock-server"
+                              and os.path.isfile(executable)
+                              and os.access(executable, os.X_OK)
+                              and "\n" not in executable
+                              and "\r" not in executable
+                          ):
                               counts["mock-artifact-executable"] += 1
+                              executables.append(executable)
                           counts["mock-artifact-fresh" if record.get("fresh") is True else "mock-artifact-built"] += 1
                   elif reason == "build-script-executed":
                       counts["build-script-executed"] += 1
@@ -309,6 +334,12 @@ jobs:
           }
           for label in sorted(labels):
               print(f"Swift mock preflight {label}: {counts[label]}")
+          if sys.argv[3] == "0":
+              if len(executables) != 1 or counts["build-finished-success"] != 1:
+                  raise SystemExit("Swift mock preflight did not identify exactly one executable")
+              receipt = os.path.join(os.environ["RUNNER_TEMP"], "swift-prebuilt-mock.path")
+              with open(receipt, "w", encoding="utf-8") as output:
+                  print(executables[0], file=output)
           PYTHON
           exit "$status"
 
@@ -325,7 +356,8 @@ jobs:
           start=$SECONDS
           status=0
           log=$(mktemp "$RUNNER_TEMP/swift-e2e.XXXXXX")
-          trap 'rm -f "$log"' EXIT
+          mock_receipt="$RUNNER_TEMP/swift-prebuilt-mock.path"
+          trap 'rm -f "$log" "$mock_receipt"' EXIT
           python3 - <<'PYTHON' || echo "Swift bridge layout classification unavailable"
           import os
           from pathlib import Path
@@ -337,8 +369,13 @@ jobs:
               complete = sum(all((out / file).is_file() for file in files) for out in candidates)
               print(f"Swift bridge {label}: out_dirs={len(candidates)} complete_quartets={complete}")
           PYTHON
+          if ! IFS= read -r XBERG_MOCK_SERVER_BIN < "$mock_receipt" || [ ! -f "$XBERG_MOCK_SERVER_BIN" ] || [ ! -x "$XBERG_MOCK_SERVER_BIN" ]; then
+            echo "Swift prebuilt mock executable validation failed"
+            exit 1
+          fi
+          echo "Swift prebuilt mock executable validated: 1"
           # Match [crates.test.swift].e2e without rerunning the native and bridge hooks.
-          RUST_LOG=info bash scripts/e2e/run-with-mock-server.sh bash -c \
+          RUST_LOG=info XBERG_MOCK_SERVER_BIN="$XBERG_MOCK_SERVER_BIN" bash scripts/e2e/run-with-mock-server.sh bash -c \
             'printf "%s\n" swift-e2e-child-entered >&2
              cd e2e/swift_e2e && exec swift test ${XBERG_SWIFT_BINDING_COVERAGE:+--enable-code-coverage}' \
             >"$log" 2>&1 || status=$?
