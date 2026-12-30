@@ -1278,8 +1278,9 @@ fn onnx_engine_with(
 /// # Errors
 ///
 /// Returns `XbergError::MissingDependency` when the backend is disabled, model files cannot
-/// be fetched, or ONNX Runtime cannot be loaded. Invalid ONNX tokenizer or configuration
-/// files and ONNX session creation failures return `XbergError::Embedding`.
+/// be fetched, or ONNX Runtime cannot be loaded. `XbergError::Embedding` covers failures to
+/// load `tokenizer.json`, `config.json`, or a provided `tokenizer_config.json`, and failures
+/// to create an ONNX session.
 /// An unknown preset also returns `XbergError::Embedding`, and hosted models return a
 /// validation error because they have no local engine to warm.
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
