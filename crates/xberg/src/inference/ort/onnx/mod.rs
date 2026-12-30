@@ -937,7 +937,11 @@ fn build_session_with_weights_and_auto_cpu(
             .with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
             .map_err(|e| ort::Error::new(e.message()))?;
         builder = crate::inference::discovery::with_session_threads(builder, thread_budget)?;
-        builder = crate::inference::discovery::apply_execution_providers_with_auto_cpu(builder, accel, auto_cpu)?;
+        builder = if auto_cpu {
+            crate::inference::discovery::apply_execution_providers_with_auto_cpu(builder, accel, true)
+        } else {
+            crate::inference::discovery::apply_execution_providers(builder, accel)
+        }?;
         if let Some(weights) = weights {
             builder = builder
                 .with_prepacked_weights(weights)
