@@ -202,6 +202,9 @@ jobs:
       - name: Fetch test_documents fixtures
         uses: xberg-io/actions/fetch-test-documents@v1
 
+      - name: Require provisioned mock corpus bodies
+        run: python3 scripts/e2e/require_receipts.py corpus fixtures
+
       - name: Setup Rust
         uses: xberg-io/actions/setup-rust@v1
         with:
@@ -476,12 +479,20 @@ jobs:
             PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p no:pytest_cov -p pytest_cov.plugin --cov=xberg --cov-append"
             PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-config='$RUNNER_TEMP/python-binding.coveragerc'"
             PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=json:'$RUNNER_TEMP/python-binding.json'"
-            export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=lcov:'$RUNNER_TEMP/python-binding.lcov'"
+            report=$(mktemp "$RUNNER_TEMP/python-e2e.XXXXXX")
+            PYTEST_ADDOPTS="$PYTEST_ADDOPTS --cov-report=lcov:'$RUNNER_TEMP/python-binding.lcov'"
+            export PYTEST_ADDOPTS="$PYTEST_ADDOPTS --junitxml='$report'"
             mise run python:e2e
+            python3 scripts/e2e/require_receipts.py python "$report"
+          elif [ "${{ matrix.lang }}" = "java" ]; then
+            report=e2e/java/target/surefire-reports/TEST-io.xberg.e2e.ContractTest.xml
+            test ! -e "$report"
+            mise run java:e2e
+            python3 scripts/e2e/require_receipts.py java "$report"
           elif [ "${{ matrix.lang }}" = "wasm" ]; then
             coverage=$(mktemp -d "$RUNNER_TEMP/wasm-binding-v8.XXXXXX")
             echo "WASM_BINDING_V8_DIR=$coverage" >> "$GITHUB_ENV"
-            XBERG_WASM_BINDING_COVERAGE="$coverage" mise run wasm:e2e
+            XBERG_WASM_BINDING_COVERAGE="$coverage" XBERG_REQUIRE_WASM_CORPUS_CASE=1 mise run wasm:e2e
           else
             mise run ${{ matrix.lang }}:e2e
           fi
