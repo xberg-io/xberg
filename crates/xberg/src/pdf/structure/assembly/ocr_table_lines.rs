@@ -17,6 +17,14 @@ use crate::pdf::structure::pipeline::{HyphenWitnesses, is_wrap_hyphen};
 use crate::types::Table;
 use std::collections::{HashMap, HashSet};
 
+#[path = "ocr_table_lines/layout_ownership.rs"]
+mod layout_ownership;
+
+pub(super) struct WithoutPrintedLines {
+    pub(super) paragraphs: Vec<PdfParagraph>,
+    pub(super) layout_owners: HashMap<usize, HashSet<usize>>,
+}
+
 /// `paragraphs` without the lines that `tables` print, or `None` when every line stays. The indices
 /// do not move: a paragraph that loses all its lines is added to `gone`. The words of a paragraph in
 /// `gone` count as copies of a line, so its twin elsewhere on the page does not leave as well.
@@ -25,8 +33,14 @@ pub(super) fn without_printed_lines(
     tables: &[(&Table, TableTokenCoverage)],
     hyphen_witnesses: &HyphenWitnesses,
     gone: &mut HashSet<usize>,
-) -> Option<Vec<PdfParagraph>> {
-    if tables.iter().all(|(table, _)| table.ocr_read.0.is_none()) {
+) -> Option<WithoutPrintedLines> {
+    if tables.iter().all(|(table, _)| {
+        table.ocr_read.backend_read().is_none()
+            && table
+                .ocr_read
+                .layout_words()
+                .is_none_or(|rows| rows.iter().all(Vec::is_empty))
+    }) {
         return None;
     }
     let texts: Vec<Vec<String>> = paragraphs
@@ -48,7 +62,7 @@ pub(super) fn without_printed_lines(
     };
     let gone_before = gone.len();
     for (table, _) in tables {
-        let Some(bbox) = table.bounding_box.filter(|_| table.ocr_read.0.is_some()) else {
+        let Some(bbox) = table.bounding_box.filter(|_| table.ocr_read.backend_read().is_some()) else {
             continue;
         };
         // A block with one line outside the box stays, and a block that the other check took pays first. ~keep
@@ -102,6 +116,14 @@ pub(super) fn without_printed_lines(
         open.retain(|line| !taken.contains(&(line.paragraph, line.line)));
         printed.extend(taken);
     }
+    let layout_printed = layout_ownership::printed_lines(paragraphs, tables, &texts, |(paragraph, line)| {
+        is_fixed(paragraph) || gone.contains(&paragraph) || printed.contains(&(paragraph, line))
+    });
+    let mut layout_owners = HashMap::<_, HashSet<_>>::new();
+    for ((paragraph, line), table) in layout_printed {
+        printed.insert((paragraph, line));
+        layout_owners.entry(paragraph).or_default().insert(table);
+    }
     if printed.is_empty() && !blocks_left {
         return None;
     }
@@ -116,7 +138,10 @@ pub(super) fn without_printed_lines(
             keep_lines(paragraph, &texts[index], &kept);
         }
     }
-    Some(kept_paragraphs)
+    Some(WithoutPrintedLines {
+        paragraphs: kept_paragraphs,
+        layout_owners,
+    })
 }
 
 /// The words, the numbers with their signs and the lone signs of `text`, in order.
@@ -129,7 +154,7 @@ pub(super) fn items_in_order(text: &str) -> Vec<String> {
 /// more often than the table prints it. A table that dropped a title still prints its words in a longer cell, but
 /// OCR read them once more. ~keep
 pub(super) fn printed_read_lines(table: &Table) -> HashSet<Vec<String>> {
-    let Some(read) = table.ocr_read.0.as_deref() else {
+    let Some(read) = table.ocr_read.backend_read() else {
         return HashSet::new();
     };
     let lines: Vec<Vec<String>> = read.inside.iter().map(|line| items_in_order(line)).collect();
@@ -422,7 +447,7 @@ fn count_both_forms<'a>(items: impl IntoIterator<Item = &'a String>) -> TokenCou
 /// neither the box of a line, nor the box of a paragraph that is built again from such lines. The
 /// place of a line comes from the read of the page that found the table. ~keep
 fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> HashSet<(usize, usize)> {
-    let Some(read) = table.ocr_read.0.as_deref().filter(|_| table.bounding_box.is_some()) else {
+    let Some(read) = table.ocr_read.backend_read().filter(|_| table.bounding_box.is_some()) else {
         return HashSet::new();
     };
     let items = |lines: &[String]| -> Vec<String> { items_of(lines).into_iter().map(|(_, item)| item).collect() };

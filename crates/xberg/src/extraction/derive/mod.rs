@@ -144,6 +144,17 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
     if doc.elements.iter().all(|element| element.without_table_lines.is_none()) {
         return;
     }
+    #[cfg(feature = "pdf")]
+    let published_tables: ahash::AHashSet<_> = doc
+        .elements
+        .iter()
+        .filter_map(|element| {
+            let ElementKind::Table { table_index } = &element.kind else {
+                return None;
+            };
+            Some((*table_index as usize, element.page?))
+        })
+        .collect();
     let mut gone = vec![false; doc.elements.len()];
     for index in 0..doc.elements.len() {
         let Some(note) = doc.elements[index].without_table_lines.take() else {
@@ -151,6 +162,21 @@ pub(crate) fn take_out_table_lines(doc: &mut InternalDocument) {
         };
         let holds = |cells: &Vec<Vec<String>>| doc.tables.iter().any(|table| table.cells == *cells);
         if doc.elements[index].text != note.with_lines || !note.tables.iter().all(holds) {
+            continue;
+        }
+        #[cfg(feature = "pdf")]
+        if !note.layout_tables.iter().all(|owner| {
+            let mut matching = doc.tables.iter().enumerate().filter(|(_, table)| {
+                table.page_number == owner.page_number
+                    && table.bounding_box == owner.bounding_box
+                    && table.cells == owner.cells
+                    && table.ocr_read.layout_words() == owner.ocr_read.layout_words()
+            });
+            matching
+                .next()
+                .is_some_and(|(index, _)| published_tables.contains(&(index, owner.page_number)))
+                && matching.next().is_none()
+        }) {
             continue;
         }
         let element = &mut doc.elements[index];

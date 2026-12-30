@@ -21,6 +21,7 @@ fn table(rows: &[&[&str]], inside: &[&str], outside: &[&str]) -> Table {
             inside: texts(inside),
             outside: texts(outside),
             strays: Vec::new(),
+            ..Default::default()
         }))),
         ..make_table_in_box("", 40.0, 560.0, 800.0)
     }
@@ -476,6 +477,7 @@ fn a_sign_of_an_outer_line_in_the_box_does_not_stand_for_a_dropped_sign() {
             inside: vec!["Name Pay".to_string(), "Ada < 21".to_string()],
             outside: vec![NOTE.to_string()],
             strays: vec!["<".to_string()],
+            ..Default::default()
         }))),
         ..table(&[&["Name", "Pay", "<"], &["Ada", "21", ""]], &[], &[])
     };
@@ -662,7 +664,7 @@ fn checked(
         .map(|table| (table, TableTokenCoverage::new(table, false)))
         .collect();
     let kept = without_printed_lines(page, &covered, &Default::default(), &mut gone);
-    (kept, gone)
+    (kept.map(|result| result.paragraphs), gone)
 }
 
 #[test]
