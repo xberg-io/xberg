@@ -806,7 +806,7 @@ pdf-regression-pages-ocr)
   # is one of the regression pages. No test has a way out, so a page that is not there fails the suite.
   table_word_tests=(
     each_word_of_two_scanned_tables_is_printed_as_often_as_the_page_has_it
-    a_table_with_a_second_reading_of_a_number_prints_twice_and_loses_no_word
+    a_page_with_a_corrected_number_prints_each_table_once_and_loses_no_word
     an_amount_in_two_cells_and_in_a_sentence_is_printed_three_times
     a_table_that_only_the_layout_model_builds_is_printed_once
   )
