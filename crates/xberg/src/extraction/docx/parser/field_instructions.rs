@@ -5,7 +5,7 @@ use quick_xml::events::{BytesStart, Event};
 
 use crate::security::{SecurityBudget, SecurityError};
 
-/// The instructions of the fields in the current paragraph, from `begin` to `separate`.
+/// The instructions of the fields in a paragraph, from `begin` to `separate`.
 ///
 /// Word doesn't show what stands there, such as the result of a field nested in the instruction. A
 /// field without a separator has no instruction here: Word shows the inner result then
@@ -16,27 +16,23 @@ pub(super) struct FieldInstructions {
     /// Each instruction as the bytes left to read at its separator and at its begin, in document
     /// order. None is inside another.
     left: Vec<Range<usize>>,
-    is_read: bool,
+    /// The bytes left where reading ahead stopped. Nothing before that is read ahead again.
+    read_to: Option<usize>,
 }
 
 impl FieldInstructions {
-    /// Read ahead when `field_char` is the first `begin` of the paragraph. `rest` is what follows it.
+    /// Read ahead when `field_char` is the first `begin` of a paragraph. `rest` is what follows it.
     pub(super) fn follow(
         &mut self,
         field_char: &BytesStart,
         rest: &[u8],
         budget: &mut SecurityBudget,
     ) -> Result<(), SecurityError> {
-        if !self.is_read && is_type(field_char, "begin") {
-            self.is_read = true;
-            self.left = instructions(rest, budget)?;
+        if self.read_to.is_none_or(|end| rest.len() < end) && is_type(field_char, "begin") {
+            let (left, end) = instructions(rest, budget)?;
+            (self.left, self.read_to) = (left, Some(end));
         }
         Ok(())
-    }
-
-    pub(super) fn end_paragraph(&mut self) {
-        self.left.clear();
-        self.is_read = false;
     }
 
     /// Whether an element that is part of an instruction would be shown outside of one. `left` is
@@ -72,8 +68,9 @@ fn is_type(field_char: &BytesStart, name: &str) -> bool {
         .any(|attr| attr.key.as_ref() == "w:fldCharType" && attr.value.as_ref() == name)
 }
 
-/// The instructions in the rest of a paragraph that starts after the `begin` of a field.
-fn instructions(rest: &[u8], budget: &mut SecurityBudget) -> Result<Vec<Range<usize>>, SecurityError> {
+/// The instructions in the rest of a paragraph that starts after the `begin` of a field, and the bytes
+/// left after it.
+fn instructions(rest: &[u8], budget: &mut SecurityBudget) -> Result<(Vec<Range<usize>>, usize), SecurityError> {
     let mut found: Vec<Range<usize>> = Vec::new();
     // Where each open field begins, until its separator.
     let mut open = vec![Some(rest.len())];
@@ -91,7 +88,7 @@ fn instructions(rest: &[u8], budget: &mut SecurityBudget) -> Result<Vec<Range<us
             Ok(Event::Start(ref e)) if is_other_content(e.name().as_ref()) => other_content += 1,
             Ok(Event::End(ref e)) if is_other_content(e.name().as_ref()) => {
                 let Some(depth) = other_content.checked_sub(1) else {
-                    return Ok(found);
+                    return Ok((found, left));
                 };
                 other_content = depth;
             }
@@ -110,7 +107,7 @@ fn instructions(rest: &[u8], budget: &mut SecurityBudget) -> Result<Vec<Range<us
                     open.pop();
                 }
             }
-            Ok(Event::Eof) | Err(_) => return Ok(found),
+            Ok(Event::Eof) | Err(_) => return Ok((found, left)),
             _ => {}
         }
         buf.clear();

@@ -4731,7 +4731,6 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_hidden = false;
                         }
                         "w:p" => {
-                            instructions.end_paragraph();
                             paragraph_mark_deleted = false;
                             // A `w:numPr` without `w:ilvl` is at level 0; `w:numId="0"` removes numbering.
                             if let Some(paragraph) = current_paragraph_mut(&mut table_stack, &mut current_paragraph)
@@ -7761,6 +7760,10 @@ mod tests {
             try_parse_xml_with_budget(&xml, &mut budget(events + 1, 64)),
             Err(DocxParseError::SecurityLimit(_))
         ));
+
+        // A paragraph in the paragraph doesn't make each later field read ahead again.
+        let nested = format!("<w:p></w:p>{FIELD_BEGIN}").repeat(200);
+        assert!(try_parse_xml_with_budget(&paragraph(&nested), &mut budget(5_000, 64)).is_ok());
 
         let equation = format!("<m:oMath>{}{}</m:oMath>", "<m:e>".repeat(20), "</m:e>".repeat(20));
         assert!(try_parse_xml_with_budget(&paragraph(&equation), &mut budget(10_000, 64)).is_ok());
