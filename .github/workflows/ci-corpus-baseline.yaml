@@ -18,7 +18,7 @@ env:
 
 jobs:
   compare:
-    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/4683-speckle-native-counts'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/4683-speckle-reread-matrix'
     name: Public speckle OCR retry
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -114,6 +114,68 @@ jobs:
           PY
           test "$(git diff --name-only --ignore-submodules)" = "crates/xberg/src/ocr/processor/execution/segmentation_retry.rs"
 
+      - name: Add a pinned raw versus thresholded retry comparison
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+
+          def replace(source, old, new):
+              if source.count(old) != 1:
+                  raise SystemExit("Missing or ambiguous reread hook")
+              return source.replace(old, new)
+
+          def checked(path, expected):
+              source = path.read_bytes()
+              if sha256(source).hexdigest() != expected:
+                  raise SystemExit("Unexpected reread overlay input")
+              return source
+
+          execution = Path("crates/xberg/src/ocr/processor/execution.rs")
+          source = checked(execution, "6cef030906cda524ad2856a38ea97ef77bad3fa8e202430f79d95a1d33cb8538")
+          source = replace(source, b"    let (ocr_image_width, ocr_image_height) = (image.width, image.height);", br'''    let (ocr_image_width, ocr_image_height) = (image.width, image.height);
+              let proof_raw = if std::env::var_os("XBERG_PROOF_RETRY_PIX").is_some_and(|mode| mode == "raw") {
+                  let mut pix = xberg_tesseract::Pix::from_raw_rgb(&image.data, image.width, image.height)
+                      .map_err(|_| OcrError::ProcessingFailed("proof raw Pix creation failed".into()))?;
+                  pix.set_resolution(image.source_dpi, image.source_dpi)
+                      .map_err(|_| OcrError::ProcessingFailed("proof raw Pix resolution failed".into()))?;
+                  Some(pix)
+              } else {
+                  None
+              };''')
+          source = replace(source, b"        image.source_dpi,\n        primary_output::Request {",
+                           b"        image.source_dpi,\n        proof_raw.as_ref(),\n        primary_output::Request {")
+          source = replace(source, b"    read: primary_output::Request<'_>,",
+                           b"    proof_raw: Option<&xberg_tesseract::Pix>,\n    read: primary_output::Request<'_>,")
+          source = replace(source, b"            source_dpi,\n            dictionary_filter,",
+                           b"            source_dpi,\n            proof_raw,\n            dictionary_filter,")
+          source = replace(source, b"let _ = (request, api, dictionary_filter, recognition, source_dpi);",
+                           b"let _ = (request, api, dictionary_filter, recognition, source_dpi, proof_raw);")
+          execution.write_bytes(source)
+
+          retry = Path("crates/xberg/src/ocr/processor/execution/segmentation_retry.rs")
+          source = checked(retry, "46983f386ca2ee241519bb068b9e4bc0406a2f807ce5493ad06e6024a1ab6300")
+          source = replace(source, b"    pub(super) source_dpi: i32,",
+                           b"    pub(super) source_dpi: i32,\n    pub(super) proof_raw: Option<&'a xberg_tesseract::Pix>,")
+          source = replace(source, b"    let second_hocr = source.pool.with_engine(", br'''    let raw_reread = source.proof_raw.is_some();
+              if source.proof_raw.is_some_and(|pix| (pix.width(), pix.height()) != (image.width(), image.height())) {
+                  return Err(OcrError::ProcessingFailed("proof Pix frame mismatch".into()));
+              }
+              let image = source.proof_raw.unwrap_or(&image);
+              let retry_psm = if std::env::var_os("XBERG_PROOF_RETRY_PSM").is_some_and(|mode| mode == "11") {
+                  SPARSE_SEGMENTATION_PSM
+              } else {
+                  AUTOMATIC_SEGMENTATION_PSM
+              };
+              let second_hocr = source.pool.with_engine(''')
+          source = replace(source, b"i32::from(AUTOMATIC_SEGMENTATION_PSM)", b"i32::from(retry_psm)")
+          source = replace(source, b".set_image_2(&image)", b".set_image_2(image)")
+          source = replace(source, b"attempted_psm = AUTOMATIC_SEGMENTATION_PSM,",
+                           b"attempted_psm = retry_psm,\n                    raw_reread,\n                    assigned_depth = image.depth(),")
+          retry.write_bytes(source)
+          PY
+          test "$(git diff --name-only --ignore-submodules | wc -l)" -eq 2
+
       - name: Build the release CLI
         run: |
           cargo build --locked --release -p xberg-cli
@@ -139,7 +201,7 @@ jobs:
           from pathlib import Path
 
 
-          def retry_counts(stderr, expected_attempts):
+          def retry_counts(stderr, expected_attempts, expected_raw, expected_psm):
               logs = re.sub(r"\x1b\[[0-9;]*m", "", stderr).splitlines()
               gates = [row for row in logs if "evaluated segmentation retry gate" in row]
               finishes = [row for row in logs if "finished segmentation retry" in row]
@@ -165,6 +227,15 @@ jobs:
                   "attempted", "finished", "thresholded_rasters", "line_reads", "native_reads",
               )):
                   raise ValueError("missing or unexpected automatic retry receipt")
+              attempts = [row for row in logs if "attempting segmentation retry" in row]
+              for row in attempts:
+                  match = re.search(r"attempted_psm=(\d+) raw_reread=(true|false) assigned_depth=(\d+)", row)
+                  if match is None or (int(match[1]), match[2] == "true") != (expected_psm, expected_raw):
+                      raise ValueError("unexpected actual reread input or mode")
+                  if int(match[3]) != (32 if expected_raw else 1):
+                      raise ValueError("unexpected reread Pix depth")
+              counts["raw_rereads"] = sum("raw_reread=true" in row for row in attempts)
+              counts["retry_psm"] = expected_psm if attempts else 0
               if any(re.search(r"\bnative_utf8_available=true(?=\s|$)", row) is None for row in native_reads):
                   raise ValueError("native UTF-8 count unavailable")
               for key in (
@@ -232,12 +303,19 @@ jobs:
                           ("threshold2", {"tesseract_config": {"thresholding_method": 2}}),
                           ("psm11", {"tesseract_config": {"psm": 11}}),
                           ("psm3", {"tesseract_config": {"psm": 3}}),
+                          ("thresholded_retry11", {}),
+                          ("raw_retry3", {}),
+                          ("raw_retry11", {}),
                       ):
                           stage = label
                           config = {"use_cache": False, "ocr": {"enabled": True, "backend": "tesseract", "language": ["eng"], **extra}}
                           env = dict(os.environ, RUST_BACKTRACE="0", NO_COLOR="1")
                           env["RUST_LOG"] = "warn,xberg::ocr::processor::execution::segmentation_retry=debug"
                           env["XBERG_PROOF_RETRY_NATIVE_COUNTS"] = "1"
+                          raw = label in {"raw_retry3", "raw_retry11"}
+                          retry_psm = 11 if label in {"thresholded_retry11", "raw_retry11"} else 3
+                          env["XBERG_PROOF_RETRY_PIX"] = "raw" if raw else "thresholded"
+                          env["XBERG_PROOF_RETRY_PSM"] = str(retry_psm)
                           result = subprocess.run(
                               [exe, "extract", str(synthetic), "--format", "json", "--config-json", json.dumps(config)],
                               check=True, capture_output=True, text=True, timeout=600, env=env,
@@ -247,7 +325,7 @@ jobs:
                           words = Counter(content.split())
                           print(f"{label}_matched_words={sum((words & truth).values())} {label}_output_words={sum(words.values())}")
                           expected_attempts = 0 if label in {"psm11", "psm3"} else 1
-                          receipt = retry_counts(result.stderr, expected_attempts)
+                          receipt = retry_counts(result.stderr, expected_attempts, raw, retry_psm)
                           print(f"mode={label} " + " ".join(f"{key}={value}" for key, value in receipt.items()))
                   print("probe_status=complete")
                   return 0
