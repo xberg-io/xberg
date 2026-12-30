@@ -1381,7 +1381,9 @@ fn extract_native_images(input: NativeImageInput<'_>) -> Result<NativeImageExtra
                 &extracted,
                 &config.security_limits.clone().unwrap_or_default(),
             );
-            gap.layer_words = crate::extraction::image_ocr::layer_words::words_under_pictures(&doc.doc, &extracted);
+            gap.matrices = crate::extraction::image_ocr::layer_words::picture_matrices(&doc.doc, &extracted);
+            gap.layer_words =
+                crate::extraction::image_ocr::layer_words::words_under_pictures(&doc.doc, &extracted, &gap.matrices);
         }
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if crate::extraction::image_ocr::pdf_gap::eligible(config)

@@ -474,6 +474,7 @@ async fn finish_document(
             &doc,
             tail.read_beside_pictures,
             state.routing.structured_pages.as_ref(),
+            &tail.image_gap.matrices,
         ));
         let published = match state.extraction_method {
             ExtractionMethod::Native => crate::extraction::image_ocr::pdf_gap::Published {

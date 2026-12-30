@@ -60,9 +60,33 @@ struct LayerWord {
     on_page: usize,
 }
 
+/// The matrix that paints each picture in the user space of its page, by `image_index`. A picture that
+/// no handle of the page paints at its place stands upright in it.
+pub(crate) fn picture_matrices(doc: &PdfDocument, images: &[ExtractedImage]) -> HashMap<u32, [f64; 6]> {
+    let mut matrices = HashMap::new();
+    for on_page in images.chunk_by(|left, right| left.page_number == right.page_number) {
+        let Some(page_index) = on_page[0].page_number.and_then(|page| page.checked_sub(1)) else {
+            continue;
+        };
+        let handles = doc.page_image_handles(page_index as usize).unwrap_or_default();
+        for image in on_page {
+            let Some(place) = &image.bounding_box else { continue };
+            let handle = handles.iter().find(|handle| box_of(&handle.bbox) == *place);
+            let matrix = handle.map_or_else(|| upright_matrix(place), |handle| handle.matrix().map(f64::from));
+            matrices.insert(image.image_index, matrix);
+        }
+    }
+    matrices
+}
+
 /// The words of the text layer under each picture, by `image_index`. A picture with none has no
 /// entry. A page whose words cannot be read has no entries, so its pictures keep their whole text.
-pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage]) -> HashMap<u32, LayerWords> {
+/// `matrices` are the [`picture_matrices`] of `images`.
+pub(crate) fn words_under_pictures(
+    doc: &PdfDocument,
+    images: &[ExtractedImage],
+    matrices: &HashMap<u32, [f64; 6]>,
+) -> HashMap<u32, LayerWords> {
     let mut under = HashMap::new();
     for on_page in images.chunk_by(|left, right| left.page_number == right.page_number) {
         let Some(page_index) = on_page[0].page_number.and_then(|page| page.checked_sub(1)) else {
@@ -75,7 +99,6 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
         if words.is_empty() {
             continue;
         }
-        let handles = doc.page_image_handles(page_index).unwrap_or_default();
         let (sources, on_page_words): (Vec<&PlacedWord>, Vec<PageWord>) = words
             .iter()
             .flat_map(|word| {
@@ -85,11 +108,9 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
             .unzip();
         let on_page_words = Arc::new(on_page_words);
         for image in on_page {
-            let Some(place) = &image.bounding_box else { continue };
-            let matrix = handles
-                .iter()
-                .find(|handle| box_of(&handle.bbox) == *place)
-                .map_or_else(|| upright_matrix(place), |handle| handle.matrix().map(f64::from));
+            let Some(&matrix) = matrices.get(&image.image_index) else {
+                continue;
+            };
             let Some((in_user_space, as_displayed)) = raster_frames(doc, page_index, matrix) else {
                 continue;
             };
@@ -132,11 +153,15 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
 ///
 /// A flat document prints the paragraphs of a page read without a box, and only its tables with
 /// one. `reads` holds the document of that read by page number, with the same words in their boxes,
-/// so the places of a page without a placed paragraph come from there. ~keep
+/// so the places of a page without a placed paragraph come from there.
+///
+/// The boxes of `doc` and of `reads` are in user space, and `matrices`, the [`picture_matrices`], paint the
+/// pictures there. On a page with a `/Rotate` that shows upright the pictures are painted turned. ~keep
 pub(crate) fn printed_words_under_pictures(
     doc: &InternalDocument,
     pages: &[u32],
     reads: Option<&ahash::AHashMap<u32, InternalDocument>>,
+    matrices: &HashMap<u32, [f64; 6]>,
 ) -> HashMap<u32, LayerWords> {
     let mut under = HashMap::new();
     for &page in pages {
@@ -164,7 +189,8 @@ pub(crate) fn printed_words_under_pictures(
         }
         let on_page_words = Arc::new(on_page_words);
         for image in doc.images.iter().filter(|image| image.page_number == Some(page)) {
-            let Some(frame) = image.bounding_box.as_ref().and_then(upright_frame) else {
+            let matrix = matrices.get(&image.image_index);
+            let Some(frame) = matrix.and_then(|&matrix| RasterFrame::painted_by(matrix)) else {
                 continue;
             };
             let under_picture: Vec<LayerWord> = sources
@@ -176,7 +202,8 @@ pub(crate) fn printed_words_under_pictures(
                     (place_is_known && meets_raster(&place)).then(|| LayerWord {
                         key: word.key.clone(),
                         place,
-                        along: frame.axis_of_row(false),
+                        // The rows of a picture of text run across its raster, however the page paints it.
+                        along: 0,
                         line,
                         on_page,
                     })
@@ -214,11 +241,6 @@ fn rect_of(place: &BoundingBox) -> Rect {
         (place.x1 - place.x0) as f32,
         (place.y1 - place.y0) as f32,
     )
-}
-
-/// The raster of a picture that fills `place` upright.
-fn upright_frame(place: &BoundingBox) -> Option<RasterFrame> {
-    RasterFrame::new((place.x0, place.y1), (place.x1, place.y1), (place.x0, place.y0))
 }
 
 /// Whether a box has a part in the raster.
@@ -259,6 +281,12 @@ impl RasterFrame {
         (area.is_finite() && area.abs() > f64::EPSILON).then_some(frame)
     }
 
+    /// The raster of a picture painted with `matrix`, in user space.
+    fn painted_by(matrix: [f64; 6]) -> Option<Self> {
+        let [first, end_of_row, end_of_column] = raster_corners(matrix);
+        Self::new(first, end_of_row, end_of_column)
+    }
+
     fn area(&self) -> f64 {
         self.across.0 * self.down.1 - self.across.1 * self.down.0
     }
@@ -296,20 +324,23 @@ fn box_around<const N: usize>(corners: [(f64, f64); N]) -> Extent {
     })
 }
 
+/// The first pixel, the end of the first row and the end of the first column of a picture painted with `matrix`.
+fn raster_corners([a, b, c, d, e, f]: [f64; 6]) -> [(f64, f64); 3] {
+    // The first row of the raster is the top of the unit square. ~keep
+    [(c + e, d + f), (a + c + e, b + d + f), (e, f)]
+}
+
 /// The raster of a picture painted with `matrix`, in user space and in the frame that the page
 /// displays.
 fn raster_frames(doc: &PdfDocument, page_index: usize, matrix: [f64; 6]) -> Option<(RasterFrame, RasterFrame)> {
-    let [a, b, c, d, e, f] = matrix;
-    // The first row of the raster is the top of the unit square. ~keep
-    let corners = [(c + e, d + f), (a + c + e, b + d + f), (e, f)];
     let displayed = |(x, y): (f64, f64)| {
         let point = Rect::new(x as f32, y as f32, 0.0, 0.0);
         let shown = doc.rect_as_displayed(page_index, point).ok()?;
         Some((f64::from(shown.x), f64::from(shown.y)))
     };
-    let [first, end_of_row, end_of_column] = corners;
+    let [first, end_of_row, end_of_column] = raster_corners(matrix);
     Some((
-        RasterFrame::new(first, end_of_row, end_of_column)?,
+        RasterFrame::painted_by(matrix)?,
         RasterFrame::new(displayed(first)?, displayed(end_of_row)?, displayed(end_of_column)?)?,
     ))
 }
