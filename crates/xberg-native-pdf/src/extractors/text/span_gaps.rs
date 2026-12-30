@@ -1072,9 +1072,8 @@ mod tests {
     #[test]
     fn cut_around_ink_keeps_the_spans_of_a_page_over_the_comparison_limit() {
         let inputs = vec![points(".."), filler(2.5, 20.0)];
-        let split = |limit| {
-            split_spans_around_ink_with_limit(inputs.clone(), &mut AHashSet::new(), MAX_CUT_GAPS, limit)
-        };
+        let split =
+            |limit| split_spans_around_ink_with_limit(inputs.clone(), &mut AHashSet::new(), MAX_CUT_GAPS, limit);
         assert_eq!(texts(&split(1)), ["..", "1"]);
         assert_eq!(texts(&split(2)), [".", ".", "1"]);
     }
@@ -1083,9 +1082,8 @@ mod tests {
     #[test]
     fn cut_around_ink_keeps_the_space_of_a_page_over_the_comparison_limit() {
         let inputs = vec![filler(-5.0, 5.0), inferred_space(2.5), point(2.5)];
-        let split = |limit| {
-            split_spans_around_ink_with_limit(inputs.clone(), &mut AHashSet::new(), MAX_CUT_GAPS, limit)
-        };
+        let split =
+            |limit| split_spans_around_ink_with_limit(inputs.clone(), &mut AHashSet::new(), MAX_CUT_GAPS, limit);
         assert_eq!(texts(&split(5)), ["1", " ", "."]);
         assert_eq!(texts(&split(6)), ["1", "."]);
     }
