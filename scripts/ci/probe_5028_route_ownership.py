@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import resource
 import runpy
 import selectors
@@ -23,6 +24,9 @@ REL = "pdf/algebra_topology_differential_calculus_and_optimization_theory_for_co
 MAX_OUTPUT = 128 * 1024 * 1024
 TIMEOUT = 900
 STAGE = "startup"
+STAGE_WIDTHS = {"G": 11, "D": 9, "F": 4}
+# Match Rust char::is_whitespace for comparable internal and public stage counts.
+WHITESPACE_WORD = re.compile(r"[^\x09-\x0d\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
 
 
 def stage(name):
@@ -94,16 +98,16 @@ def run(exe, pdf, config, cache, revision, selected=None, receipts=None):
                         events.extend(chunk)
         require(proc.wait(timeout=max(0.1, deadline - time.monotonic())) == 0)
         if selected is not None:
-            import re
-            expected = {"G": 11, "D": 9, "F": 4}
             for line in events.splitlines():
-                require(re.fullmatch(rb"[GDF](?: [0-9]{1,20})+", line) is not None)
-                parts = line.decode("ascii").split()
-                require(len(parts) - 1 == expected[parts[0]])
-                fields = tuple(int(value) for value in parts[1:])
+                require(re.fullmatch(rb"[GDF] [0-3](?: [0-9]{1,20})+", line) is not None)
+                tag, slot, *values = line.decode("ascii").split()
+                require(len(values) == STAGE_WIDTHS[tag])
+                fields = tuple(int(value) for value in values)
                 require(all(value <= 2**64 - 1 for value in fields))
-                receipts.append((parts[0], fields))
-            require(all(sum(stage == key for stage, _ in receipts) <= 4 for key in expected))
+                key = (tag, int(slot))
+                require(key not in receipts)
+                receipts[key] = fields
+            require(receipts.keys() == {(tag, slot) for tag in STAGE_WIDTHS for slot in range(len(selected))})
         doc = json.loads(buf)["result"]
         if isinstance(doc, list):
             require(len(doc) == 1)
@@ -130,11 +134,50 @@ def limit_page_file_size():
     resource.setrlimit(resource.RLIMIT_FSIZE, (limit, hard))
 
 
-def page_words(doc, words_of):
+def page_measurements(doc, words_of):
     pages = doc.get("pages", [])
     require(isinstance(pages, list) and pages)
     require([p["page_number"] for p in pages] == list(range(1, len(pages) + 1)))
-    return [words_of(p["content"]) for p in pages]
+    return (
+        [words_of(p["content"]) for p in pages],
+        [sum(1 for _ in WHITESPACE_WORD.finditer(p["content"])) for p in pages],
+    )
+
+
+def paired_counts(ranked, missing, receipts, old_public_words, new_public_words):
+    # Slot is the ordinal in the private selected-page list. Never emit a slot or page row.
+    grouped = {"ocr_accepted": Counter(), "native_only": Counter()}
+    for slot, page_index in enumerate(ranked):
+        gate, decision, assembly = (receipts[tag, slot] for tag in STAGE_WIDTHS)
+        selected = gate[0]
+        native_present, native_words, _, candidate_present, candidate_words, _, accepted_present, accepted_words, _ = (
+            decision
+        )
+        replaced, assembly_present, assembly_words, _ = assembly
+        require(all(flag in (0, 1) for flag in (selected, candidate_present, accepted_present, replaced)))
+        require(native_present == assembly_present == 1)
+        require(not replaced or (selected and candidate_present and accepted_present))
+        counts = grouped["ocr_accepted" if replaced else "native_only"]
+        counts.update({
+            "pages": 1,
+            "missing": sum(missing[page_index].values()),
+            "gate_selected": selected,
+            "native_words": native_words,
+            "candidate_pages": candidate_present,
+            "candidate_words": candidate_words,
+            "decision_accepted_pages": accepted_present,
+            "decision_accepted_words": accepted_words,
+            "assembly_words": assembly_words,
+            "old_public_words": old_public_words[page_index],
+            "new_public_words": new_public_words[page_index],
+        })
+    require(all(counts["pages"] == 2 for counts in grouped.values()))
+    require(sum(counts["missing"] for counts in grouped.values()) == 190)
+    return {
+        f"{route}_{name}": count
+        for route, counts in grouped.items()
+        for name, count in counts.items()
+    }
 
 
 def main():
@@ -180,6 +223,7 @@ def main():
         cache = tmp / "cache"
         cache.mkdir()
         tracked = []
+        public_words = []
         whole = []
         for label, rev, exe, cfg in (
             ("old", OLD, args.old_cli, configs[0]),
@@ -192,9 +236,10 @@ def main():
             tracked_path.write_text(json.dumps({**cfg, "pages": {"extract_pages": True}}))
             doc = run(exe.resolve(), pdf, tracked_path, cache, rev)
             require(words_of(doc["content"]) == whole[-1])
-            pages = page_words(doc, words_of)
+            pages, whitespace_counts = page_measurements(doc, words_of)
             require(sum(pages, Counter()) == whole[-1])
             tracked.append(pages)
+            public_words.append(whitespace_counts)
         require(whole[0] == reference and len(tracked[0]) == len(tracked[1]))
         missing = [old - new for old, new in zip(*tracked, strict=True)]
         ranked = sorted(
@@ -203,21 +248,20 @@ def main():
         )[:4]
         page_missing = sum(sum(words.values()) for words in missing)
         whole_missing = sum((reference - whole[1]).values())
-        require(len(ranked) == 4)
-        receipts = []
+        selected_missing = sum(sum(missing[i].values()) for i in ranked)
+        require((len(ranked), selected_missing, whole_missing, page_missing) == (4, 190, 525, 687))
+        receipts = {}
         traced = run(
             args.new_cli.resolve(), pdf, tmp / "new-tracked.json", cache, NEW,
             selected=ranked, receipts=receipts,
         )
         require(words_of(traced["content"]) == whole[1])
-        require(page_words(traced, words_of) == tracked[1])
-        # Each stage emits at most one anonymous record per selected page. A missing
-        # record is not interpreted as a negative decision or empty text.
-        groups = {key: [fields for stage, fields in receipts if stage == key] for key in ("G", "D", "F")}
+        require(page_measurements(traced, words_of) == (tracked[1], public_words[1]))
+        groups = {tag: [receipts[tag, slot] for slot in range(len(ranked))] for tag in STAGE_WIDTHS}
         fields_out = {
             "attribution_valid": 1,
             "selected_count": len(ranked),
-            "selected_missing": sum(sum(missing[i].values()) for i in ranked),
+            "selected_missing": selected_missing,
             "whole_missing": whole_missing,
             "page_missing": page_missing,
         }
@@ -236,6 +280,7 @@ def main():
             for column, name in enumerate(names[key]):
                 fields_out[prefix + "_" + name] = sum(row[column] for row in rows)
         fields_out["public_selected_words"] = sum(sum(tracked[1][i].values()) for i in ranked)
+        fields_out.update(paired_counts(ranked, missing, receipts, *public_words))
         print(" ".join(f"{key}={value}" for key, value in fields_out.items()), flush=True)
         return 0
 

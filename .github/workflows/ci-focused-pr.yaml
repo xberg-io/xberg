@@ -10,6 +10,7 @@ permissions:
 env:
   OLD: 1c0f457ec35307984aee079fe07e6aa892f68e1f
   NEW: 2c2e95c8e3a0376cbba890d5b29cf4a87cfdc198
+  PROJECTED_TREE: f1f8c75549d49a444f8d3876d4ffcbcf0203ed33
   CORPUS: e0c684de8beb8817b16d1ba451d56bdc38b7df72
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -21,7 +22,7 @@ env:
 
 jobs:
   compare:
-    if: github.ref == 'refs/heads/proof/5028-route-ownership'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5028-paired-route-loss'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -139,11 +140,15 @@ jobs:
           private=$(mktemp -d "$RUNNER_TEMP/receipt-patch.XXXXXX")
           trap 'rm -rf -- "$private"' EXIT
           patch="$GITHUB_WORKSPACE/proof-tools/scripts/ci/probe_5028_route_receipt.patch"
-          if ! git apply --check "$patch" >"$private/check" 2>&1; then
+          if ! git apply --index --check "$patch" >"$private/check" 2>&1; then
             echo 'route_patch_ok=0'
             exit 1
           fi
-          if ! git apply "$patch" >"$private/apply" 2>&1; then
+          if ! git apply --index "$patch" >"$private/apply" 2>&1; then
+            echo 'route_patch_ok=0'
+            exit 1
+          fi
+          if [ "$(git write-tree)" != "$PROJECTED_TREE" ]; then
             echo 'route_patch_ok=0'
             exit 1
           fi

@@ -36,7 +36,7 @@ diff --git a/crates/xberg/src/extractors/pdf/native_auto_route.rs b/crates/xberg
 +        let table_marker = route.tables.iter().filter(|table| table.page_number == page).any(|table| {
 +            table.cells.iter().flatten().any(|cell| cell.chars().any(unmapped_glyphs::is_lost_glyph))
 +        });
-+        super::proof_5028::emit("G", &[
++        super::proof_5028::emit("G", page, &[
 +            usize::from(whole || targeted),
 +            usize::from(whole),
 +            usize::from(targeted),
@@ -69,7 +69,7 @@ diff --git a/crates/xberg/src/extractors/pdf/ocr/pipeline.rs b/crates/xberg/src/
 +            for text in [native, candidate, accepted] {
 +                fields.extend(crate::extractors::pdf::proof_5028::measure(text));
 +            }
-+            crate::extractors::pdf::proof_5028::emit("D", &fields);
++            crate::extractors::pdf::proof_5028::emit("D", page, &fields);
 +        }
          self.prune_noise_lines(&mut accepted_replacements);
          // The restored footer cannot turn a discarded body read into a replacement.
@@ -85,7 +85,7 @@ diff --git a/crates/xberg/src/extractors/pdf/ocr/pipeline.rs b/crates/xberg/src/
 +                    .and_then(|b| result.get(b.byte_start..b.byte_end));
 +                let mut fields = vec![usize::from(accepted_replacements.contains_key(&page))];
 +                fields.extend(crate::extractors::pdf::proof_5028::measure(final_text));
-+                crate::extractors::pdf::proof_5028::emit("F", &fields);
++                crate::extractors::pdf::proof_5028::emit("F", page, &fields);
 +            }
 +        }
          self.page_failures.sort_by_key(|failure| failure.page);
@@ -95,7 +95,7 @@ diff --git a/crates/xberg/src/extractors/pdf/proof_5028.rs b/crates/xberg/src/ex
 new file mode 100644
 --- /dev/null
 +++ b/crates/xberg/src/extractors/pdf/proof_5028.rs
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,34 @@
 +//! Temporary count-only diagnostic for the #5028 paired proof. No text leaves the process.
 +use std::io::Write;
 +use std::sync::OnceLock;
@@ -116,12 +116,13 @@ new file mode 100644
 +    text.map_or([0, 0, 0], |s| [1, s.split_whitespace().count(), s.chars().filter(|c| c.is_alphanumeric()).count()])
 +}
 +
-+// Only fixed stage names and integer counts go through the inherited private pipe.
-+pub(super) fn emit(stage: &'static str, fields: &[usize]) {
++// The temporary rank slot, never the page number, stays on the inherited private pipe.
++pub(super) fn emit(stage: &'static str, page: u32, fields: &[usize]) {
++    let Some(slot) = pages().iter().position(|&selected| selected == page) else { return };
 +    let Ok(fd) = std::env::var("XBERG_5028_FD") else { return };
 +    let Ok(fd) = fd.parse::<u32>() else { return };
 +    let Ok(mut pipe) = std::fs::OpenOptions::new().write(true).open(format!("/dev/fd/{fd}")) else { return };
-+    let mut line = String::from(stage);
++    let mut line = format!("{stage} {slot}");
 +    for value in fields {
 +        use std::fmt::Write as _;
 +        let _ = write!(&mut line, " {value}");
