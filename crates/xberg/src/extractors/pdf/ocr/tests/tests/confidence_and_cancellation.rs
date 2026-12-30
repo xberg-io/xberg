@@ -386,13 +386,7 @@ async fn extract_with_ocr_calls_backend_for_every_page_when_not_cancelled() {
     );
 }
 
-/// Regression lock for the ground truth this fix relies on: a `Table`-classified paragraph
-/// with no corresponding successfully recognized table already survives
-/// `assemble_internal_document` untouched today (verified directly against
-/// `crate::pdf::structure::assemble_internal_document` while investigating #1622). This is
-/// why `append_unrecognized_table_fallback_paragraphs` below only needs to guard the
-/// divergent case where the OCR element list and the hOCR-derived paragraph disagree,
-/// rather than always injecting a fallback paragraph. ~keep
+/// A table-classified paragraph still prints when its region has no recognized table. ~keep
 #[cfg(all(feature = "ocr", feature = "layout-detection"))]
 #[test]
 fn table_classified_paragraph_with_no_recognized_table_survives_assembly() {
@@ -449,7 +443,14 @@ fn append_unrecognized_table_fallback_paragraphs_adds_missing_fallback_text() {
     }
 
     let mut paragraphs = vec![paragraph("an unrelated body paragraph")];
-    append_unrecognized_table_fallback_paragraphs(&mut paragraphs, &["recovered orphaned table text".to_string()]);
+    append_unrecognized_table_fallback_paragraphs(
+        &mut paragraphs,
+        &[crate::ocr::layout_assembly::RejectedTableRegion {
+            text: "recovered orphaned table text".into(),
+            element_lines: Vec::new(),
+        }],
+        None,
+    );
 
     assert_eq!(
         paragraphs.len(),
@@ -465,7 +466,7 @@ fn append_unrecognized_table_fallback_paragraphs_adds_missing_fallback_text() {
 
 #[cfg(all(feature = "ocr", feature = "layout-detection"))]
 #[test]
-fn append_unrecognized_table_fallback_paragraphs_skips_text_already_present() {
+fn append_unrecognized_table_fallback_paragraphs_preserves_unpositioned_repeat() {
     use crate::pdf::structure::types::PdfParagraph;
 
     let existing = PdfParagraph {
@@ -489,13 +490,17 @@ fn append_unrecognized_table_fallback_paragraphs_skips_text_already_present() {
     let mut paragraphs = vec![existing];
     append_unrecognized_table_fallback_paragraphs(
         &mut paragraphs,
-        &["duplicate content already carried by an existing paragraph".to_string()],
+        &[crate::ocr::layout_assembly::RejectedTableRegion {
+            text: "duplicate content already carried by an existing paragraph".into(),
+            element_lines: Vec::new(),
+        }],
+        None,
     );
 
     assert_eq!(
         paragraphs.len(),
-        1,
-        "text already present verbatim must not be duplicated as a second paragraph"
+        2,
+        "matching text alone must not erase a possibly distinct occurrence"
     );
 }
 
