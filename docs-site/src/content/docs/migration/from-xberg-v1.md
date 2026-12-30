@@ -1805,7 +1805,7 @@ item; the metadata moved from the third item into `data`.
 - **`xberg-cli` features:** replace `heic-dynamic` with `heic`, and `legacy-base` with `cli-base`.
 - **`paddle-ocr-types`** is removed from the features of the `xberg` crate. It did nothing since 1.x, so delete it from your
   `features` list.
-- **Rust 1.100** is the minimum supported Rust version.
+- **Rust 1.100.1** is the minimum supported Rust version.
 - **Static pdfium linking** needs `PDFIUM_STATIC_LIB_PATH` at build time and the `static` feature on your own
   `pdfium-render = "0.9.8"` dependency. Setting `PDFIUM_DYNAMIC_LIB_PATH` at build time no longer links against the
   shared library; the variable is still read at run time. A statically linked build returns `MissingDependency` if
