@@ -366,7 +366,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### Build and platforms
 
-- **rust:** the minimum supported Rust version is 1.100. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#platforms-and-onnx-runtime))
+- **rust:** the minimum supported Rust version is 1.100.1. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#platforms-and-onnx-runtime))
 - **release:** Intel macOS (`x86_64-apple-darwin`) is no longer supported. No Python wheel, CLI archive, CLI proxy wheel or Go FFI library is built for it, and the Rust `macos-intel-target` and `xberg-cli` `macos-intel` features are removed, because ONNX Runtime 1.24 and later ship no x86_64 macOS build. Apple Silicon (`aarch64-apple-darwin`) is unchanged. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#platforms-and-onnx-runtime))
 - **rust:** the `ort` crate now targets ONNX Runtime API 24 (was 18), because no shipped target needs an older runtime since Intel macOS was dropped (ADR 0025): the packages and glibc images bundle 1.32, and the Alpine images link Alpine's onnxruntime (1.24.4 in 3.24, 1.30 in edge). Anyone who loads an ONNX Runtime 1.18-1.23, whether as a library user through `ort-dynamic` or by pointing `ORT_DYLIB_PATH` at it from the CLI or a Docker image, must move to 1.24 or newer; the runtimes bundled with the language packages, CLI archives and Docker images are compatible. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#platforms-and-onnx-runtime))
 - **rust:** the `full-no-heic` feature is removed. Use `full`, or the new `full-no-candle` (`full` without the Candle OCR backends) where `full-no-heic` was used to leave Candle out. ([guide](https://docs.xberg.io/migration/from-xberg-v1/#removed-items))
