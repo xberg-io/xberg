@@ -862,7 +862,7 @@ fn a_stop_request_ends_the_paired_region_loop_with_cancelled() {
         || inferred.get() >= 1,
         |_crop, _task, _detection| {
             inferred.set(inferred.get() + 1);
-            Ok(Some(answer("text", false, false)))
+            Ok(Some((answer("text", false, false), GlmOcrStopReason::EndOfAnswer)))
         },
     )
     .expect_err("a stop request must fail the pass");
@@ -893,12 +893,21 @@ fn answer(content: &str, output_repaired: bool, truncated: bool) -> CandleOcrOut
 #[test]
 fn paired_regions_report_repaired_and_truncated_answers() {
     use crate::layout::{BBox, LayoutClass, LayoutDetection};
-    let img = image::RgbImage::new(20, 20);
-    let regions = vec![
-        LayoutDetection::new(LayoutClass::Text, 0.9, BBox::new(0.0, 0.0, 10.0, 10.0)),
-        LayoutDetection::new(LayoutClass::Text, 0.9, BBox::new(0.0, 10.0, 10.0, 20.0)),
-    ];
-    let mut answers = [answer("repaired", true, true), answer("cut", false, true)].into_iter();
+    let img = image::RgbImage::new(20, 50);
+    let regions: Vec<_> = (0..5)
+        .map(|index| {
+            let top = index as f32 * 10.0;
+            LayoutDetection::new(LayoutClass::Text, 0.9, BBox::new(0.0, top, 10.0, top + 10.0))
+        })
+        .collect();
+    let mut answers = [
+        (answer("repaired", true, true), GlmOcrStopReason::RunawayTable),
+        (answer("cut", false, true), GlmOcrStopReason::TokenLimit),
+        (answer("repeat", false, true), GlmOcrStopReason::Repetition),
+        (answer("complete", false, false), GlmOcrStopReason::EndOfAnswer),
+        (answer("cut again", false, true), GlmOcrStopReason::TokenLimit),
+    ]
+    .into_iter();
 
     let (content, _, _, flags) = run_paired_regions(
         &img,
@@ -912,24 +921,33 @@ fn paired_regions_report_repaired_and_truncated_answers() {
     let mut warnings = Vec::new();
     flags.push_warnings(&mut warnings);
 
-    assert_eq!(content, "repaired\n\ncut");
-    assert_eq!(
-        messages(&warnings),
-        messages(&[
-            repaired_output_warning(),
-            super::super::truncation_warning("candle-glm-ocr")
-        ])
-    );
+    assert_eq!(content, "repaired\n\ncut\n\nrepeat\n\ncomplete\n\ncut again");
+    assert_eq!(warnings.len(), 4);
+    assert_eq!(messages(&warnings[..1]), messages(&[repaired_output_warning()]));
+    for (warning, reason) in warnings[1..].iter().zip([
+        "new-token limit",
+        "token repetition guard",
+        "table-cell repetition guard",
+    ]) {
+        assert_eq!(warning.source, "candle-glm-ocr");
+        assert!(warning.message.contains(reason));
+    }
 }
 
 #[test]
-fn a_repaired_answer_warns_once() {
+fn whole_page_reports_repair_separately_and_eos_does_not_warn() {
     let mut flags = OutputFlags::default();
-    flags.record(&answer("table", true, true));
+    flags.record(&answer("complete", false, false), GlmOcrStopReason::EndOfAnswer);
     let mut warnings = Vec::new();
     flags.push_warnings(&mut warnings);
+    assert!(warnings.is_empty());
 
-    assert_eq!(messages(&warnings), messages(&[repaired_output_warning()]));
+    flags.record(&answer("table", true, true), GlmOcrStopReason::TokenLimit);
+    flags.push_warnings(&mut warnings);
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(messages(&warnings[..1]), messages(&[repaired_output_warning()]));
+    assert_eq!(warnings[1].source, "candle-glm-ocr");
+    assert!(warnings[1].message.contains("new-token limit"));
 }
 
 fn glm_cache() -> tempfile::TempDir {
