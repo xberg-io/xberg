@@ -292,6 +292,85 @@ mod tests {
         assert_eq!(ids(&tables), [("table-1", 3)]);
     }
 
+    /// Three tables that grow. Each holds the words of the one before it. The word that all three
+    /// print stands 15 units further to the right in each, so the first and the last are two words.
+    fn chain_of_shifted_tables() -> [Table; 3] {
+        let shared = |x: u16| OcrCellWord {
+            text: "Total".to_string(),
+            bounds: [x, 0, x + 40, 20],
+        };
+        let second = word("1997", 1, 2);
+        let third = word("North", 2, 1);
+        [
+            table(1, true, true, &[shared(0)]),
+            table(2, false, true, &[shared(15), second.clone()]),
+            table(3, true, true, &[shared(30), second, third]),
+        ]
+    }
+
+    const ORDERS_OF_THREE: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
+    /// The numbers of the tables that leave when `three` stand in `order`, lowest first. Fails when
+    /// no single table that stays holds each word of a table that leaves.
+    fn numbers_that_leave(three: &[Table; 3], order: [usize; 3]) -> Vec<String> {
+        let read = |table: &Table| table.ocr_read.0.clone().expect("each of the three tables has a record");
+        let tables: Vec<Table> = order.iter().map(|&place| three[place].clone()).collect();
+        let leaves = tables_held_by_another(&tables);
+        let mut left = Vec::new();
+        for (index, table) in tables.iter().enumerate() {
+            if !leaves[index] {
+                continue;
+            }
+            let number = table.table_id.clone().unwrap_or_default();
+            let held = tables
+                .iter()
+                .enumerate()
+                .any(|(other, holder)| !leaves[other] && holds(&read(holder), &read(table).cell_words));
+            assert!(held, "order {order:?}: no table that stays holds the words of {number}");
+            left.push(number);
+        }
+        left.sort();
+        left
+    }
+
+    #[test]
+    fn a_table_leaves_only_when_a_table_that_stays_holds_its_words() {
+        for order in ORDERS_OF_THREE {
+            // The middle table leaves for the largest. The smallest stays: the largest prints its
+            // word at another place.
+            assert_eq!(
+                numbers_that_leave(&chain_of_shifted_tables(), order),
+                ["table-2"],
+                "order {order:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn three_tables_with_one_shifted_word_give_one_result_in_each_order() {
+        // One word in each table, at x 0 to 40, 15 to 55 and 30 to 70. Neighbours are the same word,
+        // the first and the last are not. Each table is of the engine or of the layout model.
+        let shifted = |id: usize, from_layout: bool| {
+            let x = [0, 15, 30][id - 1];
+            let word = OcrCellWord {
+                text: "Total".to_string(),
+                bounds: [x, 0, x + 40, 20],
+            };
+            table(id, from_layout, true, &[word])
+        };
+        for builders in 0..8_usize {
+            let three = [1, 2, 3].map(|id| shifted(id, (builders >> (id - 1)) & 1 == 1));
+            let first = numbers_that_leave(&three, ORDERS_OF_THREE[0]);
+            for order in ORDERS_OF_THREE {
+                assert_eq!(
+                    numbers_that_leave(&three, order),
+                    first,
+                    "builders {builders:03b}, order {order:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn tables_without_a_record_of_their_words_stay() {
         let words = [word("Year", 1, 1), word("1997", 1, 2)];
