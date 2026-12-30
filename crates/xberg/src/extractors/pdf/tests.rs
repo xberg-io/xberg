@@ -6886,6 +6886,7 @@ async fn a_selected_layout_page_runs_inference_without_reopening_the_document() 
         ..Default::default()
     };
     let selection = crate::core::layout_pages::LayoutPageSelection::new(vec![1]);
+    let receipt = layout_runner::inference_receipts::Scope::begin(&content);
     crate::pdf::native::reset_native_document_opens(&content);
     let (page_count, preopened) = preopen_native_document(&source, &config)
         .await
@@ -6896,6 +6897,11 @@ async fn a_selected_layout_page_runs_inference_without_reopening_the_document() 
         .expect("the selected layout and native passes succeed");
 
     assert_eq!(crate::pdf::native::native_document_opens(&content), 1);
+    assert_eq!(
+        receipt.batches(),
+        [vec![0]],
+        "only the selected page must reach the model"
+    );
     assert!(native.extraction.text.contains("Page one has real text content here."));
     assert!(
         native
