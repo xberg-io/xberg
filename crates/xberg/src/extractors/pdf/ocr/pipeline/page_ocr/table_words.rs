@@ -462,6 +462,19 @@ mod tests {
     }
 
     #[test]
+    fn two_tables_of_one_page_with_no_common_word_stay() {
+        let of_the_engine = [word("Year", 1, 1), word("1997", 1, 2), word("North", 2, 1)];
+        let of_the_layout = [word("Rent", 5, 1), word("425", 5, 2), word("March", 6, 1)];
+        let mut tables = vec![
+            table(1, false, true, &of_the_engine),
+            table(2, true, true, &of_the_layout),
+        ];
+        assert_eq!(tables_held_by_another(&tables), [false, false]);
+        tables.reverse();
+        assert_eq!(tables_held_by_another(&tables), [false, false]);
+    }
+
+    #[test]
     fn two_tables_of_one_builder_stay() {
         let words = [word("Year", 1, 1), word("1997", 1, 2)];
         let mut tables = vec![table(1, true, true, &words), table(2, true, true, &words)];
