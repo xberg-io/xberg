@@ -24,7 +24,7 @@ set -x
 # memory exhaustion). Checking both up front rules out (a) immediately; the ERR
 # trap below plus the Dockerfile's df/free dump right before this script runs
 # help distinguish (b) from resource exhaustion mid-run. ~keep
-for tool in patchelf ldd env readlink mktemp find sed grep chmod cp; do
+for tool in patchelf ldd env readlink mktemp find sed grep chmod cp sort; do
   command -v "$tool" >/dev/null 2>&1 || die "required tool '$tool' not found on PATH ($PATH)"
 done
 
@@ -255,6 +255,9 @@ vendor_one() {
         destination="$dir/$base"
         if [ "$(readlink -f "$lib")" != "$(readlink -f "$destination" 2>/dev/null || true)" ]; then
           cp -L "$lib" "$destination"
+          if [ -n "${VENDORED_SOURCES:-}" ]; then
+            readlink -f "$lib" >>"$VENDORED_SOURCES"
+          fi
         fi
         chmod u+w "$destination" 2>/dev/null || true
         set_origin_rpath "$destination"
@@ -268,31 +271,42 @@ vendor_one() {
   verify_local_closure "$native"
 }
 
+xberg_natives() {
+  find "$1" \( -name 'libxberg_*.so' -o -name '_xberg*.so' -o -name 'php_xberg.so' -o -name '*.node' \) -type f
+}
+
 vendor_tree() {
   local root="$1" found=0 lib
   while IFS= read -r lib; do
     found=1
     vendor_one "$lib"
-  done < <(find "$root" \( -name 'libxberg_*.so' -o -name '_xberg*.so' -o -name 'php_xberg.so' -o -name '*.node' \) -type f)
+  done < <(xberg_natives "$root")
   [ "$found" = 1 ] || die "no xberg native library found under $root"
 }
 
 # auditwheel, which cibuildwheel runs on a Linux wheel before this script, bundles the wheel's native dependencies
 # into <package>.libs/. `vendor_one` then copies each one beside the extension and points every RPATH at $ORIGIN, so
-# nothing loads the originals any more and the wheel would ship those libraries twice. Remove each original whose copy
-# now sits elsewhere in the wheel, and the directory once it is empty. ~keep
+# nothing loads the originals any more and the wheel would ship those libraries twice. Remove the originals `vendor_one`
+# copied, which it lists in $VENDORED_SOURCES, and each directory that leaves empty. A file is never removed for its
+# name alone: another package or another .libs directory may hold a different library with the same basename. ~keep
 drop_repaired_originals() {
-  local root="$1" libs lib
+  local root libs source native
+  root="$(readlink -f "$1")"
+  while IFS= read -r source; do
+    libs="$(dirname "$source")"
+    case "$libs" in
+    *.libs) [ "$(dirname "$libs")" = "$root" ] || continue ;;
+    *) continue ;;
+    esac
+    rm -f "$source"
+    log "dropped $(basename "$libs")/$(basename "$source"), vendored beside the extension"
+  done < <(sort -u "$VENDORED_SOURCES")
   while IFS= read -r libs; do
-    for lib in "$libs"/*; do
-      [ -f "$lib" ] || continue
-      if [ -n "$(find "$root" -path "$libs" -prune -o -type f -name "$(basename "$lib")" -print -quit)" ]; then
-        rm -f "$lib"
-        log "dropped $(basename "$libs")/$(basename "$lib"), vendored beside the extension"
-      fi
-    done
     rmdir "$libs" 2>/dev/null || log "kept $(basename "$libs"): it holds files that were not vendored"
   done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -name '*.libs')
+  while IFS= read -r native; do
+    verify_local_closure "$native"
+  done < <(xberg_natives "$root")
 }
 
 main() {
@@ -311,8 +325,10 @@ main() {
     trap cleanup EXIT
     artifact="$(cd "$(dirname "$artifact")" && pwd)/$(basename "$artifact")"
     unzip -qo "$artifact" -d "$WORKDIR"
+    VENDORED_SOURCES="$(mktemp)"
     vendor_tree "$WORKDIR"
     drop_repaired_originals "$WORKDIR"
+    rm -f "$VENDORED_SOURCES"
     python3 "$(dirname "${BASH_SOURCE[0]}")/rewrite_wheel_record.py" "$WORKDIR"
     rm -f "$artifact"
     (cd "$WORKDIR" && zip -qr "$artifact" .)

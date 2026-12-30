@@ -489,3 +489,39 @@ assert_macho_bundle() {
 	xberg_assert_file extracted/pkg.libs/libother.so 'other ELF bytes'
 	[ "$(find extracted/pkg.libs -type f | wc -l | tr -d '[:space:]')" -eq 1 ]
 }
+
+@test "ELF closure should keep a same-named library the closure did not copy" {
+	mkdir -p wheel/pkg wheel/pkg.libs wheel/other wheel/other.libs wheel/pkg-1.0.dist-info
+	printf 'root ELF bytes\n' >wheel/pkg/libxberg_ffi.so
+	printf 'codec ELF bytes\n' >wheel/pkg.libs/libcodec.so
+	printf 'support ELF bytes\n' >wheel/pkg.libs/libsupport.so
+	printf 'unvendored ELF bytes\n' >wheel/pkg.libs/libother.so
+	printf 'another package ELF bytes\n' >wheel/other/libother.so
+	printf 'another codec ELF bytes\n' >wheel/other.libs/libcodec.so
+	: >wheel/pkg-1.0.dist-info/RECORD
+	(cd wheel && zip -qr ../pkg-1.0-py3-none-any.whl .)
+	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/vendor-native-closure.sh" "$XBERG_WORK/pkg-1.0-py3-none-any.whl"
+	xberg_assert_status 0
+	mkdir extracted
+	unzip -qo pkg-1.0-py3-none-any.whl -d extracted
+	xberg_assert_file extracted/pkg/libcodec.so 'codec ELF bytes'
+	xberg_assert_file extracted/pkg.libs/libother.so 'unvendored ELF bytes'
+	xberg_assert_file extracted/other/libother.so 'another package ELF bytes'
+	xberg_assert_file extracted/other.libs/libcodec.so 'another codec ELF bytes'
+	[ ! -e extracted/pkg.libs/libcodec.so ]
+	[ ! -e extracted/pkg.libs/libsupport.so ]
+}
+
+@test "ELF closure should verify a repaired wheel again after dropping the originals" {
+	mkdir -p wheel/pkg wheel/pkg.libs wheel/pkg-1.0.dist-info
+	printf 'root ELF bytes\n' >wheel/pkg/libxberg_ffi.so
+	printf 'codec ELF bytes\n' >wheel/pkg.libs/libcodec.so
+	printf 'support ELF bytes\n' >wheel/pkg.libs/libsupport.so
+	: >wheel/pkg-1.0.dist-info/RECORD
+	(cd wheel && zip -qr ../pkg-1.0-py3-none-any.whl .)
+	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/vendor-native-closure.sh" "$XBERG_WORK/pkg-1.0-py3-none-any.whl"
+	xberg_assert_status 0
+	dropped="$(grep -n '^vendor-native-closure: dropped ' <<<"$output" | tail -n1 | cut -d: -f1)"
+	verified="$(grep -n '^vendor-native-closure: verified local dependency closure for libxberg_ffi.so' <<<"$output" | tail -n1 | cut -d: -f1)"
+	[ "$verified" -gt "$dropped" ]
+}
