@@ -146,6 +146,8 @@ in one request when a pipeline receives documents from multiple sources.
 
 <ApiSnippetGroup topic="batch/extract_batch_uri_basic" />
 
+For EPUBs, enable `strict_parse` to fail a batch item when a selected spine document is encrypted, unreadable, or has no supported content fallback. The item's entry in `errors` identifies it by input `index`, and other inputs can still succeed. By default, extraction keeps available content and reports skipped entries in `processing_warnings`. Warnings about recovered content remain non-fatal in strict mode.
+
 ### Python OCR Progress
 
 Python callers can receive one event per page of each input, when the page's first OCR read completes. The callback runs outside the extraction worker, and an exception from it is logged and ignored.
