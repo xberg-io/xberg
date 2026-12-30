@@ -1,6 +1,6 @@
 //! A render that loses a glyph or an image says so in the diagnostic's kind.
 
-use super::PageRenderer;
+use super::{OpEnv, PageRenderer};
 use crate::diagnostics::{RenderDiagnostic, RenderDiagnosticKind};
 use crate::document::PdfDocument;
 use crate::rendering::{RenderOptions, render_separations};
@@ -110,10 +110,12 @@ fn the_first_type3_glyph_past_the_page_limit_is_reported_as_lost_once() {
             renderer.render_type3_glyph(
                 &mut pixmap,
                 b"",
-                Transform::identity(),
-                &document,
-                0,
-                &resources,
+                OpEnv {
+                    base_transform: Transform::identity(),
+                    doc: &document,
+                    page_num: 0,
+                    resources: &resources,
+                },
                 (0.0, 0.0, 0.0),
                 None,
             )
