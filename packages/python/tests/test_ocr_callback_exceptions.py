@@ -1,6 +1,8 @@
 """Exercise Python callback error compatibility through native extraction."""
 
 import asyncio
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -53,8 +55,6 @@ async def _ocr_request(
     config = xberg.ExtractionConfig(
         use_cache=False,
         ocr_mode="force",
-        # One page per batch keeps OCR callback order aligned with PDF page order.
-        concurrency=xberg.ConcurrencyConfig(max_threads=1),
         ocr=xberg.OcrConfig(backend=backend.name(), language=["eng"]),
     )
     return document, config
@@ -85,8 +85,18 @@ class OcrCallbackExceptionTests(unittest.IsolatedAsyncioTestCase):
         """Image extraction returns the callback exception directly."""
         await self._expect_callback_exception(_FIXTURES / "images/test_hello_world.png", "image/png", 1)
 
-    async def test_pdf_keeps_the_first_exception_through_all_page_failure(self) -> None:
-        """The aggregate retains the first exception when every page fails."""
+    def test_pdf_keeps_the_first_exception_through_all_page_failure(self) -> None:
+        """The aggregate retains the first page's exception when every page fails."""
+        # The child reduces the automatic thread budget to one, so each OCR batch
+        # reads one page and callback order follows PDF page order.
+        subprocess.run(
+            [sys.executable, __file__],
+            env={**os.environ, "XBERG_WORKER_PROCESSES": str(sys.maxsize)},
+            check=True,
+            timeout=120,
+        )
+
+    async def _check_pdf_first_exception(self) -> None:
         await self._expect_callback_exception(
             _FIXTURES / "repros/label-scan-over-image-budget/label-scan-two-pages.pdf", "application/pdf", 2
         )
@@ -203,3 +213,7 @@ class NonOcrCallbackCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         error = batch.errors[0]
         assert (error.error_type, error.code) == ("other", 1017)
         assert "validator failure" in error.message
+
+
+if __name__ == "__main__":
+    asyncio.run(OcrCallbackExceptionTests()._check_pdf_first_exception())
