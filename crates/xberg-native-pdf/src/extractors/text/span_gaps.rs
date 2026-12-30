@@ -147,9 +147,13 @@ fn point_meets_digit(a: char, b: char) -> bool {
 /// square of their number. A count, not a clock, so that every host gives the same text. ~keep
 const MAX_CUT_GAPS: usize = 1000;
 
+/// The most comparisons with other ink that the second cut may make per page: each room looks at
+/// every ink of its baseline, and so does each inferred space, three times. A page over it keeps the
+/// text that it has without this pass. PROVISIONAL: the largest real count is not measured yet. ~keep
+const MAX_INK_COMPARES: usize = 10_000_000;
+
 /// Cut each span between two glyphs when the room that its pen left free there holds a number
-/// beside a decimal point of the span, or a point beside a digit of the span. Then drop each
-/// inferred space that a point fills.
+/// beside a decimal point of the span, or a point beside a digit of the span. Then drop each inferred space that a point fills.
 ///
 /// Runs before the spans are sorted and joined, so that each piece sorts to its own place. Ink
 /// on a glyph's own width is drawn over that glyph, so it cuts nothing. A space inferred from
@@ -157,23 +161,30 @@ const MAX_CUT_GAPS: usize = 1000;
 /// Nothing on a baseline with right-to-left letters is cut or dropped, because pieces would move as
 /// wholes when the line is put in reading order, and the reading order needs its spaces. ~keep
 pub(super) fn split_spans_around_ink(spans: Vec<TextSpan>, ocr_layer: &mut AHashSet<SpanKey>) -> Vec<TextSpan> {
-    split_spans_around_ink_with_limit(spans, ocr_layer, MAX_CUT_GAPS)
+    split_spans_around_ink_with_limit(spans, ocr_layer, MAX_CUT_GAPS, MAX_INK_COMPARES)
 }
 
 fn split_spans_around_ink_with_limit(
     spans: Vec<TextSpan>,
     ocr_layer: &mut AHashSet<SpanKey>,
     max_gaps: usize,
+    max_compares: usize,
 ) -> Vec<TextSpan> {
     let inks = inks_of(&spans);
     let right_to_left = right_to_left_baselines(&spans);
     let mut cuts = Vec::new();
     let mut remaining = max_gaps;
+    // `None` once the comparisons run over; each is counted before it is made. ~keep
+    let mut compares_left = Some(max_compares);
     for (at, span) in spans.iter().enumerate() {
         if on_baseline_of(&right_to_left, span) {
             continue;
         }
-        if let Some(cut) = plan_cut(span, &inks, remaining.saturating_add(1)) {
+        let planned = plan_cut(span, &inks, remaining.saturating_add(1), &mut compares_left);
+        if compares_left.is_none() {
+            return spans;
+        }
+        if let Some(cut) = planned {
             let Some(left) = remaining.checked_sub(cut.1.len()) else {
                 return spans;
             };
@@ -181,7 +192,17 @@ fn split_spans_around_ink_with_limit(
             cuts.push((at, cut));
         }
     }
-    let mut pieces = Vec::with_capacity(spans.len() + (max_gaps - remaining));
+    // Counted before the cuts, so that a page over the limit keeps its own spans. A cut adds at
+    // most one ink to a line for each gap. ~keep
+    let added = max_gaps - remaining;
+    for space in spans.iter().filter(|span| is_inferred_space(span)) {
+        let looks = 3 * (line_of(&inks, space.bbox.y).len() + added);
+        compares_left = compares_left.and_then(|left| left.checked_sub(looks));
+    }
+    if compares_left.is_none() {
+        return spans;
+    }
+    let mut pieces = Vec::with_capacity(spans.len() + added);
     let mut cuts = cuts.into_iter().peekable();
     for (at, span) in spans.into_iter().enumerate() {
         let Some((_, ((chars, positions, positions_from_offsets), gaps))) = cuts.next_if(|cut| cut.0 == at) else {
@@ -203,27 +224,35 @@ fn split_spans_around_ink_with_limit(
 type Cut = (MeasuredGlyphs, Vec<Gap>);
 
 /// How to cut a span whose pen left rooms, or `None` for a span that stays whole.
-fn plan_cut(span: &TextSpan, inks: &[Ink], stop_after: usize) -> Option<Cut> {
+fn plan_cut(span: &TextSpan, inks: &[Ink], stop_after: usize, compares_left: &mut Option<usize>) -> Option<Cut> {
     if span.ink_rooms().is_empty() {
         return None;
     }
     let glyphs = measure_glyphs(span)?;
-    let gaps = gaps_around_ink(span, &glyphs.0, &glyphs.1, inks, stop_after);
+    let gaps = gaps_around_ink(span, &glyphs.0, &glyphs.1, inks, stop_after, compares_left);
     (!gaps.is_empty()).then_some((glyphs, gaps))
 }
 
-/// The baselines of the spans with right-to-left letters.
+/// The baselines of the spans with right-to-left letters, in order.
 fn right_to_left_baselines(spans: &[TextSpan]) -> Vec<f32> {
-    spans
+    let mut baselines: Vec<f32> = spans
         .iter()
         .filter(|span| span.text.chars().any(|ch| is_rtl_text(u32::from(ch))))
         .map(|span| span.bbox.y)
-        .collect()
+        .collect();
+    baselines.sort_by(f32::total_cmp);
+    baselines
 }
 
 /// Whether `span` stands on one of `baselines`.
 fn on_baseline_of(baselines: &[f32], span: &TextSpan) -> bool {
-    baselines.iter().any(|y| (y - span.bbox.y).abs() < SAME_BASELINE_PT)
+    let from = baselines.partition_point(|&y| y <= span.bbox.y - SAME_BASELINE_PT);
+    baselines.get(from).is_some_and(|&y| y < span.bbox.y + SAME_BASELINE_PT)
+}
+
+/// Whether `span` is a space that stands for a positioning step.
+fn is_inferred_space(span: &TextSpan) -> bool {
+    span.offset_semantic && span.text.chars().all(char::is_whitespace)
 }
 
 /// The ink of the spans that draw visible text across the page, ordered by baseline.
@@ -266,7 +295,7 @@ fn drop_filled_spaces(spans: &mut Vec<TextSpan>, right_to_left: &[f32]) {
     }
     let inks = inks_of(spans);
     spans.retain(|space| {
-        if !(space.offset_semantic && space.text.chars().all(char::is_whitespace)) {
+        if !is_inferred_space(space) {
             return true;
         }
         if on_baseline_of(right_to_left, space) {
@@ -311,6 +340,7 @@ fn gaps_around_ink(
     positions: &[f32],
     inks: &[Ink],
     stop_after: usize,
+    compares_left: &mut Option<usize>,
 ) -> Vec<Gap> {
     let mut gaps = Vec::new();
     let visible: Vec<usize> = (0..chars.len())
@@ -328,6 +358,10 @@ fn gaps_around_ink(
         };
         if (previous + 1..next).any(|between| is_drawn_space(span, chars[between])) {
             continue;
+        }
+        *compares_left = compares_left.and_then(|left| left.checked_sub(line.len()));
+        if compares_left.is_none() {
+            break;
         }
         let filling = line
             .iter()
@@ -844,10 +878,10 @@ mod tests {
         let mut ocr_layer = AHashSet::new();
         ocr_layer.insert(SpanKey::of(&inputs[0]));
         let original_layer = ocr_layer.clone();
-        let refused = split_spans_around_ink_with_limit(inputs.clone(), &mut ocr_layer, 1);
+        let refused = split_spans_around_ink_with_limit(inputs.clone(), &mut ocr_layer, 1, MAX_INK_COMPARES);
         assert_eq!(texts(&refused), ["...", "1", "1"]);
         assert_eq!(ocr_layer, original_layer);
-        let admitted = split_spans_around_ink_with_limit(inputs, &mut ocr_layer, 2);
+        let admitted = split_spans_around_ink_with_limit(inputs, &mut ocr_layer, 2, MAX_INK_COMPARES);
         assert_eq!(texts(&admitted), [".", ".", ".", "1", "1"]);
     }
 
@@ -993,6 +1027,38 @@ mod tests {
         assert!((spans[0].bbox.width - 2.5).abs() < 0.01, "{}", spans[0].bbox.width);
         let spans = cut_around(vec![points(".."), filler(10.0, 5.0), filler(2.1, 5.0)]);
         assert!((spans[0].bbox.width - 2.1).abs() < 0.01, "{}", spans[0].bbox.width);
+    }
+
+    /// One room on a baseline with two inks takes two comparisons.
+    #[test]
+    fn cut_around_ink_keeps_the_spans_of_a_page_over_the_comparison_limit() {
+        let inputs = vec![points(".."), filler(2.5, 20.0)];
+        let split = |limit| {
+            split_spans_around_ink_with_limit(inputs.clone(), &mut AHashSet::new(), MAX_CUT_GAPS, limit)
+        };
+        assert_eq!(texts(&split(1)), ["..", "1"]);
+        assert_eq!(texts(&split(2)), [".", ".", "1"]);
+    }
+
+    /// One inferred space on a baseline with two inks takes six comparisons.
+    #[test]
+    fn cut_around_ink_keeps_the_space_of_a_page_over_the_comparison_limit() {
+        let inputs = vec![filler(-5.0, 5.0), inferred_space(2.5), point(2.5)];
+        let split = |limit| {
+            split_spans_around_ink_with_limit(inputs.clone(), &mut AHashSet::new(), MAX_CUT_GAPS, limit)
+        };
+        assert_eq!(texts(&split(5)), ["1", " ", "."]);
+        assert_eq!(texts(&split(6)), ["1", "."]);
+    }
+
+    #[test]
+    fn cut_around_ink_finds_each_right_to_left_baseline_in_any_order() {
+        let mut letters = filler(60.0, 5.0);
+        letters.text = "\u{5d0}".to_string();
+        let mut higher = letters.clone();
+        higher.bbox.y = 20.0;
+        let spans = cut_around(vec![higher, letters, points(".."), filler(2.5, 20.0)]);
+        assert_eq!(texts(&spans), ["\u{5d0}", "\u{5d0}", "..", "1"]);
     }
 
     #[test]
