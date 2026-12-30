@@ -16,6 +16,62 @@
 //! The resulting images, page metadata, layout hints, and raw detections feed
 //! both native markdown structure recovery and OCR layout assembly.
 
+#[cfg(all(test, feature = "layout-detection"))]
+pub(super) mod inference_receipts {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex, OnceLock},
+    };
+
+    pub(super) type Batches = Arc<Mutex<Vec<Vec<usize>>>>;
+
+    fn registrations() -> &'static Mutex<HashMap<bytes::Bytes, Batches>> {
+        static REGISTRATIONS: OnceLock<Mutex<HashMap<bytes::Bytes, Batches>>> = OnceLock::new();
+        REGISTRATIONS.get_or_init(Mutex::default)
+    }
+
+    pub(in crate::extractors::pdf) struct Scope {
+        source: bytes::Bytes,
+        batches: Batches,
+    }
+
+    impl Scope {
+        pub(in crate::extractors::pdf) fn begin(source: &[u8]) -> Self {
+            let source = bytes::Bytes::copy_from_slice(source);
+            let batches = Arc::new(Mutex::new(Vec::new()));
+            let mut registrations = registrations().lock().expect("layout receipt lock");
+            assert!(!registrations.contains_key(&source), "duplicate layout receipt");
+            registrations.insert(source.clone(), Arc::clone(&batches));
+            Self { source, batches }
+        }
+
+        pub(in crate::extractors::pdf) fn batches(&self) -> Vec<Vec<usize>> {
+            self.batches.lock().expect("layout batches lock").clone()
+        }
+    }
+
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            registrations()
+                .lock()
+                .expect("layout receipt lock")
+                .remove(&self.source);
+        }
+    }
+
+    pub(super) fn for_source(source: &[u8]) -> Option<Batches> {
+        registrations()
+            .lock()
+            .expect("layout receipt lock")
+            .get(source)
+            .cloned()
+    }
+
+    pub(super) fn record(batches: &Batches, pages: Vec<usize>) {
+        batches.lock().expect("layout batches lock").push(pages);
+    }
+}
+
 /// Maximum number of pages sent to the layout model in a single ONNX call.
 ///
 /// Each chunk requires:  chunk_size × 3 × 640 × 640 × 4 bytes ≈ 4.9 MB × chunk_size
@@ -896,6 +952,7 @@ impl ChunkedLayout {
         engine: &mut crate::layout::LayoutEngine,
         pages: Vec<RenderedLayoutPage>,
         security_limits: &crate::security::SecurityLimits,
+        #[cfg(test)] receipt: Option<&inference_receipts::Batches>,
     ) -> Result<()> {
         tracing::debug!(
             chunk_start = pages.first().map(|page| page.page_index),
@@ -903,7 +960,13 @@ impl ChunkedLayout {
             rendered = pages.iter().filter(|page| page.image.is_some()).count(),
             "layout runner: detecting chunk"
         );
-        let detections = detect_layout_chunk(engine, &pages, security_limits)?;
+        let detections = detect_layout_chunk(
+            engine,
+            &pages,
+            security_limits,
+            #[cfg(test)]
+            receipt,
+        )?;
         for page in assemble_layout_chunk(pages, detections)? {
             let image = self.retain_raster(page.image, &page.hints, page.render_failed);
             self.images.push(image);
@@ -938,6 +1001,8 @@ fn detect_layout_pages(
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ChunkedLayout> {
     let mut output = ChunkedLayout::with_capacity(page_count, gated_handling.prunes_unread_rasters());
+    #[cfg(test)]
+    let receipt = inference_receipts::for_source(doc.source_bytes());
     for_each_layout_chunk(
         LayoutPages {
             doc,
@@ -953,7 +1018,13 @@ fn detect_layout_pages(
             for page in &chunk {
                 output.record_render(page);
             }
-            output.detect_and_assemble(engine, chunk, budget.security_limits)
+            output.detect_and_assemble(
+                engine,
+                chunk,
+                budget.security_limits,
+                #[cfg(test)]
+                receipt.as_ref(),
+            )
         },
     )?;
     Ok(output)
@@ -1436,6 +1507,7 @@ fn detect_layout_chunk(
     engine: &mut crate::layout::LayoutEngine,
     pages: &[RenderedLayoutPage],
     security_limits: &crate::security::SecurityLimits,
+    #[cfg(test)] receipt: Option<&inference_receipts::Batches>,
 ) -> Result<Vec<Option<crate::layout::DetectionResult>>> {
     let rendered_positions: Vec<usize> = pages
         .iter()
@@ -1498,6 +1570,16 @@ fn detect_layout_chunk(
         let results = engine
             .detect_batch(&images)
             .map_err(|error| XbergError::Other(format!("layout runner: batch detection failed: {error}")))?;
+        #[cfg(test)]
+        if let Some(receipt) = receipt {
+            inference_receipts::record(
+                receipt,
+                position_chunk
+                    .iter()
+                    .map(|&position| pages[position].page_index)
+                    .collect(),
+            );
+        }
         validate_batch_cardinality(images.len(), results.len())?;
         for (&position, (mut detection, _timings)) in position_chunk.iter().zip(results) {
             shift_into_page_frame(&pages[position], &mut detection);

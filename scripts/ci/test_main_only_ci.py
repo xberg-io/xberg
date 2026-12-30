@@ -215,6 +215,8 @@ def report_job_violations(
     runs = [s for s in job["steps"] if "corpus-baseline.py report" in s.get("run", "")]
     if len(runs) != 1 or runs[0].get("env", {}).get("GH_TOKEN") != "${{ github.token }}":
         violations.append(f"{name}: one step runs the report with the token of the workflow")
+    elif re.findall(r"--checkpoint-issue (\d+) ", runs[0]["run"]) != ["5099"]:
+        violations.append(f"{name}: the report files standalone issues using the shared ordering checkpoint")
     elif re.findall(r"--expect (\d+) ", runs[0]["run"]) != [str(shards)]:
         violations.append(f"{name}: the report expects the {shards} shard(s) that upload findings")
     elif not all(arg in runs[0]["run"] for arg in ('--repo "$GITHUB_REPOSITORY"', '--commit "$GITHUB_SHA"')) or (
@@ -626,6 +628,9 @@ CORPUS_WORDS_MUTATIONS = (
     take_the_outcome_from("corpus-report", "BUILD_OUTCOME", "success"),
     take_the_outcome_from("corpus-report", "READ_OUTCOME", "success"),
     report_without_the_selection_gate,
+    edit_step(
+        "corpus-report", "--checkpoint-issue", lambda s: s.update(run=s["run"].replace("--checkpoint-issue 5099 ", ""))
+    ),
     edit_step("corpus-report", "--expect", lambda s: s.update(run=s["run"].replace("--expect 1 ", "--expect 2 "))),
     lambda workflow: workflow["jobs"]["corpus-report"]["concurrency"].pop("queue"),
     edit_step("corpus-words", "upload-artifact", lambda s: s["with"].update(name="corpus-findings-0")),
@@ -1328,6 +1333,9 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             report_only_after_a_green_check,
             cancel_a_running_report,
             lambda workflow: workflow["jobs"]["report"]["concurrency"].pop("queue"),
+            edit_step(
+                "report", "--checkpoint-issue", lambda s: s.update(run=s["run"].replace("--checkpoint-issue 5099 ", ""))
+            ),
             edit_step("report", "--expect", lambda s: s.update(run=s["run"].replace("--expect 2 ", "--expect 1 "))),
             lambda workflow: workflow["jobs"]["check"]["strategy"]["matrix"]["shard"].append("2/3"),
             edit_step("check", "corpus-findings", lambda s: s["with"].update(name=NIGHTLY_UPLOAD.replace("-part", ""))),

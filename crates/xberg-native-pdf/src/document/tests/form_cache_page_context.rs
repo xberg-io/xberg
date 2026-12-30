@@ -233,9 +233,9 @@ pub(super) fn shadowed_selected_font_pdf(form_glyph: &str, form_size: u32) -> Ve
 
 fn assert_shadowed_selected_font_survives_form(form_glyph: &str, form_size: u32, expected: [&str; 2]) {
     let pdf = shadowed_selected_font_pdf(form_glyph, form_size);
-    for page in 0..2 {
+    for (page, text) in expected.iter().enumerate() {
         let doc = PdfDocument::from_bytes(pdf.clone()).expect("open cold caller context");
-        assert_eq!(span_text(&doc, page), expected[page], "cold page {page}");
+        assert_eq!(span_text(&doc, page), *text, "cold page {page}");
     }
     for order in [[0, 1], [1, 0]] {
         let doc = PdfDocument::from_bytes(pdf.clone()).expect("open shared Form contexts");

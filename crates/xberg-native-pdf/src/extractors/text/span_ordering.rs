@@ -320,8 +320,8 @@ impl<'doc> TextExtractor<'doc> {
             let start_bin = ((span.bbox.x - min_x) / bin_width) as usize;
             let end_bin = ((span.bbox.x + span.bbox.width - min_x) / bin_width) as usize;
 
-            for i in start_bin..=end_bin.min(bins - 1) {
-                histogram[i] += 1;
+            for bucket in histogram.iter_mut().take(end_bin.min(bins - 1) + 1).skip(start_bin) {
+                *bucket += 1;
             }
         }
 
