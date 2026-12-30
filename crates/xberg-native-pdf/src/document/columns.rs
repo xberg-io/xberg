@@ -64,11 +64,11 @@ pub(super) fn order_blocks(keys: &[(f32, f32)], before: impl Fn(usize, usize) ->
     let mut result_blocks: Vec<usize> = Vec::with_capacity(nb);
     let mut successors: Vec<Vec<usize>> = vec![Vec::new(); nb];
     let mut indegree: Vec<usize> = vec![0; nb];
-    for a in 0..nb {
-        for b in 0..nb {
+    for (a, outgoing) in successors.iter_mut().enumerate() {
+        for (b, incoming) in indegree.iter_mut().enumerate() {
             if a != b && before(a, b) {
-                successors[a].push(b);
-                indegree[b] += 1;
+                outgoing.push(b);
+                *incoming += 1;
             }
         }
     }
@@ -430,11 +430,11 @@ impl PdfDocument {
         // (matching the grid-row discriminator on the histogram path). ~keep
         let mut cover_right = boxes[0].1;
         let mut gutter_splits: Vec<usize> = Vec::new();
-        for i in 1..boxes.len() {
-            if boxes[i].0 - cover_right >= MIN_GUTTER_PT {
+        for (i, &(left, right, ..)) in boxes.iter().enumerate().skip(1) {
+            if left - cover_right >= MIN_GUTTER_PT {
                 gutter_splits.push(i);
             }
-            cover_right = cover_right.max(boxes[i].1);
+            cover_right = cover_right.max(right);
         }
         if gutter_splits.len() != 1 {
             return false;

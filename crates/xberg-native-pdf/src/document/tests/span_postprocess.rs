@@ -522,9 +522,9 @@ fn stamp_char_x_offsets_oracle(
             && let Some(fk) = assigned.iter().position(|a| a.is_some())
         {
             let fx = assigned[fk].unwrap();
-            for k in 0..fk {
+            for (k, offset) in offs[..fk].iter_mut().enumerate() {
                 let acc: f32 = (k..fk).map(width_at).sum();
-                offs[k] = fx - acc;
+                *offset = fx - acc;
             }
         }
         span.char_x_offsets = offs;
