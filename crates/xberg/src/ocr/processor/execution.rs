@@ -2397,6 +2397,8 @@ fn read_primary_output(
             models: request.models,
             pool: request.api_pool.retry(),
             source_dpi,
+            table_tsv: recognition.tsv_data_for_tables.as_deref(),
+            security_limits: &request.security_limits,
             dictionary_filter,
         };
         segmentation_retry::apply(&source, &mut output, recognition.mean_text_conf);
