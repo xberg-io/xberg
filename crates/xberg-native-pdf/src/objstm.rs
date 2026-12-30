@@ -28,7 +28,7 @@
 
 use crate::error::{Error, Result};
 use crate::limits::ResourceLimits;
-use crate::object::Object;
+use crate::object::{Object, StreamDecryptor};
 use crate::parser::parse_object;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -209,7 +209,7 @@ impl ObjectStreamInflateBudget {
 
 pub(crate) fn parse_object_stream_with_decryption_outcome(
     stream_obj: &Object,
-    decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+    decryption_fn: Option<StreamDecryptor<'_>>,
     obj_num: u32,
     gen_num: u32,
 ) -> Result<ObjectStreamParseOutcome> {
@@ -266,7 +266,7 @@ pub(crate) fn object_stream_layout(stream_obj: &Object) -> Result<(usize, usize)
 
 pub(crate) fn parse_object_stream_in_budget(
     stream_obj: &Object,
-    decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+    decryption_fn: Option<StreamDecryptor<'_>>,
     obj_num: u32,
     gen_num: u32,
     budget: &ObjectStreamInflateBudget,
