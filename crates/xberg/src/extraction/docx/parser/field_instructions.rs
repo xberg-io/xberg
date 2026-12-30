@@ -3,6 +3,8 @@ use std::ops::Range;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
+use crate::security::{SecurityBudget, SecurityError};
+
 /// The instructions of the fields in the current paragraph, from `begin` to `separate`.
 ///
 /// Word doesn't show what stands there, such as the result of a field nested in the instruction. A
@@ -19,11 +21,17 @@ pub(super) struct FieldInstructions {
 
 impl FieldInstructions {
     /// Read ahead when `field_char` is the first `begin` of the paragraph. `rest` is what follows it.
-    pub(super) fn follow(&mut self, field_char: &BytesStart, rest: &[u8]) {
+    pub(super) fn follow(
+        &mut self,
+        field_char: &BytesStart,
+        rest: &[u8],
+        budget: &mut SecurityBudget,
+    ) -> Result<(), SecurityError> {
         if !self.is_read && is_type(field_char, "begin") {
             self.is_read = true;
-            self.left = instructions(rest);
+            self.left = instructions(rest, budget)?;
         }
+        Ok(())
     }
 
     pub(super) fn end_paragraph(&mut self) {
@@ -65,7 +73,7 @@ fn is_type(field_char: &BytesStart, name: &str) -> bool {
 }
 
 /// The instructions in the rest of a paragraph that starts after the `begin` of a field.
-fn instructions(rest: &[u8]) -> Vec<Range<usize>> {
+fn instructions(rest: &[u8], budget: &mut SecurityBudget) -> Result<Vec<Range<usize>>, SecurityError> {
     let mut found: Vec<Range<usize>> = Vec::new();
     // Where each open field begins, until its separator.
     let mut open = vec![Some(rest.len())];
@@ -76,13 +84,14 @@ fn instructions(rest: &[u8]) -> Vec<Range<usize>> {
     reader.config_mut().allow_unmatched_ends = true;
     let mut buf = Vec::new();
     loop {
+        budget.step()?;
         let event = reader.read_event_into(&mut buf);
         let left = reader.get_ref().len();
         match event {
             Ok(Event::Start(ref e)) if is_other_content(e.name().as_ref()) => other_content += 1,
             Ok(Event::End(ref e)) if is_other_content(e.name().as_ref()) => {
                 let Some(depth) = other_content.checked_sub(1) else {
-                    return found;
+                    return Ok(found);
                 };
                 other_content = depth;
             }
@@ -101,7 +110,7 @@ fn instructions(rest: &[u8]) -> Vec<Range<usize>> {
                     open.pop();
                 }
             }
-            Ok(Event::Eof) | Err(_) => return found,
+            Ok(Event::Eof) | Err(_) => return Ok(found),
             _ => {}
         }
         buf.clear();

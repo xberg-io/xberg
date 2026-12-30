@@ -3993,12 +3993,10 @@ impl<R: Read + Seek> DocxParser<R> {
             budget.step()?;
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(ref e)) if move_from_depth == 0 && instructions.hide(e, reader.get_ref().len()) => {
-                    content_read += 1;
-                    reader.read_to_end(e.name())?;
+                    budget.enter()?;
+                    skip_subtree(reader, budget)?;
                 }
-                Ok(Event::Empty(ref e)) if move_from_depth == 0 && instructions.hide(e, reader.get_ref().len()) => {
-                    content_read += 1;
-                }
+                Ok(Event::Empty(ref e)) if move_from_depth == 0 && instructions.hide(e, reader.get_ref().len()) => {}
                 Ok(Event::Start(ref e)) => {
                     budget.enter()?;
                     let name = e.name();
@@ -4046,7 +4044,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "w:fldChar" => {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
-                                instructions.follow(e, reader.get_ref());
+                                instructions.follow(e, reader.get_ref(), budget)?;
                                 apply_fld_char(
                                     e,
                                     &mut in_field_instruction,
@@ -4440,7 +4438,7 @@ impl<R: Read + Seek> DocxParser<R> {
                     match name.as_ref() {
                         "w:fldChar" => {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
-                                instructions.follow(e, reader.get_ref());
+                                instructions.follow(e, reader.get_ref(), budget)?;
                                 apply_fld_char(
                                     e,
                                     &mut in_field_instruction,
@@ -7730,6 +7728,48 @@ mod tests {
         assert_eq!(labels, ["before", "after"]);
     }
 
+    /// Reading ahead and skipping what is left out count towards the limits like any other reading.
+    #[test]
+    fn a_field_instruction_counts_towards_the_limits() {
+        let start = instruction_run("IF");
+        let paragraph = |inner: &str| {
+            let result = text_run("high");
+            wrap_body(&format!(
+                "<w:p>{FIELD_BEGIN}{start}{inner}{FIELD_SEPARATE}{result}{FIELD_END}</w:p>"
+            ))
+        };
+        let budget = |max_iterations, max_depth| {
+            SecurityBudget::from_limits(&crate::security::SecurityLimits {
+                max_iterations,
+                max_nesting_depth: max_depth,
+                max_xml_depth: max_depth,
+                ..Default::default()
+            })
+        };
+
+        let xml = paragraph(&field("PAGE", &text_run("3")));
+        let mut reader = Reader::from_str(&xml);
+        let mut events = 0;
+        while !matches!(reader.read_event().expect("test body parses"), Event::Eof) {
+            events += 1;
+        }
+        let mut enough = budget(2 * events, 64);
+        assert!(try_parse_xml_with_budget(&xml, &mut enough).is_ok());
+        assert_eq!(probe_remaining_depth(&mut enough, 64), 64);
+        // Enough to read each event once, but not to look ahead too.
+        assert!(matches!(
+            try_parse_xml_with_budget(&xml, &mut budget(events + 1, 64)),
+            Err(DocxParseError::SecurityLimit(_))
+        ));
+
+        let equation = format!("<m:oMath>{}{}</m:oMath>", "<m:e>".repeat(20), "</m:e>".repeat(20));
+        assert!(try_parse_xml_with_budget(&paragraph(&equation), &mut budget(10_000, 64)).is_ok());
+        assert!(matches!(
+            try_parse_xml_with_budget(&paragraph(&equation), &mut budget(10_000, 16)),
+            Err(DocxParseError::SecurityLimit(_))
+        ));
+    }
+
     #[test]
     fn a_field_in_a_result_is_kept() {
         let page = field("PAGE", &text_run("3"));
@@ -10058,6 +10098,20 @@ mod tests {
             "<w:t>\u{1F60A}</w:t>",
         );
         assert_eq!(doc.paragraphs[0].to_text(), "\u{1F60A}");
+    }
+
+    #[test]
+    fn a_fallback_is_read_when_its_choice_gives_only_a_field_instruction() {
+        const BEGIN: &str = r#"<w:fldChar w:fldCharType="begin"/>"#;
+        const SEPARATE: &str = r#"<w:fldChar w:fldCharType="separate"/>"#;
+        const END: &str = r#"<w:fldChar w:fldCharType="end"/>"#;
+        for hidden in ["<w:t>1500</w:t>", "<w:noBreakHyphen/>"] {
+            let doc = alternate_content_paragraph(
+                &format!("{BEGIN}{BEGIN}{SEPARATE}{hidden}{END}{SEPARATE}{END}"),
+                "<w:t>fallback</w:t>",
+            );
+            assert_eq!(doc.paragraphs[0].to_text(), "fallback", "{hidden}");
+        }
     }
 
     #[test]
