@@ -4525,6 +4525,25 @@ mod tests {
         }
     }
 
+    /// A text box in a field instruction is not shown, but the deletions in it are deletions as well.
+    #[tokio::test]
+    async fn a_deletion_in_a_field_instruction_takes_what_it_refers_to() {
+        let content = format!("<w:txbxContent>{DELETED_MARKS}</w:txbxContent>");
+        for text_box in [
+            format!("<w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict>"),
+            format!("<w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing>"),
+        ] {
+            let body = format!(
+                r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/>{text_box}<w:fldChar w:fldCharType="separate"/><w:t>high</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+            );
+            assert_eq!(
+                note_and_comment_7_stay(&body, "", "").await,
+                (false, false),
+                "{text_box}"
+            );
+        }
+    }
+
     /// The deletion of a row or cell is marked in its properties, also in the table of a text box.
     #[tokio::test]
     async fn a_deleted_row_or_cell_of_a_text_box_takes_its_references_with_it() {
@@ -8403,6 +8422,47 @@ mod tests {
         let html = render_docx_notes(&document_xml, Some(&footnotes_xml), None, F::Html).await;
         assert_eq!(html.matches("data-footnote-ref>").count(), 2, "{html:?}");
         assert!(html.contains("<p>First claim and second claim.<sup"), "{html:?}");
+    }
+
+    /// The result of a field in the instruction of another is not shown, nor is a reference in it.
+    #[tokio::test]
+    async fn should_not_count_a_note_reference_in_a_field_instruction() {
+        let paragraph = r#"<w:p><w:r><w:t>Rate: </w:t><w:fldChar w:fldCharType="begin"/><w:instrText>IF</w:instrText>
+<w:fldChar w:fldCharType="begin"/><w:instrText>REF x</w:instrText><w:fldChar w:fldCharType="separate"/></w:r>
+<w:r><w:t>1500</w:t><w:footnoteReference w:id="2"/></w:r><w:r><w:fldChar w:fldCharType="end"/>
+<w:fldChar w:fldCharType="separate"/><w:t>high</w:t><w:footnoteReference w:id="3"/><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+        let footnotes_xml = format!(
+            r#"<w:footnotes xmlns:w="{NOTES_DOCUMENT_NS}">
+<w:footnote w:id="2"><w:p><w:r><w:t>Hidden.</w:t></w:r></w:p></w:footnote>
+<w:footnote w:id="3"><w:p><w:r><w:t>Visible.</w:t></w:r></w:p></w:footnote>
+</w:footnotes>"#
+        );
+        for body in [
+            paragraph.to_string(),
+            format!("<w:tbl><w:tr><w:tc>{paragraph}</w:tc></w:tr></w:tbl>"),
+        ] {
+            let document_xml =
+                format!(r#"<w:document xmlns:w="{NOTES_DOCUMENT_NS}"><w:body>{body}</w:body></w:document>"#);
+            let data = build_test_docx_with_parts(&document_xml, None, Some(&footnotes_xml), None, None, None, None);
+            let internal = DocxExtractor::new()
+                .extract_content(
+                    &data,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    &ExtractionConfig::default(),
+                )
+                .await
+                .unwrap();
+            let references: Vec<_> = internal
+                .elements
+                .iter()
+                .filter(|element| element.kind == crate::types::internal::ElementKind::FootnoteRef)
+                .filter_map(|element| element.anchor.as_deref())
+                .collect();
+            assert_eq!(references, ["fn3"], "{body}");
+            let plain = crate::rendering::render_plain(&internal);
+            assert!(plain.contains("[^1]: Visible."), "{plain}");
+            assert!(!plain.contains("1500"), "{plain}");
+        }
     }
 
     /// Word numbers footnotes and endnotes separately, so footnote 1 and endnote 1 share an id.

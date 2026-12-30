@@ -524,6 +524,7 @@ fn type0_font_without_program(base_font: &str, encoding: Encoding) -> FontInfo {
 mod cid_metrics;
 mod encoding_and_weight;
 mod named_base_encoding;
+mod nonstandard_symbol_fonts;
 mod standard_encodings;
 mod tounicode_recovery;
 

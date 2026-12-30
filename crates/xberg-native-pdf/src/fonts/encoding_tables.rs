@@ -22,7 +22,7 @@ use std::collections::HashMap;
 /// Look up a character in the Adobe Symbol font encoding.
 ///
 /// This function implements the Symbol font encoding table as defined in
-/// PDF Specification Appendix D.4 (ISO 32000-1:2008, pages 996-997).
+/// PDF Specification Annex D.5 (ISO 32000-1:2008).
 ///
 /// Symbol font is used extensively in mathematical and scientific documents
 /// for Greek letters, mathematical operators, and special symbols.
@@ -37,7 +37,7 @@ use std::collections::HashMap;
 ///
 /// # References
 ///
-/// - PDF 32000-1:2008, Appendix D.4 - Symbol Encoding
+/// - PDF 32000-1:2008, Annex D.5 - Symbol Set and Encoding
 ///
 /// # Examples
 ///
@@ -85,6 +85,7 @@ pub(super) fn symbol_encoding_lookup(code: u8) -> Option<char> {
         0x47 => Some('Γ'),
         0x48 => Some('Η'),
         0x49 => Some('Ι'),
+        0x4A => Some('ϑ'),
         0x4B => Some('Κ'),
         0x4C => Some('Λ'),
         0x4D => Some('Μ'),
@@ -96,60 +97,113 @@ pub(super) fn symbol_encoding_lookup(code: u8) -> Option<char> {
         0x53 => Some('Σ'),
         0x54 => Some('Τ'),
         0x55 => Some('Υ'),
+        0x56 => Some('ς'),
         0x57 => Some('Ω'),
         0x58 => Some('Ξ'),
         0x59 => Some('Ψ'),
         0x5A => Some('Ζ'),
 
+        0xA0 => Some('€'),
+        0xA1 => Some('ϒ'),
+        0xA2 => Some('′'),
+        0xA3 => Some('≤'),
+        0xA4 => Some('⁄'),
+        0xA5 => Some('∞'),
+        0xA6 => Some('ƒ'),
+        0xA7 => Some('♣'),
+        0xA8 => Some('♦'),
+        0xA9 => Some('♥'),
+        0xAA => Some('♠'),
+        0xAB => Some('↔'),
+        0xAC => Some('←'),
+        0xAD => Some('↑'),
+        0xAE => Some('→'),
+        0xAF => Some('↓'),
+
+        0xB0 => Some('°'),
         0xB1 => Some('±'),
-        0xB4 => Some('÷'),
-        0xB5 => Some('∞'),
+        0xB2 => Some('″'),
+        0xB3 => Some('≥'),
+        0xB4 => Some('×'),
+        0xB5 => Some('∝'),
         0xB6 => Some('∂'),
         0xB7 => Some('•'),
+        0xB8 => Some('÷'),
         0xB9 => Some('≠'),
         0xBA => Some('≡'),
         0xBB => Some('≈'),
         0xBC => Some('…'),
-        0xBE => Some('⊥'),
-        0xBF => Some('⊙'),
+        0xBD => Some('\u{23D0}'), // arrowvertex
+        0xBE => Some('\u{23AF}'), // arrowhorizex
+        0xBF => Some('↵'),
 
-        0xD0 => Some('°'),
+        0xC0 => Some('ℵ'),
+        0xC1 => Some('ℑ'),
+        0xC2 => Some('ℜ'),
+        0xC3 => Some('℘'),
+        0xC4 => Some('⊗'),
+        0xC5 => Some('⊕'),
+        0xC6 => Some('∅'),
+        0xC7 => Some('∩'),
+        0xC8 => Some('∪'),
+        0xC9 => Some('⊃'),
+        0xCA => Some('⊇'),
+        0xCB => Some('⊄'),
+        0xCC => Some('⊂'),
+        0xCD => Some('⊆'),
+        0xCE => Some('∈'),
+        0xCF => Some('∉'),
+
+        0xD0 => Some('∠'),
         0xD1 => Some('∇'),
-        0xD2 => Some('¬'),
-        0xD3 => Some('∧'),
-        0xD4 => Some('∨'),
+        0xD2 => Some('®'),
+        0xD3 => Some('©'),
+        0xD4 => Some('™'),
         0xD5 => Some('∏'),
         0xD6 => Some('√'),
         0xD7 => Some('⋅'),
-        0xD8 => Some('⊕'),
-        0xD9 => Some('⊗'),
+        0xD8 => Some('¬'),
+        0xD9 => Some('∧'),
+        0xDA => Some('∨'),
+        0xDB => Some('⇔'),
+        0xDC => Some('⇐'),
+        0xDD => Some('⇑'),
+        0xDE => Some('⇒'),
+        0xDF => Some('⇓'),
 
-        0xDA => Some('∈'),
-        0xDB => Some('∉'),
-        0xDC => Some('∠'),
-        0xDD => Some('∇'),
-        0xDE => Some('®'),
-        0xDF => Some('©'), // copyright
-        0xE0 => Some('™'),
+        // The second ®, © and ™ are the sans-serif ones.
+        0xE0 => Some('◊'),
+        0xE1 => Some('〈'),
+        0xE2 => Some('®'),
+        0xE3 => Some('©'),
+        0xE4 => Some('™'),
+        0xE5 => Some('∑'),
+        // Pieces of tall brackets, as in `symbol_bracket`.
+        0xE6 => Some('\u{239B}'),
+        0xE7 => Some('\u{239C}'),
+        0xE8 => Some('\u{239D}'),
+        0xE9 => Some('\u{23A1}'),
+        0xEA => Some('\u{23A2}'),
+        0xEB => Some('\u{23A3}'),
+        0xEC => Some('\u{23A7}'),
+        0xED => Some('\u{23A8}'),
+        0xEE => Some('\u{23A9}'),
+        0xEF => Some('\u{23AA}'),
 
-        0xE1 => Some('∑'),
-        0xE2 => Some('⊂'),
-        0xE3 => Some('⊃'),
-        0xE4 => Some('⊆'),
-        0xE5 => Some('⊇'),
-        0xE6 => Some('∪'),
-        0xE7 => Some('∩'),
-        0xE8 => Some('∀'),
-        0xE9 => Some('∃'),
-        0xEA => Some('¬'),
-
-        0xF1 => Some('〈'),
+        0xF1 => Some('〉'),
         0xF2 => Some('∫'),
         0xF3 => Some('⌠'),
-        0xF4 => Some('⌡'),
-        0xF5 => Some('⊓'),
-        0xF6 => Some('⊔'),
-        0xF7 => Some('〉'),
+        0xF4 => Some('\u{23AE}'), // integralex
+        0xF5 => Some('⌡'),
+        0xF6 => Some('\u{239E}'),
+        0xF7 => Some('\u{239F}'),
+        0xF8 => Some('\u{23A0}'),
+        0xF9 => Some('\u{23A4}'),
+        0xFA => Some('\u{23A5}'),
+        0xFB => Some('\u{23A6}'),
+        0xFC => Some('\u{23AB}'),
+        0xFD => Some('\u{23AC}'),
+        0xFE => Some('\u{23AD}'),
 
         0x20 => Some(' '),
         0x21 => Some('!'),
@@ -184,16 +238,12 @@ pub(super) fn symbol_encoding_lookup(code: u8) -> Option<char> {
         0x5D => Some(']'),
         0x5E => Some('⊥'),
         0x5F => Some('_'),
+        0x60 => Some('\u{203E}'), // radicalex
 
         0x7B => Some('{'),
         0x7C => Some('|'),
         0x7D => Some('}'),
         0x7E => Some('∼'),
-
-        // Math operators previously missing from the Adobe Symbol set (Annex D.5). ~keep
-        0xA3 => Some('\u{2264}'),
-        0xA5 => Some('\u{221E}'),
-        0xB3 => Some('\u{2265}'),
 
         _ => None,
     }
@@ -202,7 +252,7 @@ pub(super) fn symbol_encoding_lookup(code: u8) -> Option<char> {
 /// Look up a character in the Adobe ZapfDingbats font encoding.
 ///
 /// This function implements a subset of the ZapfDingbats font encoding table
-/// as defined in PDF Specification Appendix D.5 (ISO 32000-1:2008, page 998).
+/// as defined in PDF Specification Annex D.6 (ISO 32000-1:2008).
 ///
 /// ZapfDingbats font is used for ornamental symbols, arrows, and decorative characters.
 ///
@@ -216,7 +266,7 @@ pub(super) fn symbol_encoding_lookup(code: u8) -> Option<char> {
 ///
 /// # References
 ///
-/// - PDF 32000-1:2008, Appendix D.5 - ZapfDingbats Encoding
+/// - PDF 32000-1:2008, Annex D.6 - ZapfDingbats Set and Encoding
 pub(super) fn zapf_dingbats_encoding_lookup(code: u8) -> Option<char> {
     match code {
         0x20 => Some(' '),
@@ -301,20 +351,33 @@ pub(super) fn zapf_dingbats_encoding_lookup(code: u8) -> Option<char> {
         0x6B => Some('❋'),
 
         0x6C => Some('●'),
-        0x6D => Some('○'),
-        0x6E => Some('❍'),
-        0x6F => Some('■'),
-        0x70 => Some('□'),
-        0x71 => Some('▢'),
-        0x72 => Some('▣'),
-        0x73 => Some('▤'),
-        0x74 => Some('▥'),
-        0x75 => Some('▦'),
-        0x76 => Some('▧'),
-        0x77 => Some('▨'),
-        0x78 => Some('▩'),
-        0x79 => Some('▪'),
-        0x7A => Some('▫'),
+        0x6D => Some('❍'),
+        0x6E => Some('■'),
+        0x6F => Some('❏'),
+        0x70 => Some('❐'),
+        0x71 => Some('❑'),
+        0x72 => Some('❒'),
+        0x73 => Some('▲'),
+        0x74 => Some('▼'),
+        0x75 => Some('◆'),
+        0x76 => Some('❖'),
+        0x77 => Some('◗'),
+        0x78 => Some('❘'),
+        0x79 => Some('❙'),
+        0x7A => Some('❚'),
+        0x7B => Some('❛'),
+        0x7C => Some('❜'),
+        0x7D => Some('❝'),
+        0x7E => Some('❞'),
+
+        // Ornamental brackets, in Unicode in the same order.
+        0x80..=0x8D => char::from_u32(0x2768 + (code as u32 - 0x80)),
+
+        0xA1..=0xA7 => char::from_u32(0x2761 + (code as u32 - 0xA1)),
+        0xA8 => Some('♣'),
+        0xA9 => Some('♦'),
+        0xAA => Some('♥'),
+        0xAB => Some('♠'),
 
         // Circled digits (Annex D.6, octal 254–323), previously dropped. Codes
         // are the spec's octal CODE in hex; each range is contiguous in Unicode. ~keep

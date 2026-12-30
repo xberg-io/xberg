@@ -224,6 +224,8 @@ pub(super) async fn reread(
                 return Ok(None);
             }
         };
+        let expected_psm = if index == 1 { verification_psm } else { primary_psm };
+        let matching_psm = index >= 2 || matches_read_psm(&read, reader.builtin_tesseract, expected_psm);
         let size = read.processed_size;
         let read = read.document;
         if !certified_strip_lines_in_frame(&read, size, source.width, &rows, ink) {
@@ -243,8 +245,7 @@ pub(super) async fn reread(
             return Ok(None);
         }
         if index < 2 {
-            let expected_psm = if index == 1 { verification_psm } else { primary_psm };
-            if !matches!(&read.metadata.format, Some(crate::types::FormatMetadata::Ocr(metadata)) if metadata.psm == expected_psm)
+            if !matching_psm
                 || parts
                     .first()
                     .is_some_and(|first| first.content.trim() != read.content.trim())
@@ -278,6 +279,14 @@ pub(super) async fn reread(
     Ok(Some([before, line, after]))
 }
 
+fn matches_read_psm(read: &OcrPageRead, builtin_tesseract: bool, expected: i32) -> bool {
+    if builtin_tesseract {
+        read.psm == Some(expected)
+    } else {
+        matches!(&read.document.metadata.format, Some(crate::types::FormatMetadata::Ocr(metadata)) if metadata.psm == expected)
+    }
+}
+
 fn joined_line(first: &str, second: &str, combined: &str, inserted_letters: usize) -> bool {
     let Some((prefix, tail)) = first.rsplit_once(char::is_whitespace) else {
         return false;
@@ -299,6 +308,26 @@ mod tests {
     use super::*;
     use crate::plugins::{OcrBackend, set::PluginSet};
     use std::sync::Arc;
+
+    #[test]
+    fn native_rereads_use_typed_modes_and_custom_reads_keep_their_format_contract() {
+        let mut read = OcrPageRead::default();
+        read.document.metadata.format = Some(crate::types::FormatMetadata::Ocr(crate::types::OcrMetadata {
+            psm: 3,
+            ..Default::default()
+        }));
+        read.psm = Some(6);
+        assert!(matches_read_psm(&read, true, 6));
+        assert!(!matches_read_psm(&read, true, 3));
+        assert!(matches_read_psm(&read, false, 3));
+        assert!(!matches_read_psm(&read, false, 6));
+
+        read.psm = None;
+        assert!(!matches_read_psm(&read, true, 3));
+        assert!(matches_read_psm(&read, false, 3));
+        read.document.metadata.format = None;
+        assert!(!matches_read_psm(&read, false, 3));
+    }
 
     #[test]
     fn strip_certification_uses_the_typed_frame() {
