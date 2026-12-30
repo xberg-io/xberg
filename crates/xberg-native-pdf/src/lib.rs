@@ -1419,13 +1419,12 @@ mod tests {
 
     #[test]
     fn test_version() {
-        let parts: Vec<&str> = VERSION.split('.').collect();
-        assert_eq!(parts.len(), 3, "VERSION must be three-part semver, got {VERSION}");
+        let core = VERSION.split_once(['-', '+']).map_or(VERSION, |(core, _)| core);
+        let parts: Vec<_> = core.split('.').collect();
+        assert_eq!(parts.len(), 3, "VERSION must have a three-part core, got {VERSION}");
         assert!(
-            parts
-                .iter()
-                .all(|p| p.chars().next().is_some_and(|c| c.is_ascii_digit())),
-            "every VERSION component must start with a digit, got {VERSION}"
+            parts.iter().all(|part| part.parse::<u64>().is_ok()),
+            "every VERSION core component must be an unsigned integer, got {VERSION}"
         );
     }
 
