@@ -13,6 +13,7 @@ mod layout_tables;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pages/native_evidence.rs"]
 mod native_evidence;
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", not(feature = "layout-detection")))]
 #[path = "pages/paragraph_filtering.rs"]
 mod paragraph_filtering;
 #[path = "pages/primary_tables.rs"]
