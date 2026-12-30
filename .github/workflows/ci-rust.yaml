@@ -38,6 +38,11 @@ on:
   schedule:
     - cron: "43 1 * * *"
   workflow_dispatch:
+    inputs:
+      feature_proof:
+        description: Run the shared Rust feature matrix on its dedicated proof ref
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
@@ -50,10 +55,16 @@ permissions:
 jobs:
   execute:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
+      ${{
+        github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' &&
+        (github.ref == 'refs/heads/main' ||
+         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5807-rust-feature-matrix' && inputs.feature_proof))
+      }}
     # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
     concurrency:
       group: ci-rust-execution-${{ github.ref }}
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+    with:
+      feature_proof: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5807-rust-feature-matrix' && inputs.feature_proof == true }}
