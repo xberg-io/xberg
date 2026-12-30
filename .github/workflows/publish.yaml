@@ -1,4 +1,4 @@
-name: Count-only MSG attachment stage comparison
+name: Count-only MSG image reference attribution
 
 on:
   workflow_dispatch:
@@ -20,6 +20,7 @@ env:
 
 jobs:
   compare:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5203-image-reference-attribution'
     runs-on: ubuntu-latest
     timeout-minutes: 210
     steps:
@@ -39,9 +40,9 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            scripts/ci/audit_5203_stages.rs
-            scripts/ci/audit_5203_probe.rs
-            scripts/ci/audit_5203_counts.py
+            scripts/ci/audit_5203_images.rs
+            scripts/ci/audit_5203_images_probe.rs
+            scripts/ci/audit_5203_images.py
 
       - name: Check out the existing private selector
         uses: actions/checkout@v7
@@ -79,17 +80,28 @@ jobs:
 
       - name: Build the scratch-only probe
         run: |
-          cat proof-tools/scripts/ci/audit_5203_stages.rs >> crates/xberg/src/extractors/email.rs
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD:test_documents)" = "$(git -C test_documents rev-parse HEAD)"
+          cat proof-tools/scripts/ci/audit_5203_images.rs >> crates/xberg/src/extractors/email.rs
           mkdir -p crates/xberg-cli/src/bin
-          cp proof-tools/scripts/ci/audit_5203_probe.rs crates/xberg-cli/src/bin/audit_5203_stages.rs
-          cargo build --locked --release -p xberg-cli --bin audit_5203_stages
+          cp proof-tools/scripts/ci/audit_5203_images_probe.rs crates/xberg-cli/src/bin/audit_5203_images.rs
+          cargo build --locked --release -p xberg-cli --bin audit_5203_images
           mkdir "$RUNNER_TEMP/probe"
-          cp target/release/audit_5203_stages ort-libs/libonnxruntime*.so* "$RUNNER_TEMP/probe/"
+          cp target/release/audit_5203_images ort-libs/libonnxruntime*.so* "$RUNNER_TEMP/probe/"
 
       - name: Stage pinned Tesseract data
         run: |
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
+
+      - name: Download the exact private reference
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: "17958015121"
+          merge-multiple: true
+          run-id: "52050433893"
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/reference
 
       - name: Materialize only the selected inputs privately
         env:
@@ -110,9 +122,9 @@ jobs:
             exit 1
           fi
 
-      - name: Compare aggregate stage counts
+      - name: Compare aggregate image witness counts
         run: |
           export XBERG_CACHE_DIR="$RUNNER_TEMP/corpus-cache"
           export LD_LIBRARY_PATH="$RUNNER_TEMP/probe:${LD_LIBRARY_PATH:-}"
-          timeout 5400s python3 proof-tools/scripts/ci/audit_5203_counts.py \
-            selector/verify_5203.py test_documents "$RUNNER_TEMP/probe/audit_5203_stages"
+          timeout 5400s python3 proof-tools/scripts/ci/audit_5203_images.py \
+            selector/verify_5203.py test_documents "$RUNNER_TEMP/reference" "$RUNNER_TEMP/probe/audit_5203_images"
