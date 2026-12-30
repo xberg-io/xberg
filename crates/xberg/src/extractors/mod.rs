@@ -704,11 +704,12 @@ mod tests {
         let reg = registry.read();
         let extractor_names = reg.list();
 
-        let mut expected_count = 10;
+        let mut expected_count = 11;
         assert!(extractor_names.contains(&"plain-text-extractor".to_string()));
         assert!(extractor_names.contains(&"asciidoc-extractor".to_string()));
         assert!(extractor_names.contains(&"webvtt-extractor".to_string()));
         assert!(extractor_names.contains(&"srt-extractor".to_string()));
+        assert!(extractor_names.contains(&"ass-extractor".to_string()));
         assert!(extractor_names.contains(&"ical-vcard-extractor".to_string()));
         assert!(extractor_names.contains(&"markdown-extractor".to_string()));
         assert!(extractor_names.contains(&"structured-extractor".to_string()));
