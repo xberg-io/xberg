@@ -3641,6 +3641,7 @@ class Reporter:
         # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
         self.partial = push or any(d.get("scope") == "only" for d in data)
         self.push = push
+        self.checkpoint_issue = getattr(a, "checkpoint_issue", None)
         self.epic: Record | None = None
         self.opened: list[Record] = []
         self.newer_cache: dict[str, bool] = {}
@@ -3742,6 +3743,8 @@ class Reporter:
     def file(self, title: str, body: str) -> Record:
         if not TITLE_FORM.match(title):
             sys.exit(f"the title does not follow the form of the issue template: {title}")
+        if self.checkpoint_issue is not None:
+            return self.call("POST", "issues", {"title": title, "body": body, "labels": FINDING_LABELS})
         parent = self.need_night()["number"]  # the parent exists before its first child
         issue = self.call("POST", "issues", {"title": title, "body": body, "labels": FINDING_LABELS})
         self.attach(issue, parent)
@@ -4068,7 +4071,8 @@ class Reporter:
     def open_groups(self, fresh: dict[str, list[Record]], ref: str) -> list[str]:
         """File one issue for each MIME type with a new regression, largest group first; return the types left over."""
         order = sorted(fresh.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-        for mime, group in order[: self.a.limit]:
+        limit = len(order) if self.checkpoint_issue is not None else self.a.limit
+        for mime, group in order[:limit]:
             between, since = self.compare_info(ref, self.a.commit)
             state = {
                 "mime": mime,
@@ -4089,7 +4093,7 @@ class Reporter:
             title = group_title(mime, state["docs"])
             listed = {r["path"]: doc_line(r) for r in group}
             self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
-        return sorted(m for m, _ in order[self.a.limit :])
+        return sorted(m for m, _ in order[limit:])
 
     def group_state(self, body: str) -> Record:
         """The state of a group issue, with `since` filled in when an older reporter did not write it.
@@ -4265,10 +4269,17 @@ class Reporter:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
         run_issues = [i for i in listing if "<!-- corpus-regression-run: " in i["body"]]
-        labelled = self.open_issues("epic")
-        # Prefer the original umbrella even if a newer duplicate was updated more recently.
-        epics = [i for i in labelled if i["title"] in (EPIC_TITLE, LEGACY_EPIC_TITLE)]
-        self.epic = min(epics, key=lambda issue: issue["number"], default=None)
+        if self.checkpoint_issue is not None:
+            checkpoint = self.call("GET", f"issues/{self.checkpoint_issue}")
+            checkpoint = {**checkpoint, "body": checkpoint.get("body") or ""}
+            if not re.search(r"<!-- corpus-regression-epic: last (\w+) -->", checkpoint["body"]):
+                raise GhError(f"checkpoint #{self.checkpoint_issue} has no applied commit marker")
+            epics = [checkpoint]
+        else:
+            labelled = self.open_issues("epic")
+            # Prefer the original umbrella even if a newer duplicate was updated more recently.
+            epics = [i for i in labelled if i["title"] in (EPIC_TITLE, LEGACY_EPIC_TITLE)]
+            self.epic = min(epics, key=lambda issue: issue["number"], default=None)
         applied, latest_epic = None, None
         commits = {}
         for epic in sorted(epics, key=lambda issue: issue["number"]):
@@ -4288,13 +4299,16 @@ class Reporter:
                 raise GhError(f"cannot order corpus regression markers {applied[:7]} and {commit[:7]}")
         # one summary for each day: every run of the day, push or nightly, re-run or not, uses the same one ~keep
         # A closed summary still names its day and its run, so a later report of that day finds it and makes no second. ~keep
-        self.nights = [i for i in self.open_issues("epic", "all") if night_day(i)]
+        if self.checkpoint_issue is None:
+            self.nights = [i for i in self.open_issues("epic", "all") if night_day(i)]
         self.day = self.run_day()
-        self.tonight = next((i for i in self.nights if night_day(i) == self.day), None)
-        self.adopt_unattached([*groups, *run_issues])
+        if self.checkpoint_issue is None:
+            self.tonight = next((i for i in self.nights if night_day(i) == self.day), None)
+            self.adopt_unattached([*groups, *run_issues])
         if failures:
             self.report_failure(failures, run_issues)
-            self.refresh_nights(created_only=True)
+            if self.checkpoint_issue is None:
+                self.refresh_nights(created_only=True)
             return
         # Whole runs reach this point in commit order, by the marker; a push does not. So a push files only the groups
         # that no open issue holds, and no run changes an issue that a newer commit filed. ~keep
@@ -4322,7 +4336,22 @@ class Reporter:
                 print(f"SKIP {r['path']}: #{number} held the same loss and closed after {self.a.commit[:7]} was made")
             else:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
-        self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit, latest_epic)
+        left = self.open_groups(fresh, ref)
+        if self.checkpoint_issue is not None:
+            assert latest_epic is not None
+            body = latest_epic["body"]
+            if not self.partial:
+                # The historical tracker remains intact; only its ordering marker advances. ~keep
+                body = re.sub(
+                    r"<!-- corpus-regression-epic: last \w+ -->",
+                    lambda _: f"<!-- corpus-regression-epic: last {self.a.commit} -->",
+                    body,
+                    count=1,
+                )
+            if body != latest_epic["body"]:
+                self.call("PATCH", f"issues/{self.checkpoint_issue}", {"body": body})
+            return
+        self.refresh_epic(fresh, left, applied if self.partial else self.a.commit, latest_epic)
         self.refresh_nights()
 
 
@@ -4403,7 +4432,15 @@ def cmd_report(a: argparse.Namespace) -> int:
         return 0
     try:
         lists = [f.parent for f in files]
-        Reporter(a, data, push=event == "push", lists=lists).sync(failures, "" if failures else refs.pop())
+        reporter = Reporter(a, data, push=event == "push", lists=lists)
+        reporter.sync(failures, "" if failures else refs.pop())
+        if a.checkpoint_issue is not None and (summary := os.environ.get("GITHUB_STEP_SUMMARY")):
+            with Path(summary).open("a", encoding="utf-8") as out:
+                out.write(
+                    f"## Corpus word report\n\nRevision: `{a.commit}`\n\n"
+                    f"Finding rows: {len(reporter.rows)} · New format issues: {len(reporter.opened)} · "
+                    f"Run failures: {len(failures)}\n"
+                )
     except GhError as err:
         sys.exit(str(err))
     return 0
@@ -4452,7 +4489,15 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--repo", required=True, help="OWNER/NAME of the repository that receives the issues")
     r.add_argument("--commit", required=True, help="the commit of this run")
     r.add_argument("--run-url", required=True)
-    r.add_argument("--limit", type=int, default=10, help="new issues for one run; the epic lists the rest")
+    r.add_argument(
+        "--checkpoint-issue", type=int, help="use this issue only for the applied commit marker; file standalone issues"
+    )
+    r.add_argument(
+        "--limit",
+        type=int,
+        default=10,
+        help="maximum new issues in legacy tracker mode (standalone checkpoint mode files all groups)",
+    )
     r.add_argument("--pause", type=float, default=1.0, help="seconds between two writes")
     r.add_argument("--expect", type=int, default=1, help="the shards that the run holds; fewer is a failed run")
     outcomes = "success, failure, skipped or cancelled"

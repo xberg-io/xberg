@@ -2779,5 +2779,110 @@ class ShardReadOutcomeTests(Base):
         assert "documents of shard" not in body, body
 
 
+class StandaloneReportTests(Base):
+    def checkpoint(self, commit: str = H1) -> int:
+        body = (
+            f"Historical list\n\n- #42 old issue\nLast checked: old\n<!-- corpus-regression-epic: last {commit} -->\n"
+        )
+        return self.add_issue(EPIC_TITLE, ["epic", "bug", "testing"], body, state="closed")
+
+    def options(self, checkpoint: int) -> tuple[str, str]:
+        return "--checkpoint-issue", str(checkpoint)
+
+    def test_should_file_standalone_groups_and_only_replace_the_closed_checkpoint_marker(self) -> None:
+        checkpoint = self.checkpoint()
+        before = self.issue(checkpoint)["body"]
+        self.ok(part([*docs(2), *docs(1, PDF, "pdf")]), commit=H2, extra=self.options(checkpoint))
+        assert self.issue(checkpoint)["body"] == before.replace(H1, H2)
+        assert self.issue(checkpoint)["state"] == "closed"
+        assert len(self.groups()) == 2
+        assert self.nights() == []
+        assert self.by_title(EPIC_TITLE) == [checkpoint]
+        assert not self.state().get("parents")
+        assert all("/sub_issue" not in c["path"] for c in self.writes())
+        assert len(self.patches(checkpoint)) == 1
+
+    def test_should_keep_the_checkpoint_on_partial_runs_and_deduplicate_existing_groups(self) -> None:
+        checkpoint = self.checkpoint()
+        before = self.issue(checkpoint)
+        self.ok(part(docs(2), scope="only"), commit=H2, event="push", extra=self.options(checkpoint))
+        group = self.group_of()
+        at = self.mark()
+        self.ok(part(docs(2), scope="only"), commit=H2, event="push", extra=self.options(checkpoint))
+        assert self.issue(checkpoint) == before
+        assert self.groups() == [group]
+        assert self.patches(checkpoint, at) == []
+        assert self.creates(at) == []
+        assert not self.state().get("parents")
+
+    def test_should_reject_an_older_whole_run_after_a_newer_checkpoint(self) -> None:
+        checkpoint = self.checkpoint(H3)
+        at = self.mark()
+        done = self.ok(part(docs(2)), commit=H2, extra=self.options(checkpoint))
+        assert "SKIP" in done.stdout
+        assert self.writes(at) == []
+        assert self.groups() == []
+
+    def test_should_file_a_failed_run_without_a_tracker_or_checkpoint_advance(self) -> None:
+        checkpoint = self.checkpoint()
+        before = self.issue(checkpoint)
+        self.ok(part([], run=UNREAD), commit=H2, extra=self.options(checkpoint))
+        assert self.issue(checkpoint) == before
+        assert len(self.by_title(RUN_TITLE)) == 1
+        assert self.nights() == []
+        assert not self.state().get("parents")
+        self.ok(part([], ok=["a.epub"]), commit=H3, extra=self.options(checkpoint))
+        assert self.issue(self.by_title(RUN_TITLE)[0])["state"] == "closed"
+        assert H3 in self.issue(checkpoint)["body"]
+
+    def test_should_file_all_groups_even_above_the_legacy_limit(self) -> None:
+        checkpoint = self.checkpoint()
+        self.ok(part(formats(4)), commit=H2, extra=(*self.options(checkpoint), "--limit", "1"))
+        assert len(self.groups()) == 4
+        assert self.nights() == []
+        assert self.by_title(EPIC_TITLE) == [checkpoint]
+        assert H2 in self.issue(checkpoint)["body"]
+        assert not self.state().get("parents")
+
+    def test_should_retry_only_remaining_groups_after_a_mid_batch_failure(self) -> None:
+        checkpoint = self.checkpoint()
+        before = self.issue(checkpoint)
+        self.seed(fail_on={"POST /issues": 2})
+        done = self.report(part(formats(4)), commit=H2, extra=self.options(checkpoint))
+        assert done.returncode != 0
+        assert self.issue(checkpoint) == before
+        first = self.groups()
+        assert len(first) == 1
+        at = self.mark()
+        self.ok(part(formats(4)), commit=H2, extra=self.options(checkpoint))
+        assert len(self.groups()) == 4
+        assert first[0] in self.groups()
+        assert len(self.creates(at)) == 3
+        assert H2 in self.issue(checkpoint)["body"]
+        assert self.nights() == []
+        assert not self.state().get("parents")
+
+    def test_should_retry_after_a_failed_checkpoint_write_without_refiling_groups(self) -> None:
+        checkpoint = self.checkpoint()
+        self.seed(fail_next={f"PATCH /issues/{checkpoint}": 1})
+        done = self.report(part(docs(2)), commit=H2, extra=self.options(checkpoint))
+        assert done.returncode != 0
+        assert H1 in self.issue(checkpoint)["body"]
+        group = self.group_of()
+        at = self.mark()
+        self.ok(part(docs(2)), commit=H2, extra=self.options(checkpoint))
+        assert self.groups() == [group]
+        assert self.creates(at) == []
+        assert H2 in self.issue(checkpoint)["body"]
+        assert not self.state().get("parents")
+
+    def test_should_stop_without_writes_when_the_checkpoint_has_no_marker(self) -> None:
+        checkpoint = self.add_issue(EPIC_TITLE, ["epic"], "Historical text", state="closed")
+        at = self.mark()
+        done = self.report(part(docs(2)), commit=H2, extra=self.options(checkpoint))
+        assert done.returncode != 0
+        assert self.writes(at) == []
+
+
 if __name__ == "__main__":
     unittest.main()
