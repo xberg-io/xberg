@@ -1481,7 +1481,10 @@ impl PdfDocument {
         }
 
         let right_tracking = Self::edge_digit_spacing(next, 0)?;
-        let left_tracking = match Self::edge_digit_spacing(previous, previous.text.len() - 2) {
+        let suffix_spacing = previous.terminal_digit_spacing();
+        let left_tracking = match Self::edge_digit_spacing(previous, previous.text.len() - 2)
+            .or_else(|| suffix_spacing.map(|(pair, _)| pair))
+        {
             Some(gap) => gap,
             // A preceding numeric token already establishes a boundary before this suffix.
             // Without its glyph measurements, require zero explicit tracking on the left. ~keep
@@ -1492,7 +1495,9 @@ impl PdfDocument {
         if left_tracking.abs() > tight_spacing || right_tracking.abs() > tight_spacing {
             return None;
         }
-        let trailing_tracking = Self::last_digit_tracking(previous)?;
+        let trailing_tracking = suffix_spacing
+            .map(|(_, trailing)| trailing)
+            .or_else(|| Self::last_digit_tracking(previous))?;
         let tracking = left_tracking.max(right_tracking).max(trailing_tracking);
         let (left_start, left_end) = previous.ink_x_range()?;
         let (right_start, right_end) = next.ink_x_range()?;
@@ -2042,6 +2047,70 @@ mod numeric_span_seam_tests {
         let right = placed_numeric_span("42", 120.75, 500.0, 0.125, 4);
         assert!(!PdfDocument::should_insert_space(&left, &right));
         assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "03 17 42");
+    }
+
+    #[test]
+    fn merged_numeric_suffix_requires_two_unambiguous_measured_digit_anchors() {
+        let mut append = placed_numeric_span("17", 112.375, 500.0, 0.125, 4);
+        append.font_name = "F1".into();
+        append.set_terminal_digit_base_font("Measured-Font");
+        let mut left = placed_numeric_span("03 17", 100.0, 500.0, 0.125, 3);
+        left.font_name = "F1".into();
+        left.set_ink_x_range(Some((100.0, 120.5)));
+        left.keep_appended_terminal_digits(&append);
+        let mut right = placed_numeric_span("42", 121.25, 500.125, 0.125, 7);
+        right.font_name = "F1".into();
+
+        let glyph = |digit, x| crate::layout::TextChar {
+            char: digit,
+            origin_x: x,
+            origin_y: 500.0,
+            font_name: "Measured-Font".into(),
+            font_size: 8.0,
+            advance_width: 4.0,
+            matrix: Some([1.0, 0.0, 0.0, 1.0, x, 500.0]),
+            ..Default::default()
+        };
+        let observed = [
+            glyph('0', 100.0),
+            glyph('3', 104.125),
+            glyph('1', 112.375),
+            glyph('7', 116.5),
+        ];
+        let mut verified = left.clone();
+        PdfDocument::stamp_char_x_offsets_from_chars(&observed, std::slice::from_mut(&mut verified), false);
+        assert!(verified.glyph_widths().is_none());
+        assert_eq!(verified.terminal_digit_spacing(), Some((0.125, 0.125)));
+        assert_eq!(
+            PdfDocument::join_spans_with_tables(&[verified.clone(), right.clone()], &[]),
+            "03 17 42"
+        );
+
+        let mut ambiguous = observed.to_vec();
+        ambiguous.push(glyph('7', 116.5));
+        let mut other_font = observed.clone();
+        other_font[3].font_name = "Other-Font".into();
+        let mut nonfinite_size = observed.clone();
+        nonfinite_size[3].font_size = f32::NAN;
+        let mut reflected_axis = observed.clone();
+        reflected_axis[3].matrix.as_mut().unwrap()[0] = -1.0;
+        for raw in [
+            &observed[..3],
+            &ambiguous,
+            &other_font,
+            &nonfinite_size,
+            &reflected_axis,
+        ] {
+            let mut refused = left.clone();
+            PdfDocument::stamp_char_x_offsets_from_chars(raw, std::slice::from_mut(&mut refused), false);
+            assert!(refused.terminal_digit_spacing().is_none());
+            assert_eq!(
+                PdfDocument::join_spans_with_tables(&[refused, right.clone()], &[]),
+                "03 1742"
+            );
+        }
+        verified.bbox.y += 1.0;
+        assert!(verified.terminal_digit_spacing().is_none());
     }
 
     #[test]

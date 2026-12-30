@@ -148,6 +148,9 @@ impl<'doc> TextExtractor<'doc> {
             style,
         };
         span.set_ink_and_glyph_widths(buffer.user_ink_range(), glyph_widths);
+        if let Some(font) = &buffer.cached_font {
+            span.set_terminal_digit_base_font(&font.base_font);
+        }
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
         self.span_sequence_counter += 1;
 
