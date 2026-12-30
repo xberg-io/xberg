@@ -79,10 +79,10 @@ impl InternalDocumentExtractor for CitationExtractor {
             "application/x-pubmed" => (PubMedParser::new().parse(&citation_str), "PubMed"),
             "application/x-endnote+xml" => {
                 let tagged = citation_str.trim_start_matches('\u{feff}').trim_start();
-                if tagged
-                    .lines()
-                    .next()
-                    .is_some_and(|line| line.trim_end() == "%0" || line.starts_with("%0 "))
+                if !tagged.starts_with('<')
+                    && tagged
+                        .lines()
+                        .any(|line| line.trim_end() == "%0" || line.starts_with("%0 "))
                 {
                     (EnwParser::new().parse(tagged), "EndNote Tagged")
                 } else {
