@@ -51,10 +51,24 @@ pub(crate) struct RejectedTableRegion {
 impl RecognizedTablesOutcome {
     /// The words that the cells of the table at `index` print, each with its place, and whether these are
     /// all the words of the cells. No word, and not all, when the words are not known.
+    ///
+    /// The cells must print the texts of the words and no other text, each as often as the words hold
+    /// it. When a step changed, joined or dropped a text, a cell could take the place of another word
+    /// with its text, so such a table records no word. ~keep
     #[cfg(all(pdf_ocr, any(feature = "ocr", feature = "ocr-wasm")))]
     pub(crate) fn cell_words_at(&self, index: usize) -> (Vec<OcrCellWord>, bool) {
         let words = self.cell_words.get(index).zip(self.tables.get(index));
-        words.map_or((Vec::new(), false), |(words, table)| {
+        let printed_as_read = |(words, table): &(&Vec<OcrCellWord>, &RecognizedTable)| {
+            let mut open = std::collections::HashMap::<&str, isize>::new();
+            for text in words.iter().flat_map(|word| word.text.split_whitespace()) {
+                *open.entry(text).or_default() += 1;
+            }
+            for text in table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace()) {
+                *open.entry(text).or_default() -= 1;
+            }
+            open.values().all(|count| *count == 0)
+        };
+        words.filter(printed_as_read).map_or((Vec::new(), false), |(words, table)| {
             OcrCellWord::printed_by(&table.cells, words.clone())
         })
     }
@@ -1127,5 +1141,46 @@ mod tests {
         let outcome = RecognizedTablesOutcome::default();
         assert!(outcome.tables.is_empty());
         assert!(outcome.unrecognized_table_text.is_empty());
+    }
+
+    /// A table records the places of its words only when its cells print exactly the texts of its
+    /// elements. One element is a dash glyph that a cell prints as a hyphen, and another element is a
+    /// hyphen that no cell prints: the counts of the hyphen agree, and the cell would take the place of
+    /// the hyphen that it does not print.
+    #[cfg(all(pdf_ocr, any(feature = "ocr", feature = "ocr-wasm")))]
+    #[test]
+    fn a_table_whose_cells_do_not_print_exactly_its_elements_records_no_word() {
+        let placed = |text: &str, left: u16| OcrCellWord {
+            text: text.into(),
+            bounds: [left, 100, left + 50, 150],
+        };
+        let outcome = |cells: &[&str], elements: &[&str]| RecognizedTablesOutcome {
+            tables: vec![RecognizedTable {
+                detection_bbox: BBox::new(0.0, 0.0, 100.0, 100.0),
+                cells: vec![cells.iter().map(|cell| cell.to_string()).collect()],
+                markdown: "| x |".into(),
+            }],
+            cell_words: vec![
+                elements
+                    .iter()
+                    .zip([100u16, 200, 300])
+                    .map(|(text, left)| placed(text, left))
+                    .collect(),
+            ],
+            ..Default::default()
+        };
+
+        let (words, complete) = outcome(&["Pay", "-"], &["Pay", "-"]).cell_words_at(0);
+        assert_eq!(words, [placed("Pay", 100), placed("-", 200)]);
+        assert!(complete);
+
+        for (cells, elements) in [
+            (["Pay", "-"], vec!["Pay", "\u{2014}", "-"]),
+            (["Pay", "-"], vec!["Pay", "\u{2014}"]),
+            (["Pay", "-"], vec!["Pay", "-", "note"]),
+        ] {
+            let read = outcome(&cells, &elements).cell_words_at(0);
+            assert_eq!(read, (Vec::new(), false), "{cells:?} from {elements:?}");
+        }
     }
 }
