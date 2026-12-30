@@ -229,6 +229,56 @@ fn epub_with_members(manifest: &str, spine: &str, members: &[(&str, &str)]) -> V
     bytes
 }
 
+#[tokio::test]
+async fn legacy_spine_media_type_renders_the_complete_xhtml_chapter() {
+    let epub = epub_with_members(
+        r#"<item id="c1" href="c1.htm" media-type="text/x-oeb1-document"/>"#,
+        r#"<itemref idref="c1"/>"#,
+        &[(
+            "OEBPS/c1.htm",
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>The whole book is in here.</p></body></html>"#,
+        )],
+    );
+    let input = crate::ExtractInput::from_bytes(epub, "application/epub+zip", None);
+    let result = crate::extract(input, &uncached(OutputFormat::Plain)).await.unwrap();
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let [document] = result.results.as_slice() else {
+        panic!("expected one EPUB document");
+    };
+    assert_eq!(document.content.trim(), "The whole book is in here.");
+    assert!(
+        document.processing_warnings.is_empty(),
+        "{:?}",
+        document.processing_warnings
+    );
+}
+
+#[tokio::test]
+async fn unsupported_spine_media_type_still_uses_the_manifest_fallback() {
+    let epub = epub_with_members(
+        r#"<item id="c1" href="opaque.xhtml" media-type="application/octet-stream" fallback="body"/>
+           <item id="body" href="fallback.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="c1"/>"#,
+        &[
+            (
+                "OEBPS/opaque.xhtml",
+                "<html><body><p>Unsupported item</p></body></html>",
+            ),
+            (
+                "OEBPS/fallback.xhtml",
+                "<html><body><p>Fallback chapter</p></body></html>",
+            ),
+        ],
+    );
+    let input = crate::ExtractInput::from_bytes(epub, "application/epub+zip", None);
+    let result = crate::extract(input, &uncached(OutputFormat::Plain)).await.unwrap();
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let [document] = result.results.as_slice() else {
+        panic!("expected one EPUB document");
+    };
+    assert_eq!(document.content.trim(), "Fallback chapter");
+}
+
 fn epub_with_two_chapters() -> Vec<u8> {
     epub_with_members(
         r#"<item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="two.xhtml" media-type="application/xhtml+xml"/>"#,
