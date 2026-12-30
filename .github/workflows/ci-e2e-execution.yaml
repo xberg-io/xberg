@@ -489,6 +489,11 @@ jobs:
             test ! -e "$report"
             mise run java:e2e
             python3 scripts/e2e/require_receipts.py java "$report"
+          elif [[ "$E2E_LANGUAGE" == node || "$E2E_LANGUAGE" == go || "$E2E_LANGUAGE" == php ]]; then
+            report_dir=$(mktemp -d "$RUNNER_TEMP/$E2E_LANGUAGE-e2e.XXXXXX")
+            report="$report_dir/results"
+            XBERG_E2E_TEST_REPORT="$report" mise run "$E2E_LANGUAGE:e2e"
+            python3 scripts/e2e/require_receipts.py "$E2E_LANGUAGE" "$report"
           elif [ "${{ matrix.lang }}" = "wasm" ]; then
             coverage=$(mktemp -d "$RUNNER_TEMP/wasm-binding-v8.XXXXXX")
             echo "WASM_BINDING_V8_DIR=$coverage" >> "$GITHUB_ENV"
@@ -498,6 +503,7 @@ jobs:
           fi
         shell: bash
         env:
+          E2E_LANGUAGE: ${{ matrix.lang }}
           XBERG_PHP_COVERAGE: ${{ matrix.lang == 'php' && '1' || '' }}
           PKG_CONFIG_PATH: ${{ env.PKG_CONFIG_PATH }}
           LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH }}

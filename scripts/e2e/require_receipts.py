@@ -6,9 +6,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 CORPUS_PREFIX = "../test_documents/"
-REQUIRED_CASES = {
+JUNIT_CASES = {
     "python": ("test_contract", "test_api_extract_uri"),
     "java": ("io.xberg.e2e.ContractTest", "testApiExtractUri"),
+    "php": ("Xberg.E2e.ContractTest", "test_api_extract_uri"),
 }
 
 
@@ -49,8 +50,8 @@ def require_corpus(fixtures: Path) -> int:
     return len(references)
 
 
-def require_pass(report: Path, framework: str) -> int:
-    classname, name = REQUIRED_CASES[framework]
+def require_junit_pass(report: Path, framework: str) -> int:
+    classname, name = JUNIT_CASES[framework]
     root = ET.parse(report).getroot()  # noqa: S314 -- local runner output
     cases = list(root.iter("testcase"))
     matches = [
@@ -68,9 +69,52 @@ def require_pass(report: Path, framework: str) -> int:
     return sum(not any(child.tag in nonpassing for child in case) for case in cases)
 
 
+def require_node_pass(report: Path) -> int:
+    result = json.loads(report.read_text(encoding="utf-8"))
+    suites = result["testResults"]
+    title = "api_extract_uri: Tests URI extraction API"
+    matches = [
+        (suite["status"], case["status"])
+        for suite in suites
+        if Path(suite["name"]).parts[-4:] == ("e2e", "node", "tests", "contract.test.ts")
+        for case in suite["assertionResults"]
+        if case["title"] == title
+    ]
+    if matches != [("passed", "passed")]:
+        raise ValueError(f"node: expected exactly one passing {title} in tests/contract.test.ts")
+    return sum(case["status"] == "passed" for suite in suites for case in suite["assertionResults"])
+
+
+def require_go_pass(report: Path) -> int:
+    package = "github.com/xberg-io/xberg/packages/go/e2e"
+    name = "Test_ApiExtractUri"
+    lifecycle = []
+    passed = 0
+    with report.open(encoding="utf-8") as lines:
+        for line in lines:
+            event = json.loads(line)
+            action = event["Action"]
+            test = event.get("Test")
+            if test and action == "pass":
+                passed += 1
+            if test == name and event.get("Package") == package and action in {"run", "pass", "fail", "skip"}:
+                lifecycle.append(action)
+    if lifecycle != ["run", "pass"]:
+        raise ValueError(f"go: expected exactly one passing {package}.{name}")
+    return passed
+
+
+def require_pass(report: Path, framework: str) -> int:
+    if framework == "node":
+        return require_node_pass(report)
+    if framework == "go":
+        return require_go_pass(report)
+    return require_junit_pass(report, framework)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("corpus", *REQUIRED_CASES))
+    parser.add_argument("kind", choices=("corpus", *JUNIT_CASES, "node", "go"))
     parser.add_argument("path", type=Path)
     args = parser.parse_args()
     try:
@@ -80,7 +124,7 @@ def main() -> None:
         else:
             count = require_pass(args.path, args.kind)
             print(f"{args.kind}: required corpus-backed case passed; {count} passing cases in report")
-    except (OSError, ValueError, ET.ParseError) as error:
+    except (OSError, ValueError, KeyError, TypeError, ET.ParseError) as error:
         parser.exit(1, f"{error}\n")
 
 
