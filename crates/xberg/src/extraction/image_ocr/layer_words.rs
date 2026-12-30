@@ -19,7 +19,7 @@ use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::pdf::native::math_latex::glyphs::spell_glyph;
 use crate::rendering::common::is_body_element;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
-use crate::types::{BoundingBox, ExtractedDocument, ExtractedImage, OcrElement, OcrElementLevel};
+use crate::types::{BoundingBox, ExtractedDocument, ExtractedImage, Metadata, OcrElement, OcrElementLevel};
 
 mod runs;
 
@@ -37,6 +37,9 @@ type WordCounts = HashMap<String, usize>;
 pub(crate) struct LayerWords {
     under_picture: Vec<LayerWord>,
     on_page: Arc<Vec<PageWord>>,
+    /// Whether the words come from a read of the page. Their rows are the rows that the read of the
+    /// picture finds, so they run along the same axis of the raster.
+    of_page_read: bool,
 }
 
 /// A word of the text layer and its box on the page.
@@ -136,7 +139,12 @@ pub(crate) fn words_under_pictures(
                 .collect();
             if !under_picture.is_empty() {
                 let on_page = Arc::clone(&on_page_words);
-                under.insert(image.image_index, LayerWords { under_picture, on_page });
+                let words = LayerWords {
+                    under_picture,
+                    on_page,
+                    of_page_read: false,
+                };
+                under.insert(image.image_index, words);
             }
         }
     }
@@ -202,7 +210,7 @@ pub(crate) fn printed_words_under_pictures(
                     (place_is_known && meets_raster(&place)).then(|| LayerWord {
                         key: word.key.clone(),
                         place,
-                        // The rows of a picture of text run across its raster, however the page paints it.
+                        // The read of the picture gives the axis, in `Held::by_place`.
                         along: 0,
                         line,
                         on_page,
@@ -211,7 +219,12 @@ pub(crate) fn printed_words_under_pictures(
                 .collect();
             if !under_picture.is_empty() {
                 let on_page = Arc::clone(&on_page_words);
-                under.insert(image.image_index, LayerWords { under_picture, on_page });
+                let words = LayerWords {
+                    under_picture,
+                    on_page,
+                    of_page_read: true,
+                };
+                under.insert(image.image_index, words);
             }
         }
     }
@@ -677,7 +690,11 @@ impl Held {
         layer: &LayerWords,
         printed: &[Printed],
     ) -> Self {
-        let copies: Vec<&LayerWord> = layer.under_picture.iter().collect();
+        let mut under_picture = Cow::Borrowed(&layer.under_picture);
+        if layer.of_page_read && rows_run_down(&read.metadata) {
+            under_picture.to_mut().iter_mut().for_each(|word| word.along = 1);
+        }
+        let copies: Vec<&LayerWord> = under_picture.iter().collect();
         let allowed: Vec<bool> = copies.iter().map(|word| printed[word.on_page] != Printed::No).collect();
         let has_words = elements.iter().any(|element| element.level == OcrElementLevel::Word);
         let level = if has_words {
@@ -845,6 +862,15 @@ fn box_line_numbers(placed: &[(Extent, Vec<String>)]) -> Vec<Option<usize>> {
     line_of
 }
 
+/// Whether the engine read the raster on its side, so that its rows run down the raster as it is stored.
+fn rows_run_down(metadata: &Metadata) -> bool {
+    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
+    let fact = |key: &str| metadata.additional.get(key);
+    let is_turned = fact(OCR_AUTO_ROTATED_METADATA_KEY).and_then(serde_json::Value::as_bool) == Some(true);
+    let degrees = fact(OCR_ORIENTATION_DEGREES_METADATA_KEY).and_then(serde_json::Value::as_i64);
+    is_turned && matches!(degrees, Some(90 | 270))
+}
+
 /// A box of a read that the engine made on a raster turned by `turn` degrees, in the raster as it
 /// is stored. The sides of both are 1 long.
 fn turned_back([left, top, right, bottom]: Extent, turn: Option<i64>) -> Extent {
@@ -1007,7 +1033,12 @@ mod tests {
         }
         let printed = without_boxes(&on_page, &lines.join(" "));
         let on_page = Arc::new(on_page);
-        (LayerWords { under_picture, on_page }, printed)
+        let words = LayerWords {
+            under_picture,
+            on_page,
+            of_page_read: false,
+        };
+        (words, printed)
     }
 
     /// Which of `words` the output prints, as a block `text` without a box.
@@ -2101,6 +2132,31 @@ mod tests {
                 OcrElement::new(text, geometry, OcrConfidence::from_tesseract(95.0)).with_level(OcrElementLevel::Line);
             assert_eq!(new_text_of(&read, text, &[line], &layer, &printed), new);
         }
+    }
+
+    /// A scan that is stored on its side and shown upright: the words of the read of the page take the axis of
+    /// their rows from the read of the picture.
+    #[test]
+    fn a_line_of_the_page_read_leaves_a_picture_that_is_stored_on_its_side() {
+        let (mut layer, printed) = layer(&["Gate open"]);
+        for word in &mut layer.under_picture {
+            word.place = turned_back(word.place, Some(90));
+        }
+        layer.of_page_read = true;
+        let mut read = ExtractedDocument::default();
+        let facts = &mut read.metadata.additional;
+        facts.insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+        facts.insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 90.into());
+        let geometry = OcrBoundingGeometry::Rectangle {
+            left: 20,
+            top: 20,
+            width: 260,
+            height: 60,
+        };
+        let text = "Gate open late";
+        let line =
+            OcrElement::new(text, geometry, OcrConfidence::from_tesseract(95.0)).with_level(OcrElementLevel::Line);
+        assert_eq!(new_text_of(&read, text, &[line], &layer, &printed), "late");
     }
 
     #[test]
