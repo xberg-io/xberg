@@ -18,7 +18,7 @@ env:
 
 jobs:
   compare:
-    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/4683-speckle-route-receipt'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/4683-speckle-native-counts'
     name: Public speckle OCR retry
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -65,6 +65,55 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends poppler-utils
 
+      - name: Apply count-only overlay to the pinned retry implementation
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+
+          path = Path('crates/xberg/src/ocr/processor/execution/segmentation_retry.rs')
+          original = path.read_bytes()
+          if sha256(original).hexdigest() != '50d98c3f1292ca954df28adecbef9aa9cf3c12db1777bbda4112088290e70d01':
+              raise SystemExit("Unexpected signed segmentation retry source")
+          before = b'            retry\n                .get_hocr_text(0)\n                .map(Some)\n                .map_err(|error| engine_error("second hOCR", error))'
+          after = br'''            let hocr = retry.get_hocr_text(0).map_err(|error| engine_error("second hOCR", error))?;
+                      if std::env::var_os("XBERG_PROOF_RETRY_NATIVE_COUNTS").is_some() {
+                          let utf8_words = retry.get_utf8_text().ok().map(|text| text.split_whitespace().count());
+                          let (mut paragraphs, mut lines, mut words) = (0, 0, 0);
+                          for class in hocr.split('<').skip(1).filter_map(|fragment| {
+                              let (tag, _) = fragment.split_once('>')?;
+                              let (_, attr) = tag.split_once(" class=")?;
+                              let quote = attr.chars().next().filter(|quote| matches!(*quote, '\'' | '"'))?;
+                              let (_, rest) = attr.split_once(quote)?;
+                              let (classes, _) = rest.split_once(quote)?;
+                              Some(classes.split_ascii_whitespace())
+                          }).flatten() {
+                              match class {
+                                  "ocr_par" => paragraphs += 1,
+                                  "ocr_line" | "ocrx_line" | "ocr_header" | "ocr_textfloat" | "ocr_caption" => lines += 1,
+                                  "ocrx_word" => words += 1,
+                                  _ => {}
+                              }
+                          }
+                          tracing::debug!(
+                              native_utf8_available = utf8_words.is_some(),
+                              native_utf8_words = utf8_words.unwrap_or_default(),
+                              emitted_hocr_paragraphs = paragraphs,
+                              emitted_hocr_lines = lines,
+                              emitted_hocr_words = words,
+                              "counted native segmentation retry output"
+                          );
+                      }
+                      Ok(Some(hocr))'''
+          if original.count(before) != 1:
+              raise SystemExit("Missing or ambiguous retry hook")
+          overlaid = original.replace(before, after)
+          if sha256(overlaid).hexdigest() != '46983f386ca2ee241519bb068b9e4bc0406a2f807ce5493ad06e6024a1ab6300':
+              raise SystemExit("Unexpected diagnostic overlay")
+          path.write_bytes(overlaid)
+          PY
+          test "$(git diff --name-only --ignore-submodules)" = "crates/xberg/src/ocr/processor/execution/segmentation_retry.rs"
+
       - name: Build the release CLI
         run: |
           cargo build --locked --release -p xberg-cli
@@ -90,7 +139,7 @@ jobs:
           from pathlib import Path
 
 
-          def retry_counts(stderr):
+          def retry_counts(stderr, expected_attempts):
               logs = re.sub(r"\x1b\[[0-9;]*m", "", stderr).splitlines()
               gates = [row for row in logs if "evaluated segmentation retry gate" in row]
               finishes = [row for row in logs if "finished segmentation retry" in row]
@@ -98,6 +147,7 @@ jobs:
               actions = ("kept_first", "kept_first_after_reflow", "added_second_only", "reflowed_second")
               line_reads = [row for row in logs if "counted segmentation retry lines" in row]
               rasters = [row for row in logs if "thresholded segmentation retry raster" in row]
+              native_reads = [row for row in logs if "counted native segmentation retry output" in row]
               counts = {
                   "assessments": sum("evaluated first read for segmentation retry" in row for row in logs),
                   "gates": len(gates),
@@ -109,7 +159,22 @@ jobs:
                   "places": len(places),
                   "line_reads": len(line_reads),
                   "thresholded_rasters": len(rasters),
+                  "native_reads": len(native_reads),
               }
+              if any(counts[key] != expected_attempts for key in (
+                  "attempted", "finished", "thresholded_rasters", "line_reads", "native_reads",
+              )):
+                  raise ValueError("missing or unexpected automatic retry receipt")
+              if any(re.search(r"\bnative_utf8_available=true(?=\s|$)", row) is None for row in native_reads):
+                  raise ValueError("native UTF-8 count unavailable")
+              for key in (
+                  "native_utf8_words", "emitted_hocr_paragraphs", "emitted_hocr_lines", "emitted_hocr_words",
+              ):
+                  pattern = re.compile(r"\b" + key + r"=(\d+)(?=\s|$)")
+                  matches = [pattern.search(row) for row in native_reads]
+                  if any(match is None for match in matches):
+                      raise ValueError(f"native receipt missing {key}")
+                  counts[key] = sum(int(match.group(1)) for match in matches if match is not None)
               for side in ("first", "second"):
                   for metric in ("raw_lines", "summaries", "dictionary_flagged", "dictionary_kept_numerals"):
                       key = f"{side}_{metric}"
@@ -172,6 +237,7 @@ jobs:
                           config = {"use_cache": False, "ocr": {"enabled": True, "backend": "tesseract", "language": ["eng"], **extra}}
                           env = dict(os.environ, RUST_BACKTRACE="0", NO_COLOR="1")
                           env["RUST_LOG"] = "warn,xberg::ocr::processor::execution::segmentation_retry=debug"
+                          env["XBERG_PROOF_RETRY_NATIVE_COUNTS"] = "1"
                           result = subprocess.run(
                               [exe, "extract", str(synthetic), "--format", "json", "--config-json", json.dumps(config)],
                               check=True, capture_output=True, text=True, timeout=600, env=env,
@@ -180,7 +246,8 @@ jobs:
                           content = (document[0] if isinstance(document, list) else document)["content"]
                           words = Counter(content.split())
                           print(f"{label}_matched_words={sum((words & truth).values())} {label}_output_words={sum(words.values())}")
-                          receipt = retry_counts(result.stderr)
+                          expected_attempts = 0 if label in {"psm11", "psm3"} else 1
+                          receipt = retry_counts(result.stderr, expected_attempts)
                           print(f"mode={label} " + " ".join(f"{key}={value}" for key, value in receipt.items()))
                   print("probe_status=complete")
                   return 0
