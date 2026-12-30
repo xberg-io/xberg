@@ -1941,7 +1941,9 @@ impl OcrRequest<'_> {
         let markdown_table = table_to_markdown(&cleaned);
         outcome.claims_page = claims_page;
         // The cleaning of a table can change the text of a word: a dash glyph becomes a hyphen, a sign
-        // joins its number. The changed text could take the place of another word of the read. ~keep
+        // joins its number. The changed text could take the place of another word of the read.
+        // A later step can add a dot leader of the same row to a cell. The record of the table is
+        // made after that step, from the final cells, so it holds the leader or is not complete. ~keep
         let cleaning_changed_a_word = !recognition_orientation::exact_inventory(&region.words, &cleaned);
         outcome.text_not_of_region = took_second_read_word || of_whole_scan || cleaning_changed_a_word;
         outcome.mark_words = mark_words;
