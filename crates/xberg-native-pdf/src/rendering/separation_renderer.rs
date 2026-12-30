@@ -1861,19 +1861,19 @@ impl PlatePainter<'_, '_> {
 
             Operator::Tj { .. } | Operator::TJ { .. } | Operator::Quote { .. } | Operator::DoubleQuote { .. } => {
                 if self.in_text_object {
-                    show_separation_text(
-                        op,
-                        self.pixmaps,
-                        self.base_transform,
-                        &mut state.graphics,
-                        &state.color,
-                        self.color_spaces,
-                        self.resources,
-                        self.ctx,
-                        state.clip.as_deref(),
-                        self.target_inks,
-                        self.excluded_layer_depth > 0,
-                    )?;
+                    let paint = SeparationTextPaint {
+                        base_transform: self.base_transform,
+                        color: &state.color,
+                        color_space: ColorSpaceCtx {
+                            color_spaces: self.color_spaces,
+                            resources: self.resources,
+                            doc: self.ctx.doc,
+                        },
+                        clip: state.clip.as_deref(),
+                        target_inks: self.target_inks,
+                        hidden: self.excluded_layer_depth > 0,
+                    };
+                    show_separation_text(op, self.pixmaps, &mut state.graphics, self.ctx, paint)?;
                 }
             }
 
@@ -2212,20 +2212,24 @@ fn apply_separation_text_state(
     }
 }
 
+#[derive(Clone, Copy)]
+struct SeparationTextPaint<'a> {
+    base_transform: Transform,
+    color: &'a SeparationColorState,
+    color_space: ColorSpaceCtx<'a>,
+    clip: Option<&'a Mask>,
+    target_inks: &'a [&'a str],
+    hidden: bool,
+}
+
 /// A text-showing operator inside a text object: paints the glyphs on the plates, unless
 /// `hidden`, and advances the text matrix.
 fn show_separation_text(
     op: &Operator,
     pixmaps: &mut [Pixmap],
-    base_transform: Transform,
     gs_stack: &mut GraphicsStateStack,
-    color: &SeparationColorState,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
     ctx: &mut SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
-    hidden: bool,
+    paint: SeparationTextPaint<'_>,
 ) -> Result<()> {
     match op {
         // Text showing. Each `render_*_to_plate` returns a scalar
@@ -2233,35 +2237,11 @@ fn show_separation_text(
         // into the text matrix through `advance_text_matrix`, which
         // performs the H/V axis swap in one place. ~keep
         Operator::Tj { text } => {
-            let advance = render_text_to_plate(
-                pixmaps,
-                text,
-                base_transform,
-                gs_stack,
-                color,
-                color_spaces,
-                resources,
-                ctx,
-                clip,
-                target_inks,
-                hidden,
-            )?;
+            let advance = render_text_to_plate(pixmaps, text, gs_stack, ctx, paint)?;
             gs_stack.current_mut().advance_text_matrix(advance);
         }
         Operator::TJ { array } => {
-            render_tj_to_plate(
-                pixmaps,
-                array,
-                base_transform,
-                gs_stack,
-                color,
-                color_spaces,
-                resources,
-                ctx,
-                clip,
-                target_inks,
-                hidden,
-            )?;
+            render_tj_to_plate(pixmaps, array, gs_stack, ctx, paint)?;
         }
         Operator::Quote { text } => {
             let gs_mut = gs_stack.current_mut();
@@ -2270,19 +2250,7 @@ fn show_separation_text(
             gs_mut.text_line_matrix = translation.multiply(&gs_mut.text_line_matrix);
             gs_mut.text_matrix = gs_mut.text_line_matrix;
 
-            let advance = render_text_to_plate(
-                pixmaps,
-                text,
-                base_transform,
-                gs_stack,
-                color,
-                color_spaces,
-                resources,
-                ctx,
-                clip,
-                target_inks,
-                hidden,
-            )?;
+            let advance = render_text_to_plate(pixmaps, text, gs_stack, ctx, paint)?;
             gs_stack.current_mut().advance_text_matrix(advance);
         }
         Operator::DoubleQuote {
@@ -2298,19 +2266,7 @@ fn show_separation_text(
             gs_mut.text_line_matrix = translation.multiply(&gs_mut.text_line_matrix);
             gs_mut.text_matrix = gs_mut.text_line_matrix;
 
-            let advance = render_text_to_plate(
-                pixmaps,
-                text,
-                base_transform,
-                gs_stack,
-                color,
-                color_spaces,
-                resources,
-                ctx,
-                clip,
-                target_inks,
-                hidden,
-            )?;
+            let advance = render_text_to_plate(pixmaps, text, gs_stack, ctx, paint)?;
             gs_stack.current_mut().advance_text_matrix(advance);
         }
         _ => {}
@@ -2451,20 +2407,21 @@ fn paint_separation_xobject(
 /// behaviour. If no plate is touched (every plate's [`PaintAction`] is
 /// `Skip`, or render mode 3) the advance is computed from the font
 /// metrics so the text matrix still progresses correctly.
-#[allow(clippy::too_many_arguments)]
 fn render_text_to_plate(
     pixmaps: &mut [Pixmap],
     text: &[u8],
-    base_transform: Transform,
     gs_stack: &mut GraphicsStateStack,
-    cs: &SeparationColorState,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
     ctx: &mut SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
-    hidden: bool,
+    paint: SeparationTextPaint<'_>,
 ) -> Result<f32> {
+    let SeparationTextPaint {
+        base_transform,
+        color,
+        color_space,
+        clip,
+        target_inks,
+        hidden,
+    } = paint;
     let gs = gs_stack.current();
 
     // Render mode 3 = invisible text; mode 7 = clip-only, no paint (§9.3.6,
@@ -2476,14 +2433,9 @@ fn render_text_to_plate(
 
     let transform = combine_transforms(base_transform, &gs.ctm);
     let mut painted_advance: Option<f32> = None;
-    let csc = ColorSpaceCtx {
-        color_spaces,
-        resources,
-        doc: ctx.doc,
-    };
 
     for (i, &ink) in target_inks.iter().enumerate() {
-        let tint = match tint_for_ink(true, gs, csc, ink, cs) {
+        let tint = match tint_for_ink(true, gs, color_space, ink, color) {
             PaintAction::Paint(t) => t,
             PaintAction::Skip => continue,
         };
@@ -2504,8 +2456,8 @@ fn render_text_to_plate(
             // `faux.fill_color_rgb`; the composite-side resolution pipeline
             // is not in play here, so no colour override is needed. ~keep
             None,
-            resources,
-            ctx.doc,
+            color_space.resources,
+            color_space.doc,
             clip,
             &ctx.fonts,
         )?;
@@ -2523,37 +2475,18 @@ fn render_text_to_plate(
 /// Render a TJ array (sequence of strings + offsets) into all target
 /// plates. Walks the array applying offsets between strings, painting
 /// each string component via [`render_text_to_plate`].
-#[allow(clippy::too_many_arguments)]
 fn render_tj_to_plate(
     pixmaps: &mut [Pixmap],
     array: &[TextElement],
-    base_transform: Transform,
     gs_stack: &mut GraphicsStateStack,
-    cs: &SeparationColorState,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
     ctx: &mut SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
-    hidden: bool,
+    paint: SeparationTextPaint<'_>,
 ) -> Result<f32> {
     let mut total_advance = 0.0;
     for element in array {
         match element {
             TextElement::String(text) => {
-                let advance = render_text_to_plate(
-                    pixmaps,
-                    text,
-                    base_transform,
-                    gs_stack,
-                    cs,
-                    color_spaces,
-                    resources,
-                    ctx,
-                    clip,
-                    target_inks,
-                    hidden,
-                )?;
+                let advance = render_text_to_plate(pixmaps, text, gs_stack, ctx, paint)?;
                 gs_stack.current_mut().advance_text_matrix(advance);
                 total_advance += advance;
             }
