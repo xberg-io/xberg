@@ -199,11 +199,12 @@ fn tex_math_glyphs_follow_their_names_and_explicit_unicode() {
         (112, "integraldisplay"),
         (90, "zzUnknown"),
     ]);
-    let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    let font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
     assert_codes(&font, &[(65, "√"), (88, "∑"), (112, "∫"), (90, "�")]);
 
-    font.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
-    assert_codes(&font, &[(65, "Z"), (88, "∑"), (112, "∫"), (90, "�")]);
+    let mut explicit_map = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    explicit_map.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+    assert_codes(&explicit_map, &[(65, "Z"), (88, "∑"), (112, "∫"), (90, "�")]);
 }
 
 /// The glyphs are `A` on code 65 and `H` on code 1.
