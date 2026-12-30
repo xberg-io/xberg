@@ -22,7 +22,7 @@ env:
 
 jobs:
   compare:
-    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5692-paired-page-loss'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5692-scalar-failure-stages'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
