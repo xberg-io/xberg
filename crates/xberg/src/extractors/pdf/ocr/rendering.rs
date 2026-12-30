@@ -1124,11 +1124,14 @@ fn judge_xobject_read(
 
 #[cfg(pdf_ocr)]
 fn into_collected_xobject_read(
-    result: crate::types::ExtractedDocument,
+    mut result: crate::types::ExtractedDocument,
     judged: Option<(String, Option<bool>)>,
     page_idx: usize,
     tesseract_psm: Option<i32>,
 ) -> CollectedRead {
+    // The words of these tables have places in the frame of the embedded image. The tables join the
+    // tables of the page, whose words have places in the frame of the page. ~keep
+    crate::types::tables::forget_ocr_cell_words(&mut result.tables);
     let text_outside_tables = match xobject_text_outside_tables(&result) {
         std::borrow::Cow::Owned(text) => Some(text),
         std::borrow::Cow::Borrowed(_) => None,

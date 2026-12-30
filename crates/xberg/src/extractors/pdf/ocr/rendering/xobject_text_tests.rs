@@ -65,3 +65,27 @@ fn an_image_with_tables_adds_only_the_lines_its_tables_left() {
         "Receipt\nSubtotal 60,000\n\nThank you"
     );
 }
+
+/// A table of an embedded image joins the tables of its page. Its record keeps the lines of the read
+/// and loses the places of its words, which are parts of the image and not of the page.
+#[test]
+fn a_table_of_an_embedded_image_forgets_the_places_of_its_words() {
+    let mut result = image_result("Subtotal 60,000", vec![line("Subtotal 60,000", "block_1")], 1);
+    std::sync::Arc::make_mut(&mut result.tables[0]).ocr_read =
+        crate::types::TableOcrRead(Some(std::sync::Arc::new(crate::types::OcrTableRead {
+            inside: vec!["Subtotal 60,000".to_string()],
+            cell_words: vec![crate::types::OcrCellWord {
+                text: "Subtotal".to_string(),
+                bounds: [6553, 13107, 16383, 19660],
+            }],
+            cell_words_complete: true,
+            ..Default::default()
+        })));
+
+    let read = into_collected_xobject_read(result, None, 4, None);
+
+    assert_eq!(read.tables[0].page_number, 5);
+    let record = read.tables[0].ocr_read.0.as_deref().expect("the record stays");
+    assert_eq!(record.inside, ["Subtotal 60,000"]);
+    assert!(record.cell_words.is_empty() && !record.cell_words_complete);
+}
