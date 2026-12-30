@@ -1,92 +1,55 @@
-name: CI Focused PR
+name: Python native test repair proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".cargo/**"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - ".github/actions/setup-layout-models/**"
-      # The word check installs its system libraries with a local action, which runs the scripts of the
-      # second folder, so a change to either runs the check. ~keep
-      - ".github/actions/**"
-      - "scripts/ci/install-system-deps/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "crates/**"
-      - "packages/**"
-      - "fixtures/**"
-      - "vendored/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "deny.toml"
-      # cargo-deny merges these even when --config is passed; a commit here changes the policy. ~keep
-      - "deny.exceptions.toml"
-      - ".deny.exceptions.toml"
-      - ".config/deny.exceptions.toml"
-      - "scripts/ci/check-licenses.sh"
-      - "scripts/ci/license-graphs.txt"
-      - "scripts/ci/generate-notices.py"
-      - "scripts/ci/notices_sources.py"
-      - "scripts/ci/vendor-notice-sources.py"
-      - "scripts/ci/notices/**"
-      - "THIRD_PARTY_LICENSES.md"
-      - "rust-toolchain.toml"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/run-focused-pr-tests.sh"
-      - "scripts/ci/rust/verify-layout-models.sh"
-      - "scripts/ci/rust/test-verify-layout-models.sh"
-      # The word check reads these, so a change to one of them runs the check on every document. ~keep
-      - ".github/workflows/ci-corpus-baseline.yaml"
-      - "mise-tasks/corpus.toml"
-      - "scripts/ci/corpus-baseline.py"
-      - "scripts/ci/corpus-baseline/**"
-      - "scripts/ci/corpus-baseline-tessdata.sh"
-      - "scripts/ci/corpus-reach.py"
-      - "scripts/ci/test_corpus_*.py"
-      # The gitlink selects which corpus pages the suites fetch (through corpus.lock.json), so a
-      # pin bump changes what the regression page suite verifies. ~keep
-      - "test_documents"
   workflow_dispatch:
-    inputs:
-      python_callback_smoke:
-        description: Build a Python wheel and test OCR callback exceptions
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-focused-pr-${{ github.ref }}-${{ inputs.python_callback_smoke && 'python' || 'regressions' }}
-  # A push never cancels a running one; only a manual dispatch does. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
-
 env:
+  SOURCE_SHA: 438dd4d67dd5890833074f8532a990db2511ee22
+  TEST_SHA: b705aa79bae25f2ce6dae4cfddcd8abbdddddf4e
+  EXPECTED_TREE: 2bfc884ed55b744823382f2fa3b85619f4d4f2df
   CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_DEV_DEBUG: "0"
-  CARGO_PROFILE_TEST_DEBUG: "0"
-  RUST_BACKTRACE: short
+  CARGO_BUILD_JOBS: "2"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
   RUST_MIN_STACK: "16777216"
   OMP_THREAD_LIMIT: "1"
   HF_HUB_OFFLINE: "1"
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
-  python-callback-smoke:
-    if: github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' && inputs.python_callback_smoke
-    name: Python OCR callback smoke
+  native-tests:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5742-native-python-test-repair'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TEST_SHA }}
+          path: proof-tests
+          sparse-checkout: packages/python/tests
+          persist-credentials: false
+
+      - name: Materialize the exact PR test projection
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C proof-tests rev-parse HEAD)" = "$TEST_SHA"
+          for test_case in test_exception_families.py test_ocr_callback_exceptions.py; do
+            file="packages/python/tests/$test_case"
+            cp "proof-tests/$file" "$file"
+            git add -- "$file"
+          done
+          test "$(git write-tree)" = "$EXPECTED_TREE"
 
       - uses: xberg-io/actions/setup-rust@v1
         with:
@@ -102,495 +65,75 @@ jobs:
 
       - uses: ./.github/actions/install-system-deps
 
-      - name: Set up ONNX Runtime for the Python wheel
-        uses: ./.github/actions/setup-onnx-runtime
+      - uses: ./.github/actions/setup-onnx-runtime
         with:
           dest-dir: crates/xberg-py
           verify-linux-archive: true
 
-      - name: Build and test the wheel
+      - name: Build the native wheel and verify the binding tests
         shell: bash
         env:
-          CARGO_BUILD_JOBS: "2"
-          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-          CARGO_PROFILE_RELEASE_LTO: "off"
-          CARGO_PROFILE_RELEASE_DEBUG: "0"
           TESSDATA_PREFIX: /usr/share/tesseract-ocr/5/tessdata
         run: |
           set -euo pipefail
           export LD_LIBRARY_PATH="/usr/local/lib:${LD_LIBRARY_PATH:-}"
-          mise run python:callback:smoke
-
-  licenses:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-    name: Shipped license graphs
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          submodules: false
-      - name: Setup Rust for cargo metadata
-        uses: xberg-io/actions/setup-rust@v1
-        with:
-          disable-cache: "true"
-          use-sccache: "false"
-          install-llvm-cov: "false"
-      - name: Install cargo-deny
-        uses: xberg-io/actions/setup-mise@v1
-        with:
-          install-args: cargo-deny
-      - name: Check every shipped graph against deny.toml
-        run: mise run rust:check:licenses
-      # The same graphs the license gate audits feed the notice bundle; a dependency bump that
-      # changes licenses must regenerate it rather than ship the previous release's notices.
-      - name: Check the third-party notice bundle is current
-        run: mise run notices:check
-
-  regressions:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.python_callback_smoke)) }}
-    name: Focused ${{ matrix.suite }}
-    runs-on: ubuntu-latest
-    # pdf-ocr took 36 and over 40 minutes on the v1.4.2 release commits. ~keep
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        suite:
-          [
-            pdf-ocr,
-            office-pages,
-            api-jobs,
-            nli,
-            pdf-table-paint,
-            pdf-direct-rgb-budget,
-            pdf-regression-pages,
-            pdf-regression-pages-ocr,
-          ]
-        # ~keep The public test documents a suite reads. A suite that names some gets the test_documents
-        # submodule, because the fetch action reads test_documents/corpus.lock.json from it.
-        include:
-          - suite: pdf-ocr
-            documents: |
-              pdf/regression_pages/nist-sp811-2008-p7.pdf
-              pdf/regression_pages/irs-fw9--2024-p1.pdf
-              pdf/a_course_in_machine_learning_ciml_v0_9_all.pdf
-              pdf/with_images.pdf
-              pdf_scanned/docling_scanned.pdf
-          - suite: office-pages
-            documents: |
-              docx/budget_fy2027_memo.docx
-              docx/docx_tables.docx
-              docx/test_emf_docx.docx
-              docx/unit_test_headers.docx
-              docx/word_sample.docx
-              vendored/docling/docx/table_with_equations.docx
-              pptx/powerpoint_sample.pptx
-          - suite: pdf-regression-pages
-            documents: |
-              pdf/regression_pages/**
-          - suite: pdf-regression-pages-ocr
-            documents: |
-              pdf/regression_pages/**
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-          submodules: ${{ matrix.documents != '' }}
-
-      - name: Fetch the public test documents of the suite
-        if: matrix.documents != ''
-        uses: xberg-io/actions/fetch-test-documents@v1
-        with:
-          include: ${{ matrix.documents }}
-          cache: "false"
-
-      - name: Verify NIST input for the public Type0 target
-        if: matrix.suite == 'pdf-ocr'
-        shell: bash
-        run: |
-          nist_fixture="$GITHUB_WORKSPACE/test_documents/pdf/regression_pages/nist-sp811-2008-p7.pdf"
-          printf '%s  %s\n' 71c2a76af332a9b796899a78e99ce2d835026d624048cf239069276fcacce79b \
-            "$nist_fixture" | sha256sum --check
-          printf 'XBERG_NIST_FIXTURE=%s\n' "$nist_fixture" >> "$GITHUB_ENV"
-
-      - uses: xberg-io/actions/setup-rust@v1
-        with:
-          disable-cache: "true"
-          use-sccache: "false"
-          install-llvm-cov: "false"
-
-      - uses: xberg-io/actions/setup-mise@v1
-        with:
-          install: ${{ matrix.suite == 'nli' && 'true' || 'false' }}
-          install-args: cargo-deny
-          cache: "false"
-
-      - name: Setup ONNX Runtime for NLI admission tests
-        if: matrix.suite == 'nli'
-        uses: ./.github/actions/setup-onnx-runtime
-        with:
-          verify-linux-archive: "true"
-
-      - name: Setup ONNX Runtime for PDF table paint tests
-        if: matrix.suite == 'pdf-table-paint' || matrix.suite == 'pdf-direct-rgb-budget' || matrix.suite == 'pdf-regression-pages-ocr'
-        uses: ./.github/actions/setup-onnx-runtime
-        with:
-          verify-linux-archive: "true"
-
-      - name: Stage the layout models for the layout test suites
-        if: matrix.suite == 'pdf-direct-rgb-budget' || matrix.suite == 'pdf-regression-pages-ocr'
-        uses: ./.github/actions/setup-layout-models
-
-      - name: Check that a partial or corrupt layout model cache fails the suite
-        if: matrix.suite == 'pdf-regression-pages-ocr'
-        run: bash scripts/ci/rust/test-verify-layout-models.sh
-
-      - name: Install OCR build dependencies and pinned English data
-        if: matrix.suite == 'pdf-ocr' || matrix.suite == 'pdf-direct-rgb-budget' || matrix.suite == 'pdf-regression-pages-ocr'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake libicu-dev libjpeg-dev libpng-dev libtiff-dev pkg-config zlib1g-dev
-          tessdata="$RUNNER_TEMP/xberg-focused-tessdata"
-          mkdir -p "$tessdata"
-          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
-            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
-            --output "$tessdata/eng.traineddata"
-          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
-            "$tessdata/eng.traineddata" | sha256sum --check
-          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
-
-      - name: Run exact regression tests
-        shell: bash
-        env:
-          FOCUSED_SUITE: ${{ matrix.suite }}
-        run: |
-          if [ "$FOCUSED_SUITE" = nli ]; then
-            mise run nli:ci
-          else
-            mise run rust:test:focused-pr "$FOCUSED_SUITE"
-          fi
-
-      - name: Verify sparse glyph OCR with the implicit Paddle fallback enabled
-        if: matrix.suite == 'pdf-ocr'
-        run: mise run rust:test:focused-pr pdf-sparse-paddle
-
-      - name: Verify Khmer recovery with the implicit Paddle fallback enabled
-        if: matrix.suite == 'pdf-ocr'
-        shell: bash
-        run: |
-          set -euo pipefail
-          features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract"
-          route="extractors::pdf::ocr::tests::tests::per_page_pipeline_routes"
-          route+="::implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes"
-          cargo test --locked -p xberg --no-default-features --features "$features" --lib \
-            -- --exact "$route" --color never 2>&1 | tee "$RUNNER_TEMP/khmer-paddle-route.log"
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/khmer-paddle-route.log"
-          name="paddle_enabled_pdf_keeps_khmer_from_its_detached_tesseract_read"
-          cargo test --locked -p xberg --no-default-features --features "$features" --test pdf_khmer_minority_2826 \
-            -- --exact "$name" --color never 2>&1 | tee "$RUNNER_TEMP/khmer-paddle-output.log"
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/khmer-paddle-output.log"
-
-      - name: Verify layer-token recovery with the implicit Paddle fallback enabled
-        if: matrix.suite == 'pdf-ocr'
-        shell: bash
-        run: |
-          set -euo pipefail
-          features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract"
-          name="the_mixed_route_keeps_the_layer_tokens_of_its_ocr_page"
-          args=(test --locked -p xberg --no-default-features --features "$features" --test ocr_layer_tokens_2952)
-          cargo "${args[@]}" -- --exact "$name" --list --color never 2>&1 | tee "$RUNNER_TEMP/layer-token-list.log"
-          grep -Fx "$name: test" "$RUNNER_TEMP/layer-token-list.log"
-          grep -Fx '1 test, 0 benchmarks' "$RUNNER_TEMP/layer-token-list.log"
-          cargo "${args[@]}" -- --exact "$name" --color never 2>&1 | tee "$RUNNER_TEMP/layer-token-run.log"
-          grep -Fx "test $name ... ok" "$RUNNER_TEMP/layer-token-run.log"
-          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/layer-token-run.log"
-
-      - name: Verify default-route Khmer number recovery and refusals
-        if: matrix.suite == 'pdf-ocr'
-        shell: bash
-        run: |
-          set -euo pipefail
-          source scripts/lib/tessdata.sh
-          export XBERG_2408_KHM_MODEL="$RUNNER_TEMP/xberg-focused-khm/khm.traineddata"
-          mkdir -p "$(dirname "$XBERG_2408_KHM_MODEL")"
-          download_traineddata khm "$XBERG_2408_KHM_MODEL" \
-            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/khm.traineddata
-          printf '%s  %s\n' 47f110575341b322052f3becbefee61a3ecf1ef549352b5d4d33d28afe30d099 \
-            "$XBERG_2408_KHM_MODEL" | sha256sum --check
-          features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract"
-          args=(test --locked -p xberg --no-default-features --features "$features" --test pdf_khmer_number_2408)
-          for name in recovers_the_painted_zero_once_at_its_source_position \
-            provisioned_recognition_still_refuses_false_native_digits \
-            provisioned_recognition_refuses_painted_latin_lookalikes; do
-            cargo "${args[@]}" -- --exact "$name" --ignored --list --color never 2>&1 | tee "$RUNNER_TEMP/$name-list.log"
-            grep -Fx "$name: test" "$RUNNER_TEMP/$name-list.log"
-            grep -Fx '1 test, 0 benchmarks' "$RUNNER_TEMP/$name-list.log"
-            cargo "${args[@]}" -- --exact "$name" --ignored --color never 2>&1 | tee "$RUNNER_TEMP/$name-run.log"
-            grep -Fx "test $name ... ok" "$RUNNER_TEMP/$name-run.log"
-            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$name-run.log"
-          done
-
-  # The word check of the nightly run, on the documents that the pushed commits can reach. It runs after the merge,
-  # like every job of this workflow. The reference is the newest live corpus-words artifact of main. ~keep
-  corpus-words:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-          (github.event_name == 'push' ||
-          (github.event_name == 'workflow_dispatch' && !inputs.python_callback_smoke)) }}
-    name: Word check of the changed formats
-    runs-on: ubuntu-latest
-    # The full check reads every document in one process, where the nightly run uses two shards. ~keep
-    timeout-minutes: 240
-    # A step with no shell runs as `bash -e` without pipefail, so a failed command before a pipe would pass. ~keep
-    defaults:
-      run:
-        shell: bash
-    # The job downloads the artifact of a nightly run, which needs actions: read. ~keep
-    permissions:
-      actions: read
-      contents: read
-    # The report job runs only when a selection ran the check, and it names the step that failed: no findings file
-    # after a failed build is a build failure, not a lost shard. ~keep
-    outputs:
-      run: ${{ steps.select.outputs.run }}
-      build: ${{ steps.build.outcome }}
-      read: ${{ steps.read.outcome }}
-    steps:
-      # The push range can hold several commits, so the history is fetched in full. ~keep
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          submodules: recursive
-
-      - uses: xberg-io/actions/setup-rust@v1
-        with:
-          cache-key-prefix: rust-corpus-baseline-cli
-          use-sccache: "true"
-          install-llvm-cov: "false"
-
-      - name: Test the map of the changed files to the formats
-        run: python3 -m unittest scripts/ci/test_corpus_reach.py
-
-      # No live artifact means no reference, and the selection then runs no check. A download that fails while the
-      # artifact is listed fails here, so a lost reference never passes in silence. ~keep
-      - name: Download the reference lists
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          pages="$(gh api --paginate --slurp "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100")"
-          run_id="$(jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
-            and .head_repository_id != null and .head_repository_id == .repository_id))]
-            | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty' <<<"$pages")"
-          if [ -z "$run_id" ] && jq -e 'any(.[].artifacts[]; .expired | not)' <<<"$pages" >/dev/null; then
-            echo "::error::Live corpus-words artifacts exist, but none is from main of this repository."
-            exit 1
-          fi
-          if [ -z "$run_id" ]; then
-            echo "No run on main holds a live corpus-words artifact, so there is no reference."
-            exit 0
-          fi
-          gh run download "$run_id" --name corpus-words --dir reference
-          test -s reference/manifest.tsv
-          test -s reference/commit.txt
-          echo "Reference: run $run_id, commit $(cat reference/commit.txt)"
-
-      # The range starts at the commit of the reference, the last commit that every document was read at. A newer push
-      # cancels the run of an older push, so a range that starts at the push itself would lose the commits of a
-      # cancelled run; this range holds them, and the newest run is never cancelled. A reference commit that the
-      # history lacks leaves no range that says what the push reached since that commit, so the job runs the full
-      # check against the reference. Without a reference nothing is compared, and the job runs no check. A
-      # reference commit that is not an ancestor of this commit,
-      # because a later run wrote it or it is of another line of history, runs no check: its lists are of
-      # another commit. Exit 1 of that question says no ancestor; any other status is an error of git and fails the
-      # step. Git writes the paths split by NUL and the selection splits them there, so each path arrives whole,
-      # whatever bytes it holds. A renamed file counts under both names. The selection also reads the extractor
-      # sources at the start of the range, so a format that a push removes from a list keeps its documents. ~keep
-      - name: Select the documents that the pushed commits reach
-        id: select
-        run: |
-          base="HEAD^1"
-          verdict=""
-          if git cat-file -e "$(cat reference/commit.txt 2>/dev/null)^{commit}" 2>/dev/null; then
-            base="$(cat reference/commit.txt)"
-            ancestor=0
-            git merge-base --is-ancestor "$base" HEAD || ancestor=$?
-            if [ "$ancestor" -eq 1 ]; then
-              echo "The reference is of commit $base, which is not an ancestor of this commit. No check."
-              verdict=none
-            elif [ "$ancestor" -ne 0 ]; then
-              echo "Git could not say whether commit $base is an ancestor of this commit: exit status $ancestor."
-              exit "$ancestor"
-            fi
-          elif [ -s reference/manifest.tsv ]; then
-            echo "The reference is of commit $(cat reference/commit.txt 2>/dev/null), which the history lacks."
-            echo "No range says what the push reached since then. Full check."
-            verdict=full
-          fi
-          if [ -z "$verdict" ]; then
-            echo "changed paths in $base..HEAD"
-            git diff -z --name-only --no-renames "$base" HEAD > changed.z
-            args=(select --repo . --changed-z changed.z --out selected.txt --include-out include.txt --base-rev "$base")
-            if [ -s reference/manifest.tsv ]; then args+=(--reference reference); fi
-            python3 scripts/ci/corpus-reach.py "${args[@]}" | tee select.log
-            verdict="$(sed -n 's/^SELECT \([a-z]*\).*/\1/p' select.log)"
-          fi
-          test -n "$verdict"
-          run=false
-          if [ "$verdict" != none ] && [ -s reference/manifest.tsv ]; then run=true; fi
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          venv="$work/venv"
+          status=0
           {
-            echo "verdict=$verdict"
-            echo "run=$run"
-            delimiter="include_$(openssl rand -hex 12)"
-            echo "include<<$delimiter"
-            if [ "$verdict" = some ]; then cat include.txt; fi
-            echo "$delimiter"
-          } >> "$GITHUB_OUTPUT"
-          echo "verdict: $verdict, run: $run"
+            UV_PROJECT_ENVIRONMENT="$venv" uv sync --locked --only-dev --no-install-project --no-install-workspace &&
+            (cd packages/python && "$venv/bin/maturin" build --locked --compatibility linux --interpreter "$venv/bin/python" --out "$work/wheels")
+          } >"$work/build.log" 2>&1 || status=$?
+          echo "python_native_build_exit=$status"
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          set -- "$work"/wheels/*.whl
+          test "$#" -eq 1
+          test -f "$1"
+          uv pip install --python "$venv/bin/python" --no-deps "$1" >"$work/install.log" 2>&1
+          result="$work/counts"
+          XBERG_PYTHON_TEST_COUNTS="$result" "$venv/bin/python" -I - >"$work/test.log" 2>&1 <<'PYTEST' || status=$?
+          from importlib.machinery import ExtensionFileLoader
+          from pathlib import Path
+          import os
+          import sys
 
-      - uses: ./.github/actions/install-system-deps
-        if: steps.select.outputs.run == 'true'
+          import pytest
+          import xberg._xberg as native
 
-      - name: Setup ONNX Runtime
-        if: steps.select.outputs.run == 'true'
-        uses: ./.github/actions/setup-onnx-runtime
-        with:
-          dest-dir: ort-libs
+          if not isinstance(native.__loader__, ExtensionFileLoader):
+              raise SystemExit(2)
+          if not Path(native.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+              raise SystemExit(2)
 
-      - name: Build the release CLI
-        id: build
-        if: steps.select.outputs.run == 'true'
-        run: cargo build --locked --release -p xberg-cli
+          class Counts:
+              collected = 0
+              passed = 0
 
-      # The binary finds its ONNX Runtime beside itself, so both travel in one folder. ~keep
-      - name: Stage the CLI
-        if: steps.select.outputs.run == 'true'
-        run: |
-          mkdir cli
-          cp target/release/xberg cli/
-          cp ort-libs/libonnxruntime*.so* cli/
+              def pytest_collection_finish(self, session):
+                  self.collected = len(session.items)
 
-      - name: Fetch the selected test documents
-        if: steps.select.outputs.run == 'true' && steps.select.outputs.verdict == 'some'
-        uses: xberg-io/actions/fetch-test-documents@v1
-        with:
-          include: ${{ steps.select.outputs.include }}
-          cache: "false"
+              def pytest_runtest_logreport(self, report):
+                  if report.when == "call" and report.passed and not hasattr(report, "wasxfail"):
+                      self.passed += 1
 
-      - name: Fetch every test document
-        if: steps.select.outputs.run == 'true' && steps.select.outputs.verdict == 'full'
-        uses: xberg-io/actions/fetch-test-documents@v1
-
-      # The libraries are checked on the runner that runs the CLI. ~keep
-      - name: Check the libraries of the CLI
-        if: steps.select.outputs.run == 'true'
-        run: |
-          chmod +x cli/xberg
-          ldd cli/xberg | tee ldd.log
-          if grep -qF 'not found' ldd.log; then exit 1; fi
-
-      # The code extractor refuses an uncached grammar in offline mode, and the corpus holds source files. The grammar
-      # downloader needs the network and keeps its cache for the read step below. ~keep
-      - name: Warm the tree-sitter grammars
-        if: steps.select.outputs.run == 'true'
-        env:
-          HF_HUB_OFFLINE: ""
-        run: cli/xberg tree-sitter download --all
-
-      - name: Stage the pinned Tesseract data
-        if: steps.select.outputs.run == 'true'
-        run: |
-          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
-          echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
-
-      # The run reads the text layer of a PDF with pdftotext and detects the encoding of a text file with the pinned
-      # charset-normalizer, to grade a lost word against them. ~keep
-      - name: Install pdftotext and the encoding detector
-        if: steps.select.outputs.run == 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends poppler-utils
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
-            -r scripts/ci/corpus-baseline/python-requirements.txt
-          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-
-      # With a selection the run reads the listed documents only, and its own floors count them: a missing file, a
-      # document that does not read and a shrunk list each fail the run. ~keep
-      - name: Read the documents and compare them with the reference
-        id: read
-        if: steps.select.outputs.run == 'true'
-        env:
-          VERDICT: ${{ steps.select.outputs.verdict }}
-        run: |
-          on_disk="$(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
-          echo "documents on disk: $on_disk"
-          test "$on_disk" -gt 0
-          args=(--exe cli/xberg --root test_documents --out "$RUNNER_TEMP/words"
-            --reference reference --jobs "$(nproc)")
-          if [ "$VERDICT" = some ]; then args+=(--only selected.txt); fi
-          python3 scripts/ci/corpus-baseline.py run "${args[@]}"
-
-      # A run step that failed on a lost word wrote its findings first, and the report needs those most. ~keep
-      - name: Upload the findings
-        if: ${{ always() && steps.select.outputs.run == 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: corpus-findings-part-0
-          path: ${{ runner.temp }}/words
-          retention-days: 1
-          if-no-files-found: ignore
-
-  # The only job of this workflow that writes to GitHub. It runs after a red word check too, because a lost word is
-  # what it reports. It runs for every push that read documents, whether it selected some or read the full corpus.
-  # Every push report only adds, whatever its scope: it files new groups, and the nightly report updates and closes.
-  # A push never comments on or closes existing groups or run issues. It shares its queue with the nightly
-  # report. ~keep
-  corpus-report:
-    if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-      github.event_name == 'push' && needs.corpus-words.outputs.run == 'true' &&
-      (needs.corpus-words.result == 'success' || needs.corpus-words.result == 'failure') }}
-    needs: [corpus-words]
-    name: File the word regressions of the push
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      actions: read # the report reads the creation time of the run, which names the night
-      contents: read
-      issues: write
-    concurrency:
-      group: corpus-regression-report
-      cancel-in-progress: false
-      queue: max
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          submodules: false
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: corpus-findings-part-*
-          path: parts
-
-      - name: File, update and close the issues of the word regressions
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_OUTCOME: ${{ needs.corpus-words.outputs.build }}
-          READ_OUTCOME: ${{ needs.corpus-words.outputs.read }}
-        run: |
-          shopt -s nullglob
-          python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
-            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --build-outcome "$BUILD_OUTCOME" --read-outcome "$READ_OUTCOME" --expect 1 parts/*
+          counts = Counts()
+          tests = [
+              "packages/python/tests/test_exception_families.py",
+              "packages/python/tests/test_ocr_callback_exceptions.py",
+              "packages/python/tests/test_options_keyword_only.py",
+          ]
+          status = pytest.main(["-c", "e2e/python/pyproject.toml", *tests], plugins=[counts])
+          Path(os.environ["XBERG_PYTHON_TEST_COUNTS"]).write_text(
+              f"python_native_tests_collected={counts.collected} python_native_tests_passed={counts.passed}{chr(10)}",
+              encoding="utf-8",
+          )
+          raise SystemExit(int(status != pytest.ExitCode.OK or (counts.collected, counts.passed) != (11, 11)))
+          PYTEST
+          echo "python_native_test_exit=$status"
+          if [ -f "$result" ]; then
+            grep -Ex 'python_native_tests_collected=[0-9]+ python_native_tests_passed=[0-9]+' "$result"
+          fi
+          test "$status" -eq 0
