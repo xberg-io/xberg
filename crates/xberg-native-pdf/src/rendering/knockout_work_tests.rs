@@ -286,6 +286,7 @@ fn planned_work_is_committed_only_after_successful_native_admission() {
 }
 
 fn blended_form_result(knockout: bool, nested: bool, headroom: u64) -> (Vec<u8>, Vec<u8>) {
+    use super::super::OpEnv;
     use crate::content::GraphicsState;
     use crate::object::{Object, ObjectRef};
     use crate::rendering::sidecar::CmykSidecar;
@@ -325,10 +326,12 @@ fn blended_form_result(knockout: bool, nested: bool, headroom: u64) -> (Vec<u8>,
             &mut pixmap,
             &dict,
             if nested { b"/Fm Do" } else { body.as_bytes() },
-            tiny_skia::Transform::identity(),
-            &doc,
-            0,
-            &resources,
+            OpEnv {
+                base_transform: tiny_skia::Transform::identity(),
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+            },
             Some(super::super::group_compositing::FormInvocation {
                 gs: &gs,
                 clip: None,

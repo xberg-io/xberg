@@ -1980,24 +1980,11 @@ impl PageRenderer {
     fn render_form_xobject(
         &mut self,
         pixmap: &mut Pixmap,
-        dict: &std::collections::HashMap<String, Object>,
+        dict: &HashMap<String, Object>,
         data: &[u8],
-        parent_transform: Transform,
-        doc: &PdfDocument,
-        page_num: usize,
-        parent_resources: &Object,
+        env: OpEnv<'_>,
     ) -> Result<()> {
-        self.render_form_xobject_with_invocation(
-            pixmap,
-            dict,
-            data,
-            parent_transform,
-            doc,
-            page_num,
-            parent_resources,
-            None,
-            true,
-        )
+        self.render_form_xobject_with_invocation(pixmap, dict, data, env, None, true)
     }
 
     /// Draws an annotation appearance stream. Its `/BBox` is not applied as a clip: §12.5.5 scales
@@ -2006,41 +1993,24 @@ impl PageRenderer {
     fn render_form_xobject_unclipped(
         &mut self,
         pixmap: &mut Pixmap,
-        dict: &std::collections::HashMap<String, Object>,
+        dict: &HashMap<String, Object>,
         data: &[u8],
-        parent_transform: Transform,
-        doc: &PdfDocument,
-        page_num: usize,
-        parent_resources: &Object,
+        env: OpEnv<'_>,
     ) -> Result<()> {
-        self.render_form_xobject_with_invocation(
-            pixmap,
-            dict,
-            data,
-            parent_transform,
-            doc,
-            page_num,
-            parent_resources,
-            None,
-            false,
-        )
+        self.render_form_xobject_with_invocation(pixmap, dict, data, env, None, false)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_form_xobject_with_invocation(
         &mut self,
         pixmap: &mut Pixmap,
         dict: &HashMap<String, Object>,
         data: &[u8],
-        parent_transform: Transform,
-        doc: &PdfDocument,
-        page_num: usize,
-        parent_resources: &Object,
+        env: OpEnv<'_>,
         invocation: Option<FormInvocation<'_>>,
         clip_to_bbox: bool,
     ) -> Result<()> {
         // A form may name itself, directly or through a cycle; the depth bound ends the recursion. ~keep
-        let max_form_depth = doc.limits().max_form_depth;
+        let max_form_depth = env.doc.limits().max_form_depth;
         if self.form_depth >= max_form_depth {
             crate::diagnostics::diag_warn!(
                 "Form XObject nesting reached max_form_depth={max_form_depth}; skipping this form"
@@ -2049,34 +2019,26 @@ impl PageRenderer {
         }
         self.knockout_resources.form()?;
         self.form_depth += 1;
-        let result = self.render_form_xobject_nested(
-            pixmap,
-            dict,
-            data,
-            parent_transform,
-            doc,
-            page_num,
-            parent_resources,
-            invocation,
-            clip_to_bbox,
-        );
+        let result = self.render_form_xobject_nested(pixmap, dict, data, env, invocation, clip_to_bbox);
         self.form_depth -= 1;
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_form_xobject_nested(
         &mut self,
         pixmap: &mut Pixmap,
         dict: &HashMap<String, Object>,
         data: &[u8],
-        parent_transform: Transform,
-        doc: &PdfDocument,
-        page_num: usize,
-        parent_resources: &Object,
+        env: OpEnv<'_>,
         invocation: Option<FormInvocation<'_>>,
         clip_to_bbox: bool,
     ) -> Result<()> {
+        let OpEnv {
+            base_transform: parent_transform,
+            doc,
+            page_num,
+            resources: parent_resources,
+        } = env;
         let _nested_form = if self.knockout_resources.active() {
             Some(self.knockout_resources.reserve(Some(0))?)
         } else {
@@ -3212,10 +3174,12 @@ impl PageRenderer {
             &mut mask_pixmap,
             &form_dict,
             &form_data,
-            base_transform,
-            doc,
-            page_num,
-            &form_resources_obj,
+            OpEnv {
+                base_transform,
+                doc,
+                page_num,
+                resources: &form_resources_obj,
+            },
         );
         self.soft_mask_depth -= 1;
         self.knockout_shape = saved_shape;
@@ -3432,10 +3396,12 @@ impl PageRenderer {
                                     pixmap,
                                     &dict,
                                     &ap_data,
-                                    annot_transform,
-                                    doc,
-                                    page_num,
-                                    &Object::Dictionary(std::collections::HashMap::new()),
+                                    OpEnv {
+                                        base_transform: annot_transform,
+                                        doc,
+                                        page_num,
+                                        resources: &Object::Dictionary(HashMap::new()),
+                                    },
                                 )?;
 
                                 self.fonts = old_fonts;
