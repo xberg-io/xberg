@@ -2,6 +2,12 @@
 
 use super::*;
 
+struct ProcessPathState {
+    source: Option<(f32, f32, f32, f32)>,
+    opacity: f32,
+    overprint: bool,
+}
+
 impl PageRenderer {
     pub(super) fn paint_mask_snapshots(
         &mut self,
@@ -1683,15 +1689,17 @@ impl PageRenderer {
         fill_side: bool,
         bounds: Option<PixelRect>,
     ) -> Result<Option<GroupPathSnapshot>> {
-        let (source, _, overprint) = Self::process_path_state(gs, fill_side);
+        let state = Self::process_path_state(gs, fill_side);
         if !self.knockout_resources.active()
             || self.cmyk_sidecar.is_none()
-            || overprint
+            || state.overprint
             || doc.output_intent_cmyk_profile().is_some()
         {
             return Ok(None);
         }
-        let (c, m, y, k) = source.unwrap_or_else(|| self.resolve_rgb_paint_to_cmyk(gs, doc, fill_side));
+        let (c, m, y, k) = state
+            .source
+            .unwrap_or_else(|| self.resolve_rgb_paint_to_cmyk(gs, doc, fill_side));
         let workspace = self.knockout_resources.reserve(Some(pixmap.data().len() / 4))?;
         let alpha = RegionSnapshot::alpha(pixmap, self.snapshot_bounds(pixmap.width(), pixmap.height(), bounds));
         #[cfg(test)]
@@ -1704,11 +1712,19 @@ impl PageRenderer {
         }))
     }
 
-    pub(super) fn process_path_state(gs: &GraphicsState, fill_side: bool) -> (Option<(f32, f32, f32, f32)>, f32, bool) {
+    fn process_path_state(gs: &GraphicsState, fill_side: bool) -> ProcessPathState {
         if fill_side {
-            (gs.fill_color_cmyk, gs.fill_alpha, gs.fill_overprint)
+            ProcessPathState {
+                source: gs.fill_color_cmyk,
+                opacity: gs.fill_alpha,
+                overprint: gs.fill_overprint,
+            }
         } else {
-            (gs.stroke_color_cmyk, gs.stroke_alpha, gs.stroke_overprint)
+            ProcessPathState {
+                source: gs.stroke_color_cmyk,
+                opacity: gs.stroke_alpha,
+                overprint: gs.stroke_overprint,
+            }
         }
     }
 
@@ -1720,7 +1736,7 @@ impl PageRenderer {
         gs: &GraphicsState,
         fill_side: bool,
     ) {
-        let (_, opacity, _) = Self::process_path_state(gs, fill_side);
+        let opacity = Self::process_path_state(gs, fill_side).opacity;
         let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
             return;
         };

@@ -35,6 +35,9 @@ use crate::color::{
 use crate::document::PdfDocument;
 use crate::object::Object;
 
+type IccCacheEntries<Key, Value> = RefCell<HashMap<Key, Option<Arc<Value>>>>;
+type CmykRetargetKey = ((u8, usize, u64), (u8, usize, u64), RenderingIntent);
+
 /// Per-page cache of compiled qcms transforms.
 ///
 /// The cache is n_components-agnostic at the storage level: its key is
@@ -99,7 +102,7 @@ pub(crate) struct IccTransformCache {
     /// §11.3.4 is the per-pixel computation that runs inside it).
     /// Built on miss (lcms2 builds only — qcms returns `None`); cached
     /// for the page lifetime.
-    srgb_to_cmyk_entries: RefCell<HashMap<(u64, RenderingIntent), Option<Arc<SrgbToCmykTransform>>>>,
+    srgb_to_cmyk_entries: IccCacheEntries<(u64, RenderingIntent), SrgbToCmykTransform>,
     /// CMYK → CMYK retarget transforms keyed by `(src_fingerprint,
     /// dst_fingerprint, intent)` where each fingerprint is
     /// `(n_components, byte_len, content_hash)`. The wider key (vs the
@@ -113,12 +116,11 @@ pub(crate) struct IccTransformCache {
     /// per paint by `try_retarget_cmyk_via_embedded_profile`); without
     /// the cache, each paint re-parses the OutputIntent + embedded
     /// profile and rebuilds the lcms2 CLUT.
-    cmyk_retarget_entries:
-        RefCell<HashMap<((u8, usize, u64), (u8, usize, u64), RenderingIntent), Option<Arc<CmykRetargetTransform>>>>,
+    cmyk_retarget_entries: IccCacheEntries<CmykRetargetKey, CmykRetargetTransform>,
     /// Embedded `/ICCBased` profiles keyed by their stream reference and declared `/N`. Without
     /// it the resolver decodes and parses the profile stream for every colour it converts, which
     /// a table of 256 Separation tints repeats 256 times.
-    profiles: RefCell<HashMap<(crate::object::ObjectRef, i64), Option<Arc<IccProfile>>>>,
+    profiles: IccCacheEntries<(crate::object::ObjectRef, i64), IccProfile>,
     /// The document's cache behind this per-page one, so a second page does not compile the same
     /// transform or decode the same profile again. Set for the page being rendered.
     document: RefCell<Option<Arc<DocumentIccCache>>>,

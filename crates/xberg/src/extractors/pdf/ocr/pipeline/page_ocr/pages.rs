@@ -4,15 +4,21 @@
 #![allow(unused_mut, unused_imports, unused_variables)]
 
 use super::super::*;
+use super::document::page_read_dimensions;
 use super::*;
 use std::sync::Arc;
 
+#[path = "pages/backend_failure.rs"]
+mod backend_failure;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 #[path = "pages/layout_tables.rs"]
 mod layout_tables;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pages/native_evidence.rs"]
 mod native_evidence;
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", not(feature = "layout-detection")))]
+#[path = "pages/paragraph_filtering.rs"]
+mod paragraph_filtering;
 #[path = "pages/primary_tables.rs"]
 mod primary_tables;
 use primary_tables::{PrimaryTableFrame, PrimaryTableSetup, prepare_primary_tables};
@@ -303,7 +309,7 @@ impl PageOcrContext<'_> {
         if let Some(read) = ocr_result.retained_hocr_read.as_ref() {
             tracing::trace!(total_pages, has_stored_scan, tall_source_used,
                 raw_frame = ocr_result.raw_ocr_source_frame.is_some(),
-                frame = ?super::document::processed_ocr_layout_dimensions(&ocr_result.metadata),
+                frame = ?page_read_dimensions(&ocr_result),
                 read_frame = ?read.dimensions,
                 owners = ocr_result.ocr_internal_document.as_ref()
                     .is_some_and(|doc| read.matches(&read.transcript, read.dimensions, doc)),
@@ -313,7 +319,7 @@ impl PageOcrContext<'_> {
         if total_pages == 1
             && ocr_result.raw_ocr_source_frame.is_none()
             && let Some(read) = ocr_result.retained_hocr_read.take()
-            && let Some(frame) = super::document::processed_ocr_layout_dimensions(&ocr_result.metadata)
+            && let Some(frame) = page_read_dimensions(&ocr_result)
             && let Some(doc) = ocr_result.ocr_internal_document.as_ref()
             && read.matches(&read.transcript, frame, doc)
         {
@@ -499,7 +505,7 @@ impl PageOcrContext<'_> {
                 && ocr_result.ocr_internal_document.as_ref().is_some_and(|doc| {
                     doc.ocr_text_claimed_by_tables && doc.elements.is_empty() && doc.tables.is_empty()
                 })
-                && let Some(processed) = super::document::processed_ocr_layout_dimensions(&ocr_result.metadata)
+                && let Some(processed) = page_read_dimensions(&ocr_result)
             {
                 // The raw path rewrites the processed dimensions to render size. The certified
                 // orientation path already rescales its tables but leaves the text frame alone. ~keep
@@ -561,9 +567,9 @@ impl PageOcrContext<'_> {
             }
         }
         let has_ocr_structure = crate::extraction::derive::has_ocr_structure(&ocr_result);
+        let page_read_frame = page_read_dimensions(&ocr_result);
         if let Some(document) = ocr_result.ocr_internal_document.as_mut().filter(|_| has_ocr_structure) {
-            let (width, height) =
-                resolved_ocr_layout_dimensions(&ocr_result.metadata, encoded_batch[offset].2, encoded_batch[offset].3);
+            let (width, height) = page_read_frame.unwrap_or((encoded_batch[offset].2, encoded_batch[offset].3));
             let outcome =
                 super::document::filter_structured_ocr_page_by_page_margins(document, height as f32, page_margins);
             if outcome.removed {
@@ -686,13 +692,9 @@ impl PageOcrContext<'_> {
         }
 
         if !ocr_result.ocr_elements.is_empty() {
+            let layout_height = page_read_frame.map_or(encoded_batch[offset].3, |(_, height)| height);
             let elems = &mut ocr_result.ocr_elements;
             let public_elements = {
-                let (_, layout_height) = resolved_ocr_layout_dimensions(
-                    &ocr_result.metadata,
-                    encoded_batch[offset].2,
-                    encoded_batch[offset].3,
-                );
                 let (public_elements, outcome) = public_ocr_elements_for_pdf_page(
                     elems,
                     base_ocr_config,
@@ -908,33 +910,18 @@ impl PageOcrContext<'_> {
         // its chance to recover it (#1444). Either way the failure is visible: a page
         // that vanishes silently is the defect this replaces.
         if let Some((backend_error, error)) = reads.errors[offset].take() {
-            let recovered = !ocr_result.content.trim().is_empty() || pages_with_recovered_xobject_payload[page_idx];
-            if !recovered && xobject_retry_ran_empty {
+            let report = backend_failure::report(
+                document_page_number,
+                error,
+                &ocr_result.content,
+                pages_with_recovered_xobject_payload[page_idx],
+                xobject_retry_ran_empty,
+            );
+            if report.empty_xobject_retry {
                 pages_with_empty_xobject_retry.push(document_page_number);
             }
-            let warning = crate::types::ProcessingWarning {
-                source: std::borrow::Cow::Borrowed("ocr"),
-                message: std::borrow::Cow::Owned(if recovered {
-                    let recovered_kind = if ocr_result.content.trim().is_empty() {
-                        "content"
-                    } else {
-                        "text"
-                    };
-                    format!(
-                        "OCR of page {} failed ({error}); its {recovered_kind} was recovered from the page's \
-                         embedded image XObjects instead.",
-                        document_page_number
-                    )
-                } else {
-                    unread_page_failure_message(document_page_number, &error, xobject_retry_ran_empty)
-                }),
-            };
-            pending_page_failure_warnings.push((page_idx, recovered, warning));
-            page_failures.push(crate::types::OcrPageFailure {
-                page: document_page_number,
-                error,
-                recovered,
-            });
+            pending_page_failure_warnings.push((page_idx, report.failure.recovered, report.warning));
+            page_failures.push(report.failure);
             page_backend_errors.push(backend_error);
         }
 
@@ -1008,7 +995,7 @@ impl PageOcrContext<'_> {
             let render_scaled_detection =
                 detection.map(|det| scale_detection_to_dimensions(det, ocr_render_width, ocr_render_height));
             let (ocr_layout_width, ocr_layout_height) =
-                resolved_ocr_layout_dimensions(&ocr_result.metadata, ocr_render_width, ocr_render_height);
+                page_read_dimensions(&ocr_result).unwrap_or((ocr_render_width, ocr_render_height));
             ocr_page_heights[page_idx] = ocr_layout_height as f32;
             let layout_paragraph_scale = layout_page_points
                 .filter(|_| ocr_layout_width > 0 && ocr_layout_height > 0)
@@ -1018,9 +1005,8 @@ impl PageOcrContext<'_> {
                 .map(|(_, sy)| sy)
                 .or(points_per_pixel_override)
                 .unwrap_or_else(|| ocr_points_per_pixel(lazy_pdf_render_state.as_ref(), page_idx, ocr_layout_height));
-            let ocr_scaled_detection = detection.map(|det| {
-                scale_detection_to_ocr_coordinates(det, &ocr_result.metadata, ocr_render_width, ocr_render_height)
-            });
+            let ocr_scaled_detection = detection
+                .map(|det| scale_detection_to_ocr_coordinates(det, &ocr_result, ocr_render_width, ocr_render_height));
             let recognized_tables = layout_tables::recognize(
                 &ocr_result,
                 render_scaled_detection,
@@ -1211,27 +1197,8 @@ impl PageOcrContext<'_> {
                     &mut paragraphs,
                     &recognized_tables.unrecognized_table_text,
                 );
-                apply_ocr_layout_content_filter(&mut paragraphs, config);
-                {
-                    let outcome =
-                        filter_ocr_paragraphs_by_page_margins(&mut paragraphs, ocr_layout_height as f32, page_margins);
-                    margin_filter_complete = !outcome.missing_geometry;
-                    // #1574: `page_margins` is now non-zero only when the caller set
-                    // `top_margin_fraction`/`bottom_margin_fraction` explicitly (defaults
-                    // resolve to 0.0, so this branch cannot fire on a default config). A
-                    // successful removal here is therefore the caller's own documented
-                    // filter working as configured -- the native-PDF span filter
-                    // (`extraction.rs`'s use of the same `PageMarginFractions`) emits no
-                    // warning for the identical case, and `diagnostics.rs`'s house rule is
-                    // to stay silent for a deliberate, documented filter unless the caller
-                    // could plausibly believe the content was extracted. It was not: the
-                    // caller asked for it to be removed. `outcome.missing_geometry` (the
-                    // capability gap where the filter could NOT run) is the one case that
-                    // still warns, below. ~keep
-                    if outcome.removed {
-                        margin_filtered_content = Some(ocr_paragraphs_plain_text(&paragraphs));
-                    }
-                }
+                (margin_filter_complete, margin_filtered_content) =
+                    paragraph_filtering::filter(&mut paragraphs, config, ocr_layout_height as f32, page_margins);
 
                 #[cfg(all(
                     feature = "ocr",
@@ -1304,7 +1271,7 @@ impl PageOcrContext<'_> {
         if let Some(ref ocr_doc) = ocr_result.ocr_internal_document {
             let ocr_render_width = encoded_batch[offset].2;
             let ocr_render_height = encoded_batch[offset].3;
-            let raster_px = resolved_ocr_layout_dimensions(&ocr_result.metadata, ocr_render_width, ocr_render_height);
+            let raster_px = page_read_dimensions(&ocr_result).unwrap_or((ocr_render_width, ocr_render_height));
             let ocr_layout_height = raster_px.1;
             ocr_page_heights[page_idx] = ocr_layout_height as f32;
             let points_per_pixel = detached_paragraph_scale
@@ -1322,15 +1289,9 @@ impl PageOcrContext<'_> {
                 (page_turns[page_idx] == 180).then_some(raster_px),
                 assemble,
             );
-            apply_ocr_layout_content_filter(&mut paragraphs, config);
-            {
-                let outcome =
-                    filter_ocr_paragraphs_by_page_margins(&mut paragraphs, ocr_layout_height as f32, page_margins);
-                margin_filter_complete = !outcome.missing_geometry;
-                if outcome.removed {
-                    margin_filtered_content = Some(ocr_paragraphs_plain_text(&paragraphs));
-                }
-            }
+            (margin_filter_complete, margin_filtered_content) =
+                paragraph_filtering::filter(&mut paragraphs, config, ocr_layout_height as f32, page_margins);
+
             {
                 paragraph_rasters[page_idx] = Some(raster_px);
                 // Both boxes come from this read at the same processed resolution.
@@ -1568,7 +1529,7 @@ impl PageOcrContext<'_> {
 }
 
 enum EmbeddedImageReadPlan {
-    Replace(EmbeddedImageReadReplacement),
+    Replace(Box<EmbeddedImageReadReplacement>),
     KeepPrimaryWithTables(String),
     KeepPrimary,
 }
@@ -1581,7 +1542,7 @@ impl EmbeddedImageReadPlan {
         read_is_noise: bool,
     ) -> Self {
         if !read_is_noise && should_adopt_xobject_retry_text(primary_text, &retry.text) {
-            Self::Replace(retry)
+            Self::Replace(Box::new(retry))
         } else if recovered_tables {
             Self::KeepPrimaryWithTables(retry.text_outside_tables)
         } else {
@@ -1618,6 +1579,8 @@ impl EmbeddedImageReadReplacement {
         // Structure and confidence from the replaced read do not describe the adopted text.
         read.ocr_internal_document = None;
         read.ocr_elements = Vec::new();
+        // Keep the published metadata, but the original raster no longer describes the selected text.
+        read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt::default());
         for key in [
             "mean_text_conf",
             "word_count",
@@ -1633,6 +1596,34 @@ mod embedded_image_read_tests {
     use super::*;
 
     #[test]
+    fn selected_page_geometry_prefers_its_native_frame_and_adapts_legacy_metadata() {
+        let mut selected = crate::types::ExtractedDocument::default();
+        crate::ocr_receipt::set_processed_size(&mut selected.metadata.additional, 100, 200);
+        assert_eq!(page_read_dimensions(&selected), Some((100, 200)));
+
+        selected.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            processed_size: Some((300, 400)),
+            psm: Some(6),
+        });
+        assert_eq!(page_read_dimensions(&selected), Some((300, 400)));
+        assert_eq!(
+            super::document::processed_ocr_layout_dimensions(&selected.metadata),
+            Some((100, 200))
+        );
+        let wire = serde_json::to_value(&selected).unwrap();
+        assert!(wire.get("ocr_read_receipt").is_none());
+        let decoded: crate::types::ExtractedDocument = serde_json::from_value(wire).unwrap();
+        assert_eq!(page_read_dimensions(&decoded), Some((100, 200)));
+
+        undo_upright_raster_correction(&mut selected, 90, 100, 200);
+        assert_eq!(page_read_dimensions(&selected), Some((400, 300)));
+        assert_eq!(
+            super::document::processed_ocr_layout_dimensions(&selected.metadata),
+            Some((400, 300))
+        );
+    }
+
+    #[test]
     fn replacement_swaps_page_structure_and_drops_primary_read_evidence() {
         for has_parsed_retry in [false, true] {
             let page_number = 3;
@@ -1646,8 +1637,13 @@ mod embedded_image_read_tests {
                 content: "old page".into(),
                 ocr_internal_document: Some(primary_doc.clone()),
                 ocr_elements: vec![crate::types::OcrElement::default()],
+                ocr_read_receipt: Some(crate::ocr_receipt::OcrReadReceipt {
+                    processed_size: Some((300, 400)),
+                    psm: Some(6),
+                }),
                 ..Default::default()
             };
+            crate::ocr_receipt::set_processed_size(&mut read.metadata.additional, 100, 200);
             for key in evidence_keys {
                 read.metadata.additional.insert(key.into(), 1.into());
             }
@@ -1678,6 +1674,11 @@ mod embedded_image_read_tests {
             assert_eq!(table_text.as_deref(), Some("recovered text"));
             assert!(read.ocr_internal_document.is_none());
             assert!(read.ocr_elements.is_empty());
+            assert_eq!(page_read_dimensions(&read), None);
+            assert_eq!(
+                super::document::processed_ocr_layout_dimensions(&read.metadata),
+                Some((100, 200))
+            );
             assert!(
                 evidence_keys
                     .iter()

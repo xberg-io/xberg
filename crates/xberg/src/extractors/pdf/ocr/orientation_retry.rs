@@ -20,6 +20,8 @@ use crate::security::SecurityLimits;
 use crate::table_core::{HocrWord, detect_rows, find_row_index};
 use crate::types::{BoundingBox, ExtractedDocument, OcrElement, OcrElementConfig, OcrElementLevel, Table};
 
+#[cfg(auto_rotate)]
+use super::document::page_read_dimensions;
 use super::document::processed_ocr_layout_dimensions;
 #[cfg(auto_rotate)]
 use super::document::resolved_ocr_correction_degrees;
@@ -880,7 +882,7 @@ fn table_matches_words(cells: &[Vec<String>], words: &[HocrWord], row_threshold:
 /// keeps its recognition frame.
 #[cfg(auto_rotate)]
 pub(super) fn scale_recovered_table_to_raster(result: &mut ExtractedDocument, raster: (u32, u32)) -> bool {
-    let Some((width, height)) = processed_ocr_layout_dimensions(&result.metadata) else {
+    let Some((width, height)) = page_read_dimensions(result) else {
         return false;
     };
     if !matches!(result.tables.len(), 1 | 2) {

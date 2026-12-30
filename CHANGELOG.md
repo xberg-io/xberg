@@ -797,13 +797,14 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **ocr:** Healthy scan retries attach list markers without reordering body words. Cached Tesseract reads use a new schema so earlier retries do not hide the fix. (#5740)
 - **python:** the Linux wheels carry each bundled native library once. They also shipped ONNX Runtime and the other
   bundled libraries a second time in a `xberg.libs/` directory that nothing loaded, 47 MB of the unpacked 1.5.5
   x86_64 wheel; removing it makes that wheel 18 MB smaller to download.
 - **packaging:** add missing MIT declarations to the Python package and LlamaIndex integration, include missing
   `LICENSE` files in affected packages, and fill in missing project links. The Apache-2.0 `xberg-gliner` crate gains
   a link to its API documentation (refs #5664).
-- **pdf:** with the native PDF backend, a `pdf_truncated` warning reports a PDF that stops before its end, as after an incomplete download, and a `pdf_unreadable_pages` warning names pages whose content stream is missing, cannot be decoded or ends early. Such pages used to lose text without a warning. The extracted text is unchanged.
+- **pdf:** with the native PDF backend, a `pdf_truncated` warning reports a PDF that stops before its end, as after an incomplete download, and a `pdf_unreadable_pages` warning names pages whose content stream is missing, cannot be decoded or ends early. Such pages used to lose text without a warning.
 - **sqlite:** `STORED` generated columns are extracted like ordinary columns instead of being left out silently, and a warning reports the `VIRTUAL` generated columns that are left out because they are not evaluated.
 - **pdf:** a number with two 1s side by side is no longer split where the font pulls the second 1 closer, as in PDFs printed from Chrome or Edge.
 - **csv:** the delimiter is found below title lines that hold no separator, so semicolon, tab or pipe data under a title is no longer split at its commas.

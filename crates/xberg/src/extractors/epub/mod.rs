@@ -890,6 +890,7 @@ fn extract_epub_sync(
         &encrypted_members,
         &security_limits,
         config.runtime.cancel_token.as_ref(),
+        config.strict_parse,
     )?;
     processing_warnings.append(&mut body_warnings);
 
