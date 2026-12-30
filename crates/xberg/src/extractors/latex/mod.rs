@@ -87,7 +87,8 @@ struct Unclosed<'a> {
     braces: Vec<usize>,
     /// Byte offsets of the `]`, in order.
     brackets: Vec<usize>,
-    /// Start and end of each closed `\(...\)`, in order. An opener before another one is stray.
+    /// Start and end of each closed `\(...\)`, in order. An opener before another one is stray, and a
+    /// delimiter in a literal argument, such as `\lstinline|\(|`, is only printed.
     inline_math: Vec<(usize, usize)>,
     /// Start and end of each closed `\[...\]`, in order.
     display_math: Vec<(usize, usize)>,
@@ -100,10 +101,19 @@ impl<'a> Unclosed<'a> {
         let mut display_math = Vec::new();
         let mut inline_start = None;
         let mut display_start = None;
+        let mut literal_end = 0;
+        let mut literals_close = true;
         let mut chars = text.char_indices();
         while let Some((index, ch)) = chars.next() {
             match ch {
                 '\\' => match chars.next() {
+                    _ if index < literal_end => {}
+                    Some((_, next)) if next.is_ascii_alphabetic() => {
+                        let in_group = !braces.is_empty();
+                        if let Some(len) = utilities::literal_span_len(&text[index..], in_group, &mut literals_close) {
+                            literal_end = index + len;
+                        }
+                    }
                     Some((_, '(')) => inline_start = Some(index),
                     Some((_, '[')) => display_start = Some(index),
                     Some((_, ')')) => inline_math.extend(inline_start.take().map(|start| (start, index + 2))),
@@ -2409,6 +2419,21 @@ Also \[ p \to q \] holds.
             (r"$$ a $$ where \emph{u} $$ b $$", r"$$ a $$ where u $$ b $$"),
         ] {
             assert_eq!(LatexExtractor::strip_inline_commands(source).0, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn should_not_pair_math_delimiters_in_literal_arguments() {
+        for (open, close) in [
+            (r"\lstinline|\(|", r"\lstinline|\)|"),
+            (r"\lstinline{\(}", r"\lstinline{\)}"),
+            (r"\path|\[|", r"\path|\]|"),
+        ] {
+            let source = format!(r"Use {open} then \textbf{{bold}} then {close} and \(a \le b\).");
+            let (text, annotations) = LatexExtractor::strip_inline_commands(&source);
+            assert!(text.contains(" then bold then "), "{source}: {text}");
+            assert!(text.ends_with(r" and \(a \le b\)."), "{source}: {text}");
+            assert_eq!(annotations.len(), 1, "{source}");
         }
     }
 
