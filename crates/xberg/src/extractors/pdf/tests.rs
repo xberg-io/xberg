@@ -6861,6 +6861,63 @@ async fn a_text_layer_extraction_with_a_layout_pass_parses_the_document_once() {
     assert!(text.contains("Page on1"), "{text}");
 }
 
+/// A selected text-layer page must render and reach the real layout model without reopening the PDF.
+#[tokio::test]
+#[ignore = "requires the staged RT-DETR model and an offline Hugging Face cache"]
+#[cfg(all(feature = "layout-detection", feature = "tokio-runtime"))]
+async fn a_selected_layout_page_runs_inference_without_reopening_the_document() {
+    assert_eq!(std::env::var("HF_HUB_OFFLINE").as_deref(), Ok("1"));
+    assert!(
+        crate::layout::LayoutModelManager::new(None).is_rtdetr_cached(),
+        "stage the pinned RT-DETR model in the Xberg or Hugging Face cache first"
+    );
+
+    let mut content = build_two_page_text_pdf();
+    // Keep this counter key separate from other tests using the same fixture.
+    content.extend_from_slice(b"% selected layout native open\n");
+    let source = PdfSource::from(content.as_slice()).into_copied();
+    let config = ExtractionConfig {
+        use_layout_for_markdown: true,
+        ocr_mode: crate::OcrMode::Disabled,
+        layout: Some(crate::core::config::LayoutDetectionConfig {
+            table_model: crate::core::config::TableModel::Disabled,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let selection = crate::core::layout_pages::LayoutPageSelection::new(vec![1]);
+    let receipt = layout_runner::inference_receipts::Scope::begin(&content);
+    crate::pdf::native::reset_native_document_opens(&content);
+    let (page_count, preopened) = preopen_native_document(&source, &config)
+        .await
+        .expect("the synthetic PDF opens");
+    assert_eq!(page_count, Some(2));
+    let (native, layout) = run_native_pass(&source, &config, Some(&selection), preopened)
+        .await
+        .expect("the selected layout and native passes succeed");
+
+    assert_eq!(crate::pdf::native::native_document_opens(&content), 1);
+    assert_eq!(
+        receipt.batches(),
+        [vec![0]],
+        "only the selected page must reach the model"
+    );
+    assert!(native.extraction.text.contains("Page one has real text content here."));
+    assert!(
+        native
+            .extraction
+            .text
+            .contains("Page two has different text content here.")
+    );
+    assert_eq!(layout.rendered_pages, [true, false]);
+    let decisions = layout.gate_decisions.expect("explicit page selection");
+    assert_eq!(decisions.len(), 2);
+    assert!(decisions[0].run_layout && !decisions[1].run_layout);
+    let detections = layout.detections.expect("the real layout pass must succeed");
+    assert_eq!(detections.len(), 2);
+    assert!(detections[0].page_width > 64 && detections[0].page_height > 64);
+}
+
 /// Forced OCR renders its pages from the document the native read parsed.
 #[tokio::test]
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
