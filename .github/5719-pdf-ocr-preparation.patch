@@ -1,0 +1,191 @@
+diff --git a/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/setup.rs b/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/setup.rs
+index a36a780fc108b93eb8b0c345402820d7e5fc6ece..19a52dd566a3f3d33ecd4e0a94d40f6a42e330b2 100644
+--- a/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/setup.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/setup.rs
+@@ -153,0 +154,52 @@ fn resolve_page_backend(
++/// Inputs and resolved resources carried into per-page accumulator initialization.
++struct PreparedPageOcr<'a> {
++    content: Option<&'a bytes::Bytes>,
++    images: Option<&'a [image::DynamicImage]>,
++    #[cfg(feature = "layout-detection")]
++    layout_detections: Option<&'a [crate::layout::DetectionResult]>,
++    config: &'a ExtractionConfig,
++    page_rotation_override: u32,
++    skip_document_global_heuristic: bool,
++    points_per_pixel_override: Option<f32>,
++    page_ocr_hints: Option<PageOcrHints>,
++    page_index_offset: usize,
++    detached_page: Option<DetachedOcrPage<'a>>,
++    xobject_document: Option<&'a xberg_native_pdf::PdfDocument>,
++    #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
++    stored_scan: Option<&'a stored_scan_retry::StoredScan>,
++    has_stored_scan: bool,
++    has_layout_detections: bool,
++    resolved_ocr_config: std::borrow::Cow<'a, crate::core::config::ocr::OcrConfig>,
++    ocr_config_owned: crate::core::config::ocr::OcrConfig,
++    backend: std::sync::Arc<dyn crate::plugins::OcrBackend>,
++    #[cfg(ocr_native)]
++    builtin_tesseract: bool,
++    #[cfg(ocr_native)]
++    can_retry_orientation: bool,
++    can_prove_no_admitted_images: bool,
++    no_admitted_images: bool,
++    backend_confidence_semantics: crate::plugins::ConfidenceSemantics,
++    backend_name: String,
++    backend_confidence_scale: Option<f64>,
++    orientation_handling: crate::plugins::PageOrientationHandling,
++    page_margins: crate::pdf::native::text::PageMarginFractions,
++    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
++    tall_source_unsupported: Option<&'static str>,
++    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
++    try_tall_source: bool,
++    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
++    tall_ordered_primary: Option<tall_source::augmentation::PrimaryProof>,
++    preprocessing_render_dpi: Option<i32>,
++    capture_rasters: bool,
++    lazy_pdf_render_state: Option<rendering::FullPdfRenderState>,
++    lazy_pdf_page_count: usize,
++    batch_size: usize,
++    total_pages: usize,
++    progress_total_pages: usize,
++    external_image_page_geometry: Option<rendering::PreRenderedPageGeometry>,
++    captured_rasters: Vec<crate::types::ExtractedImage>,
++    preprocessing_by_page: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
++    #[cfg(ocr_native)]
++    has_forced_layout_frames: bool,
++}
++
+@@ -305,3 +356,0 @@ pub(super) async fn prepare<'a>(
+-    #[allow(unused_imports)]
+-    use std::sync::Arc;
+-
+@@ -386,0 +436,111 @@ pub(super) async fn prepare<'a>(
++    #[cfg(ocr_native)]
++    let has_forced_layout_frames = forced_layout_frames.is_some();
++    finish_prepare(PreparedPageOcr {
++        content,
++        images,
++        #[cfg(feature = "layout-detection")]
++        layout_detections,
++        config,
++        page_rotation_override,
++        skip_document_global_heuristic,
++        points_per_pixel_override,
++        page_ocr_hints,
++        page_index_offset,
++        detached_page,
++        xobject_document,
++        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
++        stored_scan,
++        has_stored_scan,
++        has_layout_detections,
++        resolved_ocr_config,
++        ocr_config_owned,
++        backend,
++        #[cfg(ocr_native)]
++        builtin_tesseract,
++        #[cfg(ocr_native)]
++        can_retry_orientation,
++        can_prove_no_admitted_images,
++        no_admitted_images,
++        backend_confidence_semantics,
++        backend_name,
++        backend_confidence_scale,
++        orientation_handling,
++        page_margins,
++        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
++        tall_source_unsupported,
++        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
++        try_tall_source,
++        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
++        tall_ordered_primary,
++        preprocessing_render_dpi,
++        capture_rasters,
++        lazy_pdf_render_state,
++        lazy_pdf_page_count,
++        batch_size,
++        total_pages,
++        progress_total_pages,
++        external_image_page_geometry,
++        captured_rasters,
++        preprocessing_by_page,
++        #[cfg(ocr_native)]
++        has_forced_layout_frames,
++    })
++    .await
++}
++
++/// Initialize page and document accumulators after the render plan has been resolved.
++async fn finish_prepare<'a>(prepared: PreparedPageOcr<'a>) -> OcrRunResult<PageOcrStart<'a>> {
++    let PreparedPageOcr {
++        content,
++        images,
++        #[cfg(feature = "layout-detection")]
++        layout_detections,
++        config,
++        page_rotation_override,
++        skip_document_global_heuristic,
++        points_per_pixel_override,
++        page_ocr_hints,
++        page_index_offset,
++        detached_page,
++        xobject_document,
++        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
++        stored_scan,
++        has_stored_scan,
++        has_layout_detections,
++        resolved_ocr_config,
++        ocr_config_owned,
++        backend,
++        #[cfg(ocr_native)]
++        builtin_tesseract,
++        #[cfg(ocr_native)]
++        can_retry_orientation,
++        can_prove_no_admitted_images,
++        no_admitted_images,
++        backend_confidence_semantics,
++        backend_name,
++        backend_confidence_scale,
++        orientation_handling,
++        page_margins,
++        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
++        tall_source_unsupported,
++        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
++        try_tall_source,
++        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
++        tall_ordered_primary,
++        preprocessing_render_dpi,
++        capture_rasters,
++        lazy_pdf_render_state,
++        lazy_pdf_page_count,
++        batch_size,
++        total_pages,
++        progress_total_pages,
++        external_image_page_geometry,
++        captured_rasters,
++        preprocessing_by_page,
++        #[cfg(ocr_native)]
++        has_forced_layout_frames,
++    } = prepared;
++    let base_ocr_config = resolved_ocr_config.as_ref();
++    #[allow(unused_imports)]
++    use std::sync::Arc;
++
+@@ -573 +733 @@ pub(super) async fn prepare<'a>(
+-    let orientation_retry = if can_retry_orientation || (builtin_tesseract && forced_layout_frames.is_some()) {
++    let orientation_retry = if can_retry_orientation || (builtin_tesseract && has_forced_layout_frames) {
+@@ -579,7 +739,7 @@ pub(super) async fn prepare<'a>(
+-                    && (images.is_none() || forced_layout_frames.is_some()))
+-                .then(|| {
+-                    Arc::new(super::orientation_retry::OrientationRetry::new(
+-                        config,
+-                        ocr_output_thresholds.clone(),
+-                    ))
+-                })
++                    && (images.is_none() || has_forced_layout_frames))
++                    .then(|| {
++                        Arc::new(super::orientation_retry::OrientationRetry::new(
++                            config,
++                            ocr_output_thresholds.clone(),
++                        ))
++                    })
