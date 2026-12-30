@@ -42,6 +42,8 @@ const MAX_OBJECT_STREAM_FIRST_OFFSET: i64 = 10_000_000;
 #[cfg(test)]
 thread_local! {
     static EMBEDDED_BYTES_OFFERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Object streams this thread decoded, so a test can count the inflations of one read.
+    pub(crate) static DECODED_STREAMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) struct ObjectStreamParseOutcome {
@@ -271,6 +273,8 @@ pub(crate) fn parse_object_stream_in_budget(
 ) -> Result<ObjectStreamParseOutcome> {
     let (n, first) = object_stream_layout(stream_obj)?;
 
+    #[cfg(test)]
+    DECODED_STREAMS.set(DECODED_STREAMS.get() + 1);
     let decoded_data = stream_obj.decode_object_stream_data(decryption_fn, obj_num, gen_num, budget)?;
 
     if decoded_data.len() < first {
