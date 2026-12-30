@@ -2,6 +2,10 @@ name: CI Rust execution
 
 on:
   workflow_call:
+    inputs:
+      feature_proof:
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -701,19 +705,41 @@ jobs:
   feature-matrix:
     name: Feature matrix
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{
+        github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true &&
+        (github.ref == 'refs/heads/main' ||
+         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5807-rust-feature-final' && inputs.feature_proof))
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.read.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - name: Read the feature matrix
         id: read
+        env:
+          FEATURE_PROOF: ${{ inputs.feature_proof }}
         run: |
           set -euo pipefail
           matrix="$(bash mise-tasks/rust/check/feature-matrix.sh --json)"
+          if [[ "${FEATURE_PROOF}" == 'true' ]]; then
+            product=fe1c128a9a4da4cf8e72f93ab2f7f2908650049a
+            [[ "$(git rev-parse HEAD^)" == "$product" ]]
+            git diff --quiet "$product" HEAD -- . \
+              ':(exclude).github/workflows/ci-rust.yaml' \
+              ':(exclude).github/workflows/ci-rust-execution.yaml'
+            matrix="$(jq -ce '
+              ["api-tokio-runtime", "formats-no-heic", "full-no-candle", "hwpx"] as $selected
+              | select(.include | length == 26)
+              | .include |= map(select(.name as $name | $selected | index($name)))
+              | select([.include[].name] | sort == $selected)
+            ' <<<"$matrix")"
+            echo "Feature proof selected 4 failed legs from the original 26-leg inventory"
+          fi
           echo "matrix=${matrix}" >>"$GITHUB_OUTPUT"
         shell: bash
 
@@ -730,7 +756,11 @@ jobs:
     name: Narrow feature leg (${{ matrix.name }})
     needs: feature-matrix
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{
+        github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true &&
+        (github.ref == 'refs/heads/main' ||
+         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5807-rust-feature-final' && inputs.feature_proof))
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -772,14 +802,75 @@ jobs:
           label: feature-leg-${{ matrix.name }}
 
       - name: cargo clippy -p xberg --no-default-features --features ${{ matrix.features }} --all-targets
-        if: matrix.mode == 'all'
+        if: matrix.mode == 'all' && !inputs.feature_proof
         run: cargo clippy --locked -p xberg --no-default-features --features "${{ matrix.features }}" --all-targets -- -D warnings
         shell: bash
 
       - name: cargo clippy -p xberg --no-default-features --features ${{ matrix.features }} --lib
-        if: matrix.mode == 'lib'
+        if: matrix.mode == 'lib' && !inputs.feature_proof
         run: cargo clippy --locked -p xberg --no-default-features --features "${{ matrix.features }}" --lib -- -D warnings
         shell: bash
+
+      - name: Prove the selected feature closure
+        if: inputs.feature_proof
+        shell: bash
+        env:
+          LEG: ${{ matrix.name }}
+          FEATURES: ${{ matrix.features }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          check_receipt() {
+            python3 - "$1" "$2" "$LEG" <<'PY'
+          import json
+          import sys
+
+          path, requested, leg = sys.argv[1:]
+          required = set(filter(None, requested.split(",")))
+          artifacts = []
+          with open(path, encoding="utf-8") as stream:
+              for line in stream:
+                  message = json.loads(line)
+                  target = message.get("target", {})
+                  if (message.get("reason") == "compiler-artifact" and target.get("name") == "xberg"
+                          and "rlib" in target.get("kind", [])):
+                      artifacts.append(set(message["features"]))
+          if not artifacts:
+              sys.exit("no xberg library artifact receipt")
+          if not any(required <= features for features in artifacts):
+              print(f"{leg}: missing requested features in xberg artifact", file=sys.stderr)
+              sys.exit(42)
+          print(f"{leg}: {len(artifacts)} xberg library artifacts, "
+                f"{len(required)} requested features, {max(map(len, artifacts))} resolved features")
+          PY
+          }
+          target=--all-targets
+          if [[ "$MODE" == lib ]]; then target=--lib; fi
+          cargo clippy --locked -p xberg --no-default-features --features "$FEATURES" \
+            "$target" --message-format=json-render-diagnostics -- -D warnings > "$RUNNER_TEMP/feature-receipt.json"
+          check_receipt "$RUNNER_TEMP/feature-receipt.json" "$FEATURES"
+          if [[ "$LEG" == api-tokio-runtime ]]; then
+            # The actual API artifact must fail a receipt that also requires API compatibility.
+            if check_receipt "$RUNNER_TEMP/feature-receipt.json" "$FEATURES,api-compat"; then
+              echo "::error::API artifact unexpectedly includes API compatibility"
+              exit 1
+            else
+              status=$?
+              [[ "$status" == 42 ]] || exit "$status"
+            fi
+            cargo tree --locked -p xberg --no-default-features --features "$FEATURES" \
+              --edges normal,build --depth 1 --prefix none --format '{p}' > "$RUNNER_TEMP/api-dependencies.txt"
+            cargo tree --locked -p xberg --no-default-features --features api-compat \
+              --edges normal,build --depth 1 --prefix none --format '{p}' > "$RUNNER_TEMP/api-compat-dependencies.txt"
+            grep -q '^xberg v' "$RUNNER_TEMP/api-dependencies.txt"
+            grep -q '^xberg v' "$RUNNER_TEMP/api-compat-dependencies.txt"
+            grep -q '^urlencoding v' "$RUNNER_TEMP/api-compat-dependencies.txt"
+            if grep -q '^urlencoding v' "$RUNNER_TEMP/api-dependencies.txt"; then
+              echo "::error::Base API unexpectedly resolves urlencoding"
+              exit 1
+            fi
+            echo "API-only receipt excludes API compatibility and urlencoding; compatibility resolves urlencoding"
+          fi
 
   # Tests that no broad test cell runs; see scripts/ci/rust/run-feature-test-leg.sh. ~keep
   feature-test-legs:
