@@ -153,7 +153,8 @@ const MAX_CUT_GAPS: usize = 1000;
 const MAX_INK_COMPARES: usize = 10_000_000;
 
 /// Cut each span between two glyphs when the room that its pen left free there holds a number
-/// beside a decimal point of the span, or a point beside a digit of the span. Then drop each inferred space that a point fills.
+/// beside a decimal point of the span, or a point beside a digit of the span. In both cases the
+/// point is drawn after the digit. Then drop each inferred space that a point fills.
 ///
 /// Runs before the spans are sorted and joined, so that each piece sorts to its own place. Ink
 /// on a glyph's own width is drawn over that glyph, so it cuts nothing. A space inferred from
@@ -367,6 +368,9 @@ fn gaps_around_ink(
             .iter()
             .filter(|ink| ink.left >= room.from - fit && ink.right <= room.to + fit)
             .filter(|ink| point_meets_digit(chars[previous].1, ink.first))
+            // The point is drawn after its digit: a point in the room is later than the string,
+            // and a string of points is later than the number in its room. ~keep
+            .filter(|ink| (ink.first == '.') == (ink.sequence > span.sequence))
             .min_by(|a, b| a.left.total_cmp(&b.left));
         if let Some(ink) = filling {
             gaps.push(Gap {
@@ -727,6 +731,7 @@ mod tests {
         span.bbox.width = 39.5;
         span.set_ink_x_range(Some((0.0, 39.5)));
         span.set_ink_rooms(vec![room(0.0, 2.5, 37.0)]);
+        span.sequence = 2;
         span
     }
 
@@ -811,6 +816,7 @@ mod tests {
     fn cut_around_ink_stops_at_the_first_room_the_widths_do_not_name() {
         let mut span = span_with_glyphs("...", vec![37.0, 37.0, 2.5], Vec::new());
         span.bbox.width = 76.5;
+        span.sequence = 2;
         span.set_ink_x_range(Some((0.0, 76.5)));
         span.set_ink_rooms(vec![room(0.0, 2.0, 30.0), room(37.0, 39.0, 74.0)]);
         let spans = cut_around(vec![span.clone(), filler(40.0, 20.0)]);
@@ -824,6 +830,7 @@ mod tests {
         let glyphs = |inferred: bool| {
             let mut span = span_with_glyphs(". .", vec![2.5, 34.5, 2.5], Vec::new());
             span.bbox.width = 39.5;
+            span.sequence = 2;
             span.set_ink_x_range(Some((0.0, 39.5)));
             span.set_ink_rooms(vec![room(0.0, 2.0, 37.0)]);
             if inferred {
@@ -872,6 +879,7 @@ mod tests {
     fn cut_around_ink_counts_new_pieces_across_the_page() {
         let mut two_gaps = span_with_glyphs("...", vec![37.0, 37.0, 2.5], vec![0.0, 37.0, 74.0]);
         two_gaps.bbox.width = 76.5;
+        two_gaps.sequence = 2;
         two_gaps.set_ink_x_range(Some((0.0, 76.5)));
         two_gaps.set_ink_rooms(vec![room(0.0, 2.0, 37.0), room(37.0, 39.0, 74.0)]);
         let inputs = vec![two_gaps, filler(5.0, 10.0), filler(42.0, 10.0)];
@@ -1027,6 +1035,22 @@ mod tests {
         assert!((spans[0].bbox.width - 2.5).abs() < 0.01, "{}", spans[0].bbox.width);
         let spans = cut_around(vec![points(".."), filler(10.0, 5.0), filler(2.1, 5.0)]);
         assert!((spans[0].bbox.width - 2.1).abs() < 0.01, "{}", spans[0].bbox.width);
+    }
+
+    #[test]
+    fn cut_around_ink_leaves_a_point_drawn_before_its_digit() {
+        let mut late_digit = filler(2.5, 20.0);
+        late_digit.sequence = 3;
+        assert_eq!(texts(&cut_around(vec![points(".."), late_digit])), ["..", "1"]);
+        let digits = |point_drawn: usize| {
+            let mut early_point = point(2.5);
+            early_point.sequence = point_drawn;
+            let mut digits = points("..");
+            digits.text = "11".to_string();
+            cut_around(vec![digits, early_point]).len()
+        };
+        assert_eq!(digits(1), 2);
+        assert_eq!(digits(3), 3);
     }
 
     /// One room on a baseline with two inks takes two comparisons.
