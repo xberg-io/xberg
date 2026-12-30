@@ -1,7 +1,7 @@
 use super::{
-    Arc, Attempt, ExtractedDocument, ExtractionConfig, OcrBackend, OcrConfig, PdfDocument, apply_recovery, recover,
+    Arc, Attempt, ExtractedDocument, ExtractionConfig, OcrBackend, OcrConfig, PdfDocument, ReplacementCandidate,
+    recover,
 };
-use crate::extractors::pdf::ocr::scoring;
 
 pub(in crate::extractors::pdf::ocr) async fn recover_after_jpeg_render_failure(
     document: &PdfDocument,
@@ -14,17 +14,17 @@ pub(in crate::extractors::pdf::ocr) async fn recover_after_jpeg_render_failure(
         return Ok(None);
     };
     let thresholds = ocr.quality_thresholds.clone().unwrap_or_default();
-    if !recovered.complete_source_rows
-        || recovered.lowest_strip_confidence < thresholds.min_ocr_mean_confidence
-        || recovered.worst_dictionary_invalid > thresholds.max_ocr_output_dict_invalid_word_ratio
-        || scoring::is_ocr_recognition_noise(&recovered.text, &thresholds)
-    {
+    let candidate = ReplacementCandidate {
+        recovered,
+        page: 0,
+        strips,
+        pdf_frame: None,
+    };
+    let Some((accepted, psm)) = candidate.certify_fresh_jpeg(&thresholds) else {
         return Ok(None);
-    }
-    let Some(psm) = recovered.psm else { return Ok(None) };
+    };
     let mut result = ExtractedDocument::default();
-    apply_recovery(&mut result, recovered, 0, strips);
-    super::note_flat_structure(&mut result, config, 0);
+    accepted.apply(&mut result, config);
     Ok(Some((result, psm)))
 }
 
