@@ -178,3 +178,58 @@ def test_csharp_joins_the_exact_definition_to_one_passing_trx_result(
             require_pass(report, "csharp")
     write_report(definition, peer + passed)
     assert require_pass(report, "csharp") == 2
+
+
+def test_dart_requires_a_completed_visible_unskipped_contract_case(tmp_path: Path) -> None:
+    report = tmp_path / "dart.jsonl"
+    suite = {"type": "suite", "suite": {"id": 1, "path": "test/contract_test.dart"}}
+    start = {
+        "type": "testStart",
+        "test": {"id": 2, "suiteID": 1, "name": "Tests URI extraction API"},
+    }
+    complete = {"type": "testDone", "testID": 2, "result": "success", "skipped": False, "hidden": False}
+    done = {"type": "done", "success": True}
+    for events in (
+        [suite, done],
+        [suite, start, done],
+        [suite, start, {**complete, "skipped": True}, done],
+        [suite, start, {**complete, "hidden": True}, done],
+        [suite, start, {**complete, "result": "error"}, done],
+        [suite, start, complete, complete, done],
+        [suite, start, start, complete, done],
+        [suite, complete, start, done],
+        [suite, start, complete, {**done, "success": False}],
+        [{**suite, "suite": {"id": 1, "path": "test/other_test.dart"}}, start, complete, done],
+        [suite, start, complete, {"type": "error", "testID": 2}, done],
+    ):
+        report.write_text("\n".join(map(json.dumps, events)), encoding="utf-8")
+        with pytest.raises(ValueError, match="expected exactly one passing"):
+            require_pass(report, "dart")
+    report.write_text("\n".join(map(json.dumps, [suite, start, complete, done])), encoding="utf-8")
+    assert require_pass(report, "dart") == 1
+    report.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError):
+        require_pass(report, "dart")
+
+
+def test_rust_requires_a_passing_named_case_in_the_contract_binary(tmp_path: Path) -> None:
+    report = tmp_path / "rust.log"
+    header = "     Running tests/contract_test.rs (target/debug/deps/contract_test-abc)\n"
+    case = "test test_api_extract_uri ... ok\n"
+    summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+    for output in (
+        header + "test_api_extract_uri: test\n" + summary,
+        header + summary,
+        header + case.replace("ok", "ignored") + summary,
+        header + case.replace("ok", "FAILED") + summary,
+        header + case + case + summary,
+        header + case + summary.replace("ok.", "FAILED."),
+        "     Running tests/other_test.rs (target/debug/deps/other-abc)\n" + case + summary,
+        header + case + summary + header + case + summary,
+        header + case,
+    ):
+        report.write_text(output, encoding="utf-8")
+        with pytest.raises(ValueError, match="rust: expected"):
+            require_pass(report, "rust")
+    report.write_text(header + case + summary, encoding="utf-8")
+    assert require_pass(report, "rust") == 1

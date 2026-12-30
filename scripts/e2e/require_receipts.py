@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -119,6 +120,80 @@ def require_ruby_pass(report: Path) -> int:
     return sum(example["status"] == "passed" for example in examples)
 
 
+def require_dart_pass(report: Path) -> int:
+    events = [json.loads(line) for line in report.read_text(encoding="utf-8").splitlines()]
+    suites = [
+        event["suite"]["id"]
+        for event in events
+        if event["type"] == "suite"
+        and isinstance(event["suite"].get("path"), str)
+        and (
+            Path(event["suite"]["path"]).parts == ("test", "contract_test.dart")
+            or Path(event["suite"]["path"]).parts[-4:] == ("e2e", "dart", "test", "contract_test.dart")
+        )
+    ]
+    starts = [
+        event["test"]["id"]
+        for event in events
+        if event["type"] == "testStart"
+        and event["test"]["suiteID"] in suites
+        and event["test"]["name"] == "Tests URI extraction API"
+    ]
+    completions = [event for event in events if event["type"] == "testDone" and event["testID"] in starts]
+    done = [event for event in events if event["type"] == "done"]
+    errors = [event for event in events if event["type"] == "error" and event["testID"] in starts]
+    start_positions = [
+        index for index, event in enumerate(events) if event["type"] == "testStart" and event["test"]["id"] in starts
+    ]
+    completion_positions = [
+        index for index, event in enumerate(events) if event["type"] == "testDone" and event["testID"] in starts
+    ]
+    all_starts = [event["test"]["id"] for event in events if event["type"] == "testStart"]
+    suite_ids = [event["suite"]["id"] for event in events if event["type"] == "suite"]
+    if (
+        len(suites) != 1
+        or len(starts) != 1
+        or len(completions) != 1
+        or completions[0]["result"] != "success"
+        or completions[0]["skipped"] is not False
+        or completions[0]["hidden"] is not False
+        or len(done) != 1
+        or done[0]["success"] is not True
+        or events[-1] != done[0]
+        or errors
+        or start_positions[0] >= completion_positions[0]
+        or all_starts.count(starts[0]) != 1
+        or any(suite_ids.count(suite) != 1 for suite in suites)
+    ):
+        raise ValueError("dart: expected exactly one passing Tests URI extraction API in test/contract_test.dart")
+    return sum(
+        event["type"] == "testDone"
+        and event["result"] == "success"
+        and event["skipped"] is False
+        and event["hidden"] is False
+        for event in events
+    )
+
+
+def require_rust_pass(report: Path) -> int:
+    # Cargo runs each test binary separately. The stable libtest completion line
+    # is only meaningful within the named integration-test binary. ~keep
+    output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", report.read_text(encoding="utf-8"))
+    sections = re.split(r"(?m)^\s*(?:Running |Doc-tests )", output)
+    target = [section for section in sections[1:] if re.match(r"tests/contract_test\.rs \(", section)]
+    if len(target) != 1:
+        raise ValueError("rust: expected exactly one passing tests/contract_test.rs::test_api_extract_uri")
+    section = target[0]
+    completions = re.findall(r"(?m)^test test_api_extract_uri \.\.\. (.+)$", section)
+    summaries = re.findall(r"(?m)^test result: (.+)$", section)
+    if completions != ["ok"] or len(summaries) != 1 or not summaries[0].startswith("ok. "):
+        raise ValueError("rust: expected exactly one passing tests/contract_test.rs::test_api_extract_uri")
+    passed = re.match(r"ok\. (\d+) passed; 0 failed;", summaries[0])
+    if passed is None or int(passed.group(1)) < 1:
+        raise ValueError("rust: expected a successful contract test binary")
+    return int(passed.group(1))
+
+
 def require_csharp_pass(report: Path) -> int:
     root = ET.parse(report).getroot()  # noqa: S314 -- local runner output
     definitions = [
@@ -138,6 +213,10 @@ def require_csharp_pass(report: Path) -> int:
 
 
 def require_pass(report: Path, framework: str) -> int:
+    if framework == "dart":
+        return require_dart_pass(report)
+    if framework == "rust":
+        return require_rust_pass(report)
     if framework == "ruby":
         return require_ruby_pass(report)
     if framework == "csharp":
@@ -151,7 +230,7 @@ def require_pass(report: Path, framework: str) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("corpus", *JUNIT_CASES, "node", "go", "ruby", "csharp"))
+    parser.add_argument("kind", choices=("corpus", *JUNIT_CASES, "node", "go", "ruby", "csharp", "dart", "rust"))
     parser.add_argument("path", type=Path)
     args = parser.parse_args()
     try:
