@@ -8,8 +8,8 @@ use crate::core::config::ExtractionConfig;
 use crate::extraction::office_metadata;
 use crate::extraction::package::Package;
 use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
-use crate::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::{SecurityBudget, SecurityLimits};
 use crate::types::ExtractedImage;
 use crate::types::internal::{InternalDocument, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE};
 use crate::types::internal_builder::InternalDocumentBuilder;
@@ -1388,9 +1388,8 @@ impl DocxExtractor {
         check_cancelled(cancel)?;
         // A second, independent open of the bytes `parse_docx_core` read: it is checked against
         // the same limits here rather than relying on the order of the two.
-        let open_package = |content: Bytes, limits: &crate::security::SecurityLimits| {
-            Package::open(Cursor::new(content), limits)
-        };
+        let open_package =
+            |content: Bytes, limits: &crate::security::SecurityLimits| Package::open(Cursor::new(content), limits);
         let mut package = {
             #[cfg(async_native)]
             if crate::core::batch_mode::is_batch_mode()
@@ -4526,6 +4525,25 @@ mod tests {
         }
     }
 
+    /// A text box in a field instruction is not shown, but the deletions in it are deletions as well.
+    #[tokio::test]
+    async fn a_deletion_in_a_field_instruction_takes_what_it_refers_to() {
+        let content = format!("<w:txbxContent>{DELETED_MARKS}</w:txbxContent>");
+        for text_box in [
+            format!("<w:pict><v:shape><v:textbox>{content}</v:textbox></v:shape></w:pict>"),
+            format!("<w:drawing><wps:wsp><wps:txbx>{content}</wps:txbx></wps:wsp></w:drawing>"),
+        ] {
+            let body = format!(
+                r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/>{text_box}<w:fldChar w:fldCharType="separate"/><w:t>high</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>"#
+            );
+            assert_eq!(
+                note_and_comment_7_stay(&body, "", "").await,
+                (false, false),
+                "{text_box}"
+            );
+        }
+    }
+
     /// The deletion of a row or cell is marked in its properties, also in the table of a text box.
     #[tokio::test]
     async fn a_deleted_row_or_cell_of_a_text_box_takes_its_references_with_it() {
@@ -7041,10 +7059,10 @@ mod tests {
             crate::core::config::OutputFormat::Plain,
         );
 
-        let expected = "Value:\u{F0E0}\u{2011}after";
+        let expected = "Value:\u{1F86A}\u{2011}after";
         assert!(
             result.content.contains(expected),
-            "w:sym should map to its Unicode scalar and w:noBreakHyphen to U+2011: {}",
+            "w:sym should map to the arrow it shows and w:noBreakHyphen to U+2011: {}",
             result.content
         );
         assert!(
@@ -7052,6 +7070,62 @@ mod tests {
             "a non-page w:br (column/textWrapping) should insert a newline: {}",
             result.content
         );
+    }
+
+    #[tokio::test]
+    async fn a_run_in_a_symbol_font_is_read_as_the_characters_it_shows() {
+        let run = |properties: &str, text: &str| format!("<w:r><w:rPr>{properties}</w:rPr>{text}</w:r>");
+        let font = |name: &str| format!(r#"<w:rFonts w:ascii="{name}" w:hAnsi="{name}"/>"#);
+        // The font before a tracked change of the formatting.
+        let old_symbol_font = format!(
+            r#"<w:rPrChange w:id="1" w:author="A"><w:rPr>{}</w:rPr></w:rPrChange>"#,
+            font("Symbol")
+        );
+        let cases = [
+            (run(&font("Symbol"), "<w:t>m</w:t>"), "μ"),
+            (run(&font("Symbol"), "<w:t>\u{F06D}</w:t>"), "μ"),
+            (run(&font("Symbol"), "<w:t>&#xF06D;</w:t>"), "μ"),
+            (run("", r#"<w:sym w:font="Symbol" w:char="F06D"/>"#), "μ"),
+            // A start and an end tag instead of the self-closing form.
+            (run("", r#"<w:sym w:font="Symbol" w:char="F06D"></w:sym>"#), "μ"),
+            (run("", "<w:noBreakHyphen></w:noBreakHyphen>"), "\u{2011}"),
+            // An escaped font name is the same font.
+            (run("", r#"<w:sym w:font="Wingdings&#x20;2" w:char="F052"/>"#), "☑"),
+            (run(&font("Wingdings&#x20;2"), "<w:t>R</w:t>"), "☑"),
+            (run(&font("Wingdings 2"), "<w:t>R</w:t>"), "☑"),
+            (run(&font("Wingdings"), "<w:t>\u{FE}</w:t>"), "🗹"),
+            (run(&font("Symbol"), "<w:t>\u{A0}</w:t>"), "\u{A0}"),
+            (run(&font("Arial"), "<w:t>m</w:t>"), "m"),
+            (
+                run(
+                    r#"<w:rFonts w:ascii="Symbol" w:asciiTheme="minorHAnsi"/>"#,
+                    "<w:t>m</w:t>",
+                ),
+                "m",
+            ),
+            (run(&old_symbol_font, "<w:t>m</w:t>"), "m"),
+            (
+                format!(
+                    r#"<w:ins w:id="2" w:author="A">{}</w:ins>"#,
+                    run(&old_symbol_font, "<w:t>m</w:t>")
+                ),
+                "m",
+            ),
+        ];
+        for (run, expected) in cases {
+            let document_xml = format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>5</w:t></w:r>{run}<w:r><w:t>g</w:t></w:r></w:p></w:body></w:document>"#
+            );
+            let internal = DocxExtractor::new()
+                .extract_content(&build_test_docx(&document_xml), DOCX_MIME, &ExtractionConfig::default())
+                .await
+                .unwrap();
+            assert_eq!(
+                crate::rendering::render_plain(&internal).trim(),
+                format!("5{expected}g"),
+                "{run}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -8348,6 +8422,47 @@ mod tests {
         let html = render_docx_notes(&document_xml, Some(&footnotes_xml), None, F::Html).await;
         assert_eq!(html.matches("data-footnote-ref>").count(), 2, "{html:?}");
         assert!(html.contains("<p>First claim and second claim.<sup"), "{html:?}");
+    }
+
+    /// The result of a field in the instruction of another is not shown, nor is a reference in it.
+    #[tokio::test]
+    async fn should_not_count_a_note_reference_in_a_field_instruction() {
+        let paragraph = r#"<w:p><w:r><w:t>Rate: </w:t><w:fldChar w:fldCharType="begin"/><w:instrText>IF</w:instrText>
+<w:fldChar w:fldCharType="begin"/><w:instrText>REF x</w:instrText><w:fldChar w:fldCharType="separate"/></w:r>
+<w:r><w:t>1500</w:t><w:footnoteReference w:id="2"/></w:r><w:r><w:fldChar w:fldCharType="end"/>
+<w:fldChar w:fldCharType="separate"/><w:t>high</w:t><w:footnoteReference w:id="3"/><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+        let footnotes_xml = format!(
+            r#"<w:footnotes xmlns:w="{NOTES_DOCUMENT_NS}">
+<w:footnote w:id="2"><w:p><w:r><w:t>Hidden.</w:t></w:r></w:p></w:footnote>
+<w:footnote w:id="3"><w:p><w:r><w:t>Visible.</w:t></w:r></w:p></w:footnote>
+</w:footnotes>"#
+        );
+        for body in [
+            paragraph.to_string(),
+            format!("<w:tbl><w:tr><w:tc>{paragraph}</w:tc></w:tr></w:tbl>"),
+        ] {
+            let document_xml =
+                format!(r#"<w:document xmlns:w="{NOTES_DOCUMENT_NS}"><w:body>{body}</w:body></w:document>"#);
+            let data = build_test_docx_with_parts(&document_xml, None, Some(&footnotes_xml), None, None, None, None);
+            let internal = DocxExtractor::new()
+                .extract_content(
+                    &data,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    &ExtractionConfig::default(),
+                )
+                .await
+                .unwrap();
+            let references: Vec<_> = internal
+                .elements
+                .iter()
+                .filter(|element| element.kind == crate::types::internal::ElementKind::FootnoteRef)
+                .filter_map(|element| element.anchor.as_deref())
+                .collect();
+            assert_eq!(references, ["fn3"], "{body}");
+            let plain = crate::rendering::render_plain(&internal);
+            assert!(plain.contains("[^1]: Visible."), "{plain}");
+            assert!(!plain.contains("1500"), "{plain}");
+        }
     }
 
     /// Word numbers footnotes and endnotes separately, so footnote 1 and endnote 1 share an id.

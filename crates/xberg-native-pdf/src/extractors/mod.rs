@@ -17,7 +17,8 @@ pub mod structured;
 pub mod text;
 pub mod xmp;
 
-pub use crate::diagnostics::{recovery_tally, warnings};
+pub(crate) use crate::diagnostics::recovery_tally;
+pub use crate::diagnostics::warnings;
 
 pub use crate::diagnostics::warnings::{Warning, WarningCategory, WarningSink};
 pub use auto::{

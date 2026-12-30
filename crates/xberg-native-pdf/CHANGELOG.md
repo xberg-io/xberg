@@ -41,6 +41,7 @@ and in the upstream project itself.
 
 ### Removed
 
+- **(pdf):** public access to the internal tally through `diagnostics::recovery_tally` and `extractors::recovery_tally`.
 - **(pdf):** the `search`, `api`, `fdf`, `redaction` and `parser_config` modules, with `ParserOptions` and the redaction and sanitisation types and functions (`redact_content_stream`, `RedactionOptions`, `RedactionRegion`, `RedactionReport`, `RegionSet`, `FontInfoMetrics`, `OcgPolicy`).
 - **(pdf):** `FormExtractor::export_fdf` and `export_xfdf`, `PdfDocument::prepare_search`, `clear_search_index`, `extract_hierarchical_content` and `open_with_config`, and the hierarchical and synthetic-structure extractors.
 - **(pdf):** `converters::whitespace::cleanup_markdown`, `content::parser::set_max_ops_per_stream`, `load_unicode_fallback_bytes` and `load_cjk_fallback_bytes`.
@@ -54,6 +55,8 @@ and in the upstream project itself.
 
 ### Changed
 
+- **(pdf):** The `annotations`, `outline` and `structured` modules are private. Import their public types
+  from the crate root.
 - **(pdf):** semantic versioning covers only the crate-root re-exports and the modules `content`, `diagnostics`, `document`, `elements`, `error`, `extractors`, `fonts`, `geometry`, `layout`, `limits`, `object`, `optional_content`, `pipeline`, `rendering`, `structure`, `text` and `xfa`. Other public modules are hidden from the documentation, and `annotation_types` and `config` are private (their items are re-exported at the root).
 - **(pdf):** `Error` is non-exhaustive and has `InvalidPageTree`, `LimitExceeded { limit, value, max }`, `NotPresent` and `Cancelled` variants. Filter decoder size and ratio limits are reported as `LimitExceeded` instead of `Decode`, and a missing AcroForm or XFA entry as `NotPresent` instead of `InvalidPdf`. The size limits on unfiltered and Form content streams are still reported as `Decode`.
 - **(pdf):** `TextSpan` has the new public fields `inferred_space_offsets`, `sheared` and `style`, `Table` has `closed_box`, `FontInfo` has `has_explicit_base_encoding`, and `ArtifactType` has a new variant, `UnpaintedLayout`. Update struct literals and exhaustive matches.

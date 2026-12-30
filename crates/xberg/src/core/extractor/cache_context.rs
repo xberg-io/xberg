@@ -728,8 +728,11 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
     }
     #[cfg(feature = "email")]
     {
-        use crate::extractors::{EmailExtractor, PstExtractor};
-        if handles(EmailExtractor.supported_mime_types()) || handles(PstExtractor.supported_mime_types()) {
+        use crate::extractors::{EmailExtractor, MboxExtractor, PstExtractor};
+        if handles(EmailExtractor.supported_mime_types())
+            || handles(PstExtractor.supported_mime_types())
+            || handles(MboxExtractor.supported_mime_types())
+        {
             return true;
         }
     }
@@ -1342,6 +1345,8 @@ mod tests {
             ("application/x-7z-compressed", archives),
             ("application/vnd.shp+zip", archives && office),
             ("message/rfc822", email),
+            ("application/mbox", email),
+            ("application/x-mbox", email),
             ("application/vnd.ms-outlook", email),
             ("application/vnd.ms-outlook-pst", email),
             (docx, office),
@@ -2268,9 +2273,18 @@ mod explicit_mode_tests {
     fn doc_packages_key_ocr_models_until_archive_depth_is_exhausted() {
         let mut config = config(None);
         config.ocr_embedded_images = Some(false);
-        assert_eq!(CacheDependency::for_config(&config, Some("application/msword")).tessdata.len(), 1);
+        assert_eq!(
+            CacheDependency::for_config(&config, Some("application/msword"))
+                .tessdata
+                .len(),
+            1
+        );
         config.max_archive_depth = 0;
-        assert!(CacheDependency::for_config(&config, Some("application/msword")).tessdata.is_empty());
+        assert!(
+            CacheDependency::for_config(&config, Some("application/msword"))
+                .tessdata
+                .is_empty()
+        );
     }
 
     #[tokio::test]

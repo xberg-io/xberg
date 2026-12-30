@@ -6551,6 +6551,10 @@ extension ConversionOptionsRef {
     public func underlineSymbol() -> RustString {
         RustString(ptr: __swift_bridge__$ConversionOptions$underline_symbol(ptr))
     }
+
+    public func preserveLinksInPre() -> Bool {
+        __swift_bridge__$ConversionOptions$preserve_links_in_pre(ptr)
+    }
 }
 extension ConversionOptions: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {

@@ -4,7 +4,7 @@ use crate::core::config::OcrQualityThresholds;
 use crate::extractors::pdf::ocr::document::{
     processed_ocr_layout_dimensions, resolved_ocr_correction_degrees, undo_auto_rotate_point,
 };
-use crate::extractors::pdf::ocr::scoring::word_count_of;
+use crate::ocr_receipt::{RetainedWordCount, selected_word_count};
 use crate::security::SecurityLimits;
 use crate::table_core::{HocrWord, table_to_markdown};
 use crate::types::internal::{ElementKind, InternalElement};
@@ -373,15 +373,21 @@ pub(super) fn keep_unread_words(
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    if let Some(count) = word_count_of(&result.metadata.additional) {
+    if let Some(count) = selected_word_count(result) {
         let added = words
             .iter()
             .map(|(_, word)| word.text.split_whitespace().count())
             .sum::<usize>();
-        result.metadata.additional.insert(
-            crate::types::metadata_keys::WORD_COUNT.into(),
-            (count as usize + added).into(),
-        );
+        let count = (count as usize).saturating_add(added);
+        result
+            .metadata
+            .additional
+            .insert(crate::types::metadata_keys::WORD_COUNT.into(), count.into());
+        if let Some(receipt) = result.ocr_read_receipt.as_mut()
+            && matches!(receipt.retained_word_count, RetainedWordCount::Recorded(_))
+        {
+            receipt.retained_word_count = RetainedWordCount::Recorded(Some(u32::try_from(count).unwrap_or(u32::MAX)));
+        }
     }
     if let Some(document) = result.ocr_internal_document.as_mut() {
         for (rect, word) in &words {
@@ -573,7 +579,7 @@ fn prose_bands<'a>(result: &'a ExtractedDocument, tables: [&Table; 2]) -> Option
             [above, between, below]
         };
     let count = cell_words.count() + bands.iter().map(|text| text.split_whitespace().count()).sum::<usize>();
-    (usize::try_from(word_count_of(&result.metadata.additional)?).ok()? == count).then_some(bands)
+    (usize::try_from(selected_word_count(result)?).ok()? == count).then_some(bands)
 }
 
 fn flattened_page(tables: [&Table; 2], bands: [&str; 3]) -> String {
@@ -799,7 +805,10 @@ mod tests {
 
     #[test]
     fn a_sure_word_of_either_read_that_the_turned_read_misses_prints_after_its_table() {
-        let (candidate, _) = two_table_candidate();
+        let (mut candidate, _) = two_table_candidate();
+        let mut receipt = crate::ocr_receipt::OcrReadReceipt::from_metadata(&candidate.metadata);
+        receipt.retained_word_count = RetainedWordCount::Recorded(Some(18));
+        candidate.ocr_read_receipt = Some(receipt);
         let known = || sideways_word("107", ON_CELL);
         for primary in [
             primary_with(vec![known(), sideways_word("482", GAP)], vec![]),
@@ -809,6 +818,7 @@ mod tests {
             assert!(adopted(&selected));
             assert_eq!(selected.content, format!("{UPPER}\n\n482\n\n{UPPER}"));
             assert_eq!(selected.metadata.additional["word_count"], 19);
+            assert_eq!(selected_word_count(&selected), Some(19));
             for (table, turned) in selected.tables.iter().zip(&candidate.tables) {
                 assert_eq!(table.cells, turned.cells, "no cell changes");
             }

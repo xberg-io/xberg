@@ -428,7 +428,7 @@ fn set_apart(span: &TextSpan, piece: &Piece<'_>, pieces: &[Piece<'_>]) -> Option
 /// whitespace around it stays.
 fn name_kept_radicals(spans: &[TextSpan], removed: &[bool], replacement: &mut [Option<TextSpan>]) {
     for (index, span) in spans.iter().enumerate() {
-        if !removed[index] && is_radical_glyph(&span.font_name, &span.text) {
+        if !removed[index] && span.text.trim() != RADICAL && is_radical_glyph(&span.font_name, &span.text) {
             let mut kept = replacement[index].take().unwrap_or_else(|| span.clone());
             kept.text = kept.text.replacen(kept.text.trim(), RADICAL, 1);
             kept.inferred_space_offsets.clear();

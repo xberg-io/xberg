@@ -1,7 +1,9 @@
 //! A sideways read of one table with text above or below it, accepted only word by word.
 
-use super::{processed_ocr_layout_dimensions, single_table, table_matches_words};
-use crate::extractors::pdf::ocr::scoring::word_count_of;
+#[cfg(any(auto_rotate, test))]
+use super::processed_ocr_layout_dimensions;
+use super::{single_table, table_matches_words};
+use crate::ocr_receipt::selected_word_count;
 /// Same limits as the orientation-evidence capture, kept local so this prose proof also
 /// compiles without the `auto-rotate` ORT feature.
 const MAX_BYTES: usize = 128 * 1024;
@@ -14,20 +16,12 @@ use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrEleme
 /// reading order. The region covers the table and those surrounding words.
 #[cfg(any(auto_rotate, test))]
 pub(super) fn complete_text(result: &ExtractedDocument, row_threshold: f64) -> Option<(String, BoundingBox)> {
-    complete_text_oriented(result, row_threshold, 0)
+    let dimensions = processed_ocr_layout_dimensions(&result.metadata)?;
+    complete_text_in_frame(result, row_threshold, 0, dimensions)
 }
 
 /// Proves the text in the source-raster frame and reports its region back in that frame, projecting
 /// table and word geometry through `angle` into the upright frame when the source is turned.
-pub(super) fn complete_text_oriented(
-    result: &ExtractedDocument,
-    row_threshold: f64,
-    angle: u16,
-) -> Option<(String, BoundingBox)> {
-    let dimensions = processed_ocr_layout_dimensions(&result.metadata)?;
-    complete_text_in_frame(result, row_threshold, angle, dimensions)
-}
-
 pub(super) fn complete_text_in_frame(
     result: &ExtractedDocument,
     row_threshold: f64,
@@ -52,7 +46,7 @@ pub(super) fn complete_text_in_frame(
     let total = table_words.clone().count() + before.split_whitespace().count() + after.split_whitespace().count();
     if evidence.len() > MAX_WORDS
         || content.len() > MAX_BYTES
-        || usize::try_from(word_count_of(&result.metadata.additional)?).ok()? != total
+        || usize::try_from(selected_word_count(result)?).ok()? != total
     {
         return None;
     }

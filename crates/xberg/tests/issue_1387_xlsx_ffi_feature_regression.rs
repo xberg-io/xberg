@@ -20,10 +20,10 @@
 //! `static-embeddings`, `summarization`, `summarization-llm`, `translation`) were missing from
 //! the same desktop-target list, silently dropping capabilities such as summarization from
 //! every C-FFI-based binding (Java, Go, C#, Swift, Zig, C). This file now asserts the general
-//! invariant instead of one hardcoded feature name: every feature named in core's `full`
-//! feature must also be requested by the desktop-target `xberg` dependency, unless it is
-//! written down in `DELIBERATE_FULL_FEATURE_EXCLUSIONS` with a reason. The original
-//! excel-specific assertions are kept below as-is; they document the original incident.
+//! invariant instead of one hardcoded feature name: every leaf or dependency-bearing
+//! feature reachable through core's `full` must also be enabled by the desktop-target
+//! `xberg` dependency, except for the documented exclusions below. The original
+//! excel-specific assertions also document the original incident.
 //!
 //! `crates/xberg/Cargo.toml` already carries a near-identical historical fix for
 //! `windows-target` (see the comment above its own `"excel"` entry, referencing "the 1.0.4
@@ -47,6 +47,7 @@
 //!   returns exactly the feature strings.
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test binaries print by design
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -111,33 +112,61 @@ fn string_array_at(manifest: &Table, path: &[&str]) -> Vec<String> {
 const DEFAULT_NATIVE_TARGET_CFG: &str =
     r#"cfg(not(any(target_os = "android", target_os = "ios", target_os = "windows")))"#;
 
-/// Deliberate, written-down exclusions from the "every `full` feature must be requested by the
-/// desktop-target `xberg` dependency" invariant checked below. Each entry is
-/// `(feature, reason)`. Add an entry here only when a `full` feature is intentionally left out
-/// of the desktop build — anything left out without an entry here fails
-/// `ffi_default_target_dependency_requests_every_full_feature_or_has_a_written_exclusion`.
-const DELIBERATE_FULL_FEATURE_EXCLUSIONS: &[(&str, &str)] = &[
-    (
-        "formats",
-        "aggregate whose members, `heic` included, are all listed individually",
-    ),
+/// Exclude these branches from the required feature set and forbid their activation in
+/// desktop FFI. Other features shared with `full`, including `api` and `mcp`, remain allowed.
+const DESKTOP_FEATURE_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "candle-vlm-ocr",
-        "native FFI artifacts deliberately ship without Candle model backends to stay lean and \
-         portable; alef.toml declares `candle-ocr` as a declare-only opt-in for the same reason",
+        "native FFI artifacts omit Candle model backends to stay lean and portable",
+    ),
+    (
+        "candle-ocr",
+        "Candle backends share this runtime, which stays opt-in on the FFI crate",
     ),
     (
         "services",
-        "expands to include `otel`; installing a subscriber or OTLP exporter is a CLI/service \
-         concern, and this crate is a library that must only emit spans",
+        "the aggregate activates the telemetry exporter along with the API and MCP surfaces",
+    ),
+    (
+        "otel",
+        "library users control telemetry export and the tracing subscriber",
     ),
 ];
 
-/// Reads the `full` feature's member array from `crates/xberg/Cargo.toml`.
-fn full_feature_members() -> Vec<String> {
-    let source = core_manifest_source();
-    let manifest = parse_manifest(&source);
-    string_array_at(&manifest, &["features", "full"])
+fn core_features() -> Table {
+    parse_manifest(&core_manifest_source())
+        .remove("features")
+        .and_then(|value| value.as_table().cloned())
+        .expect("core manifest must have a features table")
+}
+
+/// Expand local Cargo feature references. Dependency activations such as `dep:rusqlite`
+/// and `crate?/feature` are not feature names in this package.
+fn feature_closure(features: &Table, mut pending: Vec<String>, excluded: &[(&str, &str)]) -> BTreeSet<String> {
+    let mut enabled = BTreeSet::new();
+    while let Some(feature) = pending.pop() {
+        if features.contains_key(&feature)
+            && !excluded.iter().any(|&(name, _)| name == feature)
+            && enabled.insert(feature.clone())
+        {
+            pending.extend(string_array_at(features, &[&feature]));
+        }
+    }
+    enabled
+}
+
+fn missing_desktop_features(core: &Table, desktop: Vec<String>) -> BTreeSet<String> {
+    let required = feature_closure(core, vec!["full".to_owned()], DESKTOP_FEATURE_EXCLUSIONS);
+    let enabled = feature_closure(core, desktop, &[]);
+    required
+        .difference(&enabled)
+        .filter(|feature| {
+            let members = string_array_at(core, &[feature]);
+            // A pure aggregate is covered when its members are enabled individually.
+            members.is_empty() || members.iter().any(|member| !core.contains_key(member))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Reads the desktop-target (linux-x64/linux-arm64/macos-arm64) `xberg` dependency's
@@ -151,55 +180,57 @@ fn ffi_default_target_features() -> Vec<String> {
     )
 }
 
-/// GH#1387 recurred because the original fix only ever checked for `"excel"`: eleven more
-/// `full` features (`analysis`, `candle-vlm-ocr`, `formats`, `heic`, `redaction-ml`,
-/// `redaction-rehydrate`, `services`, `static-embeddings`, `summarization`,
-/// `summarization-llm`, `translation`) were separately missing from the same hand-maintained
-/// desktop-target list, silently dropping capabilities such as summarization from every
-/// C-FFI-based binding. Every feature in core's `full` must now be requested by the default
-/// (linux-x64/linux-arm64/macos-arm64) `xberg` dependency, unless it is written down in
-/// `DELIBERATE_FULL_FEATURE_EXCLUSIONS` with a reason.
 #[test]
 fn ffi_default_target_dependency_requests_every_full_feature_or_has_a_written_exclusion() {
-    let full_features = full_feature_members();
-    let ffi_features = ffi_default_target_features();
-    let excluded: Vec<&str> = DELIBERATE_FULL_FEATURE_EXCLUSIONS
-        .iter()
-        .map(|&(feature, _)| feature)
-        .collect();
-
-    let missing: Vec<String> = full_features
-        .into_iter()
-        .filter(|feature| !ffi_features.contains(feature) && !excluded.contains(&feature.as_str()))
-        .collect();
+    let missing = missing_desktop_features(&core_features(), ffi_default_target_features());
 
     assert!(
         missing.is_empty(),
-        "the default (linux-x64/linux-arm64/macos-arm64) xberg-ffi target dependency is missing \
-         these features present in core's `full` feature: {missing:?}. Either add them to the \
-         desktop target's `features` list in crates/xberg-ffi/Cargo.toml (this is the GH#1387 \
-         defect recurring), or add a justified `(feature, reason)` entry to \
-         DELIBERATE_FULL_FEATURE_EXCLUSIONS in this file."
+        "desktop xberg-ffi is missing core features reachable from `full`: {missing:?}. \
+         Fix the desktop feature lists in alef.toml and regenerate the bindings."
     );
 }
 
-/// A written-down exclusion that is stale — the feature it claims is excluded is actually
-/// present in the desktop-target list — is misleading documentation, not a safeguard.
+#[test]
+fn omitting_sqlite_is_detected_by_desktop_feature_parity() {
+    let without_sqlite = ffi_default_target_features()
+        .into_iter()
+        .filter(|feature| feature != "sqlite")
+        .collect();
+
+    assert_eq!(
+        missing_desktop_features(&core_features(), without_sqlite),
+        BTreeSet::from(["sqlite".to_owned()])
+    );
+}
+
 #[test]
 fn deliberate_full_feature_exclusions_are_not_stale() {
-    let ffi_features = ffi_default_target_features();
+    let core = core_features();
+    let full = feature_closure(&core, vec!["full".to_owned()], &[]);
+    let desktop = feature_closure(&core, ffi_default_target_features(), &[]);
 
-    for &(feature, reason) in DELIBERATE_FULL_FEATURE_EXCLUSIONS {
+    for &(feature, reason) in DESKTOP_FEATURE_EXCLUSIONS {
+        assert!(!reason.is_empty(), "the exclusion for `{feature}` must have a reason");
+        assert!(full.contains(feature), "`{feature}` is no longer reachable from `full`");
         assert!(
-            !reason.is_empty(),
-            "DELIBERATE_FULL_FEATURE_EXCLUSIONS entry for `{feature}` must carry a non-empty reason"
-        );
-        assert!(
-            !ffi_features.iter().any(|enabled| enabled == feature),
-            "DELIBERATE_FULL_FEATURE_EXCLUSIONS claims `{feature}` is excluded from the desktop \
-             target's features list, but it is already present there; remove the stale exclusion"
+            !desktop.contains(feature),
+            "desktop xberg-ffi enables excluded `{feature}`"
         );
     }
+}
+
+#[test]
+fn ffi_full_no_candle_stays_opt_in() {
+    let manifest = parse_manifest(&ffi_manifest_source());
+    assert_eq!(
+        string_array_at(&manifest, &["features", "full-no-candle"]),
+        ["xberg/full-no-candle"]
+    );
+    let default = string_array_at(&manifest, &["features", "default"]);
+    let features = manifest["features"].as_table().expect("FFI feature table");
+    let enabled = feature_closure(features, default, &[]);
+    assert!(!enabled.contains("full-no-candle"));
 }
 
 /// The default target — used for linux-x64/linux-arm64/macos-arm64 native builds (Go, C,

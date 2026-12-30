@@ -355,7 +355,7 @@ pub(crate) fn read_ole_package<F: Read + Seek>(
     read_ole_package_stream(compound_file, "Package", &mut OleReader::new(wrapper_len), config)
 }
 
-#[cfg(any(feature = "office", feature = "hwp"))]
+#[cfg(any(feature = "office", feature = "hwp", feature = "hwpx"))]
 pub(crate) fn read_ole_package_stream<F: Read + Seek>(
     compound_file: &mut cfb::CompoundFile<F>,
     path: &str,

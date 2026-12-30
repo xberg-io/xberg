@@ -621,16 +621,7 @@ impl<'op> ContentVisitor<&'op Operator> for InkScan<'_> {
                 inks_from_space(name, self.color_spaces, self.resources, self.doc, self.referenced);
             }
             Operator::Do { name } => {
-                self.result = scan_do_operator_for_inks(
-                    name,
-                    self.xobjects,
-                    self.doc,
-                    self.resources,
-                    self.color_spaces,
-                    self.referenced,
-                    self.visited,
-                    self.form_depth,
-                );
+                self.result = self.scan_xobject(name);
             }
             _ => {}
         }
@@ -638,116 +629,83 @@ impl<'op> ContentVisitor<&'op Operator> for InkScan<'_> {
     }
 }
 
-/// Handle a single `Do` operator while scanning for referenced inks: skip
-/// already-visited XObjects, resolve the named XObject, and dispatch on its
-/// `/Subtype`. Extracted from `scan_operators_for_inks`'s `Do` match arm —
-/// pure code motion, same resolution chain and subtype dispatch, no logic
-/// changed.
-fn scan_do_operator_for_inks(
-    name: &str,
-    xobjects: Option<&Object>,
-    doc: &PdfDocument,
-    resources: &Object,
-    color_spaces: &HashMap<String, Object>,
-    referenced: &mut Vec<String>,
-    visited: &mut Vec<String>,
-    form_depth: u32,
-) -> Result<()> {
-    if visited.iter().any(|s| s == name) {
-        return Ok(());
-    }
-    visited.push(name.to_string());
-
-    let Some(xobj_dict) = xobjects.and_then(|o| o.as_dict()) else {
-        return Ok(());
-    };
-    let Some(xobj_ref_obj) = xobj_dict.get(name) else {
-        return Ok(());
-    };
-    let Ok(xobj) = doc.resolve_borrowed(xobj_ref_obj) else {
-        return Ok(());
-    };
-    let Object::Stream { ref dict, .. } = *xobj else {
-        return Ok(());
-    };
-
-    let subtype = dict.get("Subtype").and_then(|o| o.as_name());
-    if subtype == Some("Form") {
-        // A Form past the depth bound is not painted, so it adds no ink. ~keep
-        if form_depth >= doc.limits().max_form_depth {
+impl InkScan<'_> {
+    /// Resolve a named XObject once and collect inks from its content or color space.
+    fn scan_xobject(&mut self, name: &str) -> Result<()> {
+        if self.visited.iter().any(|s| s == name) {
             return Ok(());
         }
-        scan_form_xobject_for_inks(
-            doc,
-            &xobj,
-            xobj_ref_obj,
-            dict,
-            resources,
-            color_spaces,
-            referenced,
-            visited,
-            form_depth + 1,
-        )?;
-    } else if subtype == Some("Image") {
-        // §8.9: image XObjects carry their own /ColorSpace declaration and
-        // contribute their colorants without needing a colour-setting
-        // operator in the content stream. Surface those inks so the
-        // per-plate short-circuit doesn't drop the image's plates as
-        // empty. ~keep
-        scan_image_xobject_for_inks(
-            &xobj,
-            xobj_ref_obj.as_reference(),
-            dict,
-            color_spaces,
-            resources,
-            doc,
-            referenced,
-        );
-    }
-    Ok(())
-}
+        self.visited.push(name.to_string());
 
-/// Recurse into a Form XObject's content stream while scanning for
-/// referenced inks. Extracted from `scan_operators_for_inks`'s `Do` match
-/// arm (the `/Subtype /Form` branch) — pure code motion, same stream
-/// decode / resources resolution / recursion, no logic changed.
-#[allow(clippy::too_many_arguments)]
-fn scan_form_xobject_for_inks(
-    doc: &PdfDocument,
-    xobj: &Object,
-    xobj_ref_obj: &Object,
-    dict: &HashMap<String, Object>,
-    resources: &Object,
-    color_spaces: &HashMap<String, Object>,
-    referenced: &mut Vec<String>,
-    visited: &mut Vec<String>,
-    form_depth: u32,
-) -> Result<()> {
-    let stream_data = if let Some(r) = xobj_ref_obj.as_reference() {
-        doc.decode_stream_with_encryption(xobj, r)?
-    } else {
-        doc.decode_stream(xobj)?
-    };
-    let form_resources = if let Some(res) = dict.get("Resources") {
-        doc.resolve_borrowed(res)?
-    } else {
-        crate::document::ResolvedObject::Direct(resources)
-    };
-    let form_cs = load_color_spaces(doc, &form_resources)?;
-    let mut merged_cs = color_spaces.clone();
-    merged_cs.extend(form_cs);
-    let Ok(form_ops) = parse_content_stream_for(&stream_data, doc.limits()) else {
-        return Ok(());
-    };
-    scan_operators_for_inks(
-        &form_ops,
-        doc,
-        &form_resources,
-        &merged_cs,
-        referenced,
-        visited,
-        form_depth,
-    )
+        let doc = self.doc;
+        let Some(xobj_dict) = self.xobjects.and_then(|o| o.as_dict()) else {
+            return Ok(());
+        };
+        let Some(xobj_ref_obj) = xobj_dict.get(name) else {
+            return Ok(());
+        };
+        let Ok(xobj) = doc.resolve_borrowed(xobj_ref_obj) else {
+            return Ok(());
+        };
+        let Object::Stream { ref dict, .. } = *xobj else {
+            return Ok(());
+        };
+
+        let subtype = dict.get("Subtype").and_then(|o| o.as_name());
+        if subtype == Some("Form") {
+            // A Form past the depth bound is not painted, so it adds no ink. ~keep
+            if self.form_depth >= doc.limits().max_form_depth {
+                return Ok(());
+            }
+            self.scan_form(&xobj, xobj_ref_obj, dict)?;
+        } else if subtype == Some("Image") {
+            // §8.9: image XObjects carry their own /ColorSpace declaration and
+            // contribute their colorants without needing a colour-setting
+            // operator in the content stream. Surface those inks so the
+            // per-plate short-circuit doesn't drop the image's plates as
+            // empty. ~keep
+            scan_image_xobject_for_inks(
+                &xobj,
+                xobj_ref_obj.as_reference(),
+                dict,
+                self.color_spaces,
+                self.resources,
+                doc,
+                self.referenced,
+            );
+        }
+        Ok(())
+    }
+
+    /// Recurse into a Form with its own resources and inherited color spaces.
+    fn scan_form(&mut self, xobj: &Object, xobj_ref_obj: &Object, dict: &HashMap<String, Object>) -> Result<()> {
+        let doc = self.doc;
+        let stream_data = if let Some(r) = xobj_ref_obj.as_reference() {
+            doc.decode_stream_with_encryption(xobj, r)?
+        } else {
+            doc.decode_stream(xobj)?
+        };
+        let form_resources = if let Some(res) = dict.get("Resources") {
+            doc.resolve_borrowed(res)?
+        } else {
+            crate::document::ResolvedObject::Direct(self.resources)
+        };
+        let form_cs = load_color_spaces(doc, &form_resources)?;
+        let mut merged_cs = self.color_spaces.clone();
+        merged_cs.extend(form_cs);
+        let Ok(form_ops) = parse_content_stream_for(&stream_data, doc.limits()) else {
+            return Ok(());
+        };
+        scan_operators_for_inks(
+            &form_ops,
+            doc,
+            &form_resources,
+            &merged_cs,
+            self.referenced,
+            self.visited,
+            self.form_depth + 1,
+        )
+    }
 }
 
 /// Resolve an Image XObject's declared colour space and surface the inks
@@ -1903,19 +1861,19 @@ impl PlatePainter<'_, '_> {
 
             Operator::Tj { .. } | Operator::TJ { .. } | Operator::Quote { .. } | Operator::DoubleQuote { .. } => {
                 if self.in_text_object {
-                    show_separation_text(
-                        op,
-                        self.pixmaps,
-                        self.base_transform,
-                        &mut state.graphics,
-                        &state.color,
-                        self.color_spaces,
-                        self.resources,
-                        self.ctx,
-                        state.clip.as_deref(),
-                        self.target_inks,
-                        self.excluded_layer_depth > 0,
-                    )?;
+                    let paint = SeparationTextPaint {
+                        base_transform: self.base_transform,
+                        color: &state.color,
+                        color_space: ColorSpaceCtx {
+                            color_spaces: self.color_spaces,
+                            resources: self.resources,
+                            doc: self.ctx.doc,
+                        },
+                        clip: state.clip.as_deref(),
+                        target_inks: self.target_inks,
+                        hidden: self.excluded_layer_depth > 0,
+                    };
+                    show_separation_text(op, self.pixmaps, &mut state.graphics, self.ctx, paint)?;
                 }
             }
 
@@ -2254,20 +2212,24 @@ fn apply_separation_text_state(
     }
 }
 
+#[derive(Clone, Copy)]
+struct SeparationTextPaint<'a> {
+    base_transform: Transform,
+    color: &'a SeparationColorState,
+    color_space: ColorSpaceCtx<'a>,
+    clip: Option<&'a Mask>,
+    target_inks: &'a [&'a str],
+    hidden: bool,
+}
+
 /// A text-showing operator inside a text object: paints the glyphs on the plates, unless
 /// `hidden`, and advances the text matrix.
 fn show_separation_text(
     op: &Operator,
     pixmaps: &mut [Pixmap],
-    base_transform: Transform,
     gs_stack: &mut GraphicsStateStack,
-    color: &SeparationColorState,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
     ctx: &mut SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
-    hidden: bool,
+    paint: SeparationTextPaint<'_>,
 ) -> Result<()> {
     match op {
         // Text showing. Each `render_*_to_plate` returns a scalar
@@ -2275,35 +2237,11 @@ fn show_separation_text(
         // into the text matrix through `advance_text_matrix`, which
         // performs the H/V axis swap in one place. ~keep
         Operator::Tj { text } => {
-            let advance = render_text_to_plate(
-                pixmaps,
-                text,
-                base_transform,
-                gs_stack,
-                color,
-                color_spaces,
-                resources,
-                ctx,
-                clip,
-                target_inks,
-                hidden,
-            )?;
+            let advance = render_text_to_plate(pixmaps, text, gs_stack, ctx, paint)?;
             gs_stack.current_mut().advance_text_matrix(advance);
         }
         Operator::TJ { array } => {
-            render_tj_to_plate(
-                pixmaps,
-                array,
-                base_transform,
-                gs_stack,
-                color,
-                color_spaces,
-                resources,
-                ctx,
-                clip,
-                target_inks,
-                hidden,
-            )?;
+            render_tj_to_plate(pixmaps, array, gs_stack, ctx, paint)?;
         }
         Operator::Quote { text } => {
             let gs_mut = gs_stack.current_mut();
@@ -2312,19 +2250,7 @@ fn show_separation_text(
             gs_mut.text_line_matrix = translation.multiply(&gs_mut.text_line_matrix);
             gs_mut.text_matrix = gs_mut.text_line_matrix;
 
-            let advance = render_text_to_plate(
-                pixmaps,
-                text,
-                base_transform,
-                gs_stack,
-                color,
-                color_spaces,
-                resources,
-                ctx,
-                clip,
-                target_inks,
-                hidden,
-            )?;
+            let advance = render_text_to_plate(pixmaps, text, gs_stack, ctx, paint)?;
             gs_stack.current_mut().advance_text_matrix(advance);
         }
         Operator::DoubleQuote {
@@ -2340,19 +2266,7 @@ fn show_separation_text(
             gs_mut.text_line_matrix = translation.multiply(&gs_mut.text_line_matrix);
             gs_mut.text_matrix = gs_mut.text_line_matrix;
 
-            let advance = render_text_to_plate(
-                pixmaps,
-                text,
-                base_transform,
-                gs_stack,
-                color,
-                color_spaces,
-                resources,
-                ctx,
-                clip,
-                target_inks,
-                hidden,
-            )?;
+            let advance = render_text_to_plate(pixmaps, text, gs_stack, ctx, paint)?;
             gs_stack.current_mut().advance_text_matrix(advance);
         }
         _ => {}
@@ -2493,20 +2407,21 @@ fn paint_separation_xobject(
 /// behaviour. If no plate is touched (every plate's [`PaintAction`] is
 /// `Skip`, or render mode 3) the advance is computed from the font
 /// metrics so the text matrix still progresses correctly.
-#[allow(clippy::too_many_arguments)]
 fn render_text_to_plate(
     pixmaps: &mut [Pixmap],
     text: &[u8],
-    base_transform: Transform,
     gs_stack: &mut GraphicsStateStack,
-    cs: &SeparationColorState,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
     ctx: &mut SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
-    hidden: bool,
+    paint: SeparationTextPaint<'_>,
 ) -> Result<f32> {
+    let SeparationTextPaint {
+        base_transform,
+        color,
+        color_space,
+        clip,
+        target_inks,
+        hidden,
+    } = paint;
     let gs = gs_stack.current();
 
     // Render mode 3 = invisible text; mode 7 = clip-only, no paint (§9.3.6,
@@ -2518,14 +2433,9 @@ fn render_text_to_plate(
 
     let transform = combine_transforms(base_transform, &gs.ctm);
     let mut painted_advance: Option<f32> = None;
-    let csc = ColorSpaceCtx {
-        color_spaces,
-        resources,
-        doc: ctx.doc,
-    };
 
     for (i, &ink) in target_inks.iter().enumerate() {
-        let tint = match tint_for_ink(true, gs, csc, ink, cs) {
+        let tint = match tint_for_ink(true, gs, color_space, ink, color) {
             PaintAction::Paint(t) => t,
             PaintAction::Skip => continue,
         };
@@ -2546,8 +2456,8 @@ fn render_text_to_plate(
             // `faux.fill_color_rgb`; the composite-side resolution pipeline
             // is not in play here, so no colour override is needed. ~keep
             None,
-            resources,
-            ctx.doc,
+            color_space.resources,
+            color_space.doc,
             clip,
             &ctx.fonts,
         )?;
@@ -2565,37 +2475,18 @@ fn render_text_to_plate(
 /// Render a TJ array (sequence of strings + offsets) into all target
 /// plates. Walks the array applying offsets between strings, painting
 /// each string component via [`render_text_to_plate`].
-#[allow(clippy::too_many_arguments)]
 fn render_tj_to_plate(
     pixmaps: &mut [Pixmap],
     array: &[TextElement],
-    base_transform: Transform,
     gs_stack: &mut GraphicsStateStack,
-    cs: &SeparationColorState,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
     ctx: &mut SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
-    hidden: bool,
+    paint: SeparationTextPaint<'_>,
 ) -> Result<f32> {
     let mut total_advance = 0.0;
     for element in array {
         match element {
             TextElement::String(text) => {
-                let advance = render_text_to_plate(
-                    pixmaps,
-                    text,
-                    base_transform,
-                    gs_stack,
-                    cs,
-                    color_spaces,
-                    resources,
-                    ctx,
-                    clip,
-                    target_inks,
-                    hidden,
-                )?;
+                let advance = render_text_to_plate(pixmaps, text, gs_stack, ctx, paint)?;
                 gs_stack.current_mut().advance_text_matrix(advance);
                 total_advance += advance;
             }

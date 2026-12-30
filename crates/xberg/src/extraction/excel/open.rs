@@ -838,8 +838,7 @@ fn read_xlsx_family<R: Read + Seek>(
     validate_spreadsheet_archive(&mut archive, ".xlsx", limits, &mut shared_strings_overstated)?;
 
     #[cfg(feature = "office")]
-    let (office_metadata, archive) =
-        super::package_metadata::extract_validated_xlsx_office_metadata(archive, limits)?;
+    let (office_metadata, archive) = super::package_metadata::extract_validated_xlsx_office_metadata(archive, limits)?;
     #[cfg(not(feature = "office"))]
     let office_metadata = None;
     let has_sidecars = has_xlsx_sidecars(&archive);

@@ -2,9 +2,9 @@ use super::super::rendering::PageSource;
 use super::{retained_ocr_source_bytes, upright_raster_for_backend};
 use crate::core::config::OcrConfig;
 use crate::extractors::image::reserve_retained_ocr_raster;
-use crate::security::SecurityLimits;
 use crate::plugins::PageOrientationHandling;
 use crate::plugins::registry::get_ocr_backend_registry;
+use crate::security::SecurityLimits;
 use image::ImageEncoder;
 use std::sync::Arc;
 

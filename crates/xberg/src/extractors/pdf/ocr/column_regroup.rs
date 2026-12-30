@@ -7,7 +7,8 @@
 //! token set (and text F1) is unchanged; only their order and line grouping move.
 
 use super::{MIN_GUTTER_JUMPS, Word, interleaving, inventory, overlap, rectangle, slots, supported};
-use super::{document, pipeline};
+#[cfg(test)]
+use super::{automatic_in_frame, legacy_candidate, pipeline};
 use crate::types::{BoundingBox, ExtractedDocument, OcrElementLevel};
 
 /// One piece of a primary line: the words (by inventory index, in text order) that fall in a
@@ -19,15 +20,9 @@ pub(super) struct Piece {
     pub(super) words: Vec<usize>,
 }
 
-/// Plan a regrouping only when the retry witnesses the same frame and backend settings.
-pub(super) fn plan(
-    plugins: &crate::plugins::set::PluginSet,
-    primary: &ExtractedDocument,
-    retry: &ExtractedDocument,
-    backend: &str,
-    frame: (u32, u32),
-) -> Option<Plan> {
-    if !comparable(plugins, primary, retry, backend, frame) {
+/// Plan a regrouping from a retry already checked against the primary frame and segmentation.
+pub(super) fn plan(primary: &ExtractedDocument, retry: &ExtractedDocument, frame: (u32, u32)) -> Option<Plan> {
+    if !comparable(primary, retry) {
         return None;
     }
     plan_pieces(primary, retry, frame)
@@ -58,7 +53,13 @@ pub(super) fn regroup(
     backend: &str,
     frame: (u32, u32),
 ) -> bool {
-    if let Some(plan) = plan(plugins, primary, retry, backend, frame) {
+    let candidate = legacy_candidate(plugins, backend, retry.clone());
+    if !automatic_in_frame(&candidate, frame)
+        || pipeline::effective_tesseract_psm(plugins, &primary.metadata, backend) != Some(11)
+    {
+        return false;
+    }
+    if let Some(plan) = plan(primary, &candidate.document, frame) {
         plan.apply(primary);
         true
     } else {
@@ -66,18 +67,9 @@ pub(super) fn regroup(
     }
 }
 
-fn comparable(
-    plugins: &crate::plugins::set::PluginSet,
-    primary: &ExtractedDocument,
-    retry: &ExtractedDocument,
-    backend: &str,
-    frame: (u32, u32),
-) -> bool {
+fn comparable(primary: &ExtractedDocument, retry: &ExtractedDocument) -> bool {
     supported(primary)
         && supported(retry)
-        && pipeline::effective_tesseract_psm(plugins, &primary.metadata, backend) == Some(11)
-        && pipeline::effective_tesseract_psm(plugins, &retry.metadata, backend) == Some(3)
-        && document::processed_ocr_layout_dimensions(&retry.metadata) == Some(frame)
         && super::correction(retry) == super::correction(primary)
         && serde_json::to_value(&primary.metadata.image_preprocessing).ok()
             == serde_json::to_value(&retry.metadata.image_preprocessing).ok()

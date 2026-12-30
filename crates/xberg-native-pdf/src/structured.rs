@@ -222,14 +222,14 @@ fn detect_gutter_x(body: &[&TextSpan], page_width: f32) -> Option<f32> {
     let mut best_gap = 0.0_f32;
     let mut best_mid = 0.0_f32;
     let mut left_count = 0usize;
-    for i in 1..boxes.len() {
-        let gap = boxes[i].0 - cover_right;
+    for (i, &(left, right)) in boxes.iter().enumerate().skip(1) {
+        let gap = left - cover_right;
         if gap > best_gap {
             best_gap = gap;
-            best_mid = (cover_right + boxes[i].0) * 0.5;
+            best_mid = (cover_right + left) * 0.5;
             left_count = i;
         }
-        cover_right = cover_right.max(boxes[i].1);
+        cover_right = cover_right.max(right);
     }
 
     let rel = best_mid / page_width;

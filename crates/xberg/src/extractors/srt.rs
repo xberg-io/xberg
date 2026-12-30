@@ -7,8 +7,8 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::transform::normalize_line_endings;
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;

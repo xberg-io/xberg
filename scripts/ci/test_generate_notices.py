@@ -195,8 +195,16 @@ class NoticeBundleTest(unittest.TestCase):
             [
                 ["metadata", "--locked", "--format-version", "1", "--manifest-path", "crates/demo/Cargo.toml"],
                 [
-                    "metadata", "--locked", "--format-version", "1", "--manifest-path", "crates/demo/Cargo.toml",
-                    "--features", "all,mimalloc", "--filter-platform", "x86_64-unknown-linux-musl",
+                    "metadata",
+                    "--locked",
+                    "--format-version",
+                    "1",
+                    "--manifest-path",
+                    "crates/demo/Cargo.toml",
+                    "--features",
+                    "all,mimalloc",
+                    "--filter-platform",
+                    "x86_64-unknown-linux-musl",
                 ],
             ],
         )

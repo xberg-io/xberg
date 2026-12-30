@@ -284,8 +284,8 @@ fn extract_metafile_text(
         .as_ref()
         .or_else(|| config.ocr.as_ref().and_then(|ocr| ocr.security_limits.as_ref()))
         .unwrap_or(&defaults);
-    let mut budget = crate::security::SecurityBudget::from_limits(limits)
-        .with_cancel(config.runtime.cancel_token.as_ref());
+    let mut budget =
+        crate::security::SecurityBudget::from_limits(limits).with_cancel(config.runtime.cancel_token.as_ref());
     for image in images {
         let Some(kind) = crate::extraction::metafile::kind(&image.data, &image.format) else {
             continue;

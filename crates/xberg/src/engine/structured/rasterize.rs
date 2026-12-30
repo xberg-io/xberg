@@ -21,9 +21,9 @@ use bytes::Bytes;
 use thiserror::Error;
 
 use crate::cancellation::CancellationToken;
-use crate::security::SecurityLimits;
 use crate::heuristics::StructuredCallMode;
 use crate::pdf::render::{BoundedPdfRenderSession, PdfPageRenderLimits, PdfRenderSessionLimits};
+use crate::security::SecurityLimits;
 
 const DEFAULT_MAX_PAGES: NonZeroUsize = NonZeroUsize::new(500).unwrap();
 const DEFAULT_MAX_TOTAL_PNG_BYTES: NonZeroUsize = NonZeroUsize::new(256 * 1024 * 1024).unwrap();

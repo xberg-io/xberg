@@ -42,7 +42,7 @@ export default defineConfig({
         title: "Xberg",
         description:
           "Full content intelligence engine: extract text, tables, entities, and embeddings from " +
-          "135 formats with OCR, transcription, code intelligence, and LLM integration. Native " +
+          "136 formats with OCR, transcription, code intelligence, and LLM integration. Native " +
           "bindings for 15 languages.",
         githubUrl: "https://github.com/xberg-io/xberg",
         editBaseUrl: "https://github.com/xberg-io/xberg/edit/main/docs-site/",
@@ -301,6 +301,10 @@ export default defineConfig({
               {
                 label: "Batch Examples (prototype)",
                 slug: "reference/examples/batch",
+              },
+              {
+                label: "Polygon Annotations in C",
+                slug: "reference/examples/c-polygon-annotations",
               },
               { label: "Benchmarks", link: "https://xberg.io/benchmarks" },
             ],

@@ -155,7 +155,11 @@ async fn test_nav_property_gates_the_navigation_heuristic() {
     let link_list =
         chapter(r#"<h1>Contents</h1><ol><li><a href="c1.xhtml">One</a></li><li><a href="c2.xhtml">Two</a></li></ol>"#);
     let body = chapter("<p>Body text.</p>");
-    for (properties, expect_present) in [(r#"properties="nav""#, false), ("", true)] {
+    for (properties, strict_parse, expect_present) in [
+        (r#"properties="nav""#, false, false),
+        (r#"properties="nav""#, true, false),
+        ("", false, true),
+    ] {
         let bytes = build_epub(
             BASIC_METADATA,
             &[
@@ -167,13 +171,17 @@ async fn test_nav_property_gates_the_navigation_heuristic() {
                 ("OEBPS/c1.xhtml", body.as_bytes()),
             ],
         );
-        let document = extract(&bytes, &ExtractionConfig::default()).await;
+        let config = ExtractionConfig {
+            strict_parse,
+            ..Default::default()
+        };
+        let document = extract(&bytes, &config).await;
         let text = plain_text(&document);
         assert!(text.contains("Body text."), "got: {text}");
         assert_eq!(
             text.contains("One"),
             expect_present,
-            "properties={properties:?}: {text}"
+            "properties={properties:?}, strict_parse={strict_parse}: {text}"
         );
     }
 
@@ -313,7 +321,14 @@ async fn test_deeply_nested_chapter_does_not_end_the_process() {
         &[("OEBPS/c1.xhtml", body.as_bytes())],
     );
 
-    for config in [ExtractionConfig::default(), markdown_config()] {
+    for config in [
+        ExtractionConfig::default(),
+        markdown_config(),
+        ExtractionConfig {
+            strict_parse: true,
+            ..markdown_config()
+        },
+    ] {
         let document = extract(&bytes, &config).await;
         let text = plain_text(&document);
         assert!(text.contains("lead"), "got: {text}");
@@ -548,8 +563,7 @@ async fn test_latin1_and_utf16_chapters_are_decoded() {
     );
 }
 
-#[tokio::test]
-async fn test_drm_encrypted_spine_items_are_skipped_with_one_warning() {
+fn build_epub_with_encrypted_spine() -> Vec<u8> {
     let encryption_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
   <enc:EncryptedData>
@@ -563,7 +577,7 @@ async fn test_drm_encrypted_spine_items_are_skipped_with_one_warning() {
 </encryption>"#;
     let ciphertext: Vec<u8> = (0..256u32).map(|i| (i * 73 % 251) as u8).collect();
     let body = chapter("<p>Clear chapter.</p>");
-    let bytes = build_epub(
+    build_epub(
         BASIC_METADATA,
         &[
             ("c1", "c1.xhtml", "application/xhtml+xml", ""),
@@ -574,7 +588,12 @@ async fn test_drm_encrypted_spine_items_are_skipped_with_one_warning() {
             ("OEBPS/c1.xhtml", &ciphertext),
             ("OEBPS/c2.xhtml", body.as_bytes()),
         ],
-    );
+    )
+}
+
+#[tokio::test]
+async fn test_drm_encrypted_spine_items_are_skipped_with_one_warning() {
+    let bytes = build_epub_with_encrypted_spine();
     let document = extract(&bytes, &ExtractionConfig::default()).await;
     let text = plain_text(&document);
     assert!(text.contains("Clear chapter."), "got: {text}");
@@ -591,6 +610,98 @@ async fn test_drm_encrypted_spine_items_are_skipped_with_one_warning() {
             .any(|w| w.message.contains("valid UTF-8")),
         "encoding warning blamed DRM bytes: {:?}",
         document.processing_warnings
+    );
+}
+
+#[tokio::test]
+async fn strict_epub_batches_return_errors_only_for_unavailable_spine_items() {
+    use xberg::{ExtractInput, ExtractionErrorType, extract_batch};
+
+    let clear = chapter("<p>Clear chapter.</p>");
+    let unsupported = build_epub(
+        BASIC_METADATA,
+        &[
+            ("unsupported", "unsupported.bin", "application/x-test-unrenderable", ""),
+            ("clear", "clear.xhtml", "application/xhtml+xml", ""),
+        ],
+        &[
+            ("OEBPS/unsupported.bin", b"Opaque chapter"),
+            ("OEBPS/clear.xhtml", clear.as_bytes()),
+        ],
+    );
+    // A navigation document can carry chapter prose alongside its navigation markup.
+    let missing = build_epub(
+        BASIC_METADATA,
+        &[
+            (
+                "missing",
+                "missing.xhtml",
+                "application/xhtml+xml",
+                r#"properties="nav""#,
+            ),
+            ("clear", "clear.xhtml", "application/xhtml+xml", ""),
+        ],
+        &[("OEBPS/clear.xhtml", clear.as_bytes())],
+    );
+    let intact = build_epub(
+        BASIC_METADATA,
+        &[("clear", "clear.xhtml", "application/xhtml+xml", "")],
+        &[("OEBPS/clear.xhtml", clear.as_bytes())],
+    );
+    let inputs: Vec<_> = [build_epub_with_encrypted_spine(), unsupported, missing, intact]
+        .into_iter()
+        .map(|bytes| ExtractInput::from_bytes(bytes, "application/epub+zip", None))
+        .collect();
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let lenient = extract_batch(inputs.clone(), &config).await.expect("lenient batch");
+    assert!(lenient.errors.is_empty());
+    assert_eq!(lenient.results.len(), 4);
+    for document in &lenient.results {
+        assert!(document.content.contains("Clear chapter."), "{:?}", document.content);
+    }
+    let warnings: Vec<_> = lenient
+        .results
+        .iter()
+        .map(|document| &document.processing_warnings)
+        .collect();
+    assert_eq!(
+        warnings.iter().map(|warnings| warnings.len()).collect::<Vec<_>>(),
+        [1, 1, 1, 0]
+    );
+    assert!(warnings[0][0].message.contains("encrypted (DRM)"));
+    assert!(warnings[1][0].message.contains("no renderable XHTML/DTBook fallback"));
+    assert!(warnings[2][0].message.contains("File not found in EPUB"));
+
+    let strict = extract_batch(
+        inputs,
+        &ExtractionConfig {
+            strict_parse: true,
+            ..config
+        },
+    )
+    .await
+    .expect("strict batch still reports individual results");
+    assert_eq!(
+        (strict.summary.inputs, strict.summary.results, strict.summary.errors),
+        (4, 1, 3)
+    );
+    assert_eq!(strict.results.len(), 1);
+    assert!(strict.results[0].content.contains("Clear chapter."));
+    let errors: Vec<_> = strict
+        .errors
+        .iter()
+        .map(|error| (error.index, error.error_type, error.code))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            (0, ExtractionErrorType::Encrypted, 1019),
+            (1, ExtractionErrorType::Parsing, 1001),
+            (2, ExtractionErrorType::Parsing, 1001),
+        ]
     );
 }
 

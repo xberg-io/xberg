@@ -15,9 +15,9 @@ use crate::candle_ocr::config::{
 use crate::candle_ocr::trocr_segmentation::{LineRegion, crop_line, segment_lines};
 use crate::core::config::OcrConfig;
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
-use crate::security::SecurityLimits;
 use crate::models::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::security::SecurityLimits;
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
 use xberg_candle_ocr::models::image_processor::ImageProcessor;
 use xberg_candle_ocr::models::{TrocrEngine, TrocrVariant};

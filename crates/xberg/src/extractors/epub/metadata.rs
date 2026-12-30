@@ -66,15 +66,18 @@ pub(super) struct ManifestItem {
 
 #[allow(dead_code)]
 impl ManifestItem {
-    /// `text/html` is not an EPUB core media type, but real-world EPUB 3 files
-    /// (Internet Archive builds, for one) declare every page with it while the
-    /// payload is XHTML. The spine loop parses the payload as XML either way, so
-    /// accepting the label costs nothing and rescues whole books. ~keep
+    /// Some EPUBs declare XHTML chapters as `text/html` or the legacy
+    /// `text/x-oeb1-document`. Both use the same XML spine parser. ~keep
     pub(super) fn is_renderable_body_document(&self) -> bool {
         match self.normalized_media_type() {
             Some(media_type) => matches!(
                 media_type.as_str(),
-                "application/xhtml+xml" | "application/x-dtbook+xml" | "text/html" | "text/xml" | "application/xml"
+                "application/xhtml+xml"
+                    | "application/x-dtbook+xml"
+                    | "text/html"
+                    | "text/x-oeb1-document"
+                    | "text/xml"
+                    | "application/xml"
             ),
             None => has_renderable_extension(&self.raw_href),
         }
@@ -467,7 +470,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn should_count_opf_siblings_as_equal_depth() {
         let siblings = (0..100)
@@ -483,9 +485,8 @@ mod tests {
         };
         let mut budget = SecurityBudget::from_limits(&limits);
 
-        let (package, warnings) =
-            parse_opf(&xml, "OEBPS", &mut budget, SecurityLimits::default().max_iterations)
-                .expect("a shallow OPF with many sibling elements should parse");
+        let (package, warnings) = parse_opf(&xml, "OEBPS", &mut budget, SecurityLimits::default().max_iterations)
+            .expect("a shallow OPF with many sibling elements should parse");
 
         assert_eq!(package.manifest.len(), 100);
         assert_eq!(package.metadata.title.as_deref(), Some("Book"));
@@ -516,8 +517,8 @@ mod tests {
         </manifest></package>"#;
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
 
-        let (package, _) = parse_opf(xml, "EPUB", &mut budget, SecurityLimits::default().max_iterations)
-            .expect("OPF should parse");
+        let (package, _) =
+            parse_opf(xml, "EPUB", &mut budget, SecurityLimits::default().max_iterations).expect("OPF should parse");
 
         assert!(package.manifest["page"].is_renderable_body_document());
         assert!(!package.manifest["css"].is_renderable_body_document());

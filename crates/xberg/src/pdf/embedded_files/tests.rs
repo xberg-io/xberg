@@ -832,9 +832,7 @@ async fn should_stop_at_the_first_attachment_over_the_shared_output_budget() {
     };
     let config = ExtractionConfig {
         runtime: crate::core::config::extraction::ExtractionRuntime {
-            archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(
-                &limits,
-            ))),
+            archive_budget: Some(std::sync::Arc::new(crate::security::ArchiveBudget::new(&limits))),
             ..Default::default()
         },
         ..Default::default()

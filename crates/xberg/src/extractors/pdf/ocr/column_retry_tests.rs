@@ -570,7 +570,7 @@ async fn optional_retry_error_of_the_column_read_is_reported_and_invalidates_cac
             primary.clone(),
             "tesseract",
             None,
-            || async { Ok(page_read(3, "ordinary no-op", &words)) },
+            || async { Ok(legacy_column_candidate(page_read(3, "ordinary no-op", &words))) },
         )
         .await
         .unwrap();
@@ -615,6 +615,10 @@ fn row_spanning_read(words: &[Word<'_>]) -> crate::types::ExtractedDocument {
     read
 }
 
+fn legacy_column_candidate(document: crate::types::ExtractedDocument) -> crate::plugins::OcrPageRead {
+    super::legacy_candidate(crate::plugins::set::default_plugin_set(), "tesseract", document)
+}
+
 fn column_major(words: &[Word<'static>]) -> Vec<Word<'static>> {
     let mut sorted = words.to_vec();
     sorted.sort_by_key(|word| (word.bounds[0] >= 674, word.bounds[1], word.bounds[0]));
@@ -634,14 +638,8 @@ fn regroup_splits_row_spanning_sparse_lines_into_witnessed_column_order() {
     let before = tokens(&primary);
 
     let original_content = primary.content.clone();
-    let plan = super::regroup::plan(
-        crate::plugins::set::default_plugin_set(),
-        &primary,
-        &retry,
-        "tesseract",
-        FRAME,
-    )
-    .expect("the automatic witness should produce a regrouping plan");
+    let plan =
+        super::regroup::plan(&primary, &retry, FRAME).expect("the automatic witness should produce a regrouping plan");
     assert_eq!(
         primary.content, original_content,
         "planning leaves the primary unchanged"
@@ -765,6 +763,67 @@ fn a_caller_chosen_segmentation_or_page_set_refuses_the_column_retry() {
 }
 
 #[tokio::test]
+async fn column_retry_uses_the_native_receipt_and_keeps_legacy_float_dimensions() {
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    use crate::plugins::OcrPageRead;
+
+    let words = source_page();
+    let primary = turned(structured_read(11, &words, None));
+    let mut legacy = turned(structured_read(3, &column_major(&words), None));
+    let reordered = legacy.content.clone();
+    assert_ne!(primary.content, reordered);
+    let primary_metadata = serde_json::to_value(&primary.metadata).unwrap();
+    let width = OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY;
+    let height = OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY;
+    legacy
+        .metadata
+        .additional
+        .insert(width.into(), f64::from(FRAME.0).into());
+    legacy
+        .metadata
+        .additional
+        .insert(height.into(), f64::from(FRAME.1).into());
+    let mut native = legacy.clone();
+    native.metadata.additional.remove(width);
+    native.metadata.additional.remove(height);
+    native.metadata.format = None;
+    let native_read = OcrPageRead {
+        document: native,
+        processed_size: Some(FRAME),
+        psm: Some(3),
+    };
+    let wrong_mode = OcrPageRead {
+        document: legacy.clone(),
+        processed_size: Some(FRAME),
+        psm: Some(11),
+    };
+    let wrong_frame = OcrPageRead {
+        document: legacy.clone(),
+        processed_size: Some((FRAME.0 - 1, FRAME.1)),
+        psm: Some(3),
+    };
+    for (candidate, expected) in [
+        (native_read, &reordered),
+        (legacy_column_candidate(legacy), &reordered),
+        (wrong_mode, &primary.content),
+        (wrong_frame, &primary.content),
+    ] {
+        let (result, order) = super::retry_order_read(
+            crate::plugins::set::default_plugin_set(),
+            primary.clone(),
+            "tesseract",
+            None,
+            || async { Ok(candidate) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(&result.content, expected);
+        assert!(order.is_none());
+        assert_eq!(serde_json::to_value(&result.metadata).unwrap(), primary_metadata);
+    }
+}
+
+#[tokio::test]
 async fn a_page_without_column_interleaving_never_pays_for_the_automatic_read() {
     let single_column: Vec<Word<'static>> = source_page().into_iter().filter(|word| word.bounds[0] < 674).collect();
     let baseline = page_read(11, "single column", &single_column);
@@ -776,7 +835,7 @@ async fn a_page_without_column_interleaving_never_pays_for_the_automatic_read() 
         None,
         || async {
             reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(page_read(3, "automatic read", &single_column))
+            Ok(legacy_column_candidate(page_read(3, "automatic read", &single_column)))
         },
     )
     .await
@@ -818,7 +877,7 @@ async fn a_page_read_sideways_comes_out_in_column_order() {
         primary.clone(),
         "tesseract",
         None,
-        || async { Ok(retry) },
+        || async { Ok(legacy_column_candidate(retry)) },
     )
     .await
     .unwrap();
@@ -832,7 +891,7 @@ async fn a_page_read_sideways_comes_out_in_column_order() {
         primary.clone(),
         "tesseract",
         None,
-        || async { Ok(upright_retry) },
+        || async { Ok(legacy_column_candidate(upright_retry)) },
     )
     .await
     .unwrap();

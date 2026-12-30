@@ -5,8 +5,7 @@
 // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]
 
-use xberg_native_pdf::document::PdfDocument;
-use xberg_native_pdf::outline::Destination;
+use xberg_native_pdf::{Destination, PdfDocument};
 
 /// Build a minimal one-page PDF whose outline has two bookmarks, both
 /// titled "Proof of Lemma 1" encoded as UTF-16BE with a BOM — one as a

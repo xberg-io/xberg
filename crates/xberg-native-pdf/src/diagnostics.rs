@@ -6,9 +6,7 @@
 
 use std::cell::RefCell;
 
-// The parsers record into these; `extractors` re-exports both. ~keep
-#[doc(hidden)]
-pub mod recovery_tally;
+pub(crate) mod recovery_tally;
 #[doc(hidden)]
 pub mod warnings;
 

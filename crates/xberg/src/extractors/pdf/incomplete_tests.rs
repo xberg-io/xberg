@@ -231,8 +231,14 @@ async fn an_unfinished_xref_after_a_completed_revision_warns() {
 #[tokio::test]
 async fn a_live_null_is_blank_and_a_dictionary_is_missing_content() {
     let pages = vec![
-        Page { contents: "5 0 R".into(), stream: Some(b"null".to_vec()) },
-        Page { contents: "7 0 R".into(), stream: Some(b"<< /Length 0 >>".to_vec()) },
+        Page {
+            contents: "5 0 R".into(),
+            stream: Some(b"null".to_vec()),
+        },
+        Page {
+            contents: "7 0 R".into(),
+            stream: Some(b"<< /Length 0 >>".to_vec()),
+        },
         text_page(2),
     ];
     let warnings = loss_warnings(build_pdf(&pages)).await;
@@ -249,6 +255,75 @@ async fn raw_deflate_and_case_folded_filters_report_only_incomplete_content() {
     let mut pages = three_pages();
     pages[0].stream = Some(stream_object(&data, " /Filter /flatedecode"));
     pages[1].stream = Some(stream_object(&data[..data.len() / 2], " /Filter /FLATEDECODE"));
+    let warnings = loss_warnings(build_pdf(&pages)).await;
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert!(warnings[0].contains("page(s) 2;"), "got {warnings:?}");
+}
+
+/// Two pages whose contents are members of two object streams: `null`, and an array that names the text of the
+/// second page. Each stream unpacks to 27 MB from a few KB, and the reader allows about two of these for a file.
+fn pdf_with_large_object_streams() -> Vec<u8> {
+    let mut pdf = b"%PDF-1.5\n".to_vec();
+    let mut entries = [(0u8, 0usize, 0u8); 14];
+    let mut add = |pdf: &mut Vec<u8>, id: usize, body: &[u8]| {
+        entries[id] = (1, pdf.len(), 0);
+        pdf.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    };
+    add(&mut pdf, 1, b"<< /Type /Catalog /Pages 2 0 R >>");
+    add(&mut pdf, 2, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>");
+    for (id, contents) in [(3, "5 0 R"), (4, "7 0 R")] {
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 11 0 R >> >> /Contents {contents} >>"
+        );
+        add(&mut pdf, id, page.as_bytes());
+    }
+    add(&mut pdf, 9, &stream_object(text_operators(2).as_bytes(), ""));
+    add(&mut pdf, 11, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+    for (id, member, padding, value) in [(8, 5, 6, "null"), (10, 7, 12, "[9 0 R]")] {
+        let header = format!("{member} 0 {padding} {} ", value.len() + 1);
+        let content = format!("{header}{value} ({})", "A".repeat(27 << 20));
+        let extra = format!(" /Type /ObjStm /N 2 /First {} /Filter /FlateDecode", header.len());
+        add(&mut pdf, id, &stream_object(&flate(&content), &extra));
+    }
+    entries[5] = (2, 8, 0);
+    entries[6] = (2, 8, 1);
+    entries[7] = (2, 10, 0);
+    entries[12] = (2, 10, 1);
+    let start = pdf.len();
+    entries[13] = (1, start, 0);
+    let table: Vec<u8> = entries
+        .iter()
+        .flat_map(|&(kind, offset, index)| {
+            let mut entry = vec![kind];
+            entry.extend_from_slice(&(offset as u32).to_be_bytes());
+            entry.push(index);
+            entry
+        })
+        .collect();
+    pdf.extend_from_slice(b"13 0 obj\n");
+    pdf.extend_from_slice(&stream_object(&table, " /Type /XRef /Size 14 /W [1 4 1] /Root 1 0 R"));
+    pdf.extend_from_slice(format!("\nendobj\nstartxref\n{start}\n%%EOF\n").as_bytes());
+    pdf
+}
+
+#[tokio::test]
+async fn a_blank_page_leaves_the_object_streams_of_the_next_page_readable() {
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let input = ExtractInput::from_bytes(pdf_with_large_object_streams(), "application/pdf", None);
+    let result = crate::extract(input, &config).await.expect("the file opens");
+    let content = &result.results[0].content;
+    assert!(content.contains("Ledger page 2 line 19"), "got {content:?}");
+}
+
+#[tokio::test]
+async fn a_page_with_too_many_content_streams_is_named() {
+    let mut pages = three_pages();
+    pages[1].contents = format!("[7 0 R {}]", "null ".repeat(100_000));
     let warnings = loss_warnings(build_pdf(&pages)).await;
     assert_eq!(warnings.len(), 1, "got {warnings:?}");
     assert!(warnings[0].contains("page(s) 2;"), "got {warnings:?}");

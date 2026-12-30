@@ -395,6 +395,32 @@ async fn should_not_evaluate_a_generated_column_that_shadows_rowid_ordering() {
     assert_eq!(document.tables[0].cells, vec![vec!["value"], vec!["1"], vec!["2"]]);
 }
 
+/// Simulates a stored column with a collation that only an application defines.
+#[tokio::test]
+async fn should_not_order_by_a_generated_column_when_all_rowid_aliases_are_shadowed() {
+    let bytes = database_bytes(
+        "CREATE TABLE records (\
+            value TEXT, \
+            rowid TEXT AS (value), \
+            _rowid_ TEXT AS (value), \
+            oid TEXT COLLATE NOCASE AS (value) STORED, \
+            label TEXT COLLATE NOCASE AS (upper(value)) STORED\
+         ); \
+         INSERT INTO records (value) VALUES ('b'), ('a'); \
+         PRAGMA writable_schema = ON; \
+         UPDATE sqlite_schema SET sql = replace(sql, 'NOCASE', 'app_order');",
+    );
+
+    let document = extract_bytes_document(&bytes, SQLITE_MIME, &ExtractionConfig::default())
+        .await
+        .expect("the order needs no generated column");
+
+    assert_eq!(
+        document.tables[0].cells,
+        vec![vec!["value", "oid", "label"], vec!["a", "a", "A"], vec!["b", "b", "B"]]
+    );
+}
+
 #[tokio::test]
 async fn should_fall_back_to_visible_columns_when_all_rowid_aliases_are_shadowed() {
     let bytes = database_bytes(

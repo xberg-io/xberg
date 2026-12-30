@@ -41,6 +41,7 @@ pub mod store;
 pub use registry::{ModelFamily, ModelManifestEntry, manifest};
 #[cfg(any(
     feature = "embeddings",
+    feature = "static-embeddings",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction"

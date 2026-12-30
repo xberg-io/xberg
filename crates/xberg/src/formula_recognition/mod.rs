@@ -288,10 +288,9 @@ pub fn ensure_models_in(dir: Option<&std::path::Path>) -> crate::Result<FormulaM
         }
         let url = format!("{RELEASE_BASE_URL}/{name}");
         let staging_dir = dir.clone();
-        let staging = crate::models::download::with_download_deadline(name, move || {
-            download_to_staging(&url, &staging_dir)
-        })
-        .map_err(load_error)?;
+        let staging =
+            crate::models::download::with_download_deadline(name, move || download_to_staging(&url, &staging_dir))
+                .map_err(load_error)?;
         crate::layout::model_manager::atomic_publish(&staging.path().join("model"), &target, &dir, sha256, name)
             .map_err(load_error)?;
     }

@@ -704,7 +704,12 @@ pub(crate) fn build_final_view_grid(
         } else {
             rendered
         };
-        let rendered = budget.retain(rendered)?;
+        // Spaces alone, such as the padding of an empty number, are no content.
+        let rendered = if rendered.trim().is_empty() {
+            String::new()
+        } else {
+            budget.retain(rendered)?
+        };
         displayed.insert((row, col), rendered);
     }
 
@@ -1539,11 +1544,14 @@ mod tests {
                 ("xl/worksheets/sheet1.xml", first),
                 ("XL\\WORKSHEETS\\SHEET1.XML", last),
             ]);
-            let mut package = Package::open(Cursor::new(bytes.as_slice()), &SecurityLimits::default())
-                .expect("valid package");
+            let mut package =
+                Package::open(Cursor::new(bytes.as_slice()), &SecurityLimits::default()).expect("valid package");
             let mut warnings = Vec::new();
             let hints = read_xlsx_visibility(&mut package, &mut warnings);
-            assert_eq!(hints.get("Sheet1").expect("sheet hints").row_is_hidden(0), expected_hidden);
+            assert_eq!(
+                hints.get("Sheet1").expect("sheet hints").row_is_hidden(0),
+                expected_hidden
+            );
             assert!(warnings.is_empty());
         }
     }
@@ -1586,6 +1594,32 @@ mod tests {
             grid.cells,
             vec![vec!["label".to_string(), String::new(), "after".to_string()]]
         );
+    }
+
+    #[test]
+    fn should_keep_a_cell_that_shows_only_the_point() {
+        let grid = build_final_view_grid(
+            vec![((0, 0), Data::Float(-0.001))],
+            &SheetVisibilityHints::default(),
+            &[],
+            |_, _| Some("#.##".to_string()),
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
+        assert_eq!(grid.cells, vec![vec![".".to_string()]]);
+    }
+
+    #[test]
+    fn should_not_count_a_cell_that_shows_only_spaces() {
+        let grid = build_final_view_grid(
+            vec![((0, 0), Data::Float(0.25)), ((1, 1), Data::String("label".to_string()))],
+            &SheetVisibilityHints::default(),
+            &[],
+            |row, _| (row == 0).then(|| "#_)#".to_string()),
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
+        assert_eq!(grid.cells, vec![vec!["label".to_string()]]);
     }
 
     #[test]

@@ -3,9 +3,9 @@ use crate::core::config::{
     OcrConfig,
     layout::{LayoutDetectionConfig, TableModel},
 };
-use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+use crate::security::SecurityLimits;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

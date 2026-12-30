@@ -13,6 +13,7 @@
 //! ET
 //! ```
 
+use crate::content::graphics_state::Matrix;
 use crate::content::operators::{Operator, TextElement};
 use crate::content::skip::{BaseRead, StringEnd, StringEnds, count_scan_steps, literal_string_end, skip_comment};
 #[cfg(test)]
@@ -807,6 +808,15 @@ impl Default for PrescanTextState {
     }
 }
 
+/// Graphics state saved by `q` and restored by `Q` during the prescan.
+struct PrescanSavedState {
+    ctm: Matrix,
+    font_index: Option<usize>,
+    text: PrescanTextState,
+    fill_space: Option<String>,
+    fill_op: Option<Operator>,
+}
+
 /// Graphics state snapshot captured at a text position by [`forward_scan_ctm`].
 #[derive(Debug)]
 struct PrescanState {
@@ -877,8 +887,6 @@ fn forward_scan_ctm(
     text_positions: &[usize],
     gs_selects_font: &mut dyn FnMut(&str) -> bool,
 ) -> Option<Vec<PrescanState>> {
-    use crate::content::graphics_state::Matrix;
-
     if text_positions.is_empty() {
         return Some(Vec::new());
     }
@@ -888,13 +896,7 @@ fn forward_scan_ctm(
     let mut strings = StringEnds::new(data);
     let mut font_table: Vec<ScanFont> = Vec::new();
     let mut current_font_idx: Option<usize> = None;
-    let mut ctm_stack: Vec<(
-        Matrix,
-        Option<usize>,
-        PrescanTextState,
-        Option<String>,
-        Option<Operator>,
-    )> = Vec::with_capacity(32);
+    let mut ctm_stack = Vec::with_capacity(32);
     let mut ctm = Matrix::identity();
     let mut text_state = PrescanTextState::default();
     let mut fill_space: Option<String> = None;
@@ -989,16 +991,22 @@ fn forward_scan_ctm(
                     continue;
                 }
                 b"q" => {
-                    ctm_stack.push((ctm, current_font_idx, text_state, fill_space.clone(), fill_op.clone()));
+                    ctm_stack.push(PrescanSavedState {
+                        ctm,
+                        font_index: current_font_idx,
+                        text: text_state,
+                        fill_space: fill_space.clone(),
+                        fill_op: fill_op.clone(),
+                    });
                     num_count = 0;
                 }
                 b"Q" => {
-                    if let Some((saved_ctm, saved_font_idx, saved_text, saved_space, saved_fill)) = ctm_stack.pop() {
-                        ctm = saved_ctm;
-                        current_font_idx = saved_font_idx;
-                        text_state = saved_text;
-                        fill_space = saved_space;
-                        fill_op = saved_fill;
+                    if let Some(saved) = ctm_stack.pop() {
+                        ctm = saved.ctm;
+                        current_font_idx = saved.font_index;
+                        text_state = saved.text;
+                        fill_space = saved.fill_space;
+                        fill_op = saved.fill_op;
                     }
                     num_count = 0;
                 }
@@ -3101,6 +3109,8 @@ fn build_operator(name: &str, mut operands: SmallVec<Object, 6>) -> Operator {
     }
 }
 
+type InlineImageData<'a> = (HashMap<String, Object>, &'a [u8]);
+
 /// Parse an inline image sequence (`BI ... ID <data> EI`, ISO 32000-1:2008 §8.9.7).
 fn parse_inline_image<'a>(strings: &mut StringEnds<'_>, input: &'a [u8]) -> IResult<&'a [u8], Operator> {
     let (remaining, (dict, data)) = inline_image_extent(strings, input)?;
@@ -3122,11 +3132,7 @@ fn parse_inline_image<'a>(strings: &mut StringEnds<'_>, input: &'a [u8]) -> IRes
 /// image dictionary is a few hundred bytes (a 256-colour CMYK palette in hex is about 2,100), while a broken
 /// dictionary such as `/X <` with no `>` would otherwise make the object parser scan the rest of the stream
 /// once per broken image.
-#[allow(clippy::type_complexity)]
-fn inline_image_extent<'a>(
-    strings: &mut StringEnds<'_>,
-    input: &'a [u8],
-) -> IResult<&'a [u8], (HashMap<String, Object>, &'a [u8])> {
+fn inline_image_extent<'a>(strings: &mut StringEnds<'_>, input: &'a [u8]) -> IResult<&'a [u8], InlineImageData<'a>> {
     let dict_end = input.len().min(MAX_INLINE_IMAGE_DICTIONARY_BYTES);
     let mut dict = HashMap::new();
     let mut pos = 0usize;

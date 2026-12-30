@@ -3,6 +3,7 @@
 use super::{comrak_options, render_markdown};
 use crate::rendering::render_plain;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal_builder::InternalDocumentBuilder;
 use comrak::nodes::{AstNode, ListType, NodeValue};
 use comrak::{Arena, parse_document};
 
@@ -253,6 +254,51 @@ fn actual_comrak_boundary_comments_preserve_sibling_list_reader_semantics() {
         top_lists(&markdown),
         vec![(ListType::Ordered, 1, 1), (ListType::Ordered, 1, 1)],
         "{markdown:?}"
+    );
+}
+
+#[test]
+fn html_nested_list_and_code_keep_real_list_boundaries_and_raw_comments() {
+    let mut builder = InternalDocumentBuilder::new("html");
+    builder.push_list(false);
+    builder.push_list_item("Parent", false, Vec::new(), None, None);
+    for body in ["First nested list", "Second nested list"] {
+        builder.push_list(true);
+        builder.push_list_item(body, true, Vec::new(), None, None);
+        builder.end_list();
+    }
+    builder.push_code("run", None, None, None);
+    builder.push_raw_block("html", "<!-- end list -->", None);
+    builder.end_list();
+
+    let markdown = render_markdown(&builder.build());
+    assert_eq!(markdown.matches("<!-- end list -->").count(), 2, "{markdown}");
+    let arena = Arena::new();
+    let root = parse_document(&arena, &markdown, &comrak_options());
+    let parent = root
+        .first_child()
+        .and_then(AstNode::first_child)
+        .expect("outer list item");
+    let lists: Vec<_> = parent
+        .children()
+        .filter(|child| matches!(child.data.borrow().value, NodeValue::List(_)))
+        .map(list_shape)
+        .collect();
+    assert_eq!(
+        lists,
+        [(ListType::Ordered, 1, 1), (ListType::Ordered, 1, 1)],
+        "{markdown}"
+    );
+    let fence = parent
+        .children()
+        .find(|child| matches!(child.data.borrow().value, NodeValue::CodeBlock(_)))
+        .expect("code remains inside the outer list item");
+    assert!(
+        fence.next_sibling().is_some_and(|node| matches!(
+            &node.data.borrow().value,
+            NodeValue::HtmlBlock(block) if block.literal.trim() == "<!-- end list -->"
+        )),
+        "{markdown}"
     );
 }
 

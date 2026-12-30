@@ -374,11 +374,7 @@ mod proven_source_dpi_tests {
             panic!("one image")
         };
         assert_eq!(
-            proven[&0].confirmed_by(
-                image.format,
-                &image.bytes,
-                &crate::security::SecurityLimits::default()
-            ),
+            proven[&0].confirmed_by(image.format, &image.bytes, &crate::security::SecurityLimits::default()),
             Some(proven[&0].dpi)
         );
 
@@ -394,19 +390,11 @@ mod proven_source_dpi_tests {
             "the placement alone still proves a resolution: {proven:?}"
         );
         assert_eq!(
-            proven[&0].confirmed_by(
-                image.format,
-                &image.bytes,
-                &crate::security::SecurityLimits::default()
-            ),
+            proven[&0].confirmed_by(image.format, &image.bytes, &crate::security::SecurityLimits::default()),
             None
         );
         assert_eq!(
-            proven[&0].confirmed_by(
-                "jpeg2000",
-                &image.bytes,
-                &crate::security::SecurityLimits::default()
-            ),
+            proven[&0].confirmed_by("jpeg2000", &image.bytes, &crate::security::SecurityLimits::default()),
             None
         );
     }

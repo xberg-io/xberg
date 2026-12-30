@@ -1,8 +1,8 @@
 use super::*;
 use crate::core::config::{OcrConfig, OcrPipelineConfig};
-use crate::security::SecurityLimits;
 use crate::plugins::set::PluginSet;
 use crate::plugins::{OcrBackend, OcrBackendType, PageOrientationHandling, Plugin};
+use crate::security::SecurityLimits;
 use crate::types::ExtractedDocument;
 use image::ImageEncoder;
 use lopdf::{Document, Object, Stream, dictionary};

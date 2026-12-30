@@ -557,6 +557,14 @@ struct PaintModulatorContext<'a> {
     knockout_coverage: Option<&'a [u8]>,
 }
 
+#[derive(Clone, Copy)]
+struct ImagePaintReplay<'a> {
+    transform: Transform,
+    gs: &'a GraphicsState,
+    doc: &'a PdfDocument,
+    clip: Option<&'a tiny_skia::Mask>,
+}
+
 /// Pre-paint snapshots consumed by `PageRenderer::apply_paint_modulators`.
 /// This is the cadence shared by the combo path ops (`B`/`b`/`B*`/`b*`),
 /// text-showing (`Tj`/`'`/`"`/`TJ`), `Do`, and `sh`. ~keep
@@ -1770,6 +1778,12 @@ impl PageRenderer {
             return;
         };
         let budgeted = self.source_image_budget.is_some();
+        let replay = ImagePaintReplay {
+            transform,
+            gs,
+            doc,
+            clip: clip_mask,
+        };
         let mut last_paint = None;
         let mut named = [false; 4];
         for (colorant, name) in plan.colorants.iter().enumerate() {
@@ -1781,15 +1795,7 @@ impl PageRenderer {
             else {
                 return;
             };
-            let Some(paint) = self.rasterise_image_object_paint(
-                &single,
-                (single_ref, image_ref),
-                transform,
-                gs,
-                doc,
-                clip_mask,
-                false,
-            ) else {
+            let Some(paint) = self.rasterise_image_object_paint(&single, (single_ref, image_ref), replay, false) else {
                 return;
             };
             if let Some(shape) = shape {
@@ -1974,24 +1980,11 @@ impl PageRenderer {
     fn render_form_xobject(
         &mut self,
         pixmap: &mut Pixmap,
-        dict: &std::collections::HashMap<String, Object>,
+        dict: &HashMap<String, Object>,
         data: &[u8],
-        parent_transform: Transform,
-        doc: &PdfDocument,
-        page_num: usize,
-        parent_resources: &Object,
+        env: OpEnv<'_>,
     ) -> Result<()> {
-        self.render_form_xobject_with_invocation(
-            pixmap,
-            dict,
-            data,
-            parent_transform,
-            doc,
-            page_num,
-            parent_resources,
-            None,
-            true,
-        )
+        self.render_form_xobject_with_invocation(pixmap, dict, data, env, None, true)
     }
 
     /// Draws an annotation appearance stream. Its `/BBox` is not applied as a clip: §12.5.5 scales
@@ -2000,41 +1993,24 @@ impl PageRenderer {
     fn render_form_xobject_unclipped(
         &mut self,
         pixmap: &mut Pixmap,
-        dict: &std::collections::HashMap<String, Object>,
+        dict: &HashMap<String, Object>,
         data: &[u8],
-        parent_transform: Transform,
-        doc: &PdfDocument,
-        page_num: usize,
-        parent_resources: &Object,
+        env: OpEnv<'_>,
     ) -> Result<()> {
-        self.render_form_xobject_with_invocation(
-            pixmap,
-            dict,
-            data,
-            parent_transform,
-            doc,
-            page_num,
-            parent_resources,
-            None,
-            false,
-        )
+        self.render_form_xobject_with_invocation(pixmap, dict, data, env, None, false)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_form_xobject_with_invocation(
         &mut self,
         pixmap: &mut Pixmap,
         dict: &HashMap<String, Object>,
         data: &[u8],
-        parent_transform: Transform,
-        doc: &PdfDocument,
-        page_num: usize,
-        parent_resources: &Object,
+        env: OpEnv<'_>,
         invocation: Option<FormInvocation<'_>>,
         clip_to_bbox: bool,
     ) -> Result<()> {
         // A form may name itself, directly or through a cycle; the depth bound ends the recursion. ~keep
-        let max_form_depth = doc.limits().max_form_depth;
+        let max_form_depth = env.doc.limits().max_form_depth;
         if self.form_depth >= max_form_depth {
             crate::diagnostics::diag_warn!(
                 "Form XObject nesting reached max_form_depth={max_form_depth}; skipping this form"
@@ -2043,34 +2019,26 @@ impl PageRenderer {
         }
         self.knockout_resources.form()?;
         self.form_depth += 1;
-        let result = self.render_form_xobject_nested(
-            pixmap,
-            dict,
-            data,
-            parent_transform,
-            doc,
-            page_num,
-            parent_resources,
-            invocation,
-            clip_to_bbox,
-        );
+        let result = self.render_form_xobject_nested(pixmap, dict, data, env, invocation, clip_to_bbox);
         self.form_depth -= 1;
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_form_xobject_nested(
         &mut self,
         pixmap: &mut Pixmap,
         dict: &HashMap<String, Object>,
         data: &[u8],
-        parent_transform: Transform,
-        doc: &PdfDocument,
-        page_num: usize,
-        parent_resources: &Object,
+        env: OpEnv<'_>,
         invocation: Option<FormInvocation<'_>>,
         clip_to_bbox: bool,
     ) -> Result<()> {
+        let OpEnv {
+            base_transform: parent_transform,
+            doc,
+            page_num,
+            resources: parent_resources,
+        } = env;
         let _nested_form = if self.knockout_resources.active() {
             Some(self.knockout_resources.reserve(Some(0))?)
         } else {
@@ -3206,10 +3174,12 @@ impl PageRenderer {
             &mut mask_pixmap,
             &form_dict,
             &form_data,
-            base_transform,
-            doc,
-            page_num,
-            &form_resources_obj,
+            OpEnv {
+                base_transform,
+                doc,
+                page_num,
+                resources: &form_resources_obj,
+            },
         );
         self.soft_mask_depth -= 1;
         self.knockout_shape = saved_shape;
@@ -3426,10 +3396,12 @@ impl PageRenderer {
                                     pixmap,
                                     &dict,
                                     &ap_data,
-                                    annot_transform,
-                                    doc,
-                                    page_num,
-                                    &Object::Dictionary(std::collections::HashMap::new()),
+                                    OpEnv {
+                                        base_transform: annot_transform,
+                                        doc,
+                                        page_num,
+                                        resources: &Object::Dictionary(HashMap::new()),
+                                    },
                                 )?;
 
                                 self.fonts = old_fonts;

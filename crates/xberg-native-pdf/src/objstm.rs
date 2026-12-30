@@ -28,7 +28,7 @@
 
 use crate::error::{Error, Result};
 use crate::limits::ResourceLimits;
-use crate::object::Object;
+use crate::object::{Object, StreamDecryptor};
 use crate::parser::parse_object;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,6 +42,8 @@ const MAX_OBJECT_STREAM_FIRST_OFFSET: i64 = 10_000_000;
 #[cfg(test)]
 thread_local! {
     static EMBEDDED_BYTES_OFFERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Object streams this thread decoded, so a test can count the inflations of one read.
+    pub(crate) static DECODED_STREAMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) struct ObjectStreamParseOutcome {
@@ -207,7 +209,7 @@ impl ObjectStreamInflateBudget {
 
 pub(crate) fn parse_object_stream_with_decryption_outcome(
     stream_obj: &Object,
-    decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+    decryption_fn: Option<StreamDecryptor<'_>>,
     obj_num: u32,
     gen_num: u32,
 ) -> Result<ObjectStreamParseOutcome> {
@@ -264,13 +266,15 @@ pub(crate) fn object_stream_layout(stream_obj: &Object) -> Result<(usize, usize)
 
 pub(crate) fn parse_object_stream_in_budget(
     stream_obj: &Object,
-    decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+    decryption_fn: Option<StreamDecryptor<'_>>,
     obj_num: u32,
     gen_num: u32,
     budget: &ObjectStreamInflateBudget,
 ) -> Result<ObjectStreamParseOutcome> {
     let (n, first) = object_stream_layout(stream_obj)?;
 
+    #[cfg(test)]
+    DECODED_STREAMS.set(DECODED_STREAMS.get() + 1);
     let decoded_data = stream_obj.decode_object_stream_data(decryption_fn, obj_num, gen_num, budget)?;
 
     if decoded_data.len() < first {

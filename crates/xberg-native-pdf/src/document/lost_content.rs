@@ -73,7 +73,9 @@ impl PdfDocument {
     }
 
     pub(super) fn note_unreadable_content(&self, page_index: usize, generation: u64) {
-        self.page_content_cache.lock_or_recover().note_unreadable(page_index, generation);
+        self.page_content_cache
+            .lock_or_recover()
+            .note_unreadable(page_index, generation);
     }
 
     /// Records the page when one of its `/Contents` entries cannot be read in full.
@@ -86,9 +88,11 @@ impl PdfDocument {
         decoded: bool,
     ) {
         let lost = match contents {
-            // A reference to object 0 or to a freed object is a deliberate null. ~keep
+            // A reference to object 0 or to a freed object is a deliberate null, and so is a null that the file
+            // holds. The read that found it already tells it from a missing object: to look again could inflate
+            // an object stream a second time, on the budget that the streams of later pages need. ~keep
             Object::Null => reference.is_some_and(|r| {
-                r.id != 0 && self.xref.get(r.id).is_none_or(|entry| entry.in_use) && !self.has_live_reference(r)
+                r.id != 0 && (std::ptr::eq(contents, Arc::as_ptr(&self.missing_object)) || self.is_corrupt_or_stale(r))
             }),
             Object::Dictionary(_) => true,
             Object::Stream { .. } => !decoded || self.flate_stream_ends_early(contents),
@@ -96,6 +100,18 @@ impl PdfDocument {
         };
         if lost {
             self.note_unreadable_content(page_index, generation);
+        }
+    }
+
+    /// Whether a null read for `reference` stands for an object that did not parse, or the reference names
+    /// another generation than the cross-reference table.
+    fn is_corrupt_or_stale(&self, reference: ObjectRef) -> bool {
+        use crate::xref::XRefEntryType;
+        match self.xref.get(reference.id) {
+            Some(entry) if !entry.in_use => false,
+            Some(entry) if entry.entry_type == XRefEntryType::Compressed => reference.generation != 0,
+            Some(_) => !self.has_live_reference(reference),
+            None => self.corrupt_placeholders.lock_or_recover().contains(&reference),
         }
     }
 

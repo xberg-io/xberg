@@ -4,6 +4,9 @@ use crate::error::{Error, Result};
 use crate::limits::ResourceLimits;
 use std::borrow::Cow;
 
+/// Borrows the caller's decryption callback for one stream.
+pub(crate) type StreamDecryptor<'a> = &'a dyn Fn(&[u8]) -> Result<Vec<u8>>;
+
 /// PDF object representation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Object {
@@ -275,7 +278,7 @@ impl Object {
     /// that type keeps the check. Only the object stream parser calls this.
     pub(crate) fn decode_object_stream_data(
         &self,
-        decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+        decryption_fn: Option<StreamDecryptor<'_>>,
         obj_num: u32,
         gen_num: u32,
         budget: &crate::objstm::ObjectStreamInflateBudget,
@@ -360,7 +363,7 @@ impl Object {
 
     pub(crate) fn decode_stream_data_with_decryption_and_expected_size(
         &self,
-        decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+        decryption_fn: Option<StreamDecryptor<'_>>,
         obj_num: u32,
         gen_num: u32,
         expected_filter_output_size: Option<usize>,
@@ -543,7 +546,7 @@ fn form_lzw_early_changes(filters: &[String], decode_parms: Option<&Object>) -> 
 /// to shorten that method.
 fn decrypt_stream_data<'a>(
     data: &'a [u8],
-    decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+    decryption_fn: Option<StreamDecryptor<'_>>,
     obj_num: u32,
     gen_num: u32,
 ) -> Result<Cow<'a, [u8]>> {

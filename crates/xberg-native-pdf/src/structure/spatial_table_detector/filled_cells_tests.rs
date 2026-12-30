@@ -309,23 +309,31 @@ fn record_bands_fixture(
     (spans, paths)
 }
 
-fn assigned_alternating_bands(
-    spans: &[TextSpan],
-    paths: &[PathContent],
-) -> (Vec<super::super::TableRow>, Vec<Vec<Vec<usize>>>) {
+fn assigned_alternating_bands(spans: &[TextSpan], paths: &[PathContent]) -> super::super::AssignedIntersectionRows {
     let config = TableDetectionConfig::default();
     let (groups, edges, intersections) = super::super::build_grid_from_lines(paths, &[], &[], &config);
-    let [(cells, xs, ys, columns)] = groups.as_slice() else {
+    let [
+        super::super::IntersectionTableGroup {
+            cells,
+            xs,
+            ys,
+            num_cols,
+        },
+    ] = groups.as_slice()
+    else {
         panic!("one exact physical source grid");
     };
     assert!(intersections);
-    super::super::assign_spans_to_intersection_grid(cells, xs, ys, *columns, spans, &edges, true).unwrap()
+    super::super::assign_spans_to_intersection_grid(cells, xs, ys, *num_cols, spans, &edges, true).unwrap()
 }
 
 #[test]
 fn painted_spacers_keep_repeated_source_names_and_wrapped_cells_in_separate_records() {
     let (spans, paths) = alternating_record_bands();
-    let (rows, owners) = assigned_alternating_bands(&spans, &paths);
+    let super::super::AssignedIntersectionRows {
+        rows,
+        cell_span_indices: owners,
+    } = assigned_alternating_bands(&spans, &paths);
     let table = preserve_record_bands(&rows, &owners, &spans, &paths, &TableDetectionConfig::default()).unwrap();
     assert_eq!(table.col_count, 5);
     assert_eq!(table.rows.len(), 3);
@@ -352,7 +360,10 @@ fn a_clip_through_a_trailing_blank_band_keeps_the_records_in_one_table() {
         clipped.bbox = Rect::new(x, 64., width, 4.);
         paths.push(clipped);
     }
-    let (rows, owners) = assigned_alternating_bands(&spans, &paths);
+    let super::super::AssignedIntersectionRows {
+        rows,
+        cell_span_indices: owners,
+    } = assigned_alternating_bands(&spans, &paths);
     let table = preserve_record_bands(&rows, &owners, &spans, &paths, &TableDetectionConfig::default()).unwrap();
     assert_eq!(table.col_count, 5);
     assert_eq!(table.rows.len(), 3);
@@ -371,7 +382,10 @@ fn record_bands_drawn_downwards_stay_in_one_table() {
             -bounds.height,
         )];
     }
-    let (rows, owners) = assigned_alternating_bands(&spans, &paths);
+    let super::super::AssignedIntersectionRows {
+        rows,
+        cell_span_indices: owners,
+    } = assigned_alternating_bands(&spans, &paths);
     let table = preserve_record_bands(&rows, &owners, &spans, &paths, &TableDetectionConfig::default()).unwrap();
     assert_eq!(table.rows.len(), 3);
     assert!(table.rows.iter().all(|row| row.cells[0].text == "Source name"));
@@ -396,7 +410,10 @@ fn painted_record_bands_do_not_admit_a_grid_with_too_many_empty_tracks() {
             ));
         }
     }
-    let (rows, owners) = assigned_alternating_bands(&spans, &sparse);
+    let super::super::AssignedIntersectionRows {
+        rows,
+        cell_span_indices: owners,
+    } = assigned_alternating_bands(&spans, &sparse);
     assert!(rows.iter().all(|row| row.cells.len() == 7));
     assert!(preserve_record_bands(&rows, &owners, &spans, &sparse, &TableDetectionConfig::default()).is_none());
 }
@@ -404,7 +421,10 @@ fn painted_record_bands_do_not_admit_a_grid_with_too_many_empty_tracks() {
 #[test]
 fn independent_rule_or_text_in_the_separator_preserves_existing_section_detection() {
     let (spans, paths) = alternating_record_bands();
-    let (rows, owners) = assigned_alternating_bands(&spans, &paths);
+    let super::super::AssignedIntersectionRows {
+        rows,
+        cell_span_indices: owners,
+    } = assigned_alternating_bands(&spans, &paths);
     let accepts = |words: &[TextSpan], paint: &[PathContent]| {
         preserve_record_bands(&rows, &owners, words, paint, &TableDetectionConfig::default()).is_some()
     };
@@ -434,7 +454,10 @@ fn independent_rule_or_text_in_the_separator_preserves_existing_section_detectio
 #[test]
 fn an_outer_glyph_overhang_cannot_capture_unowned_heading_text() {
     let (mut spans, paths) = alternating_record_bands();
-    let (rows, owners) = assigned_alternating_bands(&spans, &paths);
+    let super::super::AssignedIntersectionRows {
+        rows,
+        cell_span_indices: owners,
+    } = assigned_alternating_bands(&spans, &paths);
     let config = TableDetectionConfig::default();
     assert!(preserve_record_bands(&rows, &owners, &spans, &paths, &config).is_some());
 

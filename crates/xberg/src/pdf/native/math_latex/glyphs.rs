@@ -56,11 +56,11 @@ const RADICAL_SLOTS: std::ops::RangeInclusive<char> = 'p'..='s';
 /// The slots of the two tallest signs (`\bigg`, `\Bigg`), which cover a fraction.
 const TALL_RADICAL_SLOTS: std::ops::RangeInclusive<char> = 'r'..='s';
 
-/// Whether `text` set in `font_name` is a radical sign: the extension fonts hold no ToUnicode
-/// entry for it, so it reads as the letter of its slot.
+/// A radical in a TeX extension font may arrive as Unicode or as a legacy slot letter.
 pub(crate) fn is_radical_glyph(font_name: &str, text: &str) -> bool {
     let mut chars = text.trim().chars();
-    matches!((chars.next(), chars.next()), (Some(c), None) if RADICAL_SLOTS.contains(&c)) && is_radical_font(font_name)
+    matches!((chars.next(), chars.next()), (Some(c), None) if c == '√' || RADICAL_SLOTS.contains(&c))
+        && is_radical_font(font_name)
 }
 
 /// Whether `font_name` is a TeX extension font that draws radical signs in its `p`..`s` slots.

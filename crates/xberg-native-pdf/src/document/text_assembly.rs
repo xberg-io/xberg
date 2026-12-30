@@ -1385,7 +1385,7 @@ impl PdfDocument {
             // e.g. roman → italic transitions in academic
             // paper headers sit at ~2.7 pt at 10.9 pt body. ~keep
             text.push(' ');
-        } else if Self::should_insert_space(prev, span) {
+        } else if Self::should_insert_space(prev, span) || Self::numeric_labels_have_ink_gap(prev, span, gap) {
             text.push(' ');
         } else {
             let fs = span.font_size.max(prev.font_size).max(6.0);
@@ -1393,6 +1393,51 @@ impl PdfDocument {
                 text.push('\n');
             }
         }
+    }
+
+    /// The advance box can hide a word-sized gap between separately drawn numeric labels.
+    fn numeric_labels_have_ink_gap(previous: &TextSpan, next: &TextSpan, advance_gap: f32) -> bool {
+        let is_label = |span: &TextSpan| {
+            span.wmode == 0
+                && span.rotation_degrees == 0.0
+                && span.text_rise == 0.0
+                && !span.rtl_draw_logical
+                && !span.mirrored
+                && span.text.len() > 1
+                && span.text.bytes().all(|byte| byte.is_ascii_digit())
+        };
+        if advance_gap <= 0.0
+            || previous.font_size <= 0.0
+            || previous.bbox.y != next.bbox.y
+            || previous.font_size != next.font_size
+            || !is_label(previous)
+            || !is_label(next)
+        {
+            return false;
+        }
+        let (Some((left_start, left_end)), Some((right_start, right_end))) =
+            (previous.ink_x_range(), next.ink_x_range())
+        else {
+            return false;
+        };
+        let mut ink_gap = right_start - left_end;
+        if previous.char_spacing > 0.0 {
+            let Some(glyph_widths) = previous.glyph_widths() else {
+                return false;
+            };
+            if glyph_widths.len() != previous.text.len() || previous.char_widths.len() != previous.text.len() {
+                return false;
+            }
+            // Tc advances the pen after the final digit. Measure it in page units so
+            // scaled text does not turn ordinary tracking into a word gap. ~keep
+            let last = previous.text.len() - 1;
+            let tracking = previous.char_widths[last] - glyph_widths[last];
+            if !tracking.is_finite() {
+                return false;
+            }
+            ink_gap -= tracking.max(0.0);
+        }
+        left_start < left_end && right_start < right_end && ink_gap > previous.font_size.max(1.0) * 0.15
     }
 
     /// Walk `input` and repair runs of Latin-1 Supplement characters
@@ -1825,6 +1870,104 @@ mod cell_budget_tests {
         assert_eq!(cells[1].get("c"), Some(&1), "remainder must return to the right cell");
         assert_eq!(cells[0].get("c"), None);
         assert_eq!(cells[0].get("x"), Some(&1));
+    }
+}
+
+#[cfg(test)]
+mod numeric_span_seam_tests {
+    use super::{PdfDocument, TextSpan};
+    use crate::{converters::ConversionOptions, geometry::Rect};
+
+    fn number_span(text: &str, x: f32, ink: (f32, f32)) -> TextSpan {
+        let mut span = TextSpan {
+            text: text.to_string(),
+            bbox: Rect::new(x, 500.0, 8.0, 8.0),
+            font_size: 8.0,
+            ..Default::default()
+        };
+        span.set_ink_x_range(Some(ink));
+        span
+    }
+
+    #[test]
+    fn geometric_join_keeps_separately_positioned_numeric_labels() {
+        let spans = vec![
+            number_span("17", 100.0, (100.25, 107.5)),
+            number_span("42", 108.75, (109.0, 116.25)),
+        ];
+        let mut ordered = spans.clone();
+        PdfDocument::order_geometric_spans(&mut ordered, &[]);
+        PdfDocument::merge_sub_superscript_spans(&mut ordered);
+        assert_eq!(
+            ordered.iter().map(|span| span.text.as_str()).collect::<Vec<_>>(),
+            ["17", "42"],
+            "the ordered spans still carry two labels",
+        );
+
+        let joined = PdfDocument::join_spans_with_tables(&ordered, &[]);
+        let doc = PdfDocument::from_bytes(crate::document::tests::common::build_minimal_pdf(b"")).unwrap();
+        let options = ConversionOptions {
+            extract_tables: false,
+            ..Default::default()
+        };
+        let final_text = doc
+            .assemble_text_from_spans(0, spans, &options, &Default::default())
+            .unwrap();
+        assert_eq!(
+            final_text.trim(),
+            joined,
+            "the later text cleanup preserves the join's output"
+        );
+        assert_eq!(
+            joined, "17 42",
+            "the geometric join must emit a separator between the labels"
+        );
+    }
+
+    #[test]
+    fn geometric_join_keeps_numeric_labels_with_a_gap_beyond_character_spacing() {
+        let mut left = number_span("17", 100.0, (100.0, 107.0));
+        left.char_spacing = 1.0;
+        left.char_widths = vec![4.0, 4.0];
+        left.set_ink_and_glyph_widths(Some((100.0, 107.0)), vec![3.0, 3.0]);
+        let right = number_span("42", 108.75, (109.5, 116.25));
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "17 42");
+    }
+
+    #[test]
+    fn geometric_join_keeps_touching_fragments_and_in_span_spaces() {
+        let touching = [
+            number_span("17", 100.0, (100.0, 108.0)),
+            number_span("42", 108.0, (108.0, 116.0)),
+        ];
+        assert_eq!(PdfDocument::join_spans_with_tables(&touching, &[]), "1742");
+
+        let mut within_span = number_span("17 42", 100.0, (100.0, 108.0));
+        within_span.mark_inferred_space(2);
+        assert_eq!(PdfDocument::join_spans_with_tables(&[within_span], &[]), "17 42");
+    }
+
+    #[test]
+    fn geometric_join_requires_a_clear_ink_gap_and_forward_advance_between_numeric_labels() {
+        let left = number_span("17", 100.0, (100.25, 107.5));
+        let with_touching_advance = number_span("42", 108.0, (109.0, 115.75));
+        let with_narrow_ink_gap = number_span("42", 108.5, (108.5, 116.0));
+        let mut without_measured_ink = number_span("42", 108.75, (109.0, 116.25));
+        without_measured_ink.set_ink_x_range(None);
+
+        for (next, label) in [
+            (with_touching_advance, "touching advances"),
+            (with_narrow_ink_gap, "narrow ink gap"),
+            (without_measured_ink, "missing ink extent"),
+        ] {
+            assert_eq!(
+                PdfDocument::join_spans_with_tables(&[left.clone(), next], &[]),
+                "1742",
+                "{label}"
+            );
+        }
+        let digit_fragment = number_span("4", 108.75, (109.0, 112.25));
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, digit_fragment], &[]), "174");
     }
 }
 

@@ -281,9 +281,13 @@ fn parse_structure_tree_checked(
     // provides reading order. ParentTree is only needed for reverse lookups
     // (MCID → StructElem), which are not used in the extraction pipeline. ~keep
 
-    let mut element_count: usize = 0;
-    let mut visited: HashSet<u32> = HashSet::new();
-    let role_ends = resolve_role_map(&struct_tree.role_map);
+    let mut context = StructureParseContext {
+        role_ends: resolve_role_map(&struct_tree.role_map),
+        page_map,
+        deadline,
+        element_count: 0,
+        visited: HashSet::new(),
+    };
 
     if let Some(k_obj) = struct_tree_dict.get("K") {
         let k_obj = resolve_object(document, k_obj)?;
@@ -291,11 +295,11 @@ fn parse_structure_tree_checked(
         match &*k_obj {
             Object::Array(arr) => {
                 for elem_obj in arr {
-                    deadline.check(element_count)?;
+                    context.deadline.check(context.element_count)?;
                     // Record root element IDs before descending so that a back-reference
                     // from any descendant to this root is detectable as a cycle. ~keep
                     if let Object::Reference(obj_ref) = elem_obj
-                        && !visited.insert(obj_ref.id)
+                        && !context.visited.insert(obj_ref.id)
                     {
                         crate::diagnostics::diag_warn!(
                             object_id = obj_ref.id,
@@ -303,40 +307,22 @@ fn parse_structure_tree_checked(
                         );
                         continue;
                     }
-                    if let Some(elem) = parse_struct_elem(
-                        document,
-                        elem_obj,
-                        &role_ends,
-                        &page_map,
-                        deadline,
-                        &mut element_count,
-                        &mut visited,
-                        ElemScope::root(),
-                    )? {
+                    if let Some(elem) = parse_struct_elem(document, elem_obj, &mut context, ElemScope::root())? {
                         struct_tree.add_root_element(elem);
                     }
                 }
             }
             k_obj => {
-                if let Some(elem) = parse_struct_elem(
-                    document,
-                    k_obj,
-                    &role_ends,
-                    &page_map,
-                    deadline,
-                    &mut element_count,
-                    &mut visited,
-                    ElemScope::root(),
-                )? {
+                if let Some(elem) = parse_struct_elem(document, k_obj, &mut context, ElemScope::root())? {
                     struct_tree.add_root_element(elem);
                 }
             }
         }
     }
 
-    deadline.check(element_count)?;
+    context.deadline.check(context.element_count)?;
     tracing::debug!(
-        count = element_count,
+        count = context.element_count,
         root_count = struct_tree.root_elements.len(),
         elapsed = %parse_start.elapsed_debug(),
         "structure tree parsed"
@@ -371,23 +357,27 @@ fn dict_page(dict: &HashMap<String, Object>, page_map: &HashMap<u32, u32>) -> Op
     }
 }
 
+struct StructureParseContext {
+    role_ends: HashMap<String, String>,
+    page_map: HashMap<u32, u32>,
+    deadline: ParseBudget,
+    element_count: usize,
+    visited: HashSet<u32>,
+}
+
 /// Parse a structure element (StructElem) from a PDF object.
 fn parse_struct_elem(
     document: &PdfDocument,
     obj: &Object,
-    role_map: &HashMap<String, String>,
-    page_map: &HashMap<u32, u32>,
-    deadline: ParseBudget,
-    element_count: &mut usize,
-    visited: &mut HashSet<u32>,
+    context: &mut StructureParseContext,
     scope: ElemScope,
 ) -> Result<Option<StructElem>, ParseFailure> {
-    deadline.check(*element_count)?;
+    context.deadline.check(context.element_count)?;
     if scope.depth > MAX_STRUCT_DEPTH {
         crate::diagnostics::diag_warn!("structure tree deeper than {MAX_STRUCT_DEPTH} levels, truncating");
         return Ok(None);
     }
-    *element_count += 1;
+    context.element_count += 1;
 
     let obj = resolve_object(document, obj)?;
 
@@ -406,7 +396,7 @@ fn parse_struct_elem(
             if let Some(obj_ref_obj) = dict.get("Obj")
                 && let Some(obj_ref) = obj_ref_obj.as_reference()
             {
-                if !visited.insert(obj_ref.id) {
+                if !context.visited.insert(obj_ref.id) {
                     crate::diagnostics::diag_warn!(
                         object_id = obj_ref.id,
                         "OBJR: cycle detected, object already visited, skipping"
@@ -415,15 +405,11 @@ fn parse_struct_elem(
                 }
                 match document.load_object_shared(obj_ref) {
                     Ok(resolved) => {
-                        let objr_page = dict_page(dict, page_map).or(scope.page);
+                        let objr_page = dict_page(dict, &context.page_map).or(scope.page);
                         return parse_struct_elem(
                             document,
                             &resolved,
-                            role_map,
-                            page_map,
-                            deadline,
-                            element_count,
-                            visited,
+                            context,
                             ElemScope {
                                 depth: scope.depth + 1,
                                 page: objr_page,
@@ -458,7 +444,7 @@ fn parse_struct_elem(
         None => return Ok(None),
     };
 
-    let struct_type_str = resolve_role(s_name, role_map);
+    let struct_type_str = resolve_role(s_name, &context.role_ends);
     let struct_type = StructType::from_str(struct_type_str);
 
     let mut struct_elem = StructElem::new(struct_type);
@@ -466,7 +452,7 @@ fn parse_struct_elem(
         struct_elem.source_role = Some(s_name.to_string());
     }
 
-    if let Some(page_num) = dict_page(dict, page_map) {
+    if let Some(page_num) = dict_page(dict, &context.page_map) {
         struct_elem.page = Some(page_num);
     }
     let child_scope = ElemScope {
@@ -514,37 +500,17 @@ fn parse_struct_elem(
                     return Ok(Some(struct_elem));
                 }
             };
-            if k_resolved.as_dict().is_some() && !visited.insert(r.id) {
+            if k_resolved.as_dict().is_some() && !context.visited.insert(r.id) {
                 crate::diagnostics::diag_warn!(
                     object_id = r.id,
                     "cycle in structure tree: /K object already visited, skipping children"
                 );
                 return Ok(Some(struct_elem));
             }
-            parse_k_children(
-                document,
-                &k_resolved,
-                &mut struct_elem,
-                role_map,
-                page_map,
-                deadline,
-                element_count,
-                visited,
-                child_scope,
-            )?;
+            parse_k_children(document, &k_resolved, &mut struct_elem, context, child_scope)?;
         } else {
             let k_obj = resolve_object(document, k_obj_raw)?;
-            parse_k_children(
-                document,
-                &k_obj,
-                &mut struct_elem,
-                role_map,
-                page_map,
-                deadline,
-                element_count,
-                visited,
-                child_scope,
-            )?;
+            parse_k_children(document, &k_obj, &mut struct_elem, context, child_scope)?;
         }
     }
 
@@ -587,11 +553,7 @@ fn parse_k_children(
     document: &PdfDocument,
     k_obj: &Object,
     parent: &mut StructElem,
-    role_map: &HashMap<String, String>,
-    page_map: &HashMap<u32, u32>,
-    deadline: ParseBudget,
-    element_count: &mut usize,
-    visited: &mut HashSet<u32>,
+    context: &mut StructureParseContext,
     scope: ElemScope,
 ) -> Result<(), ParseFailure> {
     let page_ctx = parent.page.or(scope.page).unwrap_or(0);
@@ -616,14 +578,14 @@ fn parse_k_children(
 
         Object::Array(arr) => {
             for child_obj in arr {
-                deadline.check(*element_count)?;
+                context.deadline.check(context.element_count)?;
 
                 // Guard against cycles before resolving: an indirect reference that has
                 // already been visited would resolve to a dictionary and slip through to
                 // parse_struct_elem without any ID to check. Capture the ID now, while we
                 // still have the unresolved Reference, so the check happens before loading. ~keep
                 if let Object::Reference(obj_ref) = child_obj
-                    && !visited.insert(obj_ref.id)
+                    && !context.visited.insert(obj_ref.id)
                 {
                     crate::diagnostics::diag_warn!(
                         object_id = obj_ref.id,
@@ -648,21 +610,14 @@ fn parse_k_children(
 
                     Object::Dictionary(_) => {
                         // Could be a StructElem or marked content reference ~keep
-                        match parse_struct_elem(
-                            document,
-                            &child_obj,
-                            role_map,
-                            page_map,
-                            deadline,
-                            element_count,
-                            visited,
-                            child_scope,
-                        )? {
+                        match parse_struct_elem(document, &child_obj, context, child_scope)? {
                             Some(child_elem) => {
                                 parent.add_child(StructChild::StructElem(Box::new(child_elem)));
                             }
                             _ => {
-                                if let Some(mcr) = parse_marked_content_ref(document, &child_obj, page_map, page_ctx)? {
+                                if let Some(mcr) =
+                                    parse_marked_content_ref(document, &child_obj, &context.page_map, page_ctx)?
+                                {
                                     parent.add_child(mcr);
                                 }
                             }
@@ -670,7 +625,7 @@ fn parse_k_children(
                     }
 
                     Object::Reference(obj_ref) => {
-                        if !visited.insert(obj_ref.id) {
+                        if !context.visited.insert(obj_ref.id) {
                             crate::diagnostics::diag_warn!(
                                 object_id = obj_ref.id,
                                 "cycle in structure tree: object already visited, skipping"
@@ -678,29 +633,18 @@ fn parse_k_children(
                             continue;
                         }
                         match document.load_object_shared(*obj_ref) {
-                            Ok(resolved) => {
-                                match parse_struct_elem(
-                                    document,
-                                    &resolved,
-                                    role_map,
-                                    page_map,
-                                    deadline,
-                                    element_count,
-                                    visited,
-                                    child_scope,
-                                )? {
-                                    Some(child_elem) => {
-                                        parent.add_child(StructChild::StructElem(Box::new(child_elem)));
-                                    }
-                                    _ => {
-                                        if let Some(mcr) =
-                                            parse_marked_content_ref(document, &resolved, page_map, page_ctx)?
-                                        {
-                                            parent.add_child(mcr);
-                                        }
+                            Ok(resolved) => match parse_struct_elem(document, &resolved, context, child_scope)? {
+                                Some(child_elem) => {
+                                    parent.add_child(StructChild::StructElem(Box::new(child_elem)));
+                                }
+                                _ => {
+                                    if let Some(mcr) =
+                                        parse_marked_content_ref(document, &resolved, &context.page_map, page_ctx)?
+                                    {
+                                        parent.add_child(mcr);
                                     }
                                 }
-                            }
+                            },
                             Err(error) => {
                                 crate::diagnostics::diag_warn!(
                                     object_id = obj_ref.id,
@@ -718,30 +662,19 @@ fn parse_k_children(
             }
         }
 
-        Object::Dictionary(_) => {
-            match parse_struct_elem(
-                document,
-                k_obj,
-                role_map,
-                page_map,
-                deadline,
-                element_count,
-                visited,
-                child_scope,
-            )? {
-                Some(child_elem) => {
-                    parent.add_child(StructChild::StructElem(Box::new(child_elem)));
-                }
-                _ => {
-                    if let Some(mcr) = parse_marked_content_ref(document, k_obj, page_map, page_ctx)? {
-                        parent.add_child(mcr);
-                    }
+        Object::Dictionary(_) => match parse_struct_elem(document, k_obj, context, child_scope)? {
+            Some(child_elem) => {
+                parent.add_child(StructChild::StructElem(Box::new(child_elem)));
+            }
+            _ => {
+                if let Some(mcr) = parse_marked_content_ref(document, k_obj, &context.page_map, page_ctx)? {
+                    parent.add_child(mcr);
                 }
             }
-        }
+        },
 
         Object::Reference(obj_ref) => {
-            if !visited.insert(obj_ref.id) {
+            if !context.visited.insert(obj_ref.id) {
                 crate::diagnostics::diag_warn!(
                     object_id = obj_ref.id,
                     "cycle in structure tree: object already visited, skipping"
@@ -749,27 +682,16 @@ fn parse_k_children(
                 return Ok(());
             }
             match document.load_object_shared(*obj_ref) {
-                Ok(resolved) => {
-                    match parse_struct_elem(
-                        document,
-                        &resolved,
-                        role_map,
-                        page_map,
-                        deadline,
-                        element_count,
-                        visited,
-                        child_scope,
-                    )? {
-                        Some(child_elem) => {
-                            parent.add_child(StructChild::StructElem(Box::new(child_elem)));
-                        }
-                        _ => {
-                            if let Some(mcr) = parse_marked_content_ref(document, &resolved, page_map, page_ctx)? {
-                                parent.add_child(mcr);
-                            }
+                Ok(resolved) => match parse_struct_elem(document, &resolved, context, child_scope)? {
+                    Some(child_elem) => {
+                        parent.add_child(StructChild::StructElem(Box::new(child_elem)));
+                    }
+                    _ => {
+                        if let Some(mcr) = parse_marked_content_ref(document, &resolved, &context.page_map, page_ctx)? {
+                            parent.add_child(mcr);
                         }
                     }
-                }
+                },
                 Err(error) => {
                     crate::diagnostics::diag_warn!(
                         object_id = obj_ref.id,

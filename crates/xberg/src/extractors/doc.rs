@@ -8,8 +8,8 @@ use crate::core::mime::LEGACY_WORD_MIME_TYPE;
 use crate::extraction::doc::{
     DocParagraph, DocPicture, DocSubdocument, DocSubdocumentKind, DocTableMark, DocWithImages, extract_doc,
 };
-use crate::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::SecurityBudget;
 use crate::types::document_structure::ContentLayer;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::metadata_keys;
@@ -144,8 +144,7 @@ async fn finish_doc(prepared: PreparedDoc, child_config: &ExtractionConfig) -> R
         crate::cancellation::check_cancelled(child_config.runtime.cancel_token.as_ref())?;
         match crate::core::extractor::extract_bytes(&data, &mime_type, child_config).await {
             Ok(result) => {
-                if let Err(error) = crate::security::charge_child_output(child_config, result.content.len())
-                {
+                if let Err(error) = crate::security::charge_child_output(child_config, result.content.len()) {
                     crate::core::diagnostics::push_warning(
                         &mut document.processing_warnings,
                         "doc-extractor",

@@ -260,6 +260,8 @@ struct HocrLinePolicy<'a> {
     /// Receives the lines that remain after every other policy.
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     line_sink: Option<&'a mut Vec<HocrLineSummary>>,
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    raw_line_count: Option<&'a mut usize>,
     /// Replaces the words of the lines whose box is a key, after the other policies.
     replacements: Option<&'a HashMap<[u32; 4], Vec<WordReading>>>,
     /// [`crate::table_core::word_spacing::letter_spaced_pitch`] of every word in the hOCR.
@@ -352,8 +354,27 @@ pub(crate) fn hocr_line_summaries(
     dictionary_filter: Option<&DictionaryLineFilter<'_>>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Vec<HocrLineSummary> {
+    hocr_line_summaries_with_counts(hocr_html, dictionary_filter, protected).lines
+}
+
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+pub(crate) struct HocrLineSummaryRead {
+    pub lines: Vec<HocrLineSummary>,
+    pub raw_lines: usize,
+    pub dictionary_flagged_lines: usize,
+    pub dictionary_kept_numeral_lines: usize,
+}
+
+/// Count parsed lines before dictionary filtering in the same pass that collects summaries.
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+pub(crate) fn hocr_line_summaries_with_counts(
+    hocr_html: &str,
+    dictionary_filter: Option<&DictionaryLineFilter<'_>>,
+    protected: Option<&HashSet<PositionedWord>>,
+) -> HocrLineSummaryRead {
     let mut lines = Vec::new();
-    parse_hocr_document(
+    let mut raw_lines = 0;
+    let parsed = parse_hocr_document(
         hocr_html,
         0,
         HocrLinePolicy {
@@ -362,10 +383,16 @@ pub(crate) fn hocr_line_summaries(
             table_rows: None,
             claimed_words: None,
             line_sink: Some(&mut lines),
+            raw_line_count: Some(&mut raw_lines),
             ..Default::default()
         },
     );
-    lines
+    HocrLineSummaryRead {
+        lines,
+        raw_lines,
+        dictionary_flagged_lines: parsed.dictionary_filtered_line_count,
+        dictionary_kept_numeral_lines: parsed.dictionary_kept_numeral_line_count,
+    }
 }
 
 /// Parses a hOCR read of a merged page: only the lines whose box is in `kept` stay, and the words of
@@ -1294,6 +1321,10 @@ fn parse_paragraph(
         }
     }
 
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    if let Some(count) = line_policy.raw_line_count.as_mut() {
+        **count = count.saturating_add(lines.len());
+    }
     let mut flagged_line_count = 0usize;
     let mut kept_numeral_line_count = 0usize;
     if let Some(filter) = line_policy.dictionary_filter {
@@ -3746,6 +3777,15 @@ mod tests {
 
             assert_eq!(result.dictionary_filtered_line_count, 2);
             assert_eq!(result.document.elements[0].text, "RIGHT ELEVATION\nLEFT ELEVATION");
+
+            #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+            {
+                let summary = super::super::hocr_line_summaries_with_counts(&hocr, Some(&filter), None);
+                assert_eq!(summary.raw_lines, 4);
+                assert_eq!(summary.lines.len(), 2);
+                assert_eq!(summary.dictionary_flagged_lines, 2);
+                assert_eq!(summary.dictionary_kept_numeral_lines, 0);
+            }
         }
 
         #[test]

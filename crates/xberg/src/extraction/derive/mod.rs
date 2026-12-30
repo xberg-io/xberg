@@ -1206,6 +1206,12 @@ fn compute_registry_formatted_content(
     // underline and script text unmarked in it and put front matter into its body. ~keep
     if registry.renders_from_markdown(name) {
         doc.render_settings = Default::default();
+        // An observed binary intermediate needs the same per-tag proof as Markdown. ~keep
+        if observer.captures_verified_markup() {
+            let (rendered, _) = surfaces::derive_markdown(doc, observer, None);
+            observer.formatted_binary();
+            return Some(rendered);
+        }
     }
     match registry.render(name, doc) {
         Ok(rendered) => {
@@ -1624,6 +1630,7 @@ fn source_format_to_mime_type(format: &str) -> &'static str {
         "csv" => "text/csv",
         "eml" | "msg" => "message/rfc822",
         "pst" => "application/vnd.ms-outlook-pst",
+        "mbox" => "application/mbox",
         "rtf" => "application/rtf",
         "txt" | "text" => "text/plain",
         "djot" => "text/x-djot",

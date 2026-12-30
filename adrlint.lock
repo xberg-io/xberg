@@ -590,3 +590,8 @@ blake3 = "38bbc90b9695d7727cf644af3654d6648d6015ec7fdcd1a2792bc3060dc26474"
 number = 136
 status = "accepted"
 blake3 = "7831cd48febedb6d6350c6ac748d4c67b47e432516437c8d9e42fd4bcf0cb776"
+
+[adrs."adrs/0137-keep-the-api-and-mcp-server-modules-in-xberg-for-2-0.md"]
+number = 137
+status = "accepted"
+blake3 = "ae8eeab9d69861676fdf7658d92833d8a7f75f54351f0de20afb473a0ef56267"

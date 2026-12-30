@@ -965,6 +965,7 @@ mod offload {
         "gzip-extractor",
         "html-extractor",
         "hwp-extractor",
+        "hwpx-extractor",
         "image-extractor",
         "markdown-extractor",
         "mhtml-extractor",
@@ -1069,7 +1070,12 @@ mod offload {
 
     /// The borrowed route copies the payload only when it moves the read to the blocking pool, so
     /// one copy of `len` bytes shows that hop. `len` must be a length no other test copies.
-    #[cfg(any(feature = "archives", all(feature = "email", feature = "html"), feature = "office"))]
+    #[cfg(any(
+        feature = "archives",
+        all(feature = "email", feature = "html"),
+        feature = "office",
+        feature = "hwpx"
+    ))]
     fn assert_reads_off_the_worker(mime_type: &str, extractor: &str, len: usize) {
         let mut registry = DocumentExtractorRegistry::new();
         crate::extractors::register_built_ins(&mut registry).unwrap();
@@ -1113,6 +1119,12 @@ mod offload {
             "shapefile-bundle-extractor",
             70_051,
         );
+    }
+
+    #[cfg(feature = "hwpx")]
+    #[test]
+    fn a_large_borrowed_hwpx_is_prepared_off_the_async_worker() {
+        assert_reads_off_the_worker("application/haansofthwpx", "hwpx-extractor", 70_073);
     }
 
     #[test]

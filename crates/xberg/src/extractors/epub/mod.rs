@@ -859,7 +859,8 @@ fn extract_epub_sync(
     };
 
     let opf_xml = read_file_from_zip(&mut zip_package, &opf_path)?;
-    let (package, mut processing_warnings) = parse_opf(&opf_xml, &manifest_dir, &mut budget, security_limits.max_iterations)?;
+    let (package, mut processing_warnings) =
+        parse_opf(&opf_xml, &manifest_dir, &mut budget, security_limits.max_iterations)?;
     let additional_metadata = build_additional_metadata(&package.metadata);
     let epub_format_metadata = FormatMetadata::Epub(EpubMetadata {
         coverage: package.metadata.coverage.clone(),
@@ -890,6 +891,7 @@ fn extract_epub_sync(
         &encrypted_members,
         &security_limits,
         config.runtime.cancel_token.as_ref(),
+        config.strict_parse,
     )?;
     processing_warnings.append(&mut body_warnings);
 

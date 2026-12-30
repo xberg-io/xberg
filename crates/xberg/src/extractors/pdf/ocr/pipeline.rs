@@ -23,14 +23,15 @@ mod per_page_flat_metadata;
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-wasm"), feature = "layout-detection"))]
 use super::document::assemble_ocr_page_paragraphs;
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-use super::document::resolved_ocr_layout_dimensions;
 #[cfg(pdf_ocr)]
 #[path = "pipeline/mixed_plain.rs"]
 mod mixed_plain;
 #[cfg(feature = "ocr-pipeline")]
 #[path = "pipeline/page_ocr/mod.rs"]
 mod page_ocr;
+#[cfg(feature = "ocr-pipeline")]
+#[path = "pipeline/stages.rs"]
+mod stages;
 #[cfg(pdf_ocr)]
 use super::document::heuristically_restructured_ocr_pages_with_furniture_strip;
 #[cfg(feature = "ocr-pipeline")]
@@ -4611,7 +4612,7 @@ impl MixedOcrContext<'_> {
                 raster,
             )
             .await?;
-            plan.apply(&mut extraction_result);
+            apply_anchored_source_plan(&mut extraction_result, plan);
         }
         self.record_single_backend_read(
             page_idx,
@@ -4650,6 +4651,7 @@ impl MixedOcrContext<'_> {
         backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     ) -> OcrRunResult<()> {
         let page_number = (page_idx + 1) as u32;
+        discard_unplaceable_native_rotation(&mut extraction_result);
         #[cfg(ocr_native)]
         if let Some(serde_json::Value::String(text)) = extraction_result
             .metadata
@@ -4974,15 +4976,16 @@ impl MixedOcrContext<'_> {
         {
             plan.apply(extraction_result, limits.cancelled);
         }
-        if let Some((additions, leading)) = khmer
-            && let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
+        if let Some((additions, leading)) = khmer {
+            let plan = super::layer_token_recovery::plan_minority_khmer_edits(
                 extraction_result,
                 &additions,
                 leading,
                 limits.cancelled,
-            )
-        {
-            self.leading_khmer_rows.insert(page_number, rows);
+            );
+            if let Some(rows) = plan.apply(extraction_result) {
+                self.leading_khmer_rows.insert(page_number, rows);
+            }
         }
     }
 
@@ -8454,6 +8457,10 @@ pub(super) struct PipelineXObjectRecoveryOutcome {
     pub(super) formulas: Vec<crate::types::Formula>,
     pub(super) preprocessing: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
 }
+#[cfg(all(pdf_ocr, feature = "ocr-pipeline"))]
+#[path = "pipeline/xobject_document_plan.rs"]
+mod xobject_document_plan;
+
 #[cfg(pdf_ocr)]
 impl PipelineXObjectRecoveryOutcome {
     fn new(page_count: usize) -> Self {
@@ -9840,6 +9847,54 @@ fn render_refused_by_source_image_budget(error: &crate::XbergError) -> bool {
         .source()
         .is_some_and(|source| source.is::<super::rendering::SourceImageBudgetExceeded>())
 }
+#[cfg(feature = "ocr-pipeline")]
+type BestPipelineStage = (
+    String,
+    f64,
+    Vec<crate::types::Table>,
+    Vec<crate::types::OcrElement>,
+    Option<crate::types::internal::InternalDocument>,
+    Vec<String>,
+    Option<Vec<crate::types::ExtractedImage>>,
+    Vec<crate::types::Formula>,
+    Vec<RunPageParagraphs>,
+    ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
+    ahash::AHashMap<u32, crate::types::page::PageOcrConfidence>,
+    Vec<OcrPageNoiseVerdict>,
+    OcrReadEvidence,
+);
+
+#[cfg(feature = "ocr-pipeline")]
+struct PipelineStagePlan<'a, 'input> {
+    inputs: &'a PipelineStageInputs<'input>,
+    config: &'a ExtractionConfig,
+    pipeline: &'a crate::core::config::OcrPipelineConfig,
+    ocr_config: &'a crate::core::config::OcrConfig,
+    available_stages: &'a [crate::core::config::OcrPipelineStage],
+    first_requested_backend: Option<&'a str>,
+    automatic_paddle: bool,
+    sparse_trial: bool,
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    stop_token: Option<&'a crate::cancellation::CancellationToken>,
+}
+
+#[cfg(feature = "ocr-pipeline")]
+struct PipelineStageState<'a> {
+    selection: crate::core::config::OcrPipelineSelection,
+    run_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
+    band_kept: Vec<u32>,
+    unavailable_backends: &'a [String],
+    best_result: Option<BestPipelineStage>,
+    accumulated_usage: Vec<crate::types::LlmUsage>,
+    stage_failures: Vec<(String, crate::XbergError)>,
+    unrecovered_glyphs_on_page_one: usize,
+    preferred_recovery_config: Option<crate::core::config::OcrConfig>,
+    preferred_recovery_budget_refused: bool,
+    escalation_skips: Vec<String>,
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    stages_lost_to_limit: Vec<&'a str>,
+}
+
 /// The stages of [`run_ocr_pipeline_for_page`]. Each stage adds its page records to
 /// `stage_page_failures`: a stage that failed, and a stage whose result is not returned.
 #[cfg(feature = "ocr-pipeline")]
@@ -9903,31 +9958,16 @@ async fn run_ocr_pipeline_stages(
         .into());
     }
 
-    #[allow(clippy::type_complexity)]
-    let mut best_result: Option<(
-        String,
-        f64,
-        Vec<crate::types::Table>,
-        Vec<crate::types::OcrElement>,
-        Option<crate::types::internal::InternalDocument>,
-        Vec<String>,
-        Option<Vec<crate::types::ExtractedImage>>,
-        Vec<crate::types::Formula>,
-        Vec<RunPageParagraphs>,
-        ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
-        ahash::AHashMap<u32, crate::types::page::PageOcrConfidence>,
-        Vec<OcrPageNoiseVerdict>,
-        OcrReadEvidence,
-    )> = None;
+    let best_result = None;
 
-    let mut accumulated_usage: Vec<crate::types::LlmUsage> = Vec::new();
+    let accumulated_usage: Vec<crate::types::LlmUsage> = Vec::new();
     // Track stages that errored outright (e.g. a VLM fallback that failed
     // authentication) so the failure is surfaced to the caller instead of being
     // silently replaced by a lower-quality earlier result (issue #1339).
-    let mut stage_failures: Vec<(String, crate::XbergError)> = Vec::new();
-    let mut unrecovered_glyphs_on_page_one = 0;
-    let mut preferred_recovery_config = None;
-    let mut preferred_recovery_budget_refused = false;
+    let stage_failures: Vec<(String, crate::XbergError)> = Vec::new();
+    let unrecovered_glyphs_on_page_one = 0;
+    let preferred_recovery_config = None;
+    let preferred_recovery_budget_refused = false;
 
     // ~keep Names, not capabilities: this pairs the two backends the synthesized pipeline lists.
     let automatic_paddle = inputs.detached_page.is_some()
@@ -9945,386 +9985,73 @@ async fn run_ocr_pipeline_stages(
     #[cfg(not(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32"))))]
     let sparse_trial = false;
 
-    let mut escalation_skips: Vec<String> = Vec::new();
+    let escalation_skips: Vec<String> = Vec::new();
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let stop_token = document_page_loop_token(config, inputs.content, inputs.detached_page.is_some());
 
     // Fallback stages that gave no result because of the time limit, beside one that did. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let mut stages_lost_to_limit: Vec<&str> = Vec::new();
+    let stages_lost_to_limit: Vec<&str> = Vec::new();
 
-    for (stage_position, stage) in available_stages.iter().enumerate() {
-        // Past the time limit a later stage could not read any page. The deadline can pass before
-        // the timeout wrapper has asked for the stop. ~keep
+    let mut state = PipelineStageState {
+        selection,
+        run_layers,
+        band_kept,
+        unavailable_backends: &unavailable_backends,
+        best_result,
+        accumulated_usage,
+        stage_failures,
+        unrecovered_glyphs_on_page_one,
+        preferred_recovery_config,
+        preferred_recovery_budget_refused,
+        escalation_skips,
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        if stop_token.is_some_and(crate::cancellation::CancellationToken::time_limit_reached)
-            && (best_result.is_some()
-                || stage_failures
-                    .iter()
-                    .any(|(_, error)| matches!(error, crate::XbergError::Timeout { .. })))
-        {
-            if best_result.is_some() {
-                let skipped = available_stages[stage_position..].iter();
-                stages_lost_to_limit.extend(skipped.map(|stage| stage.backend.as_str()));
-            }
-            break;
-        }
-        let first_requested = super::vlm_escalation::is_first_requested(
-            stage_position,
-            &stage.backend,
-            first_requested_backend.as_deref(),
-        );
-        if let Err(skip) = super::vlm_escalation::admit_stage(
-            config.runtime.vlm_escalation_budget.as_deref(),
-            first_requested,
-            &stage.backend,
-            || stage_run_pages(&inputs, config),
-        ) {
-            tracing::debug!(
-                backend = %stage.backend,
-                page = inputs.page_index_offset + 1,
-                "Pipeline: VLM escalation skipped, per-document page limit reached"
-            );
-            escalation_skips.push(skip);
-            continue;
-        }
-        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        if sparse_trial
-            && (!automatic_paddle
-                || !crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::TESSERACT))
-        {
-            return Err(sparse_glyph_read::declined());
-        }
-        let mut stage_ocr = ocr_config.clone();
-        super::stage_model_inputs::StageModelInputs::new(ocr_config, stage).apply_to(&mut stage_ocr);
-        if stage.paddle_ocr_settings.is_some() {
-            stage_ocr.paddle_ocr_settings = stage.paddle_ocr_settings.clone();
-        }
-        stage_ocr.quality_thresholds = Some(pipeline.quality_thresholds.clone());
-        stage_ocr.vlm_config = if crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::VLM) {
-            stage.vlm_config.clone().or_else(|| ocr_config.vlm_config.clone())
-        } else {
-            stage.vlm_config.clone()
-        };
-        stage_ocr.backend_options = stage.backend_options.clone();
-        stage_ocr.republish_call_hints(config.plugins());
-        default_vlm_output_format(&mut stage_ocr, &stage.backend, config);
-        #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-        let stage_ocr = sparse_glyph_read::ocr_config(stage_ocr, sparse_trial);
-
-        let stage_config = ExtractionConfig {
-            ocr: Some(stage_ocr),
-            ..config.clone()
-        };
-        let is_preferred_recovery_stage = preferred_recovery_config.is_none();
-        if is_preferred_recovery_stage {
-            preferred_recovery_config = Some(pre_page_ocr_config(&stage_config).into_owned());
-        }
-
-        tracing::debug!(
-            backend = %stage.backend,
-            priority = stage.priority,
-            "Pipeline: trying OCR backend"
-        );
-
-        let page_ocr_hints = inputs.page_ocr_hints.clone();
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        let page_ocr_hints = page_ocr_hints.map(|mut hints| {
-            if !automatic_paddle
-                || !crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::TESSERACT)
-            {
-                hints.number_source = None;
-            }
-            hints
-        });
+        stages_lost_to_limit,
+    };
+    let plan = PipelineStagePlan {
+        inputs: &inputs,
+        config,
+        pipeline,
+        ocr_config,
+        available_stages: &available_stages,
+        first_requested_backend: first_requested_backend.as_deref(),
+        automatic_paddle,
+        sparse_trial,
         #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        let unread_before = stop_token.and_then(crate::cancellation::CancellationToken::first_unread_page);
-        let result = Box::pin(extract_with_ocr_for_page(
-            inputs.content,
-            inputs.images,
-            #[cfg(feature = "layout-detection")]
-            inputs.layout_detections,
-            &stage_config,
-            inputs.path,
-            inputs.page_rotation_degrees,
-            inputs.skip_document_global_heuristic,
-            inputs.points_per_pixel_override,
-            page_ocr_hints,
-            inputs.page_index_offset,
-            inputs.detached_page,
-        ))
-        .await;
-
-        match result {
-            Ok((
-                text,
-                mean_conf,
-                stage_tables,
-                stage_ocr_elements,
-                stage_doc,
-                stage_llm_usage,
-                stage_page_texts,
-                stage_rasters,
-                stage_formulas,
-                stage_raw_paragraphs,
-                stage_preprocessing,
-                stage_ocr_confidence,
-                stage_recognition_noise_verdicts,
-                read_evidence,
-            )) => {
-                // Scored before pruning, so symbol-noise pruning never changes stage selection.
-                let text_score = compute_quality_score(
-                    read_evidence.unpruned_text.as_deref().unwrap_or(&text),
-                    &pipeline.quality_thresholds,
-                );
-                let score = pipeline_stage_score(text_score, mean_conf);
-
-                tracing::debug!(
-                    backend = %stage.backend,
-                    score,
-                    text_score,
-                    mean_text_conf = ?mean_conf,
-                    threshold = pipeline.quality_thresholds.pipeline_min_quality,
-                    "Pipeline: backend produced result"
-                );
-
-                // Logged for observability and consulted below only on the standalone-image route
-                // to defer a suspected-noise local read to an explicitly configured later VLM stage;
-                // PDF page early acceptance keeps its calibrated stage selection. ~keep
-                for verdict in &stage_recognition_noise_verdicts {
-                    tracing::debug!(
-                        backend = %stage.backend,
-                        page = verdict.page_index + 1,
-                        fragmented_word_ratio = verdict.fragmented_word_ratio,
-                        word_count = verdict.word_count,
-                        mean_confidence = verdict.mean_confidence,
-                        low_confidence = verdict.low_confidence,
-                        fragmented_noise = verdict.fragmented_noise,
-                        dictionary_noise = verdict.dictionary_noise,
-                        dict_invalid_word_ratio = verdict.dict_invalid_word_ratio,
-                        discarded = verdict.discarded,
-                        "Pipeline: OCR recognition-noise verdict in scope at accept decision"
-                    );
-                }
-
-                accumulated_usage.extend(stage_llm_usage);
-                // A stage the time limit cut short does not compete with a fuller earlier one,
-                // and leaves no unread-page records on the result. ~keep
-                #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                if let Some(token) = stop_token
-                    && let Some((earlier_text, _, _, _, earlier_doc, ..)) = best_result.as_ref()
-                    && earlier_stage_covers_cut_stage(earlier_text, earlier_doc.as_ref(), stage_doc.as_ref())
-                {
-                    token.restore_first_unread_page(unread_before);
-                    stages_lost_to_limit.push(&stage.backend);
-                    continue;
-                }
-                if let Some(stage_doc) = stage_doc.as_ref() {
-                    merge_ocr_page_failures(stage_page_failures, stage_doc.ocr_page_failures.clone());
-                }
-
-                let skip_automatic_paddle = automatic_paddle
-                    && read_evidence.no_admitted_images
-                    && text.trim().is_empty()
-                    && stage_page_texts.iter().all(|text| text.trim().is_empty())
-                    && stage_tables.is_empty()
-                    && stage_ocr_elements.is_empty()
-                    && stage_formulas.is_empty()
-                    && stage_doc.as_ref().is_none_or(|doc| doc.ocr_page_failures.is_empty())
-                    && can_skip_blank_automatic_paddle_raster(config.plugins(), inputs.images);
-                if skip_automatic_paddle
-                    && config
-                        .runtime
-                        .cancel_token
-                        .as_ref()
-                        .is_some_and(|token| token.is_cancelled())
-                {
-                    return Err(crate::XbergError::Cancelled.into());
-                }
-
-                let selected_read_evidence = if automatic_paddle && read_evidence.original_tesseract_raster {
-                    read_evidence
-                } else {
-                    OcrReadEvidence {
-                        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                        matched_layer_occurrences: read_evidence.matched_layer_occurrences,
-                        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                        number_primary_text: read_evidence.number_primary_text,
-                        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-                        hidden_layer_alignment: read_evidence.hidden_layer_alignment,
-                        retained_hocr_read: read_evidence.retained_hocr_read,
-                        #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                        region_replay_raster: read_evidence.region_replay_raster,
-                        band_redrawn_rows: read_evidence.band_redrawn_rows,
-                        ..Default::default()
-                    }
-                };
-                #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
-                if sparse_trial && (score < pipeline.quality_thresholds.pipeline_min_quality || text.trim().is_empty())
-                {
-                    return Err(sparse_glyph_read::declined());
-                }
-                // A standalone picture whose local read is itself suspected recognition noise (low
-                // calibrated confidence or fragmented output) must not satisfy an OnLowQuality gate on
-                // the blended text score alone: that score still rewards long-looking garbage tokens, so
-                // a degraded photo would skip the explicitly configured VLM fallback it asked for.
-                // Defer this read to the later VLM stage instead of accepting it early. Scoped to the
-                // standalone-image route (PDF pages keep their calibrated stage selection) and to
-                // pipelines that actually carry a later VLM stage.
-                let later_vlm_stage = available_stages
-                    .iter()
-                    .skip(stage_position + 1)
-                    .any(|later| crate::plugins::registry::ocr_backend_answers_in_markdown(&later.backend));
-                let later_vlm_is_fallback = inputs
-                    .page_ocr_hints
-                    .as_ref()
-                    .is_some_and(|hints| hints.standalone_image)
-                    && later_vlm_stage
-                    && !crate::plugins::registry::ocr_backend_answers_in_markdown(&stage.backend);
-                // Defer low-confidence/fragmented reads whatever the noise verdict's `discarded`
-                // flag says, and defer an empty local read too: a discarded page's text is empty,
-                // so without this a zero quality threshold would satisfy the gate and return it
-                // instead of trying the configured VLM stage.
-                let defer_standalone_read = later_vlm_is_fallback
-                    && (text.trim().is_empty()
-                        || stage_recognition_noise_verdicts
-                            .iter()
-                            .any(|verdict| verdict.low_confidence || verdict.fragmented_noise));
-                if defer_standalone_read {
-                    tracing::debug!(
-                        backend = %stage.backend,
-                        score,
-                        threshold = pipeline.quality_thresholds.pipeline_min_quality,
-                        empty = text.trim().is_empty(),
-                        "Pipeline: deferring a suspected-noise or empty standalone image read to the later VLM stage"
-                    );
-                }
-                if (score >= pipeline.quality_thresholds.pipeline_min_quality && !defer_standalone_read)
-                    || (skip_automatic_paddle && !sparse_trial)
-                {
-                    let (text, stage_page_texts, stage_doc) = with_run_layers_first(
-                        run_layers,
-                        RunLayerSources {
-                            verdicts: &stage_recognition_noise_verdicts,
-                            page_index_offset: inputs.page_index_offset,
-                            content: inputs.content,
-                            raw_page_paragraphs: &stage_raw_paragraphs,
-                            band_kept: &band_kept,
-                            band_redrawn: &selected_read_evidence.band_redrawn_rows,
-                        },
-                        text,
-                        stage_page_texts,
-                        stage_doc,
-                        config,
-                    )?;
-                    super::super::ensure_pdf_not_cancelled(config)?;
-                    if let Some(read) = selected_read_evidence.retained_hocr_read.as_ref() {
-                        tracing::trace!(
-                            occurrences = read.occurrences.len(),
-                            page_matches = matches!(stage_page_texts.as_slice(), [page] if page == &read.transcript),
-                            document_matches = text == read.transcript,
-                            "selected hOCR region proof carried to rendering"
-                        );
-                    }
-                    // ~keep Attach prior-stage diagnostics before this accepted-stage early
-                    // return; otherwise successful fallback silently erases why it ran.
-                    let stage_doc = attach_ocr_pipeline_stage_warnings(
-                        stage_doc,
-                        &text,
-                        &unavailable_backends,
-                        &stage_failures,
-                        &escalation_skips,
-                    );
-                    return Ok((
-                        text,
-                        stage_tables,
-                        stage_ocr_elements,
-                        stage_doc,
-                        accumulated_usage,
-                        stage_page_texts,
-                        stage_rasters,
-                        stage_formulas,
-                        stage_raw_paragraphs,
-                        stage_preprocessing,
-                        stage_ocr_confidence,
-                        stage_recognition_noise_verdicts,
-                        selected_read_evidence,
-                    ));
-                }
-
-                // Selection policy decides which stage's result to keep once no stage has
-                // cleared the accept threshold (see `should_replace_best_effort_result`).
-                // `HighestScore` (explicit / classical auto-fallback pipelines) keeps the
-                // original strict quality-max behavior. `PreferLastNonEmpty`
-                // (`vlm_fallback`-synthesised pipelines) prefers the deepest non-empty
-                // fallback instead: stages run in priority order (primary first), so a
-                // later non-empty result was invoked precisely because the higher-priority
-                // stages were inadequate, and a correctness-blind score-max heuristic can
-                // otherwise pin selection to an inadequate primary (e.g. merged-word
-                // tesseract text scoring above a correct VLM transcription), discarding the
-                // very fallback the pipeline ran (#1341). An empty fallback never
-                // overwrites, so the earlier text is still kept in that case -- nor does a
-                // non-empty one that is a materially worse replacement for an already-dense
-                // incumbent (F46).
-                let best_score = best_result.as_ref().map(|(_, best_score, ..)| *best_score);
-                let best_text = best_result.as_ref().map(|(text, ..)| text.as_str());
-                if should_replace_best_effort_result(
-                    selection,
-                    best_score,
-                    best_text,
-                    &text,
-                    score,
-                    &pipeline.quality_thresholds,
-                ) {
-                    best_result = Some((
-                        text,
-                        score,
-                        stage_tables,
-                        stage_ocr_elements,
-                        stage_doc,
-                        stage_page_texts,
-                        stage_rasters,
-                        stage_formulas,
-                        stage_raw_paragraphs,
-                        stage_preprocessing,
-                        stage_ocr_confidence,
-                        stage_recognition_noise_verdicts,
-                        selected_read_evidence,
-                    ));
-                }
-            }
-            Err(failed_stage) => {
-                if sparse_trial
-                    || matches!(failed_stage.error, crate::XbergError::Cancelled)
-                    || crate::extraction::derive::is_invalid_public_ocr_document(&failed_stage.error)
-                {
-                    return Err(failed_stage);
-                }
-                #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                if best_result.is_some()
-                    && matches!(failed_stage.error, crate::XbergError::Timeout { .. })
-                    && let Some(token) = stop_token.filter(|token| token.time_limit_reached())
-                {
-                    token.restore_first_unread_page(unread_before);
-                    stages_lost_to_limit.push(&stage.backend);
-                    continue;
-                }
-                if is_preferred_recovery_stage {
-                    preferred_recovery_budget_refused = render_refused_by_source_image_budget(&failed_stage.error);
-                }
-                tracing::warn!(
-                    backend = %stage.backend,
-                    error = %failed_stage.error.pdf_ocr_trace_category(),
-                    "Pipeline: backend failed, trying next"
-                );
-                stage_failures.push((stage.backend.clone(), failed_stage.error));
-                unrecovered_glyphs_on_page_one =
-                    unrecovered_glyphs_on_page_one.max(failed_stage.unrecovered_glyphs_on_page_one);
-                merge_ocr_page_failures(stage_page_failures, failed_stage.page_failures);
-            }
-        }
+        stop_token,
+    };
+    if let Some(output) = stages::run_pipeline_stage_loop(&plan, &mut state, stage_page_failures).await? {
+        return Ok(output);
     }
+    finish_pipeline_stages(&plan, state).await
+}
+
+#[cfg(feature = "ocr-pipeline")]
+async fn finish_pipeline_stages(
+    plan: &PipelineStagePlan<'_, '_>,
+    state: PipelineStageState<'_>,
+) -> OcrRunResult<OcrPipelineOutput> {
+    let inputs = plan.inputs;
+    let config = plan.config;
+    let pipeline = plan.pipeline;
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let stop_token = plan.stop_token;
+    let PipelineStageState {
+        selection,
+        run_layers,
+        band_kept,
+        unavailable_backends,
+        best_result,
+        mut accumulated_usage,
+        stage_failures,
+        unrecovered_glyphs_on_page_one,
+        preferred_recovery_config,
+        preferred_recovery_budget_refused,
+        escalation_skips,
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        stages_lost_to_limit,
+    } = state;
 
     match best_result {
         Some((
@@ -10411,7 +10138,7 @@ async fn run_ocr_pipeline_stages(
             let doc = attach_ocr_pipeline_stage_warnings(
                 Some(doc),
                 &text,
-                &unavailable_backends,
+                unavailable_backends,
                 &stage_failures,
                 &escalation_skips,
             );
@@ -10476,23 +10203,12 @@ async fn run_ocr_pipeline_stages(
             };
             if let Some(mut recovery) = xobject_recovery {
                 accumulated_usage.append(&mut recovery.llm_usage);
-                // A page recovered from parsed Markdown keeps its headings and lists (#3579).
-                let doc = recovery.recovered_document().or_else(|| {
-                    (preferred_recovery_budget_refused && inputs.content.is_some())
-                        .then(|| plain_budget_recovery_list_document(&recovery, config))
-                        .flatten()
-                });
-                let doc = attach_ocr_pipeline_stage_warnings(
-                    doc,
-                    &recovery.text,
-                    &unavailable_backends,
-                    &stage_failures,
-                    &escalation_skips,
-                );
-                let mut doc = attach_ocr_fallback_warnings(doc, &recovery.text, recovery.warnings);
-                if let Some(doc) = doc.as_mut() {
-                    merge_ocr_page_failures(&mut doc.ocr_page_failures, std::mem::take(&mut recovery.page_failures));
-                }
+                let (recovery, doc) = xobject_document_plan::DocumentRecoveryPlan::plan(
+                    recovery,
+                    config,
+                    preferred_recovery_budget_refused && inputs.content.is_some(),
+                )
+                .apply(unavailable_backends, &stage_failures, &escalation_skips);
                 let capture_rasters = config.images.as_ref().is_some_and(|c| c.include_page_rasters);
                 return Ok((
                     recovery.text,
@@ -10536,6 +10252,16 @@ async fn run_ocr_pipeline_stages(
         }
     }
 }
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn apply_anchored_source_plan(read: &mut crate::types::ExtractedDocument, plan: super::tall_source::AnchoredPlan) {
+    use crate::extractors::pdf::reconcile::span_edit::{ReadSurfaces, apply};
+    apply(ReadSurfaces::of(read), plan.edits);
+    if let Some(error) = plan.read_error.as_ref() {
+        crate::extractors::image::optional_read_failed(&mut read.processing_warnings, "source strips", error);
+    }
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn plan_automatic_latin_rows(
     pdf: &xberg_native_pdf::PdfDocument,
@@ -10977,43 +10703,127 @@ pub(super) fn undo_upright_raster_correction(
     correction_degrees: u32,
     upright_width: u32,
     upright_height: u32,
-) {
-    undo_backend_raster_correction(result, upright_width, upright_height);
-    if correction_degrees == 0 {
-        return;
+) -> bool {
+    if result
+        .ocr_read_receipt
+        .is_some_and(|receipt| receipt.backend_rotation == crate::ocr_receipt::OcrBackendRotation::Unmapped)
+    {
+        return false;
     }
-    let dimensions =
-        super::document::processed_ocr_layout_dimensions(&result.metadata).unwrap_or((upright_width, upright_height));
+    if !undo_backend_raster_correction(result, upright_width, upright_height) {
+        discard_unplaced_ocr_geometry(result);
+        return false;
+    }
+    if correction_degrees == 0 {
+        return true;
+    }
+    let dimensions = super::document::page_read_dimensions(result).unwrap_or((upright_width, upright_height));
     undo_result_rotation(result, correction_degrees as u16, dimensions);
     result.metadata.additional.insert(
         crate::ocr_metadata_keys::OCR_PAGE_CORRECTION_METADATA_KEY.into(),
         correction_degrees.into(),
     );
+    true
 }
 
 #[cfg(pdf_ocr)]
+fn discard_unplaceable_native_rotation(result: &mut crate::types::ExtractedDocument) {
+    if result.ocr_read_receipt.is_some_and(|receipt| {
+        receipt
+            .backend_rotation
+            .correction_degrees()
+            .is_some_and(|correction| correction != 0)
+    }) && super::document::page_read_dimensions(result).is_none()
+    {
+        discard_unplaced_ocr_geometry(result);
+    }
+}
+
+#[cfg(pdf_ocr)]
+pub(super) fn discard_unplaced_ocr_geometry(result: &mut crate::types::ExtractedDocument) {
+    // The failed frame belongs to a native read. Its text, table contents, and formulas remain useful. ~keep
+    result.ocr_elements.clear();
+    result.raw_ocr_source_frame = None;
+    result.ocr_first_read = None;
+    result.retained_hocr_read = None;
+    if let Some(structure) = &mut result.document {
+        for node in &mut structure.nodes {
+            node.bbox = None;
+            if let crate::types::document_structure::NodeContent::Table { grid } = &mut node.content {
+                for cell in &mut grid.cells {
+                    cell.bbox = None;
+                }
+            }
+        }
+    }
+    if let Some(document) = &mut result.ocr_internal_document {
+        document.ocr_word_lines.clear();
+        document.prebuilt_ocr_elements = None;
+        crate::types::internal::table_grid::edit_retained_grid_bboxes(document, &result.tables, |bbox| *bbox = None);
+        for element in &mut document.elements {
+            element.bbox = None;
+            element.ocr_geometry = None;
+        }
+        for table in &mut document.tables {
+            table.bounding_box = None;
+        }
+        for formula in &mut document.formulas {
+            formula.bbox = None;
+        }
+    }
+    for table in &mut result.tables {
+        std::sync::Arc::make_mut(table).bounding_box = None;
+    }
+    for formula in &mut result.formulas {
+        formula.bbox = None;
+    }
+    if let Some(receipt) = &mut result.ocr_read_receipt {
+        receipt.processed_size = None;
+        receipt.backend_rotation = crate::ocr_receipt::OcrBackendRotation::Unmapped;
+    }
+    crate::ocr_receipt::clear_processed_size(&mut result.metadata);
+    crate::core::diagnostics::push_warning_deduped(
+        &mut result.processing_warnings,
+        crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Borrowed(
+                "The rotated OCR read had no usable raster dimensions. Its text was retained without coordinates.",
+            ),
+        },
+    );
+}
+
+#[cfg(pdf_ocr)]
+/// Return whether the result's geometry can be placed back in the backend's input frame.
 pub(super) fn undo_backend_raster_correction(
     result: &mut crate::types::ExtractedDocument,
     input_width: u32,
     input_height: u32,
-) {
-    let Some(correction) = super::document::resolved_ocr_correction_degrees(&result.metadata) else {
-        return;
+) -> bool {
+    let Some(correction) = super::document::selected_backend_correction_degrees(result) else {
+        return true;
     };
     if correction == 0 {
-        return;
+        return true;
     }
     let rotated_input = if matches!(correction, 90 | 270) {
         (input_height, input_width)
     } else {
         (input_width, input_height)
     };
-    let dimensions = super::document::processed_ocr_layout_dimensions(&result.metadata).unwrap_or(rotated_input);
+    let dimensions = super::document::page_read_dimensions(result);
+    let Some(dimensions) = dimensions.or_else(|| result.ocr_read_receipt.is_none().then_some(rotated_input)) else {
+        return false;
+    };
     undo_result_rotation(result, correction, dimensions);
+    if let Some(receipt) = &mut result.ocr_read_receipt {
+        receipt.backend_rotation = crate::ocr_receipt::OcrBackendRotation::Undone;
+    }
     result.metadata.additional.insert(
         crate::ocr_metadata_keys::OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY.into(),
         true.into(),
     );
+    true
 }
 
 #[cfg(pdf_ocr)]
@@ -11065,8 +10875,8 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
 }
 #[cfg(pdf_ocr)]
 fn rotate_processed_ocr_frame(result: &mut crate::types::ExtractedDocument, correction: u16, dimensions: (u32, u32)) {
-    if matches!(correction, 90 | 270) && super::document::processed_ocr_layout_dimensions(&result.metadata).is_some() {
-        crate::ocr_receipt::set_processed_size(&mut result.metadata.additional, dimensions.1, dimensions.0);
+    if matches!(correction, 90 | 270) && super::document::page_read_dimensions(result).is_some() {
+        super::document::set_page_read_dimensions(result, (dimensions.1, dimensions.0));
     }
 }
 

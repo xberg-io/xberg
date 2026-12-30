@@ -17,7 +17,6 @@
 #define XBERG_FEATURE_EMAIL 1
 #define XBERG_FEATURE_EMBEDDINGS 1
 #define XBERG_FEATURE_EMBEDDING_PRESETS 1
-#define XBERG_FEATURE_ENRICHMENT 1
 #define XBERG_FEATURE_EXCEL 1
 #define XBERG_FEATURE_FORMULA_RECOGNITION 1
 #define XBERG_FEATURE_HEIC 1
@@ -55,6 +54,7 @@
 #define XBERG_FEATURE_SCEPTRE_OCR 1
 #define XBERG_FEATURE_SPARSE_EMBEDDINGS 1
 #define XBERG_FEATURE_SPARSE_EMBEDDING_PRESETS 1
+#define XBERG_FEATURE_SQLITE 1
 #define XBERG_FEATURE_STATIC_EMBEDDINGS 1
 #define XBERG_FEATURE_STOPWORDS 1
 #define XBERG_FEATURE_STRUCTURED 1
@@ -1864,17 +1864,15 @@ typedef struct XBERGOrientationResult XBERGOrientationResult;
  * build with no ONNX Runtime feature exposes these
  * options without having a session to apply them to.
  *
- * In a build without `sceptre-ocr-ort`, `max_threads` sizes the one intra-op thread pool that
- * every ONNX Runtime session in the process shares, including layout detection, SLANet, TATR, the
- * inference backend, PaddleOCR, Whisper, GLiNER and local classification/captioning. The pool is
- * created with the first model load; a later change only logs a warning and does not resize it.
- * Layout, TATR, SLANet and table-classifier caches drop the per-session thread budget from their
- * keys while the shared pool is active, so a changed budget reuses the resident session instead
- * of rebuilding it.
+ * `max_threads` sizes the one intra-op thread pool that every ONNX Runtime session in the process
+ * shares, including layout detection, SLANet, TATR, the inference backend, PaddleOCR, Sceptre OCR,
+ * Whisper, GLiNER and local classification/captioning. The pool is created with the first model
+ * load; a later change only logs a warning and does not resize it. Layout, TATR, SLANet and
+ * table-classifier caches drop the per-session thread budget from their keys while the shared pool
+ * is active, so a changed budget reuses the resident session instead of rebuilding it.
  *
- * With `sceptre-ocr-ort` (part of `full`) there is no shared pool, and each session has its own
- * intra-op threads. `max_threads` is then that count for embedding, reranking, sparse-embedding,
- * late-interaction, Whisper and GLiNER sessions; other sessions take xberg's thread budget.
+ * A host that requests Sceptre's own environment (`sceptre::ort_environment`) before xberg's first
+ * model load gets no shared pool: each session then has its own intra-op threads.
  *
  * The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
  * CPU arena stay enabled and the intra-op thread count follows the default thread
@@ -3258,15 +3256,11 @@ typedef struct XBERGWhitespaceMode XBERGWhitespaceMode;
  * - `Other` - Catch-all for uncommon errors
  * # FFI error codes â a stable public contract
  *
- * Each variant carries `#[cfg_attr(alef, alef(error_code = N))]`. Without it alef has no stable
- * numeric taxonomy to bind to, so `alef_ffi_error_code()` collapses every variant to a single
- * unknown code and EVERY language binding loses the ability to tell error kinds apart --
- * `errors.Is(err, ErrOcr)` in Go, the `checkLastError` switch in Java, and Zig's typed error sets
- * all degrade to one catch-all. Refusing to guess is correct on alef's part; supplying the codes
- * is our job.
+ * Each variant has a fixed numeric code, so that callers of the C ABI and of the language bindings
+ * can tell error kinds apart.
  *
  * The block is `XbergError` 1000-1021 and 1023 (1022 is `ErrorKind.AllPagesOcrFailed`), chosen
- * to leave room to grow and to stay clear of alef's own reserved 0-4
+ * to leave room to grow and to stay clear of the reserved codes 0-4
  * (`None`/`Conversion`/`Unknown`/`Panic`/`InvalidHandle`). Codes 1100-1101, 1200-1205 and 1300
  * belonged to removed error types and stay reserved.
  *
@@ -7259,6 +7253,13 @@ char *xberg_conversion_options_base_url(XbergHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_conversion_options_underline_symbol(XbergHandle handle);
+
+/**
+ * Get the `preserve_links_in_pre` field from a `ConversionOptions`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_conversion_options_preserve_links_in_pre(XbergHandle handle);
 
 /**
  * Create a `CoreProperties` from a JSON string. Returns null on failure.

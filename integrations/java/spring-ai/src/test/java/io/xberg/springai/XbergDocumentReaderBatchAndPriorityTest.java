@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.any;
 import io.xberg.ExtractInput;
 import io.xberg.ExtractionConfig;
 import io.xberg.ExtractionErrorItem;
+import io.xberg.ExtractionErrorType;
 import io.xberg.ExtractionResult;
 import io.xberg.ExtractionResultFactory;
 import io.xberg.Xberg;
@@ -105,7 +106,7 @@ class XbergDocumentReaderBatchAndPriorityTest {
       ExtractionErrorItem error = ExtractionErrorItem.builder()
                                       .withIndex(1)
                                       .withCode(1000)
-                                      .withErrorType("Extraction")
+                                      .withErrorType(ExtractionErrorType.PARSING)
                                       .withSource("sample.docx")
                                       .withMessage("boom")
                                       .build();

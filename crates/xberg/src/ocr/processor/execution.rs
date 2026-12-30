@@ -100,7 +100,7 @@ use crate::ocr::preprocessing::should_invert_for_polarity;
 use crate::ocr::table::has_table_grid;
 #[cfg(feature = "pdf")]
 use crate::ocr::table::post_process_table;
-use crate::ocr::table::{RegionCells, accept_region_cells};
+use crate::ocr::table::{RegionCells, accept_region_cells, word_region_bounds};
 use crate::ocr::table::{
     TableWords, extract_table_words_from_tsv, orient_table_for_reading_order, reconstruct_table_with_columns,
     should_adopt_table_rebuild, table_to_markdown,
@@ -460,7 +460,7 @@ fn restore_rejected_table_words(
     page_number: u32,
     rejected_regions: &[Vec<HocrWord>],
     metadata: &mut HashMap<String, serde_json::Value>,
-) -> Option<(String, InternalDocument)> {
+) -> Option<(String, InternalDocument, u32)> {
     let restored = parse_hocr_preserving_rejected_table_words(hocr, dictionary_filter, page_number, rejected_regions);
     let first_filtered_line_count = metadata
         .get(DICTIONARY_FILTERED_LINE_COUNT_KEY)
@@ -475,16 +475,20 @@ fn restore_rejected_table_words(
         restored.dictionary_filtered_line_count,
         restored.dictionary_kept_numeral_line_count,
     );
-    insert_retained_word_confidence_metadata(metadata, &restored.retained_word_confidence_stats);
-    Some((content, restored.document))
+    let word_count = insert_retained_word_confidence_metadata(metadata, &restored.retained_word_confidence_stats);
+    Some((content, restored.document, word_count))
+}
+
+fn publish_word_count(metadata: &mut HashMap<String, serde_json::Value>, count: usize) -> u32 {
+    metadata.insert(crate::types::metadata_keys::WORD_COUNT.to_owned(), count.into());
+    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 pub(super) fn insert_retained_word_confidence_metadata(
     metadata: &mut HashMap<String, serde_json::Value>,
     stats: &RetainedWordConfidenceStats,
-) {
+) -> u32 {
     for key in [
-        "word_count",
         "low_conf_word_count",
         "mean_text_conf",
         "median_word_conf",
@@ -492,10 +496,7 @@ pub(super) fn insert_retained_word_confidence_metadata(
     ] {
         metadata.remove(key);
     }
-    metadata.insert(
-        "word_count".to_string(),
-        serde_json::Value::Number(stats.word_count().into()),
-    );
+    let count = publish_word_count(metadata, stats.word_count());
     metadata.insert(
         "low_conf_word_count".to_string(),
         serde_json::Value::Number(stats.low_confidence_word_count().into()),
@@ -509,6 +510,7 @@ pub(super) fn insert_retained_word_confidence_metadata(
     if let Some(p10) = stats.p10() {
         metadata.insert("p10_word_conf".to_string(), serde_json::Value::Number(p10.into()));
     }
+    count
 }
 
 fn retained_text_word_confidence_stats(
@@ -781,12 +783,16 @@ fn auto_rotate_rgb(
     height: &mut u32,
     bytes_per_pixel: u32,
     ci_debug_enabled: bool,
-) -> crate::Result<(i32, f32)> {
+) -> crate::Result<PageOrientation> {
     let (orient_deg, orient_conf) = detect_rgb_orientation(image_data, *width, *height, bytes_per_pixel)?;
     log_ci_debug(ci_debug_enabled, "orientation_detection", || {
         format!("orientation={}° confidence={:.2}", orient_deg, orient_conf)
     });
 
+    let mut orientation = PageOrientation {
+        detected: Some((orient_deg, orient_conf)),
+        ..Default::default()
+    };
     if turns_page((orient_deg, orient_conf)) {
         tracing::info!(
             "Auto-rotating image by {} degrees (confidence: {:.2})",
@@ -799,6 +805,8 @@ fn auto_rotate_rgb(
         *image_data = rotated_data;
         *width = new_width;
         *height = new_height;
+        orientation.backend_rotation =
+            crate::ocr_receipt::OcrBackendRotation::from_applied_degrees(correction_deg as u32);
 
         log_ci_debug(ci_debug_enabled, "auto_rotate", || {
             format!("rotated={}° new_dimensions={}x{}", orient_deg, new_width, new_height)
@@ -811,7 +819,7 @@ fn auto_rotate_rgb(
             "auto_rotate: keeping original orientation"
         );
     }
-    Ok((orient_deg, orient_conf))
+    Ok(orientation)
 }
 
 /// What the orientation stage did to a page.
@@ -819,6 +827,7 @@ fn auto_rotate_rgb(
 struct PageOrientation {
     /// Degrees and confidence, when the detector ran.
     detected: Option<(i32, f32)>,
+    backend_rotation: crate::ocr_receipt::OcrBackendRotation,
     /// `auto_rotate` was requested but this build cannot detect orientation.
     unavailable: bool,
     /// Detection failed, so the page was read as it is.
@@ -963,6 +972,7 @@ pub(super) fn perform_ocr_source(
 
     let PageOrientation {
         detected: detected_orientation,
+        backend_rotation,
         unavailable: auto_rotate_unavailable,
         failed: auto_rotate_failed,
     } = request.orient_page(&mut image);
@@ -1045,7 +1055,7 @@ pub(super) fn perform_ocr_source(
         },
     )?;
 
-    let (mut metadata, receipt) = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
+    let mut read_metadata = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
         config,
         dimensions: (ocr_image_width, ocr_image_height),
         image_preprocessing: image.image_preprocessing,
@@ -1056,10 +1066,12 @@ pub(super) fn perform_ocr_source(
         mean_text_conf: recognition.mean_text_conf,
         word_confidence_stats: recognition.word_confidence_stats,
         detected_orientation,
+        backend_rotation,
     })?;
     if let Some(outcome) = recognition.script_retry.as_ref() {
         // After the first read's confidence metadata, so the merged page reports its own. ~keep
-        script_retry::record(&mut metadata, outcome);
+        read_metadata.word_count =
+            script_retry::record(&mut read_metadata.values, outcome).or(read_metadata.word_count);
     }
 
     let script_merged = merged_read.is_some();
@@ -1070,12 +1082,17 @@ pub(super) fn perform_ocr_source(
         &raw_content,
         merged_tsv.as_deref().map(|tsv| (tsv, script_merged)),
         tsv_data_for_tables,
-        &mut metadata,
+        &mut read_metadata,
     );
+    let primary_read_metadata::ReadMetadata {
+        values,
+        mut receipt,
+        mut word_count,
+    } = read_metadata;
     let mut page = PageAssembly {
         content,
         mime_type,
-        metadata,
+        metadata: values,
         tables: Vec::new(),
         ocr_elements,
         hocr_document,
@@ -1119,12 +1136,15 @@ pub(super) fn perform_ocr_source(
     drop(leader_raster);
 
     page.tables = detected.tables;
-    request.restore_rejected_regions(
-        &mut page,
-        &dictionary_filter,
-        &detected.rejected_regions,
-        hocr_for_tables.as_deref(),
-    );
+    word_count = request
+        .restore_rejected_regions(
+            &mut page,
+            &dictionary_filter,
+            &detected.rejected_regions,
+            hocr_for_tables.as_deref(),
+        )
+        .or(word_count);
+    receipt.retained_word_count = crate::ocr_receipt::RetainedWordCount::Recorded(word_count);
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     let rebuilt_merge = !detected.fully_claimed
         && merge_inputs.as_ref().is_some_and(|inputs| {
@@ -1353,7 +1373,7 @@ impl OcrRequest<'_> {
                 RGB_BYTES_PER_PIXEL,
                 self.ci_debug_enabled,
             ) {
-                Ok(detected) => orientation.detected = Some(detected),
+                Ok(applied) => orientation = applied,
                 Err(error) => {
                     tracing::warn!(%error, "Orientation detection failed, proceeding without rotation");
                     orientation.failed = true;
@@ -1612,8 +1632,10 @@ impl OcrRequest<'_> {
         raw_content: &str,
         merged: Option<(&str, bool)>,
         tsv_data_for_tables: Option<&str>,
-        metadata: &mut HashMap<String, serde_json::Value>,
+        read_metadata: &mut primary_read_metadata::ReadMetadata,
     ) -> (String, Option<Vec<OcrElement>>) {
+        let metadata = &mut read_metadata.values;
+        let word_count = &mut read_metadata.word_count;
         let config = self.config;
         let merged_tsv = merged.map(|(tsv, _)| tsv);
         let script_merged = merged.is_some_and(|(_, script)| script);
@@ -1638,7 +1660,7 @@ impl OcrRequest<'_> {
         if let Ok(extraction) = &iterator_extraction
             && let Some(stats) = extraction.retained_text_confidence_stats.as_ref()
         {
-            insert_retained_word_confidence_metadata(metadata, stats);
+            *word_count = Some(insert_retained_word_confidence_metadata(metadata, stats));
         }
         match iterator_extraction {
             // The first engine holds only the first read of a merged page. ~keep
@@ -1676,9 +1698,9 @@ impl OcrRequest<'_> {
                     }
                     // The words of a page merged from two segmentations are more than the first read
                     // counted; the script retry records its own count. ~keep
-                    if !script_merged && merged_tsv.is_some() && metadata.contains_key("word_count") {
+                    if !script_merged && merged_tsv.is_some() && word_count.is_some() {
                         let words = elements.iter().filter(|element| element.level == OcrElementLevel::Word);
-                        metadata.insert("word_count".to_string(), words.count().into());
+                        *word_count = Some(publish_word_count(metadata, words.count()));
                     }
                     // A page merged from two segmentations is still one engine's language, so its
                     // dictionary judges the merged words. ~keep
@@ -1916,10 +1938,7 @@ impl OcrRequest<'_> {
     ) -> Option<Vec<Vec<String>>> {
         let config = self.config;
         let (width, height) = detection.dimensions;
-        let region_left = region.words.iter().map(|w| w.left).min().unwrap_or(0);
-        let region_top = region.words.iter().map(|w| w.top).min().unwrap_or(0);
-        let region_right = region.words.iter().map(|w| w.right()).max().unwrap_or(0);
-        let region_bottom = region.words.iter().map(|w| w.bottom()).max().unwrap_or(0);
+        let bounds = word_region_bounds(&region.words);
         let word_preview: String = region
             .words
             .iter()
@@ -1946,10 +1965,10 @@ impl OcrRequest<'_> {
             target: "xberg::ocr::tables",
             region_index,
             word_count = region.words.len(),
-            left = region_left,
-            top = region_top,
-            right = region_right,
-            bottom = region_bottom,
+            left = bounds.left,
+            top = bounds.top,
+            right = bounds.right,
+            bottom = bounds.bottom,
             word_preview = %word_preview,
             raw_rows = table.len(),
             raw_cols = table.first().map_or(0, Vec::len),
@@ -2180,20 +2199,19 @@ impl OcrRequest<'_> {
         dictionary_filter: &DictionaryLineFilter<'_>,
         rejected_regions: &[Vec<HocrWord>],
         hocr_for_tables: Option<&str>,
-    ) {
+    ) -> Option<u32> {
         // Restore supported lines before paragraphs are flattened or claimed by accepted tables. ~keep
-        if let Some(hocr) = hocr_for_tables.filter(|_| !rejected_regions.is_empty())
-            && let Some((restored_content, document)) = restore_rejected_table_words(
-                hocr,
-                dictionary_filter,
-                self.config.page_number,
-                rejected_regions,
-                &mut page.metadata,
-            )
-        {
-            page.content = restored_content;
-            page.hocr_document = Some(document);
-        }
+        let hocr = hocr_for_tables.filter(|_| !rejected_regions.is_empty())?;
+        let (content, document, word_count) = restore_rejected_table_words(
+            hocr,
+            dictionary_filter,
+            self.config.page_number,
+            rejected_regions,
+            &mut page.metadata,
+        )?;
+        page.content = content;
+        page.hocr_document = Some(document);
+        Some(word_count)
     }
 
     /// Let accepted tables claim their rows in the hOCR document, or clear a document the tables
@@ -2400,6 +2418,8 @@ fn read_primary_output(
             models: request.models,
             pool: request.api_pool.retry(),
             source_dpi,
+            table_tsv: recognition.tsv_data_for_tables.as_deref(),
+            security_limits: &request.security_limits,
             dictionary_filter,
         };
         segmentation_retry::apply(&source, &mut output, recognition.mean_text_conf);

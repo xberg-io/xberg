@@ -43,6 +43,7 @@ use super::text_repair::{
 use super::types::{LayoutHint, LayoutHintClass, LineEnd, PdfLine, PdfParagraph};
 
 mod linked_footnote;
+mod upright_labels;
 
 const SPARSE_REPEATED_TIER_MIN_PAGES: usize = 2;
 const SPARSE_FONT_TIER_CLUSTER_COUNT: usize = 2;
@@ -6491,106 +6492,249 @@ fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativePar
     }
 }
 
-fn build_document_structure_with_native(
-    mut all_page_segments: Vec<Vec<SegmentData>>,
-    native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
-    native_document: Option<&xberg_native_pdf::PdfDocument>,
-    native_tables: NativeTableInputs<'_>,
-    config: SegmentStructureConfig<'_>,
-    #[cfg(feature = "layout-detection")] loaders: TableModelLoaders,
-) -> Result<crate::types::internal::InternalDocument> {
-    let NativeTableInputs {
-        sources: table_sources,
-        ruled_count: ruled_table_count,
-        complete: complete_table_mask,
-        closed_box: closed_box_native,
-        schemas,
-    } = native_tables;
+struct TablePageData {
+    page_idx: usize,
+    words: Vec<crate::pdf::table_reconstruct::HocrWord>,
+    page_height: f32,
+    hints: Vec<LayoutHint>,
+}
+
+/// Recognize prepared table pages, retaining heuristic fallbacks and model warnings.
+#[cfg(feature = "layout-detection")]
+fn recognize_native_table_pages(
+    table_pages: &[TablePageData],
+    config: &SegmentStructureConfig<'_>,
+    loaders: TableModelLoaders,
+    layout_tables: &mut Vec<crate::types::Table>,
+    table_grid_sidecars: &mut Vec<super::table_grid::TableGridSidecar>,
+    table_model_warning: &mut Option<crate::types::ProcessingWarning>,
+) {
     let SegmentStructureConfig {
-        k_clusters,
-        tables,
-        outline_entries,
-        strip_repeating_text,
-        include_headers,
-        include_footers,
-        include_footnotes,
-        include_watermarks,
-        used_structure_tree,
-        ocr_text,
-        image_positions,
-        images,
-        inject_placeholders,
-        layout_hints,
+        table_model,
+        acceleration,
+        session_thread_budget,
+        layout_images,
+        layout_results,
         allow_single_column,
         cancel_token,
-        #[cfg(feature = "layout-detection")]
-        layout_images,
-        #[cfg(feature = "layout-detection")]
-        layout_results,
-        #[cfg(feature = "layout-detection")]
-        table_model,
-        #[cfg(feature = "layout-detection")]
-        table_overlap_preference,
-        #[cfg(feature = "layout-detection")]
-        acceleration,
-        #[cfg(feature = "layout-detection")]
-        session_thread_budget,
-        #[cfg(feature = "layout-detection")]
-        split_at_formula_regions,
-    } = config;
-    let page_count = all_page_segments.len();
-    tracing::debug!(
-        page_count,
-        used_structure_tree,
-        "native structure pipeline: starting from pre-extracted segments"
-    );
+        ..
+    } = *config;
+    use crate::core::config::layout::TableModel;
 
-    let struct_tree_results: Vec<Option<Vec<PdfParagraph>>> = vec![None; page_count];
-    let heuristic_pages: Vec<usize> = (0..page_count).collect();
+    let use_model_inference = table_model != TableModel::Disabled;
 
-    let (heading_map, doc_body_font_size, bold_heading_body_font_size) = if used_structure_tree {
-        let mut heading_map = build_heading_map_from_assigned_roles(&all_page_segments);
-        if !suppress_all_heading_roles_when_sparse_and_untrusted(&mut heading_map, &mut all_page_segments)
-            && promote_untagged_document_title(&mut heading_map, &all_page_segments)
-        {
-            demote_assigned_roles(&mut all_page_segments);
-        }
-        let doc_body_font_size: Option<f32> = heading_map
-            .iter()
-            .find(|(_, level)| level.is_none())
-            .map(|(size, _)| *size);
-        tracing::debug!(
-            heading_map_len = heading_map.len(),
-            "native structure pipeline: heading map from structure tree"
-        );
-        (heading_map, doc_body_font_size, doc_body_font_size)
-    } else {
-        let (heading_map, _struct_tree_needs_classify) =
-            build_heading_map(&all_page_segments, &struct_tree_results, &heuristic_pages, k_clusters)?;
-        let doc_body_font_size: Option<f32> = heading_map
-            .iter()
-            .find(|(_, level)| level.is_none())
-            .map(|(size, _)| *size);
-        let bold_heading_body_font_size =
-            body_cluster_font_size(&heading_map, &all_page_segments).or(doc_body_font_size);
-        (heading_map, doc_body_font_size, bold_heading_body_font_size)
+    let slanet_variant = slanet_variant_for_table_model(table_model);
+    let is_auto = table_model == TableModel::SlanetAuto;
+
+    let model_name = match table_model {
+        TableModel::Tatr => "TATR",
+        TableModel::SlanetWired | TableModel::SlanetWireless | TableModel::SlanetPlus => "SLANeXT",
+        TableModel::SlanetAuto => "SLANeXT (auto)",
+        TableModel::Disabled => "disabled",
     };
 
-    let page_band_frames = document_page_band_frames(native_document, &all_page_segments);
-    let page_heights: Vec<f32> = page_band_frames.iter().map(|frame| frame.height()).collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    let has_layout_rasters = layout_images.is_some_and(|images| !images.is_empty())
+        && layout_results.is_some_and(|results| !results.is_empty());
+    #[cfg(not(target_arch = "wasm32"))]
+    let table_page_workers = if use_model_inference && has_layout_rasters {
+        table_page_workers(
+            table_pages.len(),
+            session_thread_budget,
+            table_model_pool_capacity(table_model),
+        )
+    } else {
+        1
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let table_thread_budget = table_page_thread_budget(session_thread_budget, table_page_workers);
+    #[cfg(target_arch = "wasm32")]
+    let table_thread_budget = session_thread_budget;
 
+    // The availability probe loads the model, so skip it when no page has a table to recognise.
+    let has_table_model = if use_model_inference && !table_pages.is_empty() {
+        let available = (loaders.available)(table_model, acceleration, table_thread_budget);
+
+        if !available {
+            *table_model_warning = Some(crate::layout::table_model_unavailable_warning(
+                "pdf_tables",
+                model_name,
+                acceleration,
+            ));
+        }
+        available
+    } else {
+        false
+    };
+    let heuristic_tables = |tp: &TablePageData| {
+        super::regions::extract_tables_from_layout_hints(
+            &tp.words,
+            &tp.hints,
+            tp.page_idx,
+            tp.page_height,
+            0.5,
+            allow_single_column,
+            false,
+        )
+    };
+
+    if has_table_model {
+        if let (Some(images @ [_, ..]), Some(results @ [_, ..])) = (layout_images, layout_results) {
+            #[cfg(not(target_arch = "wasm32"))]
+            let recognized_tables = {
+                let recognize_page = |tp: &TablePageData,
+                                      warning: &mut Option<crate::types::ProcessingWarning>|
+                 -> super::table_grid::RecognizedNativeTables {
+                    if let Some(variant) = slanet_variant {
+                        let Some(mut slanet) = (loaders.slanet)(variant, acceleration, table_thread_budget) else {
+                            tracing::warn!("SLANeXT model unavailable in worker thread");
+                            warning.get_or_insert_with(|| table_model_load_failed_warning(model_name));
+                            return heuristic_tables(tp).into();
+                        };
+
+                        if let (Some(page_image), Some(page_result)) =
+                            (images.get(tp.page_idx), results.get(tp.page_idx))
+                        {
+                            let hints = &tp.hints;
+                            let mut classifier_pair = if is_auto {
+                                load_auto_table_models(loaders, acceleration, table_thread_budget, warning)
+                            } else {
+                                None
+                            };
+                            let classifier_arg = classifier_pair
+                                .as_mut()
+                                .map(|(classifier, alternate)| (&mut ***classifier, &mut ***alternate));
+                            let slanet_tables = super::regions::recognize_tables_slanet(
+                                page_image,
+                                hints,
+                                &tp.words,
+                                page_result,
+                                tp.page_height,
+                                tp.page_idx,
+                                &mut slanet,
+                                classifier_arg,
+                            );
+                            if !slanet_tables.is_empty() {
+                                return slanet_tables.into();
+                            }
+                        }
+
+                        heuristic_tables(tp).into()
+                    } else {
+                        let Some(mut tatr) = (loaders.tatr)(acceleration, table_thread_budget) else {
+                            tracing::warn!("TATR model unavailable in worker thread");
+                            warning.get_or_insert_with(|| table_model_load_failed_warning(model_name));
+                            return heuristic_tables(tp).into();
+                        };
+
+                        if let (Some(page_image), Some(page_result)) =
+                            (images.get(tp.page_idx), results.get(tp.page_idx))
+                        {
+                            let hints = &tp.hints;
+                            let tatr_tables = super::regions::recognize_tables_for_native_page(
+                                page_image,
+                                hints,
+                                &tp.words,
+                                page_result,
+                                tp.page_height,
+                                super::regions::NativeTatrRecognitionOptions {
+                                    page_index: tp.page_idx,
+                                    allow_single_column,
+                                },
+                                &mut tatr,
+                            );
+                            if !tatr_tables.tables.is_empty() {
+                                return tatr_tables;
+                            }
+                        }
+
+                        heuristic_tables(tp).into()
+                    }
+                };
+                let (recognized_tables, page_warning) =
+                    map_table_pages(table_pages, table_page_workers, cancel_token, |tp, warning| {
+                        recognize_page(tp, warning)
+                    });
+                *table_model_warning = table_model_warning.take().or(page_warning);
+                recognized_tables
+            };
+            #[cfg(target_arch = "wasm32")]
+            let recognized_tables: Vec<super::table_grid::RecognizedNativeTables> = table_pages
+                .iter()
+                .map(|tp| {
+                    if let (Some(page_image), Some(page_result)) = (images.get(tp.page_idx), results.get(tp.page_idx)) {
+                        let hints = &tp.hints;
+                        let Some(mut tatr) = (loaders.tatr)(acceleration, session_thread_budget) else {
+                            table_model_warning.get_or_insert_with(|| table_model_load_failed_warning("TATR"));
+                            return heuristic_tables(tp).into();
+                        };
+                        let tatr_tables = super::regions::recognize_tables_for_native_page(
+                            page_image,
+                            hints,
+                            &tp.words,
+                            page_result,
+                            tp.page_height,
+                            super::regions::NativeTatrRecognitionOptions {
+                                page_index: tp.page_idx,
+                                allow_single_column,
+                            },
+                            &mut tatr,
+                        );
+                        if !tatr_tables.tables.is_empty() {
+                            return tatr_tables;
+                        }
+                        heuristic_tables(tp).into()
+                    } else {
+                        Default::default()
+                    }
+                })
+                .collect();
+            for recognized in recognized_tables {
+                layout_tables.extend(recognized.tables);
+                table_grid_sidecars.extend(recognized.grids);
+            }
+        } else {
+            for tp in table_pages {
+                if cancel_token.is_some_and(|t| t.is_cancelled()) {
+                    tracing::debug!("native structure pipeline: cancelled during heuristic table extraction");
+                    break;
+                }
+                layout_tables.extend(heuristic_tables(tp));
+            }
+        }
+    } else {
+        for tp in table_pages {
+            if cancel_token.is_some_and(|t| t.is_cancelled()) {
+                tracing::debug!("native structure pipeline: cancelled during heuristic table extraction");
+                break;
+            }
+            layout_tables.extend(heuristic_tables(tp));
+        }
+    }
+}
+
+/// Prepare layout and geometric table candidates and recognize them in source order.
+fn extract_native_layout_tables(
+    all_page_segments: &[Vec<SegmentData>],
+    page_heights: &[f32],
+    config: &SegmentStructureConfig<'_>,
+    #[cfg(feature = "layout-detection")] loaders: TableModelLoaders,
+) -> NativeLayoutTables {
+    let SegmentStructureConfig {
+        layout_hints,
+        cancel_token,
+        allow_single_column,
+        #[cfg(feature = "layout-detection")]
+        layout_results,
+        ..
+    } = *config;
+    let page_count = all_page_segments.len();
     let mut layout_tables: Vec<crate::types::Table> = Vec::new();
     #[cfg(feature = "layout-detection")]
     let mut table_grid_sidecars = Vec::new();
     #[cfg(feature = "layout-detection")]
     let mut table_model_warning = None;
     if let Some(hints_pages) = layout_hints {
-        struct TablePageData {
-            page_idx: usize,
-            words: Vec<crate::pdf::table_reconstruct::HocrWord>,
-            page_height: f32,
-            hints: Vec<LayoutHint>,
-        }
         let mut table_pages: Vec<TablePageData> = Vec::new();
         // Geometric fallback (#1316): pages the ML detector left without any
         // Table region, but whose text geometry forms a column-aligned grid.
@@ -6673,203 +6817,14 @@ fn build_document_structure_with_native(
         }
 
         #[cfg(feature = "layout-detection")]
-        {
-            use crate::core::config::layout::TableModel;
-
-            let use_model_inference = table_model != TableModel::Disabled;
-
-            let slanet_variant = slanet_variant_for_table_model(table_model);
-            let is_auto = table_model == TableModel::SlanetAuto;
-
-            let model_name = match table_model {
-                TableModel::Tatr => "TATR",
-                TableModel::SlanetWired | TableModel::SlanetWireless | TableModel::SlanetPlus => "SLANeXT",
-                TableModel::SlanetAuto => "SLANeXT (auto)",
-                TableModel::Disabled => "disabled",
-            };
-
-            #[cfg(not(target_arch = "wasm32"))]
-            let has_layout_rasters = layout_images.is_some_and(|images| !images.is_empty())
-                && layout_results.is_some_and(|results| !results.is_empty());
-            #[cfg(not(target_arch = "wasm32"))]
-            let table_page_workers = if use_model_inference && has_layout_rasters {
-                table_page_workers(
-                    table_pages.len(),
-                    session_thread_budget,
-                    table_model_pool_capacity(table_model),
-                )
-            } else {
-                1
-            };
-            #[cfg(not(target_arch = "wasm32"))]
-            let table_thread_budget = table_page_thread_budget(session_thread_budget, table_page_workers);
-            #[cfg(target_arch = "wasm32")]
-            let table_thread_budget = session_thread_budget;
-
-            // The availability probe loads the model, so skip it when no page has a table to recognise.
-            let has_table_model = if use_model_inference && !table_pages.is_empty() {
-                let available = (loaders.available)(table_model, acceleration, table_thread_budget);
-
-                if !available {
-                    table_model_warning = Some(crate::layout::table_model_unavailable_warning(
-                        "pdf_tables",
-                        model_name,
-                        acceleration,
-                    ));
-                }
-                available
-            } else {
-                false
-            };
-            let heuristic_tables = |tp: &TablePageData| {
-                super::regions::extract_tables_from_layout_hints(
-                    &tp.words,
-                    &tp.hints,
-                    tp.page_idx,
-                    tp.page_height,
-                    0.5,
-                    allow_single_column,
-                    false,
-                )
-            };
-
-            if has_table_model {
-                if let (Some(images @ [_, ..]), Some(results @ [_, ..])) = (layout_images, layout_results) {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let recognized_tables = {
-                        let recognize_page = |tp: &TablePageData,
-                                              warning: &mut Option<crate::types::ProcessingWarning>|
-                         -> super::table_grid::RecognizedNativeTables {
-                            if let Some(variant) = slanet_variant {
-                                let Some(mut slanet) = (loaders.slanet)(variant, acceleration, table_thread_budget)
-                                else {
-                                    tracing::warn!("SLANeXT model unavailable in worker thread");
-                                    warning.get_or_insert_with(|| table_model_load_failed_warning(model_name));
-                                    return heuristic_tables(tp).into();
-                                };
-
-                                if let (Some(page_image), Some(page_result)) =
-                                    (images.get(tp.page_idx), results.get(tp.page_idx))
-                                {
-                                    let hints = &tp.hints;
-                                    let mut classifier_pair = if is_auto {
-                                        load_auto_table_models(loaders, acceleration, table_thread_budget, warning)
-                                    } else {
-                                        None
-                                    };
-                                    let classifier_arg = classifier_pair
-                                        .as_mut()
-                                        .map(|(classifier, alternate)| (&mut ***classifier, &mut ***alternate));
-                                    let slanet_tables = super::regions::recognize_tables_slanet(
-                                        page_image,
-                                        hints,
-                                        &tp.words,
-                                        page_result,
-                                        tp.page_height,
-                                        tp.page_idx,
-                                        &mut slanet,
-                                        classifier_arg,
-                                    );
-                                    if !slanet_tables.is_empty() {
-                                        return slanet_tables.into();
-                                    }
-                                }
-
-                                heuristic_tables(tp).into()
-                            } else {
-                                let Some(mut tatr) = (loaders.tatr)(acceleration, table_thread_budget) else {
-                                    tracing::warn!("TATR model unavailable in worker thread");
-                                    warning.get_or_insert_with(|| table_model_load_failed_warning(model_name));
-                                    return heuristic_tables(tp).into();
-                                };
-
-                                if let (Some(page_image), Some(page_result)) =
-                                    (images.get(tp.page_idx), results.get(tp.page_idx))
-                                {
-                                    let hints = &tp.hints;
-                                    let tatr_tables = super::regions::recognize_tables_for_native_page(
-                                        page_image,
-                                        hints,
-                                        &tp.words,
-                                        page_result,
-                                        tp.page_height,
-                                        super::regions::NativeTatrRecognitionOptions {
-                                            page_index: tp.page_idx,
-                                            allow_single_column,
-                                        },
-                                        &mut tatr,
-                                    );
-                                    if !tatr_tables.tables.is_empty() {
-                                        return tatr_tables;
-                                    }
-                                }
-
-                                heuristic_tables(tp).into()
-                            }
-                        };
-                        let (recognized_tables, page_warning) =
-                            map_table_pages(&table_pages, table_page_workers, cancel_token, |tp, warning| {
-                                recognize_page(tp, warning)
-                            });
-                        table_model_warning = table_model_warning.or(page_warning);
-                        recognized_tables
-                    };
-                    #[cfg(target_arch = "wasm32")]
-                    let recognized_tables: Vec<super::table_grid::RecognizedNativeTables> = table_pages
-                        .iter()
-                        .map(|tp| {
-                            if let (Some(page_image), Some(page_result)) =
-                                (images.get(tp.page_idx), results.get(tp.page_idx))
-                            {
-                                let hints = &tp.hints;
-                                let Some(mut tatr) = (loaders.tatr)(acceleration, session_thread_budget) else {
-                                    table_model_warning.get_or_insert_with(|| table_model_load_failed_warning("TATR"));
-                                    return heuristic_tables(tp).into();
-                                };
-                                let tatr_tables = super::regions::recognize_tables_for_native_page(
-                                    page_image,
-                                    hints,
-                                    &tp.words,
-                                    page_result,
-                                    tp.page_height,
-                                    super::regions::NativeTatrRecognitionOptions {
-                                        page_index: tp.page_idx,
-                                        allow_single_column,
-                                    },
-                                    &mut tatr,
-                                );
-                                if !tatr_tables.tables.is_empty() {
-                                    return tatr_tables;
-                                }
-                                heuristic_tables(tp).into()
-                            } else {
-                                Default::default()
-                            }
-                        })
-                        .collect();
-                    for recognized in recognized_tables {
-                        layout_tables.extend(recognized.tables);
-                        table_grid_sidecars.extend(recognized.grids);
-                    }
-                } else {
-                    for tp in &table_pages {
-                        if cancel_token.is_some_and(|t| t.is_cancelled()) {
-                            tracing::debug!("native structure pipeline: cancelled during heuristic table extraction");
-                            break;
-                        }
-                        layout_tables.extend(heuristic_tables(tp));
-                    }
-                }
-            } else {
-                for tp in &table_pages {
-                    if cancel_token.is_some_and(|t| t.is_cancelled()) {
-                        tracing::debug!("native structure pipeline: cancelled during heuristic table extraction");
-                        break;
-                    }
-                    layout_tables.extend(heuristic_tables(tp));
-                }
-            }
-        }
+        recognize_native_table_pages(
+            &table_pages,
+            config,
+            loaders,
+            &mut layout_tables,
+            &mut table_grid_sidecars,
+            &mut table_model_warning,
+        );
 
         #[cfg(not(feature = "layout-detection"))]
         for tp in &table_pages {
@@ -6928,279 +6883,119 @@ fn build_document_structure_with_native(
         "native layout table extraction complete"
     );
 
-    #[cfg(feature = "layout-detection")]
-    let overlap_preference = table_overlap_preference;
-    #[cfg(not(feature = "layout-detection"))]
-    let overlap_preference = crate::core::config::layout::TableOverlapPreference::Content;
-    #[cfg(feature = "layout-detection")]
-    finish_layout_tables(
-        &mut layout_tables,
-        &mut table_grid_sidecars,
-        &page_heights,
-        layout_results,
-    );
-    #[cfg(not(feature = "layout-detection"))]
-    drop_letterhead_tables(&mut layout_tables, &page_heights, |_| false);
-
-    let stitched_native_tables =
-        stitch_fragmented_tables(tables, &all_page_segments, ruled_table_count, complete_table_mask);
-    let mut emitted_tables = emit_tables(
-        stitched_native_tables,
-        layout_tables,
-        overlap_preference,
-        &all_page_segments,
-    );
-
-    // Source-owned children must replace the aggregate before table coverage suppresses prose. ~keep
-    for table in &mut emitted_tables {
-        crate::pdf::native::math_latex::sentinels::strip_table(table);
-    }
-    if crate::pdf::native::table::repeated_schema_header::apply_splits(schemas, &mut emitted_tables, true) {
-        assign_deterministic_table_ids(&mut emitted_tables);
-    }
-
-    let table_members =
-        crate::pdf::native::table::source_members::project(&all_page_segments, table_sources, &emitted_tables);
-    for (&table_index, members) in &table_members {
-        if members.redistributed.is_empty() {
-            continue;
-        }
-        if let Some(segments) = emitted_tables[table_index]
-            .page_number
-            .checked_sub(1)
-            .and_then(|index| all_page_segments.get_mut(index as usize))
-        {
-            let keys: ahash::AHashSet<_> = members.redistributed.iter().collect();
-            segments.retain(|segment| {
-                !keys.contains(segment as &dyn crate::pdf::native::hierarchy::script_evidence::SegmentIdentity)
-            });
-        }
-    }
-    let extracted_table_bboxes_by_page = table_bboxes_by_page(&emitted_tables);
-    tracing::debug!(
-        native_tables = tables.len(),
-        emitted_tables = emitted_tables.len(),
-        pages_with_bboxes = extracted_table_bboxes_by_page.len(),
-        "native table bbox suppression map built"
-    );
-
-    #[cfg(feature = "layout-detection")]
-    let validations_by_page: ahash::AHashMap<usize, Vec<super::regions::layout_validation::RegionValidation>> = {
-        let mut map = ahash::AHashMap::new();
-        if let (Some(images), Some(results), Some(hints_pages)) = (layout_images, layout_results, layout_hints) {
-            for page_idx in 0..page_count {
-                if let (Some(img), Some(res), Some(hints)) =
-                    (images.get(page_idx), results.get(page_idx), hints_pages.get(page_idx))
-                {
-                    let hints: Vec<LayoutHint> = hints
-                        .iter()
-                        .map(|hint| hint.translated((-res.page_origin_pts.0, -res.page_origin_pts.1)))
-                        .collect();
-                    let validations = super::regions::layout_validation::validate_page_regions(img, &hints, res);
-                    if validations.contains(&super::regions::layout_validation::RegionValidation::Empty) {
-                        tracing::debug!(
-                            page = page_idx,
-                            empty_count = validations
-                                .iter()
-                                .filter(|v| **v == super::regions::layout_validation::RegionValidation::Empty)
-                                .count(),
-                            "native layout validation: found empty regions"
-                        );
-                    }
-                    map.insert(page_idx, validations);
-                }
-            }
-        }
-        map
-    };
-    let witnesses = TextRepairWitnesses {
-        hyphens: collect_hyphen_witnesses(&all_page_segments),
-        words: collect_word_witnesses(&all_page_segments),
-        ocr_text,
-    };
-    let page_frames: Vec<Option<Option<f32>>> = all_page_segments
-        .iter()
-        .map(|segments| {
-            (!segments.is_empty()).then(|| {
-                crate::pdf::hierarchy::majority_rotation(segments.iter().map(|segment| segment.rotation_degrees))
-            })
-        })
-        .collect();
-    let printed_in_tables: Vec<ahash::AHashMap<String, usize>> = all_page_segments
-        .iter()
-        .enumerate()
-        .map(|(page, segments)| {
-            let tables = extracted_table_bboxes_by_page.get(&page);
-            tables.map_or_else(Default::default, |tables| words_printed_in_tables(segments, tables))
-        })
-        .collect();
-    let page_inputs: Vec<PageInput> = (0..page_count)
-        .map(|i| {
-            let heuristic_segments = std::mem::take(&mut all_page_segments[i]);
-            PageInput {
-                page_index: i,
-                struct_paragraphs: None,
-                heuristic_segments,
-                // Native paragraphs are fully refined without layout semantic
-                // annotations. Geometry is projected after semantic refinement.
-                page_hints: None,
-                table_bboxes: extracted_table_bboxes_by_page.get(&i).cloned().unwrap_or_default(),
-                preserve_native_semantics: true,
-                use_layout_reading_order: false,
-                #[cfg(feature = "layout-detection")]
-                hint_validations: validations_by_page.get(&i).cloned().unwrap_or_default(),
-                #[cfg(feature = "layout-detection")]
-                page_width_pts: layout_results
-                    .and_then(|results| results.get(i))
-                    .map(|result| result.page_width_pts),
-                #[cfg(feature = "layout-detection")]
-                isolated_folio_frame: layout_results
-                    .filter(|_| page_count == 1 && !used_structure_tree)
-                    .and_then(|results| results.first())
-                    .and_then(|layout| {
-                        // The page box when it is usable, so that the top and the bottom of the frame come
-                        // from the same box. The layout height is the media height and stands in when the
-                        // document has no usable box for the page.
-                        let box_is_usable = native_document
-                            .and_then(|document| usable_box_frame(document.get_page_visible_box(i).ok()))
-                            .is_some();
-                        if box_is_usable {
-                            page_band_frames.get(i).copied()
-                        } else {
-                            let bottom = layout.page_origin_pts.1;
-                            Some(PageBandFrame::new(bottom + layout.page_height_pts, bottom))
-                        }
-                    }),
-                #[cfg(not(feature = "layout-detection"))]
-                isolated_folio_frame: None,
-                needs_classify: false,
-                // Measured per page in `process_page`, off this sequential pass. ~keep
-                paragraph_gap_ys: Vec::new(),
-                include_headers,
-                include_footers,
-                include_footnotes,
-            }
-        })
-        .collect();
-
-    if cancel_token.is_some_and(|t| t.is_cancelled()) {
-        return Err(crate::pdf::error::PdfError::TextExtractionFailed(
-            "extraction cancelled".to_string(),
-        ));
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    let worker_context = crate::core::worker_context::WorkerContext::capture();
-    let process_page = |mut input: PageInput| {
-        let page_work = || {
-            // Measured on the unfiltered segments, as before the table filter moved above it. ~keep
-            input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
-            let cut_row_starts = table_cut_row_starts(&input.heuristic_segments, &input.table_bboxes);
-            #[cfg(not(feature = "layout-detection"))]
-            let projection = ();
-            // The projection reads the segments the page keeps, so the table filter runs once, here,
-            // and `process_single_page_with_folio` finds no table left to filter by. ~keep
-            #[cfg(feature = "layout-detection")]
-            let projection = {
-                input.heuristic_segments =
-                    filter_segments_by_table_bboxes(std::mem::take(&mut input.heuristic_segments), &input.table_bboxes);
-                input.table_bboxes.clear();
-                layout_hints
-                    .and_then(|pages| pages.get(input.page_index))
-                    .and_then(|hints| {
-                        native_layout_projection(
-                            &input.heuristic_segments,
-                            hints,
-                            &input.hint_validations,
-                            input.page_width_pts,
-                        )
-                    })
-            };
-            let mut accepted_folio = None;
-            let mut paragraphs = process_single_page_with_folio(
-                input,
-                &heading_map,
-                doc_body_font_size,
-                &witnesses,
-                &mut accepted_folio,
-            );
-            split_at_table_cut_rows(&mut paragraphs, &cut_row_starts);
-            (paragraphs, accepted_folio, projection)
-        };
-        // wasm32 runs the pages on the calling thread, which already has both. ~keep
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            worker_context.run(page_work)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            page_work()
-        }
-    };
-    #[cfg(not(target_arch = "wasm32"))]
-    let processed_pages: Vec<_> = if cancel_token.is_some_and(|token| token.time_limit_reached()) {
-        // A stopped OCR run can still have abandoned page draws holding every shared Rayon worker.
-        // Building the finished pages must not wait on that pool, or the grace period expires
-        // before the partial result is returned (GH#4968).
-        page_inputs.into_iter().map(process_page).collect()
-    } else {
-        page_inputs.into_par_iter().map(process_page).fork_safe_collect()
-    };
-    #[cfg(target_arch = "wasm32")]
-    let processed_pages: Vec<_> = page_inputs.into_iter().map(process_page).collect();
-    let mut all_page_paragraphs = Vec::with_capacity(processed_pages.len());
-    #[cfg(feature = "layout-detection")]
-    let mut accepted_folios = Vec::with_capacity(processed_pages.len());
-    #[cfg(feature = "layout-detection")]
-    let mut native_layout_projections = Vec::with_capacity(processed_pages.len());
-    for processed in processed_pages {
-        all_page_paragraphs.push(processed.0);
+    NativeLayoutTables {
+        tables: layout_tables,
         #[cfg(feature = "layout-detection")]
-        {
-            accepted_folios.push(processed.1);
-            native_layout_projections.push(processed.2);
-        }
+        grid_sidecars: table_grid_sidecars,
+        #[cfg(feature = "layout-detection")]
+        model_warning: table_model_warning,
     }
+}
 
-    finalize_native_paragraphs(
-        &mut all_page_paragraphs,
-        NativeParagraphFinalization {
-            used_structure_tree,
-            outline_entries,
-            layout_hints,
-            page_band_frames: &page_band_frames,
-            page_heights: &page_heights,
-            include_headers,
-            include_footers,
-            include_watermarks,
-            strip_repeating_text,
-            ocr_text,
-            bold_heading_body_font_size,
-        },
-    );
+struct NativeLayoutTables {
+    tables: Vec<crate::types::Table>,
     #[cfg(feature = "layout-detection")]
-    for ((page, projection), accepted_folio) in all_page_paragraphs
-        .iter_mut()
-        .zip(native_layout_projections)
-        .zip(accepted_folios)
-    {
-        let Some(projection) = projection else {
-            continue;
-        };
-        assign_native_paragraph_layout(page, &projection.groups, &projection.group_bounds);
-        annotate_native_layout_classes(page, &projection.classification_hints, accepted_folio);
-        if split_at_formula_regions {
-            split_display_formula_paragraphs(page, &projection.classification_hints, accepted_folio);
+    grid_sidecars: Vec<super::table_grid::TableGridSidecar>,
+    #[cfg(feature = "layout-detection")]
+    model_warning: Option<crate::types::ProcessingWarning>,
+}
+
+/// Resolve document-wide heading roles before table ownership removes segments.
+fn native_heading_evidence(
+    all_page_segments: &mut [Vec<SegmentData>],
+    used_structure_tree: bool,
+    k_clusters: usize,
+) -> Result<(HeadingMap, Option<f32>, Option<f32>)> {
+    let page_count = all_page_segments.len();
+    let struct_tree_results: Vec<Option<Vec<PdfParagraph>>> = vec![None; page_count];
+    let heuristic_pages: Vec<usize> = (0..page_count).collect();
+
+    let evidence = if used_structure_tree {
+        let mut heading_map = build_heading_map_from_assigned_roles(all_page_segments);
+        if !suppress_all_heading_roles_when_sparse_and_untrusted(&mut heading_map, all_page_segments)
+            && promote_untagged_document_title(&mut heading_map, all_page_segments)
+        {
+            demote_assigned_roles(all_page_segments);
         }
-    }
-    // Spill cleanup runs after deferred annotation so layout-only captions,
-    // footnotes, and furniture retain their semantic provenance.
-    suppress_table_dominant_paragraph_spill(&mut all_page_paragraphs, &emitted_tables, &printed_in_tables);
-    // Native semantic roles are finalized in source order before the
-    // independent layout geometry projection controls final reading order.
-    reorder_pages_by_layout_region(&mut all_page_paragraphs);
-    // After layout projection, which addresses paragraphs by position; this pass folds some. ~keep
-    super::references::mark_author_year_bibliography_entries(&mut all_page_paragraphs);
+        let doc_body_font_size: Option<f32> = heading_map
+            .iter()
+            .find(|(_, level)| level.is_none())
+            .map(|(size, _)| *size);
+        tracing::debug!(
+            heading_map_len = heading_map.len(),
+            "native structure pipeline: heading map from structure tree"
+        );
+        (heading_map, doc_body_font_size, doc_body_font_size)
+    } else {
+        let (heading_map, _struct_tree_needs_classify) =
+            build_heading_map(all_page_segments, &struct_tree_results, &heuristic_pages, k_clusters)?;
+        let doc_body_font_size: Option<f32> = heading_map
+            .iter()
+            .find(|(_, level)| level.is_none())
+            .map(|(size, _)| *size);
+        let bold_heading_body_font_size =
+            body_cluster_font_size(&heading_map, all_page_segments).or(doc_body_font_size);
+        (heading_map, doc_body_font_size, bold_heading_body_font_size)
+    };
+
+    Ok(evidence)
+}
+
+struct NativeAssemblyInputs<'a> {
+    all_page_paragraphs: Vec<Vec<PdfParagraph>>,
+    isolated_labels: ahash::AHashMap<usize, upright_labels::IsolatedLabel>,
+    native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
+    native_document: Option<&'a xberg_native_pdf::PdfDocument>,
+    config: &'a SegmentStructureConfig<'a>,
+    heading_map: &'a HeadingMap,
+    emitted_tables: Vec<crate::types::Table>,
+    table_members: ahash::AHashMap<usize, crate::pdf::native::table::source_members::CertifiedRuns>,
+    closed_box_native: &'a [bool],
+    witnesses: &'a TextRepairWitnesses,
+    page_frames: Vec<Option<Option<f32>>>,
+    page_band_frames: Vec<PageBandFrame>,
+    page_count: usize,
+    #[cfg(feature = "layout-detection")]
+    table_grid_sidecars: Vec<super::table_grid::TableGridSidecar>,
+    #[cfg(feature = "layout-detection")]
+    table_model_warning: Option<crate::types::ProcessingWarning>,
+}
+
+/// Attach native evidence, reconcile tables and footnotes, and assemble the document.
+fn assemble_native_structure(inputs: NativeAssemblyInputs<'_>) -> Result<crate::types::internal::InternalDocument> {
+    let NativeAssemblyInputs {
+        mut all_page_paragraphs,
+        isolated_labels,
+        native_pages,
+        native_document,
+        config,
+        heading_map,
+        emitted_tables,
+        table_members,
+        closed_box_native,
+        witnesses,
+        page_frames,
+        page_band_frames,
+        page_count,
+        #[cfg(feature = "layout-detection")]
+        table_grid_sidecars,
+        #[cfg(feature = "layout-detection")]
+        table_model_warning,
+    } = inputs;
+    let SegmentStructureConfig {
+        tables,
+        outline_entries,
+        used_structure_tree,
+        ocr_text,
+        image_positions,
+        images,
+        inject_placeholders,
+        layout_hints,
+        include_headers,
+        include_footers,
+        include_footnotes,
+        ..
+    } = *config;
     let captions: Vec<_> = native_pages
         .iter()
         .flatten()
@@ -7224,8 +7019,11 @@ fn build_document_structure_with_native(
             && emitted_tables.is_empty()
             && images.is_none_or(|images| images.is_empty())
             && layout_hints.is_none_or(|hints| hints.iter().all(Vec::is_empty));
-        for (paragraphs, page) in all_page_paragraphs.iter_mut().zip(native_pages) {
+        for (index, (paragraphs, page)) in all_page_paragraphs.iter_mut().zip(native_pages).enumerate() {
             script_evidence::associate_surviving_suffixes(paragraphs, &page);
+            if let Some(label) = isolated_labels.get(&index) {
+                label.preserve_role(paragraphs);
+            }
             if preserve_prose_rows {
                 prose_rows::preserve_certified_panel_rows(paragraphs, &page, &witnesses.hyphens);
             }
@@ -7381,6 +7179,468 @@ fn build_document_structure_with_native(
     );
 
     Ok(doc)
+}
+
+/// Shared evidence and policy for processing native pages.
+struct NativePageContext<'a> {
+    #[cfg(feature = "layout-detection")]
+    native_document: Option<&'a xberg_native_pdf::PdfDocument>,
+    config: &'a SegmentStructureConfig<'a>,
+    #[cfg(feature = "layout-detection")]
+    page_band_frames: &'a [PageBandFrame],
+    heading_map: &'a HeadingMap,
+    doc_body_font_size: Option<f32>,
+    witnesses: &'a TextRepairWitnesses,
+    extracted_table_bboxes_by_page: &'a ahash::AHashMap<usize, Vec<TableCoverage>>,
+    #[cfg(feature = "layout-detection")]
+    validations_by_page: &'a ahash::AHashMap<usize, Vec<super::regions::layout_validation::RegionValidation>>,
+}
+
+/// Process each native page after table ownership and layout validation are established.
+fn process_native_pages(
+    all_page_segments: &mut [Vec<SegmentData>],
+    context: NativePageContext<'_>,
+) -> Result<ProcessedNativePages> {
+    let NativePageContext {
+        #[cfg(feature = "layout-detection")]
+        native_document,
+        config,
+        #[cfg(feature = "layout-detection")]
+        page_band_frames,
+        heading_map,
+        doc_body_font_size,
+        witnesses,
+        extracted_table_bboxes_by_page,
+        #[cfg(feature = "layout-detection")]
+        validations_by_page,
+    } = context;
+    let SegmentStructureConfig {
+        #[cfg(feature = "layout-detection")]
+        used_structure_tree,
+        include_headers,
+        include_footers,
+        include_footnotes,
+        #[cfg(feature = "layout-detection")]
+        layout_hints,
+        cancel_token,
+        #[cfg(feature = "layout-detection")]
+        layout_results,
+        ..
+    } = *config;
+    let page_count = all_page_segments.len();
+    let page_frames: Vec<Option<Option<f32>>> = all_page_segments
+        .iter()
+        .map(|segments| {
+            (!segments.is_empty()).then(|| {
+                crate::pdf::hierarchy::majority_rotation(segments.iter().map(|segment| segment.rotation_degrees))
+            })
+        })
+        .collect();
+    let printed_in_tables: Vec<ahash::AHashMap<String, usize>> = all_page_segments
+        .iter()
+        .enumerate()
+        .map(|(page, segments)| {
+            let tables = extracted_table_bboxes_by_page.get(&page);
+            tables.map_or_else(Default::default, |tables| words_printed_in_tables(segments, tables))
+        })
+        .collect();
+    let page_inputs: Vec<PageInput> = (0..page_count)
+        .map(|i| {
+            let heuristic_segments = std::mem::take(&mut all_page_segments[i]);
+            PageInput {
+                page_index: i,
+                struct_paragraphs: None,
+                heuristic_segments,
+                // Native paragraphs are fully refined without layout semantic
+                // annotations. Geometry is projected after semantic refinement.
+                page_hints: None,
+                table_bboxes: extracted_table_bboxes_by_page.get(&i).cloned().unwrap_or_default(),
+                preserve_native_semantics: true,
+                use_layout_reading_order: false,
+                #[cfg(feature = "layout-detection")]
+                hint_validations: validations_by_page.get(&i).cloned().unwrap_or_default(),
+                #[cfg(feature = "layout-detection")]
+                page_width_pts: layout_results
+                    .and_then(|results| results.get(i))
+                    .map(|result| result.page_width_pts),
+                #[cfg(feature = "layout-detection")]
+                isolated_folio_frame: layout_results
+                    .filter(|_| page_count == 1 && !used_structure_tree)
+                    .and_then(|results| results.first())
+                    .and_then(|layout| {
+                        // The page box when it is usable, so that the top and the bottom of the frame come
+                        // from the same box. The layout height is the media height and stands in when the
+                        // document has no usable box for the page.
+                        let box_is_usable = native_document
+                            .and_then(|document| usable_box_frame(document.get_page_visible_box(i).ok()))
+                            .is_some();
+                        if box_is_usable {
+                            page_band_frames.get(i).copied()
+                        } else {
+                            let bottom = layout.page_origin_pts.1;
+                            Some(PageBandFrame::new(bottom + layout.page_height_pts, bottom))
+                        }
+                    }),
+                #[cfg(not(feature = "layout-detection"))]
+                isolated_folio_frame: None,
+                needs_classify: false,
+                // Measured per page in `process_page`, off this sequential pass. ~keep
+                paragraph_gap_ys: Vec::new(),
+                include_headers,
+                include_footers,
+                include_footnotes,
+            }
+        })
+        .collect();
+
+    if cancel_token.is_some_and(|t| t.is_cancelled()) {
+        return Err(crate::pdf::error::PdfError::TextExtractionFailed(
+            "extraction cancelled".to_string(),
+        ));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let worker_context = crate::core::worker_context::WorkerContext::capture();
+    let process_page = |mut input: PageInput| {
+        let page_work = || {
+            // Measured on the unfiltered segments, as before the table filter moved above it. ~keep
+            input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
+            let cut_row_starts = table_cut_row_starts(&input.heuristic_segments, &input.table_bboxes);
+            #[cfg(not(feature = "layout-detection"))]
+            let projection = ();
+            // The projection reads the segments the page keeps, so the table filter runs once, here,
+            // and `process_single_page_with_folio` finds no table left to filter by. ~keep
+            #[cfg(feature = "layout-detection")]
+            let projection = {
+                input.heuristic_segments =
+                    filter_segments_by_table_bboxes(std::mem::take(&mut input.heuristic_segments), &input.table_bboxes);
+                input.table_bboxes.clear();
+                layout_hints
+                    .and_then(|pages| pages.get(input.page_index))
+                    .and_then(|hints| {
+                        native_layout_projection(
+                            &input.heuristic_segments,
+                            hints,
+                            &input.hint_validations,
+                            input.page_width_pts,
+                        )
+                    })
+            };
+            let mut accepted_folio = None;
+            let mut paragraphs =
+                process_single_page_with_folio(input, heading_map, doc_body_font_size, witnesses, &mut accepted_folio);
+            split_at_table_cut_rows(&mut paragraphs, &cut_row_starts);
+            (paragraphs, accepted_folio, projection)
+        };
+        // wasm32 runs the pages on the calling thread, which already has both. ~keep
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            worker_context.run(page_work)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            page_work()
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let processed_pages: Vec<_> = if cancel_token.is_some_and(|token| token.time_limit_reached()) {
+        // A stopped OCR run can still have abandoned page draws holding every shared Rayon worker.
+        // Building the finished pages must not wait on that pool, or the grace period expires
+        // before the partial result is returned (GH#4968).
+        page_inputs.into_iter().map(process_page).collect()
+    } else {
+        page_inputs.into_par_iter().map(process_page).fork_safe_collect()
+    };
+    #[cfg(target_arch = "wasm32")]
+    let processed_pages: Vec<_> = page_inputs.into_iter().map(process_page).collect();
+    let mut all_page_paragraphs = Vec::with_capacity(processed_pages.len());
+    #[cfg(feature = "layout-detection")]
+    let mut accepted_folios = Vec::with_capacity(processed_pages.len());
+    #[cfg(feature = "layout-detection")]
+    let mut native_layout_projections = Vec::with_capacity(processed_pages.len());
+    for processed in processed_pages {
+        all_page_paragraphs.push(processed.0);
+        #[cfg(feature = "layout-detection")]
+        {
+            accepted_folios.push(processed.1);
+            native_layout_projections.push(processed.2);
+        }
+    }
+
+    Ok(ProcessedNativePages {
+        all_page_paragraphs,
+        page_frames,
+        printed_in_tables,
+        #[cfg(feature = "layout-detection")]
+        accepted_folios,
+        #[cfg(feature = "layout-detection")]
+        native_layout_projections,
+    })
+}
+
+struct ProcessedNativePages {
+    all_page_paragraphs: Vec<Vec<PdfParagraph>>,
+    page_frames: Vec<Option<Option<f32>>>,
+    printed_in_tables: Vec<ahash::AHashMap<String, usize>>,
+    #[cfg(feature = "layout-detection")]
+    accepted_folios: Vec<Option<FolioBounds>>,
+    #[cfg(feature = "layout-detection")]
+    native_layout_projections: Vec<Option<NativeLayoutProjection>>,
+}
+
+fn build_document_structure_with_native(
+    mut all_page_segments: Vec<Vec<SegmentData>>,
+    native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
+    native_document: Option<&xberg_native_pdf::PdfDocument>,
+    native_tables: NativeTableInputs<'_>,
+    config: SegmentStructureConfig<'_>,
+    #[cfg(feature = "layout-detection")] loaders: TableModelLoaders,
+) -> Result<crate::types::internal::InternalDocument> {
+    let NativeTableInputs {
+        sources: table_sources,
+        ruled_count: ruled_table_count,
+        complete: complete_table_mask,
+        closed_box: closed_box_native,
+        schemas,
+    } = native_tables;
+    let SegmentStructureConfig {
+        k_clusters,
+        tables,
+        outline_entries,
+        strip_repeating_text,
+        include_headers,
+        include_footers,
+        include_watermarks,
+        used_structure_tree,
+        ocr_text,
+        layout_hints,
+        #[cfg(feature = "layout-detection")]
+        layout_images,
+        #[cfg(feature = "layout-detection")]
+        layout_results,
+        #[cfg(feature = "layout-detection")]
+        table_overlap_preference,
+        #[cfg(feature = "layout-detection")]
+        split_at_formula_regions,
+        ..
+    } = config;
+    let page_count = all_page_segments.len();
+    tracing::debug!(
+        page_count,
+        used_structure_tree,
+        "native structure pipeline: starting from pre-extracted segments"
+    );
+
+    let isolated_labels = if native_pages.is_some()
+        && !ocr_text
+        && !used_structure_tree
+        && outline_entries.is_empty()
+        && layout_hints.is_none_or(|hints| hints.iter().all(Vec::is_empty))
+    {
+        all_page_segments
+            .iter()
+            .enumerate()
+            .filter_map(|(index, segments)| {
+                upright_labels::IsolatedLabel::capture(segments).map(|label| (index, label))
+            })
+            .collect()
+    } else {
+        ahash::AHashMap::new()
+    };
+
+    let (heading_map, doc_body_font_size, bold_heading_body_font_size) =
+        native_heading_evidence(&mut all_page_segments, used_structure_tree, k_clusters)?;
+
+    let page_band_frames = document_page_band_frames(native_document, &all_page_segments);
+    let page_heights: Vec<f32> = page_band_frames.iter().map(|frame| frame.height()).collect();
+
+    let NativeLayoutTables {
+        tables: mut layout_tables,
+        #[cfg(feature = "layout-detection")]
+            grid_sidecars: mut table_grid_sidecars,
+        #[cfg(feature = "layout-detection")]
+            model_warning: table_model_warning,
+    } = extract_native_layout_tables(
+        &all_page_segments,
+        &page_heights,
+        &config,
+        #[cfg(feature = "layout-detection")]
+        loaders,
+    );
+
+    #[cfg(feature = "layout-detection")]
+    let overlap_preference = table_overlap_preference;
+    #[cfg(not(feature = "layout-detection"))]
+    let overlap_preference = crate::core::config::layout::TableOverlapPreference::Content;
+    #[cfg(feature = "layout-detection")]
+    finish_layout_tables(
+        &mut layout_tables,
+        &mut table_grid_sidecars,
+        &page_heights,
+        layout_results,
+    );
+    #[cfg(not(feature = "layout-detection"))]
+    drop_letterhead_tables(&mut layout_tables, &page_heights, |_| false);
+
+    let stitched_native_tables =
+        stitch_fragmented_tables(tables, &all_page_segments, ruled_table_count, complete_table_mask);
+    let mut emitted_tables = emit_tables(
+        stitched_native_tables,
+        layout_tables,
+        overlap_preference,
+        &all_page_segments,
+    );
+
+    // Source-owned children must replace the aggregate before table coverage suppresses prose. ~keep
+    for table in &mut emitted_tables {
+        crate::pdf::native::math_latex::sentinels::strip_table(table);
+    }
+    if crate::pdf::native::table::repeated_schema_header::apply_splits(schemas, &mut emitted_tables, true) {
+        assign_deterministic_table_ids(&mut emitted_tables);
+    }
+
+    let table_members =
+        crate::pdf::native::table::source_members::project(&all_page_segments, table_sources, &emitted_tables);
+    for (&table_index, members) in &table_members {
+        if members.redistributed.is_empty() {
+            continue;
+        }
+        if let Some(segments) = emitted_tables[table_index]
+            .page_number
+            .checked_sub(1)
+            .and_then(|index| all_page_segments.get_mut(index as usize))
+        {
+            let keys: ahash::AHashSet<_> = members.redistributed.iter().collect();
+            segments.retain(|segment| {
+                !keys.contains(segment as &dyn crate::pdf::native::hierarchy::script_evidence::SegmentIdentity)
+            });
+        }
+    }
+    let extracted_table_bboxes_by_page = table_bboxes_by_page(&emitted_tables);
+    tracing::debug!(
+        native_tables = tables.len(),
+        emitted_tables = emitted_tables.len(),
+        pages_with_bboxes = extracted_table_bboxes_by_page.len(),
+        "native table bbox suppression map built"
+    );
+
+    #[cfg(feature = "layout-detection")]
+    let validations_by_page: ahash::AHashMap<usize, Vec<super::regions::layout_validation::RegionValidation>> = {
+        let mut map = ahash::AHashMap::new();
+        if let (Some(images), Some(results), Some(hints_pages)) = (layout_images, layout_results, layout_hints) {
+            for page_idx in 0..page_count {
+                if let (Some(img), Some(res), Some(hints)) =
+                    (images.get(page_idx), results.get(page_idx), hints_pages.get(page_idx))
+                {
+                    let hints: Vec<LayoutHint> = hints
+                        .iter()
+                        .map(|hint| hint.translated((-res.page_origin_pts.0, -res.page_origin_pts.1)))
+                        .collect();
+                    let validations = super::regions::layout_validation::validate_page_regions(img, &hints, res);
+                    if validations.contains(&super::regions::layout_validation::RegionValidation::Empty) {
+                        tracing::debug!(
+                            page = page_idx,
+                            empty_count = validations
+                                .iter()
+                                .filter(|v| **v == super::regions::layout_validation::RegionValidation::Empty)
+                                .count(),
+                            "native layout validation: found empty regions"
+                        );
+                    }
+                    map.insert(page_idx, validations);
+                }
+            }
+        }
+        map
+    };
+    let witnesses = TextRepairWitnesses {
+        hyphens: collect_hyphen_witnesses(&all_page_segments),
+        words: collect_word_witnesses(&all_page_segments),
+        ocr_text,
+    };
+    let ProcessedNativePages {
+        mut all_page_paragraphs,
+        page_frames,
+        printed_in_tables,
+        #[cfg(feature = "layout-detection")]
+        accepted_folios,
+        #[cfg(feature = "layout-detection")]
+        native_layout_projections,
+    } = process_native_pages(
+        &mut all_page_segments,
+        NativePageContext {
+            #[cfg(feature = "layout-detection")]
+            native_document,
+            config: &config,
+            #[cfg(feature = "layout-detection")]
+            page_band_frames: &page_band_frames,
+            heading_map: &heading_map,
+            doc_body_font_size,
+            witnesses: &witnesses,
+            extracted_table_bboxes_by_page: &extracted_table_bboxes_by_page,
+            #[cfg(feature = "layout-detection")]
+            validations_by_page: &validations_by_page,
+        },
+    )?;
+
+    finalize_native_paragraphs(
+        &mut all_page_paragraphs,
+        NativeParagraphFinalization {
+            used_structure_tree,
+            outline_entries,
+            layout_hints,
+            page_band_frames: &page_band_frames,
+            page_heights: &page_heights,
+            include_headers,
+            include_footers,
+            include_watermarks,
+            strip_repeating_text,
+            ocr_text,
+            bold_heading_body_font_size,
+        },
+    );
+    #[cfg(feature = "layout-detection")]
+    for ((page, projection), accepted_folio) in all_page_paragraphs
+        .iter_mut()
+        .zip(native_layout_projections)
+        .zip(accepted_folios)
+    {
+        let Some(projection) = projection else {
+            continue;
+        };
+        assign_native_paragraph_layout(page, &projection.groups, &projection.group_bounds);
+        annotate_native_layout_classes(page, &projection.classification_hints, accepted_folio);
+        if split_at_formula_regions {
+            split_display_formula_paragraphs(page, &projection.classification_hints, accepted_folio);
+        }
+    }
+    // Spill cleanup runs after deferred annotation so layout-only captions,
+    // footnotes, and furniture retain their semantic provenance.
+    suppress_table_dominant_paragraph_spill(&mut all_page_paragraphs, &emitted_tables, &printed_in_tables);
+    // Native semantic roles are finalized in source order before the
+    // independent layout geometry projection controls final reading order.
+    reorder_pages_by_layout_region(&mut all_page_paragraphs);
+    // After layout projection, which addresses paragraphs by position; this pass folds some. ~keep
+    super::references::mark_author_year_bibliography_entries(&mut all_page_paragraphs);
+    assemble_native_structure(NativeAssemblyInputs {
+        all_page_paragraphs,
+        isolated_labels,
+        native_pages,
+        native_document,
+        config: &config,
+        heading_map: &heading_map,
+        emitted_tables,
+        table_members,
+        closed_box_native,
+        witnesses: &witnesses,
+        page_frames,
+        page_band_frames,
+        page_count,
+        #[cfg(feature = "layout-detection")]
+        table_grid_sidecars,
+        #[cfg(feature = "layout-detection")]
+        table_model_warning,
+    })
 }
 
 /// `offset` into a paragraph's assembled source `text`, moved onto `element_text`: the same
