@@ -458,4 +458,51 @@ mod tests {
             assert_eq!(tables[0].cells.len(), holder.len());
         }
     }
+
+    /// The table of the layout model holds eight of the ten words of the page and the table of the engine
+    /// holds six, so a count of the words of the page puts the table of the layout model first. The last
+    /// row of the table of the engine stands in no other table.
+    #[test]
+    fn an_engine_table_with_a_row_of_its_own_stays_beside_a_layout_table_with_more_words_of_the_page() {
+        let (year, north, south, east) = (
+            word("Year", 1, 1),
+            word("North", 2, 1),
+            word("South", 3, 1),
+            word("East", 4, 1),
+        );
+        let (first, second, third, fourth) = (word("1997", 1, 2), word("412", 2, 2), word("388", 3, 2), word("120", 4, 2));
+        let (total, sum) = (word("Total", 1, 3), word("800", 2, 3));
+        let shared: [&[&[OcrCellWord]]; 2] = [
+            &[from_ref(&year), from_ref(&north)],
+            &[from_ref(&first), from_ref(&second)],
+        ];
+        let of_the_layout = || {
+            table_of_rows(
+                2,
+                true,
+                &[
+                    &[from_ref(&year), from_ref(&north), from_ref(&south), from_ref(&east)],
+                    &[from_ref(&first), from_ref(&second), from_ref(&third), from_ref(&fourth)],
+                ],
+            )
+        };
+
+        let own_row: &[&[OcrCellWord]] = &[from_ref(&total), from_ref(&sum)];
+        let mut tables = vec![table_of_rows(1, false, &[shared[0], shared[1], own_row]), of_the_layout()];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 2);
+        assert_eq!(tables[0].table_id.as_deref(), Some("table-1"));
+        assert_eq!(tables[0].cells.last(), Some(&vec!["Total".to_string(), "800".to_string()]));
+        let printed = |token: &str| {
+            let cells = tables.iter().flat_map(|table| table.cells.iter().flatten());
+            cells.filter(|cell| cell.as_str() == token).count()
+        };
+        assert_eq!((printed("Total"), printed("800")), (1, 1));
+
+        // Without that row, the other table holds each word of the table of the engine, and it leaves.
+        let mut tables = vec![table_of_rows(1, false, &shared), of_the_layout()];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].table_id.as_deref(), Some("table-2"));
+    }
 }

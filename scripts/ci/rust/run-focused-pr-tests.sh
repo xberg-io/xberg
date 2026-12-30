@@ -802,6 +802,27 @@ pdf-regression-pages-ocr)
   # ~keep The workflow stages both default layout models with its setup-layout-models step. The suite
   # reads them offline from a copy in its own cache, so no result cache carries over between runs.
   stage_layout_models
+  # ~keep The pages of #4825, read with forced OCR. Three scans are compiled into the test and the fourth
+  # is one of the regression pages. No test has a way out, so a page that is not there fails the suite.
+  table_word_tests=(
+    each_word_of_two_scanned_tables_is_printed_as_often_as_the_page_has_it
+    a_table_with_a_second_reading_of_a_number_prints_twice_and_loses_no_word
+    an_amount_in_two_cells_and_in_a_sentence_is_printed_three_times
+    a_table_that_only_the_layout_model_builds_is_printed_once
+  )
+  cargo_args=(test --locked -p xberg --features "$features" --test ocr_table_words_printed_once)
+  cargo "${cargo_args[@]}" -- --exact "${table_word_tests[@]}" --color never 2>&1 | tee "$log_dir/run.log"
+  for test_name in "${table_word_tests[@]}"; do
+    if ! grep -Fxq "test $test_name ... ok" "$log_dir/run.log"; then
+      printf 'Expected an executed test: %s\n' "$test_name" >&2
+      exit 1
+    fi
+  done
+  if ! grep -Fq "test result: ok. ${#table_word_tests[@]} passed; 0 failed; 0 ignored;" "$log_dir/run.log"; then
+    printf 'Expected exactly %s executed tests of the table words\n' "${#table_word_tests[@]}" >&2
+    exit 1
+  fi
+  passed=$((passed + ${#table_word_tests[@]}))
   cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
   cargo "${cargo_args[@]}" -- --exact "${test_names[@]}" --list --color never 2>&1 | tee "$log_dir/list.log"
   if ! grep -Fxq "$expected tests, 0 benchmarks" "$log_dir/list.log"; then
@@ -826,6 +847,7 @@ pdf-regression-pages-ocr)
     exit 1
   fi
   passed=$((passed + expected))
+  expected=$((expected + ${#table_word_tests[@]}))
   ;;
 esac
 if [ "$passed" -ne "$expected" ]; then
