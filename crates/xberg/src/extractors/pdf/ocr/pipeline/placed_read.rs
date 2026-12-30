@@ -2,7 +2,7 @@
 
 use super::super::document::{LineAt, LineBox, PageLineBoxes, insert_elements, known_line_boxes, line_key};
 use super::super::hidden_layer::{
-    drop_hidden_lines_in_tables, lines_not_read_in_place, missing_native_lines, place_lines,
+    drop_hidden_lines_in_tables, lines_not_read_in_place, missing_native_lines, pieces_of, place_lines,
 };
 use super::MergeGeometrySession;
 use crate::pdf::hierarchy::{SegmentData, upright_rect_to_page};
@@ -284,8 +284,9 @@ fn table_holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> 
         .collect()
 }
 
-/// For each line of the read, the index of the element that holds it. The search goes forward, so that
-/// equal lines take the elements in order. A row of a table or a line with markup has none.
+/// For each line of the read, the index of the element that holds it, or of the first one when the elements hold
+/// its cells. The search goes forward, so that equal lines take the elements in order. A row of a table or a line
+/// with markup has none.
 fn holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
     let lines: Vec<(usize, &str)> = document
         .elements
@@ -298,11 +299,9 @@ fn holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
         .lines()
         .map(|line| {
             let line = line.trim();
-            let found = next
-                + lines[next..]
-                    .iter()
-                    .position(|&(_, held)| !line.is_empty() && held == line)?;
-            next = found + 1;
+            let pieces = |at: usize| pieces_of(lines[at..].iter().map(|&(_, held)| held), line);
+            let (found, count) = (next..lines.len()).find_map(|at| Some((at, pieces(at)?)))?;
+            next = found + count;
             Some(lines[found].0)
         })
         .collect()
@@ -425,6 +424,18 @@ mod tests {
         assert_eq!(texts, ["above", "Typed line", "figure", "caption"]);
         assert_eq!(document.relationships[0].source, 3);
         assert_eq!(document.relationships[0].target, RelationshipTarget::Index(2));
+    }
+
+    #[test]
+    fn a_line_goes_before_the_first_cell_of_the_row_below_it() {
+        let mut document = InternalDocument::new("ocr");
+        for text in ["Title", "Pier", "4", "Pier", "5", "Note"] {
+            document.push_element(element(text));
+        }
+        let read = "Title\nPier 4\nPier 5\nNote";
+        insert_lines(&mut document, read, &[(1, "Above"), (2, "Between"), (3, "Below")]);
+        let expected = ["Title", "Above", "Pier", "4", "Between", "Pier", "5", "Below", "Note"];
+        assert_eq!(order(&document), expected);
     }
 
     #[test]

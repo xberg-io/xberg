@@ -12,26 +12,61 @@ pub(in crate::extractors::pdf::ocr) struct MissingLine<'a> {
     place: Option<LineBox>,
 }
 
-/// Finds the box of each line of a text. Equal lines take the boxes of their key in order. The boxes list a
-/// line by its pieces, with spaces between them that the text can lack, so a line without a box of its key takes
-/// the only box with its characters. ~keep
+/// Finds the box of each line of a text. Equal lines take the boxes of their key in order. A line without a box of
+/// its key takes the boxes of its pieces: a read can print the cells of a row on one line. The boxes also list a
+/// line with spaces that the text can lack, so the line then takes the only box with its characters. ~keep
 fn boxes_in_order(lines: &[LineAt]) -> impl FnMut(&str) -> Option<LineBox> {
     let mut earlier = ahash::AHashMap::<String, usize>::new();
     move |line| {
         let key = line_key(line);
         let nth = earlier.entry(key.clone()).or_default();
-        let found = lines.iter().filter(|line| line.key == key).nth(*nth).or_else(|| {
+        let own = lines.iter().filter(|line| line.key == key).nth(*nth);
+        let found = own.map(|line| line.bbox).or_else(|| {
+            let mut runs = (0..lines.len()).filter_map(|at| {
+                let count = pieces_of(lines[at..].iter().map(|line| line.key.as_str()), &key)?;
+                lines[at..at + count].iter().map(|line| line.bbox).reduce(around)
+            });
+            runs.nth(*nth)
+        });
+        let found = found.or_else(|| {
             let mut fits = lines.iter().filter(|line| same_characters(&line.key, &key));
-            fits.next().filter(|_| *nth == 0 && fits.next().is_none())
+            let only = fits.next().filter(|_| *nth == 0 && fits.next().is_none());
+            only.map(|line| line.bbox)
         });
         *nth += 1;
-        found.map(|line| line.bbox)
+        found
+    }
+}
+
+/// The box around two boxes.
+fn around(a: LineBox, b: LineBox) -> LineBox {
+    LineBox {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
     }
 }
 
 /// Whether two line keys differ in spaces only. ~keep
 fn same_characters(a: &str, b: &str) -> bool {
     a.chars().filter(|&c| c != ' ').eq(b.chars().filter(|&c| c != ' '))
+}
+
+/// How many of `pieces`, from the first one on and with one space between them, make `whole`.
+pub(in crate::extractors::pdf::ocr) fn pieces_of<'k>(
+    pieces: impl Iterator<Item = &'k str>,
+    whole: &str,
+) -> Option<usize> {
+    let mut rest = whole;
+    for (at, piece) in pieces.enumerate() {
+        rest = rest.strip_prefix(piece).filter(|_| !piece.is_empty())?;
+        if rest.is_empty() {
+            return Some(at + 1);
+        }
+        rest = rest.strip_prefix(' ')?;
+    }
+    None
 }
 
 /// The lines of `native` that the read does not hold where they stand. A read without native glyphs
@@ -298,6 +333,21 @@ mod tests {
         };
         let (text, _) = joined("North\nPier-4\nWinter", "Summer", Some(&boxes));
         assert_eq!(text, "North\nSummer\nPier-4\nWinter");
+    }
+
+    #[test]
+    fn a_line_goes_above_the_row_whose_cells_have_a_box_each() {
+        let boxes = PageLineBoxes {
+            layer: vec![at("Summer", 450.0), at("Autumn", 350.0)],
+            ocr: vec![
+                at("North", 500.0),
+                at("Pier", 400.0),
+                at("4", 400.0),
+                at("Winter", 300.0),
+            ],
+        };
+        let (text, _) = joined("North\nPier 4\nWinter", "Summer\nAutumn", Some(&boxes));
+        assert_eq!(text, "North\nSummer\nPier 4\nAutumn\nWinter");
     }
 
     #[test]

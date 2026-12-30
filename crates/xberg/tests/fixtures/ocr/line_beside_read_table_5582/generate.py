@@ -14,10 +14,10 @@ FAMILIES = "Lindqvist Okafor Tanaka Beaumont Castillo Novak Haugen Moreau Petrov
 BRIDGES = "Granite Willow Falcon Juniper Copper Heron Marble Cedar Osprey Garnet".split()
 HEAD = ["Family", "Bridge", "Start", "Finish", "Hours"]
 ROWS = [[f, b, f"{6 + i}:0{i}", f"{14 + i}:1{i}", f"{21 + i}.{i}"] for i, (f, b) in enumerate(zip(FAMILIES, BRIDGES))]
-VESSELS = "Marigold Sandpiper Thornbury Wexford Kittiwake Halcyon".split()
-CARGOES = "timber barley copper gravel linen salt".split()
-LOADS = [["Vessel", "Cargo", "Berth", "Tonnes"]]
-LOADS += [[v, c, f"{31 + i}", f"{407 + 13 * i}"] for i, (v, c) in enumerate(zip(VESSELS, CARGOES))]
+VESSELS = "Marigold Sandpiper Thornbury Wexford Kittiwake Pelican Curlew Dunlin Avocet Halcyon".split()
+CARGOES = "timber barley gravel linen salt slate wool coal hops oats".split()
+LOADS = [["Vessel", "Cargo", "Arrive", "Depart", "Tonnes"]]
+LOADS += [[v, c, f"{5 + i}:3{i}", f"{13 + i}:4{i}", f"{41 + i}.{i}"] for i, (v, c) in enumerate(zip(VESSELS, CARGOES))]
 TITLE = (58, 768, 12, "Quarterly overview")
 NOTE = (58, 28, 10, "Posted at the lock house door")
 SIDE = ["The keeper opens", "the lower gate at", "dawn and closes it", "after the last boat", "has left the basin"]
@@ -70,7 +70,6 @@ write("title_above.pdf", [TITLE, *FAMILY], [(58, 735, UPPER)])
 write("line_below.pdf", [NOTE, *FAMILY], [(58, 290, UPPER)])
 write("text_on_both_sides.pdf", [TITLE, *FAMILY, NOTE], [(58, 735, UPPER), (58, 290, LOWER)])
 write("table_alone.pdf", FAMILY, [(58, 735, UPPER), (58, 290, LOWER)])
-write("two_tables.pdf", [TITLE, *FAMILY, *table(LOADS, 380), NOTE], [(58, 470, UPPER), (58, 180, LOWER)])
 narrow = table([row[:3] for row in [HEAD, *ROWS]], 700, width=90)
 side = [(400, 700 - 14 * row, 10, line) for row, line in enumerate(SIDE)]
 write("text_column_beside.pdf", [TITLE, *narrow, *side], [(58, 735, UPPER), (58, 290, LOWER)])
@@ -78,3 +77,5 @@ write("turned.pdf", [TITLE, *FAMILY, NOTE], [(58, 735, UPPER), (58, 290, LOWER)]
 # The typed line stands in the free band between the two halves of the table.
 halves = [*table([HEAD, *ROWS[:5]], 700), *table(ROWS[5:], 600)]
 write("line_inside.pdf", [TITLE, *halves, NOTE], [(58, 615, UPPER)])
+loads = table(LOADS, 330, step=22)
+write("two_tables.pdf", [TITLE, *FAMILY, *loads, NOTE], [(58, 370, UPPER), (58, 80, LOWER)])

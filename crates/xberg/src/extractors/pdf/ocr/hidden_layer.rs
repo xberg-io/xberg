@@ -21,7 +21,7 @@ mod embedded_gap;
 pub(crate) use embedded_gap::embedded_gap_placement;
 mod placed_lines;
 pub(in crate::extractors::pdf::ocr) use placed_lines::{
-    drop_hidden_lines_in_tables, lines_not_read_in_place, place_lines,
+    drop_hidden_lines_in_tables, lines_not_read_in_place, pieces_of, place_lines,
 };
 #[path = "hidden_layer/visible_raster.rs"]
 mod visible_raster;
