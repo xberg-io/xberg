@@ -25,16 +25,12 @@ pub(in crate::extractors::pdf::ocr) struct LineOrder {
 }
 
 pub(super) fn plan(
-    plugins: &crate::plugins::set::PluginSet,
     primary: &ExtractedDocument,
     retry: &ExtractedDocument,
-    backend: &str,
     frame: (u32, u32),
     cancel: Option<&CancellationToken>,
 ) -> Option<LineOrder> {
     if !supported(retry)
-        || pipeline::effective_tesseract_psm(plugins, &retry.metadata, backend) != Some(3)
-        || document::processed_ocr_layout_dimensions(&retry.metadata) != Some(frame)
         || document::resolved_ocr_correction_degrees(&retry.metadata).is_some_and(|angle| angle != 0)
         || serde_json::to_value(&primary.metadata.image_preprocessing).ok()?
             != serde_json::to_value(&retry.metadata.image_preprocessing).ok()?
