@@ -906,24 +906,32 @@ impl PageOcrContext<'_> {
                     recovered_payload,
                     &failure_causes,
                 );
-                if !read_is_noise && should_adopt_xobject_retry_text(&ocr_result.content, &text) {
-                    ocr_result.content = text;
-                    retry_texts_outside_tables[page_idx] = Some(text_outside_tables);
-                    if let Some(document) = recovered_document {
-                        // The parsed page document carries the recovered tables, so the
-                        // backfilled copies must not enter the page again (#2014).
-                        tables.clear();
-                        public_ocr_pages.insert(document_page_number, document);
-                    } else {
-                        // The adopted text is flat, so a page document from the read it replaces
-                        // no longer describes the page.
-                        public_ocr_pages.remove(&document_page_number);
+                let plan = EmbeddedImageReadPlan::plan(
+                    &ocr_result.content,
+                    EmbeddedImageReadReplacement {
+                        text,
+                        text_outside_tables,
+                        document: recovered_document,
+                    },
+                    recovered_tables,
+                    read_is_noise,
+                );
+                match plan {
+                    EmbeddedImageReadPlan::Replace(replacement) => replacement.apply(
+                        &mut ocr_result,
+                        &mut retry_texts_outside_tables[page_idx],
+                        &mut public_ocr_pages,
+                        document_page_number,
+                        &mut tables,
+                    ),
+                    EmbeddedImageReadPlan::KeepPrimaryWithTables(text_outside_tables) => {
+                        retry_texts_outside_tables[page_idx] = Some(text_outside_tables);
                     }
-                    discard_replaced_page_read(&mut ocr_result);
-                } else if recovered_tables {
-                    retry_texts_outside_tables[page_idx] = Some(text_outside_tables);
-                } else if attempted > 0 && !recovered_payload {
-                    xobject_retry_ran_empty = true;
+                    EmbeddedImageReadPlan::KeepPrimary => {
+                        if attempted > 0 && !recovered_payload {
+                            xobject_retry_ran_empty = true;
+                        }
+                    }
                 }
                 pages_with_recovered_xobject_payload[page_idx] = recovered_payload;
                 accumulated_llm_usage.append(&mut llm_usage);
@@ -1892,17 +1900,158 @@ impl PageOcrContext<'_> {
     }
 }
 
-/// Drop everything that describes a page read whose text an embedded-image read replaced: its
-/// structure and elements would otherwise be rendered instead of the adopted text, and its
-/// confidence would judge text it did not measure.
-fn discard_replaced_page_read(read: &mut crate::types::ExtractedDocument) {
-    read.ocr_internal_document = None;
-    read.ocr_elements = Vec::new();
-    for key in [
-        "mean_text_conf",
-        "word_count",
-        crate::ocr_metadata_keys::OCR_TESSERACT_DICT_INVALID_WORD_RATIO_METADATA_KEY,
-    ] {
-        read.metadata.additional.remove(key);
+enum EmbeddedImageReadPlan {
+    Replace(EmbeddedImageReadReplacement),
+    KeepPrimaryWithTables(String),
+    KeepPrimary,
+}
+
+impl EmbeddedImageReadPlan {
+    fn plan(
+        primary_text: &str,
+        retry: EmbeddedImageReadReplacement,
+        recovered_tables: bool,
+        read_is_noise: bool,
+    ) -> Self {
+        if !read_is_noise && should_adopt_xobject_retry_text(primary_text, &retry.text) {
+            Self::Replace(retry)
+        } else if recovered_tables {
+            Self::KeepPrimaryWithTables(retry.text_outside_tables)
+        } else {
+            Self::KeepPrimary
+        }
+    }
+}
+
+struct EmbeddedImageReadReplacement {
+    text: String,
+    text_outside_tables: String,
+    document: Option<crate::types::internal::InternalDocument>,
+}
+
+impl EmbeddedImageReadReplacement {
+    fn apply(
+        self,
+        read: &mut crate::types::ExtractedDocument,
+        retry_text_outside_tables: &mut Option<String>,
+        public_pages: &mut ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
+        page_number: u32,
+        tables: &mut Vec<crate::types::Table>,
+    ) {
+        read.content = self.text;
+        *retry_text_outside_tables = Some(self.text_outside_tables);
+        if let Some(document) = self.document {
+            // The parsed page already carries the recovered tables (#2014).
+            tables.clear();
+            public_pages.insert(page_number, document);
+        } else {
+            // A parsed document from the primary read no longer describes the page.
+            public_pages.remove(&page_number);
+        }
+        // Structure and confidence from the replaced read do not describe the adopted text.
+        read.ocr_internal_document = None;
+        read.ocr_elements = Vec::new();
+        for key in [
+            "mean_text_conf",
+            "word_count",
+            crate::ocr_metadata_keys::OCR_TESSERACT_DICT_INVALID_WORD_RATIO_METADATA_KEY,
+        ] {
+            read.metadata.additional.remove(key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod embedded_image_read_tests {
+    use super::*;
+
+    #[test]
+    fn replacement_swaps_page_structure_and_drops_primary_read_evidence() {
+        for has_parsed_retry in [false, true] {
+            let page_number = 3;
+            let evidence_keys = [
+                "mean_text_conf",
+                "word_count",
+                crate::ocr_metadata_keys::OCR_TESSERACT_DICT_INVALID_WORD_RATIO_METADATA_KEY,
+            ];
+            let primary_doc = xobject_recovery_page_document(None, "old page", page_number);
+            let mut read = crate::types::ExtractedDocument {
+                content: "old page".into(),
+                ocr_internal_document: Some(primary_doc.clone()),
+                ocr_elements: vec![crate::types::OcrElement::default()],
+                ..Default::default()
+            };
+            for key in evidence_keys {
+                read.metadata.additional.insert(key.into(), 1.into());
+            }
+            read.metadata.additional.insert("other".into(), 2.into());
+            let mut public_pages = ahash::AHashMap::from([(page_number, primary_doc)]);
+            let mut table_text = None;
+            let mut tables = vec![crate::types::Table::default()];
+            let plan = EmbeddedImageReadPlan::plan(
+                &read.content,
+                EmbeddedImageReadReplacement {
+                    text: "recovered page text".into(),
+                    text_outside_tables: "recovered text".into(),
+                    document: has_parsed_retry.then(|| {
+                        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
+                        builder.push_heading(2, "recovered page", None, None);
+                        builder.push_table_from_cells(&[vec!["cell".to_owned()]], None, None);
+                        xobject_recovery_page_document(Some(builder.build()), "recovered text", page_number)
+                    }),
+                },
+                true,
+                false,
+            );
+            let EmbeddedImageReadPlan::Replace(replacement) = plan else {
+                panic!("the longer non-noise read must replace the primary read");
+            };
+            replacement.apply(&mut read, &mut table_text, &mut public_pages, page_number, &mut tables);
+            assert_eq!(read.content, "recovered page text");
+            assert_eq!(table_text.as_deref(), Some("recovered text"));
+            assert!(read.ocr_internal_document.is_none());
+            assert!(read.ocr_elements.is_empty());
+            assert!(
+                evidence_keys
+                    .iter()
+                    .all(|key| !read.metadata.additional.contains_key(*key))
+            );
+            assert_eq!(read.metadata.additional.get("other"), Some(&serde_json::json!(2)));
+            assert_eq!(
+                public_pages.get(&page_number).map(|doc| doc.elements[0].text.as_str()),
+                has_parsed_retry.then_some("recovered page")
+            );
+            if let Some(doc) = public_pages.get(&page_number) {
+                assert_eq!(doc.tables.len(), 1);
+                assert!(tables.is_empty());
+            } else {
+                assert_eq!(tables.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn noisy_or_empty_retries_keep_primary_text_and_can_keep_tables() {
+        for (retry_text, is_noise) in [("", false), ("a longer but noisy retry", true)] {
+            for recovered_tables in [false, true] {
+                let plan = EmbeddedImageReadPlan::plan(
+                    "primary",
+                    EmbeddedImageReadReplacement {
+                        text: retry_text.into(),
+                        text_outside_tables: "outside tables".into(),
+                        document: None,
+                    },
+                    recovered_tables,
+                    is_noise,
+                );
+                match plan {
+                    EmbeddedImageReadPlan::KeepPrimaryWithTables(text) if recovered_tables => {
+                        assert_eq!(text, "outside tables");
+                    }
+                    EmbeddedImageReadPlan::KeepPrimary if !recovered_tables => {}
+                    _ => panic!("a rejected retry must not replace the primary read"),
+                }
+            }
+        }
     }
 }
