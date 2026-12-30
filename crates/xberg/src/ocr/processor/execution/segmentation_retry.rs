@@ -859,13 +859,15 @@ fn attach_place_markers(
         if has_other_owner {
             continue;
         }
-        let marker_token = word_counts(&marker.text);
-        let mut detached = lines().filter(|candidate| {
-            matches!(candidate.words.as_slice(), [word] if word_boxes_coincide(word, marker)
-                && word_counts(&word.text) == marker_token)
+        let mut coincident = lines().filter_map(|candidate| match candidate.words.as_slice() {
+            [word] if word_boxes_coincide(word, marker) => Some((candidate, word)),
+            _ => None,
         });
-        if let Some(bare) = detached.next()
-            && (detached.next().is_some() || !keep.remove(&bare.key))
+        // A coincident lone glyph is ambiguous unless it repeats the marker's token. ~keep
+        if let Some((bare, word)) = coincident.next()
+            && (coincident.next().is_some()
+                || word_counts(&word.text) != word_counts(&marker.text)
+                || !keep.remove(&bare.key))
         {
             continue;
         }
@@ -1322,6 +1324,55 @@ mod tests {
         assert!(merge_reads(&original, &retry, None, 0, "42 50,406").is_some());
         assert!(
             merge_reads_with_policy(&original, &retry, None, 0, "42 50,406", MergePolicy::AttachMarkers,).is_none()
+        );
+    }
+
+    #[test]
+    fn healthy_marker_retry_refuses_conflicting_coincident_glyphs() {
+        let read = hocr(&[([10, 20, 40, 30], 82, "a"), ([40, 20, 130, 30], 82, "I write notes")]);
+        let retry = hocr(&[([10, 20, 130, 30], 95, "a. I write notes")]);
+        let mut first: Vec<_> = hocr_line_summaries(&read, None, None).iter().map(Line::from).collect();
+        let second: Vec<_> = hocr_line_summaries(&retry, None, None).iter().map(Line::from).collect();
+        let place = Place {
+            first: vec![0, 1],
+            second: vec![0],
+        };
+        for glyph in [".", "?"] {
+            first[0].text = glyph.into();
+            first[0].words[0].text = glyph.into();
+            assert_eq!(better_reading(&place, &first, &second), Reading::Second);
+            let mut keep = HashSet::new();
+            let mut replacements = HashMap::new();
+            assert!(!attach_place_markers(
+                &place,
+                &first,
+                &second,
+                &mut keep,
+                &mut replacements
+            ));
+            assert_eq!(keep, HashSet::from([first[0].key, first[1].key]));
+            assert!(replacements.is_empty());
+        }
+
+        // A detached glyph outside the marker box is not evidence against the attachment.
+        first[0].words[0].bbox = [100, 20, 128, 30];
+        first[0].key = first[0].words[0].bbox;
+        first[0].left = 100.0;
+        first[0].right = 128.0;
+        let mut keep = HashSet::new();
+        let mut replacements = HashMap::new();
+        assert!(attach_place_markers(
+            &place,
+            &first,
+            &second,
+            &mut keep,
+            &mut replacements
+        ));
+        assert!(keep.contains(&first[0].key));
+        let words = &replacements[&first[1].key];
+        assert_eq!(
+            words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(),
+            ["a.", "I", "write", "notes"]
         );
     }
 

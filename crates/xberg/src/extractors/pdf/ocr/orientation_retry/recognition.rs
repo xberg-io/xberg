@@ -77,10 +77,6 @@ fn existing_osd_directory_in(config: &OcrConfig, environment: &TessdataEnv) -> O
         .then_some(directory)
 }
 
-pub(super) fn primary_supported(result: &ExtractedDocument) -> bool {
-    plain_primary(result) && checked_words(result).is_some()
-}
-
 /// A primary read with nothing a replacement text-only read could drop.
 pub(super) fn plain_primary(result: &ExtractedDocument) -> bool {
     result.tables.is_empty() && plain_primary_but_for_tables(result, false)
@@ -289,12 +285,27 @@ fn within_image(element: &OcrElement, width: u32, height: u32) -> bool {
         && top.checked_add(word_height).is_some_and(|bottom| bottom <= height)
 }
 
+pub(super) struct Candidate<'a> {
+    pub(super) document: &'a ExtractedDocument,
+    pub(super) processed_size: Option<(u32, u32)>,
+}
+
+#[cfg(test)]
+impl<'a> Candidate<'a> {
+    fn from_legacy(document: &'a ExtractedDocument) -> Self {
+        Self {
+            document,
+            processed_size: processed_ocr_layout_dimensions(&document.metadata),
+        }
+    }
+}
+
 /// Whether the recognition-orientation read proves itself against the primary. `turned` says the
 /// read proved the page not upright: a second read merged into the primary came from the same
 /// misoriented raster, so its words are not words the read must keep.
 pub(super) fn accepts_candidate(
     original: &ExtractedDocument,
-    candidate: &ExtractedDocument,
+    candidate: Candidate<'_>,
     thresholds: &OcrQualityThresholds,
     confidence: ConfidenceSemantics,
     config: &OcrConfig,
@@ -566,22 +577,28 @@ fn keeps_confident_first_read(original: &ExtractedDocument, text: &str, threshol
 
 fn accepts(
     original: &ExtractedDocument,
-    candidate: &ExtractedDocument,
+    candidate: Candidate<'_>,
     thresholds: &OcrQualityThresholds,
     confidence: ConfidenceSemantics,
     row_threshold: f64,
     allow_prose: bool,
     turned: bool,
 ) -> bool {
+    let Candidate {
+        document: candidate,
+        processed_size,
+    } = candidate;
+    let Some(dimensions) = processed_size else {
+        return false;
+    };
     let primary_allowed = plain_primary(original) || (turned && tabled_primary(original));
     if !(primary_allowed && checked_words(original).is_some())
         || !candidate.formulas.is_empty()
-        || checked_words(candidate).is_none()
-        || processed_ocr_layout_dimensions(&original.metadata) != processed_ocr_layout_dimensions(&candidate.metadata)
+        || processed_ocr_layout_dimensions(&original.metadata) != Some(dimensions)
     {
         return false;
     }
-    let Some(dimensions) = processed_ocr_layout_dimensions(&candidate.metadata) else {
+    let Some(candidate_words) = checked_words_in_frame(candidate, false, dimensions) else {
         return false;
     };
     let proof = if allow_prose && candidate.tables.is_empty() {
@@ -598,7 +615,7 @@ fn accepts(
     !noise.low_confidence
         && !noise.fragmented_noise
         && mean.is_some()
-        && retains_primary(original, candidate, &text, bbox, thresholds, turned)
+        && retains_primary(original, &candidate_words, &text, bbox, thresholds, turned)
 }
 
 /// Proves one table candidate in its upright reading frame, deriving its rotation from the table
@@ -619,21 +636,18 @@ fn candidate_table_proof(
     ) {
         return Some((text, bbox));
     }
-    super::prose::complete_text_oriented(candidate, row_threshold, angle)
+    super::prose::complete_text_in_frame(candidate, row_threshold, angle, dimensions)
 }
 
 fn retains_primary(
     original: &ExtractedDocument,
-    candidate: &ExtractedDocument,
+    candidate_words: &[&OcrElement],
     text: &str,
     bbox: BoundingBox,
     thresholds: &OcrQualityThresholds,
     turned: bool,
 ) -> bool {
     let Some(words) = checked_words(original) else {
-        return false;
-    };
-    let Some(candidate_words) = checked_words(candidate) else {
         return false;
     };
     if turned && !original.tables.is_empty() {
@@ -657,7 +671,7 @@ fn retains_primary(
         .into_iter()
         .filter(|word| protected(word, thresholds, minimum_length))
     {
-        if !claim_occurrence(word, &candidate_words, bbox, &mut claimed) {
+        if !claim_occurrence(word, candidate_words, bbox, &mut claimed) {
             return false;
         }
         for token in word.text.split_whitespace() {
@@ -1109,7 +1123,7 @@ mod tests {
     ) -> ExtractedDocument {
         if accepts_candidate(
             &original,
-            &candidate,
+            Candidate::from_legacy(&candidate),
             thresholds,
             confidence,
             config,
@@ -1129,7 +1143,7 @@ mod tests {
     fn accepted_with(primary: &ExtractedDocument, candidate: &ExtractedDocument, turned: bool) -> bool {
         accepts(
             primary,
-            candidate,
+            Candidate::from_legacy(candidate),
             &OcrQualityThresholds::default(),
             ConfidenceSemantics::Legibility { scale_max: 100.0 },
             0.5,
@@ -1172,6 +1186,40 @@ mod tests {
     }
 
     #[test]
+    fn a_recognition_candidate_uses_the_native_frame_or_the_legacy_projection() {
+        let original = primary_with_second_read_word("UOISJOAUOD");
+        let mut candidate = sideways_candidate();
+        let accepts_read = |candidate: Candidate<'_>| {
+            accepts(
+                &original,
+                candidate,
+                &OcrQualityThresholds::default(),
+                ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                0.5,
+                false,
+                true,
+            )
+        };
+        let width = crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY;
+        let height = crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY;
+        candidate.metadata.additional.remove(width);
+        candidate.metadata.additional.remove(height);
+        assert!(accepts_read(Candidate {
+            document: &candidate,
+            processed_size: Some((200, 200)),
+        }));
+        assert!(!accepts_read(Candidate {
+            document: &candidate,
+            processed_size: Some((199, 200)),
+        }));
+        assert!(!accepts_read(Candidate::from_legacy(&candidate)));
+
+        candidate.metadata.additional.insert(width.into(), 200.0.into());
+        candidate.metadata.additional.insert(height.into(), 200.0.into());
+        assert!(accepts_read(Candidate::from_legacy(&candidate)));
+    }
+
+    #[test]
     fn a_page_turned_proof_still_keeps_the_confident_words_of_the_first_read() {
         let mut original = primary_with_second_read_word("UOISJOAUOD");
         original.content = "Caption + © UOISJOAUOD".into();
@@ -1187,7 +1235,7 @@ mod tests {
         let accepts_with = |thresholds: &OcrQualityThresholds| {
             accepts(
                 &original,
-                &candidate,
+                Candidate::from_legacy(&candidate),
                 thresholds,
                 ConfidenceSemantics::Legibility { scale_max: 100.0 },
                 0.5,
