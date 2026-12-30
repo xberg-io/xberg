@@ -1,6 +1,6 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:7aedbe84e2e43e5c49d1a4c796140076d51276fd6dd56d6d03e4a60bc7f79892",
+  "source_hash": "blake3:e28224e5e6a6e437ba8a07c9e533ed0ae35d05f146cd16fc3da68656ad6d04ae",
   "outputs": {
     ".agents/plugins/marketplace.json": {
       "content_hash": "blake3:4aa0304ff4c021c282876c972e3135524221a9d11c3a291bd8db4395f2cc1c86",
@@ -1555,7 +1555,7 @@
       "mode": "0644"
     },
     "package.json": {
-      "content_hash": "blake3:f73392f68eea4602f5d97f9b76c75cd6c4117e35c089fe5d68c79d562227b237",
+      "content_hash": "blake3:924fefce4ad86a09c90541a5011d5434181e5252ba51a5973710bbd4cca5094e",
       "mode": "0644"
     },
     "plugin.json": {
