@@ -1,0 +1,830 @@
+diff --git a/crates/xberg/src/extractors/pdf/mod.rs b/crates/xberg/src/extractors/pdf/mod.rs
+index bcce6899f0..6e29c0837c 100644
+--- a/crates/xberg/src/extractors/pdf/mod.rs
++++ b/crates/xberg/src/extractors/pdf/mod.rs
+@@ -4304,6 +4304,8 @@ impl PdfExtractor {
+         layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+         preopened_native: Option<PreopenedNativeDocument>,
+     ) -> Result<InternalDocument> {
++        let audit_epoch = std::time::Instant::now();
++        eprintln!("XBERG_5542_DOC_V1 phase=begin ms=0");
+         let _ = (&path, &layout_pages);
+ 
+         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+@@ -4320,9 +4322,11 @@ impl PdfExtractor {
+             Some(preopened) => preopened,
+             None => preopen_native_document(&content, config).await?.1,
+         };
++        eprintln!("XBERG_5542_DOC_V1 phase=preopen ms={}", audit_epoch.elapsed().as_millis());
+         #[cfg_attr(not(feature = "ocr-pipeline"), allow(unused_mut))]
+         let (mut native_output, mut layout) =
+             Box::pin(run_native_pass(&content, config, layout_pages, preopened_native)).await?;
++        eprintln!("XBERG_5542_DOC_V1 phase=native ms={}", audit_epoch.elapsed().as_millis());
+         #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+         let reopening_config = config_with_shared_document(config, native_output.shared_document.as_ref());
+         #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+@@ -4336,6 +4340,7 @@ impl PdfExtractor {
+             apply_inline_image_ocr(imgs, config).await?;
+         }
+ 
++        eprintln!("XBERG_5542_DOC_V1 phase=inline ms={}", audit_epoch.elapsed().as_millis());
+         #[cfg(feature = "ocr-pipeline")]
+         let mut routing = native_routing::OcrRoutingState::default();
+         #[cfg(feature = "ocr-pipeline")]
+@@ -4355,7 +4360,8 @@ impl PdfExtractor {
+             ExtractionMethod::Native,
+         );
+ 
+-        Box::pin(reconcile::build_document(
++        eprintln!("XBERG_5542_DOC_V1 phase=route ms={}", audit_epoch.elapsed().as_millis());
++        let audit_result = Box::pin(reconcile::build_document(
+             config,
+             mime_type,
+             native_output,
+@@ -4365,7 +4371,9 @@ impl PdfExtractor {
+             text,
+             extraction_method,
+         ))
+-        .await
++        .await;
++        eprintln!("XBERG_5542_DOC_V1 phase=reconcile ms={}", audit_epoch.elapsed().as_millis());
++        audit_result
+     }
+ }
+ 
+diff --git a/crates/xberg/src/extractors/pdf/native_auto_route.rs b/crates/xberg/src/extractors/pdf/native_auto_route.rs
+index 52bc9b031c..37f8a8394b 100644
+--- a/crates/xberg/src/extractors/pdf/native_auto_route.rs
++++ b/crates/xberg/src/extractors/pdf/native_auto_route.rs
+@@ -66,11 +66,24 @@ pub(super) async fn route_auto_fallback(
+     scope: GateScope,
+     no_text: &[u32],
+ ) -> Result<(String, ExtractionMethod)> {
++    let audit_route = std::time::Instant::now();
++    eprintln!("XBERG_5542_ROUTE_V1 phase=begin ms=0");
+     let (decision, thresholds) = independent_gate_decision(route, &native_text, scope);
++    eprintln!("XBERG_5542_ROUTE_V1 phase=independent ms={}", audit_route.elapsed().as_millis());
+     #[cfg(ocr_native)]
+     let mut hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
++    eprintln!("XBERG_5542_ROUTE_V1 phase=judge ms={}", audit_route.elapsed().as_millis());
+     let independent = (decision, thresholds);
+     let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, independent, no_text).await?;
++    eprintln!("XBERG_5542_ROUTE_V1 phase=gate ms={}", audit_route.elapsed().as_millis());
++    let audit_choice = match &outcome {
++        ocr::OcrGateOutcome::SkipNonText => 0,
++        ocr::OcrGateOutcome::SkipSubstantive => 1,
++        ocr::OcrGateOutcome::RunFallback => 2,
++        ocr::OcrGateOutcome::RunFallbackOnPages(_) => 3,
++        ocr::OcrGateOutcome::UseNative => 4,
++    };
++    eprintln!("XBERG_5542_ROUTE_V1 choice={audit_choice}");
+     routing.refused_layer_pages = gate.refused_layer_pages.clone();
+     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = (gate.total_chars, gate.alnum_ws_chars, gate.alnum_ws_ratio);
+     let routed = match outcome {
+@@ -94,7 +107,9 @@ pub(super) async fn route_auto_fallback(
+             );
+             #[cfg(ocr_native)]
+             {
++                let audit_probe = std::time::Instant::now();
+                 let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
++                eprintln!("XBERG_5542_ROUTE_V1 probe_ms={}", audit_probe.elapsed().as_millis());
+                 hidden_layers.reads.extend(probe);
+             }
+             (native_text, ExtractionMethod::Native)
+@@ -103,7 +118,9 @@ pub(super) async fn route_auto_fallback(
+         ocr::OcrGateOutcome::RunFallbackOnPages(pages) => {
+             #[cfg(ocr_native)]
+             {
++                let audit_probe = std::time::Instant::now();
+                 let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &pages).await?;
++                eprintln!("XBERG_5542_ROUTE_V1 probe_ms={}", audit_probe.elapsed().as_millis());
+                 hidden_layers.reads.extend(probe);
+             }
+             run_selected_pages_fallback(route, routing, native_text, pages, &gate).await?
+@@ -112,15 +129,20 @@ pub(super) async fn route_auto_fallback(
+         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
+         #[cfg(ocr_native)]
+         ocr::OcrGateOutcome::UseNative => {
++            let audit_probe = std::time::Instant::now();
+             let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
++            eprintln!("XBERG_5542_ROUTE_V1 probe_ms={}", audit_probe.elapsed().as_millis());
+             hidden_layers.reads.extend(probe);
+             (native_text, ExtractionMethod::Native)
+         }
+     };
++    eprintln!("XBERG_5542_ROUTE_V1 phase=routed ms={}", audit_route.elapsed().as_millis());
+     #[cfg(ocr_native)]
+     let routed = put_hidden_layer_reads(route.boundaries, routing, routed, hidden_layers.reads);
++    eprintln!("XBERG_5542_ROUTE_V1 phase=put ms={}", audit_route.elapsed().as_millis());
+     #[cfg(ocr_native)]
+     let routed = read_picture_pages(route, routing, routed, &gate).await?;
++    eprintln!("XBERG_5542_ROUTE_V1 phase=picture ms={}", audit_route.elapsed().as_millis());
+     Ok(routed)
+ }
+ 
+diff --git a/crates/xberg/src/extractors/pdf/native_routing.rs b/crates/xberg/src/extractors/pdf/native_routing.rs
+index 17fb9e552b..e070e1ed33 100644
+--- a/crates/xberg/src/extractors/pdf/native_routing.rs
++++ b/crates/xberg/src/extractors/pdf/native_routing.rs
+@@ -149,6 +149,7 @@ pub(super) async fn route_native_pages(
+     #[cfg_attr(not(feature = "layout-detection"), allow(unused_variables))] layout: &mut MarkdownLayout,
+     routing: &mut OcrRoutingState,
+ ) -> Result<(String, ExtractionMethod)> {
++    let audit_route = std::time::Instant::now();
+     #[cfg(feature = "layout-detection")]
+     withhold_unreusable_layout(
+         config,
+@@ -167,7 +168,7 @@ pub(super) async fn route_native_pages(
+     );
+ 
+     let native_text = std::mem::take(&mut native.text);
+-    route_native_text(
++    let result = route_native_text(
+         &mut OcrRouteInputs {
+             content,
+             config,
+@@ -195,7 +196,9 @@ pub(super) async fn route_native_pages(
+         routing,
+         native_text,
+     )
+-    .await
++    .await;
++    eprintln!("XBERG_5542_ROUTE_V1 outer_ms={}", audit_route.elapsed().as_millis());
++    result
+ }
+ 
+ pub(super) async fn route_native_text(
+@@ -205,16 +208,21 @@ pub(super) async fn route_native_text(
+ ) -> Result<(String, ExtractionMethod)> {
+     let config = route.config;
+     if config.effective_disable_ocr() || native_text_stopped_by_time_limit(config) {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=0");
+         Ok((native_text, ExtractionMethod::Native))
+     } else if config.ocr_mode.forces_all() {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=1");
+         route_force_ocr(route, routing, native_text).await
+     } else if let Some(ocr_pages) = config.requested_ocr_pages() {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=2");
+         route_force_ocr_pages(route, routing, native_text, &ocr_pages).await
+     } else if let Some(scanned_pages) = scanned_pages_to_ocr(config, route.pdf_metadata, &native_text, route.boundaries)
+         .filter(|_| config.ocr.is_some() || automatic_ocr_backend_is_registered(route.config.plugins()))
+     {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=3");
+         route_scanned_pages(route, routing, native_text, scanned_pages).await
+     } else {
++        eprintln!("XBERG_5542_ROUTE_V1 mode=4");
+         route_auto_or_native(route, routing, native_text).await
+     }
+ }
+diff --git a/crates/xberg/src/extractors/pdf/ocr/pipeline.rs b/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+index bf1939311a..8e91c27396 100644
+--- a/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+@@ -1804,7 +1804,9 @@ async fn extract_mixed_ocr_native_with_layout_inputs(
+     all_pages_failed_policy: AllPagesFailedPolicy,
+     #[cfg(feature = "layout-detection")] layout_inputs: MixedLayoutInputs<'_>,
+ ) -> OcrRunResult<MixedOcrRun> {
+-    let Some(mut context) = MixedOcrContext::prepare(
++    let audit_prepare = std::time::Instant::now();
++    eprintln!("XBERG_5542_V1 phase=prepare event=begin ms=0");
++    let prepared = MixedOcrContext::prepare(
+         native_text,
+         boundaries,
+         pages,
+@@ -1814,8 +1816,9 @@ async fn extract_mixed_ocr_native_with_layout_inputs(
+         #[cfg(feature = "layout-detection")]
+         layout_inputs,
+     )
+-    .await?
+-    else {
++    .await;
++    eprintln!("XBERG_5542_V1 phase=prepare event=end ms={}", audit_prepare.elapsed().as_millis());
++    let Some(mut context) = prepared? else {
+         return Ok(MixedOcrRun::native(native_text));
+     };
+     context.run_page_batches().await?;
+@@ -1833,7 +1836,11 @@ impl<'a> MixedOcrContext<'a> {
+         all_pages_failed_policy: AllPagesFailedPolicy,
+         #[cfg(feature = "layout-detection")] layout_inputs: MixedLayoutInputs<'a>,
+     ) -> OcrRunResult<Option<Self>> {
+-        let Some(selected) = select_mixed_ocr_pages(native_text, boundaries, &pages, content, config).await? else {
++        let audit_select = std::time::Instant::now();
++        eprintln!("XBERG_5542_V1 phase=select event=begin ms=0");
++        let selection = select_mixed_ocr_pages(native_text, boundaries, &pages, content, config).await;
++        eprintln!("XBERG_5542_V1 phase=select event=end ms={}", audit_select.elapsed().as_millis());
++        let Some(selected) = selection? else {
+             return Ok(None);
+         };
+ 
+@@ -3103,6 +3110,8 @@ impl MixedOcrContext<'_> {
+             self.batch_started = web_time::Instant::now();
+         }
+ 
++        let audit_render = std::time::Instant::now();
++        eprintln!("XBERG_5542_V1 phase=mixed_render event=begin ms=0");
+         #[cfg(feature = "layout-detection")]
+         let batch_render = if let Some(images) = self.layout_images_for_mixed() {
+             let mut page_images = Vec::with_capacity(batch_end - batch_start);
+@@ -3125,6 +3134,7 @@ impl MixedOcrContext<'_> {
+         };
+         #[cfg(not(feature = "layout-detection"))]
+         let batch_render = self.render_batch_pages(render_pages, &security_limits).await;
++        eprintln!("XBERG_5542_V1 phase=mixed_render event=end ms={}", audit_render.elapsed().as_millis());
+         let (page_images, render_failures, batch_raster_dpis) = match batch_render {
+             Ok(rendered) => rendered,
+             Err(error) => return self.stop_or_fail_batch(batch_start, error),
+@@ -3139,6 +3149,8 @@ impl MixedOcrContext<'_> {
+             self.record_page_failure(page_idx, error);
+         }
+ 
++        let audit_read = std::time::Instant::now();
++        eprintln!("XBERG_5542_V1 phase=mixed_read event=begin ms=0");
+         if self.effective_pipeline.is_some() {
+             self.run_pipeline_batch(
+                 page_images,
+@@ -3153,6 +3165,7 @@ impl MixedOcrContext<'_> {
+             self.run_single_backend_batch(page_images, budget_refused, &security_limits)
+                 .await?;
+         }
++        eprintln!("XBERG_5542_V1 phase=mixed_read event=end ms={}", audit_read.elapsed().as_millis());
+         Ok(true)
+     }
+ 
+diff --git a/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/batches.rs b/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/batches.rs
+index a7892a76ad..6d6fc40fa8 100644
+--- a/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/batches.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/batches.rs
+@@ -25,7 +25,11 @@ impl PageOcrContext<'_> {
+                 unread.extend(batch_start..total_pages);
+                 break;
+             }
+-            let (next, rendered) = this.render_batch(batch_start).await?;
++            let audit_phase = std::time::Instant::now();
++            eprintln!("XBERG_5542_V1 phase=render event=begin ms=0");
++            let result = this.render_batch(batch_start).await;
++            eprintln!("XBERG_5542_V1 phase=render event=end ms={}", audit_phase.elapsed().as_millis());
++            let (next, rendered) = result?;
+             // A render the time limit interrupted yields no page. ~keep
+             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+             if rendered.encoded.is_empty() && limit_reached() {
+@@ -33,7 +37,11 @@ impl PageOcrContext<'_> {
+                 unread.extend(batch_start..total_pages);
+                 break;
+             }
+-            let (next, mut reads) = next.read_batch(batch_start, &rendered).await?;
++            let audit_phase = std::time::Instant::now();
++            eprintln!("XBERG_5542_V1 phase=read event=begin ms=0");
++            let result = next.read_batch(batch_start, &rendered).await;
++            eprintln!("XBERG_5542_V1 phase=read event=end ms={}", audit_phase.elapsed().as_millis());
++            let (next, mut reads) = result?;
+             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+             unread.extend(
+                 reads
+@@ -43,7 +51,11 @@ impl PageOcrContext<'_> {
+                     .filter(|(_, result)| result.is_none())
+                     .map(|(offset, _)| batch_start + offset),
+             );
+-            this = next.process_batch(batch_start, &rendered, &mut reads).await?;
++            let audit_phase = std::time::Instant::now();
++            eprintln!("XBERG_5542_V1 phase=process event=begin ms=0");
++            let result = next.process_batch(batch_start, &rendered, &mut reads).await;
++            eprintln!("XBERG_5542_V1 phase=process event=end ms={}", audit_phase.elapsed().as_millis());
++            this = result?;
+             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+             unread.append(&mut reads.unrecovered_at_limit);
+             band_redrawn_rows.extend(std::mem::take(&mut reads.band_redrawn_rows));
+diff --git a/crates/xberg/src/extractors/pdf/ocr/scoring.rs b/crates/xberg/src/extractors/pdf/ocr/scoring.rs
+index 2fb40ab27a..ef05044fb4 100644
+--- a/crates/xberg/src/extractors/pdf/ocr/scoring.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/scoring.rs
+@@ -504,9 +504,23 @@ fn word_garbage_counts(text: &str) -> (usize, usize, usize, usize, usize, usize)
+     )
+ }
+ 
++#[cfg(feature = "ocr-pipeline")]
++#[derive(Default)]
++struct ScoringAudit {
++    count: usize,
++    char_ns: u128,
++    garbage_ns: u128,
++    tokens_ns: u128,
++}
++
+ #[cfg(feature = "ocr-pipeline")]
+ impl NativeTextStats {
+     pub(crate) fn compute(text: &str, thresholds: &OcrQualityThresholds) -> Self {
++        Self::compute_audited(text, thresholds, None)
++    }
++
++    fn compute_audited(text: &str, thresholds: &OcrQualityThresholds, audit: Option<&mut ScoringAudit>) -> Self {
++        let audit_start = std::time::Instant::now();
+         let mut non_whitespace = 0usize;
+         let mut alnum = 0usize;
+         let mut garbage_char_count = 0usize;
+@@ -534,6 +548,8 @@ impl NativeTextStats {
+                 }
+             }
+         }
++        let char_ns = audit_start.elapsed().as_nanos();
++        let audit_garbage = std::time::Instant::now();
+         let (
+             isolated_garbage_char_count,
+             whole_word_garbage_char_count,
+@@ -542,6 +558,8 @@ impl NativeTextStats {
+             decorative_garbage_char_count,
+             decorative_garbage_run_count,
+         ) = word_garbage_counts(text);
++        let garbage_ns = audit_garbage.elapsed().as_nanos();
++        let audit_tokens = std::time::Instant::now();
+         let undecodable_count = undecodable_count.saturating_sub(decorative_garbage_char_count);
+ 
+         let undecodable_ratio = if non_whitespace == 0 {
+@@ -605,6 +623,14 @@ impl NativeTextStats {
+             words.iter().map(|w| w.len()).sum::<usize>() as f64 / words.len() as f64
+         };
+ 
++        let tokens_ns = audit_tokens.elapsed().as_nanos();
++        if let Some(audit) = audit {
++            audit.count += 1;
++            audit.char_ns += char_ns;
++            audit.garbage_ns += garbage_ns;
++            audit.tokens_ns += tokens_ns;
++        }
++
+         Self {
+             non_whitespace,
+             alnum,
+@@ -760,6 +786,17 @@ pub(super) fn evaluate_native_text_for_ocr_with_garbage_threshold(
+     page_count: Option<u32>,
+     thresholds: &OcrQualityThresholds,
+     apply_absolute_garbage_threshold: bool,
++) -> OcrFallbackDecision {
++    evaluate_native_text_for_ocr_audited(native_text, page_count, thresholds, apply_absolute_garbage_threshold, None)
++}
++
++#[cfg(feature = "ocr-pipeline")]
++fn evaluate_native_text_for_ocr_audited(
++    native_text: &str,
++    page_count: Option<u32>,
++    thresholds: &OcrQualityThresholds,
++    apply_absolute_garbage_threshold: bool,
++    audit: Option<&mut ScoringAudit>,
+ ) -> OcrFallbackDecision {
+     let trimmed = native_text.trim();
+ 
+@@ -793,7 +830,7 @@ pub(super) fn evaluate_native_text_for_ocr_with_garbage_threshold(
+         };
+     }
+ 
+-    let stats = NativeTextStats::compute(trimmed, thresholds);
++    let stats = NativeTextStats::compute_audited(trimmed, thresholds, audit);
+     let pages = page_count.unwrap_or(1).max(1);
+     let avg_non_whitespace = stats.non_whitespace as f64 / f64::from(pages);
+     let avg_alnum = stats.alnum as f64 / f64::from(pages);
+@@ -1926,6 +1963,7 @@ pub(crate) fn evaluate_per_page_ocr(
+     page_count: Option<u32>,
+     thresholds: &OcrQualityThresholds,
+ ) -> OcrFallbackDecision {
++    let audit_boundary = std::time::Instant::now();
+     let boundaries = match boundaries {
+         Some(b) if !b.is_empty() => b,
+         _ => return evaluate_native_text_for_ocr(native_text, page_count, thresholds),
+@@ -1959,15 +1997,22 @@ pub(crate) fn evaluate_per_page_ocr(
+     let can_evaluate_every_page = page_ranges_cover_pages;
+     let can_defer_absolute_garbage_threshold = boundaries.len() > 1 && can_evaluate_every_page;
+ 
++    let boundary_ns = audit_boundary.elapsed().as_nanos();
++    let audit_grade = std::time::Instant::now();
+     let document_text = document_grade_text(native_text, boundaries, page_ranges_cover_pages, all_garbage_is_covered);
++    let grade_ns = audit_grade.elapsed().as_nanos();
++    let mut audit = ScoringAudit::default();
++    let audit_aggregate = std::time::Instant::now();
+     // Defer the aggregate absolute count only when every page can be evaluated; otherwise
+     // the document-level check is the only way to preserve the configured fallback threshold. ~keep
+-    let mut document_decision = evaluate_native_text_for_ocr_with_garbage_threshold(
++    let mut document_decision = evaluate_native_text_for_ocr_audited(
+         &document_text,
+         page_count,
+         thresholds,
+         !can_defer_absolute_garbage_threshold,
++        Some(&mut audit),
+     );
++    let aggregate_ns = audit_aggregate.elapsed().as_nanos();
+ 
+     if document_decision.whole_doc_failure && !can_evaluate_every_page {
+         return document_decision;
+@@ -1977,6 +2022,7 @@ pub(crate) fn evaluate_per_page_ocr(
+         document_decision.whole_doc_failure = false;
+     }
+ 
++    let audit_pages = std::time::Instant::now();
+     let mut failing_pages: Vec<u32> = Vec::with_capacity(boundaries.len());
+     let mut valid_boundary_count: usize = 0;
+     for boundary in boundaries {
+@@ -1994,7 +2040,7 @@ pub(crate) fn evaluate_per_page_ocr(
+         }
+         valid_boundary_count += 1;
+         let page_text = &native_text[boundary.byte_start..boundary.byte_end];
+-        if evaluate_native_text_for_ocr(page_text, Some(1), thresholds).fallback {
++        if evaluate_native_text_for_ocr_audited(page_text, Some(1), thresholds, true, Some(&mut audit)).fallback {
+             failing_pages.push(boundary.page_number);
+         }
+     }
+@@ -2006,6 +2052,13 @@ pub(crate) fn evaluate_per_page_ocr(
+         }
+     }
+     document_decision.failing_pages = failing_pages;
++    let pages_ns = audit_pages.elapsed().as_nanos();
++    eprintln!(
++        "XBERG_5542_SCORE_V1 boundary_ms={} grade_ms={} aggregate_ms={} pages_ms={} page_count={} stats_count={} char_ms={} garbage_ms={} tokens_ms={}",
++        boundary_ns / 1_000_000, grade_ns / 1_000_000, aggregate_ns / 1_000_000, pages_ns / 1_000_000,
++        valid_boundary_count, audit.count, audit.char_ns / 1_000_000, audit.garbage_ns / 1_000_000,
++        audit.tokens_ns / 1_000_000
++    );
+     document_decision
+ }
+ /// Union signal-flagged pages into a per-page OCR decision.
+diff --git a/verify_5542.py b/verify_5542.py
+new file mode 100644
+index 0000000000..d2e99d8de7
+--- /dev/null
++++ b/verify_5542.py
+@@ -0,0 +1,378 @@
++#!/usr/bin/env python3
++"""Measure fixed phase counters for bounded automatic PDF reads; never print child output."""
++
++import argparse
++import re
++import shlex
++import subprocess
++import sys
++import tempfile
++import time
++from pathlib import Path
++
++REFERENCE = "1c0f457ec35307984aee079fe07e6aa892f68e1f"
++DOCUMENT = 'pdf/intel_64_and_ia_32_architectures_software_developer_s_manual_combined_volumes_1_4_june_2021_325462_sdm_vol_1_2abcd_3abcd.pdf'
++
++PREFIXES = (512, 1024)
++READ_SECONDS = 480
++PHASES = ("select", "prepare", "mixed_render", "mixed_read", "render", "read", "process")
++MARKER = re.compile(
++    rb"XBERG_5542_V1 phase=(select|prepare|mixed_render|mixed_read|render|read|process) "
++    rb"event=(begin|end) ms=([0-9]{1,15})\n"
++)
++
++
++def record(directory):
++    for line in (directory / "manifest.tsv").read_text(encoding="utf-8").splitlines():
++        cells = line.split("\t")
++        if len(cells) in (6, 7) and cells[0] == DOCUMENT:
++            return cells
++    return None
++
++
++def timings(path):
++    counters = {phase: {"begin": 0, "end": 0, "total": 0, "max": 0} for phase in PHASES}
++    with path.open("rb") as stream:
++        at_start = True
++        while chunk := stream.readline(256):
++            match = MARKER.fullmatch(chunk) if at_start else None
++            if match:
++                phase, event = (part.decode("ascii") for part in match.group(1, 2))
++                ms = int(match.group(3))
++                counter = counters[phase]
++                counter[event] += 1
++                if event == "end":
++                    counter["total"] += ms
++                    counter["max"] = max(counter["max"], ms)
++            at_start = chunk.endswith(b"\n")
++    return counters
++
++
++DOC_PHASES = ("begin", "preopen", "native", "inline", "route", "reconcile")
++DOC_MARKER = re.compile(
++    rb"XBERG_5542_DOC_V1 phase=(begin|preopen|native|inline|route|reconcile) ms=([0-9]{1,15})\n"
++)
++
++
++def document_timings(path):
++    intervals = {phase: {"total": 0, "max": 0, "count": 0} for phase in DOC_PHASES[1:]}
++    completed = document_ms = 0
++    position = 0
++    previous = 0
++    valid = True
++    with path.open("rb") as stream:
++        at_start = True
++        while chunk := stream.readline(256):
++            match = DOC_MARKER.fullmatch(chunk) if at_start else None
++            if match:
++                phase = match.group(1).decode("ascii")
++                ms = int(match.group(2))
++                if phase != DOC_PHASES[position] or (position and ms < previous):
++                    valid = False
++                elif position == 0:
++                    if ms != 0:
++                        valid = False
++                    position = 1
++                    previous = ms
++                else:
++                    interval = ms - previous
++                    counter = intervals[phase]
++                    counter["total"] += interval
++                    counter["max"] = max(counter["max"], interval)
++                    counter["count"] += 1
++                    previous = ms
++                    position += 1
++                    if position == len(DOC_PHASES):
++                        completed += 1
++                        document_ms += ms
++                        position = 0
++            at_start = chunk.endswith(b"\n")
++    return intervals, completed, document_ms, valid, position
++
++
++
++# Route checkpoints are cumulative within one automatic route. Probe duration is a
++# child of the routed interval. Other existing timers can overlap these intervals.
++ROUTE_PHASES = ("begin", "independent", "judge", "gate", "routed", "put", "picture")
++ROUTE_MARKER = re.compile(
++    rb"XBERG_5542_ROUTE_V1 (?:(mode|choice)=([0-4])|"
++    rb"(outer_ms|probe_ms)=([0-9]{1,15})|"
++    rb"phase=(begin|independent|judge|gate|routed|put|picture) ms=([0-9]{1,15}))\n"
++)
++
++
++def route_timings(path):
++    intervals = {phase: {"total": 0, "max": 0, "count": 0} for phase in ROUTE_PHASES[1:]}
++    modes = [0] * 5
++    choices = [0] * 5
++    outer_count = outer_ms = auto_count = auto_ms = probe_count = probe_ms = 0
++    position = previous = 0
++    active_mode = None
++    choice_seen = probe_seen = False
++    valid = True
++    with path.open("rb") as stream:
++        at_start = True
++        while chunk := stream.readline(256):
++            match = ROUTE_MARKER.fullmatch(chunk) if at_start else None
++            if match:
++                mode_key, mode, duration_key, duration, phase, stamp = match.groups()
++                if mode_key:
++                    if mode_key == b"mode":
++                        if active_mode is not None or position:
++                            valid = False
++                        active_mode = int(mode)
++                        modes[active_mode] += 1
++                        choice_seen = probe_seen = False
++                    else:
++                        if active_mode != 4 or position != 4 or choice_seen:
++                            valid = False
++                        choices[int(mode)] += 1
++                        choice_seen = True
++                elif duration_key:
++                    ms = int(duration)
++                    if duration_key == b"probe_ms":
++                        if active_mode != 4 or position != 4 or not choice_seen or probe_seen:
++                            valid = False
++                        # Defer the bound check until the routed checkpoint.
++                        current_probe = ms
++                        probe_count += 1
++                        probe_ms += ms
++                        probe_seen = True
++                    else:
++                        if active_mode is None or position:
++                            valid = False
++                        outer_count += 1
++                        outer_ms += ms
++                        active_mode = None
++                else:
++                    phase = phase.decode("ascii")
++                    ms = int(stamp)
++                    if active_mode != 4 or position >= len(ROUTE_PHASES) or phase != ROUTE_PHASES[position]:
++                        valid = False
++                    elif position == 0:
++                        if ms != 0:
++                            valid = False
++                        position = 1
++                        previous = ms
++                    elif ms < previous:
++                        valid = False
++                    else:
++                        interval = ms - previous
++                        counter = intervals[phase]
++                        counter["total"] += interval
++                        counter["max"] = max(counter["max"], interval)
++                        counter["count"] += 1
++                        if phase == "routed" and (
++                            not choice_seen or (probe_seen and current_probe > interval + 1)
++                        ):
++                            valid = False
++                        previous = ms
++                        position += 1
++                        if position == len(ROUTE_PHASES):
++                            auto_count += 1
++                            auto_ms += ms
++                            position = 0
++            at_start = chunk.endswith(b"\n")
++    return intervals, modes, choices, outer_count, outer_ms, auto_count, auto_ms, probe_count, probe_ms, valid, position, active_mode
++
++
++# Each receipt summarizes one complete per-page evaluation. No page content or identity is emitted.
++SCORE_FIELDS = (
++    "boundary_ms", "grade_ms", "aggregate_ms", "pages_ms", "page_count", "stats_count",
++    "char_ms", "garbage_ms", "tokens_ms",
++)
++SCORE_MARKER = re.compile(
++    rb"XBERG_5542_SCORE_V1 " + rb" ".join(
++        key.encode("ascii") + rb"=([0-9]{1,15})" for key in SCORE_FIELDS
++    ) + rb"\n"
++)
++
++
++def scoring_timings(path):
++    totals = dict.fromkeys(SCORE_FIELDS, 0)
++    count = 0
++    valid = True
++    with path.open("rb") as stream:
++        at_start = True
++        while chunk := stream.readline(256):
++            if at_start and chunk.startswith(b"XBERG_5542_SCORE_V1"):
++                match = SCORE_MARKER.fullmatch(chunk)
++                if match is None:
++                    valid = False
++                else:
++                    values = dict(zip(SCORE_FIELDS, map(int, match.groups())))
++                    phase_ms = values["aggregate_ms"] + values["pages_ms"]
++                    stats_ms = values["char_ms"] + values["garbage_ms"] + values["tokens_ms"]
++                    if (
++                        values["page_count"] == 0
++                        or not 1 <= values["stats_count"] <= values["page_count"] + 1
++                        or stats_ms > phase_ms + 2
++                    ):
++                        valid = False
++                    count += 1
++                    for key in SCORE_FIELDS:
++                        totals[key] += values[key]
++            at_start = chunk.endswith(b"\n")
++    return totals, count, valid
++
++
++def measure(args, private, selection, prefix):
++    wrapper = private / f"auto-{prefix}-cli"
++    stderr = private / f"auto-{prefix}-stderr"
++    wrapper.write_text(
++        f'#!/bin/sh\nexec {shlex.quote(str(args.cli.resolve()))} "$@" --pdf-page-limit {prefix} 2>>{shlex.quote(str(stderr))}\n'
++    )
++    wrapper.chmod(0o700)
++    out = private / f"auto-{prefix}"
++    command = [
++        sys.executable, str(args.repository.resolve() / "scripts/ci/corpus-baseline.py"), "run",
++        "--exe", str(wrapper), "--root", str(args.corpus.resolve()),
++        "--out", str(out), "--only", str(selection), "--jobs", "1",
++        "--timeout", str(READ_SECONDS), "--retry-budget", "0", "--noise-passes", "1",
++        "--ledger", str(private / "no-acceptances.tsv"),
++        "--time-limit", str(READ_SECONDS), "--scan-limit", "0",
++    ]
++    label = f"case=2 prefix={prefix} mode=auto"
++    print(f"{label} started=1 read_cap_seconds={READ_SECONDS}", flush=True)
++    begun = time.monotonic()
++    result = subprocess.run(
++        command, cwd=args.repository, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
++    )
++    elapsed = round(time.monotonic() - begun)
++    try:
++        measured = record(out)
++        if measured is None:
++            raise ValueError()
++        status = {"ok": 0, "error": 1, "timeout": 2}.get(measured[1], 3)
++        words, ocr, read_seconds = (int(measured[index]) for index in (2, 3, 5))
++        if min(words, ocr, read_seconds) < 0:
++            raise ValueError()
++    except (OSError, ValueError, TypeError, KeyError, AttributeError):
++        print(f"{label} summary=0 runner_exit={result.returncode} seconds={elapsed}", flush=True)
++        status = 3
++    else:
++        print(
++            f"{label} summary=1 read_status={status} runner_exit={result.returncode} "
++            f"seconds={elapsed} read_seconds={read_seconds} words={words} ocr_used={ocr}", flush=True,
++        )
++    doc = document_timings(stderr) if stderr.exists() else None
++    if doc is None:
++        print(f"{label} document_observed=0", flush=True)
++    else:
++        intervals, completed, document_ms, valid, position = doc
++        print(
++            f"{label} document_completed={completed} document_ms={document_ms} "
++            f"document_order_valid={int(valid)} pending_checkpoint={position}", flush=True,
++        )
++        for phase in DOC_PHASES[1:]:
++            counter = intervals[phase]
++            print(
++                f"{label} document_phase={phase} count={counter['count']} "
++                f"total_ms={counter['total']} max_ms={counter['max']}", flush=True,
++            )
++        if valid and not position and completed and status == 0:
++            print(
++                f"{label} read_minus_document_ms={max(0, read_seconds * 1000 - document_ms)} "
++                f"rounded_read_seconds=1", flush=True,
++            )
++    route = route_timings(stderr) if stderr.exists() else None
++    route_ok = False
++    if route is None:
++        print(f"{label} route_observed=0", flush=True)
++    else:
++        (intervals, modes, choices, outer_count, outer_ms, auto_count, auto_ms,
++         probe_count, probe_ms, valid, pending, active_mode) = route
++        route_ok = bool(valid and not pending and active_mode is None and outer_count and sum(modes) == outer_count)
++        print(
++            f"{label} route_order_valid={int(route_ok)} outer_count={outer_count} outer_ms={outer_ms} "
++            f"auto_count={auto_count} auto_ms={auto_ms} probe_count={probe_count} probe_ms={probe_ms} "
++            f"pending_checkpoint={pending} pending_outer={int(active_mode is not None)}", flush=True,
++        )
++        for index, count in enumerate(modes):
++            print(f"{label} route_mode={index} count={count}", flush=True)
++        for index, count in enumerate(choices):
++            print(f"{label} gate_choice={index} count={count}", flush=True)
++        for phase in ROUTE_PHASES[1:]:
++            counter = intervals[phase]
++            print(
++                f"{label} route_phase={phase} count={counter['count']} "
++                f"total_ms={counter['total']} max_ms={counter['max']}", flush=True,
++            )
++        if route_ok and auto_count == outer_count and auto_ms <= outer_ms:
++            routed_ms = intervals["routed"]["total"]
++            if probe_ms <= routed_ms + auto_count:
++                print(
++                    f"{label} outer_minus_auto_ms={outer_ms - auto_ms} "
++                    f"routed_minus_probe_ms={max(0, routed_ms - probe_ms)} "
++                    f"route_rounding_tolerance_ms={auto_count}", flush=True,
++                )
++            else:
++                route_ok = False
++    score_ok = False
++    if stderr.exists():
++        score, score_count, score_valid = scoring_timings(stderr)
++        independent = route[0]["independent"] if route is not None else {"count": 0, "total": 0}
++        score_ms = sum(score[key] for key in ("boundary_ms", "grade_ms", "aggregate_ms", "pages_ms"))
++        score_ok = bool(
++            score_valid and score_count > 0 and score_count == independent["count"]
++            and score_ms <= independent["total"] + score_count * 2
++        )
++        print(f"{label} score_valid={int(score_ok)} score_count={score_count}", flush=True)
++        for key in SCORE_FIELDS:
++            print(f"{label} score_field={key} total={score[key]}", flush=True)
++    counters = timings(stderr) if stderr.exists() else {}
++    for phase in PHASES:
++        counter = counters.get(phase, {"begin": 0, "end": 0, "total": 0, "max": 0})
++        print(
++            f"{label} phase={phase} begins={counter['begin']} ends={counter['end']} "
++            f"total_ms={counter['total']} max_ms={counter['max']}", flush=True,
++        )
++    complete = bool(counters) and all(c["begin"] == c["end"] for c in counters.values())
++    mixed = ("select", "prepare", "mixed_render", "mixed_read")
++    whole = ("render", "read", "process")
++    observed = bool(counters) and any(
++        all(counters[phase]["end"] > 0 for phase in route) for route in (mixed, whole)
++    )
++    print(f"{label} balanced={int(complete)} route_observed={int(observed)}", flush=True)
++    return (
++        status == 0 and result.returncode == 0 and complete and observed and route_ok and score_ok
++        and bool(doc and doc[3] and not doc[4] and doc[1])
++    )
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--selection-file", type=Path)
++    parser.add_argument("--cli", type=Path)
++    parser.add_argument("--corpus", type=Path)
++    parser.add_argument("--reference", type=Path)
++    parser.add_argument("--repository", type=Path)
++    args = parser.parse_args()
++    if args.selection_file is not None:
++        args.selection_file.write_text(DOCUMENT + "\n", encoding="utf-8")
++        return 0
++    if not all((args.cli, args.corpus, args.reference, args.repository)):
++        return 2
++    if (args.reference / "commit.txt").read_text(encoding="utf-8").strip() != REFERENCE:
++        print("case=2 reference_pin_ok=0")
++        return 1
++    reference = record(args.reference)
++    if reference is None or reference[1] != "ok" or not (args.corpus / DOCUMENT).is_file():
++        print("case=2 selected_documents=1 preflight=0")
++        return 1
++    print("case=2 selected_documents=1 reference_pin_ok=1 preflight=1", flush=True)
++    with tempfile.TemporaryDirectory(prefix="xberg-5542-timing-") as directory:
++        private = Path(directory)
++        selection = private / "only.txt"
++        selection.write_text(DOCUMENT + "\n", encoding="utf-8")
++        results = [measure(args, private, selection, prefix) for prefix in PREFIXES]
++    print(f"case=2 attempts={len(results)} expected={len(PREFIXES)}", flush=True)
++    return int(not all(results))
++
++
++if __name__ == "__main__":
++    try:
++        sys.exit(main())
++    except (OSError, ValueError, TypeError, KeyError, AttributeError):
++        print("case=2 wrapper_error=1")
++        sys.exit(1)
