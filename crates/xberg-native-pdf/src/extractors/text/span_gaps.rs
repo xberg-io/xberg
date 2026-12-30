@@ -142,14 +142,15 @@ fn point_meets_digit(a: char, b: char) -> bool {
     (a == '.' && b.is_ascii_digit()) || (a.is_ascii_digit() && b == '.')
 }
 
-/// The most additional pieces the second cut may add per page. A page with more keeps the text that it
-/// has without this pass: each cut adds spans to the page, and the later steps take time with the
-/// square of their number. A count, not a clock, so that every host gives the same text. ~keep
+/// The most additional pieces one call of the second cut may add. A call over it keeps the spans that
+/// it got: each cut adds spans to the page, and the later steps take time with the square of their
+/// number. A count, not a clock, so that every host gives the same text. A page makes one call for its
+/// shown text, and one more for its unpainted layout text when it has some. ~keep
 const MAX_CUT_GAPS: usize = 1000;
 
-/// The most comparisons with other ink that the second cut may make per page: each room looks at
-/// every ink of its baseline, and so does each inferred space, three times. A page over it keeps the
-/// text that it has without this pass. PROVISIONAL: the largest real count is not measured yet. ~keep
+/// The most comparisons with other ink that one call of the second cut may make: each room looks at
+/// every ink of its baseline, and so does each inferred space, three times. A call over it keeps the
+/// spans that it got. PROVISIONAL: the largest real count is not measured yet. ~keep
 const MAX_INK_COMPARES: usize = 10_000_000;
 
 /// Cut each span between two glyphs when the room that its pen left free there holds a number
@@ -193,8 +194,8 @@ fn split_spans_around_ink_with_limit(
             cuts.push((at, cut));
         }
     }
-    // Counted before the cuts, so that a page over the limit keeps its own spans. A cut adds at
-    // most one ink to a line for each gap. ~keep
+    // Counted before the cuts, so that a call over the limit keeps its own spans. A cut adds at
+    // most one ink for each gap; every line is charged for all of them, which only overcounts. ~keep
     let added = max_gaps - remaining;
     for space in spans.iter().filter(|span| is_inferred_space(span)) {
         let looks = 3 * (line_of(&inks, space.bbox.y).len() + added);
