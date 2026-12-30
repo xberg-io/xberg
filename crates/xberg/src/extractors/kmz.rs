@@ -76,16 +76,15 @@ fn read_member(
         .by_index(index)
         .map_err(|error| crate::error::XbergError::parsing(format!("Failed to read `{name}` from KMZ: {error}")))?;
     let mut kml = Vec::new();
-    entry
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut kml)
-        .map_err(|error| crate::error::XbergError::parsing(format!("Failed to read `{name}` from KMZ: {error}")))?;
+    let read = entry.take(max_bytes.saturating_add(1)).read_to_end(&mut kml);
     if kml.len() as u64 > max_bytes {
         return Err(crate::error::XbergError::security(format!(
             "KMZ member `{name}` exceeds the {max_bytes} byte archive limit"
         )));
     }
+    // A read can append bytes and then fail its checksum. A skipped member still spends them.
     budget.charge_decompressed(kml.len())?;
+    read.map_err(|error| crate::error::XbergError::parsing(format!("Failed to read `{name}` from KMZ: {error}")))?;
     Ok(kml)
 }
 
@@ -192,7 +191,11 @@ fn linked_members(
                 })
         })
         .filter_map(|node| {
-            let href: String = node.children().filter_map(|child| child.text()).collect();
+            let href: String = node
+                .children()
+                .filter(roxmltree::Node::is_text)
+                .filter_map(|child| child.text())
+                .collect();
             let target = local_kml_target(member, &href)?;
             let index = archive.index_for_name(&target)?;
             seen.insert(index).then_some((index, target))
@@ -244,7 +247,16 @@ fn extract_kmz(content: &[u8], config: &ExtractionConfig) -> Result<(String, Int
         if !is_file {
             continue;
         }
-        let kml = read_member(&mut archive, index, &name, &budget)?;
+        let kml = match read_member(&mut archive, index, &name, &budget) {
+            Err(crate::error::XbergError::Parsing { .. }) if !config.strict_parse => {
+                builder.add_warning(crate::types::ProcessingWarning {
+                    source: Cow::Borrowed("kmz"),
+                    message: Cow::Owned(format!("Could not read linked KML member `{name}`")),
+                });
+                continue;
+            }
+            result => result?,
+        };
         let mut child = match xml.extract_sync(&kml, KML_MIME_TYPE, config) {
             Err(crate::error::XbergError::Parsing { .. }) if !config.strict_parse => {
                 builder.add_warning(crate::types::ProcessingWarning {
@@ -507,6 +519,70 @@ mod tests {
         };
         let error = extract(&archive, &config).await.unwrap_err();
         assert!(matches!(error, crate::error::XbergError::Parsing { .. }));
+    }
+
+    #[tokio::test]
+    async fn unreadable_linked_kml_spends_its_read_budget_and_warns_in_lenient_mode() {
+        let main = br#"<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+            <Placemark><name>Main feature</name></Placemark>
+            <NetworkLink><Link><href>unreadable.kml</href></Link></NetworkLink>
+            <NetworkLink><Link><href>layer.kml</href></Link></NetworkLink>
+        </Document></kml>"#;
+        let unreadable = br#"<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><name>Unreadable feature</name></Placemark></kml>"#;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, bytes) in [
+            ("doc.kml", main.as_slice()),
+            ("unreadable.kml", unreadable.as_slice()),
+            ("layer.kml", KML.as_bytes()),
+        ] {
+            writer.start_file(name, stored).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        let mut archive = writer.finish().unwrap().into_inner();
+        let data_start = zip::ZipArchive::new(Cursor::new(archive.as_slice()))
+            .unwrap()
+            .by_index_raw(1)
+            .unwrap()
+            .data_start()
+            .unwrap() as usize;
+        assert_eq!(&archive[data_start..data_start + unreadable.len()], unreadable);
+        let label_start = unreadable.iter().position(|&byte| byte == b'U').unwrap();
+        archive[data_start + label_start] = b'u';
+
+        let budget = Arc::new(ArchiveBudget::new(&SecurityLimits {
+            max_archive_size: main.len() + unreadable.len() + KML.len(),
+            ..Default::default()
+        }));
+        let mut config = ExtractionConfig::default();
+        config.runtime.archive_budget = Some(Arc::clone(&budget));
+        let doc = extract(&archive, &config)
+            .await
+            .expect("other KML members still extract");
+        for (text, count) in [("Main feature", 1), ("Berlin", 1), ("Unreadable feature", 0)] {
+            assert_eq!(
+                doc.elements.iter().filter(|element| element.text == text).count(),
+                count
+            );
+        }
+        assert_eq!(budget.remaining_decompressed(), 0);
+        let warnings: Vec<_> = doc
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source == "kmz")
+            .collect();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].message, "Could not read linked KML member `unreadable.kml`");
+
+        let strict = ExtractionConfig {
+            strict_parse: true,
+            ..Default::default()
+        };
+        let error = extract(&archive, &strict).await.unwrap_err();
+        let crate::error::XbergError::Parsing { message, .. } = error else {
+            panic!("expected parsing failure for the unreadable member");
+        };
+        assert!(message.starts_with("Failed to read `unreadable.kml` from KMZ:"));
     }
 
     #[tokio::test]

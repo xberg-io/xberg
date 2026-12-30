@@ -122,7 +122,7 @@ async fn kmz_reads_features_in_a_gdal_style_linked_layer() {
 
     let index = r#"<?xml version="1.0" encoding="UTF-8"?>
         <kml xmlns="http://www.opengis.net/kml/2.2"><Document>
-            <NetworkLink><Link><href>layers/sample.kml</href></Link></NetworkLink>
+            <NetworkLink><Link><href>layers/<!-- Survey layer -->sample.kml</href></Link></NetworkLink>
         </Document></kml>"#;
     let layer = r#"<?xml version="1.0" encoding="UTF-8"?>
         <kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>
