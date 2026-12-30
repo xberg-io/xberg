@@ -1,0 +1,10 @@
+--- a/crates/xberg/src/ocr/processor/execution.rs
++++ b/crates/xberg/src/ocr/processor/execution.rs
+@@ -1869,6 +1869,7 @@
+                 })
+             }) {
+                 tracing::trace!(target: "xberg::ocr::tables", tables = tables.len(), "certified primary ruled grid grouping");
++                eprintln!("probe5708_certified tables={}", tables.len());
+                 detected.tables = tables;
+                 detected.used_ruled_grids = true;
+                 detected.fully_claimed = false;

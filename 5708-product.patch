@@ -1,0 +1,1292 @@
+diff --git a/crates/xberg-native-pdf/src/document/tables/source_ownership.rs b/crates/xberg-native-pdf/src/document/tables/source_ownership.rs
+index cb57a2c408..eab30886ba 100644
+--- a/crates/xberg-native-pdf/src/document/tables/source_ownership.rs
++++ b/crates/xberg-native-pdf/src/document/tables/source_ownership.rs
+@@ -94,6 +94,13 @@ impl PdfDocument {
+         Ok((paths, tables))
+     }
+ 
++    /// Return candidate ruled grid tracks from already extracted page paths, as ascending X and Y
++    /// coordinates in PDF space. These tracks do not claim text or certify the raster frame.
++    #[doc(hidden)]
++    pub fn provisional_ruled_grid_tracks(paths: &[crate::elements::PathContent]) -> Option<Vec<[Vec<f32>; 2]>> {
++        crate::structure::spatial_table_detector::complete_stroked_grids(paths)
++    }
++
+     /// Run native table detection with paths already extracted from this page.
+     #[doc(hidden)]
+     pub fn extract_tables_with_wide_source_recovery_from_paths(
+diff --git a/crates/xberg-native-pdf/src/document/tests/tables.rs b/crates/xberg-native-pdf/src/document/tests/tables.rs
+index 90724faea1..4effa1a330 100644
+--- a/crates/xberg-native-pdf/src/document/tests/tables.rs
++++ b/crates/xberg-native-pdf/src/document/tests/tables.rs
+@@ -174,3 +174,44 @@ fn horizontal_table_word_retains_raw_decimal_anchor() {
+     assert_eq!(positions.len(), 4);
+     assert_eq!(positions[2], source_dot);
+ }
++
++#[test]
++fn outlined_table_rules_receipt_accepts_paths_from_a_real_page_stream() {
++    use super::common::build_minimal_pdf;
++    use crate::PdfDocument;
++    use std::fmt::Write;
++
++    let columns = [72, 190, 308, 426];
++    let row_offsets = [0, 24, 48, 72, 96];
++    for gap in [42, 82] {
++        let bottoms = [538, 538 - 96 - gap];
++        let mut content = String::from("1 w\n");
++        for bottom in bottoms {
++            let top = bottom + 96;
++            for x in columns {
++                writeln!(content, "{x} {bottom} m {x} {top} l S").unwrap();
++            }
++            for y in row_offsets.map(|offset| bottom + offset) {
++                writeln!(content, "72 {y} m 426 {y} l S").unwrap();
++            }
++        }
++
++        let document = PdfDocument::from_bytes(build_minimal_pdf(content.as_bytes())).expect("open synthetic PDF");
++        let paths = document.extract_paths(0).expect("extract PDF rule paths");
++        assert_eq!(
++            paths.len(),
++            18,
++            "separate PDF stroke commands must yield separate paths"
++        );
++        let tracks = PdfDocument::provisional_ruled_grid_tracks(&paths).expect("certify both synthetic grids");
++        assert_eq!(tracks.len(), 2);
++        for bottom in bottoms {
++            let expected_y = row_offsets.map(|offset| (bottom + offset) as f32);
++            assert!(
++                tracks
++                    .iter()
++                    .any(|[xs, ys]| xs.as_slice() == columns.map(|x| x as f32) && ys.as_slice() == expected_y)
++            );
++        }
++    }
++}
+diff --git a/crates/xberg-native-pdf/src/structure/spatial_table_detector.rs b/crates/xberg-native-pdf/src/structure/spatial_table_detector.rs
+index e2fa1cab81..3e6e1eb57e 100644
+--- a/crates/xberg-native-pdf/src/structure/spatial_table_detector.rs
++++ b/crates/xberg-native-pdf/src/structure/spatial_table_detector.rs
+@@ -16,6 +16,7 @@ mod filled_cells;
+ mod grid_projection;
+ mod header_bands;
+ mod horizontal_rules;
++mod outlined_rule_grids;
+ mod painted_double_rule_grid;
+ mod source_headers;
+ mod source_spanned_rows;
+@@ -26,6 +27,7 @@ use grid_projection::{extract_cell_text, grid_to_table};
+ #[cfg(test)]
+ use horizontal_rules::x_coherent_rule_families;
+ use horizontal_rules::{tables_from_horizontal_edges, tables_from_leftover_rules};
++pub(crate) use outlined_rule_grids::complete_stroked_grids;
+ 
+ /// Disjoint-set (union-find) with path compression.
+ struct UnionFind {
+diff --git a/crates/xberg-native-pdf/src/structure/spatial_table_detector/outlined_rule_grids.rs b/crates/xberg-native-pdf/src/structure/spatial_table_detector/outlined_rule_grids.rs
+new file mode 100644
+index 0000000000..7310a29aba
+--- /dev/null
++++ b/crates/xberg-native-pdf/src/structure/spatial_table_detector/outlined_rule_grids.rs
+@@ -0,0 +1,122 @@
++//! Geometry-only candidates from simple, independently closed grids of solid strokes.
++
++use super::{Edge, GridCells, TableDetectionConfig, build_cells_from_intersections, find_intersections};
++use super::{group_cells_into_tables, table_groups_from_cells};
++use crate::elements::{PathContent, PathOperation};
++
++const MAX_PATHS: usize = 4096;
++const MAX_RULES_PER_AXIS: usize = 24;
++
++/// Return ascending X and Y tracks for each complete grid. Ignore fills and refuse partial
++/// partitions of the selected strokes. No clipping, visibility or OCR-frame proof is implied.
++pub(crate) fn complete_stroked_grids(paths: &[PathContent]) -> Option<Vec<[Vec<f32>; 2]>> {
++    let (horizontal, vertical) = axis_strokes(paths)?;
++    let crossings = find_intersections(&horizontal, &vertical);
++    let cells = build_cells_from_intersections(&crossings, &horizontal, &vertical, &[]);
++    let groups = group_cells_into_tables(&cells);
++    let grid = GridCells {
++        cells,
++        groups,
++        v_edges: Vec::new(),
++        cells_are_intersections: true,
++    };
++    let candidates = table_groups_from_cells(&grid, &TableDetectionConfig::strict());
++    if candidates.len() != grid.groups.len() || candidates.len() < 2 {
++        return None;
++    }
++
++    let mut result: Vec<[Vec<f32>; 2]> = Vec::with_capacity(candidates.len());
++    for (cells, xs, ys, columns) in candidates {
++        let bounds = |tracks: &[f32]| [tracks[0], tracks[tracks.len() - 1]];
++        let [left, right] = bounds(&xs);
++        let [bottom, top] = bounds(&ys);
++        if ys.len() < 3
++            || cells.len() != columns * (ys.len() - 1)
++            || !xs.windows(2).all(|x| {
++                ys.windows(2).all(|y| {
++                    cells
++                        .iter()
++                        .any(|cell| [cell.x1, cell.y1, cell.x2, cell.y2] == [x[0], y[0], x[1], y[1]])
++                })
++            })
++            || result.iter().any(|[previous_x, previous_y]| {
++                let [previous_left, previous_right] = bounds(previous_x);
++                let [previous_bottom, previous_top] = bounds(previous_y);
++                left <= previous_right && previous_left <= right && bottom <= previous_top && previous_bottom <= top
++            })
++            || !has_full_tracks(&horizontal, &ys, left, right)
++            || !has_full_tracks(&vertical, &xs, bottom, top)
++        {
++            return None;
++        }
++        result.push([xs, ys]);
++    }
++    // Every selected stroke must belong to exactly one grid. An overhanging rail, a
++    // crossing between grids, or a duplicate stroke leaves the partition unproved.
++    let horizontal_tracks: usize = result.iter().map(|[_, ys]| ys.len()).sum();
++    let vertical_tracks: usize = result.iter().map(|[xs, _]| xs.len()).sum();
++    (horizontal_tracks == horizontal.len() && vertical_tracks == vertical.len()).then_some(result)
++}
++
++fn axis_strokes(paths: &[PathContent]) -> Option<(Vec<Edge>, Vec<Edge>)> {
++    if paths.len() > MAX_PATHS {
++        return None;
++    }
++    let mut horizontal = Vec::new();
++    let mut vertical = Vec::new();
++    for path in paths {
++        let &[PathOperation::MoveTo(x0, y0), PathOperation::LineTo(x1, y1)] = path.operations.as_slice() else {
++            continue;
++        };
++        if !path.has_stroke() || path.has_fill() || !path.is_table_primitive() {
++            continue;
++        }
++        let (left, right) = (x0.min(x1), x0.max(x1));
++        let (bottom, top) = (y0.min(y1), y0.max(y1));
++        if ![x0, x1, y0, y1].into_iter().all(f32::is_finite)
++            || !(0.0..=2.0).contains(&path.stroke_width)
++            || path.dash_pattern.is_some()
++            || path.matrix.is_some()
++            || path.layer.is_some()
++            || [left, bottom, right, top] != [path.bbox.left(), path.bbox.top(), path.bbox.right(), path.bbox.bottom()]
++        {
++            return None;
++        }
++        let (axis, edge) = if y0 == y1 && x0 != x1 {
++            (
++                &mut horizontal,
++                Edge {
++                    coord: y0,
++                    start: left,
++                    end: right,
++                },
++            )
++        } else if x0 == x1 && y0 != y1 {
++            (
++                &mut vertical,
++                Edge {
++                    coord: x0,
++                    start: bottom,
++                    end: top,
++                },
++            )
++        } else {
++            return None;
++        };
++        if axis.len() == MAX_RULES_PER_AXIS {
++            return None;
++        }
++        axis.push(edge);
++    }
++    Some((horizontal, vertical))
++}
++
++fn has_full_tracks(edges: &[Edge], tracks: &[f32], start: f32, end: f32) -> bool {
++    tracks.iter().all(|coord| {
++        edges
++            .iter()
++            .filter(|edge| edge.coord == *coord && edge.start == start && edge.end == end)
++            .count()
++            == 1
++    })
++}
+diff --git a/crates/xberg-native-pdf/src/structure/spatial_table_detector/tests/ruled_cells.rs b/crates/xberg-native-pdf/src/structure/spatial_table_detector/tests/ruled_cells.rs
+index c6d68b6f06..705a92c07f 100644
+--- a/crates/xberg-native-pdf/src/structure/spatial_table_detector/tests/ruled_cells.rs
++++ b/crates/xberg-native-pdf/src/structure/spatial_table_detector/tests/ruled_cells.rs
+@@ -295,6 +295,112 @@ fn a_single_column_rule_over_two_plain_columns_still_closes_both_outer_columns()
+     assert_eq!(open_edges(&single_divider_table(), &spans).len(), 2);
+ }
+ 
++// The two grids use the spacing of the outlined-table proof, in PDF points.
++const OUTLINED_TABLE_COLUMNS: [f32; 4] = [72., 190., 308., 426.];
++const OUTLINED_TABLE_ROW_OFFSETS: [f32; 5] = [0., 24., 48., 72., 96.];
++const FIRST_OUTLINED_TABLE_BOTTOM: f32 = 538.;
++
++fn outlined_table_rules(bottom: f32, right_edge: bool) -> Vec<crate::elements::PathContent> {
++    let mut paths = Vec::new();
++    for x in OUTLINED_TABLE_COLUMNS.into_iter().take(if right_edge { 4 } else { 3 }) {
++        paths.push(make_v_line(x, bottom, 96.));
++    }
++    for offset in OUTLINED_TABLE_ROW_OFFSETS {
++        paths.push(make_h_line(72., bottom + offset, 354.));
++    }
++    paths
++}
++
++fn contains_complete_outlined_grid(
++    (cells, xs, ys, columns): &(Vec<IntersectionCell>, Vec<f32>, Vec<f32>, usize),
++    bottom: f32,
++) -> bool {
++    *columns == 3
++        && xs.as_slice() == OUTLINED_TABLE_COLUMNS
++        && ys.as_slice() == OUTLINED_TABLE_ROW_OFFSETS.map(|offset| bottom + offset)
++        && cells.len() == 12
++        && xs.windows(2).all(|x| {
++            ys.windows(2).all(|y| {
++                cells
++                    .iter()
++                    .any(|cell| [cell.x1, cell.y1, cell.x2, cell.y2] == [x[0], y[0], x[1], y[1]])
++            })
++        })
++}
++
++#[test]
++fn outlined_table_rules_form_two_complete_grids_without_native_text() {
++    let config = TableDetectionConfig::strict();
++    for gap in [42., 82.] {
++        let second_bottom = FIRST_OUTLINED_TABLE_BOTTOM - 96. - gap;
++        let mut paths = outlined_table_rules(FIRST_OUTLINED_TABLE_BOTTOM, true);
++        paths.extend(outlined_table_rules(second_bottom, true));
++
++        let shared = SharedLineGeometry::default();
++        let geometry = shared.grid(&[], &paths);
++        assert!(geometry.cells_are_intersections);
++        let groups = table_groups_from_cells(geometry, &config);
++        assert_eq!(groups.len(), 2);
++        for bottom in [FIRST_OUTLINED_TABLE_BOTTOM, second_bottom] {
++            assert!(
++                groups
++                    .iter()
++                    .any(|group| contains_complete_outlined_grid(group, bottom))
++            );
++        }
++        let tracks = crate::PdfDocument::provisional_ruled_grid_tracks(&paths).expect("two complete ruled grids");
++        assert_eq!(tracks.len(), 2);
++        for bottom in [FIRST_OUTLINED_TABLE_BOTTOM, second_bottom] {
++            let expected_y = OUTLINED_TABLE_ROW_OFFSETS.map(|offset| bottom + offset);
++            assert!(
++                tracks
++                    .iter()
++                    .any(|[xs, ys]| xs.as_slice() == OUTLINED_TABLE_COLUMNS && ys.as_slice() == expected_y)
++            );
++        }
++        assert!(detect_tables_with_lines(&[], &paths, &config).is_empty());
++    }
++}
++
++#[test]
++fn outlined_table_rules_do_not_prove_a_complete_grid_without_the_right_border() {
++    let second_bottom = FIRST_OUTLINED_TABLE_BOTTOM - 96. - 42.;
++    let mut paths = outlined_table_rules(FIRST_OUTLINED_TABLE_BOTTOM, true);
++    paths.extend(outlined_table_rules(second_bottom, false));
++    let shared = SharedLineGeometry::default();
++    let geometry = shared.grid(&[], &paths);
++    assert!(geometry.cells_are_intersections);
++    let groups = table_groups_from_cells(geometry, &TableDetectionConfig::strict());
++
++    assert!(
++        groups
++            .iter()
++            .any(|group| contains_complete_outlined_grid(group, FIRST_OUTLINED_TABLE_BOTTOM))
++    );
++    assert!(
++        !groups
++            .iter()
++            .any(|group| contains_complete_outlined_grid(group, second_bottom))
++    );
++    assert!(crate::PdfDocument::provisional_ruled_grid_tracks(&paths).is_none());
++}
++
++#[test]
++fn outlined_table_rules_reject_duplicate_and_crossing_strokes() {
++    let second_bottom = FIRST_OUTLINED_TABLE_BOTTOM - 96. - 42.;
++    let mut paths = outlined_table_rules(FIRST_OUTLINED_TABLE_BOTTOM, true);
++    paths.extend(outlined_table_rules(second_bottom, true));
++    paths.push(paths[0].clone());
++    assert!(crate::PdfDocument::provisional_ruled_grid_tracks(&paths).is_none());
++    paths.pop();
++    paths.push(make_v_line(
++        72.,
++        second_bottom,
++        FIRST_OUTLINED_TABLE_BOTTOM + 96. - second_bottom,
++    ));
++    assert!(crate::PdfDocument::provisional_ruled_grid_tracks(&paths).is_none());
++}
++
+ #[test]
+ fn one_shared_grid_serves_configs_with_different_column_bounds() {
+     let lines = interior_ruled_table(false);
+diff --git a/crates/xberg/src/core/extractor/cache_key.rs b/crates/xberg/src/core/extractor/cache_key.rs
+index 02274c0ed6..6bf279a5e2 100644
+--- a/crates/xberg/src/core/extractor/cache_key.rs
++++ b/crates/xberg/src/core/extractor/cache_key.rs
+@@ -49,6 +49,17 @@ pub(crate) fn config_fingerprint(config: &ExtractionConfig, mime: Option<&str>)
+     }
+ 
+     let mut hasher = blake3::Hasher::new();
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    if !config.effective_disable_ocr()
++        && mime.is_none_or(|mime| {
++            crate::core::mime::canonical_mime_type(mime)
++                .unwrap_or(mime)
++                .eq_ignore_ascii_case("application/pdf")
++                || super::cache_context::extracts_children(config, mime)
++        })
++    {
++        update_field(&mut hasher, Some(b"pdf-ruled-ocr-grids-v1"));
++    }
+     update_field(&mut hasher, mime.map(str::as_bytes));
+     update_field(&mut hasher, Some(&canonical_json(&encoded)?));
+ 
+diff --git a/crates/xberg/src/extractors/pdf/ocr/read_reuse.rs b/crates/xberg/src/extractors/pdf/ocr/read_reuse.rs
+index 7aa777adca..832bb91b42 100644
+--- a/crates/xberg/src/extractors/pdf/ocr/read_reuse.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/read_reuse.rs
+@@ -191,6 +191,10 @@ where
+ }
+ 
+ async fn key(reuse: &Arc<ProbeReads>, identity: &ReadIdentity<'_>, page: &OcrPage) -> Option<ReadKey> {
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    if matches!(page, OcrPage::Raster(raster) if raster.ruled_grid_hint.is_some()) {
++        return None;
++    }
+     if identity.whole_page_raster
+         || observer_active(identity.configs)
+         || [identity.configs.0, identity.configs.1]
+diff --git a/crates/xberg/src/extractors/pdf/ocr/rendering.rs b/crates/xberg/src/extractors/pdf/ocr/rendering.rs
+index f7adc99323..26f8e8d1c3 100644
+--- a/crates/xberg/src/extractors/pdf/ocr/rendering.rs
++++ b/crates/xberg/src/extractors/pdf/ocr/rendering.rs
+@@ -1505,17 +1505,28 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
+         }
+     })?;
+     let rotation = page_rotations.get(page_idx).copied().unwrap_or(0);
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    let hint = crate::pdf::render::ruled_grid_hint::from_full_page(
++        doc,
++        page_idx,
++        rotation,
++        (rendered.width, rendered.height),
++        dpi,
++        security_limits,
++    );
+     let upright = upright_rgb8_page(rendered, rotation, security_limits, page_idx)?.into_rgb8();
+     let (width, height) = upright.dimensions();
+-    Ok((
+-        (
+-            page_idx,
+-            PageSource::from_rgb8(upright.into_raw(), width, height)?,
+-            width,
+-            height,
+-        ),
+-        dpi,
+-    ))
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    let source = if let Some(hint) = hint {
++        let mut raster = crate::plugins::OcrRaster::from_rgb8(upright.into_raw(), width, height)?;
++        raster.ruled_grid_hint = Some(hint);
++        PageSource::Raster(std::sync::Arc::new(raster))
++    } else {
++        PageSource::from_rgb8(upright.into_raw(), width, height)?
++    };
++    #[cfg(not(all(ocr_native, feature = "pdf", feature = "tokio-runtime")))]
++    let source = PageSource::from_rgb8(upright.into_raw(), width, height)?;
++    Ok(((page_idx, source, width, height), dpi))
+ }
+ /// Render every page in `page_range` for the `force_ocr` (whole-document) route, in parallel
+ /// across the configured thread budget -- the same mechanism
+diff --git a/crates/xberg/src/ocr/hocr_parser.rs b/crates/xberg/src/ocr/hocr_parser.rs
+index 2a3677c5ca..e23bf6e073 100644
+--- a/crates/xberg/src/ocr/hocr_parser.rs
++++ b/crates/xberg/src/ocr/hocr_parser.rs
+@@ -488,6 +488,24 @@ pub(crate) fn hocr_matches_all_proved_table_fragments(
+     result.document.elements.is_empty() && policy.claimed_words.is_some_and(|keys| keys.is_empty())
+ }
+ 
++#[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++pub(crate) fn remove_exact_hocr_table_fragments(
++    hocr: &str,
++    page: u32,
++    words: Vec<&HocrWord>,
++) -> Option<InternalDocument> {
++    let count = words.len();
++    let mut policy = proved_fragment_policy(words);
++    if count == 0 || policy.claimed_words.as_ref().is_none_or(|keys| keys.len() != count) {
++        return None;
++    }
++    let result = parse_hocr_document_with_policy(hocr, page, &mut policy);
++    policy
++        .claimed_words
++        .is_some_and(|keys| keys.is_empty())
++        .then_some(result.document)
++}
++
+ fn proved_fragment_policy(words: Vec<&HocrWord>) -> HocrLinePolicy<'static> {
+     let claimed_words = words
+         .into_iter()
+diff --git a/crates/xberg/src/ocr/preprocessing/geometry_evidence.rs b/crates/xberg/src/ocr/preprocessing/geometry_evidence.rs
+index c5213d1128..c395e128f0 100644
+--- a/crates/xberg/src/ocr/preprocessing/geometry_evidence.rs
++++ b/crates/xberg/src/ocr/preprocessing/geometry_evidence.rs
+@@ -54,6 +54,15 @@ pub(crate) fn recording<T>(read: impl FnOnce() -> T) -> (T, ReadObservations) {
+     (result, observations)
+ }
+ 
++#[cfg(ocr_native)]
++pub(crate) fn observed_no_deskew_turn() -> bool {
++    COLLECTOR.with_borrow(|collector| {
++        collector
++            .as_ref()
++            .is_some_and(|observations| observations.deskews.as_slice() == [true])
++    })
++}
++
+ pub(crate) fn record_word_inventory(inventory: WordInventory) {
+     COLLECTOR.with_borrow_mut(|collector| {
+         if let Some(observations) = collector {
+@@ -161,6 +170,24 @@ mod tests {
+         }
+     }
+ 
++    #[cfg(ocr_native)]
++    #[test]
++    fn current_worker_requires_one_affirmative_deskew_observation() {
++        assert!(!observed_no_deskew_turn());
++        for (observations, expected) in [
++            (&[][..], false),
++            (&[false][..], false),
++            (&[true][..], true),
++            (&[true, true][..], false),
++        ] {
++            let (certified, _) = recording(|| {
++                observations.iter().copied().for_each(record);
++                observed_no_deskew_turn()
++            });
++            assert_eq!(certified, expected);
++        }
++    }
++
+     #[test]
+     fn a_pass_outside_a_recording_is_not_kept_for_the_next_read() {
+         record(true);
+diff --git a/crates/xberg/src/ocr/processor/execution.rs b/crates/xberg/src/ocr/processor/execution.rs
+index 96f8c376d4..af177e6a39 100644
+--- a/crates/xberg/src/ocr/processor/execution.rs
++++ b/crates/xberg/src/ocr/processor/execution.rs
+@@ -350,6 +350,9 @@ mod native_resize_admission_tests;
+ mod unknown_dpi_memory_tests;
+ 
+ mod dpi_workspace;
++#[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++mod ruled_grids;
++
+ mod native_image_budget;
+ 
+ mod encoded_image;
+@@ -977,7 +980,13 @@ pub(super) fn perform_ocr_source(
+     }
+     let (ocr_image_width, ocr_image_height) = (image.width, image.height);
+     #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+-    let leader_raster = request.set_page_image(&api, &mut image)?;
++    let (leader_raster, assigned_pix) = request.set_page_image(&api, &mut image)?;
++    #[cfg(all(
++        feature = "pdf",
++        not(target_arch = "wasm32"),
++        not(all(ocr_native, feature = "tokio-runtime"))
++    ))]
++    let _ = assigned_pix;
+     #[cfg(not(all(feature = "pdf", not(target_arch = "wasm32"))))]
+     request.set_page_image(&api, &mut image)?;
+     drop(std::mem::take(&mut image.data));
+@@ -1045,6 +1054,39 @@ pub(super) fn perform_ocr_source(
+         },
+     )?;
+ 
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    let (ruled_tables, ruled_remainder) = (|| {
++        if !config.enable_table_detection
++            || config.auto_rotate
++            || config.output_format != "markdown"
++            || config.language != "eng"
++            || recognition.script_retry.is_some()
++            || merged_read.is_some()
++            || merged_tsv.is_some()
++            || vertical_read
++            || dictionary_filtered_line_count != 0
++            || crate::core::extractor::cacheability::ocr_stop_requested()
++        {
++            return None;
++        }
++        let dimensions = (ocr_image_width, ocr_image_height);
++        let grids = ruled_grids::project(source.raw()?, &image, assigned_pix)?;
++        let tsv = tsv_data_for_tables?;
++        let (tables, exterior) = ruled_grids::group(
++            &grids,
++            tsv,
++            hocr_for_tables.as_deref()?,
++            dimensions,
++            config.table_min_confidence,
++            config.page_number,
++        )?;
++        let rebuilt = build_content_with_inline_tables(tsv, &tables, config.table_min_confidence);
++        should_adopt_table_rebuild(&raw_content, &rebuilt).then_some((tables, exterior))
++    })()
++    .map_or((None, None), |(tables, exterior)| (Some(tables), Some(exterior)));
++    #[cfg(not(all(ocr_native, feature = "pdf", feature = "tokio-runtime")))]
++    let (ruled_tables, ruled_remainder): (Option<Vec<OcrTable>>, Option<InternalDocument>) = (None, None);
++
+     let (mut metadata, receipt) = primary_read_metadata::build(primary_read_metadata::PrimaryRead {
+         config,
+         dimensions: (ocr_image_width, ocr_image_height),
+@@ -1104,6 +1146,7 @@ pub(super) fn perform_ocr_source(
+                 leader_raster: leader_raster.as_ref(),
+             },
+             &mut page.metadata,
++            ruled_tables,
+         )?
+     } else {
+         if vertical_read {
+@@ -1138,7 +1181,9 @@ pub(super) fn perform_ocr_source(
+         });
+     #[cfg(not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
+     let rebuilt_merge = false;
+-    if !rebuilt_merge {
++    if detected.used_ruled_grids {
++        page.hocr_document = ruled_remainder;
++    } else if !rebuilt_merge {
+         request.publish_table_rows(
+             &mut page,
+             hocr_for_tables.as_deref(),
+@@ -1449,7 +1494,7 @@ impl OcrRequest<'_> {
+         &self,
+         api: &TesseractAPI,
+         image: &mut PreparedOcrImage,
+-    ) -> Result<Option<xberg_tesseract::Pix>, OcrError> {
++    ) -> Result<(Option<xberg_tesseract::Pix>, Option<(u32, u32)>), OcrError> {
+         let processed_pix = self.process_pix(image);
+         if let Some(ref pix) = processed_pix {
+             api.set_image_2(pix)
+@@ -1475,6 +1520,9 @@ impl OcrRequest<'_> {
+             )
+             .map_err(|error| OcrError::ProcessingFailed(format!("Failed to set image: {error}")))?;
+         }
++        let assigned = processed_pix
++            .as_ref()
++            .and_then(|pix| Some((u32::try_from(pix.width()).ok()?, u32::try_from(pix.height()).ok()?)));
+         #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+         let leader_raster = processed_pix.filter(|pix| {
+             self.config.known_full_page_scan
+@@ -1506,7 +1554,7 @@ impl OcrRequest<'_> {
+             )
+         });
+ 
+-        Ok(leader_raster)
++        Ok((leader_raster, assigned))
+     }
+ 
+     /// Recognize the page and report what the read and its optional script retry produced.
+@@ -1712,8 +1760,9 @@ impl OcrRequest<'_> {
+         &self,
+         detection: TableDetection<'_>,
+         metadata: &mut HashMap<String, serde_json::Value>,
++        ruled_tables: Option<Vec<OcrTable>>,
+     ) -> Result<DetectedTables, OcrError> {
+-        self.detect_tables_until(detection, metadata, &|| {
++        self.detect_tables_until(detection, metadata, ruled_tables, &|| {
+             crate::core::extractor::cacheability::ocr_stop_requested()
+         })
+     }
+@@ -1725,6 +1774,7 @@ impl OcrRequest<'_> {
+         &self,
+         detection: TableDetection<'_>,
+         metadata: &mut HashMap<String, serde_json::Value>,
++        ruled_tables: Option<Vec<OcrTable>>,
+         stopped: &dyn Fn() -> bool,
+     ) -> Result<DetectedTables, OcrError> {
+         let config = self.config;
+@@ -1798,6 +1848,34 @@ impl OcrRequest<'_> {
+             detected.mark_words.extend(outcome.mark_words);
+             detected.tables.extend(outcome.table);
+         }
++        // A separate table outside both ruled regions belongs to the stock result.
++        if !turned
++            && !page_down
++            && !skipped_for_stop
++            && let Some(tables) = ruled_tables
++        {
++            if stopped() {
++                skipped_for_stop = true;
++            } else if detected.tables.iter().all(|existing| {
++                existing.bounding_box.is_some_and(|existing| {
++                    tables.iter().any(|ruled| {
++                        ruled.bounding_box.is_some_and(|ruled| {
++                            existing.left < ruled.right
++                                && ruled.left < existing.right
++                                && existing.top < ruled.bottom
++                                && ruled.top < existing.bottom
++                        })
++                    })
++                })
++            }) {
++                tracing::trace!(target: "xberg::ocr::tables", tables = tables.len(), "certified primary ruled grid grouping");
++                detected.tables = tables;
++                detected.used_ruled_grids = true;
++                detected.fully_claimed = false;
++                detected.mark_words.clear();
++                detected.rejected_regions.clear();
++            }
++        }
+         if skipped_for_stop {
+             let stop_token = crate::core::extractor::cacheability::ocr_stop_token();
+             if stop_token.as_ref().is_none_or(|token| token.time_limit_reached()) {
+@@ -2467,6 +2545,7 @@ struct DetectedTables {
+     tables: Vec<OcrTable>,
+     rejected_regions: Vec<Vec<HocrWord>>,
+     fully_claimed: bool,
++    used_ruled_grids: bool,
+     /// The words the mark filter dropped from the cells of `tables`. ~keep
+     mark_words: Vec<HocrWord>,
+ }
+@@ -2477,6 +2556,7 @@ impl DetectedTables {
+             tables: Vec::new(),
+             rejected_regions: Vec::new(),
+             fully_claimed: false,
++            used_ruled_grids: false,
+             mark_words: Vec::new(),
+         }
+     }
+@@ -2714,8 +2794,11 @@ fn process_source_resolved(
+     policy: ImageOcrPolicy,
+     request: ModelRequest<'_>,
+ ) -> Result<OcrExtractionResult, OcrError> {
++    let use_cache = config.use_cache;
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    let use_cache = use_cache && image_bytes.raw().is_none_or(|raw| raw.ruled_grid_hint.is_none());
+     // Hashing a page reads every byte of it, so it is done only when a result can be cached. ~keep
+-    let image_hash = if config.use_cache {
++    let image_hash = if use_cache {
+         image_bytes.cache_hash()
+     } else {
+         Default::default()
+@@ -2759,7 +2842,7 @@ fn process_source_resolved(
+     // document cached as one format for a request for another (#205).
+     // A read that counts only when the classifier turns the page cannot take an upright one from
+     // the cache. ~keep
+-    if config.use_cache
++    if use_cache
+         && !request.read.turned_page_only
+         && let Some((cached_result, observations)) =
+             cache.get_cached_read(&image_hash, "tesseract", &config_str, output_format.as_ref())?
+@@ -2802,7 +2885,7 @@ fn process_source_resolved(
+     if orientation_failed {
+         crate::core::extractor::cacheability::block_outer_result_publication();
+     }
+-    if config.use_cache && !orientation_failed && !crate::core::extractor::cacheability::ocr_stop_requested() {
++    if use_cache && !orientation_failed && !crate::core::extractor::cacheability::ocr_stop_requested() {
+         models.if_result_current(config, || {
+             let cache = cache.clone();
+             let result = result.clone();
+diff --git a/crates/xberg/src/ocr/processor/execution/encoded_image.rs b/crates/xberg/src/ocr/processor/execution/encoded_image.rs
+index 6d0356e391..5ed0f7acfa 100644
+--- a/crates/xberg/src/ocr/processor/execution/encoded_image.rs
++++ b/crates/xberg/src/ocr/processor/execution/encoded_image.rs
+@@ -16,6 +16,8 @@ pub(crate) struct RgbPixels<'a> {
+     pub pixels: &'a [u8],
+     pub width: u32,
+     pub height: u32,
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    pub ruled_grid_hint: Option<&'a crate::pdf::render::ruled_grid_hint::RuledGridRasterHint>,
+ }
+ 
+ struct Preparation<'a> {
+@@ -1176,6 +1178,8 @@ mod tests {
+                     pixels: image.as_raw(),
+                     width: image.width(),
+                     height: image.height(),
++                    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++                    ruled_grid_hint: None,
+                 }),
+             ),
+             &SecurityLimits {
+@@ -1345,6 +1349,8 @@ mod tests {
+                     pixels: &image.as_raw()[..10],
+                     width: 8,
+                     height: 8,
++                    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++                    ruled_grid_hint: None,
+                 }),
+             ),
+             &SecurityLimits::default(),
+diff --git a/crates/xberg/src/ocr/processor/execution/ruled_grids.rs b/crates/xberg/src/ocr/processor/execution/ruled_grids.rs
+new file mode 100644
+index 0000000000..a48ce86d6a
+--- /dev/null
++++ b/crates/xberg/src/ocr/processor/execution/ruled_grids.rs
+@@ -0,0 +1,342 @@
++//! Native rules may group primary OCR occurrences only after the two raster frames agree.
++
++use super::{PreparedOcrImage, RgbPixels, table_to_markdown};
++use crate::ocr::hocr_parser::{parse_hocr_with_occurrences, remove_exact_hocr_table_fragments};
++use crate::table_core::HocrWord;
++use crate::types::{OcrTable, OcrTableBoundingBox, internal::InternalDocument};
++use std::collections::HashSet;
++
++const MAX_WORDS: usize = 1024;
++const MAX_SOURCE_BYTES: usize = 512 * 1024;
++
++pub(super) fn project(
++    raw: RgbPixels<'_>,
++    image: &PreparedOcrImage,
++    assigned: Option<(u32, u32)>,
++) -> Option<Vec<[Vec<f64>; 2]>> {
++    let hint = raw.ruled_grid_hint?;
++    let grids = hint.grids_for((raw.width, raw.height))?;
++    let (width, height) = assigned?;
++    if (width, height) != (image.width, image.height)
++        || image.raw_ocr_source_frame.is_some()
++        || !crate::ocr::preprocessing::geometry_evidence::observed_no_deskew_turn()
++    {
++        return None;
++    }
++    let scale = f64::from(width) / f64::from(raw.width);
++    if scale < 1.0 || u64::from(width) * u64::from(raw.height) != u64::from(height) * u64::from(raw.width) {
++        return None;
++    }
++    match &image.image_preprocessing {
++        None if scale == 1.0 && u32::try_from(image.source_dpi).ok() == Some(hint.dpi()) => {}
++        Some(resize)
++            if resize.resize_error.is_none()
++                && !resize.dimension_clamped
++                && resize.scale_factor == scale
++                && (resize.original_dimensions.width, resize.original_dimensions.height)
++                    == (raw.width as usize, raw.height as usize)
++                && resize.original_dpi.horizontal == f64::from(hint.dpi())
++                && resize.original_dpi.vertical == f64::from(hint.dpi())
++                && resize.final_dpi == image.source_dpi
++                && if resize.skipped_resize {
++                    scale == 1.0
++                } else {
++                    resize
++                        .new_dimensions
++                        .as_ref()
++                        .is_some_and(|size| (size.width, size.height) == (width as usize, height as usize))
++                } => {}
++        _ => return None,
++    }
++    Some(
++        grids
++            .iter()
++            .map(|axes| {
++                axes.each_ref()
++                    .map(|axis| axis.iter().map(|&point| f64::from(point) * scale).collect())
++            })
++            .collect(),
++    )
++}
++
++struct Occurrence {
++    line: [u32; 4],
++    word: HocrWord,
++}
++
++fn primary_words(tsv: &str, dimensions: (u32, u32), min_confidence: f64) -> Option<Vec<Occurrence>> {
++    if tsv.len() > MAX_SOURCE_BYTES || !min_confidence.is_finite() {
++        return None;
++    }
++    let mut words = Vec::new();
++    let mut lines = tsv.lines();
++    let header = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext";
++    if lines.next()? != header {
++        // The native API may omit the header. Check its first row without dropping a word.
++        lines = tsv.lines();
++    }
++    for line in lines.filter(|line| !line.trim().is_empty()) {
++        let fields: Vec<_> = line.splitn(12, '\t').collect();
++        let level = fields.first()?.parse::<u32>().ok()?;
++        if (1..=4).contains(&level) {
++            continue;
++        }
++        let [
++            _,
++            page,
++            block,
++            paragraph,
++            line,
++            _,
++            left,
++            top,
++            width,
++            height,
++            confidence,
++            text,
++        ] = fields.as_slice()
++        else {
++            return None;
++        };
++        let text = text.trim();
++        if level != 5
++            || text.is_empty()
++            || words.len() >= MAX_WORDS
++            || text
++                .chars()
++                .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '|' | '\\' | '`'))
++        {
++            return None;
++        }
++        let [page, block, paragraph, line, left, top, width, height] =
++            [page, block, paragraph, line, left, top, width, height].map(|n| n.parse::<u32>().ok());
++        let [
++            Some(page),
++            Some(block),
++            Some(paragraph),
++            Some(line),
++            Some(left),
++            Some(top),
++            Some(width),
++            Some(height),
++        ] = [page, block, paragraph, line, left, top, width, height]
++        else {
++            return None;
++        };
++        let confidence = confidence.parse::<f64>().ok()?;
++        if page != 1
++            || width == 0
++            || height == 0
++            || !confidence.is_finite()
++            || confidence < min_confidence
++            || left.checked_add(width)? > dimensions.0
++            || top.checked_add(height)? > dimensions.1
++        {
++            return None;
++        }
++        words.push(Occurrence {
++            line: [page, block, paragraph, line],
++            word: HocrWord {
++                text: text.to_owned(),
++                left,
++                top,
++                width,
++                height,
++                confidence,
++            },
++        });
++    }
++    Some(words)
++}
++
++pub(super) fn group(
++    grids: &[[Vec<f64>; 2]],
++    tsv: &str,
++    hocr: &str,
++    dimensions: (u32, u32),
++    min_confidence: f64,
++    page: u32,
++) -> Option<(Vec<OcrTable>, InternalDocument)> {
++    if grids.len() < 2 || hocr.len() > MAX_SOURCE_BYTES {
++        return None;
++    }
++    let words = primary_words(tsv, dimensions, min_confidence)?;
++    if !same_hocr_occurrences(hocr, page, &words) {
++        return None;
++    }
++    let mut used = vec![false; words.len()];
++    let tables = grids
++        .iter()
++        .map(|grid| group_table(grid, &words, &mut used, page))
++        .collect::<Option<Vec<_>>>()?;
++    let claimed = words
++        .iter()
++        .zip(used)
++        .filter_map(|(word, used)| used.then_some(&word.word))
++        .collect();
++    let exterior = remove_exact_hocr_table_fragments(hocr, page, claimed)?;
++    Some((tables, exterior))
++}
++
++fn same_hocr_occurrences(hocr: &str, page: u32, words: &[Occurrence]) -> bool {
++    let mut keys: HashSet<_> = words
++        .iter()
++        .map(|item| {
++            let word = &item.word;
++            ([word.left, word.top, word.right(), word.bottom()], word.text.as_str())
++        })
++        .collect();
++    if keys.len() != words.len() {
++        return false;
++    }
++    let (parsed, occurrences) = parse_hocr_with_occurrences(hocr, None, page);
++    let Some(occurrences) = occurrences.filter(|items| items.len() == words.len()) else {
++        return false;
++    };
++    occurrences.into_iter().all(|word| {
++        parsed
++            .document
++            .elements
++            .get(word.element as usize)
++            .and_then(|element| element.text.get(word.bytes))
++            .is_some_and(|text| keys.remove(&(word.bounds, text)))
++    })
++}
++
++fn group_table([x, y]: &[Vec<f64>; 2], words: &[Occurrence], used: &mut [bool], page: u32) -> Option<OcrTable> {
++    let left = *x.first()?;
++    let right = *x.last()?;
++    let top = *y.first()?;
++    let bottom = *y.last()?;
++    let (columns, rows) = (x.len() - 1, y.len() - 1);
++    let mut cells = vec![vec![Vec::<&Occurrence>::new(); columns]; rows];
++    // Rounded whole-pixel bounds are what the inline renderer will use to claim word centres.
++    let bounding_box = OcrTableBoundingBox {
++        left: left.ceil() as u32,
++        top: top.ceil() as u32,
++        right: right.floor() as u32,
++        bottom: bottom.floor() as u32,
++    };
++    for (item, used) in words.iter().zip(used) {
++        let word = &item.word;
++        let (wl, wt, wr, wb) = (
++            f64::from(word.left),
++            f64::from(word.top),
++            f64::from(word.right()),
++            f64::from(word.bottom()),
++        );
++        if wr < left || wl > right || wb < top || wt > bottom {
++            continue;
++        }
++        let column = x.windows(2).position(|edge| edge[0] < wl && wr < edge[1])?;
++        let row = y.windows(2).position(|edge| edge[0] < wt && wb < edge[1])?;
++        if *used
++            || word.mid_x() < bounding_box.left
++            || word.mid_x() > bounding_box.right
++            || word.mid_y() < bounding_box.top
++            || word.mid_y() > bounding_box.bottom
++        {
++            return None;
++        }
++        *used = true;
++        cells[row][column].push(item);
++    }
++    let cells = cells
++        .into_iter()
++        .map(|row| row.into_iter().map(cell_text).collect())
++        .collect::<Option<Vec<Vec<String>>>>()?;
++    let markdown = table_to_markdown(&cells);
++    Some(OcrTable {
++        cells,
++        markdown,
++        page_number: page,
++        bounding_box: Some(bounding_box),
++    })
++}
++
++fn cell_text(mut words: Vec<&Occurrence>) -> Option<String> {
++    let line = words.first()?.line;
++    if words.iter().any(|word| word.line != line) {
++        return None;
++    }
++    words.sort_by_key(|word| word.word.left);
++    Some(
++        words
++            .into_iter()
++            .map(|item| item.word.text.as_str())
++            .collect::<Vec<_>>()
++            .join(" "),
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::fmt::Write as _;
++
++    fn source(separation: u32, cross_rule: bool, shift_hocr: bool) -> (Vec<[Vec<f64>; 2]>, String, String) {
++        let grid = |top| [vec![10.0, 60.0, 110.0], vec![top, top + 20.0, top + 40.0]];
++        let second = 60 + separation;
++        let grids = vec![grid(20.0), grid(f64::from(second))];
++        let mut tsv = String::new();
++        let mut hocr = String::from(r#"<div class="ocr_page" title="bbox 0 0 160 160; ppageno 0"><p class="ocr_par">"#);
++        for (row, entries) in [
++            vec![("Header", 20, 5)],
++            vec![("Item", if cross_rule { 55 } else { 20 }, 25), ("Qty", 70, 25)],
++            vec![("Bolt", 20, 45), ("4", 70, 45)],
++            vec![("Between", 20, 65)],
++            vec![("Part", 20, second + 5), ("Cost", 70, second + 5)],
++            vec![("Nut", 20, second + 25), ("9", 70, second + 25)],
++        ]
++        .iter()
++        .enumerate()
++        {
++            hocr.push_str(r#"<span class="ocr_line">"#);
++            for (index, (word, x, y)) in entries.iter().enumerate() {
++                writeln!(
++                    tsv,
++                    "5\t1\t1\t1\t{}\t{}\t{x}\t{y}\t10\t8\t95\t{word}",
++                    row + 1,
++                    index + 1
++                )
++                .unwrap();
++                let hocr_x = x + u32::from(shift_hocr && row == 3);
++                write!(
++                    hocr,
++                    r#"<span class="ocrx_word" title="bbox {hocr_x} {y} {} {}; x_wconf 95">{word}</span> "#,
++                    hocr_x + 10,
++                    y + 8,
++                )
++                .unwrap();
++            }
++            hocr.push_str("</span>");
++        }
++        hocr.push_str("</p></div>");
++        (grids, tsv, hocr)
++    }
++
++    #[test]
++    fn primary_words_fill_both_grids_without_claiming_exterior_prose() {
++        for separation in [20, 45] {
++            let (grids, tsv, hocr) = source(separation, false, false);
++            let (tables, exterior) = group(&grids, &tsv, &hocr, (160, 160), 50.0, 1).unwrap();
++            assert_eq!(tables.len(), 2);
++            assert_eq!(tables[0].cells, [vec!["Item", "Qty"], vec!["Bolt", "4"]]);
++            assert_eq!(tables[1].cells, [vec!["Part", "Cost"], vec!["Nut", "9"]]);
++            assert_eq!(
++                super::super::flatten_hocr_elements_to_text(&exterior.elements)
++                    .split_whitespace()
++                    .collect::<Vec<_>>(),
++                ["Header", "Between"]
++            );
++        }
++    }
++
++    #[test]
++    fn a_crossed_rule_or_a_mismatched_exterior_occurrence_refuses_both_grids() {
++        for (cross_rule, shift_hocr) in [(true, false), (false, true)] {
++            let (grids, tsv, hocr) = source(20, cross_rule, shift_hocr);
++            assert!(group(&grids, &tsv, &hocr, (160, 160), 50.0, 1).is_none());
++        }
++    }
++}
+diff --git a/crates/xberg/src/ocr/processor/execution/tests.rs b/crates/xberg/src/ocr/processor/execution/tests.rs
+index 289c3b673b..2bf1e88cf7 100644
+--- a/crates/xberg/src/ocr/processor/execution/tests.rs
++++ b/crates/xberg/src/ocr/processor/execution/tests.rs
+@@ -1588,6 +1588,7 @@ fn table_detection_keeps_a_small_second_value_table() {
+                     leader_raster: None,
+                 },
+                 &mut metadata,
++                None,
+             )
+             .expect("synthetic table detection");
+         assert_eq!(detected.tables.len(), expected_count, "{last_word}");
+@@ -1635,6 +1636,7 @@ async fn stopped_table_detection_skips_the_words_and_records_the_partial_page()
+                     leader_raster: None,
+                 },
+                 &mut metadata,
++                None,
+             )
+             .expect("a stop is not an error")
+     })
+@@ -1691,6 +1693,7 @@ async fn table_detection_stops_between_regions() {
+                     leader_raster: None,
+                 },
+                 &mut metadata,
++                None,
+                 &stopped,
+             )
+             .expect("a stop is not an error")
+diff --git a/crates/xberg/src/ocr/tesseract_backend.rs b/crates/xberg/src/ocr/tesseract_backend.rs
+index ab5562234d..f005528809 100644
+--- a/crates/xberg/src/ocr/tesseract_backend.rs
++++ b/crates/xberg/src/ocr/tesseract_backend.rs
+@@ -644,6 +644,8 @@ impl OcrInput {
+                 pixels: raster.rgb(),
+                 width: raster.width(),
+                 height: raster.height(),
++                #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++                ruled_grid_hint: raster.ruled_grid_hint.as_ref(),
+             }),
+         }
+     }
+diff --git a/crates/xberg/src/pdf/render.rs b/crates/xberg/src/pdf/render.rs
+index c8e89e62db..754d7a5e74 100644
+--- a/crates/xberg/src/pdf/render.rs
++++ b/crates/xberg/src/pdf/render.rs
+@@ -744,6 +744,9 @@ fn layout_media_matches_renderer(
+             .is_ok_and(|info| info.media_box == xberg_native_pdf::geometry::Rect::new(left, bottom, width, height))
+ }
+ 
++#[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++pub(crate) mod ruled_grid_hint;
++
+ #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+ #[derive(Debug, Clone, Copy)]
+ pub(crate) struct OcrRasterDpi {
+diff --git a/crates/xberg/src/pdf/render/ruled_grid_hint.rs b/crates/xberg/src/pdf/render/ruled_grid_hint.rs
+new file mode 100644
+index 0000000000..9b69c065d7
+--- /dev/null
++++ b/crates/xberg/src/pdf/render/ruled_grid_hint.rs
+@@ -0,0 +1,128 @@
++//! Provisional ruled grids tied to the source pixels of a whole-page PDF raster.
++
++use super::OcrRasterDpi;
++use crate::security::SecurityLimits;
++use xberg_native_pdf::{PdfDocument, geometry::Rect};
++
++const MAX_PATH_SCAN_BYTES: usize = 2 * 1024 * 1024;
++const MAX_PATH_SCAN_OPERATORS: usize = 64_000;
++
++#[derive(Debug)]
++pub(crate) struct RuledGridRasterHint {
++    dimensions: (u32, u32),
++    dpi: u32,
++    grids: Vec<[Vec<f32>; 2]>,
++}
++
++impl RuledGridRasterHint {
++    pub(crate) fn grids_for(&self, dimensions: (u32, u32)) -> Option<&[[Vec<f32>; 2]]> {
++        (self.dimensions == dimensions).then_some(self.grids.as_slice())
++    }
++
++    pub(crate) fn dpi(&self) -> u32 {
++        self.dpi
++    }
++}
++
++pub(crate) fn from_full_page(
++    doc: &PdfDocument,
++    page_index: usize,
++    applied_rotation: u32,
++    dimensions: (u32, u32),
++    dpi: OcrRasterDpi,
++    security_limits: &SecurityLimits,
++) -> Option<RuledGridRasterHint> {
++    if applied_rotation != 0 || crate::core::extractor::cacheability::ocr_stop_requested() {
++        return None;
++    }
++    let page = doc.get_page_info(page_index).ok()?;
++    if page.rotation != 0 || page.crop_box.is_some() {
++        return None;
++    }
++    let frame = whole_page_frame(page.media_box, dimensions, dpi.actual)?;
++    let byte_limit = MAX_PATH_SCAN_BYTES.min(security_limits.max_content_size);
++    let paths = doc
++        .extract_bounded_page_local_paths(page_index, byte_limit, MAX_PATH_SCAN_OPERATORS)
++        .ok()?;
++    if crate::core::extractor::cacheability::ocr_stop_requested() {
++        return None;
++    }
++    let tracks = PdfDocument::provisional_ruled_grid_tracks(&paths)?;
++    let grids = tracks
++        .into_iter()
++        .map(|grid| frame.project(grid))
++        .collect::<Option<_>>()?;
++    Some(RuledGridRasterHint {
++        dimensions,
++        dpi: dpi.actual,
++        grids,
++    })
++}
++
++struct WholePageFrame {
++    scale: f32,
++    wide: f32,
++    tall: f32,
++}
++
++fn whole_page_frame(media: Rect, dimensions: (u32, u32), dpi: u32) -> Option<WholePageFrame> {
++    if media.x != 0.0 || media.y != 0.0 || dpi == 0 {
++        return None;
++    }
++    let scale = dpi as f32 / 72.0;
++    let (wide, tall) = (media.width * scale, media.height * scale);
++    if ![wide, tall].into_iter().all(|edge| edge.is_finite() && edge > 0.0)
++        || (wide.ceil() as u32, tall.ceil() as u32) != dimensions
++    {
++        return None;
++    }
++    Some(WholePageFrame { scale, wide, tall })
++}
++
++impl WholePageFrame {
++    fn project(&self, [mut x, mut y]: [Vec<f32>; 2]) -> Option<[Vec<f32>; 2]> {
++        // Match the native renderer's device transform before any OCR resizing.
++        x.iter_mut().for_each(|track| *track *= self.scale);
++        y.reverse();
++        y.iter_mut().for_each(|track| *track = self.tall - *track * self.scale);
++        let valid = |axis: &[f32], extent| {
++            axis.len() >= 3
++                && axis.iter().all(|edge| *edge > 0.0 && *edge < extent)
++                && axis.windows(2).all(|pair| pair[0] < pair[1])
++        };
++        (valid(&x, self.wide) && valid(&y, self.tall)).then_some([x, y])
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn tracks_use_the_actual_dpi_and_unrounded_vertical_origin() {
++        let media = Rect::new(0.0, 0.0, 110.0, 100.25);
++        let frame = whole_page_frame(media, (220, 201), 144).unwrap();
++        let tracks = [vec![5.0, 20.0, 45.0], vec![10.0, 20.0, 40.0]];
++        let grids = vec![frame.project(tracks).unwrap()];
++        assert_eq!(grids[0], [vec![10.0, 40.0, 90.0], vec![120.5, 160.5, 180.5]]);
++        let hint = RuledGridRasterHint {
++            dimensions: (220, 201),
++            dpi: 144,
++            grids,
++        };
++        assert_eq!(hint.grids_for((220, 201)).unwrap().len(), 1);
++        assert!(hint.grids_for((220, 200)).is_none());
++    }
++
++    #[test]
++    fn different_raster_extent_and_shifted_origin_refuse_projection() {
++        assert!(whole_page_frame(Rect::new(0.0, 0.0, 110.0, 100.25), (220, 200), 144).is_none());
++        assert!(whole_page_frame(Rect::new(0.5, 0.0, 110.0, 100.25), (220, 201), 144).is_none());
++        let frame = whole_page_frame(Rect::new(0.0, 0.0, 110.0, 100.25), (220, 201), 144).unwrap();
++        assert!(
++            frame
++                .project([vec![-1.0, 20.0, 45.0], vec![10.0, 20.0, 40.0]])
++                .is_none()
++        );
++    }
++}
+diff --git a/crates/xberg/src/plugins/ocr.rs b/crates/xberg/src/plugins/ocr.rs
+index 0b81d5d85f..ab7d55a64b 100644
+--- a/crates/xberg/src/plugins/ocr.rs
++++ b/crates/xberg/src/plugins/ocr.rs
+@@ -47,6 +47,8 @@ pub struct OcrRaster {
+     width: u32,
+     height: u32,
+     png: std::sync::OnceLock<Arc<Vec<u8>>>,
++    #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++    pub(crate) ruled_grid_hint: Option<crate::pdf::render::ruled_grid_hint::RuledGridRasterHint>,
+ }
+ 
+ /// Width and height from a PNG's signature and leading IHDR chunk, without decoding.
+@@ -87,6 +89,8 @@ impl OcrRaster {
+             width,
+             height,
+             png: std::sync::OnceLock::new(),
++            #[cfg(all(ocr_native, feature = "pdf", feature = "tokio-runtime"))]
++            ruled_grid_hint: None,
+         })
+     }
+ 
