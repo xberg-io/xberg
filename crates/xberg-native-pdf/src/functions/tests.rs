@@ -229,7 +229,8 @@ fn negative_number_literal() {
 #[test]
 fn plrm_examples() {
     // (program_bytes, inputs, expected_outputs, description) ~keep
-    let cases: &[(&[u8], &[f64], &[f64], &str)] = &[
+    type CalculatorExample = (&'static [u8], &'static [f64], &'static [f64], &'static str);
+    let cases: &[CalculatorExample] = &[
         (b"{ atan }", &[-100.0, 0.0], &[270.0], "atan negative-num zero-den"),
         (b"{ atan }", &[-1.0, -1.0], &[225.0], "atan third quadrant"),
         (b"{ atan }", &[0.0, 1.0], &[0.0], "atan first axis"),
