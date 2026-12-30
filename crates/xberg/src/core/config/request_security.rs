@@ -407,14 +407,14 @@ pub(crate) fn resolve_caller_extraction_config(
 /// [`check_caller_llm_stages`]. MCP over stdio runs as the operator and skips it.
 /// `allow_env_credentials` is `ServerConfig::allow_caller_llm_env_credentials` on a server.
 ///
-/// Such a caller also picks what the crawler fetches, so the operator's target-site credentials and
-/// header policy are left out: only the caller's own apply.
+/// Such a caller also picks what the crawler fetches, so the operator's target-site credentials,
+/// header policy and persistent browser state are left out.
 pub(crate) fn resolve_remote_caller_extraction_config(
     operator: &super::ExtractionConfig,
     caller: Option<&Value>,
     allow_env_credentials: bool,
 ) -> Result<super::ExtractionConfig, PolicyError> {
-    let operator = &without_crawl_credentials(operator);
+    let operator = &without_crawl_session_state(operator);
     let effective = resolve_caller_extraction_config(operator, caller)?;
     if caller.is_some() {
         check_caller_llm_stages(
@@ -426,9 +426,9 @@ pub(crate) fn resolve_remote_caller_extraction_config(
     Ok(effective)
 }
 
-/// `operator` without the crawl settings that authenticate to a target site. Remove them before the
-/// merge, which would otherwise keep the operator's entries beside the caller's.
-fn without_crawl_credentials(operator: &super::ExtractionConfig) -> super::ExtractionConfig {
+/// Clear target-site credentials and state on the operator baseline used for both the merge and
+/// egress adoption, so adoption cannot restore a persistent browser profile or session.
+fn without_crawl_session_state(operator: &super::ExtractionConfig) -> super::ExtractionConfig {
     #[cfg_attr(not(feature = "url-config-types"), allow(unused_mut))]
     let mut operator = operator.clone();
     #[cfg(feature = "url-config-types")]
@@ -437,6 +437,26 @@ fn without_crawl_credentials(operator: &super::ExtractionConfig) -> super::Extra
         crawl.auth = None;
         crawl.custom_headers.clear();
         crawl.subdomain_header_allowlist.clear();
+        crawl.browser_profile = None;
+        crawl.save_browser_profile = false;
+        crawl.browser.session_affinity = false;
+        crawl.browser.endpoint = None;
+        crawl.browser.chrome_args.retain(|arg| {
+            let switch = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+            !matches!(
+                switch,
+                "--user-data-dir"
+                    | "--profile-directory"
+                    | "--load-extension"
+                    | "--disable-extensions-except"
+                    | "--load-and-launch-app"
+            )
+        });
+        #[cfg(feature = "url-ingestion-browser")]
+        {
+            crawl.browser_pool = None;
+            crawl.browser_session_pool = None;
+        }
     }
     operator
 }

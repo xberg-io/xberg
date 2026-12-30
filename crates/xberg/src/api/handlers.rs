@@ -2432,8 +2432,8 @@ mod tests {
             actual.proxy.as_ref().map(|proxy| proxy.url.as_str()),
             expected.proxy.as_ref().map(|proxy| proxy.url.as_str())
         );
-        assert_eq!(actual.browser.endpoint, expected.browser.endpoint);
-        assert_eq!(actual.browser.session_affinity, expected.browser.session_affinity);
+        assert!(actual.browser.endpoint.is_none());
+        assert!(!actual.browser.session_affinity);
         assert_eq!(actual.document_output_dir, expected.document_output_dir);
         assert_eq!(actual.warc_output, expected.warc_output);
     }

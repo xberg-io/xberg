@@ -1010,6 +1010,96 @@ fn should_leave_the_operators_crawl_credentials_out_of_a_remote_callers_config()
     assert_eq!(local.url.crawl.custom_headers.len(), 1);
 }
 
+#[cfg(feature = "url-config-types")]
+#[test]
+fn should_isolate_operator_browser_state_for_remote_crawls() {
+    let mut operator = ExtractionConfig::default();
+    let crawl = &mut operator.url.crawl;
+    crawl.browser_profile = Some("operator-profile".to_string());
+    crawl.save_browser_profile = true;
+    crawl.browser.session_affinity = true;
+    crawl.ssrf.scheme_allowlist = vec!["https".to_string()];
+    crawl.max_redirects = 2;
+    crawl.proxy = Some(crawlberg::ProxyConfig {
+        url: "http://proxy.example.invalid:8080".to_string(),
+        username: None,
+        password: None,
+    });
+    crawl.browser.proxy = Some(crawlberg::ProxyConfig {
+        url: "http://browser-proxy.example.invalid:8080".to_string(),
+        username: None,
+        password: None,
+    });
+    crawl.browser.endpoint = Some("ws://browser.example.invalid/devtools".to_string());
+    crawl.browser.chrome_args = vec![
+        "--lang=en-US".to_string(),
+        "--profile-directory=Office".to_string(),
+        "--load-extension=office-extension".to_string(),
+    ];
+    #[cfg(feature = "url-ingestion-browser")]
+    {
+        crawl.browser_pool = Some(crawlberg::BrowserPool::new(crawlberg::BrowserPoolConfig {
+            browser_endpoint: crawl.browser.endpoint.clone(),
+            ..Default::default()
+        }));
+        crawl.browser_session_pool = Some(std::sync::Arc::new(crawlberg::BrowserSessionPool::new()));
+    }
+
+    let request = json!({"url": {"crawl": {"max_depth": 2}}});
+    for caller in [None, Some(&request)] {
+        let effective = super::resolve_remote_caller_extraction_config(&operator, caller, false)
+            .expect("remote caller config resolves");
+        let mut override_json = json!({"url": {"crawl": {"max_depth": 1}}});
+        super::merge_caller_input_override(&effective, &mut override_json).expect("input override merges");
+        let mut input: FileExtractionConfig = serde_json::from_value(override_json).expect("input override resolves");
+        super::adopt_file_operator_policy(&mut input, &effective);
+        let input_config = effective.with_file_overrides(&input);
+
+        assert_eq!(input_config.url.crawl.max_depth, Some(1));
+        for crawl in [&effective.url.crawl, &input_config.url.crawl] {
+            assert!(crawl.browser_profile.is_none());
+            assert!(!crawl.save_browser_profile);
+            assert!(!crawl.browser.session_affinity);
+            assert!(crawl.browser.endpoint.is_none());
+            assert_eq!(crawl.browser.chrome_args, ["--lang=en-US"]);
+            #[cfg(feature = "url-ingestion-browser")]
+            {
+                assert!(crawl.browser_pool.is_none());
+                assert!(crawl.browser_session_pool.is_none());
+            }
+            assert_eq!(crawl.ssrf.scheme_allowlist, operator.url.crawl.ssrf.scheme_allowlist);
+            assert_eq!(crawl.max_redirects, operator.url.crawl.max_redirects);
+            assert_eq!(
+                crawl.proxy.as_ref().map(|proxy| proxy.url.as_str()),
+                Some("http://proxy.example.invalid:8080")
+            );
+            assert_eq!(
+                crawl.browser.proxy.as_ref().map(|proxy| proxy.url.as_str()),
+                Some("http://browser-proxy.example.invalid:8080")
+            );
+        }
+    }
+
+    let local = super::resolve_caller_extraction_config(&operator, None).expect("trusted caller config resolves");
+    let crawl = &local.url.crawl;
+    assert_eq!(crawl.browser_profile.as_deref(), Some("operator-profile"));
+    assert!(crawl.save_browser_profile);
+    assert!(crawl.browser.session_affinity);
+    assert_eq!(crawl.browser.endpoint, operator.url.crawl.browser.endpoint);
+    assert_eq!(crawl.browser.chrome_args, operator.url.crawl.browser.chrome_args);
+    #[cfg(feature = "url-ingestion-browser")]
+    {
+        assert!(std::sync::Arc::ptr_eq(
+            crawl.browser_pool.as_ref().unwrap(),
+            operator.url.crawl.browser_pool.as_ref().unwrap()
+        ));
+        assert!(std::sync::Arc::ptr_eq(
+            crawl.browser_session_pool.as_ref().unwrap(),
+            operator.url.crawl.browser_session_pool.as_ref().unwrap()
+        ));
+    }
+}
+
 #[cfg(feature = "api-compat")]
 #[test]
 fn should_recognise_every_config_setting_by_name() {
