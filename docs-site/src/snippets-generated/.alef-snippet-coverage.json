@@ -2548,7 +2548,7 @@
       "target": "c",
       "session": "c",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -4228,7 +4228,7 @@
       "target": "csharp",
       "session": "csharp",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -5896,7 +5896,7 @@
       "target": "dart",
       "session": "dart",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -7552,7 +7552,7 @@
       "target": "elixir",
       "session": "elixir",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -9232,7 +9232,7 @@
       "target": "go",
       "session": "go",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -10912,7 +10912,7 @@
       "target": "java",
       "session": "java",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -12592,7 +12592,7 @@
       "target": "kotlin_android",
       "session": "kotlin_android",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -14248,7 +14248,7 @@
       "target": "php",
       "session": "php",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -15928,7 +15928,7 @@
       "target": "python",
       "session": "python",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -17608,7 +17608,7 @@
       "target": "ruby",
       "session": "ruby",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -19396,7 +19396,7 @@
         "crate:serde_json",
         "crate:tokio"
       ],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -21412,7 +21412,7 @@
       "target": "swift",
       "session": "swift",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -23068,7 +23068,7 @@
       "target": "node",
       "session": "node",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -24652,7 +24652,7 @@
       "target": "wasm",
       "session": "wasm",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
@@ -26308,7 +26308,7 @@
       "target": "zig",
       "session": "zig",
       "requires": [],
-      "side_effect": "server"
+      "side_effect": "safe"
     },
     {
       "key": {
