@@ -661,7 +661,6 @@ impl PageOcrContext<'_> {
                 native_render: lazy_pdf_render_state.as_ref(),
                 page_idx,
                 page_index_offset,
-                document_page_idx,
                 document_page_number,
                 detached_page,
                 has_xobject_document: xobject_document.is_some(),
@@ -1871,7 +1870,6 @@ struct PrimaryTableFrame<'a> {
     native_render: Option<&'a rendering::FullPdfRenderState>,
     page_idx: usize,
     page_index_offset: usize,
-    document_page_idx: usize,
     document_page_number: u32,
     detached_page: Option<DetachedOcrPage<'a>>,
     has_xobject_document: bool,
@@ -1906,7 +1904,7 @@ fn prepare_primary_tables(
         detached_mixed_frame::place_table_in_render(
             ocr_result,
             frame.render_raster,
-            page_dimensions_pt(source.document, frame.document_page_idx),
+            page_dimensions_pt(source.document, frame.page_index_offset + frame.page_idx),
         )
     } else {
         None
