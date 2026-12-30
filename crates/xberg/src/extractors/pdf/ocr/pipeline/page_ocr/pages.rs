@@ -470,12 +470,13 @@ impl PageOcrContext<'_> {
             }
             if let Some((additions, leading)) = additions {
                 let before = ocr_result.content.len();
-                if let Some(rows) = super::layer_token_recovery::apply_minority_khmer(
-                    &mut ocr_result,
+                let plan = super::layer_token_recovery::plan_minority_khmer_edits(
+                    &ocr_result,
                     &additions,
                     leading,
                     limits.cancelled,
-                ) {
+                );
+                if let Some(rows) = plan.apply(&mut ocr_result) {
                     leading_khmer_rows.insert(page_idx, rows);
                 }
                 if detached_page.is_some() && ocr_result.content.len() > before {

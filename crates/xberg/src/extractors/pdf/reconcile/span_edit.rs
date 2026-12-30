@@ -1,11 +1,11 @@
 //! Edits a recovery pass asks for in a read. The pass decides them without changing the read, and
 //! they are applied in the order given, and each range indexes its surface at that point. ~keep
 
-use crate::types::internal::{ElementKind, InternalDocument};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{BoundingBox, ExtractedDocument, OcrElement};
 use std::ops::Range;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(in crate::extractors::pdf) enum SpanEdit {
     /// Replace a byte range of the plain text.
     Text { range: Range<usize>, replacement: String },
@@ -14,6 +14,11 @@ pub(in crate::extractors::pdf) enum SpanEdit {
         element: usize,
         range: Range<usize>,
         replacement: String,
+    },
+    /// Insert a structured element at its reading position.
+    InsertElement {
+        index: usize,
+        element: Box<InternalElement>,
     },
     /// Replace a range of the OCR elements of the read.
     WordRange {
@@ -144,6 +149,11 @@ pub(in crate::extractors::pdf) fn apply(mut read: ReadSurfaces<'_>, edits: Vec<S
             } => {
                 if let Some(document) = read.document.as_deref_mut() {
                     document.elements[element].text.replace_range(range, &replacement);
+                }
+            }
+            SpanEdit::InsertElement { index, element } => {
+                if let Some(document) = read.document.as_deref_mut() {
+                    document.elements.insert(index, *element);
                 }
             }
             SpanEdit::WordRange { range, replacement } => {

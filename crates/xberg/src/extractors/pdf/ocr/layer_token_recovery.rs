@@ -3,6 +3,7 @@ use super::native_word_coverage::{
     INK_PROOF_DPI, InkProofLimits, glyph_ink_in, is_iterator_word, native_box, ocr_word_in_page_points,
     upright_media_box,
 };
+use crate::extractors::pdf::reconcile::span_edit::SpanEdit;
 use crate::types::internal::{ElementKind, InternalElement};
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
 use std::collections::HashMap;
@@ -691,7 +692,7 @@ fn add(
     let Some(insertion) = content_insertion(&read.content, text, &area) else {
         return false;
     };
-    insert_recovered_text(read, text, token, (left, top, width, height), page, (insertion, None));
+    insert_recovered_text(read, text, token, (left, top, width, height), page, insertion);
     true
 }
 
@@ -699,60 +700,106 @@ fn insert_recovered_text(
     read: &mut ExtractedDocument,
     text: &mut PageText,
     token: &str,
-    (left, top, width, height): (u32, u32, u32, u32),
+    place: (u32, u32, u32, u32),
     page: u32,
-    (insertion, structured_position): (Insertion, Option<usize>),
+    insertion: Insertion,
 ) {
-    let area = PixelBox {
+    let area = recovered_text_area(place);
+    let (offset, replacement) = insertion.replacement(token);
+    read.content.insert_str(offset, &replacement);
+    text.insert(token, area);
+    if !read.ocr_elements.is_empty() {
+        read.ocr_elements.push(recovered_word(token, place, page));
+    }
+    if let Some(document) = &mut read.ocr_internal_document {
+        let element = recovered_element(token, place, page, document.elements.len());
+        let index = reading_position(&document.elements, &area);
+        document.elements.insert(index, element);
+    }
+}
+
+fn recovered_text_area((left, top, width, height): (u32, u32, u32, u32)) -> PixelBox {
+    PixelBox {
         left: i64::from(left),
         top: i64::from(top),
         right: i64::from(left + width),
         bottom: i64::from(top + height),
-    };
-    insertion.apply(&mut read.content, token);
-    text.insert(token, area);
-    let geometry = OcrBoundingGeometry::Rectangle {
+    }
+}
+
+fn recovered_text_edits(
+    read: &ExtractedDocument,
+    token: &str,
+    place: (u32, u32, u32, u32),
+    page: u32,
+    (insertion, structured_position): (Insertion, Option<usize>),
+) -> Vec<SpanEdit> {
+    let area = recovered_text_area(place);
+    let mut edits = vec![insertion.edit(token)];
+    let word_count = read.ocr_elements.len();
+    if word_count != 0 {
+        edits.push(SpanEdit::WordRange {
+            range: word_count..word_count,
+            replacement: vec![recovered_word(token, place, page)],
+        });
+    }
+    if let Some(document) = &read.ocr_internal_document {
+        let element = recovered_element(token, place, page, document.elements.len());
+        let index = structured_position.unwrap_or_else(|| reading_position(&document.elements, &area));
+        edits.push(SpanEdit::InsertElement {
+            index,
+            element: Box::new(element),
+        });
+    }
+    edits
+}
+
+fn recovered_word(token: &str, (left, top, width, height): (u32, u32, u32, u32), page: u32) -> OcrElement {
+    OcrElement {
+        text: token.to_owned(),
+        geometry: OcrBoundingGeometry::Rectangle {
+            left,
+            top,
+            width,
+            height,
+        },
+        confidence: OcrConfidence {
+            detection: None,
+            recognition: 1.0,
+        },
+        level: OcrElementLevel::Word,
+        rotation: None,
+        page_number: page,
+        parent_id: None,
+        backend_metadata: HashMap::from([("backend".to_owned(), serde_json::Value::from(RECOVERY_BACKEND))]),
+    }
+}
+
+fn recovered_element(token: &str, place: (u32, u32, u32, u32), page: u32, next_index: usize) -> InternalElement {
+    let area = recovered_text_area(place);
+    let (left, top, width, height) = place;
+    let mut element = InternalElement::text(
+        ElementKind::OcrText {
+            level: OcrElementLevel::Block,
+        },
+        token.to_owned(),
+        0,
+    )
+    .with_page(page)
+    .with_index(u32::try_from(next_index).unwrap_or(u32::MAX));
+    element.bbox = Some(crate::types::BoundingBox {
+        x0: area.left as f64,
+        y0: area.top as f64,
+        x1: area.right as f64,
+        y1: area.bottom as f64,
+    });
+    element.ocr_geometry = Some(OcrBoundingGeometry::Rectangle {
         left,
         top,
         width,
         height,
-    };
-    if !read.ocr_elements.is_empty() {
-        let elements = &mut read.ocr_elements;
-        elements.push(OcrElement {
-            text: token.to_owned(),
-            geometry: geometry.clone(),
-            confidence: OcrConfidence {
-                detection: None,
-                recognition: 1.0,
-            },
-            level: OcrElementLevel::Word,
-            rotation: None,
-            page_number: page,
-            parent_id: None,
-            backend_metadata: HashMap::from([("backend".to_owned(), serde_json::Value::from(RECOVERY_BACKEND))]),
-        });
-    }
-    if let Some(document) = read.ocr_internal_document.as_mut() {
-        let mut element = InternalElement::text(
-            ElementKind::OcrText {
-                level: OcrElementLevel::Block,
-            },
-            token.to_owned(),
-            0,
-        )
-        .with_page(page)
-        .with_index(u32::try_from(document.elements.len()).unwrap_or(u32::MAX));
-        element.bbox = Some(crate::types::BoundingBox {
-            x0: area.left as f64,
-            y0: area.top as f64,
-            x1: area.right as f64,
-            y1: area.bottom as f64,
-        });
-        element.ocr_geometry = Some(geometry);
-        let position = structured_position.unwrap_or_else(|| reading_position(&document.elements, &area));
-        document.elements.insert(position, element);
-    }
+    });
+    element
 }
 
 /// Where in the document's elements a block at `area` reads: right after the last element, in the
@@ -831,18 +878,26 @@ enum Insertion {
 }
 
 impl Insertion {
-    fn apply(&self, content: &mut String, token: &str) {
-        match *self {
-            Self::Beside { offset, after: true } => content.insert_str(offset, &format!(" {token}")),
-            Self::Beside { offset, after: false } => content.insert_str(offset, &format!("{token} ")),
+    fn edit(self, token: &str) -> SpanEdit {
+        let (offset, replacement) = self.replacement(token);
+        SpanEdit::Text {
+            range: offset..offset,
+            replacement,
+        }
+    }
+
+    fn replacement(self, token: &str) -> (usize, String) {
+        match self {
+            Self::Beside { offset, after: true } => (offset, format!(" {token}")),
+            Self::Beside { offset, after: false } => (offset, format!("{token} ")),
             Self::Block {
                 offset,
                 trailing_break: true,
-            } => content.insert_str(offset, &format!("{token}\n\n")),
+            } => (offset, format!("{token}\n\n")),
             Self::Block {
                 offset,
                 trailing_break: false,
-            } => content.insert_str(offset, &format!("\n\n{token}")),
+            } => (offset, format!("\n\n{token}")),
         }
     }
 }
@@ -931,7 +986,7 @@ use correction_edits::correct;
 
 #[path = "layer_token_recovery/minority_khmer.rs"]
 mod minority_khmer;
-pub(super) use minority_khmer::{LeadingKhmerRows, apply_minority_khmer, is_english_read, plan_minority_khmer};
+pub(super) use minority_khmer::{LeadingKhmerRows, is_english_read, plan_minority_khmer, plan_minority_khmer_edits};
 
 #[path = "layer_token_recovery/latin_rows.rs"]
 mod latin_rows;
