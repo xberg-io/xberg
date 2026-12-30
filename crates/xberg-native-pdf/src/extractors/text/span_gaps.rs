@@ -982,6 +982,19 @@ mod tests {
         }
     }
 
+    /// Only a number fills a room beside a point: the letter that starts left of the room's end
+    /// does not end the point there. Of two numbers, the left one does.
+    #[test]
+    fn cut_around_ink_takes_the_number_of_two_strings_in_one_room() {
+        let mut letter = filler(2.1, 5.0);
+        letter.text = "x".to_string();
+        let spans = cut_around(vec![points(".."), filler(10.0, 5.0), letter]);
+        assert_eq!(texts(&spans), [".", ".", "1", "x"]);
+        assert!((spans[0].bbox.width - 2.5).abs() < 0.01, "{}", spans[0].bbox.width);
+        let spans = cut_around(vec![points(".."), filler(10.0, 5.0), filler(2.1, 5.0)]);
+        assert!((spans[0].bbox.width - 2.1).abs() < 0.01, "{}", spans[0].bbox.width);
+    }
+
     #[test]
     fn cut_around_ink_keeps_ocr_layer_marks_on_every_piece() {
         let span = points("..");
