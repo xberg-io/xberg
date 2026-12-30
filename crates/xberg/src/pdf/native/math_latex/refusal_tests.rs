@@ -208,9 +208,15 @@ fn should_keep_a_left_index_and_the_index_on_its_other_side() {
     // guards the exponent the rebuild cannot see.
     assert!(
         formulas.iter().any(|formula| {
-            formula.contains("A_{1}") && formula.contains("\\sum") && formula.contains("\\frac{xn}{(n-1)!}")
+            let Some((_, right)) = formula.split_once('=') else {
+                return false;
+            };
+            right.split('+').any(|term| {
+                term.strip_prefix("A_{1}")
+                    .is_some_and(|operand| operand.contains("\\sum") && operand.contains("\\frac{xn}{(n-1)!}"))
+            })
         }),
-        "the factorial denominator is not bound to its numerator: {formulas:?}"
+        "the A1 sum and its factorial denominator are not bound to the numerator: {formulas:?}"
     );
     let snapshot = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
