@@ -66,8 +66,9 @@ struct Step {
 ///
 /// The words of a run have copies in one row or in rows beside it, all moved by the same distance. The
 /// longest run takes its copies first. A word that is in no run takes a copy
-/// at its own place, and beside a run only one that moved like the run. It takes no copy that a word
-/// which the layer lacks holds the middle of and shares more of ([`Lacked::leave`]).
+/// at its own place, and beside a run only one that moved like the run. When neither box holds the
+/// middle of the other along the row, it takes no copy that a word which the layer lacks holds the
+/// middle of and shares more of ([`Lacked::leave`]).
 ///
 /// The words of a slanted line all have the box of the line, which does not tell beside which value a
 /// sign stands. A sign takes a copy in such a box only between the same words. ~keep
