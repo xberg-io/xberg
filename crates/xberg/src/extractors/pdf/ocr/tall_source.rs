@@ -182,16 +182,8 @@ pub(super) async fn try_replace(
         optional_read_failed(&mut original.processing_warnings, "source strips", error);
     }
     let why = match recovered {
-        Some((recovered, strips))
-            if should_replace_with_source_evidence(
-                &original.content,
-                quality,
-                &recovered,
-                &thresholds,
-                dictionary_ratio_is_diagnostic(ocr),
-            ) =>
-        {
-            AcceptedReplacement {
+        Some((recovered, strips)) => {
+            let candidate = ReplacementCandidate {
                 recovered,
                 page,
                 strips,
@@ -199,11 +191,15 @@ pub(super) async fn try_replace(
                     raster,
                     clear_tables_and_formulas: read_is_illegible,
                 }),
+            };
+            if let Some(accepted) =
+                candidate.certify(original, quality, &thresholds, dictionary_ratio_is_diagnostic(ocr))
+            {
+                accepted.apply(original, config);
+                return Ok(true);
             }
-            .apply(original, config);
-            return Ok(true);
+            Unrecovered::Rejected
         }
-        Some(_) => Unrecovered::Rejected,
         None if indexed::is_indexed_rgb_scan(&attempt) => Unrecovered::IndexedRgb,
         None => source_refusal.unwrap_or(Unrecovered::Uncertified),
     };
@@ -510,9 +506,8 @@ fn recovered_bilevel_lines_are_clean(
         && recovered.worst_dictionary_invalid <= thresholds.max_ocr_output_dict_invalid_word_ratio
 }
 
-/// An accepted strip read and the changes needed to publish it. The PDF frame is
-/// recorded before replacing the read, while its processed dimensions are still available.
-struct AcceptedReplacement {
+/// A strip read and its proposed publication frame, before acceptance.
+struct ReplacementCandidate {
     recovered: TextAccumulator,
     page: usize,
     strips: usize,
@@ -524,18 +519,62 @@ struct PdfReplacementFrame {
     clear_tables_and_formulas: bool,
 }
 
+/// A certified strip read. The PDF frame is recorded before replacing the read,
+/// while its processed dimensions are still available.
+struct AcceptedReplacement(ReplacementCandidate);
+
+impl ReplacementCandidate {
+    fn certify(
+        self,
+        original: &ExtractedDocument,
+        quality: RecognitionQuality,
+        thresholds: &crate::core::config::OcrQualityThresholds,
+        dictionary_diagnostic: bool,
+    ) -> Option<AcceptedReplacement> {
+        should_replace_with_source_evidence(
+            &original.content,
+            quality,
+            &self.recovered,
+            thresholds,
+            dictionary_diagnostic,
+        )
+        .then_some(AcceptedReplacement(self))
+    }
+
+    fn certify_fresh_jpeg(
+        self,
+        thresholds: &crate::core::config::OcrQualityThresholds,
+    ) -> Option<(AcceptedReplacement, i32)> {
+        if !self.recovered.complete_source_rows
+            || self.recovered.lowest_strip_confidence < thresholds.min_ocr_mean_confidence
+            || self.recovered.worst_dictionary_invalid > thresholds.max_ocr_output_dict_invalid_word_ratio
+            || super::scoring::is_ocr_recognition_noise(&self.recovered.text, thresholds)
+        {
+            return None;
+        }
+        let psm = self.recovered.psm?;
+        Some((AcceptedReplacement(self), psm))
+    }
+}
+
 impl AcceptedReplacement {
     fn apply(self, original: &mut ExtractedDocument, config: &ExtractionConfig) {
-        if let Some(frame) = self.pdf_frame {
-            read_geometry::record_original_frame(original, frame.raster, self.page);
+        let ReplacementCandidate {
+            recovered,
+            page,
+            strips,
+            pdf_frame,
+        } = self.0;
+        if let Some(frame) = pdf_frame {
+            read_geometry::record_original_frame(original, frame.raster, page);
             if frame.clear_tables_and_formulas {
                 // The table or formula was classified from the illegible raster. ~keep
                 original.tables.clear();
                 original.formulas.clear();
             }
         }
-        apply_recovery(original, self.recovered, self.page, self.strips);
-        note_flat_structure(original, config, self.page);
+        apply_recovery(original, recovered, page, strips);
+        note_flat_structure(original, config, page);
     }
 }
 
@@ -1552,6 +1591,112 @@ mod tests {
     }
 
     #[test]
+    fn strip_candidate_rejection_leaves_the_original_untouched() {
+        let original = recognized("The original read", 90.0, 0.0, 3);
+        let candidate = ReplacementCandidate {
+            recovered: confident_recovered("The original read", 0.0, 3),
+            page: 1,
+            strips: 1,
+            pdf_frame: Some(PdfReplacementFrame {
+                raster: (450, 12000),
+                clear_tables_and_formulas: true,
+            }),
+        };
+        assert!(
+            candidate
+                .certify(
+                    &original,
+                    RecognitionQuality::from_result(&original).unwrap(),
+                    &Default::default(),
+                    true,
+                )
+                .is_none()
+        );
+        assert_eq!(original.content, "The original read");
+        assert!(
+            !original
+                .metadata
+                .additional
+                .contains_key(crate::ocr_metadata_keys::OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY)
+        );
+    }
+
+    #[test]
+    fn accepted_pdf_candidate_records_frame_before_clearing_processed_size() {
+        use crate::ocr_metadata_keys::{
+            OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+            OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY,
+        };
+
+        let mut original = recognized("The original read", 50.0, 0.0, 3);
+        original
+            .metadata
+            .additional
+            .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 154.into());
+        original
+            .metadata
+            .additional
+            .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), 4096.into());
+        let candidate = ReplacementCandidate {
+            recovered: confident_recovered("The source read has more words", 0.0, 6),
+            page: 1,
+            strips: 2,
+            pdf_frame: Some(PdfReplacementFrame {
+                raster: (450, 12000),
+                clear_tables_and_formulas: true,
+            }),
+        };
+        candidate
+            .certify(
+                &original,
+                RecognitionQuality::from_result(&original).unwrap(),
+                &Default::default(),
+                true,
+            )
+            .expect("better strip read")
+            .apply(&mut original, &ExtractionConfig::default());
+        assert_eq!(
+            original.metadata.additional[OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY],
+            serde_json::json!({
+                "page_number": 2, "rendered_width": 450, "rendered_height": 12000,
+                "processed_width": 154, "processed_height": 4096,
+            })
+        );
+        assert!(
+            !original
+                .metadata
+                .additional
+                .contains_key(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
+        );
+        assert_eq!(original.content, "The source read has more words");
+    }
+
+    #[test]
+    fn fresh_jpeg_candidate_requires_complete_confident_clean_read_and_psm() {
+        let thresholds = OcrQualityThresholds::default();
+        let candidate = |recovered| ReplacementCandidate {
+            recovered,
+            page: 0,
+            strips: 1,
+            pdf_frame: None,
+        };
+        let good = || confident_recovered("The source text is clearly readable", 0.0, 6);
+        assert!(candidate(good()).certify_fresh_jpeg(&thresholds).is_some());
+        let mut incomplete = good();
+        incomplete.complete_source_rows = false;
+        assert!(candidate(incomplete).certify_fresh_jpeg(&thresholds).is_none());
+        let mut low = good();
+        low.lowest_strip_confidence = thresholds.min_ocr_mean_confidence - 1.0;
+        assert!(candidate(low).certify_fresh_jpeg(&thresholds).is_none());
+        let mut invalid = good();
+        invalid.worst_dictionary_invalid = thresholds.max_ocr_output_dict_invalid_word_ratio + 0.01;
+        assert!(candidate(invalid).certify_fresh_jpeg(&thresholds).is_none());
+        let mut no_psm = good();
+        no_psm.psm = None;
+        assert!(candidate(no_psm).certify_fresh_jpeg(&thresholds).is_none());
+    }
+
+    #[test]
     fn accepted_recovery_updates_text_metrics_and_keeps_page_diagnostics() {
         let mut original = recognized("The clean original", 90.0, 0.1, 3);
         original.mime_type = Cow::Borrowed("application/pdf");
@@ -1576,12 +1721,19 @@ mod tests {
             RecognitionQuality::from_result(&original).unwrap(),
             &recovered
         ));
-        AcceptedReplacement {
+        ReplacementCandidate {
             recovered,
             page: 1,
             strips: 2,
             pdf_frame: None,
         }
+        .certify(
+            &original,
+            RecognitionQuality::from_result(&original).unwrap(),
+            &Default::default(),
+            true,
+        )
+        .expect("better strip read")
         .apply(
             &mut original,
             &ExtractionConfig {
