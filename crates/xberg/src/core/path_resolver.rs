@@ -79,7 +79,8 @@ pub(crate) fn resolve_image_path(base_dir: &Path, image_ref: &str) -> Option<Pat
                     if !matches!(
                         (standalone.next(), standalone.next()),
                         (Some(Component::Normal(piece)), None) if piece == name
-                    ) {
+                    ) || !is_windows_ordinary_file_name(name)
+                    {
                         return None;
                     }
                 }
@@ -90,6 +91,31 @@ pub(crate) fn resolve_image_path(base_dir: &Path, image_ref: &str) -> Option<Pat
     }
 
     Some(components.iter().collect())
+}
+
+#[cfg(windows)]
+fn is_windows_ordinary_file_name(name: &std::ffi::OsStr) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+
+    // Win32 can interpret a normal path component as a stream or a device before
+    // canonicalization can check its containment. ~keep
+    let name: Vec<_> = name.encode_wide().collect();
+    if name.contains(&u16::from(b':')) {
+        return false;
+    }
+
+    let stem = name.split(|&unit| unit == u16::from(b'.')).next().unwrap_or_default();
+    let mut stem = String::from_utf16_lossy(stem);
+    stem.make_ascii_uppercase();
+    let stem = stem.trim_end_matches(' ');
+    if matches!(stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return false;
+    }
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    !port.is_some_and(|port| {
+        let mut chars = port.chars();
+        matches!((chars.next(), chars.next()), (Some('0'..='9' | '¹' | '²' | '³'), None))
+    })
 }
 
 /// Read an image file and produce an `ExtractedImage`.
@@ -331,6 +357,26 @@ mod tests {
             resolve_image_path(base, r"my photos\unused\..\photo.png"),
             Some(base.join("my photos").join("photo.png"))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolves_only_ordinary_windows_image_names() {
+        let base = Path::new("docs");
+        for name in [
+            "photo:caption",
+            "NUL.png",
+            "aUx .png",
+            "COM0.png",
+            "LPT².png",
+            "CONIN$",
+            "CONOUT$",
+        ] {
+            assert_eq!(resolve_image_path(base, name), None, "{name}");
+        }
+        for name in ["portrait.png", "café photo.png", "LPT10.png"] {
+            assert_eq!(resolve_image_path(base, name), Some(base.join(name)), "{name}");
+        }
     }
 
     #[test]
