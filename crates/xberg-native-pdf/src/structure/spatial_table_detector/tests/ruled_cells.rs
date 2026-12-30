@@ -240,9 +240,9 @@ fn rules_running_past_the_column_rules_close_the_stub_and_last_columns() {
     let (groups, _, _) = build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
 
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].1.first().copied(), Some(45.));
-    assert_eq!(groups[0].1.last().copied(), Some(567.));
-    assert_eq!(groups[0].3, 5, "stub, three value columns and the last column");
+    assert_eq!(groups[0].xs.first().copied(), Some(45.));
+    assert_eq!(groups[0].xs.last().copied(), Some(567.));
+    assert_eq!(groups[0].num_cols, 5, "stub, three value columns and the last column");
 }
 
 /// 2026-14578 table 7: a header band drawn on its own rules closes its open stub and last columns;
@@ -371,9 +371,9 @@ fn rules_stopping_short_of_a_crossed_frame_keep_the_outer_columns() {
     let (groups, _, _) = build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
 
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
-    assert_eq!(groups[0].2, [300., 340., 380., 400.]);
-    assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
+    assert_eq!(groups[0].xs, [45., 140., 240., 340., 440., 567.]);
+    assert_eq!(groups[0].ys, [300., 340., 380., 400.]);
+    assert_eq!(groups[0].cells.len(), 15, "five columns in each of the three bands");
 }
 
 /// A page border 10pt outside a table whose rules stop short of it is crossed by a border rule
@@ -402,8 +402,8 @@ fn a_page_border_crossed_only_beside_a_column_x_is_not_a_crossed_frame() {
     let (groups, _, _) = build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
 
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].1.first().copied(), Some(45.));
-    assert_eq!(groups[0].1.last().copied(), Some(567.));
+    assert_eq!(groups[0].xs.first().copied(), Some(45.));
+    assert_eq!(groups[0].xs.last().copied(), Some(567.));
 }
 
 /// The bottom rule runs 5pt past both frame lines: it reaches the frame, so the rules that stop
@@ -426,8 +426,8 @@ fn a_rule_overhanging_the_frame_counts_as_reaching_it() {
     let (groups, _, _) = build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
 
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
-    assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
+    assert_eq!(groups[0].xs, [45., 140., 240., 340., 440., 567.]);
+    assert_eq!(groups[0].cells.len(), 15, "five columns in each of the three bands");
 }
 
 /// The rules stop 4pt inside the left frame line and run 5pt past the right one: their right
@@ -450,8 +450,8 @@ fn rules_short_of_one_frame_line_and_past_the_other_keep_the_stub() {
     let (groups, _, _) = build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
 
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].1, [45., 140., 240., 340., 440., 567.]);
-    assert_eq!(groups[0].0.len(), 15, "five columns in each of the three bands");
+    assert_eq!(groups[0].xs, [45., 140., 240., 340., 440., 567.]);
+    assert_eq!(groups[0].cells.len(), 15, "five columns in each of the three bands");
 }
 
 /// The bottom rule runs 2.5pt past the left frame line, and a short segment stands 1.5pt beyond
@@ -614,9 +614,9 @@ fn rules_stopping_short_of_an_uncrossed_frame_keep_the_outer_columns() {
     let (groups, _, _) = build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
 
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].1.first().copied(), Some(49.));
-    assert_eq!(groups[0].1.last().copied(), Some(563.));
-    assert_eq!(groups[0].3, 5, "stub, three value columns and the last column");
+    assert_eq!(groups[0].xs.first().copied(), Some(49.));
+    assert_eq!(groups[0].xs.last().copied(), Some(563.));
+    assert_eq!(groups[0].num_cols, 5, "stub, three value columns and the last column");
 }
 
 /// 2026-13845 tables 2 and 3: a year band over the value columns has its own column rules, so
@@ -660,7 +660,7 @@ fn rules_overhanging_an_empty_strip_add_no_column() {
     let (groups, _, _) = build_grid_from_lines(&lines, &spans, &horizontal_text_centers(&spans), &ruled_grid_config());
 
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].3, 3, "only the ruled value columns");
+    assert_eq!(groups[0].num_cols, 3, "only the ruled value columns");
 }
 
 #[test]
@@ -694,7 +694,7 @@ fn rules_wholly_below_every_horizontal_rule_still_project_columns() {
     ];
     let (groups, _, _) = build_grid_from_lines(&lines, &[], &[], &ruled_grid_config());
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].3, 2);
+    assert_eq!(groups[0].num_cols, 2);
 }
 
 #[test]
@@ -935,7 +935,7 @@ fn rowspan_preserves_label_once_and_rejects_outside_text() {
         start: 0.,
         end: 40.,
     }];
-    let (rows, _) =
+    let AssignedIntersectionRows { rows, .. } =
         assign_spans_to_intersection_grid(&cells, &[0., 40., 80.], &[0., 20., 40.], 2, &spans, &edges, true).unwrap();
     let texts: Vec<_> = rows.iter().flat_map(|r| &r.cells).map(|c| c.text.as_str()).collect();
     assert_eq!(texts.iter().filter(|&&t| t == "Label").count(), 1, "{texts:?}");
@@ -973,7 +973,7 @@ fn colspan_preserves_off_center_header_once() {
         start: 0.,
         end: 20.,
     }];
-    let (rows, _) =
+    let AssignedIntersectionRows { rows, .. } =
         assign_spans_to_intersection_grid(&cells, &[0., 40., 80.], &[0., 20., 40.], 2, &spans, &edges, true).unwrap();
     assert_eq!(
         rows.iter()
@@ -1068,7 +1068,7 @@ fn intersection_grid_keeps_superscripts_and_boundary_text_in_their_cells() {
         },
     ];
 
-    let (rows, _) = assign_spans_to_intersection_grid(
+    let AssignedIntersectionRows { rows, .. } = assign_spans_to_intersection_grid(
         &group_cells,
         &[0.0, 40.0, 70.0, 100.0],
         &[0.0, 20.0],
@@ -1180,8 +1180,9 @@ fn unruled_band_between_ruled_bands_is_not_cut_at_phantom_columns() {
         },
     ];
 
-    let (rows, _) = assign_spans_to_intersection_grid(&group_cells, &xs, &ys, 3, &spans, &v_edges, true)
-        .expect("synthetic grid should be valid");
+    let AssignedIntersectionRows { rows, .. } =
+        assign_spans_to_intersection_grid(&group_cells, &xs, &ys, 3, &spans, &v_edges, true)
+            .expect("synthetic grid should be valid");
 
     assert_eq!(rows.len(), 2);
     let ruled_row = &rows[0];

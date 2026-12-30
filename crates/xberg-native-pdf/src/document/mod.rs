@@ -190,6 +190,14 @@ pub(crate) use crate::cache::BoundedEntryCache;
 
 pub(crate) type ExtractorFonts = HashMap<String, Arc<crate::fonts::FontInfo>>;
 
+/// ICC profile stream and declared component count.
+type IccProjectionKey = (ObjectRef, i64);
+/// Glyph origin X, font size, snapped baseline, and raw baseline.
+pub(crate) type ScriptBaseline = (f32, f32, f32, f32);
+/// Form reference, rounded caller transform, and exact page-area bits.
+pub(crate) type FormSpansCacheKey = (ObjectRef, [i64; 6], Option<u32>);
+type PaintedRegions = Arc<Vec<crate::geometry::Rect>>;
+
 /// The resource-independent result of a placed-tag scan of one Form.
 #[derive(Clone)]
 pub(crate) struct PlacedTagSearch {
@@ -917,6 +925,9 @@ pub struct PdfDocument {
     pub(crate) visibility_expression_overruns: std::sync::atomic::AtomicU32,
     /// Objects whose failed parse became `Object::Null`; tells a corrupt object from a real null. ~keep
     corrupt_placeholders: Mutex<HashSet<ObjectRef>>,
+    /// The null that stands for an object the file does not hold. The object cache shares this one
+    /// allocation, so a null the file does hold is told apart by its address.
+    missing_object: Arc<Object>,
     /// Parsed object streams keyed by the stream reference and bounded by accounted bytes.
     object_stream_cache: Mutex<BoundedObjectStreamCache>,
     /// Bounded markers for streams whose aggregated recovery telemetry fired.
@@ -957,7 +968,7 @@ pub struct PdfDocument {
     /// Compiled source-profile to sRGB transforms for `/ICCBased` streams reached through
     /// single-colour projections, keyed by stream reference and declared `/N`. A failed build is
     /// cached as `None` so a bad profile is not inflated again per colour. Bounded at 64 entries. ~keep
-    icc_projection_cache: Mutex<BoundedEntryCache<(ObjectRef, i64), Option<Arc<crate::color::Transform>>>>,
+    icc_projection_cache: Mutex<BoundedEntryCache<IccProjectionKey, Option<Arc<crate::color::Transform>>>>,
     /// Embedded profiles and their transforms, shared by the renderer and the images it and the
     /// extractor decode. Behind an `Arc` so an image can keep it after the call that built it.
     pub(crate) icc_cache: Arc<crate::color::DocumentIccCache>,
@@ -1048,7 +1059,7 @@ pub struct PdfDocument {
     pub(crate) mc_actualtext_mcids: Mutex<HashMap<usize, HashSet<u32>>>,
     /// Per page, the raw baselines of the script spans its last flattened-geometry read
     /// snapped onto their bases (`PdfDocument::flattened_script_baselines`).
-    pub(crate) script_baselines: Mutex<HashMap<usize, Vec<(f32, f32, f32, f32)>>>,
+    pub(crate) script_baselines: Mutex<HashMap<usize, Vec<ScriptBaseline>>>,
     /// `Table` structure elements bucketed by page, built once via
     /// `find_table_elements_all_pages_shared` (one tree walk) so the converter
     /// table path does an O(1) lookup instead of walking the tree per page.
@@ -1129,7 +1140,7 @@ pub struct PdfDocument {
     /// bits used by the figure/wrapper clipping policy. A hit also requires the
     /// same inherited font scope, since it can supply glyph mappings.
     /// Bounded at [`DEFAULT_XOBJECT_CACHE_MAX_ENTRIES`] entries with FIFO eviction.
-    pub(crate) xobject_spans_cache: Mutex<BoundedEntryCache<(ObjectRef, [i64; 6], Option<u32>), CachedFormSpans>>,
+    pub(crate) xobject_spans_cache: Mutex<BoundedEntryCache<FormSpansCacheKey, CachedFormSpans>>,
     /// Cache of extracted images from Form XObjects (keyed by ObjectRef).
     /// Images are stored without CTM applied — caller applies its own CTM.
     /// Bounded at [`DEFAULT_XOBJECT_CACHE_MAX_ENTRIES`] entries with FIFO eviction.
@@ -1168,7 +1179,7 @@ pub struct PdfDocument {
     /// Painted regions of the last pages a white-text drop read
     /// (`PdfDocument::painted_regions`). `None` outside
     /// `begin_page_passes`/`release_page_caches`.
-    painted_regions_cache: Mutex<Option<BoundedEntryCache<usize, Option<Arc<Vec<crate::geometry::Rect>>>>>>,
+    painted_regions_cache: Mutex<Option<BoundedEntryCache<usize, Option<PaintedRegions>>>>,
     /// Keep white text over unpainted page area instead of dropping it
     /// (`PdfDocument::set_keep_white_text`).
     keep_white_text: AtomicBool,

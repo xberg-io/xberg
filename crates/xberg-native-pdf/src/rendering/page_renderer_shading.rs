@@ -1,12 +1,13 @@
 //! Axial and radial shading rasterization and clipping.
 
-use super::function_eval::{evaluate_pdf_function_at, shading_gradient_stops};
+use super::function_eval::{ResolvedGradientStop, evaluate_pdf_function_at, shading_gradient_stops};
 use super::smask_transfer::obj_to_f32;
 use super::{PageRenderer, SHADING_TRACE_TARGET, intersect_with_inherited};
 use crate::content::graphics_state::GraphicsState;
 use crate::document::PdfDocument;
 use crate::error::Result;
 use crate::object::Object;
+use crate::rendering::mesh_shading::{MeshShadingSource, render_mesh_shading};
 use crate::rendering::{device_bounds_miss_pixmap, device_bounds_rasterizable, guarded_mask_fill_path};
 use std::collections::HashMap;
 use tiny_skia::{PathBuilder, Pixmap, Transform};
@@ -162,13 +163,15 @@ impl PageRenderer {
                     let cs = resolved_cs.as_ref()?;
                     self.pipeline_resolve_components(doc, &self.color_spaces, cs, comps, gs.fill_alpha)
                 };
-                crate::rendering::mesh_shading::render_mesh_shading(
+                render_mesh_shading(
                     pixmap,
-                    &shading,
-                    shading_obj,
-                    shading_type,
+                    MeshShadingSource {
+                        dictionary: &shading,
+                        object: shading_obj,
+                        shading_type,
+                        document: doc,
+                    },
                     transform,
-                    doc,
                     clip_mask,
                     &resolve_color,
                 )
@@ -198,7 +201,7 @@ impl PageRenderer {
         shading: &std::collections::HashMap<String, Object>,
         gs: &GraphicsState,
         doc: &PdfDocument,
-    ) -> Option<Vec<(f32, (f32, f32, f32, f32))>> {
+    ) -> Option<Vec<ResolvedGradientStop>> {
         // The shading dict's `/ColorSpace` can be a Name (DeviceRGB,
         // CS1, ...) or an inline Array ([/Separation ... funcRef]).
         // Resolve indirect references so the helper sees the final
@@ -237,14 +240,14 @@ impl PageRenderer {
         let func_obj = shading.get("Function")?;
         let resolved_func = doc.resolve_object(func_obj).ok()?;
         const STOPS: usize = 33;
-        let mut stops: Vec<(f32, (f32, f32, f32, f32))> = Vec::with_capacity(STOPS);
+        let mut stops = Vec::with_capacity(STOPS);
         for i in 0..STOPS {
             let t = i as f32 / (STOPS - 1) as f32;
             let x = domain0 + (domain1 - domain0) * t;
             let comps = evaluate_pdf_function_at(doc, &resolved_func, x, 0)?;
             let rgba =
                 self.pipeline_resolve_components(doc, &self.color_spaces, &resolved_cs, &comps, gs.fill_alpha)?;
-            stops.push((t, rgba));
+            stops.push(ResolvedGradientStop { position: t, rgba });
         }
         Some(stops)
     }
@@ -265,7 +268,7 @@ impl PageRenderer {
         transform: Transform,
         gs: &GraphicsState,
         clip_mask: Option<&tiny_skia::Mask>,
-        resolved_endpoints: Option<Vec<(f32, (f32, f32, f32, f32))>>,
+        resolved_endpoints: Option<Vec<ResolvedGradientStop>>,
     ) -> Result<()> {
         let coords = shading.get("Coords").and_then(|o| o.as_array());
         let coords = match coords {
@@ -375,7 +378,7 @@ impl PageRenderer {
         transform: Transform,
         gs: &GraphicsState,
         clip_mask: Option<&tiny_skia::Mask>,
-        resolved_endpoints: Option<Vec<(f32, (f32, f32, f32, f32))>>,
+        resolved_endpoints: Option<Vec<ResolvedGradientStop>>,
     ) -> Result<()> {
         let coords = shading.get("Coords").and_then(|o| o.as_array());
         let coords = match coords {

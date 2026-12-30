@@ -501,12 +501,7 @@ fn convert_ocr_table(
     table: crate::types::OcrTable,
     reads: &mut [Option<crate::types::OcrTableRead>],
 ) -> crate::types::Table {
-    let bounding_box = table.bounding_box.map(|bbox| crate::types::BoundingBox {
-        x0: bbox.left as f64,
-        y0: bbox.top as f64,
-        x1: bbox.right as f64,
-        y1: bbox.bottom as f64,
-    });
+    let bounding_box = table.bounding_box.map(crate::ocr::table::pixel_table_bbox);
     let columns = table.cells.first().cloned();
     crate::types::Table {
         cells: table.cells,
@@ -862,12 +857,10 @@ impl TesseractBackend {
                 language: resolved_language,
                 psm: tess_config.psm as i32,
                 output_format: tess_config.output_format.clone(),
-                table_count: ocr_result.tables.len() as u32,
-                table_rows: ocr_result.tables.first().map(|t| t.cells.len() as u32),
-                table_cols: ocr_result
-                    .tables
-                    .first()
-                    .and_then(|t| t.cells.first().map(|row| row.len() as u32)),
+                ..crate::ocr_metadata_keys::table_grid_metadata(
+                    ocr_result.tables.len() as u32,
+                    ocr_result.tables.first().map(|table| table.cells.as_slice()),
+                )
             })),
             output_format: pre_formatted,
             image_preprocessing,
@@ -888,6 +881,7 @@ impl TesseractBackend {
             ocr_elements: ocr_elements.unwrap_or_default(),
             ocr_internal_document: ocr_result.internal_document,
             raw_ocr_source_frame: ocr_result.raw_ocr_source_frame,
+            ocr_read_receipt: ocr_result.read_receipt,
             retained_hocr_read: ocr_result.retained_hocr_read,
             processing_warnings,
             ..Default::default()
@@ -1002,12 +996,10 @@ impl OcrBackend for TesseractBackend {
                 language: resolved_language,
                 psm: tess_config.psm as i32,
                 output_format: tess_config.output_format.clone(),
-                table_count: ocr_result.tables.len() as u32,
-                table_rows: ocr_result.tables.first().map(|t| t.cells.len() as u32),
-                table_cols: ocr_result
-                    .tables
-                    .first()
-                    .and_then(|t| t.cells.first().map(|row| row.len() as u32)),
+                ..crate::ocr_metadata_keys::table_grid_metadata(
+                    ocr_result.tables.len() as u32,
+                    ocr_result.tables.first().map(|table| table.cells.as_slice()),
+                )
             })),
             output_format: pre_formatted,
             image_preprocessing,
@@ -1737,17 +1729,13 @@ mod tests {
         );
     }
 
-    /// Real `eng.traineddata` bytes without the `bundle-tessdata-eng` feature.
-    ///
-    /// `xberg-tesseract`'s build script downloads and caches real `eng.traineddata` into
-    /// its own `OUT_DIR` unconditionally (`crates/xberg-tesseract/build.rs`), regardless of
-    /// `bundle-tessdata-eng`; that feature only controls whether the bytes are ALSO embedded
-    /// into the binary via `include_bytes!`. Building `xberg` with `pdf`/`ocr` builds
-    /// `xberg-tesseract` first, so its `OUT_DIR` is a sibling of this crate's own `OUT_DIR`
-    /// under `target/<profile>/build/` by the time this test runs. Returns `None`, rather
-    /// than panicking, when that layout assumption does not hold, so the test can skip
-    /// cleanly instead of failing for an environment reason unrelated to the fix.
-    fn real_eng_traineddata_bytes_from_sibling_build_dir() -> Option<Vec<u8>> {
+    /// Use the bundled English model when available, or look for it in the sibling
+    /// Tesseract build output when running without `bundle-tessdata-eng`.
+    fn real_eng_traineddata_bytes() -> Option<Vec<u8>> {
+        if let Some(bytes) = xberg_tesseract::bundled_eng_traineddata() {
+            return Some(bytes.to_vec());
+        }
+
         let this_out_dir = std::path::PathBuf::from(env!("OUT_DIR"));
         let build_dir = this_out_dir.parent()?.parent()?;
         let mut entries: Vec<_> = std::fs::read_dir(build_dir).ok()?.filter_map(|e| e.ok()).collect();
@@ -1765,16 +1753,11 @@ mod tests {
         None
     }
 
-    // The regression test above only runs under `bundle-tessdata-eng`, which is never
-    // enabled outside wasm32 builds (`crates/xberg-tesseract/Cargo.toml`), so it protects
-    // nothing in the feature set that actually ships (`pdf,ocr`, no bundle gate). This is
-    // the same assertion against the same realistic `XBERG_CACHE_DIR/tessdata` fixture, but
-    // sourcing real `eng.traineddata` bytes the way described above instead of through the
-    // bundled feature, so it runs and protects the shipping path. See GH#1671.
+    /// GH#1671: exercise the same cache directory lookup with or without the bundle feature.
     #[test]
     fn query_available_languages_resolves_the_same_tessdata_directory_the_real_job_uses_under_pdf_ocr() {
-        let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
+        let Some(eng_bytes) = real_eng_traineddata_bytes() else {
+            require_or_skip_tessdata("eng.traineddata from the bundle or Tesseract build output");
             return;
         };
 
@@ -1815,8 +1798,8 @@ mod tests {
     /// `TessdataEnv` (GH#1846), so this needs no `#[serial]`.
     #[test]
     fn query_available_languages_prefers_the_configured_tessdata_path_over_tessdata_prefix() {
-        let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
+        let Some(eng_bytes) = real_eng_traineddata_bytes() else {
+            require_or_skip_tessdata("eng.traineddata from the bundle or Tesseract build output");
             return;
         };
 
@@ -1859,8 +1842,8 @@ mod tests {
     /// invisible to the test above (that one never populates the memo twice).
     #[test]
     fn the_language_memo_is_keyed_by_the_configured_tessdata_path() {
-        let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
+        let Some(eng_bytes) = real_eng_traineddata_bytes() else {
+            require_or_skip_tessdata("eng.traineddata from the bundle or Tesseract build output");
             return;
         };
 
@@ -1910,8 +1893,8 @@ mod tests {
     /// so no thread in this process sees the environment change.
     #[test]
     fn production_call_sites_read_tessdata_prefix_and_xberg_cache_dir() {
-        let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
+        let Some(eng_bytes) = real_eng_traineddata_bytes() else {
+            require_or_skip_tessdata("eng.traineddata from the bundle or Tesseract build output");
             return;
         };
 
@@ -3493,7 +3476,10 @@ mod probe_tests {
         set_psm(metadata, 6);
         std::fs::write(entry, rmp_serde::to_vec_named(&envelope).expect("encode OCR cache")).expect("replace metadata");
 
-        let cached = backend.process_page(png, &config).await.expect("cached OCR read");
+        let cached = backend
+            .process_page(png.clone(), &config)
+            .await
+            .expect("cached OCR read");
         assert_eq!(cached.document.content, first.document.content);
         assert_eq!(
             OcrReadReceipt::from_metadata(&cached.document.metadata),
@@ -3505,5 +3491,22 @@ mod probe_tests {
         );
         assert_eq!(cached.processed_size, Some(size));
         assert_eq!(cached.psm, Some(11));
+
+        let document = backend
+            .process_image_owned(png, &config)
+            .await
+            .expect("cached image read");
+        assert_eq!(document.content, first.document.content);
+        assert_eq!(
+            OcrReadReceipt::from_metadata(&document.metadata).processed_size,
+            Some((1, 2))
+        );
+        assert_eq!(
+            document.ocr_read_receipt,
+            Some(OcrReadReceipt {
+                processed_size: Some(size),
+                psm: Some(11),
+            })
+        );
     }
 }

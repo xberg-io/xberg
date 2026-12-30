@@ -8,9 +8,8 @@ use super::super::pipeline::ocr_config_with_page_rotation_hint;
 use super::super::tall_geometry::{StripLimits, plan_strips};
 use super::policy::standalone_unsupported_reason;
 use super::{
-    AcceptedReplacement, FIXED_WORK_BYTES, MAX_SOURCE_PIXELS, MAX_STRIPS, MAX_TILE_SIDE, RecognitionQuality, Source,
+    FIXED_WORK_BYTES, MAX_SOURCE_PIXELS, MAX_STRIPS, MAX_TILE_SIDE, RecognitionQuality, ReplacementCandidate, Source,
     StripReader, TILE_BYTES_PER_PIXEL, TextAccumulator, certified_strip_lines_in_frame, dictionary_ratio_is_diagnostic,
-    should_replace_with_source_evidence,
 };
 use crate::core::config::{ExtractionConfig, OcrConfig};
 use crate::ocr_receipt::processed_sides;
@@ -130,23 +129,17 @@ pub(crate) async fn try_replace_standalone(
         return Ok(false);
     };
     let thresholds = ocr.quality_thresholds.clone().unwrap_or_default();
-    if !should_replace_with_source_evidence(
-        &original.content,
-        quality,
-        &recovered,
-        &thresholds,
-        dictionary_ratio_is_diagnostic(ocr),
-    ) {
-        skip(original, StandaloneSkip::Rejected);
-        return Ok(false);
-    }
-    AcceptedReplacement {
+    let candidate = ReplacementCandidate {
         recovered,
         page: 0,
         strips,
         pdf_frame: None,
-    }
-    .apply(original, config);
+    };
+    let Some(accepted) = candidate.certify(original, quality, &thresholds, dictionary_ratio_is_diagnostic(ocr)) else {
+        skip(original, StandaloneSkip::Rejected);
+        return Ok(false);
+    };
+    accepted.apply(original, config);
     Ok(true)
 }
 
@@ -311,7 +304,7 @@ async fn read_strips(
         if !certified_strip_lines_in_frame(&result.document, result.processed_size, source.width, rows, ink_rows) {
             return Ok(None);
         }
-        if !output.add(result.document) {
+        if !output.add(result, reader.builtin_tesseract) {
             return Ok(None);
         }
     }
@@ -332,11 +325,7 @@ fn standalone_budget(config: &ExtractionConfig, ocr: &OcrConfig, bounds: &Standa
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-fn decode_gray(
-    bytes: &[u8],
-    (width, height): (u32, u32),
-    limits: &crate::security::SecurityLimits,
-) -> Option<Vec<u8>> {
+fn decode_gray(bytes: &[u8], (width, height): (u32, u32), limits: &crate::security::SecurityLimits) -> Option<Vec<u8>> {
     use image::ImageFormat;
     if !matches!(
         image::guess_format(bytes).ok()?,

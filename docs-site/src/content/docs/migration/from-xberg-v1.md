@@ -1709,6 +1709,7 @@ crate-root re-exports and the modules `content`, `diagnostics`, `document`, `ele
 - the modules `search`, `api`, `fdf` and `redaction`, and the redaction types that the crate root re-exported;
 - the hierarchical and synthetic-structure extractors and `converters::whitespace::cleanup_markdown`;
 - the crypto provider setter, the security policy and CBOM functions, and the certificate and write encryption handlers;
+- the internal `recovery_tally` module and its re-export from `extractors`.
 - `PdfDocument::open_with_config`.
 
 **Resource limits.** The `parser_config` module and `set_max_ops_per_stream` are replaced by `ResourceLimits`, which
@@ -1734,6 +1735,8 @@ Every rendered page now has a canvas limit (`max_canvas_edge`, `max_canvas_pixel
 
 - The modules `annotation_types` and `config` are private. Import their types from the crate root, for example
   `xberg_native_pdf::AnnotationSubtype` and `xberg_native_pdf::ExtractionProfile`.
+- The `annotations`, `outline` and `structured` modules are private. Import `Annotation`, `OutlineItem`,
+  `StructuredPage` and their related types from the crate root.
 - `Error` is `#[non_exhaustive]` and has the new variants `InvalidPageTree`, `LimitExceeded`, `NotPresent` and
   `Cancelled`. Add a wildcard arm to a `match` on it.
 - `PdfDocument::source_bytes` is a method, not a field.
@@ -1805,7 +1808,7 @@ item; the metadata moved from the third item into `data`.
 - **`xberg-cli` features:** replace `heic-dynamic` with `heic`, and `legacy-base` with `cli-base`.
 - **`paddle-ocr-types`** is removed from the features of the `xberg` crate. It did nothing since 1.x, so delete it from your
   `features` list.
-- **Rust 1.100** is the minimum supported Rust version.
+- **Rust 1.100.1** is the minimum supported Rust version.
 - **Static pdfium linking** needs `PDFIUM_STATIC_LIB_PATH` at build time and the `static` feature on your own
   `pdfium-render = "0.9.8"` dependency. Setting `PDFIUM_DYNAMIC_LIB_PATH` at build time no longer links against the
   shared library; the variable is still read at run time. A statically linked build returns `MissingDependency` if

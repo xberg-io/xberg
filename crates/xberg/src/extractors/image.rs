@@ -6583,6 +6583,12 @@ mod tests {
                 fn backend_type(&self) -> OcrBackendType {
                     OcrBackendType::Custom
                 }
+                fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+                    crate::plugins::OcrCapabilities {
+                        stock_tesseract_profile: true,
+                        ..Default::default()
+                    }
+                }
                 fn supports_language(&self, _: &str) -> bool {
                     true
                 }
@@ -7164,6 +7170,12 @@ mod tests {
         impl OcrBackend for FailingTableBackend {
             fn backend_type(&self) -> OcrBackendType {
                 OcrBackendType::Custom
+            }
+            fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+                crate::plugins::OcrCapabilities {
+                    stock_tesseract_profile: true,
+                    ..Default::default()
+                }
             }
             fn supports_language(&self, _: &str) -> bool {
                 true

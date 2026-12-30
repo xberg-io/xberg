@@ -17,11 +17,31 @@ use xberg_native_pdf::{
 };
 
 use xberg_native_pdf::{
-    content::Operator, document::parse_header, elements::ContentElement, error::Error as FacadeError,
-    extractors::TextExtractor, fonts::FontInfo, geometry::Rect, layout::TextSpan, limits::ResourceLimits as Limits,
-    object::Object, optional_content::ExcludedLayers, pipeline::TextPipeline, rendering::RenderOptions,
-    structure::StructureConverter, text::HyphenationHandler, xfa::XfaParser,
+    content::Operator,
+    diagnostics::{RenderDiagnostic, RenderDiagnosticKind, collect},
+    document::parse_header,
+    elements::ContentElement,
+    error::Error as FacadeError,
+    extractors::TextExtractor,
+    fonts::FontInfo,
+    geometry::Rect,
+    layout::TextSpan,
+    limits::ResourceLimits as Limits,
+    object::Object,
+    optional_content::ExcludedLayers,
+    pipeline::TextPipeline,
+    rendering::RenderOptions,
+    structure::StructureConverter,
+    text::HyphenationHandler,
+    xfa::XfaParser,
 };
+
+#[test]
+fn document_results_use_root_facade_types() {
+    let _: fn(&PdfDocument, usize) -> Result<Vec<Annotation>> = PdfDocument::get_annotations;
+    let _: fn(&PdfDocument) -> Result<Option<Vec<OutlineItem>>> = PdfDocument::get_outline;
+    let _: fn(&PdfDocument, usize) -> Result<StructuredPage> = PdfDocument::extract_structured;
+}
 
 #[test]
 fn default_form_depth_is_sixteen() {

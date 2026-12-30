@@ -754,8 +754,13 @@ impl FontInfo {
     ///
     /// Used by §9.10.2 Priority 3c in `decode_char_to_unicode`.
     pub(crate) fn embedded_glyph_name(&self, gid: u16) -> Option<&str> {
-        let names = self
-            .embedded_glyph_names
+        let names = self.program_glyph_names()?;
+        names.get(gid as usize).and_then(|n| n.as_deref())
+    }
+
+    /// The names behind [`Self::embedded_glyph_name`], by GID.
+    fn program_glyph_names(&self) -> Option<&Vec<Option<String>>> {
+        self.embedded_glyph_names
             .get_or_init(|| {
                 let font_data = self.embedded_font_data.as_ref()?;
                 if font_data.is_empty() {
@@ -813,8 +818,7 @@ impl FontInfo {
                 );
                 Some(out)
             })
-            .as_ref()?;
-        names.get(gid as usize).and_then(|n| n.as_deref())
+            .as_ref()
     }
 
     /// The letters of a Type0 ligature glyph that /ToUnicode leaves unmapped (GH#2664): the
@@ -4770,6 +4774,118 @@ impl FontInfo {
         None
     }
 
+    /// Whether the font is the standard Symbol or ZapfDingbats font, by its name without a subset
+    /// tag. `SymbolMT` is the name of Symbol on Windows. Only a style can follow the name, like in
+    /// `Symbol,Bold`. `Symbol-Geometric` is a different font.
+    fn is_standard_symbol_font(&self) -> bool {
+        let is_one_of = |name: &str, names: &[&str]| names.iter().any(|known| name.eq_ignore_ascii_case(known));
+        let name = super::unicode_decode::strip_subset_prefix(&self.base_font);
+        let (family, style) = name.split_once([',', '-']).unwrap_or((name, "Regular"));
+        is_one_of(family, &["Symbol", "SymbolMT", "ZapfDingbats"])
+            && is_one_of(style, &["Regular", "Bold", "Italic", "BoldItalic"])
+    }
+
+    /// The Unicode cmap of an embedded TrueType program.
+    fn unicode_cmap(&self) -> Option<&TrueTypeCMap> {
+        self.truetype_cmap().filter(|cmap| cmap.is_unicode())
+    }
+
+    /// The character that the embedded program itself gives a code. A TrueType program needs two
+    /// cmaps for this, a symbol or Mac one from the code to the glyph and a Unicode one from the
+    /// glyph to the character. A Type 1 or CFF program names the glyphs in its encoding.
+    fn embedded_program_mapping(&self, char_code: u32) -> Option<String> {
+        if self.is_truetype_font {
+            let cmap = self.unicode_cmap()?;
+            return known_character(cmap, cmap.code_to_gid(char_code as u16)?);
+        }
+        // `encoding` can't answer this. An explicit `/BaseEncoding` takes the place of the program's
+        // encoding there, and the one of a Type 1C program isn't in it. ~keep
+        let program = self.embedded_font_data.as_deref()?;
+        let code = u8::try_from(char_code).ok()?;
+        if let Some(names) = super::cff_encoding::parse_cff_encoding_names(program) {
+            // An assigned but unmappable glyph must not inherit the character of another encoding. ~keep
+            return Some(glyph_name_to_unicode_string(names.get(&code)?).unwrap_or_else(|| "\u{FFFD}".to_string()));
+        }
+        if super::type1_encoding::uses_standard_encoding(program) {
+            // A text font without an encoding of its own. ~keep
+            return if self.has_explicit_base_encoding {
+                self.pdf_encoding_mapping(char_code)
+            } else {
+                standard_encoding_lookup("StandardEncoding", code)
+            };
+        }
+        super::type1_encoding::parse_type1_encoding(program)?
+            .get(&code)
+            .map(char::to_string)
+    }
+
+    /// The character that `encoding` gives a code.
+    fn pdf_encoding_mapping(&self, char_code: u32) -> Option<String> {
+        match &self.encoding {
+            Encoding::Standard(name) => standard_encoding_lookup(name, char_code as u8),
+            Encoding::Custom(map) => self.custom_encoding_mapping(map, char_code),
+            Encoding::Identity => None,
+        }
+    }
+
+    /// Whether the embedded program is known to have a glyph for `character`, by its Unicode cmap or
+    /// by the names of its glyphs. A space can be left out of a program, since nothing is drawn.
+    fn program_has_glyph_for(&self, character: char) -> bool {
+        if character == ' ' {
+            return true;
+        }
+        let Some(program) = self.embedded_font_data.as_deref() else {
+            return false;
+        };
+        if self.is_truetype_font {
+            return TrueTypeCMap::unicode_subtable_lists(program, character);
+        }
+        if let Some(names) = self.program_glyph_names() {
+            return names
+                .iter()
+                .flatten()
+                .any(|name| glyph_name_to_unicode(name) == Some(character));
+        }
+        // The other glyph names of a Type 1 program are encrypted. ~keep
+        super::type1_encoding::parse_type1_encoding(program)
+            .is_some_and(|encoded| encoded.values().any(|&known| known == character))
+    }
+
+    /// The character of a code in a font that only has a name like Symbol or ZapfDingbats. `None`
+    /// leaves the code to `from_table`, the character of the table that the name suggests.
+    ///
+    /// The embedded program decides. An encoding that the PDF names, the table and the default
+    /// encoding count only with a character that the program has a glyph for.
+    ///
+    /// An encoding that the PDF names picks the glyph that is drawn, in a symbolic font too, so it
+    /// goes before the encoding of the program. The exception is a TrueType program with a symbol
+    /// cmap, which ignores it (§9.6.6.4).
+    fn own_layout_mapping(&self, char_code: u32, from_table: Option<char>) -> Option<String> {
+        if self.subtype == "Type0" {
+            return None;
+        }
+        let confirmed = |text: &String| {
+            let has_every_letter = text.chars().all(|character| self.program_has_glyph_for(character));
+            !text.is_empty() && (has_every_letter || ligatures_of(text).any(|glyph| self.program_has_glyph_for(glyph)))
+        };
+        let from_encoding = self.pdf_encoding_mapping(char_code).filter(confirmed);
+        let ignores_encoding = self.truetype_cmap().is_some_and(TrueTypeCMap::has_symbol_subtable);
+        if self.has_explicit_base_encoding && !ignores_encoding && from_encoding.is_some() {
+            return from_encoding;
+        }
+        if let Some(own) = self.embedded_program_mapping(char_code) {
+            return Some(own);
+        }
+        if let Some(known) = from_table.map(String::from).filter(confirmed).or(from_encoding) {
+            return Some(known);
+        }
+
+        // With only a Unicode cmap, a viewer looks up the code itself. That the code is also the number
+        // of a glyph says nothing. ~keep
+        self.unicode_cmap().filter(|cmap| !cmap.maps_codes())?;
+        char::from_u32(char_code).map(String::from).filter(confirmed)
+    }
+
     /// The built-in encoding of a symbolic Symbol or ZapfDingbats font.
     fn symbolic_font_mapping(&self, char_code: u32) -> Option<String> {
         // ==================================================================================
@@ -4788,10 +4904,25 @@ impl FontInfo {
         // outranks the predefined tables, which describe other fonts. ~keep
         if self.is_symbolic() && !self.differences_name_resolves(char_code) {
             let font_name_lower = self.base_font.to_lowercase();
+            let is_symbol = font_name_lower.contains("symbol");
+            let is_dingbats = font_name_lower.contains("zapf") || font_name_lower.contains("dingbat");
+
+            // Only the standard fonts are known to follow the tables. Another font with such a name,
+            // like Geosymbol, can have a layout of its own, so its embedded program comes first. ~keep
+            if (is_symbol || is_dingbats) && !self.is_standard_symbol_font() {
+                let from_table = if is_symbol {
+                    symbol_encoding_lookup(char_code as u8)
+                } else {
+                    zapf_dingbats_encoding_lookup(char_code as u8)
+                };
+                if let Some(own) = self.own_layout_mapping(char_code, from_table) {
+                    return Some(own);
+                }
+            }
 
             // Symbol font: Maps character codes to Greek letters and mathematical symbols
-            // Standard encoding defined in PDF spec Annex D.4 ~keep
-            if font_name_lower.contains("symbol") {
+            // Standard encoding defined in PDF spec Annex D.5 ~keep
+            if is_symbol {
                 if let Some(unicode_char) = symbol_encoding_lookup(char_code as u8) {
                     tracing::trace!(
                         "Symbolic font '{}': code 0x{:02X} → '{}' (U+{:04X}) [using Symbol encoding]",
@@ -4804,10 +4935,8 @@ impl FontInfo {
                 }
             }
             // ZapfDingbats font: Maps character codes to decorative symbols
-            // Standard encoding defined in PDF spec Annex D.5 ~keep
-            else if (font_name_lower.contains("zapf") || font_name_lower.contains("dingbat"))
-                && let Some(unicode_char) = zapf_dingbats_encoding_lookup(char_code as u8)
-            {
+            // Standard encoding defined in PDF spec Annex D.6 ~keep
+            else if is_dingbats && let Some(unicode_char) = zapf_dingbats_encoding_lookup(char_code as u8) {
                 tracing::trace!(
                     "Symbolic font '{}': code 0x{:02X} → '{}' (U+{:04X}) [using ZapfDingbats encoding]",
                     self.base_font,
@@ -5570,6 +5699,9 @@ static TEX_MATH_GLYPH_NAMES: phf::Map<&'static str, char> = phf::phf_map! {
     "emptyset" => '\u{2205}',
     "infty" => '\u{221E}',
     "nabla" => '\u{2207}',
+    "radicalbig" => '\u{221A}',
+    "summationdisplay" => '\u{2211}',
+    "integraldisplay" => '\u{222B}',
     "partial" => '\u{2202}',
     "forall" => '\u{2200}',
     "exists" => '\u{2203}',
@@ -5773,6 +5905,21 @@ pub(crate) fn glyph_name_to_unicode_string(glyph_name: &str) -> Option<String> {
     super::character_mapper::glyph_name_to_unicode(glyph_name)
 }
 
+/// The character that a Unicode cmap gives a glyph. A private use one doesn't say what the glyph is,
+/// except for the pieces of a bracket.
+fn known_character(cmap: &TrueTypeCMap, gid: u16) -> Option<String> {
+    let character = cmap.get_unicode(gid)?;
+    super::symbol_brackets::symbol_bracket(character)
+        .or_else(|| {
+            let is_private_use = matches!(
+                character,
+                '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}'
+            );
+            (!is_private_use).then_some(character)
+        })
+        .map(String::from)
+}
+
 /// AGL Unicode for the closed set of punctuation glyph names that the Item 1
 /// fix recovers (ISO 32000-1 §9.10.2(a)+(b)). Restricted deliberately to these
 /// four names — generalising to all AGL names would re-introduce regression risk
@@ -5885,6 +6032,11 @@ fn expand_ligature_char(c: char) -> Option<&'static str> {
         'ﬆ' => Some("st"),
         _ => None,
     }
+}
+
+/// The ligatures that [`expand_ligature_char`] writes as `text`.
+fn ligatures_of(text: &str) -> impl Iterator<Item = char> {
+    ('\u{FB00}'..='\u{FB06}').filter(move |&ligature| expand_ligature_char(ligature) == Some(text))
 }
 
 /// Decode a raw CJK multi-byte character code to Unicode using legacy encodings.

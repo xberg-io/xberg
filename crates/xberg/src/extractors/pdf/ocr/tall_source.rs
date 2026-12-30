@@ -7,6 +7,7 @@ use super::tall_geometry::{StripLimits, plan_strips};
 use crate::cancellation::CancellationToken;
 use crate::core::config::{ExtractionConfig, OcrConfig};
 use crate::extractors::image::optional_read_failed;
+use crate::extractors::pdf::reconcile::span_edit::{OcrSourceAnnotation, SpanEdit};
 use crate::ocr_receipt::psm_value;
 use crate::plugins::{OcrBackend, OcrPageRead, set::PluginSet};
 use crate::types::{ExtractedDocument, ProcessingWarning};
@@ -182,16 +183,8 @@ pub(super) async fn try_replace(
         optional_read_failed(&mut original.processing_warnings, "source strips", error);
     }
     let why = match recovered {
-        Some((recovered, strips))
-            if should_replace_with_source_evidence(
-                &original.content,
-                quality,
-                &recovered,
-                &thresholds,
-                dictionary_ratio_is_diagnostic(ocr),
-            ) =>
-        {
-            AcceptedReplacement {
+        Some((recovered, strips)) => {
+            let candidate = ReplacementCandidate {
                 recovered,
                 page,
                 strips,
@@ -199,11 +192,15 @@ pub(super) async fn try_replace(
                     raster,
                     clear_tables_and_formulas: read_is_illegible,
                 }),
+            };
+            if let Some(accepted) =
+                candidate.certify(original, quality, &thresholds, dictionary_ratio_is_diagnostic(ocr))
+            {
+                accepted.apply(original, config);
+                return Ok(true);
             }
-            .apply(original, config);
-            return Ok(true);
+            Unrecovered::Rejected
         }
-        Some(_) => Unrecovered::Rejected,
         None if indexed::is_indexed_rgb_scan(&attempt) => Unrecovered::IndexedRgb,
         None => source_refusal.unwrap_or(Unrecovered::Uncertified),
     };
@@ -264,10 +261,8 @@ pub(in crate::extractors::pdf) fn with_document_region_ocr_budget(
 /// the page text or the ownership inventory used by later reconciliation.
 #[derive(Default)]
 pub(super) struct AnchoredPlan {
-    insertion: Option<crate::types::internal::OcrGapInsertion>,
-    panel_order: Option<crate::types::internal::OcrPanelOrder>,
-    replacements: Option<Vec<(usize, String, String)>>,
-    read_error: Option<crate::XbergError>,
+    pub(super) edits: Vec<SpanEdit>,
+    pub(super) read_error: Option<crate::XbergError>,
 }
 
 pub(super) async fn plan_anchored_occurrences(
@@ -368,77 +363,73 @@ pub(super) async fn plan_anchored_occurrences(
         None
     };
     Ok(AnchoredPlan {
-        insertion,
-        panel_order,
-        replacements: edits,
+        edits: selected
+            .ocr_internal_document
+            .as_ref()
+            .map_or_else(Vec::new, |document| {
+                anchored_span_edits(document, insertion, panel_order, edits)
+            }),
         read_error: attempt.read_error.into_inner(),
     })
 }
 
-impl AnchoredPlan {
-    pub(super) fn apply(self, selected: &mut ExtractedDocument) {
-        let Self {
-            insertion,
-            panel_order,
-            replacements,
-            read_error,
-        } = self;
-        if let Some(insertion) = insertion
-            && let Some(doc) = selected.ocr_internal_document.as_mut()
-        {
-            let id = insertion.anchors[1][0];
-            let mut matches = doc
-                .elements
-                .iter_mut()
-                .flat_map(|element| &mut element.ocr_source_spans)
-                .filter(|span| span.occurrence == id);
-            if let Some(owner) = matches.next()
-                && matches.next().is_none()
-            {
-                owner.insertion = Some(insertion);
-            }
-        }
-        if let Some(order) = panel_order
-            && let Some(doc) = selected.ocr_internal_document.as_mut()
-        {
-            let mut matches = doc
-                .elements
-                .iter_mut()
-                .flat_map(|element| &mut element.ocr_source_spans)
-                .filter(|span| span.occurrence == order.panel[2]);
-            if let Some(owner) = matches.next()
-                && matches.next().is_none()
-            {
-                owner.panel_order = Some(order);
-            }
-        }
-        if let Some(edits) = replacements
-            && let Some(doc) = selected.ocr_internal_document.as_mut()
-            && edits.iter().all(|(id, _, _)| {
-                doc.elements
-                    .iter()
-                    .flat_map(|element| &element.ocr_source_spans)
-                    .filter(|span| span.occurrence == *id)
-                    .count()
-                    == 1
-            })
-        {
-            let edit_count = edits.len();
-            for (id, expected, replacement) in edits {
-                if let Some(owner) = doc
-                    .elements
-                    .iter_mut()
-                    .flat_map(|element| &mut element.ocr_source_spans)
-                    .find(|span| span.occurrence == id)
-                {
-                    owner.replacement = Some((expected, replacement, edit_count));
-                }
-            }
-        }
-        if let Some(error) = read_error.as_ref() {
-            optional_read_failed(&mut selected.processing_warnings, "source strips", error);
-        }
+fn unique_source_span(document: &crate::types::internal::InternalDocument, id: usize) -> Option<(usize, usize)> {
+    let mut owners = document.elements.iter().enumerate().flat_map(|(element, value)| {
+        value
+            .ocr_source_spans
+            .iter()
+            .enumerate()
+            .filter_map(move |(span, value)| (value.occurrence == id).then_some((element, span)))
+    });
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
+}
+
+fn anchored_span_edits(
+    document: &crate::types::internal::InternalDocument,
+    insertion: Option<crate::types::internal::OcrGapInsertion>,
+    panel_order: Option<crate::types::internal::OcrPanelOrder>,
+    replacements: Option<Vec<(usize, String, String)>>,
+) -> Vec<SpanEdit> {
+    let mut edits = Vec::new();
+    if let Some(insertion) = insertion
+        && let Some((element, span)) = unique_source_span(document, insertion.anchors[1][0])
+    {
+        edits.push(SpanEdit::AnnotateSourceSpan {
+            element,
+            span,
+            annotation: OcrSourceAnnotation::Gap(insertion),
+        });
     }
+    if let Some(order) = panel_order
+        && let Some((element, span)) = unique_source_span(document, order.panel[2])
+    {
+        edits.push(SpanEdit::AnnotateSourceSpan {
+            element,
+            span,
+            annotation: OcrSourceAnnotation::PanelOrder(order),
+        });
+    }
+    if let Some(replacements) = replacements {
+        let count = replacements.len();
+        let replacement_edits: Option<Vec<_>> = replacements
+            .into_iter()
+            .map(|(id, expected, replacement)| {
+                let (element, span) = unique_source_span(document, id)?;
+                Some(SpanEdit::AnnotateSourceSpan {
+                    element,
+                    span,
+                    annotation: OcrSourceAnnotation::Replacement {
+                        expected,
+                        replacement,
+                        count,
+                    },
+                })
+            })
+            .collect();
+        edits.extend(replacement_edits.into_iter().flatten());
+    }
+    edits
 }
 
 #[cfg(test)]
@@ -510,9 +501,8 @@ fn recovered_bilevel_lines_are_clean(
         && recovered.worst_dictionary_invalid <= thresholds.max_ocr_output_dict_invalid_word_ratio
 }
 
-/// An accepted strip read and the changes needed to publish it. The PDF frame is
-/// recorded before replacing the read, while its processed dimensions are still available.
-struct AcceptedReplacement {
+/// A strip read and its proposed publication frame, before acceptance.
+struct ReplacementCandidate {
     recovered: TextAccumulator,
     page: usize,
     strips: usize,
@@ -524,18 +514,62 @@ struct PdfReplacementFrame {
     clear_tables_and_formulas: bool,
 }
 
+/// A certified strip read. The PDF frame is recorded before replacing the read,
+/// while its processed dimensions are still available.
+struct AcceptedReplacement(ReplacementCandidate);
+
+impl ReplacementCandidate {
+    fn certify(
+        self,
+        original: &ExtractedDocument,
+        quality: RecognitionQuality,
+        thresholds: &crate::core::config::OcrQualityThresholds,
+        dictionary_diagnostic: bool,
+    ) -> Option<AcceptedReplacement> {
+        should_replace_with_source_evidence(
+            &original.content,
+            quality,
+            &self.recovered,
+            thresholds,
+            dictionary_diagnostic,
+        )
+        .then_some(AcceptedReplacement(self))
+    }
+
+    fn certify_fresh_jpeg(
+        self,
+        thresholds: &crate::core::config::OcrQualityThresholds,
+    ) -> Option<(AcceptedReplacement, i32)> {
+        if !self.recovered.complete_source_rows
+            || self.recovered.lowest_strip_confidence < thresholds.min_ocr_mean_confidence
+            || self.recovered.worst_dictionary_invalid > thresholds.max_ocr_output_dict_invalid_word_ratio
+            || super::scoring::is_ocr_recognition_noise(&self.recovered.text, thresholds)
+        {
+            return None;
+        }
+        let psm = self.recovered.psm?;
+        Some((AcceptedReplacement(self), psm))
+    }
+}
+
 impl AcceptedReplacement {
     fn apply(self, original: &mut ExtractedDocument, config: &ExtractionConfig) {
-        if let Some(frame) = self.pdf_frame {
-            read_geometry::record_original_frame(original, frame.raster, self.page);
+        let ReplacementCandidate {
+            recovered,
+            page,
+            strips,
+            pdf_frame,
+        } = self.0;
+        if let Some(frame) = pdf_frame {
+            read_geometry::record_original_frame(original, frame.raster, page);
             if frame.clear_tables_and_formulas {
                 // The table or formula was classified from the illegible raster. ~keep
                 original.tables.clear();
                 original.formulas.clear();
             }
         }
-        apply_recovery(original, self.recovered, self.page, self.strips);
-        note_flat_structure(original, config, self.page);
+        apply_recovery(original, recovered, page, strips);
+        note_flat_structure(original, config, page);
     }
 }
 
@@ -546,6 +580,7 @@ fn apply_recovery(original: &mut ExtractedDocument, recovered: TextAccumulator, 
     super::document::copy_source_strip_frames(&original.metadata, &mut document.metadata);
     original.ocr_internal_document = Some(document);
     original.metadata.image_preprocessing = None;
+    original.ocr_read_receipt = None;
     crate::ocr_receipt::clear_processed_size(&mut original.metadata);
     let additional = &mut original.metadata.additional;
     // Neither the old raster frame nor the old word percentiles describe the recovered text. ~keep
@@ -719,7 +754,10 @@ async fn recover(
             else {
                 return Ok(None);
             };
-            if !replacement.into_iter().all(|part| output.add(part)) {
+            if !replacement
+                .into_iter()
+                .all(|part| output.add(part, reader.builtin_tesseract))
+            {
                 return Ok(None);
             }
             continue;
@@ -727,7 +765,7 @@ async fn recover(
         if !ink_rows.is_empty() {
             output.complete_source_rows &= certified;
         }
-        if !output.add(result.document) {
+        if !output.add(result, reader.builtin_tesseract) {
             return Ok(None);
         }
     }
@@ -1137,6 +1175,10 @@ struct RecognitionQuality {
 
 impl RecognitionQuality {
     fn from_result(result: &ExtractedDocument) -> Option<Self> {
+        Self::from_result_with_psm(result, None)
+    }
+
+    fn from_result_with_psm(result: &ExtractedDocument, native_psm: Option<i32>) -> Option<Self> {
         let metadata = &result.metadata.additional;
         let words = super::word_count_of(metadata)?;
         // A standalone picture keeps an `Image` format record and reports the OCR PSM in
@@ -1150,10 +1192,10 @@ impl RecognitionQuality {
             })
         };
         let psm = match result.metadata.format.as_ref() {
-            Some(crate::types::FormatMetadata::Ocr(format)) => format.psm,
+            Some(crate::types::FormatMetadata::Ocr(format)) => native_psm.unwrap_or(format.psm),
             // A standalone picture records its format after the OCR read and keeps the
             // PSM in additional metadata. ~keep
-            Some(crate::types::FormatMetadata::Image(_)) | None => additional_psm()?,
+            Some(crate::types::FormatMetadata::Image(_)) | None => native_psm.or_else(additional_psm)?,
             _ => return None,
         };
         // A page read may return no words at all. The strips still need its PSM, and an
@@ -1199,7 +1241,11 @@ struct TextAccumulator {
 }
 
 impl TextAccumulator {
-    fn add(&mut self, result: ExtractedDocument) -> bool {
+    fn add(&mut self, read: OcrPageRead, builtin_tesseract: bool) -> bool {
+        // Only the built-in backend supplies the effective engine mode. Custom reads keep their
+        // format-metadata contract even when the adapter parsed a PSM from additional metadata.
+        let native_psm = if builtin_tesseract { read.psm } else { None };
+        let result = read.document;
         let text = result.content.trim();
         if text.is_empty()
             || !result.tables.is_empty()
@@ -1227,7 +1273,7 @@ impl TextAccumulator {
         {
             return false;
         }
-        let Some(quality) = RecognitionQuality::from_result(&result) else {
+        let Some(quality) = RecognitionQuality::from_result_with_psm(&result, native_psm) else {
             return false;
         };
         let Some(total_words) = self.words.checked_add(quality.words) else {
@@ -1286,11 +1332,15 @@ mod tests {
             }),
             ..Default::default()
         };
-        let plan = || AnchoredPlan {
-            replacements: Some(vec![(1, "a".into(), "A".into()), (2, "b".into(), "B".into())]),
-            ..Default::default()
+        let plan = |read: &ExtractedDocument| {
+            anchored_span_edits(
+                read.ocr_internal_document.as_ref().expect("internal document"),
+                None,
+                None,
+                Some(vec![(1, "a".into(), "A".into()), (2, "b".into(), "B".into())]),
+            )
         };
-        plan().apply(&mut read);
+        assert!(plan(&read).is_empty());
         let document = read.ocr_internal_document.as_mut().expect("internal document");
         assert!(
             document.elements[0]
@@ -1299,7 +1349,24 @@ mod tests {
                 .all(|span| span.replacement.is_none())
         );
         document.elements[0].ocr_source_spans.pop();
-        plan().apply(&mut read);
+        let edits = plan(&read);
+        assert!(matches!(
+            edits.as_slice(),
+            [
+                SpanEdit::AnnotateSourceSpan {
+                    element: 0,
+                    span: 0,
+                    ..
+                },
+                SpanEdit::AnnotateSourceSpan {
+                    element: 0,
+                    span: 1,
+                    ..
+                }
+            ]
+        ));
+        use crate::extractors::pdf::reconcile::span_edit::{ReadSurfaces, apply};
+        apply(ReadSurfaces::of(&mut read), edits);
         let element = &read.ocr_internal_document.as_ref().expect("internal document").elements[0];
         assert_eq!(element.text, "unchanged");
         assert_eq!(
@@ -1310,6 +1377,58 @@ mod tests {
             element.ocr_source_spans[1].replacement,
             Some(("b".into(), "B".into(), 2))
         );
+    }
+
+    #[test]
+    fn anchored_span_edits_preserve_all_annotations_on_one_owner() {
+        use crate::extractors::pdf::reconcile::span_edit::{ReadSurfaces, apply};
+        use crate::types::internal::{
+            ElementKind, InternalDocument, InternalElement, OcrGapInsertion, OcrPanelOrder, OcrSourceSpan,
+        };
+
+        let mut element = InternalElement::text(ElementKind::Paragraph, "body", 0);
+        element.ocr_source_spans.push(OcrSourceSpan {
+            owner: element.id.clone(),
+            occurrence: 3,
+            replacement: None,
+            insertion: None,
+            panel_order: None,
+            source: 0..4,
+            destination: 0,
+        });
+        let document = InternalDocument {
+            elements: vec![element],
+            ..Default::default()
+        };
+        let gap = OcrGapInsertion {
+            anchors: [[1, 2], [3, 4]],
+            text: "gap".into(),
+        };
+        let order = OcrPanelOrder {
+            heading: [5, 6],
+            panel: [1, 2, 3, 4, 7],
+        };
+        let edits = anchored_span_edits(
+            &document,
+            Some(gap.clone()),
+            Some(order.clone()),
+            Some(vec![(3, "body".into(), "replacement".into())]),
+        );
+        assert_eq!(edits.len(), 3);
+        let mut read = ExtractedDocument {
+            content: "body".into(),
+            ocr_internal_document: Some(document),
+            ..Default::default()
+        };
+        apply(ReadSurfaces::of(&mut read), edits);
+        let element = &read.ocr_internal_document.as_ref().expect("internal document").elements[0];
+        let owner = &element.ocr_source_spans[0];
+        assert_eq!(owner.insertion.as_ref(), Some(&gap));
+        assert_eq!(owner.panel_order.as_ref(), Some(&order));
+        assert_eq!(owner.replacement, Some(("body".into(), "replacement".into(), 1)));
+        assert_eq!(owner.source, 0..4);
+        assert_eq!(element.text, "body");
+        assert_eq!(read.content, "body");
     }
 
     const TALL_FIXTURE: &[u8] = include_bytes!(concat!(
@@ -1330,7 +1449,7 @@ mod tests {
             complete_source_rows: true,
             ..Default::default()
         };
-        assert!(recovered.add(recognized(content, 95.0, invalid, words)));
+        assert!(recovered.add(recognized(content, 95.0, invalid, words).into(), false));
         recovered
     }
 
@@ -1405,13 +1524,38 @@ mod tests {
         let invalid_words = recognized("The clean original xzzz yyzz", 98.0, 0.4, 5);
         for candidate in [low_confidence, invalid_words] {
             let mut recovered = TextAccumulator::default();
-            assert!(recovered.add(candidate));
+            assert!(recovered.add(candidate.into(), false));
             assert!(!should_replace(
                 &original.content,
                 RecognitionQuality::from_result(&original).unwrap(),
                 &recovered
             ));
         }
+    }
+
+    #[test]
+    fn strip_accumulation_uses_native_mode_and_preserves_legacy_mode() {
+        let strip = |text, psm| OcrPageRead {
+            document: recognized(text, 95.0, 0.0, 2),
+            processed_size: None,
+            psm,
+        };
+        let mut native = TextAccumulator::default();
+        assert!(native.add(strip("first strip", Some(6)), true));
+        assert!(!native.add(strip("different mode", Some(11)), true));
+        assert!(native.add(strip("second strip", Some(6)), true));
+        assert_eq!(native.text, "first strip\n\nsecond strip");
+        assert_eq!(native.psm, Some(6));
+
+        let mut legacy = TextAccumulator::default();
+        assert!(legacy.add(strip("first strip", Some(6)), false));
+        assert!(legacy.add(strip("second strip", Some(11)), false));
+        assert_eq!(legacy.text, native.text);
+        assert_eq!(legacy.psm, Some(11));
+
+        let mut without_receipt = TextAccumulator::default();
+        assert!(without_receipt.add(strip("first strip", None), true));
+        assert_eq!(without_receipt.psm, Some(11));
     }
 
     #[test]
@@ -1422,7 +1566,7 @@ mod tests {
             .additional
             .insert(Cow::Borrowed("word_iterator_skipped_count"), 1.into());
         let mut recovered = TextAccumulator::default();
-        assert!(!recovered.add(result));
+        assert!(!recovered.add(result.into(), false));
         assert!(recovered.text.is_empty());
     }
 
@@ -1430,7 +1574,7 @@ mod tests {
     fn uncounted_extra_words_in_downscaled_text_do_not_veto_better_strips() {
         let original = recognized(&repeated_words("garbage", 728), 39.0, 0.0, 347);
         let mut recovered = TextAccumulator::default();
-        assert!(recovered.add(recognized(&repeated_words("source", 440), 95.0, 0.0, 440)));
+        assert!(recovered.add(recognized(&repeated_words("source", 440), 95.0, 0.0, 440).into(), false));
         assert!(
             should_replace(
                 &original.content,
@@ -1450,7 +1594,7 @@ mod tests {
             complete_source_rows: true,
             ..Default::default()
         };
-        assert!(accepted.add(recognized(&candidate_text, 95.0, 0.061, 440)));
+        assert!(accepted.add(recognized(&candidate_text, 95.0, 0.061, 440).into(), false));
         assert!(should_replace(
             &original.content,
             RecognitionQuality::from_result(&original).unwrap(),
@@ -1470,7 +1614,7 @@ mod tests {
             complete_source_rows: true,
             ..Default::default()
         };
-        assert!(low_confidence.add(recognized(&candidate_text, 84.0, 0.061, 440)));
+        assert!(low_confidence.add(recognized(&candidate_text, 84.0, 0.061, 440).into(), false));
         assert!(
             !should_replace(
                 &original.content,
@@ -1552,6 +1696,112 @@ mod tests {
     }
 
     #[test]
+    fn strip_candidate_rejection_leaves_the_original_untouched() {
+        let original = recognized("The original read", 90.0, 0.0, 3);
+        let candidate = ReplacementCandidate {
+            recovered: confident_recovered("The original read", 0.0, 3),
+            page: 1,
+            strips: 1,
+            pdf_frame: Some(PdfReplacementFrame {
+                raster: (450, 12000),
+                clear_tables_and_formulas: true,
+            }),
+        };
+        assert!(
+            candidate
+                .certify(
+                    &original,
+                    RecognitionQuality::from_result(&original).unwrap(),
+                    &Default::default(),
+                    true,
+                )
+                .is_none()
+        );
+        assert_eq!(original.content, "The original read");
+        assert!(
+            !original
+                .metadata
+                .additional
+                .contains_key(crate::ocr_metadata_keys::OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY)
+        );
+    }
+
+    #[test]
+    fn accepted_pdf_candidate_records_frame_before_clearing_processed_size() {
+        use crate::ocr_metadata_keys::{
+            OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+            OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY,
+        };
+
+        let mut original = recognized("The original read", 50.0, 0.0, 3);
+        original
+            .metadata
+            .additional
+            .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 154.into());
+        original
+            .metadata
+            .additional
+            .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), 4096.into());
+        let candidate = ReplacementCandidate {
+            recovered: confident_recovered("The source read has more words", 0.0, 6),
+            page: 1,
+            strips: 2,
+            pdf_frame: Some(PdfReplacementFrame {
+                raster: (450, 12000),
+                clear_tables_and_formulas: true,
+            }),
+        };
+        candidate
+            .certify(
+                &original,
+                RecognitionQuality::from_result(&original).unwrap(),
+                &Default::default(),
+                true,
+            )
+            .expect("better strip read")
+            .apply(&mut original, &ExtractionConfig::default());
+        assert_eq!(
+            original.metadata.additional[OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY],
+            serde_json::json!({
+                "page_number": 2, "rendered_width": 450, "rendered_height": 12000,
+                "processed_width": 154, "processed_height": 4096,
+            })
+        );
+        assert!(
+            !original
+                .metadata
+                .additional
+                .contains_key(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
+        );
+        assert_eq!(original.content, "The source read has more words");
+    }
+
+    #[test]
+    fn fresh_jpeg_candidate_requires_complete_confident_clean_read_and_psm() {
+        let thresholds = OcrQualityThresholds::default();
+        let candidate = |recovered| ReplacementCandidate {
+            recovered,
+            page: 0,
+            strips: 1,
+            pdf_frame: None,
+        };
+        let good = || confident_recovered("The source text is clearly readable", 0.0, 6);
+        assert!(candidate(good()).certify_fresh_jpeg(&thresholds).is_some());
+        let mut incomplete = good();
+        incomplete.complete_source_rows = false;
+        assert!(candidate(incomplete).certify_fresh_jpeg(&thresholds).is_none());
+        let mut low = good();
+        low.lowest_strip_confidence = thresholds.min_ocr_mean_confidence - 1.0;
+        assert!(candidate(low).certify_fresh_jpeg(&thresholds).is_none());
+        let mut invalid = good();
+        invalid.worst_dictionary_invalid = thresholds.max_ocr_output_dict_invalid_word_ratio + 0.01;
+        assert!(candidate(invalid).certify_fresh_jpeg(&thresholds).is_none());
+        let mut no_psm = good();
+        no_psm.psm = None;
+        assert!(candidate(no_psm).certify_fresh_jpeg(&thresholds).is_none());
+    }
+
+    #[test]
     fn accepted_recovery_updates_text_metrics_and_keeps_page_diagnostics() {
         let mut original = recognized("The clean original", 90.0, 0.1, 3);
         original.mime_type = Cow::Borrowed("application/pdf");
@@ -1569,19 +1819,26 @@ mod tests {
             message: Cow::Borrowed("original diagnostic"),
         });
         let mut recovered = TextAccumulator::default();
-        assert!(recovered.add(recognized("The clean original", 94.0, 0.0, 3)));
-        assert!(recovered.add(recognized("has more words", 96.0, 0.0, 3)));
+        assert!(recovered.add(recognized("The clean original", 94.0, 0.0, 3).into(), false));
+        assert!(recovered.add(recognized("has more words", 96.0, 0.0, 3).into(), false));
         assert!(should_replace(
             &original.content,
             RecognitionQuality::from_result(&original).unwrap(),
             &recovered
         ));
-        AcceptedReplacement {
+        ReplacementCandidate {
             recovered,
             page: 1,
             strips: 2,
             pdf_frame: None,
         }
+        .certify(
+            &original,
+            RecognitionQuality::from_result(&original).unwrap(),
+            &Default::default(),
+            true,
+        )
+        .expect("better strip read")
         .apply(
             &mut original,
             &ExtractionConfig {

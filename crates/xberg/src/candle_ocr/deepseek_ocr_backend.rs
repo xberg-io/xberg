@@ -27,6 +27,7 @@ use xberg_candle_ocr::DType;
 use xberg_candle_ocr::Device;
 use xberg_candle_ocr::DevicePreference;
 use xberg_candle_ocr::models::DeepseekOCREngine;
+use xberg_candle_ocr::models::deepseek_ocr::DeepseekOcrStopReason;
 
 /// Map a parsed `backend_options.dtype` request to a concrete [`DType`]. `Auto` defers to
 /// [`default_dtype_for`], so it returns `None` here.
@@ -311,7 +312,7 @@ impl DeepseekOcrBackend {
                 source: Some(Box::new(error)),
             },
         };
-        let (output, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
+        let (output, stop_reason, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
             let decode = PreparedCandleImageDecode::new(&image_bytes, &limits, false).map_err(decode_error)?;
             decode.validate_preprocessing_peak(&limits, DeepseekOCREngine::crop_resize_working_bytes)?;
             let model_path = match options.model_path {
@@ -333,15 +334,15 @@ impl DeepseekOcrBackend {
             let engine = get_or_init_engine(options.device, device, dtype, &model_path, options.version)?;
             let mut engine_guard = engine.lock();
             let img = decode.decode().map_err(decode_error)?;
-            let output = engine_guard
-                .process_decoded_image_with_crop_budget(
+            let (output, stop_reason) = engine_guard
+                .process_decoded_image_with_stop_reason(
                     &img,
                     None,
                     u64::try_from(limits.max_content_size).unwrap_or(u64::MAX),
                     &super::ocr_stop_requested,
                 )
                 .map_err(|e| super::engine_error("DeepSeek-OCR inference failed", e))?;
-            Ok::<_, crate::XbergError>((output, image_bytes))
+            Ok::<_, crate::XbergError>((output, stop_reason, image_bytes))
         }))
         .await
         .map_err(crate::core::runtime::join_error)??;
@@ -358,13 +359,22 @@ impl DeepseekOcrBackend {
                 plain_text_task: true,
             },
         )?;
-        super::push_truncation_warning(
-            &mut document.processing_warnings,
-            "candle-deepseek-ocr",
-            output.truncated,
-        );
+        document.processing_warnings.extend(deepseek_stop_warning(stop_reason));
         Ok(document)
     }
+}
+
+fn deepseek_stop_warning(reason: DeepseekOcrStopReason) -> Option<crate::types::ProcessingWarning> {
+    let message = match reason {
+        DeepseekOcrStopReason::EndOfAnswer => return None,
+        DeepseekOcrStopReason::TokenLimit => {
+            "the model reached its new-token limit before the end of its answer; text may be missing"
+        }
+        DeepseekOcrStopReason::Repetition => {
+            "the repetition guard stopped the model before the end of its answer; text may be missing"
+        }
+    };
+    Some(crate::core::diagnostics::warning("candle-deepseek-ocr", message))
 }
 
 #[async_trait]
@@ -473,6 +483,19 @@ mod tests {
     use ahash::AHashMap;
 
     use super::*;
+
+    #[test]
+    fn deepseek_stop_warning_reports_the_reason_and_backend() {
+        assert!(deepseek_stop_warning(DeepseekOcrStopReason::EndOfAnswer).is_none());
+        for (reason, message) in [
+            (DeepseekOcrStopReason::TokenLimit, "new-token limit"),
+            (DeepseekOcrStopReason::Repetition, "repetition guard"),
+        ] {
+            let warning = deepseek_stop_warning(reason).expect("an incomplete answer warns");
+            assert_eq!(warning.source, "candle-deepseek-ocr");
+            assert!(warning.message.contains(message));
+        }
+    }
 
     #[tokio::test]
     async fn configured_image_budget_rejects_decode_before_loading_model() {

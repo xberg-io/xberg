@@ -1032,15 +1032,17 @@ const MSY12: &str = "LKAHCF+CMSY10";
 /// the radical's left edge.
 #[test]
 fn should_write_the_degree_of_a_radical() {
-    let spans = vec![
-        span("y", MMI, 11.96, 78.27, 5.71, 429.39),
-        span("=", MR, 11.96, 87.73, 9.11, 429.39),
-        span("p", "QTXDXT+CMEX10", 11.96, 100.80, 11.96, 439.37),
-        span("3", "PXXQUV+CMR7", 6.97, 103.47, 3.97, 436.0),
-        span("x", MMI, 11.96, 114.0, 6.65, 429.39),
-    ];
-    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
-    assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{x}$$"]);
+    for radical in ["p", "√"] {
+        let spans = [
+            span("y", MMI, 11.96, 78.27, 5.71, 429.39),
+            span("=", MR, 11.96, 87.73, 9.11, 429.39),
+            span(radical, "QTXDXT+CMEX10", 11.96, 100.80, 11.96, 439.37),
+            span("3", "PXXQUV+CMR7", 6.97, 103.47, 3.97, 436.0),
+            span("x", MMI, 11.96, 114.0, 6.65, 429.39),
+        ];
+        let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+        assert_eq!(texts(&rewritten), ["$$y=\\sqrt[3]{x}$$"], "{radical}");
+    }
 }
 
 /// Gutenberg 38769 p412: a sum sign drawn between two lines of prose, under the span of the

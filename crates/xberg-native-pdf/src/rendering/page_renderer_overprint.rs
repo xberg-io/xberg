@@ -2,6 +2,12 @@
 
 use super::*;
 
+struct ProcessPathState {
+    source: Option<(f32, f32, f32, f32)>,
+    opacity: f32,
+    overprint: bool,
+}
+
 impl PageRenderer {
     pub(super) fn paint_mask_snapshots(
         &mut self,
@@ -458,89 +464,6 @@ impl PageRenderer {
         pixmap.data().as_chunks::<4>().0.iter().map(|px| px[3]).collect()
     }
 
-    /// WS1.5b — union a clip-mode (`Tr` 4–7) `Tj` / `'` / `"` show's glyph
-    /// outlines into the text-clip accumulator.
-    ///
-    /// `accum` is a page-sized scratch pixmap whose alpha channel holds the
-    /// accumulated glyph silhouette for the enclosing `BT`…`ET` block; it is
-    /// created lazily on the first clip-mode show so modes 0–3 never allocate
-    /// it. Glyphs are laid down with [`Self::coverage_only_gs`] (opaque black,
-    /// `SourceOver`), so each show's outlines union with the previous ones in
-    /// place — exactly the "add to the current clip path" semantics of ISO
-    /// 32000-1 §9.4.1. [`Self::coverage_only_gs`] forces fill mode 0 so the
-    /// glyph bodies rasterise opaquely even when the visible mode is 7
-    /// (clip-only) or 3 (invisible), which the rasteriser paints transparent.
-    /// The inherited clip is intentionally *not* applied here; the final `ET`
-    /// intersection folds the silhouette into the live clip.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn accumulate_text_clip_tj(
-        &self,
-        accum: &mut Option<Pixmap>,
-        width: u32,
-        height: u32,
-        text: &[u8],
-        transform: Transform,
-        gs: &GraphicsState,
-        resources: &Object,
-        doc: &PdfDocument,
-    ) {
-        if accum.is_none() {
-            *accum = Pixmap::new(width, height);
-        }
-        let Some(scratch) = accum.as_mut() else {
-            return;
-        };
-        let cov_gs = Self::coverage_only_gs(gs);
-        // Coverage raster is permitted to fail silently — the visible-paint
-        // call for the same show already surfaces any real error, and a
-        // missing silhouette simply means no clip contribution. ~keep
-        let _ = self.text_rasterizer.render_text(
-            scratch,
-            text,
-            transform,
-            &cov_gs,
-            None,
-            resources,
-            doc,
-            None,
-            &self.fonts,
-        );
-    }
-
-    /// WS1.5b — `TJ` positioning-array counterpart of
-    /// [`Self::accumulate_text_clip_tj`]. Same contract.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn accumulate_text_clip_tj_array(
-        &self,
-        accum: &mut Option<Pixmap>,
-        width: u32,
-        height: u32,
-        array: &[crate::content::operators::TextElement],
-        transform: Transform,
-        gs: &GraphicsState,
-        resources: &Object,
-        doc: &PdfDocument,
-    ) {
-        if accum.is_none() {
-            *accum = Pixmap::new(width, height);
-        }
-        let Some(scratch) = accum.as_mut() else {
-            return;
-        };
-        let cov_gs = Self::coverage_only_gs(gs);
-        let _ = self.text_rasterizer.render_tj_array(
-            scratch,
-            array,
-            transform,
-            &cov_gs,
-            None,
-            resources,
-            doc,
-            None,
-            &self.fonts,
-        );
-    }
-
     /// Rasterise the coverage for an Image / ImageMask Do by re-running
     /// the same image / stencil paint path into a fresh transparent
     /// scratch pixmap with [`Self::coverage_only_gs`] (fill_alpha = 1,
@@ -553,34 +476,31 @@ impl PageRenderer {
     /// XObject is a Form (Form Do is handled by the per-paint mirror
     /// inside the form's recursive content stream — the post-Do mirror
     /// for Form XObjects is suppressed by round 3's P0 fix).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn rasterise_image_xobject_coverage(
         &mut self,
         name: &str,
         transform: Transform,
         gs: &GraphicsState,
-        resources: &Object,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        env: OpEnv<'_>,
+        clip: Option<&tiny_skia::Mask>,
         shape_only: bool,
     ) -> Option<Vec<u8>> {
-        self.rasterise_image_xobject_paint(name, transform, gs, resources, doc, clip_mask, shape_only)
+        self.rasterise_image_xobject_paint(name, transform, gs, env, clip, shape_only)
             .map(|scratch| Self::extract_alpha_as_coverage(&scratch))
     }
 
     /// The paint behind [`Self::rasterise_image_xobject_coverage`]: the image alone on a transparent
     /// scratch pixmap, its premultiplied colour and its coverage. ~keep
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn rasterise_image_xobject_paint(
         &mut self,
         name: &str,
         transform: Transform,
         gs: &GraphicsState,
-        resources: &Object,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        env: OpEnv<'_>,
+        clip: Option<&tiny_skia::Mask>,
         shape_only: bool,
     ) -> Option<Pixmap> {
+        let OpEnv { resources, doc, .. } = env;
         // Resolve the XObject reference + subtype dispatch the same
         // way the visible-paint Do arm does, but only for Image and
         // ImageMask subtypes. Form XObjects are excluded because
@@ -594,15 +514,13 @@ impl PageRenderer {
             && let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name())
         {
             if subtype == "Image" {
-                return self.rasterise_image_object_paint(
-                    &xobj,
-                    (xobj_ref, xobj_ref),
+                let replay = ImagePaintReplay {
                     transform,
                     gs,
                     doc,
-                    clip_mask,
-                    shape_only,
-                );
+                    clip,
+                };
+                return self.rasterise_image_object_paint(&xobj, (xobj_ref, xobj_ref), replay, shape_only);
             }
             // Form XObject (or other): no coverage from this site — returning all-zero coverage
             // would over-suppress the spot mirror's diff fallback. Instead signal "no coverage
@@ -620,17 +538,19 @@ impl PageRenderer {
     /// `placement` is the image the page places, which an image selection keeps or drops, and a
     /// replay of a projected stream decodes without a reference but keeps its placement. A replay
     /// never counts as a placement. `None` without a sidecar or knockout group. ~keep
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn rasterise_image_object_paint(
         &mut self,
         image: &Object,
         (image_ref, placement): (Option<ObjectRef>, Option<ObjectRef>),
-        transform: Transform,
-        gs: &GraphicsState,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        replay: ImagePaintReplay<'_>,
         shape_only: bool,
     ) -> Option<Pixmap> {
+        let ImagePaintReplay {
+            transform,
+            gs,
+            doc,
+            clip,
+        } = replay;
         let (w, h) = self.coverage_dimensions()?;
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
@@ -652,7 +572,7 @@ impl PageRenderer {
                 image_ref,
                 transform,
                 doc,
-                clip_mask,
+                clip,
                 &cov_gs,
                 (Transform::identity(), &Object::Dictionary(HashMap::new())),
             );
@@ -666,7 +586,7 @@ impl PageRenderer {
                 image_ref,
                 transform,
                 doc,
-                clip_mask,
+                clip,
                 smask,
                 mask,
                 &cov_gs,
@@ -1769,15 +1689,17 @@ impl PageRenderer {
         fill_side: bool,
         bounds: Option<PixelRect>,
     ) -> Result<Option<GroupPathSnapshot>> {
-        let (source, _, overprint) = Self::process_path_state(gs, fill_side);
+        let state = Self::process_path_state(gs, fill_side);
         if !self.knockout_resources.active()
             || self.cmyk_sidecar.is_none()
-            || overprint
+            || state.overprint
             || doc.output_intent_cmyk_profile().is_some()
         {
             return Ok(None);
         }
-        let (c, m, y, k) = source.unwrap_or_else(|| self.resolve_rgb_paint_to_cmyk(gs, doc, fill_side));
+        let (c, m, y, k) = state
+            .source
+            .unwrap_or_else(|| self.resolve_rgb_paint_to_cmyk(gs, doc, fill_side));
         let workspace = self.knockout_resources.reserve(Some(pixmap.data().len() / 4))?;
         let alpha = RegionSnapshot::alpha(pixmap, self.snapshot_bounds(pixmap.width(), pixmap.height(), bounds));
         #[cfg(test)]
@@ -1790,11 +1712,19 @@ impl PageRenderer {
         }))
     }
 
-    pub(super) fn process_path_state(gs: &GraphicsState, fill_side: bool) -> (Option<(f32, f32, f32, f32)>, f32, bool) {
+    fn process_path_state(gs: &GraphicsState, fill_side: bool) -> ProcessPathState {
         if fill_side {
-            (gs.fill_color_cmyk, gs.fill_alpha, gs.fill_overprint)
+            ProcessPathState {
+                source: gs.fill_color_cmyk,
+                opacity: gs.fill_alpha,
+                overprint: gs.fill_overprint,
+            }
         } else {
-            (gs.stroke_color_cmyk, gs.stroke_alpha, gs.stroke_overprint)
+            ProcessPathState {
+                source: gs.stroke_color_cmyk,
+                opacity: gs.stroke_alpha,
+                overprint: gs.stroke_overprint,
+            }
         }
     }
 
@@ -1806,7 +1736,7 @@ impl PageRenderer {
         gs: &GraphicsState,
         fill_side: bool,
     ) {
-        let (_, opacity, _) = Self::process_path_state(gs, fill_side);
+        let opacity = Self::process_path_state(gs, fill_side).opacity;
         let Some(sidecar) = self.cmyk_sidecar.as_mut() else {
             return;
         };

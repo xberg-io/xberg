@@ -12,6 +12,7 @@ interface Props {
   /** Category + fixture name, e.g. "batch/extract_batch_bytes_happy". Matches the path under
    * src/snippets-generated/<language>/<topic>.md (without the language segment or extension). */
   topic: string;
+  target?: string;
 }
 
 // Keyed on `target`, NOT `language`. Those are different fields and conflating them loses
@@ -41,9 +42,12 @@ const TARGET_LABELS: Record<string, string> = {
   c: "C",
 };
 
-const { topic } = Astro.props;
+const { topic, target } = Astro.props;
 
-const allEntries = await getCollection("apiExamples", (entry) => entry.id.endsWith(`/${topic}`));
+const allEntries = await getCollection(
+  "apiExamples",
+  (entry) => entry.id.endsWith(`/${topic}`) && (target === undefined || entry.data.target === target),
+);
 
 // Order deterministically by the canonical target order; unknown targets sort last.
 const targetOrder = Object.keys(TARGET_LABELS);

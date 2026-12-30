@@ -261,7 +261,7 @@ pub(super) fn place_in_render_frame(
             == (scan.source.0 as usize, scan.source.1 as usize)
             && dpi.original_dpi.horizontal == scan.dpi
     });
-    let processed = super::super::document::processed_ocr_layout_dimensions(&result.metadata);
+    let processed = super::super::document::page_read_dimensions(result);
     let Some((width, height)) =
         processed.filter(|_| source_matches && result.tables.is_empty() && result.formulas.is_empty())
     else {
@@ -286,7 +286,7 @@ pub(super) fn place_in_render_frame(
     for element in &mut result.ocr_elements {
         super::undo_ocr_element_geometry(&mut element.geometry, transform);
     }
-    crate::ocr_receipt::set_processed_size(&mut result.metadata.additional, scan.render.0, scan.render.1);
+    super::super::document::set_page_read_dimensions(result, scan.render);
     Ok(())
 }
 

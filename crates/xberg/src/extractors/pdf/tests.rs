@@ -6861,6 +6861,63 @@ async fn a_text_layer_extraction_with_a_layout_pass_parses_the_document_once() {
     assert!(text.contains("Page on1"), "{text}");
 }
 
+/// A selected text-layer page must render and reach the real layout model without reopening the PDF.
+#[tokio::test]
+#[ignore = "requires the staged RT-DETR model and an offline Hugging Face cache"]
+#[cfg(all(feature = "layout-detection", feature = "tokio-runtime"))]
+async fn a_selected_layout_page_runs_inference_without_reopening_the_document() {
+    assert_eq!(std::env::var("HF_HUB_OFFLINE").as_deref(), Ok("1"));
+    assert!(
+        crate::layout::LayoutModelManager::new(None).is_rtdetr_cached(),
+        "stage the pinned RT-DETR model in the Xberg or Hugging Face cache first"
+    );
+
+    let mut content = build_two_page_text_pdf();
+    // Keep this counter key separate from other tests using the same fixture.
+    content.extend_from_slice(b"% selected layout native open\n");
+    let source = PdfSource::from(content.as_slice()).into_copied();
+    let config = ExtractionConfig {
+        use_layout_for_markdown: true,
+        ocr_mode: crate::OcrMode::Disabled,
+        layout: Some(crate::core::config::LayoutDetectionConfig {
+            table_model: crate::core::config::TableModel::Disabled,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let selection = crate::core::layout_pages::LayoutPageSelection::new(vec![1]);
+    let receipt = layout_runner::inference_receipts::Scope::begin(&content);
+    crate::pdf::native::reset_native_document_opens(&content);
+    let (page_count, preopened) = preopen_native_document(&source, &config)
+        .await
+        .expect("the synthetic PDF opens");
+    assert_eq!(page_count, Some(2));
+    let (native, layout) = run_native_pass(&source, &config, Some(&selection), preopened)
+        .await
+        .expect("the selected layout and native passes succeed");
+
+    assert_eq!(crate::pdf::native::native_document_opens(&content), 1);
+    assert_eq!(
+        receipt.batches(),
+        [vec![0]],
+        "only the selected page must reach the model"
+    );
+    assert!(native.extraction.text.contains("Page one has real text content here."));
+    assert!(
+        native
+            .extraction
+            .text
+            .contains("Page two has different text content here.")
+    );
+    assert_eq!(layout.rendered_pages, [true, false]);
+    let decisions = layout.gate_decisions.expect("explicit page selection");
+    assert_eq!(decisions.len(), 2);
+    assert!(decisions[0].run_layout && !decisions[1].run_layout);
+    let detections = layout.detections.expect("the real layout pass must succeed");
+    assert_eq!(detections.len(), 2);
+    assert!(detections[0].page_width > 64 && detections[0].page_height > 64);
+}
+
 /// Forced OCR renders its pages from the document the native read parsed.
 #[tokio::test]
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -10166,21 +10223,72 @@ async fn test_ocr_inline_images_disabled_does_not_call_backend() {
     }
 }
 
-/// Tests form field extraction from a PDF.
-/// Uses an existing test PDF rather than creating one programmatically.
-/// This is a simple smoke test to verify that form field extraction works
-/// and doesn't panic or crash the extraction pipeline.
-/// Path to the vendored fillable-form fixture (AcroForm with text, button,
-/// and choice fields).
-fn form_test_document() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/vendored/pdfium-render/form-test.pdf")
+/// A small in-memory AcroForm with merged field/widget dictionaries. The
+/// signature is unsigned, and no appearance streams are needed to read the
+/// field dictionaries.
+fn form_test_document() -> Vec<u8> {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut pdf = Document::with_version("1.7");
+    let pages = pdf.new_object_id();
+    let font = pdf.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+    let content = pdf.add_object(Stream::new(
+        dictionary! {},
+        b"BT /F1 12 Tf 72 740 Td (Form test) Tj ET".to_vec(),
+    ));
+    let mut fields = Vec::new();
+    for (name, field_type, flags, value) in [
+        ("name", "Tx", 0, Some(Object::string_literal("Example"))),
+        ("choice", "Ch", 0, Some(Object::string_literal("First"))),
+        ("check", "Btn", 0, Some(Object::Name(b"Yes".to_vec()))),
+        ("button", "Btn", 65536, None),
+        ("signature", "Sig", 0, None),
+    ] {
+        let y = 700 - fields.len() as i32 * 30;
+        let mut field = dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget",
+            "FT" => Object::Name(field_type.as_bytes().to_vec()),
+            "T" => Object::string_literal(name),
+            "Ff" => flags,
+            "Rect" => vec![72.into(), y.into(), 272.into(), (y + 20).into()],
+        };
+        if let Some(value) = value {
+            field.set("V", value);
+        }
+        if field_type == "Ch" {
+            field.set(
+                "Opt",
+                vec![Object::string_literal("First"), Object::string_literal("Second")],
+            );
+        }
+        fields.push(pdf.add_object(field));
+    }
+    let field_refs: Vec<Object> = fields.iter().copied().map(Object::from).collect();
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "Contents" => content,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Annots" => field_refs.clone(),
+        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+    });
+    pdf.objects.insert(
+        pages,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }),
+    );
+    let root = pdf.add_object(dictionary! {
+        "Type" => "Catalog", "Pages" => pages,
+        "AcroForm" => dictionary! { "Fields" => field_refs },
+    });
+    pdf.trailer.set("Root", root);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).expect("save the AcroForm fixture");
+    bytes
 }
 
-/// End-to-end: a real AcroForm PDF yields populated, correctly-typed
+/// End-to-end: an AcroForm PDF yields populated, correctly-typed
 /// `form_fields` on the extractor's `InternalDocument` carrier.
 #[tokio::test]
 async fn test_form_field_extraction_enabled() {
-    let content = std::fs::read(form_test_document()).expect("read form-test.pdf fixture");
+    let content = form_test_document();
 
     let config = crate::core::config::ExtractionConfig {
         pdf_options: Some(crate::core::config::pdf::PdfConfig {
@@ -10203,19 +10311,27 @@ async fn test_form_field_extraction_enabled() {
         internal_doc.form_fields.iter().all(|f| !f.full_name.is_empty()),
         "every extracted field must have a full_name"
     );
-    assert!(
-        internal_doc
-            .form_fields
-            .iter()
-            .any(|f| f.field_type == crate::types::FormFieldType::Text),
-        "fixture has text fields; at least one must map to FormFieldType::Text"
-    );
+    for (name, field_type) in [
+        ("name", crate::types::FormFieldType::Text),
+        ("choice", crate::types::FormFieldType::Choice),
+        ("check", crate::types::FormFieldType::Checkbox),
+        ("button", crate::types::FormFieldType::Button),
+        ("signature", crate::types::FormFieldType::Signature),
+    ] {
+        assert!(
+            internal_doc
+                .form_fields
+                .iter()
+                .any(|field| field.full_name == name && field.field_type == field_type),
+            "missing or incorrectly classified field {name}"
+        );
+    }
 }
 
 /// With `extract_form_fields = false`, the same AcroForm PDF yields no fields.
 #[tokio::test]
 async fn test_form_field_extraction_disabled() {
-    let content = std::fs::read(form_test_document()).expect("read form-test.pdf fixture");
+    let content = form_test_document();
 
     let config = crate::core::config::ExtractionConfig {
         pdf_options: Some(crate::core::config::pdf::PdfConfig {
@@ -12684,8 +12800,8 @@ fn extracts_text_style_follows_include_document_structure() {
 #[tokio::test]
 async fn the_configured_content_size_limit_bounds_the_extracted_images() {
     use crate::core::config::PdfConfig;
-    use crate::security::SecurityLimits;
     use crate::pdf::native::images::byte_budget_tests::image_pages_pdf;
+    use crate::security::SecurityLimits;
 
     async fn extract(pdf: &[u8], max_content_size: usize) -> crate::types::ExtractedDocument {
         let config = ExtractionConfig {

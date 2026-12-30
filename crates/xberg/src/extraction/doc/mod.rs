@@ -19,8 +19,11 @@ mod images;
 mod list_numbers;
 mod packages;
 mod papx;
+mod word6_encoding;
 
 use crate::extraction::ole::{cp1252_to_char, read_office_stream as read_stream};
+
+use word6_encoding::{IDENT_CHINESE, IDENT_JAPANESE, IDENT_KOREAN, Word6Encoding};
 
 pub(crate) use images::{DocPicture, DocWithImages};
 pub(crate) use papx::MAX_TABLE_DEPTH;
@@ -270,7 +273,8 @@ fn read_doc_header(word_doc: &[u8]) -> Result<(bool, u16)> {
     }
 
     let w_ident = u16::from_le_bytes([word_doc[0], word_doc[1]]);
-    if !matches!(w_ident, 0xA5DC | 0xA5EC) {
+    let east_asian_word6 = matches!(w_ident, IDENT_JAPANESE | IDENT_KOREAN | IDENT_CHINESE);
+    if !matches!(w_ident, 0xA5DC | 0xA5EC) && !east_asian_word6 {
         return Err(XbergError::parsing(format!(
             "Invalid DOC magic number: 0x{w_ident:04X}, expected 0xA5DC or 0xA5EC"
         )));
@@ -278,7 +282,8 @@ fn read_doc_header(word_doc: &[u8]) -> Result<(bool, u16)> {
 
     let n_fib = u16::from_le_bytes([word_doc[2], word_doc[3]]);
     let flags_a = u16::from_le_bytes([word_doc[0x0A], word_doc[0x0B]]);
-    Ok((w_ident == 0xA5DC || (0x0065..=0x0068).contains(&n_fib), flags_a))
+    let legacy = w_ident == 0xA5DC || east_asian_word6 || (0x0065..=0x0068).contains(&n_fib);
+    Ok((legacy, flags_a))
 }
 
 fn extract_main_pictures(
@@ -815,7 +820,8 @@ fn extract_text_fallback(word_doc: &[u8], _ccp_text: usize) -> Result<String> {
 
 /// Extract text from Word 6/95 files.
 ///
-/// Word 6/95 has a simpler format where text starts at a known offset.
+/// Word 6/95 has a simpler format where text starts at a known offset, in the
+/// code page [`Word6Encoding`] reads from the FIB.
 fn extract_text_word6(word_doc: &[u8]) -> Result<String> {
     if word_doc.len() < 0x50 {
         return Err(XbergError::parsing("Word 6/95 file too short"));
@@ -825,23 +831,20 @@ fn extract_text_word6(word_doc: &[u8]) -> Result<String> {
 
     let fc_min = u32::from_le_bytes([word_doc[0x18], word_doc[0x19], word_doc[0x1A], word_doc[0x1B]]) as usize;
 
-    let Some(fc_mac) = fc_min.checked_add(ccp_text) else {
+    let encoding = Word6Encoding::from_fib(word_doc);
+    let Some(fc_mac) = encoding.byte_len(ccp_text).and_then(|len| fc_min.checked_add(len)) else {
         return Err(XbergError::parsing(
             "Word 6/95 text range overflows the document stream",
         ));
     };
     if fc_mac > word_doc.len() {
-        return extract_text_fallback(word_doc, ccp_text);
+        if encoding.supports_ansi_scan() {
+            return extract_text_fallback(word_doc, ccp_text);
+        }
+        return Err(XbergError::parsing("Word 6/95 text range exceeds the document stream"));
     }
 
-    let text_bytes = &word_doc[fc_min..fc_mac];
-    let mut result = String::with_capacity(ccp_text);
-
-    for &b in text_bytes {
-        result.push(cp1252_to_char(b));
-    }
-
-    Ok(normalize_doc_text(&result))
+    Ok(normalize_doc_text(&encoding.decode(&word_doc[fc_min..fc_mac])))
 }
 
 /// Word field BEGIN marker. Text from here to [`FIELD_SEPARATOR`] is the field

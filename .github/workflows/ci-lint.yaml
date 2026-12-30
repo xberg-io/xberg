@@ -78,6 +78,8 @@ jobs:
     name: Benchmark script regressions
     runs-on: ubuntu-latest
     env:
+      # Benchmark tasks request Python 3.13 from the locked CI profile. ~keep
+      MISE_ENV: ci
       # uv must use the interpreter mise installed, not download its own. ~keep
       UV_PYTHON_PREFERENCE: only-system
     steps:
@@ -88,8 +90,6 @@ jobs:
         uses: xberg-io/actions/setup-mise@v1
         with:
           install-args: python uv ruby
-          # The NumPy/Pillow and language-sidecar tests explicitly request Python 3.13. ~keep
-          tools: python=3.13.18
       - name: Resolve the mise Python version
         id: mise-python
         shell: bash

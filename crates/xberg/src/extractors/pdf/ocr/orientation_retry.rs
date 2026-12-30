@@ -12,14 +12,16 @@ use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrQualityThresholds};
 #[cfg(auto_rotate)]
 use crate::doc_orientation::detector::tesseract_detector;
+use crate::ocr_metadata_keys::{OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY, OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY};
+use crate::plugins::{ConfidenceSemantics, OcrBackend};
 use crate::security::SecurityBudget;
 #[cfg(any(auto_rotate, test))]
 use crate::security::SecurityLimits;
-use crate::ocr_metadata_keys::{OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY, OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY};
-use crate::plugins::{ConfidenceSemantics, OcrBackend};
 use crate::table_core::{HocrWord, detect_rows, find_row_index};
 use crate::types::{BoundingBox, ExtractedDocument, OcrElement, OcrElementConfig, OcrElementLevel, Table};
 
+#[cfg(auto_rotate)]
+use super::document::page_read_dimensions;
 use super::document::processed_ocr_layout_dimensions;
 #[cfg(auto_rotate)]
 use super::document::resolved_ocr_correction_degrees;
@@ -418,15 +420,30 @@ impl OrientationRetry {
         retry_config.tessdata_path = Some(directory.into());
         retry_config.tesseract_config.get_or_insert_default().psm = Some(1);
         retry_config.read_runtime.page_down = true;
-        let candidate = raster.read(backend.as_ref(), &retry_config).await;
+        let builtin = self.plugins.ocr().read().builtin_tesseract_for(backend);
+        let candidate = if let Some(builtin) = builtin {
+            match &raster {
+                OcrPage::Encoded(bytes) => builtin.process_page(bytes.clone(), &retry_config).await,
+                OcrPage::Raster(pixels) => builtin.process_raster_read(Arc::clone(pixels), &retry_config).await,
+            }
+            .map(|read| (read.document, read.processed_size))
+        } else {
+            raster.read(backend.as_ref(), &retry_config).await.map(|document| {
+                let processed_size = processed_ocr_layout_dimensions(&document.metadata);
+                (document, processed_size)
+            })
+        };
         check_cancelled(cancel)?;
         match candidate {
-            Ok(mut candidate) => {
+            Ok((mut candidate, processed_size)) => {
                 let (page_down, turned) = take_recognition_state(&mut candidate);
                 if (!prose_only || candidate.tables.is_empty())
                     && recognition::accepts_candidate(
                         &original,
-                        &candidate,
+                        recognition::Candidate {
+                            document: &candidate,
+                            processed_size,
+                        },
                         &self.thresholds,
                         confidence,
                         config,
@@ -865,7 +882,7 @@ fn table_matches_words(cells: &[Vec<String>], words: &[HocrWord], row_threshold:
 /// keeps its recognition frame.
 #[cfg(auto_rotate)]
 pub(super) fn scale_recovered_table_to_raster(result: &mut ExtractedDocument, raster: (u32, u32)) -> bool {
-    let Some((width, height)) = processed_ocr_layout_dimensions(&result.metadata) else {
+    let Some((width, height)) = page_read_dimensions(result) else {
         return false;
     };
     if !matches!(result.tables.len(), 1 | 2) {

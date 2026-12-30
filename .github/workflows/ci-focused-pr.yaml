@@ -7,6 +7,7 @@ on:
       - ".cargo/**"
       - ".github/workflows/ci-focused-pr.yaml"
       - ".github/workflows/ci-rust.yaml"
+      - ".github/workflows/ci-rust-execution.yaml"
       - ".github/actions/setup-onnx-runtime/**"
       - ".github/actions/setup-layout-models/**"
       # The word check installs its system libraries with a local action, which runs the scripts of the
@@ -593,4 +594,4 @@ jobs:
           shopt -s nullglob
           python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --build-outcome "$BUILD_OUTCOME" --read-outcome "$READ_OUTCOME" --expect 1 parts/*
+            --build-outcome "$BUILD_OUTCOME" --read-outcome "$READ_OUTCOME" --checkpoint-issue 5099 --expect 1 parts/*

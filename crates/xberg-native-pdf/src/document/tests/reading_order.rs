@@ -2,6 +2,41 @@ use super::super::*;
 use super::common::*;
 
 #[test]
+fn split_marked_content_keeps_character_spaced_number_together() {
+    // Helvetica digits advance 4.448 pt at 8 pt. Two glyphs with 1 pt Tc
+    // advance 10.896 pt, followed here by a 0.25 pt positioning adjustment. ~keep
+    let split = "BT /F1 8 Tf 1 Tc 1 0 0 1 100 500 Tm \
+                 /Span << /MCID 0 >> BDC (17) Tj EMC \
+                 1 0 0 1 111.146 500 Tm /Span << /MCID 1 >> BDC (42) Tj EMC ET";
+    let single = "BT /F1 8 Tf 1 Tc 1 0 0 1 100 500 Tm [(17) -31.25 (42)] TJ ET";
+    let doc = PdfDocument::from_bytes(build_pages_pdf(
+        &[("[0 0 600 800]", split), ("[0 0 600 800]", single)],
+        &[],
+        "",
+        "",
+    ))
+    .unwrap();
+    let options = crate::converters::ConversionOptions {
+        extract_tables: false,
+        ..Default::default()
+    };
+    let spans = doc.extract_spans(0).unwrap();
+    assert_eq!(spans.len(), 2);
+    assert_eq!((spans[0].mcid, spans[1].mcid), (Some(0), Some(1)));
+    let advance_gap = spans[1].bbox.x - (spans[0].bbox.x + spans[0].bbox.width);
+    let ink_gap = spans[1].ink_x_range().unwrap().0 - spans[0].ink_x_range().unwrap().1;
+    assert!((advance_gap - 0.25).abs() < 0.01, "advance gap: {advance_gap}");
+    assert!((ink_gap - 1.25).abs() < 0.01, "ink gap: {ink_gap}");
+
+    let single = doc.extract_text_with_options(1, &options).unwrap();
+    assert_eq!(single.trim(), "1742");
+    assert_eq!(
+        doc.extract_text_with_options(0, &options).unwrap().trim(),
+        single.trim()
+    );
+}
+
+#[test]
 fn test_may_contain_text_with_bt() {
     let data = b"q BT /F1 12 Tf (Hello) Tj ET Q";
     assert!(PdfDocument::may_contain_text(data));

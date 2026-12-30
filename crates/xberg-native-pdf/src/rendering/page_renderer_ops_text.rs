@@ -180,17 +180,6 @@ impl PageRenderer {
                 gs.text_matrix.f
             );
         }
-        // WS1.5b — modes 4–7 add this show's glyph
-        // outlines to the text clip path (applied at ET).
-        // Gated here so modes 0–3 pay nothing. ~keep
-        if gs.render_mode >= 4 {
-            self.accumulate_text_clip_run(&mut st.text_clip_accum, pixmap, run, transform, gs, env);
-        }
-        let contrast_samples = contrast_literal.and_then(|literal| {
-            self.text_contrast_probe
-                .as_mut()
-                .and_then(|probe| probe.capture(pixmap, literal, base_transform))
-        });
         let text_paint = GroupTextPaint {
             gs,
             doc,
@@ -198,6 +187,15 @@ impl PageRenderer {
             clip,
             transform,
         };
+        // Clip modes add this glyph silhouette to the mask applied at ET. ~keep
+        if gs.render_mode >= 4 {
+            self.accumulate_text_clip_run(&mut st.text_clip_accum, pixmap, run, text_paint);
+        }
+        let contrast_samples = contrast_literal.and_then(|literal| {
+            self.text_contrast_probe
+                .as_mut()
+                .and_then(|probe| probe.capture(pixmap, literal, base_transform))
+        });
         // A shading pattern paints the glyphs through their own coverage; the advance still comes
         // from the rasteriser so the text matrix keeps moving.
         let through_pattern = if self.text_takes_a_fill_pattern(gs) {
@@ -261,38 +259,29 @@ impl PageRenderer {
         Ok(advance)
     }
 
+    /// Union the glyph silhouette into the scratch mask for this text object.
     fn accumulate_text_clip_run(
         &self,
         accum: &mut Option<Pixmap>,
         pixmap: &Pixmap,
         run: TextRun<'_>,
-        transform: Transform,
-        gs: &GraphicsState,
-        env: OpEnv<'_>,
+        paint: GroupTextPaint<'_>,
     ) {
-        let OpEnv { doc, resources, .. } = env;
-        match run {
-            TextRun::String(text) => self.accumulate_text_clip_tj(
-                accum,
-                pixmap.width(),
-                pixmap.height(),
-                text,
-                transform,
-                gs,
-                resources,
-                doc,
-            ),
-            TextRun::Array(array) => self.accumulate_text_clip_tj_array(
-                accum,
-                pixmap.width(),
-                pixmap.height(),
-                array,
-                transform,
-                gs,
-                resources,
-                doc,
-            ),
+        if accum.is_none() {
+            *accum = Pixmap::new(pixmap.width(), pixmap.height());
         }
+        let Some(scratch) = accum.as_mut() else {
+            return;
+        };
+        let coverage_gs = Self::coverage_only_gs(paint.gs);
+        let coverage_paint = GroupTextPaint {
+            gs: &coverage_gs,
+            // ET intersects the union of glyph silhouettes with the inherited clip. ~keep
+            clip: None,
+            ..paint
+        };
+        // The visible paint reports rasterizer errors. A failed silhouette contributes no clip. ~keep
+        let _ = self.draw_text(scratch, run, coverage_paint, None);
     }
 
     fn measure_text_run(&self, run: TextRun<'_>, gs: &GraphicsState) -> f32 {
@@ -366,17 +355,11 @@ impl PageRenderer {
         env: OpEnv<'_>,
         text: &[u8],
     ) -> Result<bool> {
-        let OpEnv {
-            base_transform,
-            doc,
-            page_num,
-            resources,
-        } = env;
         if self.current_font_is_type3(st.gs_stack.current()) {
             let advance = if st.excluded_layer_depth == 0 {
                 let gs_snap = st.gs_stack.current().clone();
                 let clip = st.clip.as_ref();
-                self.render_type3_text(pixmap, text, base_transform, &gs_snap, doc, page_num, resources, clip)?
+                self.render_type3_text(pixmap, text, env, &gs_snap, clip)?
             } else {
                 self.text_rasterizer
                     .measure_text(text, st.gs_stack.current(), &self.fonts)
@@ -396,17 +379,11 @@ impl PageRenderer {
         env: OpEnv<'_>,
         array: &[TextElement],
     ) -> Result<bool> {
-        let OpEnv {
-            base_transform,
-            doc,
-            page_num,
-            resources,
-        } = env;
         if self.current_font_is_type3(st.gs_stack.current()) {
             let advance = if st.excluded_layer_depth == 0 {
                 let gs_snap = st.gs_stack.current().clone();
                 let clip = st.clip.as_ref();
-                self.render_type3_tj_array(pixmap, array, base_transform, &gs_snap, doc, page_num, resources, clip)?
+                self.render_type3_tj_array(pixmap, array, env, &gs_snap, clip)?
             } else {
                 self.text_rasterizer
                     .measure_tj_array(array, st.gs_stack.current(), &self.fonts)

@@ -29,13 +29,20 @@ fn form_pdf(form_text: &str, page_streams: [&str; 2]) -> Vec<u8> {
             (5, first_stream.as_bytes()),
             (6, form.as_bytes()),
             (7, second_stream.as_bytes()),
-            (8, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"),
+            (
+                8,
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            ),
         ],
     )
 }
 
 fn texts(doc: &PdfDocument, page: usize) -> Vec<String> {
-    doc.extract_spans(page).expect("extract form spans").into_iter().map(|s| s.text).collect()
+    doc.extract_spans(page)
+        .expect("extract form spans")
+        .into_iter()
+        .map(|s| s.text)
+        .collect()
 }
 
 #[test]
@@ -54,7 +61,11 @@ fn kerned_ones_in_a_nonpainting_form_stay_separate_on_a_cache_hit() {
         let doc = PdfDocument::from_bytes(form_pdf(&form, ["/Fm Do", "BT ET /Fm Do"])).expect("open form");
         for page in [0, 1, 0, 1] {
             doc.clear_completed_span_caches();
-            assert_eq!(texts(&doc, page), expected, "render mode {mode}, first run {left}, page {page}");
+            assert_eq!(
+                texts(&doc, page),
+                expected,
+                "render mode {mode}, first run {left}, page {page}"
+            );
             assert_eq!(doc.xobject_spans_cache.lock().unwrap().len(), 1);
         }
     }
@@ -82,7 +93,11 @@ fn kerned_ones_across_paint_modes_stay_separate() {
         let doc = PdfDocument::from_bytes(form_pdf(&form, ["/Fm Do", "/Fm Do"])).expect("open mixed form");
         for page in [0, 1, 0] {
             doc.clear_completed_span_caches();
-            assert_eq!(texts(&doc, page), ["21", "12"], "modes {first_mode}/{second_mode}, page {page}");
+            assert_eq!(
+                texts(&doc, page),
+                ["21", "12"],
+                "modes {first_mode}/{second_mode}, page {page}"
+            );
             assert_eq!(doc.xobject_spans_cache.lock().unwrap().len(), 1);
         }
     }

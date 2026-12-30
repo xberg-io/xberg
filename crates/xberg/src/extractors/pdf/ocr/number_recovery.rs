@@ -1,9 +1,11 @@
 use super::super::is_khmer_digit;
 use crate::core::config::ExtractionConfig;
+use crate::extractors::pdf::reconcile::span_edit::{ParagraphEdit, apply_paragraph_edit, apply_paragraphs};
 use crate::ocr::processor::validation::{TessdataEnv, existing_tessdata_dir_for};
 use crate::ocr::processor::{ImageOcrPolicy, OcrProcessor};
 use crate::ocr::types::TesseractConfig;
 use crate::pdf::structure::types::{PdfLine, PdfParagraph};
+use std::borrow::Cow;
 use xberg_native_pdf::{PdfDocument, geometry::Rect, layout::TextChar};
 
 const POINTS_PER_INCH: f32 = 72.0;
@@ -184,7 +186,7 @@ async fn plan_recovery(
         return None;
     }
     let scale = (media.width / frame.0 as f32, media.height / frame.1 as f32);
-    plan_insert(numbers, paragraphs, scale, proof_limits(config).max_iterations)
+    plan_insert(numbers, paragraphs, read, scale, proof_limits(config).max_iterations)
 }
 
 #[cfg(test)]
@@ -832,11 +834,9 @@ fn insert(numbers: Vec<Number>, paragraphs: &mut [PdfParagraph], scale: (f32, f3
     insert_into_read(numbers, paragraphs, &mut read, scale, max_work)
 }
 
-/// Geometric ownership in source order. Splice positions are resolved while applying
-/// because earlier insertions change the text and segment offsets for later numbers.
+/// Ordered edits whose offsets include preceding insertions.
 pub(super) struct NumberInsertPlan {
-    numbers: Vec<(usize, usize, Number, Rect)>,
-    scale: (f32, f32),
+    edits: Vec<ParagraphEdit>,
 }
 
 #[cfg(test)]
@@ -847,12 +847,13 @@ fn insert_into_read(
     scale: (f32, f32),
     max_work: usize,
 ) -> bool {
-    plan_insert(numbers, paragraphs, scale, max_work).is_some_and(|plan| plan.apply(paragraphs, read))
+    plan_insert(numbers, paragraphs, read, scale, max_work).is_some_and(|plan| plan.apply(paragraphs, read))
 }
 
 fn plan_insert(
     numbers: Vec<Number>,
     paragraphs: &[PdfParagraph],
+    read: &str,
     scale: (f32, f32),
     max_work: usize,
 ) -> Option<NumberInsertPlan> {
@@ -892,73 +893,94 @@ fn plan_insert(
             Some((paragraph, line, number, bbox))
         })
         .collect::<Vec<_>>();
-    (!planned.is_empty()).then_some(NumberInsertPlan {
-        numbers: planned,
-        scale,
-    })
+    if planned.is_empty() {
+        return None;
+    }
+    // Later insertions index the surfaces after earlier ones. Clone only the
+    // paragraphs that receive edits while simulating the ordered read.
+    let mut shadow: Vec<_> = paragraphs.iter().map(Cow::Borrowed).collect();
+    let mut shadow_read = read.to_owned();
+    let mut edits = Vec::new();
+    for (paragraph, line, number, bbox) in planned {
+        if let Some(next) = number_edits(&shadow, &shadow_read, paragraph, line, number, bbox, scale.1) {
+            for edit in next.iter().cloned() {
+                let owner = shadow[edit.paragraph()].to_mut();
+                apply_paragraph_edit(owner, &mut shadow_read, edit);
+            }
+            edits.extend(next);
+        }
+    }
+    Some(NumberInsertPlan { edits })
 }
 
 impl NumberInsertPlan {
     pub(super) fn apply(self, paragraphs: &mut [PdfParagraph], read: &mut String) -> bool {
-        let scale = self.scale;
-        let mut changed = false;
-        for (paragraph, line, number, bbox) in self.numbers {
-            let preceding = paragraphs[..paragraph]
-                .iter()
-                .flat_map(|paragraph| &paragraph.lines)
-                .flat_map(|line| &line.segments)
-                .map(|segment| segment.text.split_whitespace().count())
-                .sum::<usize>();
-            let paragraph = &mut paragraphs[paragraph];
-            let position = paragraph.lines[line]
-                .segments
-                .partition_point(|existing| existing.x <= bbox.x);
-            if !splice_paragraph_number(paragraph, line, position, &number.text, (read, preceding)) {
-                continue;
-            }
-            let line = &mut paragraph.lines[line];
-            let segment = numeric_segment(number, bbox, scale.1, line.dominant_font_size);
-            line.segments.insert(position, segment);
-            paragraph.word_count = PdfParagraph::compute_word_count(&paragraph.text, &paragraph.lines);
-            changed = true;
-        }
+        let changed = !self.edits.is_empty();
+        apply_paragraphs(paragraphs, read, self.edits);
         changed
     }
 }
 
-fn splice_paragraph_number(
-    paragraph: &mut PdfParagraph,
+fn number_edits(
+    paragraphs: &[Cow<'_, PdfParagraph>],
+    read: &str,
+    paragraph: usize,
     line: usize,
-    position: usize,
-    number: &str,
-    (read, page_words): (&mut String, usize),
-) -> bool {
-    let preceding = paragraph.lines[..line]
+    number: Number,
+    bbox: Rect,
+    scale: f32,
+) -> Option<Vec<ParagraphEdit>> {
+    let page_words = paragraphs[..paragraph]
         .iter()
+        .flat_map(|paragraph| &paragraph.lines)
         .flat_map(|line| &line.segments)
-        .chain(paragraph.lines[line].segments[..position].iter())
         .map(|segment| segment.text.split_whitespace().count())
         .sum::<usize>();
-    let before_word = paragraph.lines[line].segments[position..]
+    let owner = &paragraphs[paragraph];
+    let position = owner.lines[line]
+        .segments
+        .partition_point(|existing| existing.x <= bbox.x);
+    let preceding = owner.lines[..line]
+        .iter()
+        .flat_map(|line| &line.segments)
+        .chain(owner.lines[line].segments[..position].iter())
+        .map(|segment| segment.text.split_whitespace().count())
+        .sum::<usize>();
+    let before_word = owner.lines[line].segments[position..]
         .iter()
         .any(|segment| !segment.text.trim().is_empty());
-    let Some(page_offset) = number_offset(read, page_words + preceding, before_word) else {
-        return false;
-    };
-    let local_offset = number_offset(&paragraph.text, preceding, before_word);
-    if !paragraph.text.is_empty() && local_offset.is_none() {
-        return false;
+    let page_offset = number_offset(read, page_words + preceding, before_word)?;
+    let local_offset = number_offset(&owner.text, preceding, before_word);
+    if !owner.text.is_empty() && local_offset.is_none() {
+        return None;
     }
     let addition = if before_word {
-        format!("{number} ")
+        format!("{} ", number.text)
     } else {
-        format!(" {number}")
+        format!(" {}", number.text)
     };
+    let segment = numeric_segment(number, bbox, scale, owner.lines[line].dominant_font_size);
+    let mut edits = Vec::with_capacity(4);
     if let Some(offset) = local_offset {
-        paragraph.text.insert_str(offset, &addition);
+        edits.push(ParagraphEdit::ParagraphText {
+            paragraph,
+            range: offset..offset,
+            replacement: addition.clone(),
+        });
     }
-    read.insert_str(page_offset, &addition);
-    true
+    edits.push(ParagraphEdit::ReadText {
+        paragraph,
+        range: page_offset..page_offset,
+        replacement: addition,
+    });
+    edits.push(ParagraphEdit::InsertSegment {
+        paragraph,
+        line,
+        position,
+        segment,
+    });
+    edits.push(ParagraphEdit::Recount { paragraph });
+    Some(edits)
 }
 
 fn number_offset(text: &str, preceding: usize, before_word: bool) -> Option<usize> {

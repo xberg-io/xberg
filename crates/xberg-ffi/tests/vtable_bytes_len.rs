@@ -53,6 +53,17 @@ unsafe extern "C" fn ocr_process_image(
     1
 }
 
+struct ExtractorCallbackState {
+    calls: AtomicUsize,
+    received: std::sync::Mutex<Option<xberg::ExtractInput>>,
+    result: std::ffi::CString,
+}
+
+unsafe extern "C" fn free_string(value: *mut std::ffi::c_char) {
+    // SAFETY: the callback transfers ownership with CString::into_raw.
+    drop(unsafe { std::ffi::CString::from_raw(value) });
+}
+
 unsafe extern "C" fn extractor_extract(
     user_data: *const std::ffi::c_void,
     input: *const std::ffi::c_char,
@@ -60,28 +71,22 @@ unsafe extern "C" fn extractor_extract(
     out_result: *mut *mut std::ffi::c_char,
     out_error: *mut *mut std::ffi::c_char,
 ) -> i32 {
-    // SAFETY: user_data points to a CallbackState that the calling test keeps alive.
-    let state = unsafe { &*(user_data as *const CallbackState) };
-    let input_json = if input.is_null() {
-        String::new()
-    } else {
+    // SAFETY: the test keeps the callback state alive until the bridge is dropped.
+    let state = unsafe { &*user_data.cast::<ExtractorCallbackState>() };
+    state.calls.fetch_add(1, Ordering::SeqCst);
+    if !input.is_null() {
         // SAFETY: caller passes a valid NUL-terminated JSON string.
-        unsafe { std::ffi::CStr::from_ptr(input) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    if let Ok(input_value) = serde_json::from_str::<serde_json::Value>(&input_json)
-        && let Some(bytes) = input_value.get("bytes").and_then(serde_json::Value::as_array)
-    {
-        state.received_len.store(bytes.len(), Ordering::SeqCst);
-        if let Some(last) = bytes.last().and_then(serde_json::Value::as_u64) {
-            state.received_last_byte.store(last as u8, Ordering::SeqCst);
+        let input_json = unsafe { std::ffi::CStr::from_ptr(input) };
+        if let Ok(mut received) = state.received.lock() {
+            *received = serde_json::from_slice(input_json.to_bytes()).ok();
         }
     }
-    unsafe { *out_result = std::ptr::null_mut() };
-    let msg = std::ffi::CString::new("stub").unwrap();
-    unsafe { *out_error = msg.into_raw() };
-    1
+    // SAFETY: the bridge provides writable out-slots and frees the result using free_string.
+    unsafe {
+        *out_error = std::ptr::null_mut();
+        *out_result = state.result.clone().into_raw();
+    }
+    0
 }
 
 /// OcrBackend.process_image must pass the full buffer length even when
@@ -139,10 +144,15 @@ async fn ocr_backend_vtable_process_image_passes_full_length_with_embedded_nuls(
 /// document bytes contain embedded NUL bytes.
 #[tokio::test]
 async fn document_extractor_vtable_extract_passes_full_length_with_embedded_nuls() {
-    let content: Vec<u8> = vec![0x50, 0x4B, 0x00, 0x03, 0x14, 0x00, 0x00, 0x02];
-
-    let state = Box::new(CallbackState::new());
-    let state_ptr = state.as_ref() as *const CallbackState as *const std::ffi::c_void;
+    let content = [0x50, 0x4B, 0x00, 0x03, 0x14, 0x00, 0x00, 0x02];
+    let mut response = xberg::ExtractedDocument::default();
+    response.content = "document callback receipt".to_string();
+    let state = Box::new(ExtractorCallbackState {
+        calls: AtomicUsize::new(0),
+        received: std::sync::Mutex::new(None),
+        result: std::ffi::CString::new(serde_json::to_vec(&response).unwrap()).unwrap(),
+    });
+    let state_ptr = std::ptr::from_ref(state.as_ref()).cast();
 
     let vtable = XbergDocumentExtractorVTable {
         struct_size: std::mem::size_of::<XbergDocumentExtractorVTable>(),
@@ -154,7 +164,7 @@ async fn document_extractor_vtable_extract_passes_full_length_with_embedded_nuls
         supported_mime_types: None,
         priority: None,
         can_handle: None,
-        free_string: None,
+        free_string: Some(free_string),
         free_user_data: None,
     };
 
@@ -162,19 +172,22 @@ async fn document_extractor_vtable_extract_passes_full_length_with_embedded_nuls
     let bridge = unsafe { XbergDocumentExtractorBridge::new("test-extractor-stub".to_string(), vtable, state_ptr) };
 
     use xberg::DocumentExtractor;
-    let input = xberg::ExtractInput::from_bytes(content, "application/octet-stream", Some("embedded.bin".to_string()));
-    let _ = bridge.extract(input, &xberg::ExtractionConfig::default()).await;
+    let input = xberg::ExtractInput::from_bytes(
+        content.to_vec(),
+        "application/octet-stream",
+        Some("embedded.bin".to_string()),
+    );
+    let result = bridge
+        .extract(input, &xberg::ExtractionConfig::default())
+        .await
+        .expect("extract vtable must return the callback result");
 
-    assert_eq!(
-        state.received_len.load(Ordering::SeqCst),
-        8,
-        "extract vtable received wrong length (truncated at embedded NUL?)"
-    );
-    assert_eq!(
-        state.received_last_byte.load(Ordering::SeqCst),
-        0x02,
-        "extract vtable could not read past the embedded NUL"
-    );
+    assert_eq!(state.calls.load(Ordering::SeqCst), 1);
+    let received = state.received.lock().unwrap();
+    let received = received.as_ref().expect("callback must decode ExtractInput JSON");
+    assert_eq!(received.kind, xberg::ExtractInputKind::Bytes);
+    assert_eq!(received.bytes.as_deref(), Some(content.as_slice()));
+    assert_eq!(result.content, response.content);
 }
 
 /// ImageKind numeric values: PageRaster must be 10 and Unknown must be 11.

@@ -59,8 +59,7 @@ async fn should_warn_when_fictionbook_body_parse_stops_early() {
     assert_eq!(
         warning.message,
         "Parsing of the FictionBook body stopped early at a malformed XML event; \
-         the remaining content was not extracted \
-         (cause: syntax error: comment not closed: `-->` not found before end of input)"
+         the remaining content was not extracted (cause: syntax error)"
     );
 
     assert!(

@@ -5,6 +5,14 @@
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
 use super::*;
+use crate::xref_reconstruction::RecoveredObjects;
+
+struct InitialXref {
+    xref: CrossRefTable,
+    trailer: Object,
+    xref_reconstructed: bool,
+    synthetic_objects: RecoveredObjects,
+}
 
 /// Pages of extracted characters kept by `page_chars_cache`. Each reader of a
 /// page's characters (span postprocessing, the table decimal stamp, ruled-cell
@@ -166,8 +174,12 @@ impl PdfDocument {
         let (major, minor, header_offset) = parse_header(&mut reader, true)?;
         let version = (major, minor);
 
-        let (mut xref, trailer, mut xref_reconstructed, mut synthetic_objects) =
-            Self::load_initial_xref_and_trailer(&mut reader, &limits)?;
+        let InitialXref {
+            mut xref,
+            trailer,
+            mut xref_reconstructed,
+            mut synthetic_objects,
+        } = Self::load_initial_xref_and_trailer(&mut reader, &limits)?;
 
         if header_offset > 0 {
             Self::adjust_xref_for_header_offset(&mut reader, &mut xref, &trailer, header_offset);
@@ -250,12 +262,9 @@ impl PdfDocument {
         )
     }
 
-    fn load_initial_xref_and_trailer<R: Read + Seek>(
-        reader: &mut R,
-        limits: &ResourceLimits,
-    ) -> Result<(CrossRefTable, Object, bool, Vec<(ObjectRef, Object)>)> {
+    fn load_initial_xref_and_trailer<R: Read + Seek>(reader: &mut R, limits: &ResourceLimits) -> Result<InitialXref> {
         let mut xref_reconstructed = false;
-        let mut synthetic_objects: Vec<(ObjectRef, Object)> = Vec::new();
+        let mut synthetic_objects = RecoveredObjects::new();
 
         let (xref, trailer) = match Self::try_open_regular(reader, limits) {
             Ok((xref, trailer)) => {
@@ -300,7 +309,12 @@ impl PdfDocument {
             }
         };
 
-        Ok((xref, trailer, xref_reconstructed, synthetic_objects))
+        Ok(InitialXref {
+            xref,
+            trailer,
+            xref_reconstructed,
+            synthetic_objects,
+        })
     }
 
     /// If PDF header is not at byte 0 (garbage-prepended), xref offsets may need adjustment.
@@ -357,6 +371,7 @@ impl PdfDocument {
             object_recovery_epoch: AtomicUsize::new(0),
             visibility_expression_overruns: Default::default(),
             corrupt_placeholders: Mutex::new(HashSet::new()),
+            missing_object: Arc::new(Object::Null),
             object_stream_cache: Mutex::new(BoundedObjectStreamCache::new(DEFAULT_OBJECT_STREAM_CACHE_MAX_BYTES)),
             object_stream_telemetry_seen: Mutex::new(BoundedRecoveryTelemetry::new(
                 DEFAULT_OBJECT_STREAM_RECOVERY_MARKERS,
@@ -472,7 +487,7 @@ impl PdfDocument {
     fn try_reconstruct_xref<R: Read + Seek>(
         reader: &mut R,
         limits: &ResourceLimits,
-    ) -> Result<(CrossRefTable, Object, Vec<(ObjectRef, Object)>)> {
+    ) -> Result<(CrossRefTable, Object, RecoveredObjects)> {
         crate::xref_reconstruction::reconstruct_xref_with_limits(reader, limits)
     }
 

@@ -100,7 +100,7 @@ use crate::ocr::preprocessing::should_invert_for_polarity;
 use crate::ocr::table::has_table_grid;
 #[cfg(feature = "pdf")]
 use crate::ocr::table::post_process_table;
-use crate::ocr::table::{RegionCells, accept_region_cells};
+use crate::ocr::table::{RegionCells, accept_region_cells, word_region_bounds};
 use crate::ocr::table::{
     TableWords, extract_table_words_from_tsv, orient_table_for_reading_order, reconstruct_table_with_columns,
     should_adopt_table_rebuild, table_to_markdown,
@@ -1916,10 +1916,7 @@ impl OcrRequest<'_> {
     ) -> Option<Vec<Vec<String>>> {
         let config = self.config;
         let (width, height) = detection.dimensions;
-        let region_left = region.words.iter().map(|w| w.left).min().unwrap_or(0);
-        let region_top = region.words.iter().map(|w| w.top).min().unwrap_or(0);
-        let region_right = region.words.iter().map(|w| w.right()).max().unwrap_or(0);
-        let region_bottom = region.words.iter().map(|w| w.bottom()).max().unwrap_or(0);
+        let bounds = word_region_bounds(&region.words);
         let word_preview: String = region
             .words
             .iter()
@@ -1946,10 +1943,10 @@ impl OcrRequest<'_> {
             target: "xberg::ocr::tables",
             region_index,
             word_count = region.words.len(),
-            left = region_left,
-            top = region_top,
-            right = region_right,
-            bottom = region_bottom,
+            left = bounds.left,
+            top = bounds.top,
+            right = bounds.right,
+            bottom = bounds.bottom,
             word_preview = %word_preview,
             raw_rows = table.len(),
             raw_cols = table.first().map_or(0, Vec::len),
@@ -2400,6 +2397,8 @@ fn read_primary_output(
             models: request.models,
             pool: request.api_pool.retry(),
             source_dpi,
+            table_tsv: recognition.tsv_data_for_tables.as_deref(),
+            security_limits: &request.security_limits,
             dictionary_filter,
         };
         segmentation_retry::apply(&source, &mut output, recognition.mean_text_conf);

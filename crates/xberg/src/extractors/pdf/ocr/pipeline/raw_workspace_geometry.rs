@@ -1,4 +1,4 @@
-use super::super::document::processed_ocr_layout_dimensions;
+use super::super::document::{page_read_dimensions, set_page_read_dimensions};
 use super::undo_ocr_element_geometry;
 use crate::types::{BoundingBox, ExtractedDocument};
 
@@ -12,7 +12,7 @@ pub(super) fn normalize(result: &mut ExtractedDocument, render: (u32, u32), axes
     } else {
         source.dimensions
     };
-    let Some(processed) = processed_ocr_layout_dimensions(&result.metadata) else {
+    let Some(processed) = page_read_dimensions(result) else {
         return false;
     };
     if source != render || processed.0 >= render.0 || processed.1 >= render.1 {
@@ -23,7 +23,7 @@ pub(super) fn normalize(result: &mut ExtractedDocument, render: (u32, u32), axes
         f64::from(render.0) / f64::from(processed.0),
         f64::from(render.1) / f64::from(processed.1),
     );
-    crate::ocr_receipt::set_processed_size(&mut result.metadata.additional, render.0, render.1);
+    set_page_read_dimensions(result, render);
     true
 }
 

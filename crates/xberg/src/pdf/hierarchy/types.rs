@@ -189,9 +189,8 @@ impl SegmentData {
         }
     }
 
-    /// `(start, end)` of the visible glyphs along this segment's reading direction: the measured ink
-    /// range of an unrotated segment, else [`Self::upright_advance_extent`].
-    pub(crate) fn upright_ink_extent(&self) -> (f32, f32) {
+    /// Native ink range of an unrotated segment, if it still matches the measured position and width.
+    pub(crate) fn measured_upright_ink_extent(&self) -> Option<(f32, f32)> {
         match self.ink_extent {
             Some(InkExtent {
                 ink: Some(range),
@@ -199,10 +198,16 @@ impl SegmentData {
                 width,
                 ..
             }) if self.is_unrotated() && x.to_bits() == self.x.to_bits() && width.to_bits() == self.width.to_bits() => {
-                range
+                Some(range)
             }
-            _ => self.upright_advance_extent(),
+            _ => None,
         }
+    }
+
+    /// Visible glyph range along the reading direction, falling back to the advance extent.
+    pub(crate) fn upright_ink_extent(&self) -> (f32, f32) {
+        self.measured_upright_ink_extent()
+            .unwrap_or_else(|| self.upright_advance_extent())
     }
 
     /// Whether the segment is painted on the page's upright text axis.

@@ -15,6 +15,8 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::sync::LazyLock;
 
+pub(crate) type RecoveredObjects = Vec<(ObjectRef, Object)>;
+
 static RE_OBJ_PATTERN: LazyLock<regex::bytes::Regex> =
     LazyLock::new(|| regex::bytes::Regex::new(r"(\d+)\s+(\d+)\s+obj").unwrap());
 static RE_TRAILER: LazyLock<regex::bytes::Regex> = LazyLock::new(|| regex::bytes::Regex::new(r"trailer\s*<<").unwrap());
@@ -239,7 +241,7 @@ fn parse_object_candidate(contents: &[u8], capture: &regex::bytes::Captures) -> 
 /// # Ok(())
 /// # }
 /// ```
-pub fn reconstruct_xref<R: Read + Seek>(reader: &mut R) -> Result<(CrossRefTable, Object, Vec<(ObjectRef, Object)>)> {
+pub fn reconstruct_xref<R: Read + Seek>(reader: &mut R) -> Result<(CrossRefTable, Object, RecoveredObjects)> {
     reconstruct_xref_with_limits(reader, &ResourceLimits::default())
 }
 
@@ -247,7 +249,7 @@ pub fn reconstruct_xref<R: Read + Seek>(reader: &mut R) -> Result<(CrossRefTable
 pub(crate) fn reconstruct_xref_with_limits<R: Read + Seek>(
     reader: &mut R,
     limits: &ResourceLimits,
-) -> Result<(CrossRefTable, Object, Vec<(ObjectRef, Object)>)> {
+) -> Result<(CrossRefTable, Object, RecoveredObjects)> {
     crate::diagnostics::diag_warn!("xref table is corrupted or missing; reconstructing by scanning file");
 
     reader.seek(SeekFrom::Start(0))?;
@@ -485,7 +487,7 @@ fn drop_dangling_roots<R: Read + Seek>(
                 None if dict.contains_key("Encrypt") => true,
                 None => packed
                     .get_or_insert_with(|| {
-                        let mut objects = scan_objstms_for_catalog_and_pages(reader, xref, budget).0;
+                        let mut objects = scan_objstms_for_catalog_and_pages(reader, xref, budget).injected;
                         objects.retain(|(object, _)| !uncompressed(object.id));
                         objects
                     })
@@ -857,6 +859,14 @@ fn classify_objstm_member(
     }
 }
 
+struct PackedPageScan {
+    injected: RecoveredObjects,
+    catalog: Option<u32>,
+    pages_root: Option<u32>,
+    pages_any: Option<u32>,
+    page_objs: Vec<u32>,
+}
+
 /// Decompress every surviving `/Type /ObjStm` and inject all objects it
 /// contains (at their real numbers), classifying each by type along the way.
 /// Split out of [`recover_from_objstms`] to keep it short.
@@ -864,15 +874,9 @@ fn scan_objstms_for_catalog_and_pages<R: Read + Seek>(
     reader: &mut R,
     xref: &CrossRefTable,
     scan_budget: &mut ScanBudget,
-) -> (
-    Vec<(ObjectRef, Object)>,
-    Option<u32>,
-    Option<u32>,
-    Option<u32>,
-    Vec<u32>,
-) {
+) -> PackedPageScan {
     const MAX_SCAN: usize = 4096;
-    let mut injected: Vec<(ObjectRef, Object)> = Vec::new();
+    let mut injected = RecoveredObjects::new();
     let mut catalog: Option<u32> = None;
     let mut pages_root: Option<u32> = None;
     let mut pages_any: Option<u32> = None;
@@ -917,7 +921,13 @@ fn scan_objstms_for_catalog_and_pages<R: Read + Seek>(
         }
     }
 
-    (injected, catalog, pages_root, pages_any, page_objs)
+    PackedPageScan {
+        injected,
+        catalog,
+        pages_root,
+        pages_any,
+        page_objs,
+    }
 }
 
 /// Build a flat single-level `/Pages` dictionary over `page_objs` (ObjStm
@@ -957,8 +967,13 @@ fn recover_from_objstms<R: Read + Seek>(
     catalog_num: u32,
     budget: &mut ScanBudget,
 ) -> Option<(ObjectRef, Vec<(ObjectRef, Object)>)> {
-    let (mut injected, catalog, pages_root, pages_any, mut page_objs) =
-        scan_objstms_for_catalog_and_pages(reader, xref, budget);
+    let PackedPageScan {
+        mut injected,
+        catalog,
+        pages_root,
+        pages_any,
+        mut page_objs,
+    } = scan_objstms_for_catalog_and_pages(reader, xref, budget);
 
     // A real Catalog was packed in - use it directly. ~keep
     if let Some(cat) = catalog {

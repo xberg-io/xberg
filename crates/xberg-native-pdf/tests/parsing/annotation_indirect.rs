@@ -1,8 +1,7 @@
 use crate::common;
 
 use common::build_pdf_from_objects;
-use xberg_native_pdf::annotations::LinkAction;
-use xberg_native_pdf::document::PdfDocument;
+use xberg_native_pdf::{LinkAction, PdfDocument};
 
 /// A highlight and a link whose every entry is an indirect reference.
 fn document() -> PdfDocument {
