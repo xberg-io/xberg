@@ -2,6 +2,10 @@ name: CI Rust execution
 
 on:
   workflow_call:
+    inputs:
+      receipt_proof:
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -241,7 +245,11 @@ jobs:
   rust-tests:
     name: Rust tests (${{ matrix.os }}, ${{ matrix.leg }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{
+        github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true &&
+        (github.ref == 'refs/heads/main' ||
+         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5810-rust-gate-receipts' && inputs.receipt_proof))
+      }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     strategy:
@@ -484,7 +492,11 @@ jobs:
   rust-test-shard-coverage:
     name: Rust test shard coverage
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{
+        github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true &&
+        (github.ref == 'refs/heads/main' ||
+         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5810-rust-gate-receipts' && inputs.receipt_proof))
+      }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -868,7 +880,11 @@ jobs:
   chunking-scaling:
     name: Chunking scaling guard
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{
+        github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true &&
+        (github.ref == 'refs/heads/main' ||
+         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5810-rust-gate-receipts' && inputs.receipt_proof))
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -1249,7 +1265,11 @@ jobs:
   live-hf:
     name: Live HF preset tests
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{
+        github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true &&
+        (github.ref == 'refs/heads/main' ||
+         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5810-rust-gate-receipts' && inputs.receipt_proof))
+      }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     steps:
