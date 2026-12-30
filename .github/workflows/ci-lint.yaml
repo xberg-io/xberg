@@ -49,6 +49,97 @@ permissions:
   contents: read
 
 jobs:
+  staged-pyrefly-proof:
+    if: >-
+      github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/proof/5817-staged-pyrefly-hook'
+    name: Staged Pyrefly hook proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      BASE: fe2c8adcaa795d84ba25c64d039f73146bf86fdf
+      HOOK_HEAD: b5eb54c5375773eba46eaafb3851d182757b0e37
+      TESTS_HEAD: b705aa79bae25f2ce6dae4cfddcd8abbdddddf4e
+      CANDIDATE_TREE: 7bbcaab7344a6db9e54a5b84a569da66d43e29ad
+      POLY_HOOK_WORKSPACE_TIMEOUT: "7200"
+      UV_PYTHON_PREFERENCE: only-system
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Stage the signed candidate projection
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          for sha in "$GITHUB_SHA" "$BASE" "$HOOK_HEAD" "$TESTS_HEAD"; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq .commit.verification.verified)" = true
+          done
+          git fetch --depth=2 --no-tags origin "$HOOK_HEAD" "$TESTS_HEAD"
+          git switch --detach "$BASE"
+          git diff --binary "$HOOK_HEAD^" "$HOOK_HEAD" | git apply --index
+          git diff --binary "$TESTS_HEAD^" "$TESTS_HEAD" | git apply --index
+          expected_paths=$(printf '%s\n' packages/python/tests/test_exception_families.py \
+            packages/python/tests/test_ocr_callback_exceptions.py poly.toml)
+          test "$(git diff --cached --name-only)" = "$expected_paths"
+          test "$(git write-tree)" = "$CANDIDATE_TREE"
+          git diff --cached --check
+          git diff --quiet
+          git diff --cached --name-status
+          printf 'signed base %s and staged candidate %s\n' "$BASE" "$CANDIDATE_TREE"
+          printf 'CARGO_TARGET_DIR=%s/5817-cargo\nUV_PROJECT_ENVIRONMENT=%s/5817-uv\n' \
+            "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Install pinned hook tools
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          install-args: python uv node github:Goldziher/poly github:Goldziher/adrlint cargo-deny
+      - name: Install Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          install-llvm-cov: "false"
+      - name: Install system dependencies
+        uses: xberg-io/actions/install-system-deps@v1
+      - name: Run the normal pre-commit hooks against the candidate
+        shell: bash
+        run: |
+          test ! -e "$UV_PROJECT_ENVIRONMENT"
+          mise exec -- python --version
+          mise exec -- uv --version
+          mise exec -- poly hooks run --trust --no-cache --color never --jobs 1 pre-commit 2>&1 \
+            | tee "$RUNNER_TEMP/5817-hooks.log"
+          grep -Ex '[[:space:]]*✓[[:space:]]+pyrefly[[:space:]]*' "$RUNNER_TEMP/5817-hooks.log"
+          "$UV_PROJECT_ENVIRONMENT/bin/python" -c '
+          import pytest
+          from importlib.metadata import version
+
+          expected = {"pytest": "9.2.0", "pyrefly": "1.5.3"}
+          observed = {package: version(package) for package in expected}
+          assert observed == expected, observed
+          assert pytest.__version__ == expected["pytest"], pytest.__version__
+          print(observed)
+          '
+          test "$(git write-tree)" = "$CANDIDATE_TREE"
+          git diff --quiet
+      - name: Require Pyrefly to reject a staged test type error
+        shell: bash
+        run: |
+          probe=packages/python/tests/test_exception_families.py
+          printf '\nPYREFLY_STAGED_PROOF: int = "wrong type"\n' >> "$probe"
+          git add -- "$probe"
+          line=$(wc -l < "$probe" | tr -d '[:space:]')
+          git diff --cached --check
+          if mise exec -- poly hooks run --trust --no-cache --color never --jobs 1 pre-commit 2>&1 \
+            | tee "$RUNNER_TEMP/5817-type-control.log"; then
+            echo "::error::The staged test type error passed pre-commit"
+            exit 1
+          fi
+          grep -Ex '[[:space:]]*×[[:space:]]+pyrefly[[:space:]]*' "$RUNNER_TEMP/5817-type-control.log"
+          grep -B 1 -E " --> .*test_exception_families\.py:${line}:[0-9]+" "$RUNNER_TEMP/5817-type-control.log" \
+            | grep -F '[bad-assignment]'
+
   toolchain:
     if: github.ref == 'refs/heads/main'
     name: Toolchain baseline
