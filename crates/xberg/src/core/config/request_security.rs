@@ -442,7 +442,9 @@ fn without_crawl_session_state(operator: &super::ExtractionConfig) -> super::Ext
         crawl.browser.session_affinity = false;
         crawl.browser.endpoint = None;
         crawl.browser.chrome_args.retain(|arg| {
-            let switch = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+            // Crawlberg requires lowercase double-dash flags. Chromium trims padding on bare switches.
+            let arg = arg.trim_end();
+            let switch = arg.split_once('=').map_or(arg, |(name, _)| name);
             !matches!(
                 switch,
                 "--user-data-dir"

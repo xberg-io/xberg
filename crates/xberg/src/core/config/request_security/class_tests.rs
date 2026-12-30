@@ -1035,6 +1035,7 @@ fn should_isolate_operator_browser_state_for_remote_crawls() {
         "--lang=en-US".to_string(),
         "--profile-directory=Office".to_string(),
         "--load-extension=office-extension".to_string(),
+        "--disable-extensions-except ".to_string(),
     ];
     #[cfg(feature = "url-ingestion-browser")]
     {
