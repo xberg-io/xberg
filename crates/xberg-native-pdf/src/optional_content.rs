@@ -369,13 +369,15 @@ pub(crate) fn resolve_bdc_properties_cow<'a>(
     resolve_bdc_properties_cow_with_ref(properties, resources, doc).map(|(dict, _)| dict)
 }
 
+pub(crate) type ResolvedBdcProperties<'a> = (Cow<'a, HashMap<String, Object>>, Option<ObjectRef>);
+
 /// Like [`resolve_bdc_properties_cow`], also returning the object reference of the resolved
 /// property dictionary when it came from an indirect object (the OCG/OCMD identity).
 pub(crate) fn resolve_bdc_properties_cow_with_ref<'a>(
     properties: &'a Object,
     resources: Option<&Object>,
     doc: Option<&PdfDocument>,
-) -> Option<(Cow<'a, HashMap<String, Object>>, Option<ObjectRef>)> {
+) -> Option<ResolvedBdcProperties<'a>> {
     if let Some(dict) = properties.as_dict() {
         return Some((Cow::Borrowed(dict), None));
     }
