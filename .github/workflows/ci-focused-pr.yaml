@@ -10,7 +10,7 @@ permissions:
 env:
   OLD: 1c0f457ec35307984aee079fe07e6aa892f68e1f
   NEW: 2c2e95c8e3a0376cbba890d5b29cf4a87cfdc198
-  PROJECTED_TREE: dd4d8d8aec898962a4676d5d8ff060731e3c04fc
+  PROJECTED_TREE: ff63d6909e404ced35e749c9a615b81fa80989b3
   CORPUS: e0c684de8beb8817b16d1ba451d56bdc38b7df72
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -22,7 +22,7 @@ env:
 
 jobs:
   compare:
-    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5028-native-witness'
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5028-native-witness-retry'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -158,20 +158,75 @@ jobs:
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/paired-clis"
-          status=0
-          cargo +1.100.1 build --locked --release -p xberg-cli --target-dir "$RUNNER_TEMP/target-new" \
-            >"$RUNNER_TEMP/new-build-log" 2>&1 || status=$?
-          rm -f "$RUNNER_TEMP/new-build-log"
-          echo "new_build_exit=$status"
-          test "$status" -eq 0
+          private=$(mktemp -d "$RUNNER_TEMP/paired-build.XXXXXX")
+          trap 'rm -rf -- "$private"' EXIT
+          build_cli() {
+            local label=$1 checkout=$2 target=$3 status=0
+            (cd "$checkout" && cargo +1.100.1 build --locked --release -p xberg-cli \
+              --target-dir "$target" --message-format=json) >"$private/messages" 2>"$private/stderr" || status=$?
+            echo "${label}_build_exit=$status"
+            if [ "$status" -ne 0 ]; then
+              if ! python3 - "$private/messages" "$private/stderr" 2>"$private/summary-error" <<'PY'
+          import json
+          import sys
+          from collections import Counter
+          from pathlib import Path
+
+          allowed = frozenset({
+              "E0061", "E0277", "E0282", "E0308", "E0382", "E0412", "E0425",
+              "E0432", "E0433", "E0502", "E0596", "E0599", "E0603", "E0609", "E0624",
+          })
+          counts = Counter()
+          with Path(sys.argv[1]).open("rb") as stream:
+              for line in stream:
+                  try:
+                      event = json.loads(line)
+                  except (UnicodeError, ValueError):
+                      continue
+                  if not isinstance(event, dict) or event.get("reason") != "compiler-message":
+                      continue
+                  message = event.get("message", {})
+                  if message.get("level") != "error":
+                      continue
+                  info = message.get("code")
+                  code = info.get("code") if isinstance(info, dict) else None
+                  if isinstance(code, str) and code in allowed:
+                      counts[code] += 1
+                  elif code is not None:
+                      counts["other_code"] += 1
+                  else:
+                      summary = str(message.get("message", "")).lower()
+                      if "linking with" in summary:
+                          counts["linker"] += 1
+                      elif "expected item" in summary or "expected one of" in summary:
+                          counts["syntax"] += 1
+                      else:
+                          counts["uncoded"] += 1
+
+          stderr = Path(sys.argv[2]).read_bytes().lower()
+          for label, marker in (
+              ("build_script", b"failed to run custom build command"),
+              ("dependency", b"failed to download"),
+              ("lockfile", b"lock file"),
+              ("disk", b"no space left on device"),
+              ("signal", b"signal: 9"),
+          ):
+              if marker in stderr:
+                  counts[label] += 1
+          print("cargo_known_errors=" + str(sum(counts.values())))
+          for label, count in sorted(counts.items()):
+              print(f"cargo_{label}={count}")
+          PY
+              then
+                echo 'cargo_summary_ok=0'
+              fi
+            fi
+            return "$status"
+          }
+          build_cli new . "$RUNNER_TEMP/target-new"
           cp "$RUNNER_TEMP/target-new/release/xberg" "$RUNNER_TEMP/paired-clis/xberg-new"
           rm -rf -- "$RUNNER_TEMP/target-new"
-          status=0
-          (cd old-src && cargo +1.100.1 build --locked --release -p xberg-cli \
-            --target-dir "$RUNNER_TEMP/target-old") >"$RUNNER_TEMP/old-build-log" 2>&1 || status=$?
-          rm -f "$RUNNER_TEMP/old-build-log"
-          echo "old_build_exit=$status"
-          test "$status" -eq 0
+          build_cli old old-src "$RUNNER_TEMP/target-old"
           cp "$RUNNER_TEMP/target-old/release/xberg" "$RUNNER_TEMP/paired-clis/xberg-old"
           rm -rf -- "$RUNNER_TEMP/target-old"
 

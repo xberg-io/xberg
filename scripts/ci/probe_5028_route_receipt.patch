@@ -134,18 +134,18 @@ new file mode 100644
 +}
 +
 +// This separate pipe is consumed only in memory by the parent probe.
-++pub(super) fn emit_text(stage: &str, page: u32, text: Option<&str>) {
-++    let Some(slot) = pages().iter().position(|&selected| selected == page) else { return };
-++    let Some(text) = text else { return };
-++    if text.len() > 8 * 1024 * 1024 || !matches!(stage, "N" | "A") {
-++        return;
-++    }
-++    let Ok(fd) = std::env::var("XBERG_5028_WITNESS_FD") else { return };
-++    let Ok(fd) = fd.parse::<u32>() else { return };
-++    let Ok(mut pipe) = std::fs::OpenOptions::new().write(true).open(format!("/proc/self/fd/{fd}")) else { return };
-++    let mut header = [0u8; 6];
-++    header[0] = stage.as_bytes()[0];
-++    header[1] = slot as u8;
-++    header[2..].copy_from_slice(&(text.len() as u32).to_be_bytes());
-++    let _ = pipe.write_all(&header).and_then(|()| pipe.write_all(text.as_bytes()));
-++}
++pub(super) fn emit_text(stage: &str, page: u32, text: Option<&str>) {
++    let Some(slot) = pages().iter().position(|&selected| selected == page) else { return };
++    let Some(text) = text else { return };
++    if text.len() > 8 * 1024 * 1024 || !matches!(stage, "N" | "A") {
++        return;
++    }
++    let Ok(fd) = std::env::var("XBERG_5028_WITNESS_FD") else { return };
++    let Ok(fd) = fd.parse::<u32>() else { return };
++    let Ok(mut pipe) = std::fs::OpenOptions::new().write(true).open(format!("/proc/self/fd/{fd}")) else { return };
++    let mut header = [0u8; 6];
++    header[0] = stage.as_bytes()[0];
++    header[1] = slot as u8;
++    header[2..].copy_from_slice(&(text.len() as u32).to_be_bytes());
++    let _ = pipe.write_all(&header).and_then(|()| pipe.write_all(text.as_bytes()));
++}
