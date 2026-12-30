@@ -38,6 +38,21 @@ mod table_loop;
 mod tokenizer;
 mod vision;
 
+/// Why the GLM-OCR decoder returned an answer.
+#[doc(hidden)]
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlmOcrStopReason {
+    /// The model generated an end-of-answer token.
+    EndOfAnswer,
+    /// The generated-token budget was exhausted.
+    TokenLimit,
+    /// The repetition guard stopped generation.
+    Repetition,
+    /// The decoded-table guard detected repeating table cells.
+    RunawayTable,
+}
+
 const GLM_OCR_REVISION: &str = "ca5d8b3e287e52589e37c28385d9655ee4372f9d";
 const GLM_OCR_CONFIG_SHA256: &str = "4e1daf0d8a3f63e58960ac14bcb58b7be96758cad231fb7a1e5fec60f42dcd8c";
 const GLM_OCR_TOKENIZER_SHA256: &str = "aa0fd058c73a5718bb191f6672dc16d122ee0147b20c123d1726514298f9968a";
@@ -557,6 +572,18 @@ mod engine {
             task: GlmOcrTask,
             should_stop: &(dyn Fn() -> bool + Sync),
         ) -> Result<CandleOcrOutput> {
+            self.process_rgb_image_with_stop_reason(img, task, should_stop)
+                .map(|(output, _)| output)
+        }
+
+        /// Returns the bounded OCR output and the decoder's terminal reason.
+        #[doc(hidden)]
+        pub fn process_rgb_image_with_stop_reason(
+            &self,
+            img: &image::RgbImage,
+            task: GlmOcrTask,
+            should_stop: &(dyn Fn() -> bool + Sync),
+        ) -> Result<(CandleOcrOutput, super::GlmOcrStopReason)> {
             tracing::debug!(width = img.width(), height = img.height(), task = %task, "GLM-OCR: starting inference");
             // `patch_size`/`t_patch_size` must match the vision encoder's `config.json`-derived
             // values (the encoder rejects pixel_values whose H/W are not multiples of
@@ -600,7 +627,7 @@ mod engine {
             let is_runaway = |ids: &[u32]| {
                 tokenizer::decode_output(&self.tokenizer, ids).is_ok_and(|text| super::table_loop::is_runaway(&text))
             };
-            let output_ids = {
+            let (output_ids, stop_reason) = {
                 let mut decoder = self.decoder.lock();
                 decoder.clear_kv_cache();
 
@@ -640,13 +667,14 @@ mod engine {
                 );
             }
 
-            Ok(CandleOcrOutput {
+            let output = CandleOcrOutput {
                 content: output_text.clone(),
                 is_structured_markdown: Self::detect_structured_markdown(&output_text),
                 confidence: None,
                 output_repaired,
                 truncated: crate::stopped_early(&output_ids, &self.special.eos_token_ids),
-            })
+            };
+            Ok((output, stop_reason))
         }
 
         /// Splice vision embeddings into the text embedding sequence.

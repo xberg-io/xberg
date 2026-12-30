@@ -15,3 +15,5 @@ mod processor;
 mod utils;
 
 pub use engine::DeepseekOCREngine;
+#[doc(hidden)]
+pub use engine::DeepseekOcrStopReason;
