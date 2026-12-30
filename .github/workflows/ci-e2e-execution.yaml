@@ -2,6 +2,10 @@ name: CI E2E execution
 
 on:
   workflow_call:
+    inputs:
+      receipt_proof:
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -22,7 +26,11 @@ jobs:
   build-ffi:
     name: Build FFI (${{ matrix.target }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{
+        github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true &&
+        (github.ref == 'refs/heads/main' ||
+         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5810-e2e-receipts' && inputs.receipt_proof))
+      }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
@@ -118,7 +126,11 @@ jobs:
   e2e-tests:
     name: E2E (${{ matrix.lang }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{
+        github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true &&
+        (github.ref == 'refs/heads/main' ||
+         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5810-e2e-receipts' && inputs.receipt_proof))
+      }}
     needs: [build-ffi]
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 360
