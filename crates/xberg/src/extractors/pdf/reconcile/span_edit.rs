@@ -33,6 +33,78 @@ pub(in crate::extractors::pdf) enum SpanEdit {
     },
 }
 
+/// Edits to the paragraph and plain-text surfaces of a PDF OCR read.
+#[derive(Clone, Debug)]
+pub(in crate::extractors::pdf) enum ParagraphEdit {
+    ReadText {
+        paragraph: usize,
+        range: Range<usize>,
+        replacement: String,
+    },
+    ParagraphText {
+        paragraph: usize,
+        range: Range<usize>,
+        replacement: String,
+    },
+    InsertSegment {
+        paragraph: usize,
+        line: usize,
+        position: usize,
+        segment: crate::pdf::hierarchy::SegmentData,
+    },
+    Recount {
+        paragraph: usize,
+    },
+}
+
+impl ParagraphEdit {
+    pub(in crate::extractors::pdf) fn paragraph(&self) -> usize {
+        match *self {
+            Self::ReadText { paragraph, .. }
+            | Self::ParagraphText { paragraph, .. }
+            | Self::InsertSegment { paragraph, .. }
+            | Self::Recount { paragraph } => paragraph,
+        }
+    }
+}
+
+/// Apply edits in order, with indices and byte ranges relative to each preceding edit.
+pub(in crate::extractors::pdf) fn apply_paragraphs(
+    paragraphs: &mut [crate::pdf::structure::types::PdfParagraph],
+    read: &mut String,
+    edits: Vec<ParagraphEdit>,
+) {
+    for edit in edits {
+        apply_paragraph_edit(&mut paragraphs[edit.paragraph()], read, edit);
+    }
+}
+
+/// Apply one edit to its already selected paragraph and the shared text.
+pub(in crate::extractors::pdf) fn apply_paragraph_edit(
+    owner: &mut crate::pdf::structure::types::PdfParagraph,
+    read: &mut String,
+    edit: ParagraphEdit,
+) {
+    match edit {
+        ParagraphEdit::ReadText { range, replacement, .. } => read.replace_range(range, &replacement),
+        ParagraphEdit::ParagraphText { range, replacement, .. } => {
+            owner.text.replace_range(range, &replacement);
+        }
+        ParagraphEdit::InsertSegment {
+            line,
+            position,
+            segment,
+            ..
+        } => {
+            owner.lines[line].segments.insert(position, segment);
+        }
+        ParagraphEdit::Recount { .. } => {
+            owner.word_count =
+                crate::pdf::structure::types::PdfParagraph::compute_word_count(&owner.text, &owner.lines);
+        }
+    }
+}
+
 /// The parts of a read that edits can change. An edit for an absent part does nothing.
 pub(in crate::extractors::pdf) struct ReadSurfaces<'a> {
     pub(in crate::extractors::pdf) text: &'a mut String,
