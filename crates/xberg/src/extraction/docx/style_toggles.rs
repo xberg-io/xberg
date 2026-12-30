@@ -31,10 +31,10 @@ impl<'a> StyleToggles<'a> {
     /// Whether the toggle property `property` is on for a run with the character
     /// style `character_style` in a paragraph of `paragraph_style`.
     ///
-    /// `direct`, the value on the run itself, is final. Otherwise the document
-    /// default is the starting value, and the paragraph style and the character
-    /// style each flip it when their own resolved value is on, so a property that
-    /// both styles turn on is off.
+    /// `direct`, the value on the run itself, is final. Otherwise a property the
+    /// document default turns on is on. Otherwise the paragraph style and the
+    /// character style each flip it when their own resolved value is on, so a
+    /// property that both styles turn on is off.
     pub(crate) fn resolve(
         &self,
         direct: Option<bool>,
@@ -48,14 +48,12 @@ impl<'a> StyleToggles<'a> {
         let Some(catalog) = self.catalog else {
             return false;
         };
-        let mut on = property(&catalog.default_run_properties).unwrap_or(false);
-        if self.style_value(paragraph_style, StyleType::Paragraph, property) == Some(true) {
-            on = !on;
+        if property(&catalog.default_run_properties) == Some(true) {
+            return true;
         }
-        if self.style_value(character_style, StyleType::Character, property) == Some(true) {
-            on = !on;
-        }
-        on
+        let paragraph = self.style_value(paragraph_style, StyleType::Paragraph, property) == Some(true);
+        let character = self.style_value(character_style, StyleType::Character, property) == Some(true);
+        paragraph != character
     }
 
     /// Whether `property`, one that is not a toggle, is on for the run. The nearest
@@ -240,6 +238,18 @@ mod tests {
             catalog(r#"<w:docDefaults><w:rPrDefault><w:rPr><w:strike/></w:rPr></w:rPrDefault></w:docDefaults>"#);
         assert!(struck(&document_default, None, None, None));
         assert!(!struck(&document_default, Some(false), None, None));
+    }
+
+    #[test]
+    fn a_property_the_document_default_turns_on_stays_on_under_styles() {
+        let catalog = catalog(&format!(
+            r#"<w:docDefaults><w:rPrDefault><w:rPr><w:strike/></w:rPr></w:rPrDefault></w:docDefaults>{STYLES}"#
+        ));
+        assert!(struck(&catalog, None, Some("StruckPara"), None));
+        assert!(struck(&catalog, None, None, Some("StruckChar")));
+        assert!(struck(&catalog, None, Some("StruckPara"), Some("StruckChar")));
+        assert!(struck(&catalog, None, None, Some("PlainChar")));
+        assert!(!struck(&catalog, Some(false), Some("StruckPara"), None));
     }
 
     #[test]

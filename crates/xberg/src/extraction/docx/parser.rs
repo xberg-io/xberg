@@ -4071,6 +4071,8 @@ impl<R: Read + Seek> DocxParser<R> {
         // The same for the run's old formatting in a `w:rPrChange`, with its old character style.
         let mut old_run_strike = DirectStrike::default();
         let mut old_run_style: Option<String> = None;
+        // The character style of a run being moved away, which `run_visibility` does not read.
+        let mut moved_run_style: Option<String> = None;
         // The open paragraph lost a run to hidden text. Left with no text or equation, it is
         // dropped whole, so it adds no empty paragraph and takes no list number.
         let mut paragraph_lost_hidden_run = false;
@@ -4113,6 +4115,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_strike = DirectStrike::default();
                             old_run_strike = DirectStrike::default();
                             old_run_style = None;
+                            moved_run_style = None;
                             run_vanishes = move_from_depth > 0
                                 || run_is_hidden(
                                     hidden_text.as_ref(),
@@ -4337,8 +4340,12 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
-                        "w:rStyle" if current_run.is_some() && in_run_property_change => {
-                            old_run_style = get_val_attr_string(e);
+                        "w:rStyle" if current_run.is_some() => {
+                            if in_run_property_change {
+                                old_run_style = get_val_attr_string(e);
+                            } else {
+                                moved_run_style = get_val_attr_string(e);
+                            }
                         }
                         "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
                             if current_run.is_some() && !in_run_property_change =>
@@ -4590,8 +4597,12 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
-                        "w:rStyle" if current_run.is_some() && in_run_property_change => {
-                            old_run_style = get_val_attr_string(e);
+                        "w:rStyle" if current_run.is_some() => {
+                            if in_run_property_change {
+                                old_run_style = get_val_attr_string(e);
+                            } else {
+                                moved_run_style = get_val_attr_string(e);
+                            }
                         }
                         "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
                             if current_run.is_some() && !in_run_property_change =>
@@ -4840,7 +4851,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                         &style_toggles,
                                         open_paragraph_style(&table_stack, &current_paragraph),
                                         (old_run_strike, old_run_style.as_deref()),
-                                        (run_strike, run_visibility.style()),
+                                        (run_strike, run_visibility.style().or(moved_run_style.as_deref())),
                                     ),
                                     current_paragraph_index,
                                     &mut revision_id_counter,
@@ -4858,7 +4869,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                         &style_toggles,
                                         open_paragraph_style(&table_stack, &current_paragraph),
                                         (old_run_strike, old_run_style.as_deref()),
-                                        (run_strike, run_visibility.style()),
+                                        (run_strike, run_visibility.style().or(moved_run_style.as_deref())),
                                     ),
                                     current_paragraph_index,
                                     &mut revision_id_counter,
@@ -10359,6 +10370,21 @@ mod tests {
                 ("strikethrough", Some("true"), Some("false"))
             ]
         );
+    }
+
+    #[test]
+    fn a_format_revision_in_moved_text_reads_the_runs_character_style() {
+        let xml = wrap_body(
+            r#"<w:p><w:moveFrom w:id="1" w:author="A"><w:r><w:rPr><w:rStyle w:val="StruckChar"/><w:b/><w:rPrChange w:id="2" w:author="A"><w:rPr><w:rStyle w:val="StruckChar"/></w:rPr></w:rPrChange></w:rPr><w:t>Moved</w:t></w:r></w:moveFrom></w:p>"#,
+        );
+        let doc = parse_xml_with_styles(&xml, STRUCK_STYLES);
+        let names: Vec<&str> = doc
+            .revisions
+            .iter()
+            .flat_map(|revision| &revision.delta.property_changes)
+            .map(|change| change.name.as_str())
+            .collect();
+        assert_eq!(names, ["bold"]);
     }
 
     #[test]
