@@ -1072,6 +1072,31 @@ mod tests {
     }
 
     #[test]
+    fn placed_tj_flushes_retain_the_terminal_digits_source_font() {
+        let shows = [
+            b"BT /F1 10 Tf 10 10 Td (17) Tj ET".as_slice(),
+            b"BT /F1 10 Tf 10 10 Td [(17)] TJ ET",
+        ];
+        let retained = shows.map(|stream| {
+            let extractor = read_form_glyph_sources(stream);
+            assert_eq!(extractor.spans.len(), 1);
+            let appended = &extractor.spans[0];
+            assert_eq!(appended.text, "17");
+            assert_eq!(appended.glyph_widths().map(<[f32]>::len), Some(2));
+
+            let mut merged = appended.clone();
+            merged.text = "Row 17".into();
+            merged.set_ink_x_range(appended.ink_x_range());
+            merged.keep_appended_terminal_digits(appended);
+            merged.terminal_digit_pair().map(|digits| digits.base_font.to_string())
+        });
+        assert_eq!(
+            retained,
+            [Some("Times-Roman".to_owned()), Some("Times-Roman".to_owned())]
+        );
+    }
+
+    #[test]
     fn direct_form_glyph_identity_survives_suppression_and_both_clips() {
         use super::super::form_bbox_clip::FormBBoxClip;
 
