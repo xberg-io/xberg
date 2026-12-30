@@ -402,8 +402,8 @@ fn join_signed(prefix: &str, number: &str, suffix: &str, negative: bool) -> Stri
     format!("{minus}{prefix}{number}{suffix}")
 }
 
-/// Every whole number up to 2^53 has a float of its own.
-const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
+/// Above this a numerator has more than the 15 digits Excel keeps.
+const MAX_NUMERATOR: f64 = 1e15;
 
 /// Where the slash of a fraction format with a fixed denominator stands, such as `# ?/4`.
 fn fixed_fraction_slash(chars: &[(char, bool)]) -> Option<usize> {
@@ -440,37 +440,50 @@ fn render_fraction(value: f64, negative: bool, chars: &[(char, bool)], slash: us
     let start = chars.iter().position(is_place)?;
     let above_places = render_literal(&chars[above..above_end]);
     let whole_places = render_literal(&chars[start.min(whole_end)..whole_end]);
-    if !whole_places
+    let gap = render_literal(&chars[whole_end..above]);
+    let places_only = whole_places
         .chars()
-        .all(|symbol| matches!(symbol, '0' | '#' | '?' | ','))
-    {
+        .all(|symbol| matches!(symbol, '0' | '#' | '?' | ','));
+    // Excel refuses a numerator with a thousands separator.
+    if !places_only || (!whole_places.is_empty() && gap == ",") {
         return None;
     }
 
-    let total = (value * f64::from(denominator)).round();
-    if total > MAX_EXACT_INTEGER {
+    // Excel takes the whole number off first if it has a place, and cuts the rest to 15 digits as for
+    // decimals: `0.145 * 100` is `14.499999999999998` as a float.
+    let mixed = !whole_places.is_empty();
+    let mut whole = if mixed { value.trunc() } else { 0.0 };
+    let mut parts = format!("{:.14e}", (value - whole) * f64::from(denominator))
+        .parse::<f64>()
+        .ok()?
+        .round();
+    if whole.max(parts) >= MAX_NUMERATOR {
         return None;
     }
-    let total = total as u64;
-    let (whole, parts) = (total / u64::from(denominator), total % u64::from(denominator));
-    let sign = if negative && total > 0 { "-" } else { "" };
+    if mixed && parts == f64::from(denominator) {
+        whole += 1.0;
+        parts = 0.0;
+    }
+    let (whole, parts) = (whole as u64, parts as u64);
+    let sign = if negative && whole + parts > 0 { "-" } else { "" };
     let prefix = render_literal(&chars[..start]);
     let suffix = render_literal(&chars[end..]);
     let fraction = render_literal(&chars[above_end..end]);
-    if whole_places.is_empty() {
-        let above = fill_places(&total.to_string(), &above_places);
+    if !mixed {
+        let above = fill_places(&parts.to_string(), &above_places);
         return Some(format!("{sign}{prefix}{above}{fraction}{suffix}"));
     }
     if parts == 0 && !above_places.contains('0') {
         let whole = fill_places(&whole.to_string(), &whole_places);
         return Some(format!("{sign}{prefix}{whole}{suffix}"));
     }
+    // With no digit for the whole number, Excel blanks the text after it, quoted or not.
+    let hidden = whole == 0 && !whole_places.contains('0');
     let whole = fill_places(
         &if whole > 0 { whole.to_string() } else { String::new() },
         &whole_places,
     );
-    let gap = render_literal(&chars[whole_end..above]);
-    let gap = match (whole.is_empty(), above_places.starts_with('0')) {
+    let gap = match (hidden, above_places.starts_with('0')) {
         (false, _) => gap,
         (true, false) => " ".repeat(gap.chars().count()),
         (true, true) => String::new(),
@@ -480,20 +493,26 @@ fn render_fraction(value: f64, negative: bool, chars: &[(char, bool)], slash: us
 }
 
 /// Digits in their places: a free `0` place shows a zero, a free `?` a space and a free `#` nothing.
+/// A comma among the places separates thousands, and is as wide as the place before it when free.
 fn fill_places(digits: &str, places: &str) -> String {
     let grouping = places.contains(',');
-    let places: Vec<char> = places.chars().filter(|symbol| *symbol != ',').collect();
-    let free = places.len().saturating_sub(digits.len());
-    let mut text: String = places[..free]
-        .iter()
-        .filter_map(|place| match place {
-            '0' => Some('0'),
-            '?' => Some(' '),
-            _ => None,
-        })
-        .collect();
-    text.push_str(digits);
-    if grouping { group_thousands(&text) } else { text }
+    let mut places = places.chars().rev().filter(|symbol| *symbol != ',');
+    let mut digits = digits.chars().rev();
+    let mut reversed = String::new();
+    for index in 0.. {
+        let (symbol, separator) = match (digits.next(), places.next()) {
+            (Some(digit), _) => (digit, ','),
+            (None, Some('0')) => ('0', ','),
+            (None, Some('?')) => (' ', ' '),
+            (None, Some(_)) => continue,
+            (None, None) => break,
+        };
+        if grouping && index > 0 && index % 3 == 0 {
+            reversed.push(separator);
+        }
+        reversed.push(symbol);
+    }
+    reversed.chars().rev().collect()
 }
 
 const GENERAL_WORD: &str = "General";
@@ -1136,15 +1155,24 @@ mod tests {
             (1.3, "# ?/10", "1 3/10"),
             (0.25, "# ??/100", " 25/100"),
             (6.85, "0/10", "69/10"),
-            (999_999_999.0, "# ?/99", "999999999"),
+            (0.145, "0/100", "15/100"),
+            (0.145, "# ??/100", " 15/100"),
+            (1.005, "# ??/100", "1"),
+            (0.25, "# \"x\"?/4", "  1/4"),
+            (0.25, "# \"x\"0/4", "1/4"),
+            (0.25, "0 \"x\"?/4", "0 x1/4"),
+            (1.25, "???,??? ?/4", "      1 1/4"),
+            (1234.25, "#,##0 ?/4", "1,234 1/4"),
+            (999_999_999.0, "# ?/9999", "999999999"),
         ]);
         // Excel 16 shows a minus for the first two, `-0` and `-0/4`.
         assert_shown(&[(-0.01, "# ?/4", "0"), (-0.01, "# 0/4", "0/4"), (-0.01, "0/4", "0/4")]);
-        // These keep the stored value: a denominator that Excel picks, and a numerator past exact floats.
+        // These keep the stored value: a denominator that Excel picks, a numerator of more than 15 digits, and one with a separator.
         assert_shown(&[
             (1.25, "# ?/?", "1.25"),
             (0.5, "# ??/??", "0.5"),
-            (999_999_999.0, "# ?/9999999", "999999999"),
+            (999_999_999.0, "0/9999999", "999999999"),
+            (1000.0, "#,##0/4", "1000"),
         ]);
     }
 
