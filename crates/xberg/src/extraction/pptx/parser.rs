@@ -374,12 +374,10 @@ pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<(Option<String>, bool)
     let doc =
         Document::parse(&xml_str).map_err(|e| XbergError::parsing(format!("Failed to parse chart XML: {}", e)))?;
 
-    let title = doc
-        .descendants()
+    let title = chart_numbers::chosen_descendants(doc.root())
         .find(|n| n.tag_name().namespace() == Some(CHART_NAMESPACE) && n.tag_name().name() == "title")
         .map(|title_node| {
-            title_node
-                .descendants()
+            chart_numbers::chosen_descendants(title_node)
                 .filter(|n| n.tag_name().namespace() == Some(DRAWINGML_NAMESPACE) && n.tag_name().name() == "t")
                 .filter_map(|n| n.text())
                 .collect::<Vec<_>>()
@@ -390,7 +388,7 @@ pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<(Option<String>, bool)
     let mut values: Vec<String> = Vec::new();
     let mut blank_budget = chart_numbers::MAX_BLANK_POINTS;
     let mut unpositioned = None;
-    for node in doc.descendants() {
+    for node in chart_numbers::chosen_descendants(doc.root()) {
         if chart_numbers::is_cache(node) {
             let was_positioned = unpositioned.is_none();
             let entries = chart_numbers::cache_entries(node, &mut blank_budget, &mut unpositioned);
@@ -399,7 +397,9 @@ pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<(Option<String>, bool)
             }
             values.extend(entries);
         } else if node.has_tag_name((CHART_NAMESPACE, "v")) && !node.ancestors().any(chart_numbers::is_cache) {
-            values.extend(chart_numbers::value_text(node, chart_numbers::is_numeric_value(node)));
+            values.extend(chart_numbers::value_text(node, || {
+                chart_numbers::is_numeric_value(node)
+            }));
         }
     }
 

@@ -305,21 +305,134 @@ fn should_keep_the_place_of_a_blank_data_label_from_cells() {
     );
 }
 
+/// `branches` in an `mc:AlternateContent` that declares `c15`, which the reader knows, and `x`, which it does not.
+fn alternate(branches: &str) -> String {
+    format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart" xmlns:x="urn:example:unknown">{branches}</mc:AlternateContent>"#
+    )
+}
+
+/// The text of three points: 10, one whose value is `middle`, and 30.
+fn with_middle_value(middle: &str) -> Option<String> {
+    chart_text(&format!(
+        r#"<c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1">{middle}</c:pt><c:pt idx="2"><c:v>30</c:v></c:pt></c:numCache>"#
+    ))
+}
+
 #[test]
-fn should_read_points_and_values_of_the_chosen_alternate_content() {
-    let alternate = |choice: &str, fallback: &str| {
-        format!(
-            r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="c15">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
-        )
-    };
-    let first = alternate(r#"<c:pt idx="0"><c:v>10</c:v></c:pt>"#, "");
-    let third = alternate("", "<c:v>30</c:v>");
+fn should_read_points_and_values_of_a_supported_choice() {
+    let first = alternate(
+        r#"<mc:Choice Requires="c15"><c:pt idx="0"><c:v>10</c:v></c:pt></mc:Choice><mc:Fallback><c:pt idx="0"><c:v>99</c:v></c:pt></mc:Fallback>"#,
+    );
     assert_eq!(
         chart_text(&format!(
-            r#"<c:numCache><c:ptCount val="3"/>{first}<c:pt idx="2">{third}</c:pt></c:numCache>"#
+            r#"<c:numCache><c:ptCount val="2"/>{first}<c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache>"#
         )),
-        Some("10, , 30".to_string())
+        Some("10, 20".to_string())
     );
+    let second_choice = r#"<mc:Choice Requires="x"><c:v>98</c:v></mc:Choice><mc:Choice Requires="c15 c"><c:v>20</c:v></mc:Choice><mc:Fallback><c:v>99</c:v></mc:Fallback>"#;
+    assert_eq!(
+        with_middle_value(&alternate(second_choice)),
+        Some("10, 20, 30".to_string())
+    );
+}
+
+#[test]
+fn should_read_the_fallback_when_no_choice_is_supported() {
+    for choice in [
+        r#"<mc:Choice Requires="x"><x:v>99</x:v></mc:Choice>"#,
+        r#"<mc:Choice Requires="x"><c:v>99</c:v></mc:Choice>"#,
+        "<mc:Choice Requires=\"x\">\n  </mc:Choice>",
+        r#"<mc:Choice Requires="c15 x"><c:v>99</c:v></mc:Choice>"#,
+        r#"<mc:Choice Requires="undeclared"><c:v>99</c:v></mc:Choice>"#,
+        r#"<mc:Choice Requires=""><c:v>99</c:v></mc:Choice>"#,
+        "<mc:Choice><c:v>99</c:v></mc:Choice>",
+        r#"<mc:Choice x:Requires="c15" Requires="x"><c:v>99</c:v></mc:Choice>"#,
+        r#"<mc:Choice Requires="x" x:Requires="c15"><c:v>99</c:v></mc:Choice>"#,
+        "",
+    ] {
+        let middle = alternate(&format!("{choice}<mc:Fallback><c:v>0</c:v></mc:Fallback>"));
+        assert_eq!(with_middle_value(&middle), Some("10, 0, 30".to_string()), "{choice}");
+    }
+}
+
+/// Attributes of another namespace stand before and after the point numbers and counts of the chart.
+#[test]
+fn should_not_take_attributes_of_another_namespace() {
+    for (index, count) in [
+        (r#"x:idx="5" idx="1""#, r#"x:val="7" val="3""#),
+        (r#"idx="1" x:idx="5""#, r#"val="3" x:val="7""#),
+    ] {
+        assert_eq!(
+            chart_text(&format!(
+                r#"<c:numCache xmlns:x="urn:example:unknown"><c:ptCount {count}/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt {index}><c:v>20</c:v></c:pt></c:numCache>"#
+            )),
+            Some("10, 20, ".to_string())
+        );
+    }
+}
+
+/// A title, a cache with a large count and a value outside a cache, in the choice and in the fallback.
+#[test]
+fn should_leave_out_everything_in_a_branch_that_is_not_chosen() {
+    let branch = |title: &str, count: &str, name: &str| {
+        format!(
+            r#"<c:title><a:t xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{title}</a:t></c:title><c:ser><c:tx><c:v>{name}</c:v></c:tx><c15:dlblRangeCache><c:ptCount val="{count}"/><c:pt idx="0"><c:v>{name} label</c:v></c:pt></c15:dlblRangeCache></c:ser>"#
+        )
+    };
+    let (unknown, known) = (branch("Old", "1002", "99"), branch("New", "1", "0"));
+    let new = (Some("New\n0, 0 label".to_string()), false);
+    for branches in [
+        format!(r#"<mc:Choice Requires="x">{unknown}</mc:Choice><mc:Fallback>{known}</mc:Fallback>"#),
+        format!(r#"<mc:Choice Requires="c15">{known}</mc:Choice><mc:Fallback>{unknown}</mc:Fallback>"#),
+    ] {
+        assert_eq!(chart_text_and_flag(&alternate(&branches)), new);
+    }
+}
+
+#[test]
+fn should_read_alternate_content_directly_in_a_chosen_branch() {
+    let inner = |value: &str| {
+        alternate(&format!(
+            r#"<mc:Choice Requires="x"><c:v>99</c:v></mc:Choice><mc:Fallback><c:v>{value}</c:v></mc:Fallback>"#
+        ))
+    };
+    for branches in [
+        format!(r#"<mc:Choice Requires="c15">{}</mc:Choice>"#, inner("0")),
+        format!(r#"<mc:Choice Requires="x"/><mc:Fallback>{}</mc:Fallback>"#, inner("0")),
+    ] {
+        assert_eq!(with_middle_value(&alternate(&branches)), Some("10, 0, 30".to_string()));
+    }
+    // Outside a cache the values keep the order of the document.
+    let values = format!(
+        r#"<mc:Choice Requires="c15"><c:v>1</c:v>{}<c:v>3</c:v></mc:Choice>"#,
+        inner("2")
+    );
+    assert_eq!(
+        chart_text(&format!("{}<c:v>4</c:v>", alternate(&values))),
+        Some("1, 2, 3, 4".to_string())
+    );
+}
+
+/// The reader walks deep nesting without recursion.
+#[test]
+fn should_read_deeply_nested_alternate_content() {
+    let mut nested = "<c:v>0</c:v>".to_string();
+    for _ in 0..200 {
+        nested = format!(r#"<mc:AlternateContent><mc:Fallback>{nested}</mc:Fallback></mc:AlternateContent>"#);
+    }
+    let middle = alternate(&format!("<mc:Fallback>{nested}</mc:Fallback>"));
+    assert_eq!(with_middle_value(&middle), Some("10, 0, 30".to_string()));
+}
+
+#[test]
+fn should_keep_an_empty_value_of_a_supported_choice_blank() {
+    for value in ["<c:v/>", "<c:v> </c:v>", "", "\n  "] {
+        let middle = alternate(&format!(
+            r#"<mc:Choice Requires="c15">{value}</mc:Choice><mc:Fallback><c:v>99</c:v></mc:Fallback>"#
+        ));
+        assert_eq!(with_middle_value(&middle), Some("10, , 30".to_string()), "{value:?}");
+    }
 }
 
 #[test]
@@ -407,4 +520,18 @@ fn should_limit_explicit_blank_points_without_a_point_count() {
     assert!(unpositioned);
     let blank = points_without_count(&[("0", ""), ("1", "")], "strCache");
     assert_eq!(chart_text_and_flag(&blank), (None, false));
+}
+
+#[test]
+fn should_read_a_title_and_a_point_count_of_a_supported_choice() {
+    let title = r#"<c:title xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a"><a:r><a:t>North</a:t></a:r></mc:Choice><mc:Fallback/></mc:AlternateContent></a:p></c:title>"#;
+    assert_eq!(chart_text(title), Some("North".to_string()));
+
+    let count = alternate(r#"<mc:Choice Requires="c15"><c:ptCount val="3"/></mc:Choice>"#);
+    assert_eq!(
+        chart_text(&format!(
+            r#"<c:strCache>{count}<c:pt idx="0"><c:v>North</c:v></c:pt></c:strCache><c:numCache><c:pt idx="0"><c:v>10</c:v></c:pt></c:numCache>"#
+        )),
+        Some("North, , , 10".to_string())
+    );
 }
