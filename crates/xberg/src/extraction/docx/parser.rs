@@ -2312,8 +2312,10 @@ impl TableContext {
     }
 }
 
+mod field_instructions;
 mod hyperlink_occurrence;
 mod references;
+use field_instructions::FieldInstructions;
 use hyperlink_occurrence::ExplicitHyperlink;
 use references::{DocumentReferences, DroppedReferences};
 pub(super) use references::{Place, StoryReferences};
@@ -2890,60 +2892,6 @@ impl OpenFields {
         }
         is_dropped
     }
-}
-
-/// Where each field open in the current paragraph begins, until its separator: the index of the run
-/// and the length of the run's text there. What the paragraph gained between the two is the result
-/// of fields nested in the instruction. Word doesn't show it, so the separator removes it.
-#[derive(Default)]
-struct FieldStarts(Vec<Option<(usize, usize)>>);
-
-impl FieldStarts {
-    /// Follow a `w:fldChar` in the open `run` of `paragraph`. `links` are the runs of the links that
-    /// the paragraph has so far.
-    fn apply_fld_char(
-        &mut self,
-        e: &BytesStart,
-        paragraph: Option<&mut Paragraph>,
-        run: Option<&mut Run>,
-        links: Option<&mut Vec<Range<usize>>>,
-    ) {
-        let field_char = e
-            .attributes()
-            .flatten()
-            .find(|attr| attr.key.as_ref() == "w:fldCharType");
-        match (field_char.as_ref().map(|attr| attr.value.as_ref()), paragraph, run) {
-            (Some("begin"), Some(paragraph), Some(run)) => {
-                self.0.push(Some((paragraph.runs.len(), run.text.len())));
-            }
-            (Some("begin"), ..) => self.0.push(None),
-            (Some("separate"), Some(paragraph), Some(run)) => {
-                let Some((start, text_len)) = self.0.last_mut().and_then(Option::take) else {
-                    return;
-                };
-                if let Some(first) = paragraph.runs.get_mut(start) {
-                    truncate_run(first, text_len);
-                    truncate_run(run, 0);
-                } else {
-                    truncate_run(run, text_len);
-                }
-                paragraph.runs.truncate(start + 1);
-                if let Some(links) = links {
-                    links.retain(|link| link.end <= start);
-                }
-            }
-            (Some("end"), ..) => {
-                self.0.pop();
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Cut the text of a run to `len` bytes, or to the character before when `len` is inside one.
-fn truncate_run(run: &mut Run, len: usize) {
-    run.text.truncate(run.text.floor_char_boundary(len));
-    run.note_marker_ranges.retain(|range| range.end <= run.text.len());
 }
 
 /// `w:sdtPr/w:docPartObj/w:docPartGallery/@w:val` value that marks a structured
@@ -3981,7 +3929,7 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut in_instr_text = false;
         let mut field_instruction = String::new();
         let mut open_fields = OpenFields::default();
-        let mut field_starts = FieldStarts::default();
+        let mut instructions = FieldInstructions::default();
         let mut field_hyperlink_stack: Vec<Option<String>> = Vec::new();
         let mut current_hyperlink_url: Option<String> = None;
         let mut hyperlink_scope = ExplicitHyperlink::default();
@@ -4044,6 +3992,13 @@ impl<R: Read + Seek> DocxParser<R> {
         loop {
             budget.step()?;
             match reader.read_event_into(&mut buf) {
+                Ok(Event::Start(ref e)) if move_from_depth == 0 && instructions.hide(e, reader.get_ref().len()) => {
+                    content_read += 1;
+                    reader.read_to_end(e.name())?;
+                }
+                Ok(Event::Empty(ref e)) if move_from_depth == 0 && instructions.hide(e, reader.get_ref().len()) => {
+                    content_read += 1;
+                }
                 Ok(Event::Start(ref e)) => {
                     budget.enter()?;
                     let name = e.name();
@@ -4091,13 +4046,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "w:fldChar" => {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
-                                let paragraph_index = table_stack.is_empty().then_some(out.paragraphs.len());
-                                field_starts.apply_fld_char(
-                                    e,
-                                    current_paragraph_mut(&mut table_stack, &mut current_paragraph),
-                                    current_run.as_mut(),
-                                    paragraph_index.and_then(|index| out.hyperlinks.get_mut(&index)),
-                                );
+                                instructions.follow(e, reader.get_ref());
                                 apply_fld_char(
                                     e,
                                     &mut in_field_instruction,
@@ -4491,13 +4440,7 @@ impl<R: Read + Seek> DocxParser<R> {
                     match name.as_ref() {
                         "w:fldChar" => {
                             if !open_fields.is_dropped(e, move_from_depth > 0) {
-                                let paragraph_index = table_stack.is_empty().then_some(out.paragraphs.len());
-                                field_starts.apply_fld_char(
-                                    e,
-                                    current_paragraph_mut(&mut table_stack, &mut current_paragraph),
-                                    current_run.as_mut(),
-                                    paragraph_index.and_then(|index| out.hyperlinks.get_mut(&index)),
-                                );
+                                instructions.follow(e, reader.get_ref());
                                 apply_fld_char(
                                     e,
                                     &mut in_field_instruction,
@@ -4790,7 +4733,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_hidden = false;
                         }
                         "w:p" => {
-                            field_starts.0.clear();
+                            instructions.end_paragraph();
                             paragraph_mark_deleted = false;
                             // A `w:numPr` without `w:ilvl` is at level 0; `w:numId="0"` removes numbering.
                             if let Some(paragraph) = current_paragraph_mut(&mut table_stack, &mut current_paragraph)
@@ -7713,9 +7656,10 @@ mod tests {
     #[test]
     fn the_result_of_a_field_in_an_instruction_is_left_out() {
         let amount = field("MERGEFIELD Amount", &text_run("1500"));
-        let phone = field(
-            "MERGEFIELD Phone",
-            "<w:r><w:t>555</w:t><w:noBreakHyphen/><w:t>1234</w:t></w:r>",
+        let other = field(
+            "MERGEFIELD Other",
+            r#"<w:r><w:t>555</w:t><w:noBreakHyphen/><w:tab/><w:br/><w:sym w:font="Arial" w:char="0041"></w:sym></w:r>
+            <m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>"#,
         );
         let compare = instruction_run(r#"> 1000 "high" "low""#);
         let nested = |inner: &str| {
@@ -7723,7 +7667,7 @@ mod tests {
             let result = text_run("high");
             format!("{FIELD_BEGIN}{start}{inner}{compare}{FIELD_SEPARATE}{result}{FIELD_END}")
         };
-        for field in [nested(&amount), nested(&phone), nested(&nested(&amount))] {
+        for field in [nested(&amount), nested(&other), nested(&nested(&amount))] {
             let paragraph = parse_paragraph(&format!("{}{field}{}", text_run("Rate: "), text_run(" now")));
             assert_eq!(paragraph.to_text(), "Rate: high now", "{field}");
         }
@@ -7757,26 +7701,28 @@ mod tests {
         }
     }
 
-    /// A removed link must not leave its runs to the link that takes its place.
+    /// A link in an instruction must not leave its label to the link after it.
     #[test]
-    fn a_link_in_an_instruction_is_forgotten_with_its_text() {
+    fn a_link_in_an_instruction_is_left_out() {
         let link = |parts: &[&str]| {
             let runs: String = parts.iter().map(|text| text_run(text)).collect();
             format!(r#"<w:hyperlink w:anchor="a">{runs}</w:hyperlink>"#)
         };
-        let kept = link(&["be", "fore"]);
-        let inner = field("REF x", &text_run("5"));
-        let removed = link(&["o", "l", "d"]);
+        let before = link(&["be", "fore"]);
         let start = instruction_run("IF");
+        let inner = field("REF x", &text_run("5"));
+        let hidden = link(&["o", "l", "d"]);
         let after = link(&["af", "ter"]);
         let xml = wrap_body(&format!(
-            "<w:p>{kept}{FIELD_BEGIN}{start}{inner}{removed}{FIELD_SEPARATE}{}{FIELD_END}{after}</w:p>",
+            "<w:p>{before}{FIELD_BEGIN}{start}{inner}{hidden}{FIELD_SEPARATE}{}{FIELD_END}{after}</w:p>",
             text_run(" and ")
         ));
         let mut budget = SecurityBudget::with_defaults();
         let (doc, links) = parse_document_with_hyperlinks(&create_test_docx(&xml), &mut budget, &default_limits())
             .expect("test body parses");
         let runs = &doc.paragraphs[0].runs;
+        let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(text, "before and after");
         let labels: Vec<String> = links[&0]
             .iter()
             .map(|link| runs[link.clone()].iter().map(|run| run.text.as_str()).collect())

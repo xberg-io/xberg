@@ -8350,6 +8350,47 @@ mod tests {
         assert!(html.contains("<p>First claim and second claim.<sup"), "{html:?}");
     }
 
+    /// The result of a field in the instruction of another is not shown, nor is a reference in it.
+    #[tokio::test]
+    async fn should_not_count_a_note_reference_in_a_field_instruction() {
+        let paragraph = r#"<w:p><w:r><w:t>Rate: </w:t><w:fldChar w:fldCharType="begin"/><w:instrText>IF</w:instrText>
+<w:fldChar w:fldCharType="begin"/><w:instrText>REF x</w:instrText><w:fldChar w:fldCharType="separate"/></w:r>
+<w:r><w:t>1500</w:t><w:footnoteReference w:id="2"/></w:r><w:r><w:fldChar w:fldCharType="end"/>
+<w:fldChar w:fldCharType="separate"/><w:t>high</w:t><w:footnoteReference w:id="3"/><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
+        let footnotes_xml = format!(
+            r#"<w:footnotes xmlns:w="{NOTES_DOCUMENT_NS}">
+<w:footnote w:id="2"><w:p><w:r><w:t>Hidden.</w:t></w:r></w:p></w:footnote>
+<w:footnote w:id="3"><w:p><w:r><w:t>Visible.</w:t></w:r></w:p></w:footnote>
+</w:footnotes>"#
+        );
+        for body in [
+            paragraph.to_string(),
+            format!("<w:tbl><w:tr><w:tc>{paragraph}</w:tc></w:tr></w:tbl>"),
+        ] {
+            let document_xml =
+                format!(r#"<w:document xmlns:w="{NOTES_DOCUMENT_NS}"><w:body>{body}</w:body></w:document>"#);
+            let data = build_test_docx_with_parts(&document_xml, None, Some(&footnotes_xml), None, None, None, None);
+            let internal = DocxExtractor::new()
+                .extract_content(
+                    &data,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    &ExtractionConfig::default(),
+                )
+                .await
+                .unwrap();
+            let references: Vec<_> = internal
+                .elements
+                .iter()
+                .filter(|element| element.kind == crate::types::internal::ElementKind::FootnoteRef)
+                .filter_map(|element| element.anchor.as_deref())
+                .collect();
+            assert_eq!(references, ["fn3"], "{body}");
+            let plain = crate::rendering::render_plain(&internal);
+            assert!(plain.contains("[^1]: Visible."), "{plain}");
+            assert!(!plain.contains("1500"), "{plain}");
+        }
+    }
+
     /// Word numbers footnotes and endnotes separately, so footnote 1 and endnote 1 share an id.
     /// The renderers number them in one sequence, and the markers follow that sequence.
     #[tokio::test]
