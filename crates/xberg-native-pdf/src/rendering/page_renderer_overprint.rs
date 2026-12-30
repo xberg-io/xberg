@@ -470,34 +470,31 @@ impl PageRenderer {
     /// XObject is a Form (Form Do is handled by the per-paint mirror
     /// inside the form's recursive content stream — the post-Do mirror
     /// for Form XObjects is suppressed by round 3's P0 fix).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn rasterise_image_xobject_coverage(
         &mut self,
         name: &str,
         transform: Transform,
         gs: &GraphicsState,
-        resources: &Object,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        env: OpEnv<'_>,
+        clip: Option<&tiny_skia::Mask>,
         shape_only: bool,
     ) -> Option<Vec<u8>> {
-        self.rasterise_image_xobject_paint(name, transform, gs, resources, doc, clip_mask, shape_only)
+        self.rasterise_image_xobject_paint(name, transform, gs, env, clip, shape_only)
             .map(|scratch| Self::extract_alpha_as_coverage(&scratch))
     }
 
     /// The paint behind [`Self::rasterise_image_xobject_coverage`]: the image alone on a transparent
     /// scratch pixmap, its premultiplied colour and its coverage. ~keep
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn rasterise_image_xobject_paint(
         &mut self,
         name: &str,
         transform: Transform,
         gs: &GraphicsState,
-        resources: &Object,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        env: OpEnv<'_>,
+        clip: Option<&tiny_skia::Mask>,
         shape_only: bool,
     ) -> Option<Pixmap> {
+        let OpEnv { resources, doc, .. } = env;
         // Resolve the XObject reference + subtype dispatch the same
         // way the visible-paint Do arm does, but only for Image and
         // ImageMask subtypes. Form XObjects are excluded because
@@ -511,15 +508,13 @@ impl PageRenderer {
             && let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name())
         {
             if subtype == "Image" {
-                return self.rasterise_image_object_paint(
-                    &xobj,
-                    (xobj_ref, xobj_ref),
+                let replay = ImagePaintReplay {
                     transform,
                     gs,
                     doc,
-                    clip_mask,
-                    shape_only,
-                );
+                    clip,
+                };
+                return self.rasterise_image_object_paint(&xobj, (xobj_ref, xobj_ref), replay, shape_only);
             }
             // Form XObject (or other): no coverage from this site — returning all-zero coverage
             // would over-suppress the spot mirror's diff fallback. Instead signal "no coverage
@@ -537,17 +532,19 @@ impl PageRenderer {
     /// `placement` is the image the page places, which an image selection keeps or drops, and a
     /// replay of a projected stream decodes without a reference but keeps its placement. A replay
     /// never counts as a placement. `None` without a sidecar or knockout group. ~keep
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn rasterise_image_object_paint(
         &mut self,
         image: &Object,
         (image_ref, placement): (Option<ObjectRef>, Option<ObjectRef>),
-        transform: Transform,
-        gs: &GraphicsState,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        replay: ImagePaintReplay<'_>,
         shape_only: bool,
     ) -> Option<Pixmap> {
+        let ImagePaintReplay {
+            transform,
+            gs,
+            doc,
+            clip,
+        } = replay;
         let (w, h) = self.coverage_dimensions()?;
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
@@ -569,7 +566,7 @@ impl PageRenderer {
                 image_ref,
                 transform,
                 doc,
-                clip_mask,
+                clip,
                 &cov_gs,
                 (Transform::identity(), &Object::Dictionary(HashMap::new())),
             );
@@ -583,7 +580,7 @@ impl PageRenderer {
                 image_ref,
                 transform,
                 doc,
-                clip_mask,
+                clip,
                 smask,
                 mask,
                 &cov_gs,
