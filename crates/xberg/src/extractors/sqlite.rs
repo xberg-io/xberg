@@ -44,6 +44,7 @@ struct TableSpec {
 struct ColumnSpec {
     name: String,
     primary_key_position: i64,
+    generated: bool,
 }
 
 #[derive(Debug)]
@@ -388,6 +389,7 @@ fn table_columns(
             COLUMN_ORDINARY | COLUMN_STORED_GENERATED => visible_columns.push(ColumnSpec {
                 name,
                 primary_key_position,
+                generated: hidden == COLUMN_STORED_GENERATED,
             }),
             COLUMN_VIRTUAL_GENERATED => virtual_generated.push(name),
             _ => {}
@@ -413,9 +415,11 @@ fn table_order_by(spec: &TableSpec, columns: &TableColumns) -> Result<String> {
                 return Ok(alias.to_string());
             }
         }
+        // The order needs no generated column, and one can have a collation that only its application knows.
         return columns
             .visible
             .iter()
+            .filter(|column| !column.generated)
             .map(|column| quote_identifier(&column.name))
             .collect::<Result<Vec<_>>>()
             .map(|columns| columns.join(", "));
