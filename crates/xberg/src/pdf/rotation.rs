@@ -435,10 +435,16 @@ fn assemble_in_reading_frames(spans: &[TextSpan], order: &[usize]) -> String {
         while run_end < order.len() && same_rotation(span_rotation(spans, order[run_end]), rotation) {
             run_end += 1;
         }
-        if run_start > 0 && !text.is_empty() && !text.ends_with(char::is_whitespace) {
-            text.push(' ');
-        }
         let run = &order[run_start..run_end];
+        if run_start > 0 && !text.is_empty() && !text.ends_with(char::is_whitespace) {
+            let previous = &spans[order[run_start - 1]];
+            let next = &spans[run[0]];
+            if run.len() == 1 && standalone_initial_after_oblique_run(previous, next) {
+                text.push('\n');
+            } else {
+                text.push(' ');
+            }
+        }
         if is_unrotated(rotation) {
             append_run(&mut text, spans, run, rotation);
         } else {
@@ -452,6 +458,22 @@ fn assemble_in_reading_frames(spans: &[TextSpan], order: &[usize]) -> String {
         run_start = run_end;
     }
     text
+}
+
+/// A left-hand upright initial on a different baseline cannot continue the
+/// preceding oblique run: its box ends before that run even starts.
+fn standalone_initial_after_oblique_run(previous: &TextSpan, next: &TextSpan) -> bool {
+    let relative_angle = previous.rotation_degrees.abs();
+    let label = next.text.trim().as_bytes();
+    is_unrotated(next.rotation_degrees)
+        && matches!(label, [letter] if letter.is_ascii_uppercase())
+        && relative_angle > ROTATION_TOLERANCE_DEGREES
+        && relative_angle < 90.0 - ROTATION_TOLERANCE_DEGREES
+        && next.width > 0.0
+        && next.height > 0.0
+        && previous.height > 0.0
+        && next.x + next.width <= previous.x
+        && (next.y - previous.y).abs() > next.height.min(previous.height) * ROTATED_LINE_CROSS_TOLERANCE_RATIO
 }
 
 /// Sort one rotated-frame line by advance-axis position and join it,
@@ -849,6 +871,33 @@ mod tests {
                 repaired.as_deref(),
                 Some("Engine oil need only meet the"),
                 "the rotated run must be re-read along its own advance axis with word gaps restored"
+            );
+        }
+
+        #[test]
+        fn should_separate_an_isolated_upright_initial_after_an_oblique_run() {
+            let oblique = TextSpan {
+                y: 179.0,
+                rotation_degrees: 48.0,
+                ..upright_word("north", 193.0, 35.0)
+            };
+            let initial = TextSpan {
+                y: 212.0,
+                height: 24.0,
+                ..upright_word("A", 176.0, 16.0)
+            };
+            assert_eq!(
+                repair_rotated_page_text(&[oblique.clone(), initial.clone()]).as_deref(),
+                Some("north\nA")
+            );
+
+            let near_baseline = TextSpan {
+                y: oblique.y,
+                ..initial
+            };
+            assert_eq!(
+                repair_rotated_page_text(&[oblique, near_baseline]).as_deref(),
+                Some("north A")
             );
         }
 
