@@ -345,6 +345,7 @@ pub fn manifest() -> Vec<ModelManifestEntry> {
 /// A retrieval model to download and load ahead of its first use.
 #[cfg(any(
     feature = "embeddings",
+    feature = "static-embeddings",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction"
@@ -354,7 +355,7 @@ pub fn manifest() -> Vec<ModelManifestEntry> {
 #[derive(Debug, Clone, Copy)]
 pub enum WarmTarget<'a> {
     /// A dense embedding model.
-    #[cfg(feature = "embeddings")]
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
     Embedding(&'a crate::core::config::EmbeddingConfig),
     /// A cross-encoder reranker.
     #[cfg(feature = "reranker")]
@@ -377,6 +378,7 @@ pub enum WarmTarget<'a> {
 /// - Any error the first request would return while resolving, downloading or loading the model.
 #[cfg(any(
     feature = "embeddings",
+    feature = "static-embeddings",
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction"
@@ -384,7 +386,7 @@ pub enum WarmTarget<'a> {
 #[cfg_attr(alef, alef(skip))]
 pub fn warm(target: WarmTarget<'_>) -> crate::Result<()> {
     match target {
-        #[cfg(feature = "embeddings")]
+        #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
         WarmTarget::Embedding(config) => crate::embeddings::warm_embedding_config(config),
         #[cfg(feature = "reranker")]
         WarmTarget::Reranker(config) => crate::reranking::warm_engine(config),
@@ -399,6 +401,7 @@ pub fn warm(target: WarmTarget<'_>) -> crate::Result<()> {
     test,
     any(
         feature = "embeddings",
+        feature = "static-embeddings",
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction"

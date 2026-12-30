@@ -4,10 +4,8 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::transform::normalize_line_endings;
 use crate::extractors::SyncExtractor;
-use crate::security::{
-    SecurityBudget, SecurityLimits, charge_child_output, is_cancelled, table_grid_cells,
-};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
+use crate::security::{SecurityBudget, SecurityLimits, charge_child_output, is_cancelled, table_grid_cells};
 use crate::types::internal::{
     ADMONITION_DEPTH_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, MARKDOWN_PLAIN_TEXT_ATTRIBUTE,
 };
@@ -55,6 +53,7 @@ impl EmailExtractor {
 
 /// An extracted attachment, with the document to inline into the message when there is one.
 struct Attachment {
+    source_index: usize,
     entry: ArchiveEntry,
     source: Option<InternalDocument>,
 }
@@ -773,6 +772,22 @@ pub(crate) async fn extract_attachment_children(
     )
 }
 
+/// Keep input positions when a container needs to associate successful children
+/// with their original message. Skipped attachments do not shift these indices.
+pub(crate) async fn extract_indexed_attachment_children(
+    attachments: &[crate::types::EmailAttachment],
+    child_config: &ExtractionConfig,
+) -> (Vec<(usize, ArchiveEntry)>, Vec<ProcessingWarning>) {
+    let (children, warnings) = extract_inlinable_attachments(attachments, child_config).await;
+    (
+        children
+            .into_iter()
+            .map(|child| (child.source_index, child.entry))
+            .collect(),
+        warnings,
+    )
+}
+
 /// [`extract_attachment_children`] that keeps each attachment's document for inlining.
 async fn extract_inlinable_attachments(
     attachments: &[crate::types::EmailAttachment],
@@ -848,7 +863,11 @@ async fn extract_inlinable_attachments(
                     warnings.push(attachment_warning(message));
                     break;
                 }
-                children.push(Attachment { entry, source });
+                children.push(Attachment {
+                    source_index: idx,
+                    entry,
+                    source,
+                });
             }
             Err(e) => warnings.push(attachment_warning(format!("Failed to extract '{}': {}", filename, e))),
         }
@@ -865,10 +884,18 @@ async fn extract_inlinable_attachments(
 /// messages available as separate children for recursive processing,
 /// complementing the existing text-merging in `collect_nested_message_text`
 /// / `collect_nested_message_html`.
-async fn extract_nested_message_children(
+pub(crate) async fn extract_nested_message_children(
     nested_messages: &[crate::extraction::email::NestedMessagePayload],
     child_config: &ExtractionConfig,
 ) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {
+    let (children, warnings) = extract_indexed_nested_message_children(nested_messages, child_config).await;
+    (children.into_iter().map(|(_, child)| child).collect(), warnings)
+}
+
+pub(crate) async fn extract_indexed_nested_message_children(
+    nested_messages: &[crate::extraction::email::NestedMessagePayload],
+    child_config: &ExtractionConfig,
+) -> (Vec<(usize, ArchiveEntry)>, Vec<ProcessingWarning>) {
     let mut children = Vec::new();
     let mut warnings = Vec::new();
 
@@ -909,7 +936,7 @@ async fn extract_nested_message_children(
                     });
                     break;
                 }
-                children.push(child);
+                children.push((nested_idx, child));
             }
             Err(e) => {
                 warnings.push(ProcessingWarning {
@@ -1000,7 +1027,11 @@ async fn extract_nested_embedded_message_children(
                     });
                     break;
                 }
-                children.push(Attachment { entry, source });
+                children.push(Attachment {
+                    source_index: idx,
+                    entry,
+                    source,
+                });
             }
             Err(e) => {
                 warnings.push(ProcessingWarning {
