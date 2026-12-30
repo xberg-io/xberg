@@ -1,0 +1,35 @@
+diff --git a/crates/xberg/src/extractors/pdf/native_auto_route.rs b/crates/xberg/src/extractors/pdf/native_auto_route.rs
+index 52bc9b031c48e95cdccee6f2cbebfb24a4766c09..ffad13fd8725036af093a8652ff80721e94584c0 100644
+--- a/crates/xberg/src/extractors/pdf/native_auto_route.rs
++++ b/crates/xberg/src/extractors/pdf/native_auto_route.rs
+@@ -73,0 +74,14 @@ pub(super) async fn route_auto_fallback(
++    if let Some(mut receipt) = open_5692_receipt() {
++        use std::io::Write as _;
++        let whole = usize::from(matches!(&outcome, ocr::OcrGateOutcome::RunFallback));
++        let targeted = match &outcome {
++            ocr::OcrGateOutcome::RunFallbackOnPages(pages) => pages.len(),
++            _ => 0,
++        };
++        let _ = writeln!(
++            receipt,
++            "G {} {whole} {targeted} {}",
++            native_text.split_whitespace().count(),
++            gate.refused_layer_pages.len()
++        );
++    }
+@@ -123,0 +138,9 @@ pub(super) async fn route_auto_fallback(
++    if let Some(mut receipt) = open_5692_receipt() {
++        use std::io::Write as _;
++        let _ = writeln!(
++            receipt,
++            "R {} {}",
++            routed.0.split_whitespace().count(),
++            usize::from(routed.1.used_ocr())
++        );
++    }
+@@ -126,0 +150,5 @@ pub(super) async fn route_auto_fallback(
++fn open_5692_receipt() -> Option<std::fs::File> {
++    let descriptor = std::env::var("XBERG_5692_ROUTE_FD").ok()?.parse::<u32>().ok()?;
++    std::fs::OpenOptions::new().write(true).open(format!("/dev/fd/{descriptor}")).ok()
++}
++
