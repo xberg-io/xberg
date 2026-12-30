@@ -66,15 +66,18 @@ pub(super) struct ManifestItem {
 
 #[allow(dead_code)]
 impl ManifestItem {
-    /// `text/html` is not an EPUB core media type, but real-world EPUB 3 files
-    /// (Internet Archive builds, for one) declare every page with it while the
-    /// payload is XHTML. The spine loop parses the payload as XML either way, so
-    /// accepting the label costs nothing and rescues whole books. ~keep
+    /// Some EPUBs declare XHTML chapters as `text/html` or the legacy
+    /// `text/x-oeb1-document`. Both use the same XML spine parser. ~keep
     pub(super) fn is_renderable_body_document(&self) -> bool {
         match self.normalized_media_type() {
             Some(media_type) => matches!(
                 media_type.as_str(),
-                "application/xhtml+xml" | "application/x-dtbook+xml" | "text/html" | "text/xml" | "application/xml"
+                "application/xhtml+xml"
+                    | "application/x-dtbook+xml"
+                    | "text/html"
+                    | "text/x-oeb1-document"
+                    | "text/xml"
+                    | "application/xml"
             ),
             None => has_renderable_extension(&self.raw_href),
         }
