@@ -1438,6 +1438,12 @@ async fn selected_page_pipeline_keeps_whole_document_scan_hints() {
         fn supports_language(&self, _: &str) -> bool {
             true
         }
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                stock_tesseract_profile: true,
+                ..Default::default()
+            }
+        }
         async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
             self.configs.lock().unwrap().push(config.clone());
             Ok(ExtractedDocument {
