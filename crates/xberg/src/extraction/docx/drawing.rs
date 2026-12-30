@@ -6,10 +6,12 @@
 
 use super::hidden_text::{HiddenText, RunVisibility};
 use super::parser::AlternateContent;
+use super::symbol_fonts::{RunSymbolFonts, symbol_attributes, symbol_character};
 use crate::security::{SecurityBudget, SecurityError};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// A drawing object extracted from `<w:drawing>`.
 #[cfg_attr(alef, alef(skip))]
@@ -386,6 +388,7 @@ fn txbx_run_char(local_name: &str, in_tab_stops: bool) -> Option<char> {
         "tab" if !in_tab_stops => Some('\t'),
         "ptab" => Some('\t'),
         "br" | "cr" => Some('\n'),
+        "noBreakHyphen" => Some('\u{2011}'),
         _ => None,
     }
 }
@@ -394,6 +397,7 @@ fn txbx_run_char(local_name: &str, in_tab_stops: bool) -> Option<char> {
 #[derive(Debug, Default)]
 struct TxbxRun {
     visibility: RunVisibility,
+    symbol_fonts: RunSymbolFonts,
     hidden: bool,
 }
 
@@ -525,10 +529,30 @@ impl<'a> TxbxHiddenContent<'a> {
                     self.refresh_innermost_run();
                 }
             }
+            // DrawingML has an `a:cs` of its own.
+            "rFonts" | "cs" | "rtl" | "lang"
+                if e.name().as_ref().starts_with("w:")
+                    && self.paragraph_properties_depth == 0
+                    && self.run_property_change_depth == 0 =>
+            {
+                if let Some(run) = self.runs.last_mut() {
+                    run.symbol_fonts.apply(e);
+                }
+            }
+            "sym" if self.visible() => {
+                let (font, code) = symbol_attributes(e);
+                return Some(symbol_character(font.as_deref(), code.as_deref()).unwrap_or('\u{FFFD}'));
+            }
             name if self.visible() => return txbx_run_char(name, in_tab_stops),
             _ => {}
         }
         None
+    }
+
+    /// Read `text` through the symbol fonts of the innermost run.
+    fn decode<'t>(&self, text: impl Into<Cow<'t, str>>) -> Cow<'t, str> {
+        let fonts = self.runs.last().map(|run| run.symbol_fonts).unwrap_or_default();
+        fonts.decode(text)
     }
 
     fn close(&mut self, local_name: &str) {
@@ -666,6 +690,7 @@ fn collect_txbx_content_text(
                     name => {
                         add_txbx_reference(references, name, e, hidden.reference_place());
                         if let Some(c) = hidden.track(name, e, true, in_tab_stops) {
+                            budget.account_text(c.len_utf8())?;
                             current.push(c);
                             content_read += 1;
                         }
@@ -675,12 +700,13 @@ fn collect_txbx_content_text(
             Ok(Event::Empty(ref e)) => {
                 add_txbx_reference(references, e.local_name().as_ref(), e, hidden.reference_place());
                 if let Some(c) = hidden.track(e.local_name().as_ref(), e, false, in_tab_stops) {
+                    budget.account_text(c.len_utf8())?;
                     current.push(c);
                     content_read += 1;
                 }
             }
             Ok(Event::Text(e)) if in_text => {
-                let text = e.xml10_content();
+                let text = hidden.decode(e.xml10_content());
                 budget.check_entity(&text)?;
                 budget.account_text(text.len())?;
                 content_read += usize::from(!text.is_empty());
@@ -689,7 +715,7 @@ fn collect_txbx_content_text(
                 }
             }
             Ok(Event::GeneralRef(ref e)) if in_text => {
-                let text = crate::utils::xml_utils::resolve_general_ref(e);
+                let text = hidden.decode(crate::utils::xml_utils::resolve_general_ref(e));
                 budget.account_text(text.len())?;
                 content_read += usize::from(!text.is_empty());
                 if hidden.visible() {
@@ -961,6 +987,15 @@ mod tests {
             })
         );
         assert_eq!(drawing.image_ref, Some("rId5".to_string()));
+    }
+
+    #[test]
+    fn a_text_box_keeps_its_symbols_and_no_break_hyphens() {
+        let xml = r#"<w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>co</w:t><w:noBreakHyphen/><w:t>op 5 </w:t></w:r><w:r><w:sym w:font="Symbol" w:char="F06D"/></w:r><w:r><w:t>g </w:t></w:r><w:r><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr><w:t>m</w:t></w:r><w:r><w:t>m</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing>"#;
+        assert_eq!(
+            parse_drawing_from_xml(xml.as_bytes()).text_box_content.as_deref(),
+            Some("co\u{2011}op 5 μg μm")
+        );
     }
 
     #[test]

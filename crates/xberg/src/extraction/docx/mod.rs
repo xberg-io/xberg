@@ -13,6 +13,7 @@ pub(crate) mod namespace;
 pub mod parser;
 pub mod section;
 pub mod styles;
+pub(crate) mod symbol_fonts;
 pub mod table;
 
 #[cfg(test)]
