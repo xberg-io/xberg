@@ -93,14 +93,10 @@ impl ParsedStyles {
                 .children()
                 .find(|child| child.is_element() && child.tag_name().name() == "rPr")?;
             let on = |name: &str| {
-                let node = properties
+                properties
                     .children()
-                    .find(|child| child.is_element() && child.tag_name().name() == name)?;
-                let off = matches!(
-                    node.attribute((WORDPROCESSINGML_NAMESPACE, "val")),
-                    Some("0" | "false" | "off")
-                );
-                Some(!off)
+                    .find(|child| child.is_element() && child.tag_name().name() == name)
+                    .map(|node| super::styles::parse_toggle_property(&node))
             };
             Some(Strike {
                 single: on("strike"),
@@ -272,6 +268,10 @@ mod tests {
         </w:style>
         <w:style w:type="character" w:styleId="CharOnStruckPara"><w:basedOn w:val="StruckPara"/></w:style>
         <w:style w:type="character" w:styleId="CharOnDoubleStruckPara"><w:basedOn w:val="DoubleStruckPara"/></w:style>
+        <w:style w:type="character" w:styleId="UnqualifiedOffChar">
+            <w:basedOn w:val="StruckChar"/><w:rPr><w:strike val="0"/><w:dstrike val="0"/></w:rPr>
+        </w:style>
+        <w:style w:type="character" w:styleId="UnqualifiedBase"><w:basedOn val="StruckChar"/></w:style>
         <w:style w:type="character" w:styleId="LoopA"><w:basedOn w:val="LoopB"/></w:style>
         <w:style w:type="character" w:styleId="LoopB"><w:basedOn w:val="LoopA"/></w:style>
     "#;
@@ -285,6 +285,27 @@ mod tests {
         assert!(struck(&catalog, None, Some("StruckPara"), None));
         assert!(struck(&catalog, None, Some("StruckParaChild"), None));
         assert!(!struck(&catalog, None, Some("Normal"), None));
+    }
+
+    #[test]
+    fn styles_are_read_with_the_catalogs_attribute_fallbacks() {
+        let catalog = catalog(STYLES);
+        // An unqualified `val="0"` turns the property off, as the catalog reads it.
+        assert!(!struck(&catalog, None, None, Some("UnqualifiedOffChar")));
+        assert!(!double_struck(
+            &catalog,
+            None,
+            Some("DoubleStruckPara"),
+            Some("UnqualifiedOffChar")
+        ));
+        assert_eq!(
+            catalog.catalog.styles["UnqualifiedOffChar"]
+                .run_properties
+                .strikethrough,
+            Some(false)
+        );
+        // An unqualified `val` names the parent style, as the catalog reads it.
+        assert!(struck(&catalog, None, None, Some("UnqualifiedBase")));
     }
 
     #[test]

@@ -64,6 +64,10 @@ const STYLES: &str = r#"
     <w:style w:type="paragraph" w:styleId="WithdrawnNote"><w:basedOn w:val="Withdrawn"/></w:style>
     <w:style w:type="character" w:styleId="Superseded"><w:rPr><w:strike/></w:rPr></w:style>
     <w:style w:type="character" w:styleId="DoublyStruck"><w:rPr><w:dstrike/></w:rPr></w:style>
+    <w:style w:type="character" w:styleId="Reinstated">
+        <w:basedOn val="Superseded"/><w:rPr><w:strike val="0"/></w:rPr>
+    </w:style>
+    <w:style w:type="character" w:styleId="StillSuperseded"><w:basedOn val="Superseded"/></w:style>
 "#;
 
 #[test]
@@ -87,4 +91,25 @@ fn a_run_is_struck_through_by_its_character_style() {
         STYLES,
     );
     assert!(content.contains("kept ~~single~~ and ~~double~~"), "{content:?}");
+}
+
+/// `styles.xml` written with unqualified `val` attributes, which the style catalog accepts.
+#[test]
+fn a_style_with_unqualified_attributes_is_inherited_and_turned_off() {
+    let content = markdown(
+        r#"<w:p><w:r><w:rPr><w:rStyle w:val="StillSuperseded"/></w:rPr><w:t>inherited</w:t></w:r><w:r><w:t xml:space="preserve"> then </w:t></w:r><w:r><w:rPr><w:rStyle w:val="Reinstated"/></w:rPr><w:t>reinstated</w:t></w:r></w:p>"#,
+        STYLES,
+    );
+    assert!(content.contains("~~inherited~~ then reinstated"), "{content:?}");
+    assert!(!content.contains("reinstated~~"), "{content:?}");
+}
+
+#[test]
+fn a_style_named_with_a_character_reference_is_found() {
+    let content = markdown(
+        r#"<w:p><w:pPr><w:pStyle w:val="With&#100;rawn"/></w:pPr><w:r><w:t>paragraph</w:t></w:r></w:p><w:p><w:r><w:t>between</w:t></w:r></w:p><w:p><w:r><w:rPr><w:rStyle w:val="Super&#115;eded"/></w:rPr><w:t>run</w:t></w:r></w:p>"#,
+        STYLES,
+    );
+    assert!(content.contains("~~paragraph~~"), "{content:?}");
+    assert!(content.contains("~~run~~"), "{content:?}");
 }

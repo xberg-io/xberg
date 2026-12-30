@@ -453,15 +453,14 @@ fn get_val_attr(e: &BytesStart) -> Option<i64> {
     None
 }
 
-/// Read `w:val` attribute as String.
+/// Read `w:val` attribute as String, as an XML reader gives it: `&#65;` is `A`. A
+/// value with a malformed reference is returned as written.
 pub(super) fn get_val_attr_string(e: &BytesStart) -> Option<String> {
-    for attr in e.attributes().flatten() {
-        if attr.key.as_ref() == "w:val" {
-            let val = attr.value.as_ref();
-            return Some(val.to_string());
-        }
-    }
-    None
+    let attr = e.attributes().flatten().find(|attr| attr.key.as_ref() == "w:val")?;
+    Some(match attr.normalized_value(quick_xml::XmlVersion::Explicit1_0) {
+        Ok(value) => value.into_owned(),
+        Err(_) => attr.value.as_ref().to_string(),
+    })
 }
 
 /// The list kind a `w:numFmt` value stands for. `bullet` is a bullet list, and `none`, a
