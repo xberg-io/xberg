@@ -2,13 +2,14 @@
 //!
 //! The OCR engine and the layout model each build a table from the words of one read. Each table
 //! records the words that its cells print, with their place on the page. A table leaves the page
-//! only when one table of the other builder holds every one of its words. A value that the page
-//! prints at two places is two words of the read, so both prints stay. ~keep
+//! only when a table of the other builder holds every one of its words and one table that stays
+//! holds every one of them too. A value that the page prints at two places is two words of the
+//! read, so both prints stay. ~keep
 
 use crate::types::internal::table_grid::TableGridSidecar;
 use crate::types::{OcrCellWord, OcrTableRead, Table};
 
-/// Remove each table of `tables[from..]` that a table of the other builder holds, with its grid.
+/// Remove each table of `tables[from..]` whose words another table of its page holds, with its grid.
 /// The tables that stay are numbered again, because the number of a table is its place on its page.
 pub(super) fn drop_tables_held_by_another(tables: &mut Vec<Table>, grids: &mut Vec<TableGridSidecar>, from: usize) {
     let page = tables.get(from..).unwrap_or_default();
@@ -42,13 +43,26 @@ pub(super) fn drop_tables_held_by_another(tables: &mut Vec<Table>, grids: &mut V
 }
 
 /// For each table of a page, whether it leaves. A table with no record of its words stays, and so
-/// does a table whose record does not hold every word of its cells. The smallest table is asked
-/// first, and only against tables that stay. When two tables hold the same words, the table of the
-/// layout model leaves. A table leaves only for a table with at least as many filled cells: a table
-/// that joins the rows of the other into one cell holds the words and loses which value belongs to
-/// which row, so both stay. It also leaves only for a table with a row of at least as many filled
-/// cells as its own widest row: a table that prints two columns of the page in one cell holds the
-/// words and loses which label belongs to which value. Only a table of the same page holds a word.
+/// does a table whose record does not hold every word of its cells.
+///
+/// A table can hold another only when it has at least as many words, at least as many filled cells
+/// and a row of at least as many filled cells as the widest row of the other. A table that joins the
+/// rows of the other into one cell holds the words and loses which value belongs to which row. A
+/// table that prints two columns of the page in one cell loses which label belongs to which value.
+/// Only a table of the same page holds a word.
+///
+/// A table leaves when two things are true. A table of the other builder holds its words, which
+/// shows that both builders made a table of them. And one single table that stays holds each of its
+/// words; the words of two tables together do not count. The two can be one table. The word test is
+/// not transitive, so the table that stays is tested against the table that leaves, not against a
+/// table between them.
+///
+/// The tables are decided from the largest to the smallest: by words, then filled cells, then the
+/// widest row. So each table that can hold another has its last answer before the other is asked.
+/// Of tables that are equal in all three, a table that cannot leave comes first, then the tables of
+/// the engine, then the tables of the layout model, which therefore leave for an engine table with
+/// the same words. Tables of one group are not asked against each other, so the place of a table in
+/// `tables` does not change the result.
 fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
     let filled_in_rows = |table: &Table| -> Vec<usize> {
         let filled = |row: &Vec<String>| row.iter().filter(|cell| !cell.trim().is_empty()).count();
@@ -58,28 +72,40 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
     let filled: Vec<usize> = rows.iter().map(|row| row.iter().sum()).collect();
     let widest: Vec<usize> = rows.iter().map(|row| row.iter().copied().max().unwrap_or(0)).collect();
     let reads: Vec<Option<&OcrTableRead>> = tables.iter().map(|table| table.ocr_read.0.as_deref()).collect();
-    let mut order: Vec<usize> = (0..tables.len()).collect();
-    order.sort_by_key(|&index| {
-        let read = reads[index];
-        (
-            read.map_or(0, |read| read.cell_words.len()),
-            read.is_some_and(|read| !read.from_layout),
-        )
-    });
-    let mut leaves = vec![false; tables.len()];
-    for &index in &order {
-        let Some(read) = reads[index].filter(|read| read.cell_words_complete && !read.cell_words.is_empty()) else {
-            continue;
+    let can_leave = |index: usize| reads[index].filter(|read| read.cell_words_complete && !read.cell_words.is_empty());
+    let group = |index: usize| {
+        let words = reads[index].map_or(0, |read| read.cell_words.len());
+        let turn = match can_leave(index) {
+            None => 0,
+            Some(read) if !read.from_layout => 1,
+            Some(_) => 2,
         };
-        leaves[index] = (0..tables.len()).any(|other| {
-            other != index
-                && !leaves[other]
-                && tables[other].page_number == tables[index].page_number
-                && filled[other] >= filled[index]
-                && widest[other] >= widest[index]
-                && reads[other]
-                    .is_some_and(|holder| holder.from_layout != read.from_layout && holds(holder, &read.cell_words))
-        });
+        (std::cmp::Reverse((words, filled[index], widest[index])), turn)
+    };
+    let mut order: Vec<usize> = (0..tables.len()).collect();
+    order.sort_by_key(|&index| group(index));
+    let mut decided = vec![false; tables.len()];
+    let mut leaves = vec![false; tables.len()];
+    for asked in order.chunk_by(|&one, &other| group(one) == group(other)) {
+        for &index in asked {
+            let Some(read) = can_leave(index) else {
+                continue;
+            };
+            let holds_its_words = |other: usize| {
+                decided[other]
+                    && tables[other].page_number == tables[index].page_number
+                    && filled[other] >= filled[index]
+                    && widest[other] >= widest[index]
+                    && reads[other].is_some_and(|holder| holds(holder, &read.cell_words))
+            };
+            let of_the_other_builder =
+                |other: usize| reads[other].is_some_and(|holder| holder.from_layout != read.from_layout);
+            leaves[index] = (0..tables.len()).any(|other| of_the_other_builder(other) && holds_its_words(other))
+                && (0..tables.len()).any(|other| !leaves[other] && holds_its_words(other));
+        }
+        for &index in asked {
+            decided[index] = true;
+        }
     }
     leaves
 }
@@ -279,9 +305,10 @@ mod tests {
     }
 
     #[test]
-    fn the_smallest_table_is_asked_first() {
-        // An engine table inside a layout table inside an engine table. The layout table leaves for the
-        // largest one, so the smallest has to be asked while the layout table is still there.
+    fn the_smallest_table_leaves_for_the_largest_when_the_table_between_them_leaves() {
+        // An engine table inside a layout table inside an engine table, with the same boxes. The layout
+        // table leaves for the largest one. The largest also holds the word of the smallest, so the
+        // smallest leaves too: the layout table shows that both builders made a table of that word.
         let words = [word("Year", 1, 1), word("1997", 1, 2), word("Total", 1, 3)];
         let mut tables = vec![
             table(1, false, true, &words[..1]),
