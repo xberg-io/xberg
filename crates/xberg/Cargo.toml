@@ -199,7 +199,6 @@ email = [
     "dep:cfb",
     "dep:outlook-pst",
     "dep:tempfile",
-    "dep:jiff",
     "dep:chardetng",
     "dep:codepage",
     "html",
