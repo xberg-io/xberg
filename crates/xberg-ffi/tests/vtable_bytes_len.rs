@@ -145,10 +145,8 @@ async fn ocr_backend_vtable_process_image_passes_full_length_with_embedded_nuls(
 #[tokio::test]
 async fn document_extractor_vtable_extract_passes_full_length_with_embedded_nuls() {
     let content = [0x50, 0x4B, 0x00, 0x03, 0x14, 0x00, 0x00, 0x02];
-    let response = xberg::ExtractedDocument {
-        content: "document callback receipt".to_string(),
-        ..Default::default()
-    };
+    let mut response = xberg::ExtractedDocument::default();
+    response.content = "document callback receipt".to_string();
     let state = Box::new(ExtractorCallbackState {
         calls: AtomicUsize::new(0),
         received: std::sync::Mutex::new(None),
