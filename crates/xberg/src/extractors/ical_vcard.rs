@@ -63,13 +63,14 @@ fn is_quoted_printable(line: &str) -> bool {
 }
 
 /// Undo line folding and quoted-printable soft breaks.
-fn logical_lines(source: &str) -> Vec<String> {
+fn logical_lines(source: &str, budget: &mut SecurityBudget) -> Result<Vec<String>> {
     let mut lines: Vec<String> = Vec::new();
     // Whether the last line is quoted-printable and stopped at a soft break. ~keep
     let mut soft_break = false;
     // Decided when the logical line starts and again at its first `:`, never per soft break. ~keep
     let (mut quoted_printable, mut has_colon) = (false, false);
     for raw in source.lines() {
+        budget.step()?;
         let appended = match lines.last_mut() {
             Some(previous) if soft_break => {
                 previous.push_str(raw);
@@ -99,7 +100,7 @@ fn logical_lines(source: &str) -> Vec<String> {
             }
         }
     }
-    lines
+    Ok(lines)
 }
 
 fn decode_quoted_printable(value: &str, charset: Option<&str>) -> String {
@@ -263,7 +264,10 @@ impl InternalDocumentExtractor for IcalVcardExtractor {
 
         let outcome = crate::utils::decode_with_provenance(content, None);
         let source = normalize_line_endings(crate::utils::strip_bom(&outcome.text));
-        let properties: Vec<Property> = logical_lines(&source).iter().map(|line| parse_property(line)).collect();
+        let properties: Vec<Property> = logical_lines(&source, &mut budget)?
+            .iter()
+            .map(|line| parse_property(line))
+            .collect();
 
         let mut builder = InternalDocumentBuilder::new("ical-vcard");
         let mut depth = 0usize;
@@ -350,6 +354,43 @@ mod tests {
         assert_eq!(document.metadata.title.as_deref(), Some("Jörg Example"));
     }
 
+    #[tokio::test]
+    async fn folded_contacts_charge_each_physical_line_to_the_iteration_limit() {
+        let source = b"BEGIN:VCARD\r\nFN:Robin Example\r\nNOTE:office \r\n hours\r\nEND:VCARD\r\n";
+        let config = |max_iterations| ExtractionConfig {
+            security_limits: Some(crate::security::SecurityLimits {
+                max_iterations,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let extractor = IcalVcardExtractor::new();
+
+        let document = extractor
+            .extract_content(source, VCARD_MIME_TYPE, &config(5))
+            .await
+            .expect("all five physical lines fit");
+        assert_eq!(
+            texts(&document),
+            ["Robin Example", "FN: Robin Example", "NOTE: office hours"]
+        );
+
+        let error = extractor
+            .extract_content(source, VCARD_MIME_TYPE, &config(4))
+            .await
+            .expect_err("the fold is a physical line");
+        let crate::XbergError::Security {
+            source: Some(cause), ..
+        } = error
+        else {
+            panic!("expected an iteration limit error, got {error}");
+        };
+        assert!(matches!(
+            cause.downcast_ref::<crate::security::SecurityError>(),
+            Some(crate::security::SecurityError::TooManyIterations { count: 5, max: 4 })
+        ));
+    }
+
     #[test]
     fn should_join_a_long_run_of_soft_breaks_before_and_after_the_colon() {
         let soft = "a=\n".repeat(100_000);
@@ -357,7 +398,11 @@ mod tests {
 
         for head in ["NOTE;QUOTED-PRINTABLE", "NOTE;QUOTED-PRINTABLE:"] {
             let source = format!("{head}=\n{soft}b\n");
-            assert_eq!(logical_lines(&source), [format!("{head}{joined}b")]);
+            let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+            assert_eq!(
+                logical_lines(&source, &mut budget).unwrap(),
+                [format!("{head}{joined}b")]
+            );
         }
     }
 

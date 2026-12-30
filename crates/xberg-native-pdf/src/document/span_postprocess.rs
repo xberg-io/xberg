@@ -762,6 +762,7 @@ impl PdfDocument {
             // Start clean: any offsets carried over via struct-update from a
             // source span must not be trusted for this (possibly edited) text. ~keep
             span.char_x_offsets.clear();
+            span.verify_terminal_digit_pair(None);
             if exact_decimals && decimal_candidates_left == 0 {
                 continue;
             }
@@ -895,6 +896,9 @@ impl PdfDocument {
                 continue;
             }
 
+            let terminal_spacing = Self::verified_merged_digit_spacing(span, &glyphs, &assigned, row, accurate);
+            span.verify_terminal_digit_pair(terminal_spacing);
+
             // Fill the gaps: each unmatched glyph takes the nearest preceding
             // anchor plus the prefix sum of the (locally accurate) char_widths
             // between them; if there is no preceding anchor, walk back from the
@@ -930,6 +934,66 @@ impl PdfDocument {
             }
             span.char_x_offsets = offs;
         }
+    }
+
+    /// Rejoin measured suffix glyph widths to two actual origins, before interpolation can
+    /// turn an unmatched position into an apparent anchor. Only inspect the small suffix window.
+    fn verified_merged_digit_spacing(
+        span: &crate::layout::TextSpan,
+        glyphs: &[char],
+        assigned: &[Option<f32>],
+        row: &[u32],
+        accurate: &[crate::layout::TextChar],
+    ) -> Option<f32> {
+        let pair = span.terminal_digit_pair()?;
+        let (last, prefix) = assigned.split_last()?;
+        let (first, _) = prefix.split_last()?;
+        let (first, last) = first.zip(*last)?;
+        let tight_spacing = last - first - pair.widths[0];
+        const ANCHOR_TOLERANCE: f32 = 0.05;
+        if ![first, last, pair.baseline, tight_spacing]
+            .into_iter()
+            .all(f32::is_finite)
+            || !(span.bbox.x - ANCHOR_TOLERANCE <= first && first < last)
+            || (last + pair.widths[1] - pair.ink_end).abs() > ANCHOR_TOLERANCE
+            || tight_spacing.abs() > span.font_size / 32.0
+        {
+            return None;
+        }
+        let start = row.partition_point(|&index| accurate[index as usize].origin_x < first - ANCHOR_TOLERANCE);
+        let end = row.partition_point(|&index| accurate[index as usize].origin_x <= last + ANCHOR_TOLERANCE);
+        if end.saturating_sub(start) > 8 {
+            return None;
+        }
+        let mut placed = row
+            .get(start..end)?
+            .iter()
+            .map(|&index| &accurate[index as usize])
+            .filter(|glyph| !glyph.char.is_whitespace() && (glyph.origin_y - pair.baseline).abs() <= ANCHOR_TOLERANCE);
+        for ((origin, width), &digit) in [first, last]
+            .into_iter()
+            .zip(pair.widths)
+            .zip(&glyphs[glyphs.len() - 2..])
+        {
+            let glyph = placed.next()?;
+            if glyph.origin_x != origin
+                || glyph.char != digit
+                || glyph.font_name != pair.base_font
+                || glyph.rotation_degrees != 0.0
+                || glyph.mcid.is_some()
+                || !glyph.advance_width.is_finite()
+                || (glyph.advance_width - width).abs() > ANCHOR_TOLERANCE
+                || !glyph.font_size.is_finite()
+                || glyph.font_size <= 0.0
+                || (glyph.font_size - span.font_size).abs() > ANCHOR_TOLERANCE
+                || glyph.matrix.is_none_or(|[a, b, c, d, e, f]| {
+                    ![a, b, c, d, e, f].into_iter().all(f32::is_finite) || a <= 0.0 || d <= 0.0 || b != 0.0 || c != 0.0
+                })
+            {
+                return None;
+            }
+        }
+        placed.next().is_none().then_some(tight_spacing)
     }
 
     pub(super) fn stamp_table_decimal_glyph_positions(&self, page_index: usize, spans: &mut [crate::layout::TextSpan]) {

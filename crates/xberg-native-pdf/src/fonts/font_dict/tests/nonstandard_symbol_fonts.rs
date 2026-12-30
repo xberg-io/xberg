@@ -207,6 +207,14 @@ fn tex_math_glyphs_follow_their_names_and_explicit_unicode() {
     assert_codes(&explicit_map, &[(65, "Z"), (88, "∑"), (112, "∫"), (90, "�")]);
 }
 
+#[test]
+fn tex_text_summation_uses_the_glyph_name_unless_tounicode_maps_the_code() {
+    let program = type1_program(&[(0x41, "summationtext"), (0x50, "summationtext")]);
+    let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    font.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+    assert_codes(&font, &[(0x41, "Z"), (0x50, "∑")]);
+}
+
 /// The glyphs are `A` on code 65 and `H` on code 1.
 #[test]
 fn the_glyph_names_of_a_type1c_program_come_before_the_chart() {

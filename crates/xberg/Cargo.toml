@@ -744,7 +744,6 @@ api = [
     "dep:moka",
     "dep:serde_toon_format",
     "dep:tower-http",
-    "dep:urlencoding",
     "dep:utoipa",
     "dep:uuid",
     "tokio-runtime",
@@ -754,7 +753,7 @@ api = [
 ]
 # The OpenWebUI and docling-serve compatible routes (`/process`, `/v1/*`). Left out of `full` and
 # `server`: the bindings do not serve. The CLI `all` feature and the published CLI builds enable it. ~keep
-api-compat = ["api"]
+api-compat = ["api", "dep:urlencoding"]
 mcp = ["api-types", "tower-service", "dep:rmcp", "dep:serde_toon_format", "tokio-runtime"]
 mcp-http = ["mcp", "api"]
 
@@ -1260,7 +1259,7 @@ biblatex = { version = "0.12", optional = true }
 # 0.8 moved regex matching to an unconditional `regex-lite`, so the old `regex`
 # feature is gone; it also carries quick-xml ^0.41 (the only shipped crate still on
 # 0.41), which clears RUSTSEC-2026-0194/0195.
-biblib = { version = "0.10", default-features = false, features = ["ris", "pubmed", "xml"], optional = true }
+biblib = { version = "0.10", default-features = false, features = ["ris", "pubmed", "xml", "enw"], optional = true }
 bitvec = { version = "1.1", optional = true }
 blake3 = { workspace = true }
 bytes = { workspace = true }

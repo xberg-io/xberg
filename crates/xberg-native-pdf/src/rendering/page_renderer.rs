@@ -549,6 +549,18 @@ pub(super) struct FormEntry {
     pub(super) clip: Option<Arc<tiny_skia::Mask>>,
 }
 
+/// Per-path inputs shared by the fill and stroke sub-helpers.
+#[derive(Clone, Copy)]
+struct PathPaint<'a> {
+    path: &'a tiny_skia::Path,
+    transform: Transform,
+    clip: Option<&'a tiny_skia::Mask>,
+    gs: &'a GraphicsState,
+    render_gs: &'a GraphicsState,
+    fill_rule: tiny_skia::FillRule,
+    env: OpEnv<'a>,
+}
+
 /// Read-only paint context threaded through the post-paint colour-lane
 /// modulator helpers (`PageRenderer::apply_paint_modulators` /
 /// `apply_sidecar_paint_modulators`). Bundles the parameters shared by every
@@ -2513,20 +2525,7 @@ impl PageRenderer {
     /// pattern (`/PatternType 2` shading, missing/malformed dict, or an
     /// over-large cell), so the caller paints its normal solid fill.
     /// Never panics and never loops unboundedly.
-    #[allow(clippy::too_many_arguments)]
-    fn fill_with_tiling_pattern(
-        &mut self,
-        pixmap: &mut Pixmap,
-        path: &tiny_skia::Path,
-        base_transform: Transform,
-        path_transform: Transform,
-        fill_rule: tiny_skia::FillRule,
-        clip: Option<&tiny_skia::Mask>,
-        gs: &GraphicsState,
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
-    ) -> Result<bool> {
+    fn fill_with_tiling_pattern(&mut self, pixmap: &mut Pixmap, paint: PathPaint<'_>) -> Result<bool> {
         if self.pattern_depth >= MAX_PATTERN_DEPTH {
             crate::diagnostics::diag_warn!(
                 "Tiling pattern nesting reached MAX_PATTERN_DEPTH={MAX_PATTERN_DEPTH}; using a solid fill"
@@ -2534,36 +2533,27 @@ impl PageRenderer {
             return Ok(false);
         }
         self.pattern_depth += 1;
-        let result = self.fill_with_tiling_pattern_nested(
-            pixmap,
-            path,
-            base_transform,
-            path_transform,
-            fill_rule,
-            clip,
-            gs,
-            doc,
-            page_num,
-            resources,
-        );
+        let result = self.fill_with_tiling_pattern_nested(pixmap, paint);
         self.pattern_depth -= 1;
         result
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn fill_with_tiling_pattern_nested(
-        &mut self,
-        pixmap: &mut Pixmap,
-        path: &tiny_skia::Path,
-        base_transform: Transform,
-        path_transform: Transform,
-        fill_rule: tiny_skia::FillRule,
-        clip: Option<&tiny_skia::Mask>,
-        gs: &GraphicsState,
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
-    ) -> Result<bool> {
+    fn fill_with_tiling_pattern_nested(&mut self, pixmap: &mut Pixmap, paint: PathPaint<'_>) -> Result<bool> {
+        let PathPaint {
+            path,
+            transform: path_transform,
+            clip,
+            gs,
+            fill_rule,
+            env,
+            ..
+        } = paint;
+        let OpEnv {
+            base_transform,
+            doc,
+            page_num,
+            resources,
+        } = env;
         // Cap the offscreen cell raster and the tile count so a pathological
         // pattern cannot exhaust memory or spin. Beyond these limits we fall
         // back to a solid flood (average colour) or defer to the caller. ~keep

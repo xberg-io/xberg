@@ -420,7 +420,8 @@ const FIELDS: &[(&str, FieldClass)] = &[
     ("/language_detection/detect_multiple", CallerAllowed),
     ("/pages/extract_pages", CallerAllowed),
     ("/pages/insert_page_markers", CallerAllowed),
-    ("/pages/marker_format", CallerAllowed),
+    // Renderers may emit the configured template as raw markup. ~keep
+    ("/pages/marker_format", OperatorOwned),
     ("/pages/keep_native_content", CallerAllowed),
     ("/keywords/algorithm", CallerAllowed),
     ("/keywords/max_keywords", CallerAllowed),

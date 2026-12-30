@@ -42,6 +42,30 @@ pub struct TextSpan {
     pub rotation_degrees: f32,
 }
 
+/// Borrowed geometry for testing whether an upright label is isolated.
+#[derive(Clone, Copy)]
+pub(crate) struct InitialSpan<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) rotation_degrees: f32,
+}
+
+impl<'a> From<&'a TextSpan> for InitialSpan<'a> {
+    fn from(span: &'a TextSpan) -> Self {
+        Self {
+            text: &span.text,
+            x: span.x,
+            y: span.y,
+            width: span.width,
+            height: span.height,
+            rotation_degrees: span.rotation_degrees,
+        }
+    }
+}
+
 /// The `rotation_degrees` an unrotated span carries. Spans on the page's own
 /// upright axis take [`append_run`]'s verbatim legacy path.
 const UNROTATED_DEGREES: f32 = 0.0;
@@ -427,6 +451,12 @@ fn order_rotated_run(spans: &[TextSpan], run: &[usize]) -> Vec<Vec<usize>> {
 /// Runs are ordered one at a time, so a rotated block split in two by upright
 /// spans between its members is not ordered as a whole.
 fn assemble_in_reading_frames(spans: &[TextSpan], order: &[usize]) -> String {
+    let leftmost_position = order
+        .iter()
+        .enumerate()
+        .filter(|&(_, &index)| !spans[index].text.trim().is_empty())
+        .min_by(|&(_, &left), &(_, &right)| spans[left].x.total_cmp(&spans[right].x))
+        .map(|(position, _)| position);
     let mut text = String::new();
     let mut run_start = 0;
     while run_start < order.len() {
@@ -435,10 +465,17 @@ fn assemble_in_reading_frames(spans: &[TextSpan], order: &[usize]) -> String {
         while run_end < order.len() && same_rotation(span_rotation(spans, order[run_end]), rotation) {
             run_end += 1;
         }
-        if run_start > 0 && !text.is_empty() && !text.ends_with(char::is_whitespace) {
-            text.push(' ');
-        }
         let run = &order[run_start..run_end];
+        if run_start > 0 && !text.is_empty() && !text.ends_with(char::is_whitespace) {
+            if run.len() == 1
+                && leftmost_position == Some(run_start)
+                && standalone_initial_after_oblique_run(spans, order, run_start)
+            {
+                text.push('\n');
+            } else {
+                text.push(' ');
+            }
+        }
         if is_unrotated(rotation) {
             append_run(&mut text, spans, run, rotation);
         } else {
@@ -452,6 +489,84 @@ fn assemble_in_reading_frames(spans: &[TextSpan], order: &[usize]) -> String {
         run_start = run_end;
     }
     text
+}
+
+/// Keep an upright initial outside the angled text, unless any nearby span
+/// can continue it on the page baseline or in its own reading frame.
+fn standalone_initial_after_oblique_run(spans: &[TextSpan], order: &[usize], label_position: usize) -> bool {
+    let next = &spans[order[label_position]];
+    let previous = &spans[order[label_position - 1]];
+    let angle = previous.rotation_degrees.abs();
+    angle > ROTATION_TOLERANCE_DEGREES
+        && angle < 90.0 - ROTATION_TOLERANCE_DEGREES
+        && initial_is_isolated(
+            next.into(),
+            order
+                .iter()
+                .enumerate()
+                .filter_map(|(position, &index)| (position != label_position).then_some((&spans[index]).into())),
+        )
+}
+
+pub(crate) fn isolated_initial_beside_oblique_text<'a>(
+    label: InitialSpan<'a>,
+    label_index: usize,
+    spans: impl Iterator<Item = InitialSpan<'a>> + Clone,
+) -> bool {
+    rotation_is_dominant(spans.clone().map(|span| (span.text, span.rotation_degrees)))
+        && spans.clone().any(|span| {
+            let angle = span.rotation_degrees.abs();
+            !span.text.trim().is_empty()
+                && angle > ROTATION_TOLERANCE_DEGREES
+                && angle < 90.0 - ROTATION_TOLERANCE_DEGREES
+        })
+        && initial_is_isolated(
+            label,
+            spans
+                .enumerate()
+                .filter_map(|(index, span)| (index != label_index).then_some(span)),
+        )
+}
+
+fn initial_is_isolated<'a>(next: InitialSpan<'a>, neighbors: impl Iterator<Item = InitialSpan<'a>>) -> bool {
+    if !is_unrotated(next.rotation_degrees)
+        || !matches!(next.text.trim().as_bytes(), [letter] if letter.is_ascii_uppercase())
+        || !valid_initial_geometry(&next)
+    {
+        return false;
+    }
+
+    let right = next.x + next.width;
+    for span in neighbors.filter(|span| !span.text.trim().is_empty()) {
+        if !valid_initial_geometry(&span) || !span.rotation_degrees.is_finite() {
+            return false;
+        }
+        let gap = span.x - right;
+        if gap <= 0.0 {
+            return false;
+        }
+        if gap > span.height.max(next.height) {
+            continue;
+        }
+
+        let rise = span.y - next.y;
+        let tolerance = span.height.max(next.height) * ROTATED_LINE_CROSS_TOLERANCE_RATIO;
+        let (sin, cos) = (-span.rotation_degrees).to_radians().sin_cos();
+        if rise.abs() <= tolerance || (gap * sin + rise * cos).abs() <= tolerance {
+            return false;
+        }
+    }
+    true
+}
+
+fn valid_initial_geometry(span: &InitialSpan<'_>) -> bool {
+    span.x.is_finite()
+        && span.y.is_finite()
+        && span.height.is_finite()
+        && span.height > 0.0
+        && span.width.is_finite()
+        && span.width > 0.0
+        && (span.x + span.width).is_finite()
 }
 
 /// Sort one rotated-frame line by advance-axis position and join it,
@@ -533,13 +648,13 @@ const MIN_ROTATED_TEXT_SHARE: f32 = 0.2;
 /// short unrotated fragments (kerning splits, table cells) alongside one
 /// short rotated label, and span-count alone would over-weight fragmentation
 /// on either side. An empty page has no dominant rotation by definition.
-fn rotation_is_dominant(spans: &[TextSpan]) -> bool {
+fn rotation_is_dominant<'a>(spans: impl Iterator<Item = (&'a str, f32)>) -> bool {
     let mut rotated_chars = 0usize;
     let mut total_chars = 0usize;
-    for span in spans {
-        let chars = span.text.chars().count();
+    for (text, rotation) in spans {
+        let chars = text.chars().count();
         total_chars += chars;
-        if !is_unrotated(span.rotation_degrees) {
+        if !is_unrotated(rotation) {
             rotated_chars += chars;
         }
     }
@@ -593,7 +708,10 @@ fn upright_text_has_multiple_rows(spans: &[TextSpan]) -> bool {
 /// paragraph structure, which is a worse trade than leaving the minority
 /// rotated run exactly as unrepaired as it was before GH#1358.
 pub(crate) fn repair_rotated_page_text(spans: &[TextSpan]) -> Option<String> {
-    if !page_has_rotated_spans(spans) || !rotation_is_dominant(spans) || upright_text_has_multiple_rows(spans) {
+    if !page_has_rotated_spans(spans)
+        || !rotation_is_dominant(spans.iter().map(|span| (span.text.as_str(), span.rotation_degrees)))
+        || upright_text_has_multiple_rows(spans)
+    {
         return None;
     }
 
@@ -850,6 +968,61 @@ mod tests {
                 Some("Engine oil need only meet the"),
                 "the rotated run must be re-read along its own advance axis with word gaps restored"
             );
+        }
+
+        #[test]
+        fn should_separate_an_isolated_upright_initial_after_an_oblique_run() {
+            let oblique = TextSpan {
+                y: 179.0,
+                rotation_degrees: 48.0,
+                ..upright_word("north", 193.0, 35.0)
+            };
+            let initial = TextSpan {
+                y: 212.0,
+                height: 24.0,
+                ..upright_word("A", 176.0, 16.0)
+            };
+            assert_eq!(
+                repair_rotated_page_text(&[oblique.clone(), initial.clone()]).as_deref(),
+                Some("north\nA")
+            );
+
+            let near_baseline = TextSpan {
+                y: oblique.y,
+                ..initial
+            };
+            assert_eq!(
+                repair_rotated_page_text(&[oblique, near_baseline]).as_deref(),
+                Some("north A")
+            );
+        }
+
+        #[test]
+        fn should_keep_an_upright_initial_with_a_nearby_oblique_continuation_on_a_mixed_page() {
+            let adjacent = TextSpan {
+                y: 212.0,
+                rotation_degrees: 20.0,
+                ..upright_word("rchive", 193.0, 40.0)
+            };
+            let earlier = TextSpan {
+                y: 212.0,
+                ..upright_word("x", 255.0, 5.0)
+            };
+            let previous = TextSpan {
+                y: 180.0,
+                rotation_degrees: 40.0,
+                ..upright_word("north", 305.0, 35.0)
+            };
+            let initial = TextSpan {
+                y: 212.0,
+                height: 24.0,
+                ..upright_word("A", 176.0, 16.0)
+            };
+
+            let spans = [adjacent, earlier, previous, initial];
+            assert!(!standalone_initial_after_oblique_run(&spans, &[0, 1, 2, 3], 3));
+            let repaired = repair_rotated_page_text(&spans).expect("dominant oblique text");
+            assert!(repaired.ends_with("north A"), "{repaired:?}");
         }
 
         #[test]

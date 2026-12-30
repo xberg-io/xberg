@@ -414,6 +414,11 @@ Operator-owned settings:
 - `html_output.css_file` and `redaction.findings_path`
 - `url.crawl`: `ssrf`, `ssrf_deny_private_explicit`, `max_redirects`, `danger_accept_invalid_certs`, `proxy`, `browser_profile`, `save_browser_profile`, `document_output_dir`, `warc_output`, and `browser.proxy`, `endpoint`, `chrome_path`, `chrome_args`, `private_pipe`, `eval_script` and `session_affinity`
 
+REST and MCP over HTTP keep the configured proxy and SSRF settings. Each Chromiumoxide crawl engine
+launches a local browser with a fresh profile when it needs one. The operator's browser endpoint,
+shared browser pools, browser profile settings, session affinity, and Chrome flags that select a
+profile or load extensions are reserved for trusted local use, including MCP over stdio.
+
 Tighten-only settings:
 
 - `security_limits`, `max_archive_depth`, `max_embedded_file_bytes`, `extraction_timeout_secs`, `max_concurrent_extractions` and each `embed_timeout_secs`

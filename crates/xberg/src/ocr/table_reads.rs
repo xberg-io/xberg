@@ -132,6 +132,8 @@ mod tests {
             .map(String::from)
             .to_vec(),
             strays: vec!["note".to_string()],
+            #[cfg(feature = "pdf")]
+            layout_words: None,
         };
         assert_eq!(of(&result()), [None, Some(expected)]);
     }

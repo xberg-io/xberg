@@ -38,6 +38,10 @@ mod mixed_plain;
 #[cfg(feature = "ocr-pipeline")]
 #[path = "pipeline/page_ocr/mod.rs"]
 mod page_ocr;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+mod rejected_tables;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+pub(super) use rejected_tables::{RejectedTableEvidence, append_unrecognized_table_fallback_paragraphs};
 #[cfg(feature = "ocr-pipeline")]
 #[path = "pipeline/stages.rs"]
 mod stages;
@@ -100,8 +104,8 @@ use super::rendering::open_pdf_for_full_ocr;
 #[cfg(pdf_ocr)]
 use super::rendering::{
     OCR_PNG_ENCODE_BYTES_PER_PIXEL, OCR_PNG_ENCODE_FIXED_BYTES, PageBoxPt, PreRenderedPageGeometry,
-    XObjectRecoveryOutcome, fallback_render_document, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited,
-    page_dimensions_pt, page_source_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
+    XObjectRecoveryOutcome, open_pdf_for_full_ocr_limited, open_pdf_for_page_ocr_limited, page_dimensions_pt,
+    page_source_needs_xobject_fallback, pre_rendered_page_geometry, pre_rendered_page_source_dpi,
     raster_page_from_owned_image, recover_page_text_from_bounded_image_xobjects, recover_page_text_from_image_xobjects,
     render_full_pdf_ocr_batch_with_dpi, rgb_for_png_encode, share_rendered_page_images, single_block_for_ocr_page,
     valid_page_indices, validate_png_encode_pages_individually, whole_page_raster_for_ocr_page,
@@ -10362,60 +10366,6 @@ pub(super) fn discard_rejected_ocr_page_payloads(
             .is_none_or(|page_number| !ocr_page_is_rejected(page_number, rejected_pages, page_index_offset))
     });
 }
-/// Default font size for a synthetic fallback paragraph: matches
-/// `pdf::structure::adapters::DEFAULT_OCR_FONT_SIZE_PT`, the value the rest of the OCR paragraph
-/// pipeline uses when no real font-size evidence is available.
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-const FALLBACK_TABLE_TEXT_FONT_SIZE_PT: f32 = 12.0;
-
-/// Append reading-order text from `Table` regions TATR could not structurally reconstruct (an
-/// invalid or degenerate cell grid, see [`crate::ocr::layout_assembly::TableRegionOutcome`]) as
-/// ordinary paragraphs, so OCR text is never silently discarded when table recognition fails
-/// (xberg-io/xberg#1622).
-///
-/// Skips any fallback text already present verbatim in one of the page's existing paragraphs:
-/// `assemble_ocr_page_paragraphs`'s own `Table`-tagged paragraph is built from a separate OCR
-/// representation (the hOCR-derived `InternalDocument`) and, in the common case, already carries
-/// the same text as the `OcrElement` list this fallback is drawn from. The check guards only the
-/// case where the two representations diverge, avoiding a duplicate paragraph in the ordinary
-/// case. ~keep
-#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-pub(super) fn append_unrecognized_table_fallback_paragraphs(
-    paragraphs: &mut Vec<crate::pdf::structure::types::PdfParagraph>,
-    fallback_texts: &[String],
-) {
-    if fallback_texts.is_empty() {
-        return;
-    }
-    let existing_text = paragraphs
-        .iter()
-        .map(|paragraph| paragraph.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    for text in fallback_texts {
-        let trimmed = text.trim();
-        if trimmed.is_empty() || existing_text.contains(trimmed) {
-            continue;
-        }
-        paragraphs.push(crate::pdf::structure::types::PdfParagraph {
-            text: trimmed.to_string(),
-            lines: Vec::new(),
-            dominant_font_size: FALLBACK_TABLE_TEXT_FONT_SIZE_PT,
-            heading_level: None,
-            is_bold: false,
-            is_list_item: false,
-            is_code_block: false,
-            is_formula: false,
-            is_page_furniture: false,
-            layout_class: None,
-            layout_region_path: None,
-            ocr_source_spans: Vec::new(),
-            caption_for: None,
-            block_bbox: None,
-            word_count: crate::pdf::structure::types::PdfParagraph::compute_word_count(trimmed, &[]),
-        });
-    }
-}
 #[cfg(feature = "ocr-pipeline")]
 pub(super) fn retain_ocr_formulas_for_accepted_pages(
     formulas: &mut Vec<crate::types::Formula>,
@@ -10971,7 +10921,12 @@ enum RecognizedTableFrame {
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 impl RecognizedTableFrame {
-    fn place(self, table: &mut crate::types::Table, grid: Option<&mut crate::types::TableGrid>) {
+    fn place(
+        self,
+        table: &mut crate::types::Table,
+        grid: Option<&mut crate::types::TableGrid>,
+        word_rows: &mut [Vec<crate::types::tables::LayoutOcrWord>],
+    ) {
         let (scale, height, origin_x, place_table) = match self {
             Self::ImagePixels => return,
             Self::DetachedPdfRaster { height } => ((1.0, 1.0), f64::from(height), 0.0, false),
@@ -10993,8 +10948,13 @@ impl RecognizedTableFrame {
             bbox.y0 = height - bbox.y1 * scale.1;
             bbox.y1 = height - top * scale.1;
         };
-        if place_table && let Some(bbox) = table.bounding_box.as_mut() {
-            place(bbox);
+        if place_table {
+            if let Some(bbox) = table.bounding_box.as_mut() {
+                place(bbox);
+            }
+            for word in word_rows.iter_mut().flatten() {
+                place(&mut word.bounds);
+            }
         }
         // Detached page assembly expects table rectangles in top-left raster pixels, but its
         // retained cell boxes already share the bottom-left raster frame of document elements.
@@ -11029,7 +10989,27 @@ fn append_recognized_tables(
             .map(|sidecar| sidecar.table.clone())
             .unwrap_or_else(|| recognized_table_to_public_table(recognized, page_number, page_index));
         table.table_id = Some(format!("table-{}", page_index + 1));
-        frame.place(&mut table, sidecar.as_mut().map(|sidecar| &mut sidecar.grid));
+        // Rejected regions may rely on positioned body lines. OCR paragraphs can also
+        // reach assembly in extent-scaled coordinates without a MediaBox origin. ~keep
+        let mut word_rows = if outcome.unrecognized_table_text.is_empty()
+            && matches!(
+                frame,
+                RecognizedTableFrame::PdfPage { raster: (width, height), page_box }
+                    if width > 0 && height > 0 && page_box.llx == 0.0 && page_box.lly == 0.0
+                        && page_box.urx.is_finite() && page_box.urx > 0.0
+                        && page_box.ury.is_finite() && page_box.ury > 0.0
+            )
+            && sidecar.is_some()
+        {
+            outcome.word_rows.get(index).cloned().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        frame.place(
+            &mut table,
+            sidecar.as_mut().map(|sidecar| &mut sidecar.grid),
+            &mut word_rows,
+        );
         // Refs #4825. Drop only the layout copy of an exact positioned table. Its grid, if
         // present, may carry additional structure. Keep the engine's read and all paragraph text.
         if sidecar.is_none()
@@ -11047,6 +11027,10 @@ fn append_recognized_tables(
             }
             table.table_id = layout_id;
         }
+        #[cfg(pdf_ocr)]
+        {
+            table.ocr_read = crate::types::TableOcrRead::recognized_layout(word_rows);
+        }
         page_index += 1;
         if let Some(mut sidecar) = sidecar {
             sidecar.table = table.clone();
@@ -11059,6 +11043,10 @@ fn append_recognized_tables(
 #[cfg(all(test, feature = "layout-detection", feature = "ocr"))]
 #[path = "pipeline/recognized_table_grid_tests.rs"]
 mod recognized_table_grid_tests;
+
+#[cfg(all(test, feature = "layout-detection", feature = "ocr"))]
+#[path = "pipeline/recognized_table_ownership_tests.rs"]
+mod recognized_table_ownership_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "memory_recovery_tests.rs"]

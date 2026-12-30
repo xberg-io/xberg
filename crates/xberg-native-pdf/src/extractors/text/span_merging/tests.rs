@@ -27,6 +27,39 @@ fn merge(spans: Vec<TextSpan>) -> (Vec<TextSpan>, usize) {
     (extractor.spans, COUNTED_CHARS.with(std::cell::Cell::get))
 }
 
+#[test]
+fn span_fold_carries_only_the_measured_terminal_digits_of_its_appended_source() {
+    fn source(text: &str, x: f32, sequence: usize) -> TextSpan {
+        let count = text.chars().count();
+        let mut span = TextSpan {
+            text: text.into(),
+            bbox: Rect::new(x, 700.0, count as f32 * 4.0, 8.0),
+            font_size: 8.0,
+            char_widths: vec![4.0; count],
+            mcid_scope: Some(crate::structure::McidScope::Page(0)),
+            sequence,
+            ..TextSpan::default()
+        };
+        span.set_ink_and_glyph_widths(Some((x, x + count as f32 * 4.0)), vec![4.0; count]);
+        span.set_terminal_digit_base_font("Measured-Font");
+        span
+    }
+    let initial = source("03 ", 100.0, 0);
+    let appended = source("17", 112.0, 1);
+    let (merged, _) = merge(vec![initial.clone(), appended.clone()]);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].text, "03 17");
+    assert!(merged[0].glyph_widths().is_none());
+    assert!(merged[0].terminal_digit_pair().is_some());
+    assert!(merged[0].terminal_digit_spacing().is_none());
+
+    let mut without_widths = appended;
+    without_widths.set_ink_x_range(Some((112.0, 120.0)));
+    let (merged, _) = merge(vec![initial, without_widths]);
+    assert_eq!(merged.len(), 1);
+    assert!(merged[0].terminal_digit_pair().is_none());
+}
+
 /// Bounds the calls to `counted_chars` only: a scan of the growing span that goes around it is not
 /// seen here. ~keep
 #[test]
