@@ -115,6 +115,41 @@ async fn kmz_writes_the_field_names() {
     assert_field_names(&rendered, "kmz");
 }
 
+#[cfg(feature = "archives")]
+#[tokio::test]
+async fn kmz_reads_features_in_a_gdal_style_linked_layer() {
+    use std::io::Write;
+
+    let index = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+            <NetworkLink><Link><href>layers/sample.kml</href></Link></NetworkLink>
+        </Document></kml>"#;
+    let layer = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>
+            <name>harbour tide report</name>
+            <description>The quiet crew measured 3.75 metres at the harbour before sunrise.</description>
+            <Point><coordinates>1,2</coordinates></Point>
+        </Placemark></Document></kml>"#;
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, kml) in [("doc.kml", index), ("layers/sample.kml", layer)] {
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .expect("start entry");
+        writer.write_all(kml.as_bytes()).expect("write entry");
+    }
+    let kmz = writer.finish().expect("finish archive").into_inner();
+    for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let rendered = extract(&kmz, "application/vnd.google-earth.kmz", format).await;
+        assert_eq!(rendered.matches("harbour tide report").count(), 1);
+        assert_eq!(
+            rendered
+                .matches("The quiet crew measured 3.75 metres at the harbour before sunrise.")
+                .count(),
+            1
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_prefixed_kml_element_is_a_field() {
     let rendered = markdown(
