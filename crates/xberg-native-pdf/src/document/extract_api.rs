@@ -3319,7 +3319,7 @@ impl PdfDocument {
                     cached.clone()
                 } else {
                     let result = self
-                        .load_object(ref_val)
+                        .load_object_shared(ref_val)
                         .inspect_err(|_| self.note_unreadable_content(page_index, generation))
                         .and_then(|content_obj| {
                             let decoded = self.decode_stream_with_encryption(&content_obj, ref_val);

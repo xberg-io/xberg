@@ -86,16 +86,11 @@ impl PdfDocument {
         decoded: bool,
     ) {
         let lost = match contents {
-            // A reference to object 0 or to a freed object is a deliberate null. A null from an object stream is
-            // taken for one too: to look again could read the stream a second time, on the budget that the
-            // object streams of the later pages need. ~keep
+            // A reference to object 0 or to a freed object is a deliberate null, and so is a null that the file
+            // holds. The read that found it already tells it from a missing object: to look again could inflate
+            // an object stream a second time, on the budget that the streams of later pages need. ~keep
             Object::Null => reference.is_some_and(|r| {
-                r.id != 0
-                    && self
-                        .xref
-                        .get(r.id)
-                        .is_none_or(|entry| entry.in_use && !(r.generation == 0 && self.is_in_a_listed_stream(entry)))
-                    && !self.has_live_reference(r)
+                r.id != 0 && (std::ptr::eq(contents, Arc::as_ptr(&self.missing_object)) || self.is_corrupt_or_stale(r))
             }),
             Object::Dictionary(_) => true,
             Object::Stream { .. } => !decoded || self.flate_stream_ends_early(contents),
@@ -106,10 +101,16 @@ impl PdfDocument {
         }
     }
 
-    /// Whether `entry` is a member of an object stream that the cross-reference table lists.
-    fn is_in_a_listed_stream(&self, entry: &crate::xref::XRefEntry) -> bool {
-        entry.entry_type == crate::xref::XRefEntryType::Compressed
-            && u32::try_from(entry.offset).is_ok_and(|stream| self.xref.get(stream).is_some())
+    /// Whether a null read for `reference` stands for an object that did not parse, or the reference names
+    /// another generation than the cross-reference table.
+    fn is_corrupt_or_stale(&self, reference: ObjectRef) -> bool {
+        use crate::xref::XRefEntryType;
+        match self.xref.get(reference.id) {
+            Some(entry) if !entry.in_use => false,
+            Some(entry) if entry.entry_type == XRefEntryType::Compressed => reference.generation != 0,
+            Some(_) => !self.has_live_reference(reference),
+            None => self.corrupt_placeholders.lock_or_recover().contains(&reference),
+        }
     }
 
     /// The decoders keep what they can of a cut deflate stream and report success, so ask zlib.

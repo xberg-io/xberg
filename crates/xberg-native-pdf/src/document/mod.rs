@@ -925,6 +925,9 @@ pub struct PdfDocument {
     pub(crate) visibility_expression_overruns: std::sync::atomic::AtomicU32,
     /// Objects whose failed parse became `Object::Null`; tells a corrupt object from a real null. ~keep
     corrupt_placeholders: Mutex<HashSet<ObjectRef>>,
+    /// The null that stands for an object the file does not hold. The object cache shares this one
+    /// allocation, so a null the file does hold is told apart by its address.
+    missing_object: Arc<Object>,
     /// Parsed object streams keyed by the stream reference and bounded by accounted bytes.
     object_stream_cache: Mutex<BoundedObjectStreamCache>,
     /// Bounded markers for streams whose aggregated recovery telemetry fired.

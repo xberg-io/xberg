@@ -1168,8 +1168,7 @@ impl PdfDocument {
                                 spec_section: Some("7.3.10"),
                             });
                         }
-                        self.publish_object(generation, obj_ref, Arc::new(Object::Null));
-                        return Ok(LoadedObject::Owned(Object::Null));
+                        return Ok(self.missing_object(generation, obj_ref));
                     }
                 }
             }
@@ -1951,8 +1950,7 @@ impl PdfDocument {
         let generation = self.authentication_generation();
 
         let Some((objects_map, newly_parsed)) = self.load_object_stream_objects(stream_obj_num)? else {
-            self.publish_object(generation, obj_ref, Arc::new(Object::Null));
-            return Ok(LoadedObject::Owned(Object::Null));
+            return Ok(self.missing_object(generation, obj_ref));
         };
 
         let obj = match objects_map.get_shared(&obj_ref.id) {
@@ -1966,7 +1964,7 @@ impl PdfDocument {
                     stream_object_id = stream_obj_num,
                     "treating missing compressed object as null"
                 );
-                LoadedObject::Owned(Object::Null)
+                self.missing_object(generation, obj_ref)
             }
         };
 
@@ -2064,6 +2062,13 @@ impl PdfDocument {
         if self.authentication_generation() == generation {
             cache.insert_shared(obj_ref, object);
         }
+    }
+
+    /// The null for an object the file does not hold, cached like any other object so that a later read
+    /// neither looks for it again nor takes it for a null of the file.
+    fn missing_object(&self, generation: u64, obj_ref: ObjectRef) -> LoadedObject {
+        self.publish_object(generation, obj_ref, Arc::clone(&self.missing_object));
+        LoadedObject::Fresh(Arc::clone(&self.missing_object))
     }
 
     fn cache_object_stream_entries(&self, stream_obj_num: u32, objects_map: &ObjectStreamMembers, generation: u64) {
