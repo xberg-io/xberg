@@ -2542,11 +2542,10 @@ mod tests {
             let _ = child.kill();
         }
         let status = wait_for_child(&mut child);
-        let (request, tunneled_request) = request.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        let request = request.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         assert!(status.success(), "isolated downloader failed: {status}");
         assert_eq!(std::fs::read(output_path).unwrap(), PAYLOAD);
-        assert_eq!(request[0], "CONNECT tessdata.invalid:80 HTTP/1.1");
-        assert_eq!(tunneled_request[0], "GET /eng.traineddata HTTP/1.1");
+        assert_eq!(request[0], format!("GET {DOWNLOAD_URL} HTTP/1.1"));
         let authorization = request.iter().find_map(|line| {
             let (name, value) = line.split_once(':')?;
             name.eq_ignore_ascii_case("proxy-authorization").then_some(value.trim())
@@ -2596,13 +2595,9 @@ mod tests {
         stream
     }
 
-    fn serve_proxy(listener: &TcpListener) -> (Vec<String>, Vec<String>) {
+    fn serve_proxy(listener: &TcpListener) -> Vec<String> {
         let mut stream = accept_with_deadline(listener);
         let request = read_request(&stream);
-        stream
-            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            .unwrap();
-        let tunneled_request = read_request(&stream);
         let mut response = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             PAYLOAD.len()
@@ -2610,7 +2605,7 @@ mod tests {
         .into_bytes();
         response.extend_from_slice(PAYLOAD);
         stream.write_all(&response).unwrap();
-        (request, tunneled_request)
+        request
     }
 
     fn read_request(stream: &std::net::TcpStream) -> Vec<String> {
