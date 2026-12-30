@@ -87,6 +87,22 @@ async fn a_line_that_the_read_of_the_page_reads_too_prints_once() {
     }
 }
 
+/// The page box of this file starts at (1000, 1000). The read of the page counts from the corner of that
+/// box and the picture does not, so the two places compare only when both are in the same frame.
+#[tokio::test]
+async fn a_line_that_the_read_of_a_moved_page_reads_too_prints_once() {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+        let pdf = include_bytes!(
+            "fixtures/ocr/picture_beside_page_read_4836/scan_and_readable_line_on_a_moved_page.pdf"
+        );
+        let (text, method) = read(pdf, output_format).await;
+        assert_eq!(method, Some(ExtractionMethod::Mixed), "OCR must read the page: {text}");
+        assert_once(&text, &SCAN);
+        assert_once(&text, &TYPED);
+        assert_once(&text, &["Permit", "63,907", "August"]);
+    }
+}
+
 /// A flat document keeps the box of a table. The paragraphs of that page still have no box, and the
 /// line still prints once.
 #[tokio::test]

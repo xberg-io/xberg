@@ -820,6 +820,11 @@ fn select_document(
         state.routing.elements = accepted_mixed_ocr_elements(accepted_pages);
         state.routing.coordinate_frames = accepted_mixed_ocr_coordinate_frames(accepted_pages);
     }
+    // The words of these reads are compared with the pictures of the page, which are in user space. ~keep
+    #[cfg(feature = "ocr-pipeline")]
+    for read in state.routing.structured_pages.iter_mut().flat_map(|reads| reads.values_mut()) {
+        move_ocr_boxes_to_user_space(read, frames);
+    }
     #[cfg(not(feature = "ocr-pipeline"))]
     let (mut doc, document_is_structured) = select_native_pdf_document(
         &state.text,
