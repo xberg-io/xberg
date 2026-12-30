@@ -18,6 +18,10 @@ mod native_table_metadata_tests;
 #[path = "extraction/image_anchor_tests.rs"]
 mod image_anchor_tests;
 
+mod native_tables;
+
+const NATIVE_TABLE_TRACE_TARGET: &str = module_path!();
+
 use super::page_model::NativeExtraction;
 use crate::types::Table;
 
@@ -518,9 +522,7 @@ fn text_layer_image_actions_for(
     boundaries: Option<&[PageBoundary]>,
     page_count: Option<usize>,
     pdf_metadata: &crate::pdf::metadata::PdfExtractionMetadata,
-    #[cfg(feature = "ocr-pipeline")] plausibility_scan: Option<
-        &crate::extractors::pdf::ocr::PlausibilityScan,
-    >,
+    #[cfg(feature = "ocr-pipeline")] plausibility_scan: Option<&crate::extractors::pdf::ocr::PlausibilityScan>,
 ) -> crate::pdf::native::images::TextLayerImageActions {
     use crate::core::config::TextLayerImagePolicy;
     use crate::pdf::native::images::{TextLayerImageAction, TextLayerImageActions};
@@ -869,67 +871,19 @@ pub(crate) fn extract_all_from_native_document(
     let margins = crate::pdf::native::text::PageMarginFractions::from_extraction_config(Some(config));
     let artifacts =
         crate::pdf::native::hierarchy::ArtifactRetention::from_content_filter(config.content_filter.as_ref());
-    let annotation_fallback_requested = !config
-        .pdf_options
-        .as_ref()
-        .is_some_and(|options| options.extract_annotations);
-    // The outline OCR search reads each page's text by its boundaries, so it needs them tracked too. ~keep
-    #[cfg(ocr_native)]
-    let outline_search_requested = super::outline_ocr::requested(config);
-    #[cfg(not(ocr_native))]
-    let outline_search_requested = false;
-    let text_layer_image_policy_enabled = config
-        .images
-        .as_ref()
-        .is_some_and(|images| images.text_layer_image_policy != crate::core::config::TextLayerImagePolicy::Extract);
-    let force_boundary_page_tracking =
-        (annotation_fallback_requested || outline_search_requested || text_layer_image_policy_enabled)
-            && config.pages.is_none();
-    let hierarchy_enabled = config
-        .pdf_options
-        .as_ref()
-        .is_some_and(|options| options.hierarchy.as_ref().is_some_and(|hierarchy| hierarchy.enabled));
-    // ~keep A `PageHierarchy` can only be hung off a `PageContent` (`pages.rs`'s
-    // `assign_hierarchy_to_pages`), and `page_contents` is produced only when
-    // `pages.extract_pages` is set. `PageConfig::default()` leaves that `false`, so
-    // `pdf_options.hierarchy.enabled` was a silent no-op unless the caller also set an
-    // unrelated flag nothing in the hierarchy config points at: headings were detected, then
-    // dropped for want of a page to attach them to (CI E2E `test_pdf_hierarchy_config`).
-    // Asking for the hierarchy is the opt-in for the per-page tracking it requires.
-    let force_hierarchy_page_tracking =
-        hierarchy_enabled && !config.pages.as_ref().is_some_and(|pages| pages.extract_pages);
-    // Vector geometry is returned on `PageContent`, so the same rule applies: asking for it
-    // is the opt-in for the per-page tracking it needs. Closed regions are computed from
-    // those same paths, so asking for them also turns the geometry pass on internally.
-    let extract_vector_geometry = config
-        .pdf_options
-        .as_ref()
-        .is_some_and(|options| options.extract_vector_geometry);
-    #[cfg(feature = "plan-regions")]
-    let plan_region_settings = config
-        .pdf_options
-        .as_ref()
-        .and_then(|options| options.plan_regions.as_ref())
-        .filter(|regions| regions.enabled);
-    #[cfg(not(feature = "plan-regions"))]
-    let plan_region_settings: Option<&crate::core::config::PlanRegionConfig> = None;
-    let geometry_enabled = extract_vector_geometry || plan_region_settings.is_some();
-    let force_geometry_page_tracking =
-        geometry_enabled && !config.pages.as_ref().is_some_and(|pages| pages.extract_pages);
-    let mut tracked_config;
-    let text_config = if force_boundary_page_tracking || force_hierarchy_page_tracking || force_geometry_page_tracking {
-        tracked_config = config.clone();
-        let mut page_config = tracked_config.pages.take().unwrap_or_default();
-        if force_hierarchy_page_tracking || force_geometry_page_tracking {
-            page_config.extract_pages = true;
-        }
-        tracked_config.pages = Some(page_config);
-        &tracked_config
-    } else {
-        config
-    };
-    let page_structure_was_implicitly_tracked =
-        force_boundary_page_tracking && !crate::pdf::native::text::page_boundaries_required(config);
+    let NativeTextPlan {
+        original_config,
+        tracked_config,
+        page_structure_was_implicitly_tracked,
+        hierarchy_enabled,
+        text_layer_image_policy_enabled,
+        geometry_enabled,
+        #[cfg(feature = "plan-regions")]
+        plan_region_settings,
+        #[cfg(feature = "plan-regions")]
+        extract_vector_geometry,
+    } = native_text_plan(config);
+    let text_config = tracked_config.as_ref().unwrap_or(original_config);
 
     let ocr_inline_images = super::inline_image_ocr_enabled(config);
     let needs_structured = needs_structured_extraction(
@@ -1010,223 +964,22 @@ pub(crate) fn extract_all_from_native_document(
     #[cfg(not(feature = "layout-detection"))]
     let _ = layout_hints;
 
-    if cut_short && needs_structured {
-        skipped_stages.push("document structure");
-    }
-    let needs_structured = needs_structured && !cut_short;
-    let retain_hierarchy_segments = needs_structured && !config.ocr_mode.forces_all();
-
-    // The text passes are done; table ruling decodes the Forms it walks on its own. ~keep
-    doc.doc.release_form_stream_cache();
-    xberg_native_pdf::release_memory::return_freed_memory_to_os();
-
-    let tables_requested = config.pdf_options.as_ref().is_none_or(|opts| opts.extract_tables);
-    if cut_short && tables_requested {
-        skipped_stages.push("tables");
-    }
-    let extract_tables_flag = !cut_short && tables_requested;
-    let allow_single_column = config
-        .pdf_options
-        .as_ref()
-        .is_some_and(|o| o.allow_single_column_tables);
-    let mut tables_cut = false;
-    let (mut tables, native_table_grids, mut extracted_hierarchy_segments, table_warnings) = if extract_tables_flag {
-        crate::pdf::native::guard_native_panic(
-            || -> Result<TableExtractionResult> {
-                let cancel = config.runtime.cancel_token.as_ref();
-                let mut page_paths = crate::pdf::native::table::TablePagePaths::default();
-                let ruled = crate::pdf::native::table::extract_ruled_tables(doc, &mut page_paths, config)
-                    .unwrap_or_else(|error| {
-                        // A cancelled run fails as a whole at the check after the image pass. ~keep
-                        tracing::warn!("xberg_native_pdf ruled table extraction failed: {error}");
-                        crate::pdf::native::table::RuledTableExtraction {
-                            tables: Vec::new(),
-                            tagged: Vec::new(),
-                            warnings: vec![
-                                table_stage_failure_warning("native", &error),
-                                table_stage_failure_warning("bordered", &error),
-                            ],
-                            recovered_only: Default::default(),
-                        }
-                    });
-                let covered_pages = ruled.covered_pages();
-                let hierarchy_segments = crate::pdf::native::table::extract_tables_heuristic(
-                    doc,
-                    allow_single_column,
-                    &covered_pages,
-                    artifacts,
-                    &mut page_paths,
-                    cancel,
-                );
-                // Read before the segment read below, so only a table loop can have left a page unread. ~keep
-                tables_cut = cut_short_by_time_limit(config);
-                let hierarchy_segments = hierarchy_segments.map(|mut extraction| {
-                    let keep: Vec<bool> = extraction
-                        .tables
-                        .iter()
-                        .map(|table| ruled.allows_heuristic_table(table))
-                        .collect();
-                    if keep.iter().any(|keep| !keep) {
-                        let mut mask = keep.iter();
-                        extraction.tables.retain(|_| *mask.next().unwrap_or(&true));
-                        let mut mask = keep.iter();
-                        extraction.grids.retain(|_| *mask.next().unwrap_or(&true));
-                        let mut mask = keep.iter();
-                        extraction.completed.retain(|_| *mask.next().unwrap_or(&true));
-                        let mut mask = keep.iter();
-                        extraction.scripts.retain(|_| *mask.next().unwrap_or(&true));
-                    }
-                    extraction
-                });
-                let mut warnings = ruled.warnings;
-                let (mut combined, mut native_grids): (Vec<_>, Vec<_>) = ruled
-                    .tables
-                    .into_iter()
-                    .map(|entry| {
-                        (
-                            entry.table,
-                            NativeTableMetadata {
-                                ruled: true,
-                                complete_table: false,
-                                grid: entry.grid,
-                                scripts: entry.scripts,
-                                complete_leading_header: entry.complete_leading_header,
-                                source_members: entry.source_members,
-                                closed_box: entry.closed_box,
-                            },
-                        )
-                    })
-                    .unzip();
-                // A tagged table is declared by the producer, not drawn: it follows the ruled
-                // tables, keeps `ruled` false, and is complete, so no heuristic fragment is
-                // stitched onto it. ~keep
-                for entry in ruled.tagged {
-                    combined.push(entry.table);
-                    native_grids.push(NativeTableMetadata {
-                        ruled: false,
-                        complete_table: true,
-                        grid: entry.grid,
-                        scripts: entry.scripts,
-                        complete_leading_header: entry.complete_leading_header,
-                        source_members: entry.source_members,
-                        closed_box: entry.closed_box,
-                    });
-                }
-                let hierarchy_segments = match hierarchy_segments {
-                    Ok(extraction) => {
-                        let table_count = extraction.tables.len();
-                        let mut completed = extraction.completed.into_iter();
-                        let mut heuristic_metadata: Vec<NativeTableMetadata> = (0..table_count)
-                            .map(|_| NativeTableMetadata {
-                                complete_table: completed.next().unwrap_or(false),
-                                ..NativeTableMetadata::default()
-                            })
-                            .collect();
-                        for (metadata, grid) in heuristic_metadata.iter_mut().zip(extraction.grids) {
-                            metadata.grid = grid;
-                        }
-                        for (metadata, scripts) in heuristic_metadata.iter_mut().zip(extraction.scripts) {
-                            metadata.scripts = scripts;
-                        }
-                        combined.extend(extraction.tables);
-                        native_grids.extend(heuristic_metadata);
-                        drop((
-                            extraction.hierarchy_segments.pages,
-                            extraction.hierarchy_segments.used_structure_tree,
-                        ));
-                        if retain_hierarchy_segments && !cut_short_by_time_limit(config) {
-                            let (pages, used_structure_tree) =
-                                crate::pdf::native::hierarchy::script_evidence::extract_all_segment_carriers(
-                                    doc, artifacts, cancel,
-                                )
-                                .map_err(|error| match error {
-                                    crate::pdf::error::PdfError::Cancelled => crate::XbergError::Cancelled,
-                                    error => {
-                                        crate::XbergError::parsing(format!("PDF hierarchy extraction failed: {error}"))
-                                    }
-                                })?;
-                            Some(NativeHierarchySegments {
-                                pages,
-                                used_structure_tree,
-                            })
-                        } else {
-                            None
-                        }
-                    }
-                    Err(error) => {
-                        tracing::warn!("xberg_native_pdf heuristic table extraction failed, skipping tables: {error}");
-                        warnings.push(table_stage_failure_warning("heuristic", &error));
-                        None
-                    }
-                };
-                let keep: Vec<bool> = combined
-                    .iter()
-                    .enumerate()
-                    .map(|(index, table)| {
-                        let metadata = native_grids.get(index);
-                        let exempt = metadata.is_some_and(|metadata| metadata.ruled || metadata.grid.is_some());
-                        let page_height = table.bounding_box.and_then(|_| {
-                            doc.doc
-                                .get_page_media_box((table.page_number.saturating_sub(1)) as usize)
-                                .ok()
-                                .map(|(_, bottom, _, top)| top - bottom)
-                        });
-                        exempt || !crate::pdf::table_normalize::is_page_letterhead_table(table, page_height)
-                    })
-                    .collect();
-                if keep.iter().any(|keep| !keep) {
-                    let mut mask = keep.iter();
-                    combined.retain(|_| *mask.next().unwrap_or(&true));
-                    let mut mask = keep.iter();
-                    native_grids.retain(|_| *mask.next().unwrap_or(&true));
-                }
-                let repaired_tables = combined
-                    .iter_mut()
-                    .map(crate::pdf::table_normalize::repair_consistently_merged_numeric_column)
-                    .filter(|repaired| *repaired)
-                    .count();
-                if repaired_tables > 0 {
-                    tracing::debug!(repaired_tables, "repaired collapsed PDF table columns");
-                }
-                Ok((combined, native_grids, hierarchy_segments, warnings))
-            },
-            |panic| crate::error::XbergError::Parsing {
-                message: format!("xberg_native_pdf panicked during table extraction: {panic}"),
-                source: None,
-            },
-        )
-        .unwrap_or_else(|e| {
-            tracing::warn!("xberg_native_pdf table extraction panicked, skipping tables: {e}");
-            (
-                Vec::new(),
-                Vec::new(),
-                None,
-                vec![table_stage_failure_warning("whole-document", &e)],
-            )
-        })
-    } else {
-        (Vec::new(), Vec::new(), None, Vec::new())
-    };
-    extraction_warnings.extend(table_warnings);
-    // The table and structure passes are done with their per-page buffers; give the OS the pages
-    // before annotations, images and the output assembly allocate on top. ~keep
-    xberg_native_pdf::release_memory::return_freed_memory_to_os();
-
-    // A table or segment loop the time limit stopped leaves pages unread, so the stages after it give
-    // way too. ~keep
-    let cut_in_tables = !cut_short && cut_short_by_time_limit(config);
-    if cut_in_tables {
-        #[cfg(feature = "ocr-pipeline")]
-        skipped_stages.push("scan grading");
-        if tables_cut {
-            skipped_stages.push("tables");
-        }
-        if needs_structured {
-            skipped_stages.push("document structure");
-        }
-    }
-    let cut_short = cut_short || cut_in_tables;
-    let needs_structured = needs_structured && !cut_in_tables;
+    let NativeTablePass {
+        mut tables,
+        native_table_grids,
+        mut extracted_hierarchy_segments,
+        allow_single_column,
+        cut_short,
+        needs_structured,
+    } = extract_native_table_pass(
+        doc,
+        config,
+        artifacts,
+        cut_short,
+        needs_structured,
+        &mut skipped_stages,
+        &mut extraction_warnings,
+    );
 
     let (annotations, annotation_text_fallback, annotation_warnings) = extract_annotations_with_empty_body_fallback(
         doc,
@@ -1246,6 +999,266 @@ pub(crate) fn extract_all_from_native_document(
     let images_extraction_enabled =
         config.needs_image_data() || config.pdf_options.as_ref().map(|p| p.extract_images).unwrap_or(false);
 
+    let (images, image_positions) = extract_native_images(NativeImageInput {
+        doc,
+        config,
+        truncated,
+        cut_short,
+        images_extraction_enabled,
+        ocr_inline_images,
+        text_layer_image_policy_enabled,
+        native_text: &native_text,
+        page_contents: page_contents.as_deref(),
+        boundaries: boundaries.as_deref(),
+        pdf_metadata: &mut pdf_metadata,
+        extraction_warnings: &mut extraction_warnings,
+        skipped_stages: &mut skipped_stages,
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        gap,
+    })?;
+    if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+        return Err(crate::error::XbergError::Cancelled);
+    }
+
+    let pdf_page_coordinate_frames = native_page_coordinate_frames(doc);
+    let ruled_count = native_table_grids.iter().take_while(|metadata| metadata.ruled).count();
+    let complete_table_mask: Vec<bool> = native_table_grids
+        .iter()
+        .map(|metadata| metadata.complete_table)
+        .collect();
+    let closed_box_mask: Vec<bool> = native_table_grids.iter().map(|metadata| metadata.closed_box).collect();
+    let verified_schemas = crate::pdf::native::table::repeated_schema_header::verify(&doc.doc, &tables, ruled_count);
+    let NativeStructureOutput {
+        document: pre_rendered_doc,
+        cut_short,
+    } = build_native_structure(NativeStructureInput {
+        doc,
+        config,
+        outline_entries,
+        artifacts,
+        margins,
+        needs_structured,
+        cut_short,
+        skipped_stages: &mut skipped_stages,
+        extraction_warnings: &mut extraction_warnings,
+        tables: &mut tables,
+        native_table_grids: &native_table_grids,
+        extracted_hierarchy_segments: &mut extracted_hierarchy_segments,
+        ruled_count,
+        complete_table_mask: &complete_table_mask,
+        closed_box_mask: &closed_box_mask,
+        verified_schemas: &verified_schemas,
+        financial_rows: &text_evidence.financial_rows,
+        images_extraction_enabled,
+        images: images.as_deref(),
+        image_positions: &image_positions,
+        allow_single_column,
+        layout_hints,
+        #[cfg(feature = "layout-detection")]
+        layout,
+    })?;
+    #[cfg(ocr_native)]
+    let outlined_ocr_pages = if cut_short {
+        if super::outline_ocr::requested(config) {
+            skipped_stages.push("outline OCR candidates");
+        }
+        OutlinedPages::default()
+    } else {
+        let mut pages =
+            super::outline_ocr::candidates(&doc.doc, config, &native_text, boundaries.as_deref().unwrap_or(&[]));
+        if !tables.is_empty() {
+            super::outline_ocr::mark_covered_table_pages(&mut pages, &doc.doc, config, &tables);
+        }
+        pages
+    };
+    #[cfg(not(ocr_native))]
+    let outlined_ocr_pages = OutlinedPages::default();
+
+    let NativePageMetadata {
+        form_fields,
+        hidden_form_fields,
+        page_labels,
+    } = attach_native_page_metadata(NativePageMetadataInput {
+        doc,
+        config,
+        truncated,
+        cut_short,
+        geometry_enabled,
+        page_contents: &mut page_contents,
+        extraction_warnings: &mut extraction_warnings,
+        skipped_stages: &mut skipped_stages,
+        #[cfg(feature = "plan-regions")]
+        plan_region_settings,
+        #[cfg(feature = "plan-regions")]
+        extract_vector_geometry,
+    });
+    extraction_warnings.extend(dropped_white_text_warning(&doc.doc.dropped_white_text_spans()));
+    extraction_warnings.extend(unreadable_pages_warning(&doc.doc.unreadable_content_pages()));
+    if doc.doc.looks_cut_off() {
+        crate::core::diagnostics::push_warning(
+            &mut extraction_warnings,
+            "pdf_truncated",
+            "The PDF ends early and looks incomplete; pages may be missing",
+        );
+    }
+
+    if !skipped_stages.is_empty() {
+        extraction_warnings.push(crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("pdf_time_limit"),
+            message: std::borrow::Cow::Owned(format!(
+                "Skipped after extraction_timeout_secs was reached: {}.",
+                skipped_stages.join(", ")
+            )),
+        });
+    }
+
+    Ok(NativeExtraction {
+        metadata: pdf_metadata,
+        text: native_text,
+        tables,
+        page_contents,
+        boundaries,
+        document: pre_rendered_doc,
+        annotation_text_fallback,
+        annotations,
+        images,
+        form_fields,
+        warnings: extraction_warnings,
+        page_labels,
+        coordinate_frames: pdf_page_coordinate_frames,
+        outlined_ocr_pages,
+        hidden_form_fields,
+    })
+}
+
+struct NativeTextPlan<'a> {
+    original_config: &'a ExtractionConfig,
+    tracked_config: Option<ExtractionConfig>,
+    page_structure_was_implicitly_tracked: bool,
+    hierarchy_enabled: bool,
+    text_layer_image_policy_enabled: bool,
+    geometry_enabled: bool,
+    #[cfg(feature = "plan-regions")]
+    plan_region_settings: Option<&'a crate::core::config::PlanRegionConfig>,
+    #[cfg(feature = "plan-regions")]
+    extract_vector_geometry: bool,
+}
+
+fn native_text_plan(config: &ExtractionConfig) -> NativeTextPlan<'_> {
+    let annotation_fallback_requested = !config
+        .pdf_options
+        .as_ref()
+        .is_some_and(|options| options.extract_annotations);
+    // The outline OCR search reads each page's text by its boundaries, so it needs them tracked too. ~keep
+    #[cfg(ocr_native)]
+    let outline_search_requested = super::outline_ocr::requested(config);
+    #[cfg(not(ocr_native))]
+    let outline_search_requested = false;
+    let text_layer_image_policy_enabled = config
+        .images
+        .as_ref()
+        .is_some_and(|images| images.text_layer_image_policy != crate::core::config::TextLayerImagePolicy::Extract);
+    let force_boundary_page_tracking =
+        (annotation_fallback_requested || outline_search_requested || text_layer_image_policy_enabled)
+            && config.pages.is_none();
+    let hierarchy_enabled = config
+        .pdf_options
+        .as_ref()
+        .is_some_and(|options| options.hierarchy.as_ref().is_some_and(|hierarchy| hierarchy.enabled));
+    // ~keep A `PageHierarchy` can only be hung off a `PageContent` (`pages.rs`'s
+    // `assign_hierarchy_to_pages`), and `page_contents` is produced only when
+    // `pages.extract_pages` is set. `PageConfig::default()` leaves that `false`, so
+    // `pdf_options.hierarchy.enabled` was a silent no-op unless the caller also set an
+    // unrelated flag nothing in the hierarchy config points at: headings were detected, then
+    // dropped for want of a page to attach them to (CI E2E `test_pdf_hierarchy_config`).
+    // Asking for the hierarchy is the opt-in for the per-page tracking it requires.
+    let force_hierarchy_page_tracking =
+        hierarchy_enabled && !config.pages.as_ref().is_some_and(|pages| pages.extract_pages);
+    // Vector geometry is returned on `PageContent`, so the same rule applies: asking for it
+    // is the opt-in for the per-page tracking it needs. Closed regions are computed from
+    // those same paths, so asking for them also turns the geometry pass on internally.
+    let extract_vector_geometry = config
+        .pdf_options
+        .as_ref()
+        .is_some_and(|options| options.extract_vector_geometry);
+    #[cfg(feature = "plan-regions")]
+    let plan_region_settings = config
+        .pdf_options
+        .as_ref()
+        .and_then(|options| options.plan_regions.as_ref())
+        .filter(|regions| regions.enabled);
+    #[cfg(not(feature = "plan-regions"))]
+    let plan_region_settings: Option<&crate::core::config::PlanRegionConfig> = None;
+    let geometry_enabled = extract_vector_geometry || plan_region_settings.is_some();
+    let force_geometry_page_tracking =
+        geometry_enabled && !config.pages.as_ref().is_some_and(|pages| pages.extract_pages);
+    let tracked_config =
+        if force_boundary_page_tracking || force_hierarchy_page_tracking || force_geometry_page_tracking {
+            let mut tracked_config = config.clone();
+            let mut page_config = tracked_config.pages.take().unwrap_or_default();
+            if force_hierarchy_page_tracking || force_geometry_page_tracking {
+                page_config.extract_pages = true;
+            }
+            tracked_config.pages = Some(page_config);
+            Some(tracked_config)
+        } else {
+            None
+        };
+    let page_structure_was_implicitly_tracked =
+        force_boundary_page_tracking && !crate::pdf::native::text::page_boundaries_required(config);
+
+    NativeTextPlan {
+        original_config: config,
+        tracked_config,
+        page_structure_was_implicitly_tracked,
+        hierarchy_enabled,
+        text_layer_image_policy_enabled,
+        geometry_enabled,
+        #[cfg(feature = "plan-regions")]
+        plan_region_settings,
+        #[cfg(feature = "plan-regions")]
+        extract_vector_geometry,
+    }
+}
+
+struct NativeImageInput<'a> {
+    doc: &'a mut crate::pdf::native::NativeDocument,
+    config: &'a ExtractionConfig,
+    truncated: bool,
+    cut_short: bool,
+    images_extraction_enabled: bool,
+    ocr_inline_images: bool,
+    text_layer_image_policy_enabled: bool,
+    native_text: &'a str,
+    page_contents: Option<&'a [PageContent]>,
+    boundaries: Option<&'a [PageBoundary]>,
+    pdf_metadata: &'a mut crate::pdf::metadata::PdfExtractionMetadata,
+    extraction_warnings: &'a mut Vec<crate::types::ProcessingWarning>,
+    skipped_stages: &'a mut Vec<&'static str>,
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    gap: &'a mut crate::extraction::image_ocr::pdf_gap::Published,
+}
+
+type NativeImageExtraction = (Option<Vec<crate::types::ExtractedImage>>, Vec<(u32, u32)>);
+
+fn extract_native_images(input: NativeImageInput<'_>) -> Result<NativeImageExtraction> {
+    let NativeImageInput {
+        doc,
+        config,
+        truncated,
+        cut_short,
+        images_extraction_enabled,
+        ocr_inline_images,
+        text_layer_image_policy_enabled,
+        native_text,
+        page_contents,
+        boundaries,
+        pdf_metadata,
+        extraction_warnings,
+        skipped_stages,
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        gap,
+    } = input;
     // Non-empty only when OCR is the SOLE reason `images_extraction_enabled` is true, so a
     // full-page image on an already-text-bearing page can skip its decode entirely instead of
     // being decoded, PNG re-encoded, and thrown away by `drop_ocr_only_images` (GH#1732). Any
@@ -1266,10 +1279,10 @@ pub(crate) fn extract_all_from_native_document(
     let plausibility_scan = if !cut_short {
         Some(super::record_implausible_text_pages(
             config,
-            &mut pdf_metadata,
-            &native_text,
-            boundaries.as_deref(),
-            &mut extraction_warnings,
+            pdf_metadata,
+            native_text,
+            boundaries,
+            extraction_warnings,
         ))
     } else {
         None
@@ -1278,11 +1291,11 @@ pub(crate) fn extract_all_from_native_document(
         if !cut_short && (images_extraction_enabled || ocr_inline_images) && text_layer_image_policy_enabled {
             text_layer_image_actions_for(
                 config,
-                &native_text,
-                page_contents.as_deref(),
-                boundaries.as_deref(),
+                native_text,
+                page_contents,
+                boundaries,
                 doc.doc.page_count().ok(),
-                &pdf_metadata,
+                pdf_metadata,
                 #[cfg(feature = "ocr-pipeline")]
                 plausibility_scan.as_ref(),
             )
@@ -1351,14 +1364,97 @@ pub(crate) fn extract_all_from_native_document(
         (None, Vec::new())
     };
 
-    if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
-        return Err(crate::error::XbergError::Cancelled);
-    }
+    Ok((images, image_positions))
+}
 
+struct NativeTablePass {
+    tables: Vec<Table>,
+    native_table_grids: Vec<NativeTableMetadata>,
+    extracted_hierarchy_segments: Option<NativeHierarchySegments>,
+    allow_single_column: bool,
+    cut_short: bool,
+    needs_structured: bool,
+}
+
+fn extract_native_table_pass(
+    doc: &mut crate::pdf::native::NativeDocument,
+    config: &ExtractionConfig,
+    artifacts: crate::pdf::native::hierarchy::ArtifactRetention,
+    cut_short: bool,
+    needs_structured: bool,
+    skipped_stages: &mut Vec<&'static str>,
+    extraction_warnings: &mut Vec<crate::types::ProcessingWarning>,
+) -> NativeTablePass {
+    if cut_short && needs_structured {
+        skipped_stages.push("document structure");
+    }
+    let needs_structured = needs_structured && !cut_short;
+    let retain_hierarchy_segments = needs_structured && !config.ocr_mode.forces_all();
+
+    // The text passes are done; table ruling decodes the Forms it walks on its own. ~keep
+    doc.doc.release_form_stream_cache();
+    xberg_native_pdf::release_memory::return_freed_memory_to_os();
+
+    let tables_requested = config.pdf_options.as_ref().is_none_or(|opts| opts.extract_tables);
+    if cut_short && tables_requested {
+        skipped_stages.push("tables");
+    }
+    let extract_tables_flag = !cut_short && tables_requested;
+    let allow_single_column = config
+        .pdf_options
+        .as_ref()
+        .is_some_and(|o| o.allow_single_column_tables);
+    let mut tables_cut = false;
+    let (tables, native_table_grids, extracted_hierarchy_segments, table_warnings) = if extract_tables_flag {
+        native_tables::extract_native_tables(
+            doc,
+            config,
+            allow_single_column,
+            artifacts,
+            retain_hierarchy_segments,
+            &mut tables_cut,
+        )
+    } else {
+        (Vec::new(), Vec::new(), None, Vec::new())
+    };
+    extraction_warnings.extend(table_warnings);
+    // The table and structure passes are done with their per-page buffers; give the OS the pages
+    // before annotations, images and the output assembly allocate on top. ~keep
+    xberg_native_pdf::release_memory::return_freed_memory_to_os();
+
+    // A table or segment loop the time limit stopped leaves pages unread, so the stages after it give
+    // way too. ~keep
+    let cut_in_tables = !cut_short && cut_short_by_time_limit(config);
+    if cut_in_tables {
+        #[cfg(feature = "ocr-pipeline")]
+        skipped_stages.push("scan grading");
+        if tables_cut {
+            skipped_stages.push("tables");
+        }
+        if needs_structured {
+            skipped_stages.push("document structure");
+        }
+    }
+    let cut_short = cut_short || cut_in_tables;
+    let needs_structured = needs_structured && !cut_in_tables;
+
+    NativeTablePass {
+        tables,
+        native_table_grids,
+        extracted_hierarchy_segments,
+        allow_single_column,
+        cut_short,
+        needs_structured,
+    }
+}
+
+fn native_page_coordinate_frames(
+    doc: &crate::pdf::native::NativeDocument,
+) -> Vec<crate::types::PdfPageCoordinateFrame> {
     // GH#1653 + GH#1654: one raw-MediaBox coordinate frame per page with a usable MediaBox
     // and a `/Rotate` that is absent or well-formed. Computed here while the native document is
     // still in scope; page geometry (including tables and hierarchy boxes) uses this frame.
-    let pdf_page_coordinate_frames: Vec<crate::types::PdfPageCoordinateFrame> = (0..doc.doc.page_count().unwrap_or(0))
+    (0..doc.doc.page_count().unwrap_or(0))
         .filter_map(|page_index| {
             let (llx, lly, urx, ury) = doc.doc.get_page_media_box(page_index).ok()?;
             // Fail closed by omission (GH#1654): a page whose `/Rotate` is present but
@@ -1372,15 +1468,69 @@ pub(crate) fn extract_all_from_native_document(
             };
             crate::types::PdfPageCoordinateFrame::from_media_box((page_index + 1) as u32, llx, lly, urx, ury, rotation)
         })
-        .collect();
+        .collect()
+}
+
+struct NativeStructureInput<'a> {
+    doc: &'a mut crate::pdf::native::NativeDocument,
+    config: &'a ExtractionConfig,
+    outline_entries: &'a [crate::pdf::bookmarks::PdfOutlineEntry],
+    artifacts: crate::pdf::native::hierarchy::ArtifactRetention,
+    margins: crate::pdf::native::text::PageMarginFractions,
+    needs_structured: bool,
+    cut_short: bool,
+    skipped_stages: &'a mut Vec<&'static str>,
+    extraction_warnings: &'a mut Vec<crate::types::ProcessingWarning>,
+    tables: &'a mut Vec<Table>,
+    native_table_grids: &'a [NativeTableMetadata],
+    extracted_hierarchy_segments: &'a mut Option<NativeHierarchySegments>,
+    ruled_count: usize,
+    complete_table_mask: &'a [bool],
+    closed_box_mask: &'a [bool],
+    verified_schemas: &'a [crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
+    financial_rows: &'a crate::pdf::native::text::NativeFinancialRows,
+    images_extraction_enabled: bool,
+    images: Option<&'a [crate::types::ExtractedImage]>,
+    image_positions: &'a [(u32, u32)],
+    allow_single_column: bool,
+    layout_hints: Option<&'a [Vec<crate::pdf::structure::types::LayoutHint>]>,
+    #[cfg(feature = "layout-detection")]
+    layout: NativeLayoutInput<'a>,
+}
+
+struct NativeStructureOutput {
+    document: Option<crate::types::internal::InternalDocument>,
+    cut_short: bool,
+}
+
+fn build_native_structure(input: NativeStructureInput<'_>) -> Result<NativeStructureOutput> {
+    let NativeStructureInput {
+        doc,
+        config,
+        outline_entries,
+        artifacts,
+        margins,
+        needs_structured,
+        cut_short,
+        skipped_stages,
+        extraction_warnings,
+        tables,
+        native_table_grids,
+        extracted_hierarchy_segments,
+        ruled_count,
+        complete_table_mask,
+        closed_box_mask,
+        verified_schemas,
+        financial_rows,
+        images_extraction_enabled,
+        images,
+        image_positions,
+        allow_single_column,
+        layout_hints,
+        #[cfg(feature = "layout-detection")]
+        layout,
+    } = input;
     use crate::pdf::native::table::repeated_schema_header;
-    let ruled_count = native_table_grids.iter().take_while(|metadata| metadata.ruled).count();
-    let complete_table_mask: Vec<bool> = native_table_grids
-        .iter()
-        .map(|metadata| metadata.complete_table)
-        .collect();
-    let closed_box_mask: Vec<bool> = native_table_grids.iter().map(|metadata| metadata.closed_box).collect();
-    let verified_schemas = repeated_schema_header::verify(&doc.doc, &tables, ruled_count);
     let mut structure_segments = if needs_structured && !config.ocr_mode.forces_all() {
         Some(match extracted_hierarchy_segments.take() {
             Some(segments) => (segments.pages, segments.used_structure_tree),
@@ -1511,13 +1661,13 @@ pub(crate) fn extract_all_from_native_document(
                 .collect::<Vec<_>>(),
             crate::pdf::structure::pipeline::NativeTablePlan {
                 ruled_count,
-                complete: &complete_table_mask,
-                closed_box: &closed_box_mask,
+                complete: complete_table_mask,
+                closed_box: closed_box_mask,
             },
-            &verified_schemas,
+            verified_schemas,
             crate::pdf::structure::SegmentStructureConfig {
                 k_clusters: k,
-                tables: &tables,
+                tables,
                 outline_entries,
                 strip_repeating_text,
                 include_headers,
@@ -1526,8 +1676,8 @@ pub(crate) fn extract_all_from_native_document(
                 include_watermarks,
                 used_structure_tree,
                 ocr_text: false,
-                image_positions: &image_positions,
-                images: images.as_deref(),
+                image_positions,
+                images,
                 inject_placeholders,
                 layout_hints,
                 allow_single_column,
@@ -1591,45 +1741,65 @@ pub(crate) fn extract_all_from_native_document(
     };
 
     // Column labels describe the retained table, never guide repairs or stitching. ~keep
-    for (table, metadata) in tables.iter_mut().zip(&native_table_grids) {
+    for (table, metadata) in tables.iter_mut().zip(native_table_grids) {
         metadata.retain_column_labels(table);
     }
     repeated_schema_header::retain_labels(
-        &verified_schemas,
-        &mut tables,
+        verified_schemas,
+        tables,
         pre_rendered_doc
             .as_mut()
             .map_or(&mut [], |document| &mut document.tables),
     );
     if let Some(document) = &mut pre_rendered_doc {
-        attach_native_table_grids(document, &tables, &native_table_grids)?;
+        attach_native_table_grids(document, tables, native_table_grids)?;
     }
-    retain_headerless_financial_tables(
-        &mut tables,
-        &native_table_grids,
-        &text_evidence.financial_rows,
-        pre_rendered_doc.as_mut(),
-    );
+    retain_headerless_financial_tables(tables, native_table_grids, financial_rows, pre_rendered_doc.as_mut());
 
-    repeated_schema_header::apply_splits(&verified_schemas, &mut tables, false);
+    repeated_schema_header::apply_splits(verified_schemas, tables, false);
 
-    #[cfg(ocr_native)]
-    let outlined_ocr_pages = if cut_short {
-        if super::outline_ocr::requested(config) {
-            skipped_stages.push("outline OCR candidates");
-        }
-        OutlinedPages::default()
-    } else {
-        let mut pages =
-            super::outline_ocr::candidates(&doc.doc, config, &native_text, boundaries.as_deref().unwrap_or(&[]));
-        if !tables.is_empty() {
-            super::outline_ocr::mark_covered_table_pages(&mut pages, &doc.doc, config, &tables);
-        }
-        pages
-    };
-    #[cfg(not(ocr_native))]
-    let outlined_ocr_pages = OutlinedPages::default();
+    Ok(NativeStructureOutput {
+        document: pre_rendered_doc,
+        cut_short,
+    })
+}
 
+struct NativePageMetadataInput<'a> {
+    doc: &'a mut crate::pdf::native::NativeDocument,
+    config: &'a ExtractionConfig,
+    truncated: bool,
+    cut_short: bool,
+    geometry_enabled: bool,
+    page_contents: &'a mut Option<Vec<PageContent>>,
+    extraction_warnings: &'a mut Vec<crate::types::ProcessingWarning>,
+    skipped_stages: &'a mut Vec<&'static str>,
+    #[cfg(feature = "plan-regions")]
+    plan_region_settings: Option<&'a crate::core::config::PlanRegionConfig>,
+    #[cfg(feature = "plan-regions")]
+    extract_vector_geometry: bool,
+}
+
+struct NativePageMetadata {
+    form_fields: Vec<crate::types::PdfFormField>,
+    hidden_form_fields: std::collections::HashSet<usize>,
+    page_labels: Option<Vec<String>>,
+}
+
+fn attach_native_page_metadata(input: NativePageMetadataInput<'_>) -> NativePageMetadata {
+    let NativePageMetadataInput {
+        doc,
+        config,
+        truncated,
+        cut_short,
+        geometry_enabled,
+        page_contents,
+        extraction_warnings,
+        skipped_stages,
+        #[cfg(feature = "plan-regions")]
+        plan_region_settings,
+        #[cfg(feature = "plan-regions")]
+        extract_vector_geometry,
+    } = input;
     let form_fields_requested = config.pdf_options.as_ref().is_none_or(|opts| opts.extract_form_fields);
     if cut_short && form_fields_requested {
         skipped_stages.push("form fields");
@@ -1673,43 +1843,11 @@ pub(crate) fn extract_all_from_native_document(
         }
     }
 
-    extraction_warnings.extend(dropped_white_text_warning(&doc.doc.dropped_white_text_spans()));
-    extraction_warnings.extend(unreadable_pages_warning(&doc.doc.unreadable_content_pages()));
-    if doc.doc.looks_cut_off() {
-        crate::core::diagnostics::push_warning(
-            &mut extraction_warnings,
-            "pdf_truncated",
-            "The PDF ends early and looks incomplete; pages may be missing",
-        );
-    }
-
-    if !skipped_stages.is_empty() {
-        extraction_warnings.push(crate::types::ProcessingWarning {
-            source: std::borrow::Cow::Borrowed("pdf_time_limit"),
-            message: std::borrow::Cow::Owned(format!(
-                "Skipped after extraction_timeout_secs was reached: {}.",
-                skipped_stages.join(", ")
-            )),
-        });
-    }
-
-    Ok(NativeExtraction {
-        metadata: pdf_metadata,
-        text: native_text,
-        tables,
-        page_contents,
-        boundaries,
-        document: pre_rendered_doc,
-        annotation_text_fallback,
-        annotations,
-        images,
+    NativePageMetadata {
         form_fields,
-        warnings: extraction_warnings,
-        page_labels,
-        coordinate_frames: pdf_page_coordinate_frames,
-        outlined_ocr_pages,
         hidden_form_fields,
-    })
+        page_labels,
+    }
 }
 
 /// Apply reading-order reordering using layout-detected regions.
