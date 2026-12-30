@@ -355,6 +355,9 @@ fn should_classify_the_format_section_that_applies_to_zero_gh3441() {
     assert!(!time_only("[=0]yyyy-mm-dd;hh:mm", None));
     assert!(time_only("[>100]yyyy-mm-dd;yyyy-mm-dd;hh:mm", None));
     assert!(time_only("yyyy-mm-dd;[<-5]yyyy-mm-dd;hh:mm", None));
+    // 255 characters and one more: Excel accepts no longer format.
+    assert!(time_only(&format!("hh:mm;hh:mm;hh:mm{}", ";".repeat(238)), None));
+    assert!(!time_only(&format!("hh:mm;hh:mm;hh:mm{}", ";".repeat(239)), None));
     assert!(time_only("General", Some(32)));
     assert!(time_only("General", Some(33)));
 }

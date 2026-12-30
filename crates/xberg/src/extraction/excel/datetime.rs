@@ -122,6 +122,9 @@ pub(super) fn is_time_only_format(code: &str, format_id: Option<u32>) -> bool {
         // Calamine reports "General" for built-in ids it has no code for; 18-21, 32, 33 and 45-47 are clock times.
         return matches!(format_id, Some(18..=21 | 32 | 33 | 45..=47));
     }
+    if code.chars().nth(super::display::MAX_FORMAT_CODE_LEN).is_some() {
+        return false;
+    }
     let sections = format_sections(code);
     let conditions: Vec<_> = sections.iter().map(|section| section.condition.as_deref()).collect();
     let text = &sections[super::display::select_section(&conditions, 0.0)].text;

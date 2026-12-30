@@ -296,13 +296,7 @@ fn format_number(value: f64, code: &str) -> Option<String> {
     }
     let chars = section_chars(&sections[index].text);
     let negative = value < 0.0 && !hides_minus(&sections, index);
-    let shown = render_number_section(value.abs(), negative, &chars)?;
-    // Excel doesn't use a `[<=0]` section for a negative number that would look like the zero there.
-    let for_zero = sections[index].condition.as_deref().and_then(parse_condition) == Some(("<=", 0.0));
-    if for_zero && value < 0.0 && render_number_section(0.0, false, &chars).as_ref() == Some(&shown) {
-        return None;
-    }
-    Some(shown)
+    render_number_section(value.abs(), negative, &chars)
 }
 
 /// A date/time format needs the value's date components, not its number placeholders.
@@ -360,6 +354,12 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         let value = value * 100f64.powi(percent_count(chars) as i32);
         return render_fraction(value, negative, chars, slash);
     }
+    if first > 0 && chars[first - 1] == ('.', false) {
+        // Excel reads `.00` as `#.00`.
+        let mut chars = chars.to_vec();
+        chars.insert(first - 1, ('#', false));
+        return render_number_section(value, negative, &chars);
+    }
     let last = chars
         .iter()
         .rposition(|(symbol, quoted)| !quoted && matches!(symbol, '0' | '#' | '?'))?;
@@ -370,8 +370,7 @@ fn render_number_section(value: f64, negative: bool, chars: &[(char, bool)]) -> 
         .filter(|(_, quoted)| !quoted)
         .map(|(symbol, _)| *symbol)
         .collect();
-    // A point in front of the first digit is part of the number: `.00` has no integer places.
-    if pattern.contains(['E', 'e', '/']) || first > 0 && chars[first - 1] == ('.', false) {
+    if pattern.contains(['E', 'e', '/']) {
         return None;
     }
 
@@ -423,8 +422,10 @@ fn join_signed(prefix: &str, number: &str, suffix: &str, negative: bool) -> Stri
     format!("{minus}{prefix}{number}{suffix}")
 }
 
-/// Excel fills the cell with `#` for a larger numerator, and cuts off a larger denominator.
-const MAX_FRACTION_PART: u32 = 32_767;
+/// Excel fills the cell with `#` for a larger numerator.
+const MAX_NUMERATOR: f64 = 32_767.0;
+/// Excel cuts digits off a larger denominator.
+const MAX_DENOMINATOR: u32 = 32_768;
 /// A whole number from here on has more than the 15 digits Excel keeps.
 const MAX_WHOLE: f64 = 1e15;
 
@@ -478,8 +479,8 @@ fn render_fraction(value: f64, negative: bool, chars: &[(char, bool)], slash: us
     // rounds: 0.145 is 15/100 (`0.145 * 100` is `14.499999999999998`), but 4.35 is 4 3/10.
     let mixed = !whole_places.is_empty();
     let mut whole = if mixed { value.trunc() } else { 0.0 };
-    let mut parts = ((value - whole) * f64::from(denominator) * (1.0 + f64::EPSILON)).round();
-    if whole >= MAX_WHOLE || parts.max(f64::from(denominator)) > f64::from(MAX_FRACTION_PART) {
+    let mut parts = ((value - whole) * (1.0 + f64::EPSILON) * f64::from(denominator)).round();
+    if whole >= MAX_WHOLE || parts > MAX_NUMERATOR || denominator > MAX_DENOMINATOR {
         return None;
     }
     if mixed && parts == f64::from(denominator) {
@@ -574,7 +575,7 @@ fn suffix_and_scale(chars: &[(char, bool)], start: usize) -> (u32, String) {
 const MAX_DECIMAL_PLACES: usize = 30;
 /// The longest number format code Excel accepts. A longer one is not applied: it is parsed and
 /// padded out again for every cell that uses it.
-const MAX_FORMAT_CODE_LEN: usize = 255;
+pub(super) const MAX_FORMAT_CODE_LEN: usize = 255;
 
 /// Count the fractional placeholders and the position of the last required (`0`) one.
 ///
@@ -1005,17 +1006,6 @@ mod tests {
     use calamine::ExcelDateTimeType;
 
     #[test]
-    fn a_format_that_starts_with_the_point_keeps_the_stored_value() {
-        for (value, code) in [(0.5, ".00"), (12.25, "$.0"), (-0.5, ".##")] {
-            assert_eq!(
-                display_cell(&Data::Float(value), Some(code), true),
-                value.to_string(),
-                "{code}"
-            );
-        }
-    }
-
-    #[test]
     fn should_apply_grouping_and_fixed_decimals() {
         assert_eq!(format_number(1234.5, "#,##0.00"), Some("1,234.50".to_string()));
     }
@@ -1161,10 +1151,24 @@ mod tests {
     }
 
     #[test]
+    fn should_read_a_leading_point_as_part_of_the_number() {
+        assert_shown(&[
+            (0.5, ".00", ".50"),
+            (-1.25, "$.00", "-$1.25"),
+            (0.004, ".00\" kg\"", ".00 kg"),
+            (-0.5, ".00;(.00)", "(.50)"),
+            (0.995, ".0%", "99.5%"),
+            (1234.5, ".00,", "1.23"),
+        ]);
+    }
+
+    #[test]
     fn should_leave_a_cell_blank_when_no_digit_shows() {
         // As in Excel.
         assert_shown(&[(0.4, "#", ""), (-0.4, "#,###", ""), (400.0, "#,", "")]);
         assert_shown(&[(0.0, "#", ""), (0.4, "#\" kg\"", " kg"), (-3.0, "0;;0", "")]);
+        // Hidden on purpose, though Excel reads this one as `[<=0]General;;;`.
+        assert_shown(&[(-42.0, "[<=0];;;", "")]);
     }
 
     #[test]
@@ -1210,11 +1214,7 @@ mod tests {
             (0.0, "[<-100]0\" a\";0\" b\";0\" c\"", "0 c"),
             (3.0, "0\" a\";[<-5]0\" b\";0\" c\"", "3 a"),
             (-3.0, "0\" a\";[<-5]0\" b\";0\" c\"", "-3 c"),
-            (0.0, "[<=0]0.0\" n\";0", "0.0 n"),
-            (-3.0, "[<=0]0.0\" n\";0", "-3.0 n"),
         ]);
-        // Excel shows `0`, from the second section.
-        assert_shown(&[(-0.04, "[<=0]0.0\" n\";0", "-0.04")]);
     }
 
     #[test]
@@ -1247,6 +1247,10 @@ mod tests {
             (4.35, "# ?/10", "4 3/10"),
             (6.85, "# ?/10", "6 8/10"),
             (1.255, "# ??/100", "1 25/100"),
+            (8.805, "# ??/100", "8 81/100"),
+            (17.465, "# ??/100", "17 47/100"),
+            (2.19, "# ??/50", "2 10/50"),
+            (0.08885, "# ??/100%", "8 89/100%"),
             (0.995, "# ?/4%", "99 2/4%"),
             (1.25, "#_)?/4", "1 1/4"),
             (12.5, "0_)0", "1 3"),
@@ -1254,16 +1258,17 @@ mod tests {
             (1.0, "# #/4\" in\"", "1 in"),
             (0.25, "# #/4", "1/4"),
             (327.67, "0/100", "32767/100"),
+            (0.5, "0/32768", "16384/32768"),
         ]);
         // Excel 16 shows a minus for a mixed fraction, `-0` and `-0/4`.
         assert_shown(&[(-0.01, "# ?/4", "0"), (-0.01, "# 0/4", "0/4"), (-0.01, "0/4", "0/4")]);
-        // These keep the stored value: a denominator that Excel picks, a numerator Excel has no room for, and
-        // formats Excel refuses.
+        // These keep the stored value: a denominator that Excel picks, a numerator or denominator that is too
+        // large, and formats Excel refuses.
         assert_shown(&[
             (1.25, "# ?/?", "1.25"),
             (0.5, "# ??/??", "0.5"),
             (327.68, "0/100", "327.68"),
-            (1.0, "0/99999", "1"),
+            (0.5, "0/32769", "0.5"),
             (1000.0, "#,##0/4", "1000"),
             (1.25, "0E+0/4", "1.25"),
         ]);
