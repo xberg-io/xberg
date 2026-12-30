@@ -470,8 +470,9 @@ assert_macho_bundle() {
 	xberg_assert_file extracted/pkg/libcodec.so 'codec ELF bytes'
 	xberg_assert_file extracted/pkg/libsupport.so 'support ELF bytes'
 	[ ! -e extracted/pkg.libs ]
-	! grep -q '^pkg\.libs/' extracted/pkg-1.0.dist-info/RECORD
 	grep -q '^pkg/libcodec\.so,sha256=' extracted/pkg-1.0.dist-info/RECORD
+	run grep -q '^pkg\.libs/' extracted/pkg-1.0.dist-info/RECORD
+	xberg_assert_status 1
 }
 
 @test "ELF closure should keep a repaired wheel's library that was not vendored" {
