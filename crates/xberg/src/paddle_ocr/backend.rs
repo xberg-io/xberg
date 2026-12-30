@@ -69,12 +69,33 @@ fn paddle_accel_builder_fn(
     builder: ort::session::builder::SessionBuilder,
 ) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
     let accel = PADDLE_TL_ACCEL.with(|cell| cell.borrow().clone());
-    let builder = if accel.is_some() {
-        crate::inference::discovery::apply_execution_providers(builder, accel.as_ref())?
+    let builder = if let Some(accel) = accel {
+        crate::inference::discovery::apply_resolved_execution_provider(builder, accel.provider, accel.device_id)?
     } else {
         builder
     };
     apply_paddle_session_options(builder, &PADDLE_TL_OPTIONS.with(|cell| cell.borrow().clone()))
+}
+
+#[cfg(feature = "paddle-ocr-ort")]
+fn paddle_ort_acceleration(
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+) -> std::result::Result<
+    Option<crate::core::config::acceleration::AccelerationConfig>,
+    crate::inference::discovery::InvalidProviderOverride,
+> {
+    use crate::core::config::acceleration::AccelerationConfig;
+
+    let provider = crate::inference::discovery::validated_execution_provider_override()?;
+    Ok(provider.map_or_else(
+        || accel.cloned(),
+        |provider| {
+            Some(AccelerationConfig {
+                provider,
+                device_id: accel.map_or(0, |config| config.device_id),
+            })
+        },
+    ))
 }
 
 /// Apply the process-wide memory options to a PaddleOCR session builder; a default
@@ -1516,6 +1537,25 @@ impl PaddleOcrBackend {
         let version = &config.model_version;
         let backend = Self::effective_backend(config)?;
         let resolved = model_manager.resolve_rec_model_versioned(version, family, tier)?;
+        // Use the same provider snapshot for both the pool key and the builder hook. ~keep
+        #[cfg(feature = "paddle-ocr-ort")]
+        let selected = if backend == PaddleInferenceBackend::Ort {
+            paddle_ort_acceleration(accel).map_err(|error| {
+                engine_init_error(
+                    family,
+                    &resolved.model_key,
+                    "ort",
+                    xberg_paddle_ocr::OcrError::Inference {
+                        message: error.to_string(),
+                        source: Some(Box::new(error)),
+                    },
+                )
+            })?
+        } else {
+            accel.cloned()
+        };
+        #[cfg(feature = "paddle-ocr-ort")]
+        let accel = selected.as_ref();
         let options = crate::inference::options::ort_session_options();
         let plan = EnginePlan::new(
             config,
@@ -1683,14 +1723,6 @@ impl PaddleOcrBackend {
         dict_path: &str,
         accel: Option<crate::core::config::acceleration::AccelerationConfig>,
     ) -> std::result::Result<(), xberg_paddle_ocr::OcrError> {
-        // The builder hook is not installed for the default configuration, so it cannot report
-        // this. ~keep
-        crate::inference::discovery::validate_execution_provider_override().map_err(|error| {
-            xberg_paddle_ocr::OcrError::Inference {
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            }
-        })?;
         let _acceleration_guard = PaddleAccelerationGuard::set(accel);
         crate::inference::discovery::ensure_ort_available();
         // An unloaded runtime must not become an `ort::Error`: building one makes ort retry
@@ -3441,6 +3473,59 @@ mod tests {
             paddle_builder_hook(false, &capped).is_none(),
             "the thread cap alone needs no hook"
         );
+    }
+
+    #[cfg(feature = "paddle-ocr-ort")]
+    #[test]
+    fn paddle_environment_provider_selects_the_hook_and_engine_pool() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+        use crate::inference::options::OrtSessionOptions;
+
+        const CHILD: &str = "XBERG_PADDLE_PROVIDER_POOL_CHILD";
+        if let Ok(case) = std::env::var(CHILD) {
+            let defaults = OrtSessionOptions::default();
+            let key = |accel| engine_pool_key("v6", "small", "latin", accel, PaddleInferenceBackend::Ort, &defaults);
+            if case == "invalid" {
+                let error = paddle_ort_acceleration(None).expect_err("invalid override");
+                assert!(error.to_string().contains("XBERG_ORT_EP"));
+                return;
+            }
+
+            let provider = paddle_ort_acceleration(None).expect("valid override");
+            let expected = if case == "cuda" { "cuda:0" } else { "auto" };
+            assert_eq!(acceleration_pool_key(provider.as_ref()), expected);
+            assert_ne!(key(provider.as_ref()), key(None));
+            assert!(paddle_builder_hook(provider.is_some(), &defaults).is_some());
+            if case == "cuda" {
+                let configured = AccelerationConfig {
+                    provider: ExecutionProviderType::CoreMl,
+                    device_id: 3,
+                };
+                let selected = paddle_ort_acceleration(Some(&configured)).expect("valid override");
+                assert_eq!(acceleration_pool_key(selected.as_ref()), "cuda:3");
+                assert_ne!(key(selected.as_ref()), key(provider.as_ref()));
+            }
+            return;
+        }
+
+        for (case, value) in [("cuda", " CUDA "), ("auto", "auto"), ("invalid", "cudaa")] {
+            let output = std::process::Command::new(std::env::current_exe().expect("locate the test executable"))
+                .args([
+                    "--exact",
+                    "paddle_ocr::backend::tests::paddle_environment_provider_selects_the_hook_and_engine_pool",
+                    "--nocapture",
+                ])
+                .env(CHILD, case)
+                .env("XBERG_ORT_EP", value)
+                .output()
+                .expect("run the isolated Paddle provider test");
+            assert!(
+                output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+                "{case}: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
     }
 
     #[cfg(feature = "paddle-ocr-ort")]

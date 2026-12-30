@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 use ndarray::{ArrayD, IxDyn};
 use ort::session::Session;
-use ort::session::builder::{GraphOptimizationLevel, SessionBuilder};
+use ort::session::builder::{AutoDevicePolicy, GraphOptimizationLevel, SessionBuilder};
 use ort::value::Tensor as OrtTensor;
 
 use super::{ModelBackend, Tensor};
@@ -152,7 +152,12 @@ impl OrtBackend {
         num_thread: usize,
         builder_fn: Option<fn(SessionBuilder) -> Result<SessionBuilder, ort::Error>>,
     ) -> Result<SessionBuilder, OcrError> {
-        let builder = Self::apply_thread_limits(Session::builder(Self::environment()?)?, num_thread)?;
+        // ORT auto-registers CoreML on macOS by default. Keep provider selection
+        // in the caller's hook, with CPU as the fallback. ~keep
+        let builder = Session::builder(Self::environment()?)?
+            .with_auto_device(AutoDevicePolicy::PreferCPU)
+            .map_err(|error| OcrError::from(ort::Error::new(error.message())))?;
+        let builder = Self::apply_thread_limits(builder, num_thread)?;
         let builder = match builder_fn {
             Some(custom) => custom(builder)?,
             None => builder
