@@ -218,7 +218,7 @@ jobs:
           - { feature: candle-accelerate, os: macos-26 }
           - { feature: sceptre-ocr-candle-metal, os: macos-26 }
           - { feature: candle-mkl, os: ubuntu-latest }
-          - { feature: sceptre-ocr-candle-cuda, os: ubuntu-latest }
+          - { feature: sceptre-ocr-candle-cuda, os: ubuntu-24.04 }
 
     steps:
       - uses: actions/checkout@v7
