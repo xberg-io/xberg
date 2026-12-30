@@ -304,7 +304,7 @@ async fn read_strips(
         if !certified_strip_lines_in_frame(&result.document, result.processed_size, source.width, rows, ink_rows) {
             return Ok(None);
         }
-        if !output.add(result.document) {
+        if !output.add(result, reader.builtin_tesseract) {
             return Ok(None);
         }
     }

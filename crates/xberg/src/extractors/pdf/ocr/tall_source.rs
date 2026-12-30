@@ -753,7 +753,10 @@ async fn recover(
             else {
                 return Ok(None);
             };
-            if !replacement.into_iter().all(|part| output.add(part)) {
+            if !replacement
+                .into_iter()
+                .all(|part| output.add(part, reader.builtin_tesseract))
+            {
                 return Ok(None);
             }
             continue;
@@ -761,7 +764,7 @@ async fn recover(
         if !ink_rows.is_empty() {
             output.complete_source_rows &= certified;
         }
-        if !output.add(result.document) {
+        if !output.add(result, reader.builtin_tesseract) {
             return Ok(None);
         }
     }
@@ -1171,6 +1174,10 @@ struct RecognitionQuality {
 
 impl RecognitionQuality {
     fn from_result(result: &ExtractedDocument) -> Option<Self> {
+        Self::from_result_with_psm(result, None)
+    }
+
+    fn from_result_with_psm(result: &ExtractedDocument, native_psm: Option<i32>) -> Option<Self> {
         let metadata = &result.metadata.additional;
         let words = super::word_count_of(metadata)?;
         // A standalone picture keeps an `Image` format record and reports the OCR PSM in
@@ -1184,10 +1191,10 @@ impl RecognitionQuality {
             })
         };
         let psm = match result.metadata.format.as_ref() {
-            Some(crate::types::FormatMetadata::Ocr(format)) => format.psm,
+            Some(crate::types::FormatMetadata::Ocr(format)) => native_psm.unwrap_or(format.psm),
             // A standalone picture records its format after the OCR read and keeps the
             // PSM in additional metadata. ~keep
-            Some(crate::types::FormatMetadata::Image(_)) | None => additional_psm()?,
+            Some(crate::types::FormatMetadata::Image(_)) | None => native_psm.or_else(additional_psm)?,
             _ => return None,
         };
         // A page read may return no words at all. The strips still need its PSM, and an
@@ -1233,7 +1240,11 @@ struct TextAccumulator {
 }
 
 impl TextAccumulator {
-    fn add(&mut self, result: ExtractedDocument) -> bool {
+    fn add(&mut self, read: OcrPageRead, builtin_tesseract: bool) -> bool {
+        // Only the built-in backend supplies the effective engine mode. Custom reads keep their
+        // format-metadata contract even when the adapter parsed a PSM from additional metadata.
+        let native_psm = if builtin_tesseract { read.psm } else { None };
+        let result = read.document;
         let text = result.content.trim();
         if text.is_empty()
             || !result.tables.is_empty()
@@ -1261,7 +1272,7 @@ impl TextAccumulator {
         {
             return false;
         }
-        let Some(quality) = RecognitionQuality::from_result(&result) else {
+        let Some(quality) = RecognitionQuality::from_result_with_psm(&result, native_psm) else {
             return false;
         };
         let Some(total_words) = self.words.checked_add(quality.words) else {
@@ -1437,7 +1448,7 @@ mod tests {
             complete_source_rows: true,
             ..Default::default()
         };
-        assert!(recovered.add(recognized(content, 95.0, invalid, words)));
+        assert!(recovered.add(recognized(content, 95.0, invalid, words).into(), false));
         recovered
     }
 
@@ -1512,13 +1523,38 @@ mod tests {
         let invalid_words = recognized("The clean original xzzz yyzz", 98.0, 0.4, 5);
         for candidate in [low_confidence, invalid_words] {
             let mut recovered = TextAccumulator::default();
-            assert!(recovered.add(candidate));
+            assert!(recovered.add(candidate.into(), false));
             assert!(!should_replace(
                 &original.content,
                 RecognitionQuality::from_result(&original).unwrap(),
                 &recovered
             ));
         }
+    }
+
+    #[test]
+    fn strip_accumulation_uses_native_mode_and_preserves_legacy_mode() {
+        let strip = |text, psm| OcrPageRead {
+            document: recognized(text, 95.0, 0.0, 2),
+            processed_size: None,
+            psm,
+        };
+        let mut native = TextAccumulator::default();
+        assert!(native.add(strip("first strip", Some(6)), true));
+        assert!(!native.add(strip("different mode", Some(11)), true));
+        assert!(native.add(strip("second strip", Some(6)), true));
+        assert_eq!(native.text, "first strip\n\nsecond strip");
+        assert_eq!(native.psm, Some(6));
+
+        let mut legacy = TextAccumulator::default();
+        assert!(legacy.add(strip("first strip", Some(6)), false));
+        assert!(legacy.add(strip("second strip", Some(11)), false));
+        assert_eq!(legacy.text, native.text);
+        assert_eq!(legacy.psm, Some(11));
+
+        let mut without_receipt = TextAccumulator::default();
+        assert!(without_receipt.add(strip("first strip", None), true));
+        assert_eq!(without_receipt.psm, Some(11));
     }
 
     #[test]
@@ -1529,7 +1565,7 @@ mod tests {
             .additional
             .insert(Cow::Borrowed("word_iterator_skipped_count"), 1.into());
         let mut recovered = TextAccumulator::default();
-        assert!(!recovered.add(result));
+        assert!(!recovered.add(result.into(), false));
         assert!(recovered.text.is_empty());
     }
 
@@ -1537,7 +1573,7 @@ mod tests {
     fn uncounted_extra_words_in_downscaled_text_do_not_veto_better_strips() {
         let original = recognized(&repeated_words("garbage", 728), 39.0, 0.0, 347);
         let mut recovered = TextAccumulator::default();
-        assert!(recovered.add(recognized(&repeated_words("source", 440), 95.0, 0.0, 440)));
+        assert!(recovered.add(recognized(&repeated_words("source", 440), 95.0, 0.0, 440).into(), false));
         assert!(
             should_replace(
                 &original.content,
@@ -1557,7 +1593,7 @@ mod tests {
             complete_source_rows: true,
             ..Default::default()
         };
-        assert!(accepted.add(recognized(&candidate_text, 95.0, 0.061, 440)));
+        assert!(accepted.add(recognized(&candidate_text, 95.0, 0.061, 440).into(), false));
         assert!(should_replace(
             &original.content,
             RecognitionQuality::from_result(&original).unwrap(),
@@ -1577,7 +1613,7 @@ mod tests {
             complete_source_rows: true,
             ..Default::default()
         };
-        assert!(low_confidence.add(recognized(&candidate_text, 84.0, 0.061, 440)));
+        assert!(low_confidence.add(recognized(&candidate_text, 84.0, 0.061, 440).into(), false));
         assert!(
             !should_replace(
                 &original.content,
@@ -1782,8 +1818,8 @@ mod tests {
             message: Cow::Borrowed("original diagnostic"),
         });
         let mut recovered = TextAccumulator::default();
-        assert!(recovered.add(recognized("The clean original", 94.0, 0.0, 3)));
-        assert!(recovered.add(recognized("has more words", 96.0, 0.0, 3)));
+        assert!(recovered.add(recognized("The clean original", 94.0, 0.0, 3).into(), false));
+        assert!(recovered.add(recognized("has more words", 96.0, 0.0, 3).into(), false));
         assert!(should_replace(
             &original.content,
             RecognitionQuality::from_result(&original).unwrap(),

@@ -158,7 +158,7 @@ pub(super) async fn reread(
     (reader, config): (&StripReader<'_>, &OcrConfig),
     cancelled: impl Fn() -> bool,
     read_error: &std::sync::OnceLock<crate::XbergError>,
-) -> crate::Result<Option<[ExtractedDocument; 3]>> {
+) -> crate::Result<Option<[OcrPageRead; 3]>> {
     let Some(SplitRow {
         index,
         band,
@@ -198,7 +198,7 @@ pub(super) async fn reread(
         SINGLE_LINE
     };
     tesseract.psm = Some(verification_psm);
-    let mut parts: Vec<ExtractedDocument> = Vec::with_capacity(EXTRA_CALLS);
+    let mut parts: Vec<OcrPageRead> = Vec::with_capacity(EXTRA_CALLS);
     for (index, rows) in [narrow, wide.clone(), strip.start..wide.start, wide.end..strip.end]
         .into_iter()
         .enumerate()
@@ -226,18 +226,17 @@ pub(super) async fn reread(
         };
         let expected_psm = if index == 1 { verification_psm } else { primary_psm };
         let matching_psm = index >= 2 || matches_read_psm(&read, reader.builtin_tesseract, expected_psm);
-        let size = read.processed_size;
-        let read = read.document;
-        if !certified_strip_lines_in_frame(&read, size, source.width, &rows, ink) {
+        let document = &read.document;
+        if !certified_strip_lines_in_frame(document, read.processed_size, source.width, &rows, ink) {
             return Ok(None);
         }
         if index < 2
-            && read
+            && document
                 .ocr_elements
                 .iter()
                 .find(|element| element.level == OcrElementLevel::Line)
                 .and_then(|line| {
-                    owned_box(line, read.content.trim(), &rows, band, source.width).map(|line| line.columns)
+                    owned_box(line, document.content.trim(), &rows, band, source.width).map(|line| line.columns)
                 })
                 .as_ref()
                 != Some(&columns)
@@ -248,7 +247,7 @@ pub(super) async fn reread(
             if !matching_psm
                 || parts
                     .first()
-                    .is_some_and(|first| first.content.trim() != read.content.trim())
+                    .is_some_and(|first| first.document.content.trim() != document.content.trim())
             {
                 return Ok(None);
             }
@@ -263,16 +262,18 @@ pub(super) async fn reread(
         return Ok(None);
     };
     if before
+        .document
         .content
         .trim()
         .split("\n\n")
         .ne(original_parts[..index].iter().copied())
         || after
+            .document
             .content
             .trim()
             .split("\n\n")
             .ne(original_parts[index + 2..].iter().copied())
-        || !joined_line(first, second, line.content.trim(), inserted_letters)
+        || !joined_line(first, second, line.document.content.trim(), inserted_letters)
     {
         return Ok(None);
     }
