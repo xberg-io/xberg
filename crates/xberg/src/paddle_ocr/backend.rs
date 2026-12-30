@@ -886,6 +886,7 @@ fn paddle_page_read(
         // Paddle publishes a compatibility PSM in FormatMetadata, not a read segmentation mode.
         psm: None,
         backend_rotation,
+        ..Default::default()
     };
     document.ocr_read_receipt = Some(receipt);
     OcrPageRead {
@@ -4933,6 +4934,7 @@ mod tests {
                 processed_size: Some((13, 7)),
                 psm: None,
                 backend_rotation: rotation,
+                ..Default::default()
             })
         );
         let Some(FormatMetadata::Ocr(metadata)) = page.document.metadata.format else {

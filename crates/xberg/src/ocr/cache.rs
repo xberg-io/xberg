@@ -83,6 +83,22 @@ impl CachedOcrResult {
         }
     }
 
+    fn needs_fresh_word_count_evidence(&self, backend: &str) -> bool {
+        use crate::ocr_receipt::RetainedWordCount;
+        use crate::types::metadata_keys::WORD_COUNT;
+
+        backend == "tesseract"
+            && !self
+                .read_receipt
+                .is_some_and(|receipt| matches!(receipt.retained_word_count, RetainedWordCount::Recorded(_)))
+            && self
+                .result
+                .metadata
+                .get(WORD_COUNT)
+                .and_then(serde_json::Value::as_u64)
+                .is_some()
+    }
+
     /// Reattach the out-of-band structured document to the decoded result.
     fn into_result(self) -> OcrExtractionResult {
         let mut result = self.result;
@@ -160,10 +176,10 @@ impl OcrCache {
         };
 
         match rmp_serde::from_slice::<CachedOcrResult>(&cached_bytes) {
-            Ok(cached) if cached.needs_fresh_rotation_evidence() => {
+            Ok(cached) if cached.needs_fresh_rotation_evidence() || cached.needs_fresh_word_count_evidence(backend) => {
                 tracing::debug!(
                     cache_key = cache_key.as_str(),
-                    "OCR cache entry lacks typed rotation evidence; re-running OCR"
+                    "OCR cache entry lacks typed read evidence; re-running OCR"
                 );
                 Self::record_lookup(&cache_key, false);
                 Ok(None)
@@ -1124,6 +1140,7 @@ mod tests {
             processed_size: Some((300, 400)),
             psm: Some(11),
             backend_rotation: crate::ocr_receipt::OcrBackendRotation::Clockwise90,
+            retained_word_count: crate::ocr_receipt::RetainedWordCount::Recorded(Some(3)),
         };
         fresh.read_receipt = Some(receipt);
         assert!(serde_json::to_value(&fresh).unwrap().get("read_receipt").is_none());
@@ -1239,6 +1256,60 @@ mod tests {
                 cache.get_cache_path(&key).exists(),
                 "old entries are stale, not corrupt"
             );
+        }
+    }
+
+    #[test]
+    fn an_old_native_word_count_requires_a_fresh_read() {
+        use crate::ocr_receipt::{OcrBackendRotation, RetainedWordCount};
+        use crate::types::metadata_keys::WORD_COUNT;
+
+        #[derive(Serialize)]
+        struct OldReceipt {
+            processed_size: Option<(u32, u32)>,
+            psm: Option<i32>,
+            backend_rotation: OcrBackendRotation,
+        }
+
+        #[derive(Serialize)]
+        struct OldCacheEntry<'a> {
+            result: &'a OcrExtractionResult,
+            read_receipt: OldReceipt,
+            observations: ReadObservations,
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let cache = OcrCache::new(Some(directory.path().to_path_buf())).unwrap();
+        let key = cache.generate_cache_key("img", "tesseract", "eng", None);
+        let mut result = result_with_internal_document();
+        for count in [None, Some(4_u32)] {
+            if let Some(count) = count {
+                result.metadata.insert(WORD_COUNT.to_owned(), count.into());
+            }
+            let bytes = rmp_serde::to_vec_named(&OldCacheEntry {
+                result: &result,
+                read_receipt: OldReceipt {
+                    processed_size: Some((200, 100)),
+                    psm: Some(11),
+                    backend_rotation: OcrBackendRotation::Unturned,
+                },
+                observations: ReadObservations::default(),
+            })
+            .unwrap();
+            let decoded = rmp_serde::from_slice::<CachedOcrResult>(&bytes).unwrap();
+            assert_eq!(
+                decoded.read_receipt.unwrap().retained_word_count,
+                RetainedWordCount::Unrecorded
+            );
+            fs::write(cache.get_cache_path(&key), bytes).unwrap();
+            assert_eq!(
+                cache
+                    .get_cached_result("img", "tesseract", "eng", None)
+                    .unwrap()
+                    .is_none(),
+                count.is_some()
+            );
+            assert!(cache.get_cache_path(&key).exists(), "an old entry still decodes");
         }
     }
 

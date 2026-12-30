@@ -3438,7 +3438,7 @@ mod probe_tests {
     #[cfg(feature = "bundle-tessdata-eng")]
     #[tokio::test]
     async fn process_page_uses_the_cached_native_receipt_instead_of_public_metadata() {
-        use crate::ocr_receipt::{OcrReadReceipt, set_processed_size, set_psm};
+        use crate::ocr_receipt::{OcrReadReceipt, RetainedWordCount, selected_word_count, set_processed_size, set_psm};
 
         let cache_dir = tempfile::tempdir().expect("private OCR cache");
         let tessdata = tempfile::tempdir().expect("private tessdata");
@@ -3466,6 +3466,9 @@ mod probe_tests {
         assert!(size.0 > 0 && size.1 > 0);
         assert_eq!(first.psm, Some(11));
         assert!(!first.document.content.trim().is_empty());
+        let retained_count = selected_word_count(&first.document).expect("first read retained words");
+        assert!(retained_count > 0);
+        assert_eq!(first.document.metadata.additional["word_count"], retained_count);
 
         let entries = std::fs::read_dir(cache_dir.path())
             .expect("read OCR cache")
@@ -3482,6 +3485,7 @@ mod probe_tests {
             .expect("OCR metadata map");
         set_processed_size(metadata, 1, 2);
         set_psm(metadata, 6);
+        metadata.insert("word_count".into(), u32::MAX.into());
         std::fs::write(entry, rmp_serde::to_vec_named(&envelope).expect("encode OCR cache")).expect("replace metadata");
 
         let cached = backend
@@ -3500,6 +3504,8 @@ mod probe_tests {
         );
         assert_eq!(cached.processed_size, Some(size));
         assert_eq!(cached.psm, Some(11));
+        assert_eq!(cached.document.metadata.additional["word_count"], u32::MAX);
+        assert_eq!(selected_word_count(&cached.document), Some(retained_count));
 
         let document = backend
             .process_image_owned(png, &config)
@@ -3515,6 +3521,7 @@ mod probe_tests {
             Some(OcrReadReceipt {
                 processed_size: Some(size),
                 psm: Some(11),
+                retained_word_count: RetainedWordCount::Recorded(Some(retained_count)),
                 ..Default::default()
             })
         );
