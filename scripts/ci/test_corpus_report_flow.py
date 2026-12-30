@@ -2852,6 +2852,23 @@ class StandaloneReportTests(Base):
         assert self.issue(first) == first_record
         assert self.issue(checkpoint) == before
 
+    def test_should_keep_a_manually_closed_failure_closed_on_an_exact_rerun(self) -> None:
+        checkpoint = self.checkpoint()
+        options = self.options(checkpoint)
+        self.ok(part([], run=UNREAD), commit=H2, extra=options)
+        first = self.by_title(RUN_TITLE)[0]
+        state = self.state()
+        state["issues"][str(first)]["state"] = "closed"
+        self.seed(**state)
+        closed = self.issue(first)
+        at = self.mark()
+        self.ok(part([], run=UNREAD), commit=H2, extra=options)
+        assert self.writes(at) == []
+        self.ok(part([], run=[{"kind": "THIN", "text": "a second reason"}]), commit=H2, extra=options)
+        self.ok(part([], run=UNREAD), commit=H3, extra=options)
+        assert len(self.by_title(RUN_TITLE)) == 3
+        assert self.issue(first) == closed
+
     def test_should_order_against_legacy_trackers_but_write_only_the_checkpoint(self) -> None:
         checkpoint = self.checkpoint(H1)
         legacy = self.add_issue(EPIC_TITLE, ["epic"], f"Legacy text\n<!-- corpus-regression-epic: last {H3} -->\n")

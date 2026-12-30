@@ -3869,6 +3869,10 @@ class Reporter:
         text = "The word check run failed as a whole:\n\n" + "\n".join(f"- {f}" for f in failures)
         marker = f"<!-- corpus-regression-run: {self.a.commit} {digest} -->"
         matched = any(marker in issue["body"] for issue in run_issues)
+        if self.checkpoint_issue is not None and not matched:
+            closed = self.open_issues("bug,testing", "closed")
+            if any(marker in issue["body"] for issue in closed):
+                return
         if not run_issues or (self.checkpoint_issue is not None and not matched):
             title = f"fix(ci): the corpus word check failed on {short_day(self.day)}"
             run = f"The run ({self.a.run_url}) read main at commit {commit_link(self.a.repo, self.a.commit)}."
