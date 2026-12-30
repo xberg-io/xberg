@@ -3,8 +3,7 @@
 
 use quick_xml::events::BytesStart;
 
-use super::style_toggles::StyleToggles;
-use super::styles::StyleCatalog;
+use super::style_toggles::{ParsedStyles, StyleToggles};
 
 /// The run properties that decide whether a run is hidden: its own `w:vanish`
 /// and its character style (`w:rStyle`).
@@ -35,15 +34,18 @@ impl RunVisibility {
 pub(crate) struct HiddenText<'a>(StyleToggles<'a>);
 
 impl<'a> HiddenText<'a> {
-    pub(crate) fn new(catalog: Option<&'a StyleCatalog>) -> Self {
-        Self(StyleToggles::new(catalog))
+    pub(crate) fn new(styles: Option<&'a ParsedStyles>) -> Self {
+        Self(StyleToggles::new(styles))
     }
 
     /// Whether a run in a paragraph of `paragraph_style` is hidden. `w:vanish` is a
     /// toggle property, so hidden text in a hidden paragraph style shows.
     pub(crate) fn is_hidden(&self, paragraph_style: Option<&str>, run: &RunVisibility) -> bool {
         self.0
-            .resolve(run.vanish, paragraph_style, run.style(), |properties| properties.vanish)
+            .resolve(run.vanish, paragraph_style, run.style(), |styles, style| match style {
+                Some(style) => style.run_properties.vanish,
+                None => styles.catalog.default_run_properties.vanish,
+            })
     }
 }
 
@@ -53,8 +55,8 @@ mod tests {
     use quick_xml::Reader;
     use quick_xml::events::Event;
 
-    fn catalog(styles: &str) -> StyleCatalog {
-        super::super::styles::parse_styles_xml(&format!(
+    fn catalog(styles: &str) -> ParsedStyles {
+        ParsedStyles::parse(&format!(
             r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{styles}</w:styles>"#
         ))
         .expect("test styles parse")

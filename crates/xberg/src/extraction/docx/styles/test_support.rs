@@ -88,9 +88,6 @@ fn merge_run_text_properties(base: &mut RunProperties, overlay: &RunProperties) 
     if overlay.strikethrough.is_some() {
         base.strikethrough = overlay.strikethrough;
     }
-    if overlay.double_strikethrough.is_some() {
-        base.double_strikethrough = overlay.double_strikethrough;
-    }
     if overlay.color.is_some() {
         base.color.clone_from(&overlay.color);
     }

@@ -9,6 +9,7 @@
 //! - Removed file-path based APIs (we only need bytes/reader)
 //! - Added markdown rendering and formatting support (fixes #376)
 
+use super::style_toggles::Strike;
 use crate::error::XbergError;
 use crate::extraction::field_code::hyperlink_field_target;
 use crate::extraction::math_symbols::needs_space_after_latex;
@@ -2367,50 +2368,13 @@ struct ParsedSection {
     end_element_index: Option<usize>,
 }
 
-/// The strikethrough a run sets itself: `w:strike`, a toggle property, and `w:dstrike`,
-/// which is not one.
-#[derive(Debug, Clone, Copy, Default)]
-struct DirectStrike {
-    single: Option<bool>,
-    double: Option<bool>,
-}
-
-impl DirectStrike {
-    /// Record a `w:strike` or `w:dstrike`; other elements are ignored.
-    fn record(&mut self, e: &BytesStart) {
-        match e.local_name().as_ref() {
-            "strike" => self.single = Some(is_format_enabled(e)),
-            "dstrike" => self.double = Some(is_format_enabled(e)),
-            _ => {}
-        }
-    }
-
-    fn on(self) -> bool {
-        self.single == Some(true) || self.double == Some(true)
-    }
-
-    /// Whether the run is struck through once the styles it uses are counted.
-    fn resolved(
-        self,
-        toggles: &super::style_toggles::StyleToggles,
-        paragraph_style: Option<&str>,
-        character_style: Option<&str>,
-    ) -> bool {
-        toggles.resolve(self.single, paragraph_style, character_style, |properties| {
-            properties.strikethrough
-        }) || toggles.inherited(self.double, paragraph_style, character_style, |properties| {
-            properties.double_strikethrough
-        })
-    }
-}
-
 /// Apply run-level formatting from run property child elements.
 ///
 /// Handles `<w:b>`, `<w:i>`, `<w:u>`, `<w:strike>`, `<w:dstrike>`,
 /// `<w:vertAlign>`, `<w:sz>`, `<w:color>`, and `<w:highlight>`.
 /// Works for both `Event::Start` and `Event::Empty` events. `direct_strike` records the
 /// strikethrough the run sets itself, which its styles do not override.
-fn apply_run_formatting(e: &BytesStart, current_run: &mut Option<Run>, direct_strike: &mut DirectStrike) {
+fn apply_run_formatting(e: &BytesStart, current_run: &mut Option<Run>, direct_strike: &mut Strike) {
     if let Some(run) = current_run {
         match e.name().as_ref() {
             "w:b" => run.bold = is_format_enabled(e),
@@ -2578,8 +2542,8 @@ impl StrikeChange {
     fn between(
         toggles: &super::style_toggles::StyleToggles,
         paragraph_style: Option<&str>,
-        old: (DirectStrike, Option<&str>),
-        new: (DirectStrike, Option<&str>),
+        old: (Strike, Option<&str>),
+        new: (Strike, Option<&str>),
     ) -> Self {
         Self {
             from: old.0.resolved(toggles, paragraph_style, old.1),
@@ -3689,7 +3653,7 @@ impl NotePart {
 struct DocxParser<R: Read + Seek> {
     archive: Package<R>,
     relationships: PartRelationships,
-    styles: Option<super::styles::StyleCatalog>,
+    styles: Option<super::style_toggles::ParsedStyles>,
     /// Parts whose non-conventional namespace prefixes could not be canonicalized.
     namespace_failures: Vec<String>,
     options: ParseOptions,
@@ -3772,7 +3736,7 @@ impl<R: Read + Seek> DocxParser<R> {
             .retain(|note| !dropped.has_note(note.note_type, &note.id));
         document.comments.retain(|comment| !dropped.has_comment(&comment.id));
 
-        document.style_catalog = self.styles.take();
+        document.style_catalog = self.styles.take().map(|styles| styles.catalog);
         if let Some(catalog) = document.style_catalog.take() {
             apply_style_numbering(&catalog, &mut document);
             document.style_catalog = Some(catalog);
@@ -3852,7 +3816,7 @@ impl<R: Read + Seek> DocxParser<R> {
         // Not `read_file`: roxmltree resolves the prefixes itself and only needs the strict URIs mapped.
         let styles = match self.archive.read_member_to_string(PATH) {
             Ok(None) => return Ok(()),
-            Ok(Some(xml)) => super::styles::parse_styles_xml(&super::namespace::strict_to_transitional(&xml))
+            Ok(Some(xml)) => super::style_toggles::ParsedStyles::parse(&super::namespace::strict_to_transitional(&xml))
                 .map_err(|error| error.to_string()),
             Err(error @ XbergError::Security { .. }) => return Err(error.into()),
             Err(error) => Err(error.to_string()),
@@ -4067,9 +4031,9 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut run_symbol_fonts = super::symbol_fonts::RunSymbolFonts::default();
         // Strikethrough the open run sets itself. A run that sets none takes it from its styles.
         let style_toggles = super::style_toggles::StyleToggles::new(self.styles.as_ref());
-        let mut run_strike = DirectStrike::default();
+        let mut run_strike = Strike::default();
         // The same for the run's old formatting in a `w:rPrChange`, with its old character style.
-        let mut old_run_strike = DirectStrike::default();
+        let mut old_run_strike = Strike::default();
         let mut old_run_style: Option<String> = None;
         // The character style of a run being moved away, which `run_visibility` does not read.
         let mut moved_run_style: Option<String> = None;
@@ -4112,8 +4076,8 @@ impl<R: Read + Seek> DocxParser<R> {
                             current_run = Some(run);
                             kept_run_text = 0;
                             run_visibility = super::hidden_text::RunVisibility::default();
-                            run_strike = DirectStrike::default();
-                            old_run_strike = DirectStrike::default();
+                            run_strike = Strike::default();
+                            old_run_strike = Strike::default();
                             old_run_style = None;
                             moved_run_style = None;
                             run_vanishes = move_from_depth > 0
@@ -4547,7 +4511,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         "w:rPrChange" => {
                             in_run_property_change = true;
                             pending_property_changes.clear();
-                            old_run_strike = DirectStrike::default();
+                            old_run_strike = Strike::default();
                             old_run_style = None;
                             if revision_kind.is_none() {
                                 pending_format_revision_attrs = Some(collect_revision_attrs(e));
@@ -10268,7 +10232,7 @@ mod tests {
 
     /// Parse document XML with the styles of a `word/styles.xml` body.
     fn parse_xml_with_styles(xml: &str, styles: &str) -> Document {
-        let styles = super::super::styles::parse_styles_xml(&format!(
+        let styles = super::super::style_toggles::ParsedStyles::parse(&format!(
             r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{styles}</w:styles>"#
         ))
         .unwrap();

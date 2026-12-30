@@ -35,10 +35,8 @@ pub struct RunProperties {
     pub italic: Option<bool>,
     /// Underline formatting.
     pub underline: Option<bool>,
-    /// Strikethrough formatting (`w:strike`).
+    /// Strikethrough formatting.
     pub strikethrough: Option<bool>,
-    /// Double strikethrough formatting (`w:dstrike`).
-    pub double_strikethrough: Option<bool>,
     /// Hex RGB color, e.g. `"2F5496"`.
     pub color: Option<String>,
     /// Font size in half-points (`w:sz` val). Divide by 2 to get points.
@@ -186,10 +184,6 @@ pub struct StyleCatalog {
     pub default_paragraph_properties: ParagraphProperties,
     /// Default run formatting properties for the document.
     pub default_run_properties: RunProperties,
-    /// The default paragraph style and the default character style, found once when the
-    /// styles are read.
-    pub(crate) default_paragraph_style: Option<String>,
-    pub(crate) default_character_style: Option<String>,
 }
 
 /// Parse `word/styles.xml` content into a `StyleCatalog`.
@@ -219,18 +213,6 @@ pub(crate) fn parse_styles_xml(xml: &str) -> Result<StyleCatalog> {
             _ => {}
         }
     }
-
-    let default_style = |kind: StyleType| {
-        catalog
-            .styles
-            .values()
-            .filter(|style| style.is_default && style.style_type == kind)
-            .map(|style| &style.id)
-            .min()
-            .cloned()
-    };
-    catalog.default_paragraph_style = default_style(StyleType::Paragraph);
-    catalog.default_character_style = default_style(StyleType::Character);
 
     Ok(catalog)
 }
@@ -336,8 +318,7 @@ fn parse_run_properties(node: &roxmltree::Node) -> RunProperties {
                 let val = get_w_val(&child);
                 props.underline = Some(!matches!(val, Some("none")));
             }
-            "strike" => props.strikethrough = Some(parse_toggle_property(&child)),
-            "dstrike" => props.double_strikethrough = Some(parse_toggle_property(&child)),
+            "strike" | "dstrike" => props.strikethrough = Some(parse_toggle_property(&child)),
             "color" => {
                 props.color = get_w_val(&child).map(String::from);
                 props.theme_color = get_w_attr_string(&child, "themeColor");
