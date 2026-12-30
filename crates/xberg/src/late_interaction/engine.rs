@@ -390,22 +390,7 @@ mod tests {
         use crate::inference::ort::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
 
         let config = crate::core::config::LateInteractionConfig::default();
-        let (repo, model_file, additional_files, max_length, query_max_length) =
-            super::super::resolve_model_info(&config.model, config.max_length, config.query_max_length).unwrap();
-        let engine = super::super::get_or_init_engine(
-            super::super::EngineModel {
-                repo_name: &repo,
-                model_file: &model_file,
-                additional_files: &additional_files,
-                max_length,
-                query_max_length,
-                revision: None,
-            },
-            None,
-            crate::core::config::DownloadProgress::SILENT,
-            None,
-        )
-        .unwrap();
+        let engine = super::super::engine_for(&config).unwrap();
         let owned = mixed_length_texts();
         let texts: Vec<&str> = owned.iter().map(String::as_str).collect();
 

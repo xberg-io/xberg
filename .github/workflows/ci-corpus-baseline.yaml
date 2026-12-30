@@ -469,4 +469,4 @@ jobs:
           python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --build-outcome "$BUILD_OUTCOME" --test-outcome "$TEST_OUTCOME" \
-            --expect 2 parts/*
+            --checkpoint-issue 5099 --expect 2 parts/*

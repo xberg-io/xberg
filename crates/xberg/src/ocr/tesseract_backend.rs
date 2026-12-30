@@ -501,12 +501,7 @@ fn convert_ocr_table(
     table: crate::types::OcrTable,
     reads: &mut [Option<crate::types::OcrTableRead>],
 ) -> crate::types::Table {
-    let bounding_box = table.bounding_box.map(|bbox| crate::types::BoundingBox {
-        x0: bbox.left as f64,
-        y0: bbox.top as f64,
-        x1: bbox.right as f64,
-        y1: bbox.bottom as f64,
-    });
+    let bounding_box = table.bounding_box.map(crate::ocr::table::pixel_table_bbox);
     let columns = table.cells.first().cloned();
     crate::types::Table {
         cells: table.cells,
@@ -863,12 +858,10 @@ impl TesseractBackend {
                 language: resolved_language,
                 psm: tess_config.psm as i32,
                 output_format: tess_config.output_format.clone(),
-                table_count: ocr_result.tables.len() as u32,
-                table_rows: ocr_result.tables.first().map(|t| t.cells.len() as u32),
-                table_cols: ocr_result
-                    .tables
-                    .first()
-                    .and_then(|t| t.cells.first().map(|row| row.len() as u32)),
+                ..crate::ocr_metadata_keys::table_grid_metadata(
+                    ocr_result.tables.len() as u32,
+                    ocr_result.tables.first().map(|table| table.cells.as_slice()),
+                )
             })),
             output_format: pre_formatted,
             image_preprocessing,
@@ -1004,12 +997,10 @@ impl OcrBackend for TesseractBackend {
                 language: resolved_language,
                 psm: tess_config.psm as i32,
                 output_format: tess_config.output_format.clone(),
-                table_count: ocr_result.tables.len() as u32,
-                table_rows: ocr_result.tables.first().map(|t| t.cells.len() as u32),
-                table_cols: ocr_result
-                    .tables
-                    .first()
-                    .and_then(|t| t.cells.first().map(|row| row.len() as u32)),
+                ..crate::ocr_metadata_keys::table_grid_metadata(
+                    ocr_result.tables.len() as u32,
+                    ocr_result.tables.first().map(|table| table.cells.as_slice()),
+                )
             })),
             output_format: pre_formatted,
             image_preprocessing,

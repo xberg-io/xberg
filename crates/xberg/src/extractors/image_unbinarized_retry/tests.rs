@@ -3252,19 +3252,21 @@ fn a_second_read_line_over_two_close_rows_adds_no_number_of_the_other_row() {
             ],
         ),
     ]);
-    let second = document(&[(
-        "4712 10.76 10.83 920",
-        [100, 100, 500, 156],
-        &[
-            ("4712", [100, 124, 148, 142]),
-            ("10.76", [220, 100, 270, 118]),
-            ("10.83", [220, 124, 270, 156]),
-            ("920", [360, 124, 396, 142]),
-        ],
-    )]);
-    let mut merged = first.clone();
-    assert!(!merge(&mut merged, &second, false));
-    assert_eq!(merged.content, first.content);
+    for adjacent_row_read in ["10.76", "10.16"] {
+        let second = document(&[(
+            &format!("4712 {adjacent_row_read} 10.83 920"),
+            [100, 100, 500, 156],
+            &[
+                ("4712", [100, 124, 148, 142]),
+                (adjacent_row_read, [220, 100, 270, 118]),
+                ("10.83", [220, 124, 270, 156]),
+                ("920", [360, 124, 396, 142]),
+            ],
+        )]);
+        let mut merged = first.clone();
+        assert!(!merge(&mut merged, &second, false), "{adjacent_row_read}");
+        assert_eq!(merged.content, first.content);
+    }
 }
 
 #[test]
@@ -3304,6 +3306,47 @@ fn a_shorter_number_that_fills_the_place_of_a_longer_one_is_printed_beside_it() 
     let mut merged = read("188,302,100");
     assert!(merge(&mut merged, &read("88,302,100"), false));
     assert_eq!(printed_lines(&merged), ["Total Revenues 188,302,100 88,302,100"]);
+}
+
+#[test]
+fn directional_numeric_confusions_are_suppressed_only_at_the_same_place() {
+    let read = |number: &str, number_bounds: [u32; 4]| {
+        document(&[(
+            &format!("Total Revenues {number}"),
+            [100, 100, 600, 118],
+            &[
+                ("Total", [100, 100, 150, 118]),
+                ("Revenues", [160, 100, 250, 118]),
+                (number, number_bounds),
+            ],
+        )])
+    };
+    let merged = |first: &str, second: &str, bounds: [u32; 4]| {
+        let mut primary = read(first, [300, 100, 420, 118]);
+        merge(&mut primary, &read(second, bounds), false);
+        printed_lines(&primary).join("|")
+    };
+    let same = [300, 100, 420, 118];
+    assert_eq!(merged("77,350", "71,350", same), "Total Revenues 77,350");
+    assert_eq!(merged("85,782,800", "89,782,800", same), "Total Revenues 85,782,800");
+    assert_eq!(merged("17,350", "77,350", same), "Total Revenues 17,350 77,350");
+    assert_eq!(
+        merged("89,782,800", "85,782,800", same),
+        "Total Revenues 89,782,800 85,782,800"
+    );
+    assert_eq!(
+        merged("75", "19", same),
+        "Total Revenues 75 19",
+        "two differences remain distinct"
+    );
+    assert_eq!(merged("77,350", "78,350", same), "Total Revenues 77,350 78,350");
+    assert_eq!(merged("-75", "+15", same), "Total Revenues -75 +15");
+    assert_eq!(merged("7.5", "15", same), "Total Revenues 7.5 15");
+    assert_eq!(
+        merged("77,350", "71,350", [450, 100, 570, 118]),
+        "Total Revenues 77,350 71,350",
+        "a different location remains a separate number"
+    );
 }
 
 /// The row `Snow removal 21` of a tinted scan: the first read is sure of `21`, the second reads `2` and is not.

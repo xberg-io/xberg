@@ -8990,6 +8990,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn annotated_line_separates_numeric_labels_with_disjoint_ink() {
+        let mut left = positioned_segment("28", 100.0, 24.0, 760.0);
+        let mut right = positioned_segment("63", 120.0, 14.0, 760.0);
+        left.set_ink_x_range(Some((100.0, 114.0)));
+        right.set_ink_x_range(Some((120.0, 134.0)));
+
+        assert_eq!(left.upright_advance_extent(), (100.0, 124.0));
+        assert_eq!(left.upright_ink_extent(), (100.0, 114.0));
+        assert_eq!(right.upright_ink_extent(), (120.0, 134.0));
+        let extracted = extract_annotated_line(&[&left, &right], &[None, None], &[], 0, None);
+        assert_eq!(extracted.text, "28 63");
+    }
+
+    #[test]
+    fn annotated_line_keeps_touching_numeric_fragments_together() {
+        let mut left = positioned_segment("28", 100.0, 14.0, 760.0);
+        left.set_ink_x_range(Some((100.0, 114.0)));
+
+        for (fragment, expected) in [("63", "2863"), (".63", "28.63")] {
+            let mut right = positioned_segment(fragment, 114.0, 14.0, 760.0);
+            right.set_ink_x_range(Some((114.0, 128.0)));
+
+            let extracted = extract_annotated_line(&[&left, &right], &[None, None], &[], 0, None);
+            assert_eq!(extracted.text, expected);
+        }
+    }
+
+    #[test]
+    fn paragraph_uses_native_ink_to_separate_numeric_labels() {
+        let assemble = |segments| {
+            let paragraph = paragraph_of_lines(vec![line_of(segments)], 748.0, 760.0);
+            extract_text_and_annotations(&paragraph, &Default::default()).0
+        };
+        let mut left = positioned_segment("28", 100.0, 24.0, 760.0);
+        let mut right = positioned_segment("63", 120.0, 14.0, 760.0);
+        left.set_ink_x_range(Some((100.0, 114.0)));
+        right.set_ink_x_range(Some((120.0, 134.0)));
+        assert_eq!(assemble(vec![left, right]), "28 63");
+
+        for (next, expected) in [("63", "2863"), (".63", "28.63")] {
+            let mut left = positioned_segment("28", 100.0, 14.0, 760.0);
+            let mut right = positioned_segment(next, 114.0, 14.0, 760.0);
+            left.set_ink_x_range(Some((100.0, 114.0)));
+            right.set_ink_x_range(Some((114.0, 128.0)));
+            assert_eq!(assemble(vec![left, right]), expected);
+        }
+
+        let left = positioned_segment("28 ", 100.0, 14.0, 760.0);
+        let right = positioned_segment("63", 114.0, 14.0, 760.0);
+        assert_eq!(assemble(vec![left, right]), "28 63");
+    }
+
     fn line_of(segments: Vec<SegmentData>) -> PdfLine {
         PdfLine {
             native_scripts: Vec::new(),

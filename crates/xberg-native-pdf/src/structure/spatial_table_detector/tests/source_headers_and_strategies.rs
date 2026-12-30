@@ -94,8 +94,12 @@ fn gh1656_per_cell_segmented_rules_keep_every_row_of_the_table() {
 
     let (groups, _, _) = build_grid_from_lines(&table_paths, &[], &[], &config);
     assert_eq!(groups.len(), 1, "fixture assumption: one cell group");
-    assert_eq!(groups[0].0.len(), 24, "fixture assumption: the grid itself is complete");
-    assert_eq!(groups[0].2.len(), 13, "fixture assumption: 12 row bands");
+    assert_eq!(
+        groups[0].cells.len(),
+        24,
+        "fixture assumption: the grid itself is complete"
+    );
+    assert_eq!(groups[0].ys.len(), 13, "fixture assumption: 12 row bands");
 
     let tables = detect_tables_with_lines(&spans, &table_paths, &config);
     assert_eq!(tables.len(), 1, "one table, not one-row fragments: {tables:?}");
@@ -1366,7 +1370,12 @@ fn a_ruled_table_with_an_unruled_text_column_is_one_grid_end_to_end() {
     let centers = [(140.0, 10.0), (140.0, 30.0)];
     let (groups, _, _) = build_grid_from_lines(&lines, &[], &centers, &ruled_grid_config());
     assert_eq!(groups.len(), 1, "text column joins both ruled sides: {groups:?}");
-    let (cells, xs, ys, num_cols) = &groups[0];
+    let IntersectionTableGroup {
+        cells,
+        xs,
+        ys,
+        num_cols,
+    } = &groups[0];
     assert_eq!(cells.len(), 6);
     assert_eq!(xs, &[0.0, 40.0, 240.0, 280.0]);
     assert_eq!(ys, &[0.0, 20.0, 40.0]);
@@ -1374,9 +1383,10 @@ fn a_ruled_table_with_an_unruled_text_column_is_one_grid_end_to_end() {
 
     let (split, _, _) = build_grid_from_lines(&lines, &[], &[], &ruled_grid_config());
     assert!(
-        split
+        split.iter().all(|group| group
+            .cells
             .iter()
-            .all(|group| group.0.iter().all(|cell| cell.x2 - cell.x1 <= MAX_UNRULED_CELL_X_GAP)),
+            .all(|cell| cell.x2 - cell.x1 <= MAX_UNRULED_CELL_X_GAP)),
         "without text no group may span the gutter: {split:?}"
     );
 }

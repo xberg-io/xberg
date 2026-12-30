@@ -4,8 +4,7 @@
 //! surface returns body regions tagged with the correct column order. No real
 //! or MPL-licensed PDFs are used.
 
-use xberg_native_pdf::document::PdfDocument;
-use xberg_native_pdf::structured::RegionRole;
+use xberg_native_pdf::{PdfDocument, RegionRole};
 
 /// One-page PDF with two text columns: left at x=70, right at x=360.
 fn two_column_pdf() -> Vec<u8> {

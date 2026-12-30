@@ -38,7 +38,7 @@ impl PageRenderer {
             // their own per-paint mirrors (round 3's P0 fix). ~keep
             let coverage_wanted = !is_form && (snapshots.spot.is_some() || self.knockout_shape.is_some());
             let image_paint = (coverage_wanted || own_colour || stencil)
-                .then(|| self.rasterise_image_xobject_paint(name, transform, &gs_clone, resources, doc, clip, false))
+                .then(|| self.rasterise_image_xobject_paint(name, transform, &gs_clone, env, clip, false))
                 .flatten();
             let image_coverage = image_paint
                 .as_ref()
@@ -46,7 +46,7 @@ impl PageRenderer {
                 .map(Self::extract_alpha_as_coverage);
             let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, &gs_clone, own_colour || stencil);
             let image_geometry = (self.knockout_shape.is_some() && !is_form)
-                .then(|| self.rasterise_image_xobject_coverage(name, transform, &gs_clone, resources, doc, clip, true))
+                .then(|| self.rasterise_image_xobject_coverage(name, transform, &gs_clone, env, clip, true))
                 .flatten();
             self.render_xobject(
                 pixmap,
@@ -174,10 +174,16 @@ impl PageRenderer {
             if self.knockout_shape.is_some() {
                 self.collect_inline_image_shape(&synthetic, transform, &gs_clone, doc, clip, is_image_mask)?;
             }
+            let replay = ImagePaintReplay {
+                transform,
+                gs: &gs_clone,
+                doc,
+                clip,
+            };
             if is_image_mask {
-                self.paint_inline_image_mask(pixmap, &synthetic, transform, clip, &gs_clone, env)?;
+                self.paint_inline_image_mask(pixmap, &synthetic, replay, env)?;
             } else {
-                self.paint_inline_image(pixmap, &synthetic, transform, clip, &gs_clone, env)?;
+                self.paint_inline_image(pixmap, &synthetic, replay, env)?;
             }
         }
         Ok(())
@@ -189,16 +195,20 @@ impl PageRenderer {
         &mut self,
         pixmap: &mut Pixmap,
         synthetic: &Object,
-        transform: Transform,
-        clip: Option<&tiny_skia::Mask>,
-        gs_clone: &GraphicsState,
+        replay: ImagePaintReplay<'_>,
         env: OpEnv<'_>,
     ) -> Result<()> {
+        let ImagePaintReplay {
+            transform,
+            gs: gs_clone,
+            doc,
+            clip,
+        } = replay;
         let OpEnv {
             base_transform,
-            doc,
             page_num,
             resources,
+            ..
         } = env;
         let mut smask = self.paint_mask_snapshots(pixmap, gs_clone, image_paint_bounds(pixmap, transform))?;
         let spot_image = synthetic
@@ -208,7 +218,7 @@ impl PageRenderer {
         let own_colour = !spot_image && self.cmyk_sidecar.is_some();
         self.keep_process_for_mask(&mut smask, own_colour || spot_image);
         let paint = own_colour
-            .then(|| self.rasterise_image_object_paint(synthetic, (None, None), transform, gs_clone, doc, clip, false))
+            .then(|| self.rasterise_image_object_paint(synthetic, (None, None), replay, false))
             .flatten();
         let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, gs_clone, own_colour);
         if let Err(error) = self.render_image(pixmap, synthetic, None, transform, doc, clip, None, None, gs_clone) {
@@ -246,16 +256,20 @@ impl PageRenderer {
         &mut self,
         pixmap: &mut Pixmap,
         synthetic: &Object,
-        transform: Transform,
-        clip: Option<&tiny_skia::Mask>,
-        gs_clone: &GraphicsState,
+        replay: ImagePaintReplay<'_>,
         env: OpEnv<'_>,
     ) -> Result<()> {
+        let ImagePaintReplay {
+            transform,
+            gs: gs_clone,
+            doc,
+            clip,
+        } = replay;
         let OpEnv {
             base_transform,
-            doc,
             page_num,
             resources,
+            ..
         } = env;
         let bounds = image_paint_bounds(pixmap, transform);
         let mut snapshots = PaintModulatorSnapshots {
@@ -272,7 +286,7 @@ impl PageRenderer {
         // matches its backdrop. A knockout group collects the inline shape itself. ~keep
         let spot_coverage = snapshots.spot.is_some() && self.knockout_shape.is_none();
         let paint = (spot_coverage || stencil)
-            .then(|| self.rasterise_image_object_paint(synthetic, (None, None), transform, gs_clone, doc, clip, false))
+            .then(|| self.rasterise_image_object_paint(synthetic, (None, None), replay, false))
             .flatten();
         let coverage = paint
             .as_ref()

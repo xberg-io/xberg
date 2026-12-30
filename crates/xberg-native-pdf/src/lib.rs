@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #![allow(clippy::type_complexity)]
 #![allow(clippy::too_many_arguments)]
-#![allow(clippy::needless_range_loop)]
 
 //! # xberg-native-pdf
 //!
@@ -21,7 +20,13 @@
 //! [`geometry`], [`layout`], [`limits`], [`object`], [`optional_content`], [`pipeline`],
 //! [`rendering`], [`structure`], [`text`] and [`xfa`]. Semantic versioning covers these.
 //! `#[doc(hidden)]` modules and items are public for `xberg`, tests and fuzz targets, and can change
-//! in any release.
+//! in any release. Import annotation, outline, and structured page types from the crate root.
+//!
+//! The hidden `color`, `decoders` and `release_memory` modules serve the workspace PDF extractor.
+//! The hidden `converters`, `functions`, `objstm`, `xref` and `xref_reconstruction` modules support
+//! integration tests or fuzz targets. `encryption` names the permission type returned by
+//! [`PdfDocument::permissions`]. The hidden `crypto` module holds the encryption provider
+//! abstraction and signing-provider interfaces.
 //!
 //! ## Core Features
 //!
@@ -138,8 +143,6 @@ pub mod text;
 pub mod xfa;
 
 #[doc(hidden)]
-pub mod annotations;
-#[doc(hidden)]
 pub mod color;
 #[doc(hidden)]
 pub mod converters;
@@ -155,26 +158,24 @@ pub mod encryption;
 pub mod functions;
 #[doc(hidden)]
 pub mod objstm;
-#[doc(hidden)]
-pub mod outline;
 // xberg calls it between extraction phases. ~keep
 #[doc(hidden)]
 pub mod release_memory;
-/// Structured per-page extraction (`extract_structured`, #536)
-#[doc(hidden)]
-pub mod structured;
 #[doc(hidden)]
 pub mod xref;
 #[doc(hidden)]
 pub mod xref_reconstruction;
 
 pub(crate) mod annotation_types;
+mod annotations;
 pub(crate) mod cache;
 pub(crate) mod config;
 pub(crate) mod lexer;
 mod nesting;
+mod outline;
 pub(crate) mod parser;
 pub(crate) mod redaction;
+mod structured;
 
 pub use pipeline::XYCutStrategy;
 

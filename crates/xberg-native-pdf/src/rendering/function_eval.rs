@@ -269,20 +269,35 @@ pub(super) fn evaluate_pdf_function_at(doc: &PdfDocument, func: &Object, t: f32,
     }
 }
 
+pub(super) struct ResolvedGradientStop {
+    pub(super) position: f32,
+    pub(super) rgba: (f32, f32, f32, f32),
+}
+
 /// Gradient stops for a shading's sampled colour ramp. `None` (a missing or unsupported
 /// `/Function`) falls back to black-to-white so an unreadable shading still paints.
 pub(super) fn shading_gradient_stops(
-    resolved: Option<Vec<(f32, (f32, f32, f32, f32))>>,
+    resolved: Option<Vec<ResolvedGradientStop>>,
     fill_alpha: f32,
 ) -> Vec<tiny_skia::GradientStop> {
     let ramp = match resolved {
         Some(ramp) if ramp.len() >= 2 => ramp,
-        _ => vec![(0.0, (0.0, 0.0, 0.0, fill_alpha)), (1.0, (1.0, 1.0, 1.0, fill_alpha))],
+        _ => vec![
+            ResolvedGradientStop {
+                position: 0.0,
+                rgba: (0.0, 0.0, 0.0, fill_alpha),
+            },
+            ResolvedGradientStop {
+                position: 1.0,
+                rgba: (1.0, 1.0, 1.0, fill_alpha),
+            },
+        ],
     };
     ramp.into_iter()
-        .map(|(t, (r, g, b, a))| {
+        .map(|stop| {
+            let (r, g, b, a) = stop.rgba;
             tiny_skia::GradientStop::new(
-                t,
+                stop.position,
                 tiny_skia::Color::from_rgba(r, g, b, a).unwrap_or(tiny_skia::Color::BLACK),
             )
         })
