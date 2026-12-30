@@ -183,36 +183,7 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
-      - name: Setup CUDA toolkit (nvcc)
-        run: |
-          set -euxo pipefail
-          if command -v nvcc >/dev/null 2>&1; then
-            echo "nvcc already present: $(command -v nvcc)"
-          elif [ -x /usr/local/cuda/bin/nvcc ]; then
-            echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
-            echo "CUDA_PATH=/usr/local/cuda" >> "$GITHUB_ENV"
-            echo "CUDA_HOME=/usr/local/cuda" >> "$GITHUB_ENV"
-          else
-            arch="$(uname -m)"
-            case "$arch" in
-              x86_64) repo_arch="x86_64" ;;
-              aarch64) repo_arch="sbsa" ;;
-              *) echo "Unsupported arch: $arch"; exit 1 ;;
-            esac
-            . /etc/os-release
-            distro="${ID}${VERSION_ID//./}"
-            keyring="cuda-keyring_1.1-1_all.deb"
-            curl -fsSL -o "${keyring}" "https://developer.download.nvidia.com/compute/cuda/repos/${distro}/${repo_arch}/${keyring}"
-            sudo dpkg -i "${keyring}"
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends cuda-toolkit-12-6
-            echo "/usr/local/cuda-12.6/bin" >> "$GITHUB_PATH"
-            echo "CUDA_PATH=/usr/local/cuda-12.6" >> "$GITHUB_ENV"
-            echo "CUDA_HOME=/usr/local/cuda-12.6" >> "$GITHUB_ENV"
-          fi
-
-      - name: Verify nvcc
-        run: nvcc --version
+      - uses: ./.github/actions/setup-cuda-toolkit
 
       - name: Setup ONNX Runtime
         if: matrix.model.name == 'glm-ocr'
@@ -234,6 +205,43 @@ jobs:
           name: candle-test-${{ matrix.model.name }}
           path: candle-test-${{ matrix.model.name }}
           retention-days: 1
+
+  native-acceleration-features:
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/proof/5880-accelerator-recheck' && !inputs.candle_ops_only }}
+    name: Compile ${{ matrix.feature }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { feature: candle-accelerate, os: macos-26 }
+          - { feature: sceptre-ocr-candle-metal, os: macos-26 }
+          - { feature: candle-mkl, os: ubuntu-latest }
+          - { feature: sceptre-ocr-candle-cuda, os: ubuntu-24.04 }
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: native-acceleration-${{ matrix.feature }}
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-cuda-toolkit
+        if: matrix.feature == 'sceptre-ocr-candle-cuda'
+
+      - name: Compile and verify feature closure
+        env:
+          CUDA_COMPUTE_CAP: "89"
+          XBERG_ACCELERATION_FEATURE: ${{ matrix.feature }}
+        run: bash scripts/ci/rust/qualify-acceleration-feature.sh "$XBERG_ACCELERATION_FEATURE"
 
   candle-gpu-tests:
     if: github.ref == 'refs/heads/main' && !inputs.candle_ops_only
@@ -417,36 +425,7 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
-      - name: Setup CUDA toolkit (nvcc)
-        run: |
-          set -euxo pipefail
-          if command -v nvcc >/dev/null 2>&1; then
-            echo "nvcc already present: $(command -v nvcc)"
-          elif [ -x /usr/local/cuda/bin/nvcc ]; then
-            echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
-            echo "CUDA_PATH=/usr/local/cuda" >> "$GITHUB_ENV"
-            echo "CUDA_HOME=/usr/local/cuda" >> "$GITHUB_ENV"
-          else
-            arch="$(uname -m)"
-            case "$arch" in
-              x86_64) repo_arch="x86_64" ;;
-              aarch64) repo_arch="sbsa" ;;
-              *) echo "Unsupported arch: $arch"; exit 1 ;;
-            esac
-            . /etc/os-release
-            distro="${ID}${VERSION_ID//./}"
-            keyring="cuda-keyring_1.1-1_all.deb"
-            curl -fsSL -o "${keyring}" "https://developer.download.nvidia.com/compute/cuda/repos/${distro}/${repo_arch}/${keyring}"
-            sudo dpkg -i "${keyring}"
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends cuda-toolkit-12-6
-            echo "/usr/local/cuda-12.6/bin" >> "$GITHUB_PATH"
-            echo "CUDA_PATH=/usr/local/cuda-12.6" >> "$GITHUB_ENV"
-            echo "CUDA_HOME=/usr/local/cuda-12.6" >> "$GITHUB_ENV"
-          fi
-
-      - name: Verify nvcc
-        run: nvcc --version
+      - uses: ./.github/actions/setup-cuda-toolkit
 
       - name: Strided K/V matmul on CUDA
         shell: bash
