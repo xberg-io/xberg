@@ -1,0 +1,193 @@
+diff --git a/crates/xberg/src/ocr/preprocessing.rs b/crates/xberg/src/ocr/preprocessing.rs
+index b468574260ec28b6f9dc13f64379b78d1fab504a..0773c71f7ab3a621dfa1463c6209b20594625c45 100644
+--- a/crates/xberg/src/ocr/preprocessing.rs
++++ b/crates/xberg/src/ocr/preprocessing.rs
+@@ -258,19 +258,30 @@ fn enhance_gray_steps(
+ fn deskew_if_enabled(pix: Pix, enabled: bool) -> Pix {
+     if !enabled || pix.depth() != 1 {
+         eprintln!("probe5708_deskew available=1 rotated=0");
++        eprintln!(
++            "probe5708_deskew_route enabled={} binary={} measured=0 attempted=0 success=0 rotated=0",
++            u8::from(enabled),
++            u8::from(pix.depth() == 1)
++        );
+         return pix;
+     }
+-    if pix
+-        .find_skew()
+-        .is_ok_and(|(angle, _confidence)| angle.abs() < MIN_DESKEW_DEGREES)
+-    {
++    let skew = pix.find_skew();
++    let measured = skew.is_ok();
++    if skew.is_ok_and(|(angle, _confidence)| angle.abs() < MIN_DESKEW_DEGREES) {
+         #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+         geometry_evidence::record(true);
+         eprintln!("probe5708_deskew available=1 rotated=0");
++        eprintln!("probe5708_deskew_route enabled=1 binary=1 measured=1 attempted=0 success=0 rotated=0");
+         return pix;
+     }
+     apply_optional(pix, "deskew", |source| {
+         let output = source.deskew_with_rotation();
++        eprintln!(
++            "probe5708_deskew_route enabled=1 binary=1 measured={} attempted=1 success={} rotated={}",
++            u8::from(measured),
++            u8::from(output.is_ok()),
++            u8::from(output.as_ref().is_ok_and(|(_, rotated)| *rotated))
++        );
+         eprintln!(
+             "probe5708_deskew available={} rotated={}",
+             u8::from(output.is_ok()),
+diff --git a/crates/xberg/src/ocr/processor/execution.rs b/crates/xberg/src/ocr/processor/execution.rs
+index ef3a1651c33957a748047800d4dcc01996d6575b..48db8632ec521d4cd760a74a6c3d77d24d79ba8c 100644
+--- a/crates/xberg/src/ocr/processor/execution.rs
++++ b/crates/xberg/src/ocr/processor/execution.rs
+@@ -957,6 +957,37 @@ pub(super) fn perform_ocr_source(
+     };
+
+     let mut image = request.prepare_page()?;
++    let source_size = source.raw().map(|raw| (raw.width, raw.height));
++    let resize = image.image_preprocessing.as_ref();
++    let (source_width, source_height) = source_size.unwrap_or_default();
++    let resized = (image.width, image.height);
++    let scale = resize.map(|meta| meta.scale_factor).filter(|factor| factor.is_finite() && *factor > 0.0);
++    let resize_ok = source_size.is_some_and(|(width, height)| {
++        match (resize, scale) {
++            (None, _) => !image.apply_pix_preprocessing && resized == (width, height),
++            (Some(meta), Some(factor)) => {
++                let original = &meta.original_dimensions;
++                let dimensions = meta.new_dimensions.as_ref();
++                meta.resize_error.is_none()
++                    && (original.width, original.height) == (width as usize, height as usize)
++                    && if meta.skipped_resize {
++                        resized == (width, height)
++                    } else {
++                        dimensions.is_some_and(|size| (size.width, size.height) == (resized.0 as usize, resized.1 as usize))
++                            && (f64::from(width) * factor - f64::from(resized.0)).abs() <= 1.0
++                            && (f64::from(height) * factor - f64::from(resized.1)).abs() <= 1.0
++                    }
++            }
++            _ => false,
++        }
++    });
++    eprintln!(
++        "probe5708_prepare raw_width={} raw_height={} prepared_width={} prepared_height={} dpi={} apply_pix={} resize_meta={} resize_skipped={} resize_ok={} scale_million={}",
++        source_width, source_height, resized.0, resized.1, image.source_dpi,
++        u8::from(image.apply_pix_preprocessing), u8::from(resize.is_some()),
++        u8::from(resize.is_some_and(|meta| meta.skipped_resize)), u8::from(resize_ok),
++        scale.map_or(0, |factor| (factor * 1_000_000.0).round() as u64)
++    );
+     request.validate_engine_environment()?;
+     let api = request.acquire_engine()?;
+     let dictionary = api.word_dictionary();
+@@ -1085,6 +1116,15 @@ pub(super) fn perform_ocr_source(
+     }
+
+     let script_merged = merged_read.is_some();
++    eprintln!(
++        "probe5708_tsv first_table={} script_outcome={} script_table={} segmentation_merged={} vertical={} stopped={}",
++        u8::from(tsv_data_for_tables.is_some() && !script_merged),
++        u8::from(recognition.script_retry.is_some()),
++        u8::from(tsv_data_for_tables.is_some() && script_merged),
++        u8::from(merged_tsv.is_some()),
++        u8::from(vertical_read),
++        u8::from(crate::core::extractor::cacheability::ocr_stop_requested())
++    );
+     let merged_tsv = merged_read.map(script_retry::Merged::tsv).or(merged_tsv);
+     let (content, ocr_elements) = request.read_primary_text(
+         &api,
+@@ -1474,6 +1514,10 @@ impl OcrRequest<'_> {
+     ) -> Result<Option<xberg_tesseract::Pix>, OcrError> {
+         let processed_pix = self.process_pix(image);
+         if let Some(ref pix) = processed_pix {
++            eprintln!(
++                "probe5708_assignment pix=1 input_width={} input_height={} assigned_width={} assigned_height={} depth={}",
++                image.width, image.height, pix.width(), pix.height(), pix.depth()
++            );
+             api.set_image_2(pix)
+                 .map_err(|error| OcrError::ProcessingFailed(format!("Failed to set preprocessed image: {error}")))?;
+         } else {
+@@ -1488,6 +1532,10 @@ impl OcrRequest<'_> {
+                 )));
+             }
+             let bytes_per_line = image.width * RGB_BYTES_PER_PIXEL;
++            eprintln!(
++                "probe5708_assignment pix=0 input_width={} input_height={} assigned_width={} assigned_height={} depth=24",
++                image.width, image.height, image.width, image.height
++            );
+             api.set_image(
+                 &image.data,
+                 image.width as i32,
+@@ -1824,6 +1872,10 @@ impl OcrRequest<'_> {
+             detected.mark_words.extend(outcome.mark_words);
+             detected.tables.extend(outcome.table);
+         }
++        eprintln!(
++            "probe5708_table_stop skipped={} stopped={} recognition_turned={}",
++            u8::from(skipped_for_stop), u8::from(stopped()), u8::from(turned)
++        );
+         if skipped_for_stop {
+             let stop_token = crate::core::extractor::cacheability::ocr_stop_token();
+             if stop_token.as_ref().is_none_or(|token| token.time_limit_reached()) {
+@@ -2420,6 +2472,7 @@ fn read_primary_output(
+     let mut output = output;
+     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+     if second_read {
++        eprintln!("probe5708_segmentation_retry candidate=1");
+         let source = segmentation_retry::Source {
+             api,
+             config: request.config,
+@@ -2794,6 +2847,7 @@ fn process_source_resolved(
+     {
+         #[cfg(feature = "otel")]
+         tracing::Span::current().record(crate::telemetry::conventions::CACHE_HIT, true);
++        eprintln!("probe5708_cache enabled=1 reused=1 stopped=0");
+         report_geometry(request.read, &observations);
+         block_outer_cache_for_retry(&cached_result);
+         return Ok(cached_result);
+@@ -2807,6 +2861,11 @@ fn process_source_resolved(
+         ..Default::default()
+     });
+
++    eprintln!(
++        "probe5708_cache enabled={} reused=0 stopped={}",
++        u8::from(config.use_cache),
++        u8::from(crate::core::extractor::cacheability::ocr_stop_requested())
++    );
+     let (result, observations) = ReadObservations::recording(|| {
+         perform_ocr_source(
+             image_bytes,
+diff --git a/crates/xberg/src/pdf/render.rs b/crates/xberg/src/pdf/render.rs
+index 24a1b71635b6cd007092becedb2e1e40a97ee5e8..6569e0fb477687f042dd8146cee19ed9a4f7d052 100644
+--- a/crates/xberg/src/pdf/render.rs
++++ b/crates/xberg/src/pdf/render.rs
+@@ -835,7 +835,7 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
+     preprocessing_dpi: Option<i32>,
+     warnings: &mut Vec<ProcessingWarning>,
+ ) -> std::result::Result<(xberg_native_pdf::rendering::Rgb8Raster, OcrRasterDpi), xberg_native_pdf::Error> {
+-    render_pdf_ocr_page_through(
++    let (rendered, dpi) = render_pdf_ocr_page_through(
+         (doc, page_index),
+         images_config,
+         security_limits,
+@@ -843,7 +843,20 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
+         preprocessing_dpi,
+         xberg_native_pdf::rendering::render_rgb8_page_with_budget_evidence,
+         warnings,
+-    )
++    )?;
++    let page = doc.get_page_info(page_index)?;
++    let media = page.media_box;
++    eprintln!(
++        "probe5708_render_scale page={} width={} height={} dpi={} media_width_mpt={} media_height_mpt={} budget_clamped={}",
++        page_index + 1,
++        rendered.width,
++        rendered.height,
++        dpi.actual,
++        (media.width.abs() * 1000.0).round() as u64,
++        (media.height.abs() * 1000.0).round() as u64,
++        u8::from(dpi.budget_clamped)
++    );
++    Ok((rendered, dpi))
+ }
+
+ /// Planned pixel dimensions of the raster the OCR route would allocate for `page_index`,

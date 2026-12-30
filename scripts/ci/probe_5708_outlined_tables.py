@@ -94,19 +94,38 @@ def probe(cli: Path, pdf: Path, name: str) -> None:
         "mixed": r"supplied_layout=[01] rendered_pages=[0-9]+",
         "batch": r"detached=[01] content=[01]",
         "render": r"pdf_rotate=[0-9]+ crop_used=0 zero_origin=[01]",
+        "render_scale": (
+            r"page=[0-9]+ width=[0-9]+ height=[0-9]+ dpi=[0-9]+ "
+            r"media_width_mpt=[0-9]+ media_height_mpt=[0-9]+ budget_clamped=[01]"
+        ),
+        "prepare": (
+            r"raw_width=[0-9]+ raw_height=[0-9]+ prepared_width=[0-9]+ prepared_height=[0-9]+ dpi=[0-9]+ "
+            r"apply_pix=[01] resize_meta=[01] resize_skipped=[01] resize_ok=[01] scale_million=[0-9]+"
+        ),
+        "deskew_route": r"enabled=[01] binary=[01] measured=[01] attempted=[01] success=[01] rotated=[01]",
+        "assignment": (
+            r"pix=[01] input_width=[0-9]+ input_height=[0-9]+ "
+            r"assigned_width=[0-9]+ assigned_height=[0-9]+ depth=[0-9]+"
+        ),
+        "tsv": r"first_table=[01] script_outcome=[01] script_table=[01] segmentation_merged=[01] vertical=[01] stopped=[01]",
+        "cache": r"enabled=[01] reused=[01] stopped=[01]",
+        "table_stop": r"skipped=[01] stopped=[01] recognition_turned=[01]",
+        "segmentation_retry": r"candidate=1",
         "clusters": r"merged=[01] count=[0-9]+",
         "region": r"merged=[01] index=[0-9]+ words=[0-9]+ a=[0-9]+ b=[0-9]+ prose=[0-9]+",
         "ocr": r"scan=[01] words=[0-9]+ oriented=[01] regions=[0-9]+",
     }
-    observed = set()
+    observed: dict[str, list[dict[str, int]]] = {}
     for line in result.stderr.decode("utf-8", errors="replace").splitlines():
         prefix, _, counts = line.partition(" ")
         stage = prefix.removeprefix("probe5708_")
         if prefix == f"probe5708_{stage}" and stage in patterns and re.fullmatch(patterns[stage], counts):
-            observed.add(stage)
+            metrics = {key: int(value) for key, value in (pair.split("=") for pair in counts.split())}
+            observed.setdefault(stage, []).append(metrics)
             print(f"probe5708_{stage} case={name} {counts}")  # noqa: T201
-    if not {"native", "ocr", "grids", "frame"} <= observed:
+    if not {"native", "ocr", "grids", "frame"} <= observed.keys():
         raise RuntimeError("required stage receipts are missing")
+    check_scale(name, observed)
     data = json.loads(result.stdout)["result"]
     if isinstance(data, list):
         [data] = data
@@ -117,6 +136,54 @@ def probe(cli: Path, pdf: Path, name: str) -> None:
     inside = sum(any(tokens(line) in table for table in cells) for line in PROSE)
     outside_count = sum(tokens(line) in outside for line in PROSE)
     print(f"probe5708 case={name} tables={len(tables)} shapes={shaped} prose_in={inside} prose_out={outside_count}")  # noqa: T201
+
+
+def check_scale(name: str, observed: dict[str, list[dict[str, int]]]) -> None:
+    def one(stage: str) -> dict[str, int]:
+        rows = observed.get(stage, [])
+        if len(rows) != 1:
+            raise RuntimeError(f"expected one {stage} receipt, got {len(rows)}")
+        return rows[0]
+
+    render, raster, prep = one("render"), one("render_scale"), one("prepare")
+    frame, batch, assigned = one("frame"), one("batch"), one("assignment")
+    read, cache, table_stop = one("tsv"), one("cache"), one("table_stop")
+    ocr = one("ocr")
+    render_map = (
+        render == {"pdf_rotate": 0, "crop_used": 0, "zero_origin": 1}
+        and batch == {"detached": 0, "content": 1}
+        and frame["raw_rgb"] == 1
+        and (raster["width"], raster["height"]) == (prep["raw_width"], prep["raw_height"])
+        and min(raster[key] for key in ("dpi", "media_width_mpt", "media_height_mpt")) > 0
+        and all(
+            abs(raster[axis] * 72_000 - raster[f"media_{axis}_mpt"] * raster["dpi"]) <= 72_000
+            for axis in ("width", "height")
+        )
+    )
+    if assigned["pix"]:
+        deskew = one("deskew_route")
+        no_deskew_turn = deskew["rotated"] == 0 and (
+            deskew["enabled"] == 0
+            or deskew["binary"] == 0
+            or (deskew["attempted"] == 0 and deskew["measured"] == 1)
+            or (deskew["attempted"] == 1 and deskew["success"] == 1)
+        )
+    else:
+        no_deskew_turn = prep["apply_pix"] == 0 and not observed.get("deskew_route")
+    ocr_scale = (
+        no_deskew_turn
+        and frame["rotate"] == frame["rotate_unavailable"] == frame["rotate_failed"] == 0
+        and prep["resize_ok"] == 1
+        and all(prep[f"prepared_{axis}"] == assigned[f"input_{axis}"] == assigned[f"assigned_{axis}"]
+                for axis in ("width", "height"))
+    )
+    primary = (
+        read["first_table"] == frame["primary_tsv"] == 1
+        and read["script_table"] == read["segmentation_merged"] == read["vertical"] == read["stopped"] == 0
+        and cache["reused"] == cache["stopped"] == table_stop["stopped"] == table_stop["skipped"] == 0
+        and ocr["oriented"] == table_stop["recognition_turned"] == 0
+    )
+    print(f"probe5708_scale case={name} render_map={int(render_map)} ocr_scale={int(ocr_scale)} primary={int(primary)}")  # noqa: T201
 
 
 def main() -> None:

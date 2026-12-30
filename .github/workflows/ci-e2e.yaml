@@ -8,6 +8,7 @@ permissions:
 
 jobs:
   compare:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5708-outline-frame-scale'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -22,15 +23,22 @@ jobs:
           set -euo pipefail
           product=67af8f53bbde6849c805327c5bf4ff015b53b610
           git merge-base --is-ancestor "$product" HEAD
+          git cat-file commit "$product" | grep '^gpgsig ' > /dev/null
           git diff --quiet "$product" HEAD -- . \
             ':(exclude).github/workflows/ci-e2e.yaml' \
             ':(exclude)scripts/ci/probe_5708_outlined_tables.py' \
             ':(exclude)5708-table-receipts.patch' \
-            ':(exclude)5708-native-rule-receipt.patch'
-          git apply --check 5708-native-rule-receipt.patch
-          git apply 5708-native-rule-receipt.patch
-          git apply --check 5708-table-receipts.patch
-          git apply 5708-table-receipts.patch
+            ':(exclude)5708-native-rule-receipt.patch' \
+            ':(exclude)5708-scale-receipts.patch'
+          projection=$(mktemp -d "$RUNNER_TEMP/outlined-pdf-projection.XXXXXX")
+          trap 'rm -f -- "$projection/index"; rmdir -- "$projection"' EXIT
+          GIT_INDEX_FILE="$projection/index" git read-tree "$product"
+          for patch in 5708-native-rule-receipt.patch 5708-table-receipts.patch 5708-scale-receipts.patch; do
+            GIT_INDEX_FILE="$projection/index" git apply --cached "$patch"
+            git apply --check "$patch"
+            git apply "$patch"
+          done
+          test "$(GIT_INDEX_FILE="$projection/index" git write-tree)" = a8bf1af618612139bcef926694260e7bf9134637
 
       - uses: xberg-io/actions/setup-rust@v1
         with:
@@ -79,3 +87,7 @@ jobs:
           grep -qx 'probe5708 case=wide tables=2 shapes=1 prose_in=5 prose_out=0' "$RUNNER_TEMP/outlined-pdf-counts"
           grep -qx 'probe5708 case=close tables=1 shapes=0 prose_in=5 prose_out=0' "$RUNNER_TEMP/outlined-pdf-counts"
           grep -E '^probe5708_(native|clusters|region|ocr|grids|frame|deskew|mixed|batch|render) case=(wide|close)( [a-z_]+=[0-9]+)+$' "$RUNNER_TEMP/outlined-pdf-counts"
+          for fixture in wide close; do
+            test "$(grep -cE "^probe5708_scale case=$fixture render_map=[01] ocr_scale=[01] primary=[01]$" "$RUNNER_TEMP/outlined-pdf-counts")" = 1
+          done
+          grep -E '^probe5708_(render_scale|prepare|deskew_route|assignment|tsv|cache|table_stop|segmentation_retry|scale) case=(wide|close)( [a-z_]+=[0-9]+)+$' "$RUNNER_TEMP/outlined-pdf-counts"
