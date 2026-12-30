@@ -744,7 +744,6 @@ api = [
     "dep:moka",
     "dep:serde_toon_format",
     "dep:tower-http",
-    "dep:urlencoding",
     "dep:utoipa",
     "dep:uuid",
     "tokio-runtime",
@@ -754,7 +753,7 @@ api = [
 ]
 # The OpenWebUI and docling-serve compatible routes (`/process`, `/v1/*`). Left out of `full` and
 # `server`: the bindings do not serve. The CLI `all` feature and the published CLI builds enable it. ~keep
-api-compat = ["api"]
+api-compat = ["api", "dep:urlencoding"]
 mcp = ["api-types", "tower-service", "dep:rmcp", "dep:serde_toon_format", "tokio-runtime"]
 mcp-http = ["mcp", "api"]
 
