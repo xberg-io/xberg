@@ -20,7 +20,7 @@ only (2) would pass on a copy that is simply missing the newest release. The
 drift this exists to prevent lived in the gap between them.
 
 Frontmatter and the intro preamble differ by design and are not compared. The
-same check and --fix cover the 1.0-1.2 archive; release bodies retain their exact
+same check and --fix cover the versioned archives; release bodies retain their exact
 line endings and final newline.
 
 Run from the repository root:
@@ -42,6 +42,8 @@ DOCS_CHANGELOG = Path("docs-site/src/content/docs/changelog.md")
 CHANGELOG_PAIRS = (
     (REPO_CHANGELOG, DOCS_CHANGELOG),
     (Path("CHANGELOG-1.0-1.2.md"), DOCS_CHANGELOG.with_name("changelog-1.0-1.2.md")),
+    (Path("CHANGELOG-1.4-1.5.md"), DOCS_CHANGELOG.with_name("changelog-1.4-1.5.md")),
+    (Path("CHANGELOG-1.3.md"), DOCS_CHANGELOG.with_name("changelog-1.3.md")),
 )
 
 # `Unreleased` counts as a section: it is published to the docs site like any other, and
