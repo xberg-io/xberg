@@ -1103,9 +1103,17 @@ mod tests {
         words.chunks(8).map(|row| row.join(" ")).collect()
     }
 
-    /// Whether `count` words in rows of fifty are matched, each with the box of `place` in the read and in
-    /// the layer.
-    fn is_matched(count: usize, word: impl Fn(usize) -> String, place: impl Fn(usize) -> Extent) -> bool {
+    /// A way to find the copy of each word of a read, or nothing for too much work.
+    type Matching = fn(&[runs::ReadWord<'_>], &[&LayerWord]) -> Option<Vec<Option<usize>>>;
+
+    /// Whether `matching` ends for `count` words in rows of fifty, each with the box of `place` in the read
+    /// and in the layer.
+    fn is_matched(
+        matching: Matching,
+        count: usize,
+        word: impl Fn(usize) -> String,
+        place: impl Fn(usize) -> Extent,
+    ) -> bool {
         let layer: Vec<LayerWord> = (0..count)
             .map(|index| LayerWord {
                 key: word(index),
@@ -1124,27 +1132,44 @@ mod tests {
             })
             .collect();
         let copies: Vec<&LayerWord> = layer.iter().collect();
-        runs::copies_of(&read, &copies).is_some()
+        matching(&read, &copies).is_some()
+    }
+
+    /// The box of a word that no other word of the page overlaps.
+    fn apart(index: usize) -> Extent {
+        let (left, top) = ((index % 50) as f64, (index / 50) as f64);
+        [left + 0.1, top + 0.1, left + 0.9, top + 0.9]
     }
 
     /// Without the count of one kind of work, one of these reads is matched.
     #[test]
     fn a_read_with_too_many_equal_words_is_not_matched() {
-        let apart = |index: usize| -> Extent {
-            let (left, top) = ((index % 50) as f64, (index / 50) as f64);
-            [left + 0.1, top + 0.1, left + 0.9, top + 0.9]
-        };
+        let in_runs = runs::copies_of;
         let one_box = |_: usize| -> Extent { [0.1, 0.1, 0.9, 0.9] };
         let total = |_: usize| "total".to_string();
         let of_twenty_signs = |index: usize| ["%", "$", "+", "<", ">"][index % 5].repeat(index / 5 % 4 + 1);
-        assert!(is_matched(800, total, apart), "a table with 800 equal values");
-        assert!(is_matched(800, total, one_box), "800 equal words in one box");
-        assert!(!is_matched(5_000, total, apart), "the pairs of a word and a copy");
-        assert!(!is_matched(2_000, total, one_box), "the steps back over a run");
+        assert!(is_matched(in_runs, 800, total, apart), "a table with 800 equal values");
+        assert!(is_matched(in_runs, 800, total, one_box), "800 equal words in one box");
         assert!(
-            !is_matched(8_000, of_twenty_signs, apart),
+            !is_matched(in_runs, 5_000, total, apart),
+            "the pairs of a word and a copy"
+        );
+        assert!(!is_matched(in_runs, 2_000, total, one_box), "the steps back over a run");
+        assert!(
+            !is_matched(in_runs, 8_000, of_twenty_signs, apart),
             "the pairs that can follow each other"
         );
+    }
+
+    /// The matching by the boxes of whole lines has the same limit on the pairs of a word and a copy.
+    #[test]
+    fn a_read_in_line_boxes_with_too_many_equal_words_is_not_matched() {
+        fn in_line_boxes(read: &[runs::ReadWord<'_>], layer: &[&LayerWord]) -> Option<Vec<Option<usize>>> {
+            runs::copies_in_line_boxes_allowed(read, layer, &vec![true; layer.len()])
+        }
+        let total = |_: usize| "total".to_string();
+        assert!(is_matched(in_line_boxes, 800, total, apart), "800 equal values");
+        assert!(!is_matched(in_line_boxes, 5_000, total, apart), "5,000 equal values");
     }
 
     /// The middle of each word lies below its copy, and a read with too many equal words has no runs. Its
@@ -1394,6 +1419,341 @@ mod tests {
             ),
         ] {
             assert_eq!(new_with_third_box(read, &layer, third), new, "{read:?} {third:?}");
+        }
+    }
+
+    /// What `text` adds to a layer that holds `line`, whose one word spans `copy` along the row, when
+    /// the words of `text` span `read`, all in thousandths of the raster.
+    fn new_at(text: &str, line: &str, copy: (u32, u32), read: &[(u32, u32)]) -> String {
+        let (mut layer, printed) = layer(&[line]);
+        layer.under_picture[0].place[0] = f64::from(copy.0) / 1000.0;
+        layer.under_picture[0].place[2] = f64::from(copy.1) / 1000.0;
+        let mut elements = boxes(text);
+        for (element, (left, right)) in elements.iter_mut().zip(read) {
+            element.geometry = OcrBoundingGeometry::Rectangle {
+                left: *left,
+                top: 20,
+                width: right - left,
+                height: 60,
+            };
+        }
+        new_text(text, &elements, &layer, &printed)
+    }
+
+    /// What `text`, read as one line box that spans `read` along the row, adds to a layer that holds
+    /// `line`, whose first word spans `copy`, all in thousandths of the raster.
+    fn new_in_line_box(text: &str, line: &str, copy: (u32, u32), read: (u32, u32)) -> String {
+        let (mut layer, printed) = layer(&[line]);
+        layer.under_picture[0].place[0] = f64::from(copy.0) / 1000.0;
+        layer.under_picture[0].place[2] = f64::from(copy.1) / 1000.0;
+        let geometry = OcrBoundingGeometry::Rectangle {
+            left: read.0,
+            top: 20,
+            width: read.1 - read.0,
+            height: 60,
+        };
+        let element =
+            OcrElement::new(text, geometry, OcrConfidence::from_tesseract(95.0)).with_level(OcrElementLevel::Line);
+        new_text(text, &[element], &layer, &printed)
+    }
+
+    #[test]
+    fn a_word_that_barely_overlaps_a_copy_is_new() {
+        for token in ["40", "1", "<", "%", "$", "the"] {
+            assert_eq!(new_at(token, token, (366, 391), &[(390, 415)]), token);
+            assert_eq!(new_at(token, token, (366, 391), &[(342, 367)]), token);
+        }
+        // The layer's own print is misread, and an equal value stands beside it.
+        assert_eq!(new_at("4O 40", "40", (366, 400), &[(366, 391), (395, 420)]), "4O 40");
+        assert_eq!(new_at("4O 40", "40", (366, 400), &[(366, 391), (390, 415)]), "4O 40");
+        assert_eq!(new_in_line_box("Total 40", "40", (366, 400), (390, 415)), "Total 40");
+        assert_eq!(new_in_line_box("Total 40", "40", (495, 520), (100, 500)), "Total 40");
+    }
+
+    #[test]
+    fn a_line_box_that_overlaps_a_narrow_copy_in_part_is_that_copy() {
+        assert_eq!(new_in_line_box("Total 40", "40", (485, 525), (100, 500)), "Total");
+        assert_eq!(new_in_line_box("40", "40", (485, 525), (100, 500)), "40");
+        assert_eq!(new_in_line_box("B(I);", "B(I)", (366, 391), (381, 420)), "");
+    }
+
+    /// Boxes of equal width, on each side of the least share of a quarter.
+    #[test]
+    fn a_read_is_its_copy_from_a_quarter_of_the_narrower_box() {
+        assert_eq!(new_at("B(I)", "B(I)", (400, 500), &[(474, 574)]), "");
+        assert_eq!(new_at("B(I)", "B(I)", (400, 500), &[(476, 576)]), "B(I)");
+        assert_eq!(new_at("B(I)", "B(I)", (400, 500), &[(326, 426)]), "");
+        assert_eq!(new_at("B(I)", "B(I)", (400, 500), &[(324, 424)]), "B(I)");
+        assert_eq!(new_at("40", "40", (400, 500), &[(474, 574)]), "40");
+        assert_eq!(new_at("40", "40", (400, 500), &[(326, 426)]), "40");
+    }
+
+    /// A box with no width shares no part of the row with another box.
+    #[test]
+    fn a_box_with_no_width_is_no_copy() {
+        assert_eq!(new_at("40", "40", (380, 380), &[(366, 391)]), "40");
+        assert_eq!(new_at("40", "40", (366, 391), &[(380, 380)]), "40");
+    }
+
+    /// The boxes of `B(I)` as measured on a public page: they share little more than a quarter of
+    /// the narrower one.
+    #[test]
+    fn a_wide_read_box_that_shares_a_part_of_its_copy_is_that_copy() {
+        assert_eq!(new_at("B(I);", "B(I)", (54, 417), &[(314, 963)]), "");
+    }
+
+    /// The layer can give a word narrower than the print, so that neither box holds the middle of the
+    /// other.
+    #[test]
+    fn a_read_whose_box_overlaps_its_copy_is_that_copy() {
+        assert_eq!(new_at("B(I);", "B(I)", (366, 391), &[(381, 420)]), "");
+        assert_eq!(new_at("B(I);", "B(I)", (381, 420), &[(366, 391)]), "");
+    }
+
+    #[test]
+    fn a_word_beside_its_copy_does_not_take_its_place() {
+        // The boxes only touch.
+        assert_eq!(new_at("40", "40", (366, 391), &[(391, 416)]), "40");
+        assert_eq!(new_at("40", "40", (391, 416), &[(366, 391)]), "40");
+        // The layer holds one of two equal words that stand close together.
+        assert_eq!(new_at("40 40", "40", (366, 391), &[(366, 391), (391, 416)]), "40");
+        assert_eq!(new_at("40 40", "40", (366, 391), &[(366, 391), (390, 415)]), "40");
+        assert_eq!(new_at("40 40", "40", (390, 415), &[(366, 391), (390, 415)]), "40");
+    }
+
+    /// What `text` adds to a layer that holds `line`, when word `i` of the layer spans `copies[i]`
+    /// along the row and word `i` of `text` spans `read[i]`, all in thousandths of the raster. With
+    /// `in_line_boxes`, each word of `text` is a line of its own with one box.
+    fn new_in_row(text: &str, line: &str, copies: &[(u32, u32)], read: &[(u32, u32)], in_line_boxes: bool) -> String {
+        let (mut layer, printed) = layer(&[line]);
+        for (word, copy) in layer.under_picture.iter_mut().zip(copies) {
+            word.place[0] = f64::from(copy.0) / 1000.0;
+            word.place[2] = f64::from(copy.1) / 1000.0;
+        }
+        let mut elements = boxes(text);
+        for (element, (left, right)) in elements.iter_mut().zip(read) {
+            element.geometry = OcrBoundingGeometry::Rectangle {
+                left: *left,
+                top: 20,
+                width: right - left,
+                height: 60,
+            };
+            if in_line_boxes {
+                element.level = OcrElementLevel::Line;
+            }
+        }
+        let text = if in_line_boxes {
+            text.replace(' ', "\n")
+        } else {
+            text.to_string()
+        };
+        new_text(&text, &elements, &layer, &printed).replace('\n', " ")
+    }
+
+    /// The print of the word of the layer is read in another way, and an equal word beside it shares
+    /// a part of the box of the layer. The misread shares more of that box, so the word is new. A value
+    /// needs no such look: it is a copy only at the middle of a box.
+    #[test]
+    fn a_word_beside_the_misread_print_of_a_copy_is_new() {
+        for in_line_boxes in [false, true] {
+            let new = |text: &str, copy: (u32, u32), read: &[(u32, u32)]| {
+                new_in_row(text, "Total", &[copy], read, in_line_boxes)
+            };
+            assert_eq!(new("Tota1 Total", (366, 400), &[(366, 391), (390, 415)]), "Tota1 Total");
+            assert_eq!(new("Total Tota1", (390, 424), &[(375, 400), (399, 424)]), "Total Tota1");
+            // A misread can have another length.
+            assert_eq!(new("Tot Total", (366, 400), &[(366, 391), (390, 415)]), "Tot Total");
+        }
+    }
+
+    /// The same in a raster whose rows run down.
+    #[test]
+    fn a_word_beside_the_misread_print_of_a_copy_is_new_in_rows_that_run_down() {
+        for in_line_boxes in [false, true] {
+            let (mut layer, printed) = layer(&["Total"]);
+            layer.under_picture[0].place = [0.02, 0.366, 0.08, 0.4];
+            layer.under_picture[0].along = 1;
+            let mut elements = boxes("Tota1 Total");
+            for (element, top) in elements.iter_mut().zip([366, 390]) {
+                element.geometry = OcrBoundingGeometry::Rectangle {
+                    left: 20,
+                    top,
+                    width: 60,
+                    height: 25,
+                };
+                if in_line_boxes {
+                    element.level = OcrElementLevel::Line;
+                }
+            }
+            let text = if in_line_boxes { "Tota1\nTotal" } else { "Tota1 Total" };
+            assert_eq!(
+                new_text(text, &elements, &layer, &printed).replace('\n', " "),
+                "Tota1 Total"
+            );
+        }
+    }
+
+    /// A read over a part of the word of the layer does not take the word from its own read, which
+    /// shares more of it.
+    #[test]
+    fn a_stray_read_that_shares_less_of_a_copy_than_its_word_changes_nothing() {
+        for in_line_boxes in [false, true] {
+            for stray in ["l", "1", "x"] {
+                let text = format!("{stray} B(I);");
+                let new = new_in_row(&text, "B(I)", &[(366, 391)], &[(375, 382), (381, 420)], in_line_boxes);
+                assert_eq!(new, stray);
+            }
+        }
+    }
+
+    /// A read at the middle of the word of the layer that shares as much of it as the equal word does
+    /// not take the word from its own read: only a larger share does.
+    #[test]
+    fn a_stray_read_that_shares_as_much_of_a_copy_as_its_word_changes_nothing() {
+        for in_line_boxes in [false, true] {
+            let new = new_in_row(
+                "Total xx",
+                "Total",
+                &[(250, 750)],
+                &[(0, 375), (375, 500)],
+                in_line_boxes,
+            );
+            assert_eq!(new, "xx");
+        }
+    }
+
+    /// A sign over one end of a wide word of the layer shares a little more of it than its own read,
+    /// which lies off the layer by most of the word. The sign does not reach the middle of the word of
+    /// the layer, so it is not the print of that word.
+    #[test]
+    fn a_sign_over_one_end_of_a_copy_leaves_it_to_its_word() {
+        for in_line_boxes in [false, true] {
+            let new = new_in_row("- B(I);", "B(I)", &[(54, 417)], &[(53, 159), (314, 963)], in_line_boxes);
+            assert!(!new.contains("B(I)"), "{new}");
+        }
+    }
+
+    /// A line of three words lies off its copies by most of a row, and its first word lies over the
+    /// word `delta` of the next row of the layer. That word has its copy through the run, so the layer
+    /// does not lack it, and the read of `delta` keeps its copy.
+    #[test]
+    fn a_word_of_a_run_over_a_copy_leaves_it_to_its_word() {
+        let (mut layer, printed) = layer(&["alpha beta gamma", "delta"]);
+        layer.under_picture[3].place[2] = 0.08;
+        let text = "alpha beta gamma\ndelta";
+        let mut elements = boxes(text);
+        for (element, (left, top)) in elements.iter_mut().zip([(20, 85), (120, 85), (220, 85), (60, 120)]) {
+            element.geometry = OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width: 60,
+                height: 60,
+            };
+        }
+        assert_eq!(new_text(text, &elements, &layer, &printed), "");
+    }
+
+    /// A read in another row shares nothing of the word of the layer, however much of the row it spans.
+    #[test]
+    fn a_read_in_another_row_leaves_a_copy_to_its_word() {
+        let (mut layer, printed) = layer(&["B(I)"]);
+        layer.under_picture[0].place[0] = 0.366;
+        layer.under_picture[0].place[2] = 0.391;
+        let mut elements = boxes("l B(I);");
+        for (element, (left, top, width)) in elements.iter_mut().zip([(366, 220, 25), (381, 20, 39)]) {
+            element.geometry = OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width,
+                height: 60,
+            };
+        }
+        assert_eq!(new_text("l B(I);", &elements, &layer, &printed), "l");
+    }
+
+    /// A word at the middle of its copy is at its copy, whatever else the picture holds there. So is
+    /// a word whose own middle lies in its copy, and a word that only holds the middle of its copy.
+    #[test]
+    fn a_word_at_the_middle_of_its_copy_keeps_it_beside_a_wider_read() {
+        for in_line_boxes in [false, true] {
+            for (copy, read) in [
+                ((366, 466), [(366, 440), (400, 425)]),
+                ((366, 466), [(366, 440), (370, 395)]),
+                ((366, 400), [(366, 400), (380, 480)]),
+            ] {
+                let new = new_in_row("xx 40", "40", &[copy], &read, in_line_boxes);
+                assert_eq!(new, "xx", "{copy:?} {read:?}");
+            }
+        }
+    }
+
+    /// The word that shares more of a moved word of the layer is the next word of the line. The layer
+    /// holds that word at its own place, so it is no misread of the word before it.
+    #[test]
+    fn a_short_line_that_lies_off_its_copy_by_most_of_a_word_is_not_repeated() {
+        let read = [(100, 160), (164, 224)];
+        for in_line_boxes in [false, true] {
+            for by in [36, 42, 45] {
+                let copies = read.map(|(left, right)| (left + by, right + by));
+                for text in ["Annual Report", "to to"] {
+                    assert_eq!(
+                        new_in_row(text, text, &copies, &read, in_line_boxes),
+                        "",
+                        "{text} by {by}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The looks at the words that the layer lacks are work of the matching.
+    #[test]
+    fn a_read_with_too_many_words_that_the_layer_lacks_is_not_matched() {
+        // Each word lies off its copy by 0.6 of its width, and as many other words have no copy. The
+        // names hold no digit: a value is a copy only at the middle of a box.
+        let name = |first: char, index: usize| {
+            let digits = index.to_string();
+            std::iter::once(first)
+                .chain(digits.bytes().map(|digit| char::from(digit + 49)))
+                .collect::<String>()
+        };
+        let is_matched = |count: usize, in_line_boxes: bool| {
+            let layer: Vec<LayerWord> = (0..count)
+                .map(|index| {
+                    let [left, top, right, bottom] = apart(index);
+                    LayerWord {
+                        key: name('w', index),
+                        place: [left + 0.48, top, right + 0.48, bottom],
+                        along: 0,
+                        line: index / 50,
+                        on_page: index,
+                    }
+                })
+                .collect();
+            let new: Vec<String> = (0..count).map(|index| name('n', index)).collect();
+            let held = layer.iter().enumerate().map(|(index, word)| runs::ReadWord {
+                key: &word.key,
+                place: apart(index),
+                line: None,
+            });
+            let lacked = new.iter().enumerate().map(|(index, key)| runs::ReadWord {
+                key,
+                place: apart(count + index),
+                line: None,
+            });
+            let read: Vec<runs::ReadWord<'_>> = held.chain(lacked).collect();
+            let copies: Vec<&LayerWord> = layer.iter().collect();
+            let allowed = vec![true; copies.len()];
+            let found = if in_line_boxes {
+                runs::copies_in_line_boxes_allowed(&read, &copies, &allowed)
+            } else {
+                runs::copies_of_allowed(&read, &copies, &allowed)
+            };
+            found.map(|found| found.iter().flatten().count())
+        };
+        for in_line_boxes in [false, true] {
+            assert_eq!(is_matched(1_000, in_line_boxes), Some(1_000));
+            assert_eq!(is_matched(5_000, in_line_boxes), None);
         }
     }
 

@@ -11,8 +11,16 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("check-changelog-sync.py").resolve()
 DOCS = Path("docs-site/src/content/docs")
-CURRENT = b"## [Unreleased]\n\nNext.\n\n## [1.3.0] - 2026-09-28\n\nCurrent.\n\n"
+CURRENT = b"## [Unreleased]\n\nNext.\n\n## [2.0.0] - 2026-12-30\n\nCurrent.\n\n"
 HISTORY = b"## [1.2.9] - 2026-09-24\n\nOlder [link](https://example.org).\n\n## [1.0.0]\n\nFirst.\n"
+V1_3_HISTORY = b"## [1.3.10] - 2026-10-13\n\nEarlier.\n\n## [1.3.0] - 2026-09-28\n\nFirst 1.3 release.\n"
+V1_4_TO_1_5_HISTORY = b"## [1.5.5] - 2026-11-30\n\nRecent.\n\n## [1.4.0] - 2026-11-13\n\nFirst 1.4 release.\n"
+PAIRS = (
+    ("CHANGELOG.md", CURRENT),
+    ("CHANGELOG-1.0-1.2.md", HISTORY),
+    ("CHANGELOG-1.4-1.5.md", V1_4_TO_1_5_HISTORY),
+    ("CHANGELOG-1.3.md", V1_3_HISTORY),
+)
 
 
 class ChangelogSyncTests(unittest.TestCase):
@@ -21,7 +29,7 @@ class ChangelogSyncTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         (self.root / DOCS).mkdir(parents=True)
-        for name, sections in (("CHANGELOG.md", CURRENT), ("CHANGELOG-1.0-1.2.md", HISTORY)):
+        for name, sections in PAIRS:
             self.path(name).write_bytes(b"# Changelog\n\n" + sections)
             self.path(name, docs=True).write_bytes(b"---\ntitle: Changelog\n---\n\n" + sections)
 
@@ -33,10 +41,10 @@ class ChangelogSyncTests(unittest.TestCase):
             [sys.executable, str(SCRIPT), *args], cwd=self.root, text=True, capture_output=True, check=False
         )
 
-    def test_should_check_both_current_and_archived_sections(self) -> None:
+    def test_should_check_current_and_all_archived_sections(self) -> None:
         result = self.run_gate()
         assert result.returncode == 0, result.stderr
-        assert result.stdout.count("all 2 release sections") == 2, result.stdout
+        assert result.stdout.count("all 2 release sections") == len(PAIRS), result.stdout
 
     def test_should_reject_missing_archive_on_either_side(self) -> None:
         for docs in (False, True):
@@ -71,15 +79,15 @@ class ChangelogSyncTests(unittest.TestCase):
         self.path("CHANGELOG.md", docs=True).write_bytes(CURRENT.replace(b"Current", b"Wrong"))
         result = self.run_gate()
         assert result.returncode == 1
-        assert "[1.3.0] section differs" in result.stderr
+        assert "[2.0.0] section differs" in result.stderr
 
-    def test_should_sync_both_pairs_exactly_preserving_preambles_and_idempotence(self) -> None:
-        for name in ("CHANGELOG.md", "CHANGELOG-1.0-1.2.md"):
+    def test_should_sync_all_pairs_exactly_preserving_preambles_and_idempotence(self) -> None:
+        for name, _ in PAIRS:
             self.path(name, docs=True).write_bytes(b"Unique preamble\r\n\r\n## [Unreleased]\n\nStale.\n")
         result = self.run_gate("--fix")
         assert result.returncode == 0, result.stderr
-        expected = [b"Unique preamble\r\n\r\n" + body for body in (CURRENT, HISTORY)]
-        paths = [self.path(name, docs=True) for name in ("CHANGELOG.md", "CHANGELOG-1.0-1.2.md")]
+        expected = [b"Unique preamble\r\n\r\n" + body for _, body in PAIRS]
+        paths = [self.path(name, docs=True) for name, _ in PAIRS]
         assert [path.read_bytes() for path in paths] == expected
         assert self.run_gate("--fix").returncode == 0
         assert [path.read_bytes() for path in paths] == expected
@@ -93,27 +101,36 @@ class ChangelogSyncTests(unittest.TestCase):
 
 
 class ArchiveNavigationTests(unittest.TestCase):
-    def test_should_pin_the_docs_archive_route_used_by_its_links(self) -> None:
-        archive = SCRIPT.parents[2] / DOCS / "changelog-1.0-1.2.md"
-        frontmatter = archive.read_text().split("---", 2)[1]
-        assert "slug: changelog-1.0-1.2" in frontmatter.splitlines()
-
     def test_should_preserve_full_dated_heading_ids_and_archive_destinations(self) -> None:
         root = SCRIPT.parents[2]
-        for current, archive, destination in (
-            (root / "CHANGELOG.md", root / "CHANGELOG-1.0-1.2.md", "CHANGELOG-1.0-1.2.md"),
-            (root / DOCS / "changelog.md", root / DOCS / "changelog-1.0-1.2.md", "/changelog-1.0-1.2/"),
+        for versions, newest in (
+            ("1.0-1.2", ("[1.2.9] - 2026-09-24", "1.2.9", " - 2026-09-24")),
+            ("1.4-1.5", ("[1.5.5] - 2026-11-30", "1.5.5", " - 2026-11-30")),
+            ("1.3", ("[1.3.10] - 2026-10-13", "1.3.10", " - 2026-10-13")),
         ):
-            with self.subTest(current=current):
-                headings = re.findall(r"^## (\[([\d.]+)\](.*))$", archive.read_text(), re.MULTILINE)
-                assert headings, "the archive must contain release headings"
-                assert headings[0] == ("[1.2.9] - 2026-09-24", "1.2.9", " - 2026-09-24")
-                index = re.findall(r"^### .*", current.read_text(), re.MULTILINE)[: len(headings)]
-                expected = []
-                for title, version, date in headings:
-                    fragment = re.sub(r"[^a-z0-9 -]", "", title.lower()).replace(" ", "-")
-                    expected.append(f"### [{version}]({destination}#{fragment}){date}")
-                assert index == expected, (current, index, expected)
+            repo_name = f"CHANGELOG-{versions}.md"
+            slug = f"changelog-{versions}"
+            docs_archive = root / DOCS / f"{slug}.md"
+            frontmatter = docs_archive.read_text().split("---", 2)[1]
+            assert f"slug: {slug}" in frontmatter.splitlines()
+
+            for current, archive, destination in (
+                (root / "CHANGELOG.md", root / repo_name, repo_name),
+                (root / DOCS / "changelog.md", docs_archive, f"/{slug}/"),
+            ):
+                with self.subTest(current=current, archive=archive):
+                    headings = re.findall(r"^## (\[([\d.]+)\](.*))$", archive.read_text(), re.MULTILINE)
+                    assert headings, "the archive must contain release headings"
+                    assert headings[0] == newest
+                    preamble = re.split(r"^## \[", current.read_text(), maxsplit=1, flags=re.MULTILINE)[0]
+                    label = f"Versions {versions}" if "-" in versions else f"Version {versions}"
+                    assert f"[{label}]({destination})" in preamble
+                    index = re.findall(rf"^### .*\({re.escape(destination)}#.*$", preamble, re.MULTILINE)
+                    expected = []
+                    for title, version, date in headings:
+                        fragment = re.sub(r"[^a-z0-9 -]", "", title.lower()).replace(" ", "-")
+                        expected.append(f"### [{version}]({destination}#{fragment}){date}")
+                    assert index == expected, (current, index, expected)
 
 
 if __name__ == "__main__":

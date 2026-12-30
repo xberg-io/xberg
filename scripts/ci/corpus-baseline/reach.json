@@ -40,10 +40,11 @@
     "CHANGELOG-1.0-1.2.md"
   ],
   "ledger": "crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv",
-  "containers": ["archive", "email", "ppt"],
+  "containers": ["archive", "email", "mbox", "ppt"],
   "extractors": {
     "crates/xberg/src/extractors/archive": "own",
     "crates/xberg/src/extractors/asciidoc": "own",
+    "crates/xberg/src/extractors/ass": "own",
     "crates/xberg/src/extractors/bibtex": "own",
     "crates/xberg/src/extractors/citation": "own",
     "crates/xberg/src/extractors/code": "own",
@@ -74,6 +75,7 @@
     "crates/xberg/src/extractors/kmz": "own",
     "crates/xberg/src/extractors/latex": "own",
     "crates/xberg/src/extractors/markdown": "own",
+    "crates/xberg/src/extractors/mbox": "own",
     "crates/xberg/src/extractors/mdx": "own",
     "crates/xberg/src/extractors/mhtml": "own",
     "crates/xberg/src/extractors/odp": "own",

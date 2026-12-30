@@ -58,7 +58,7 @@ fn warming_an_embedding_preset_downloads_and_reuses_it() {
     });
 }
 
-#[cfg(all(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(feature = "static-embeddings")]
 #[test]
 #[ignore = "network: downloads the preset from Hugging Face into an empty cache"]
 fn warming_a_static_embedding_preset_downloads_and_reuses_it() {
@@ -75,6 +75,20 @@ fn warming_a_static_embedding_preset_downloads_and_reuses_it() {
     assert_warm_downloads_and_reuses(root.path(), ModelFamily::Embedding, &preset.model_file, || {
         warm(WarmTarget::Embedding(&config))
     });
+}
+
+#[cfg(all(feature = "static-embeddings", not(feature = "embeddings")))]
+#[test]
+fn warming_an_onnx_preset_without_onnx_returns_missing_dependency() {
+    let config = crate::core::config::EmbeddingConfig {
+        model: crate::core::config::EmbeddingModelType::Preset { name: "fast".into() },
+        ..Default::default()
+    };
+
+    assert!(matches!(
+        warm(WarmTarget::Embedding(&config)),
+        Err(crate::XbergError::MissingDependency(_))
+    ));
 }
 
 #[cfg(feature = "reranker")]
