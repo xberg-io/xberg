@@ -4614,7 +4614,7 @@ impl MixedOcrContext<'_> {
                 raster,
             )
             .await?;
-            plan.apply(&mut extraction_result);
+            apply_anchored_source_plan(&mut extraction_result, plan);
         }
         self.record_single_backend_read(
             page_idx,
@@ -10258,6 +10258,15 @@ async fn finish_pipeline_stages(
                 unrecovered_glyphs_on_page_one,
             })
         }
+    }
+}
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn apply_anchored_source_plan(read: &mut crate::types::ExtractedDocument, plan: super::tall_source::AnchoredPlan) {
+    use crate::extractors::pdf::reconcile::span_edit::{ReadSurfaces, apply};
+    apply(ReadSurfaces::of(read), plan.edits);
+    if let Some(error) = plan.read_error.as_ref() {
+        crate::extractors::image::optional_read_failed(&mut read.processing_warnings, "source strips", error);
     }
 }
 
