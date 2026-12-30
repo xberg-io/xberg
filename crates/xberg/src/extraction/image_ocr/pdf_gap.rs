@@ -16,7 +16,7 @@ tokio::task_local! {
 
 enum Capture {
     Empty,
-    One(Published),
+    One(Box<Published>),
     Disabled,
 }
 
@@ -146,7 +146,7 @@ pub(crate) async fn capture<F: Future>(enabled: bool, future: F) -> (F::Output, 
         let result = future.await;
         let captured = PLACEMENT.with(|slot| slot.replace(Capture::Disabled));
         let placement = match captured {
-            Capture::One(published) => published,
+            Capture::One(published) => *published,
             _ => Published::default(),
         };
         (result, placement)
@@ -158,7 +158,7 @@ pub(crate) fn publish(placement: Published) {
     let _ = PLACEMENT.try_with(|slot| {
         let previous = slot.replace(Capture::Disabled);
         if matches!(previous, Capture::Empty) {
-            slot.replace(Capture::One(placement));
+            slot.replace(Capture::One(Box::new(placement)));
         }
     });
 }
