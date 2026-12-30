@@ -1107,6 +1107,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### OCR and layout
 
+- **ocr:** a segmentation retry keeps the first read when reflow changes the order of its body words. Detached list markers may still move ahead of their items, and independent second-read lines remain eligible (#4683).
 - **ocr:** a sideways scanned page with two tables keeps both tables when the two reads together hold more words than one captured read may hold, so a scan lying on its side no longer prints only noise (#5189).
 - **ocr:** a camera photo whose Tesseract read is only one or two stray characters, even with word confidences above 0.30, is still handed to the PaddleOCR fallback, so a receipt no longer loses its text to a two-character first read (#5195).
 
