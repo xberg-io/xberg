@@ -1,6 +1,6 @@
 diff --git a/e2e/java/src/test/java/io/xberg/e2e/OcrCallbackLifecycleTest.java b/e2e/java/src/test/java/io/xberg/e2e/OcrCallbackLifecycleTest.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..e750e46b2554a09978c770dd676bdbb2f658bb8d
+index 0000000000000000000000000000000000000000..c83fbc57fedde1467ec373cf6b034e5235da0b81
 --- /dev/null
 +++ b/e2e/java/src/test/java/io/xberg/e2e/OcrCallbackLifecycleTest.java
 @@ -0,0 +1,160 @@
@@ -20,8 +20,8 @@ index 0000000000000000000000000000000000000000..e750e46b2554a09978c770dd676bdbb2
 +import io.xberg.OcrConfig;
 +import io.xberg.OutputFormat;
 +import io.xberg.PageOrientationHandling;
++import io.xberg.ValidationException;
 +import io.xberg.Xberg;
-+import io.xberg.XbergRsException;
 +import java.awt.Color;
 +import java.awt.image.BufferedImage;
 +import java.io.ByteArrayOutputStream;
@@ -59,9 +59,9 @@ index 0000000000000000000000000000000000000000..e750e46b2554a09978c770dd676bdbb2
 +            Xberg.unregisterOcrBackend(backend.name());
 +        }
 +
-+        var error = assertThrows(XbergRsException.class, () -> Xberg.extract(input, config));
++        var error = assertThrows(ValidationException.class, () -> Xberg.extract(input, config));
 +        assertTrue(
-+                error.getMessage().contains("OCR backend '" + backend.name() + "' not registered"),
++                error.getMessage().contains("Invalid OCR backend '" + backend.name() + "'"),
 +                error::getMessage);
 +        assertEquals(2, backend.calls.get(), "extraction after unregistration must not invoke the callback");
 +    }
