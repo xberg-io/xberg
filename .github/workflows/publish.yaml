@@ -15,7 +15,7 @@ permissions:
 jobs:
   elixir-natives-musl:
     name: Build Elixir NIF (linux-musl-${{ matrix.arch }} nif-${{ matrix.nif }})
-    if: ${{ inputs.dry_run && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5393-alpine-elixir'
+    if: ${{ inputs.dry_run && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5393-alpine-elixir-arm64'
       }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
@@ -24,10 +24,10 @@ jobs:
       matrix:
         include:
         - nif: '2.16'
-          os: ubuntu-latest
+          os: ubuntu-24.04-arm
           timeout: 240
-          arch: x86_64
-          target: x86_64-unknown-linux-musl
+          arch: aarch64
+          target: aarch64-unknown-linux-musl
     steps:
     - uses: actions/checkout@v7
       with:
