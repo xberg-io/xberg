@@ -3194,6 +3194,10 @@ result_fields = [
 [crates.e2e.snippets]
 output = "docs-site/src/snippets-generated"
 mock_only = true
+curated_snippets = [
+  "docs-site/src/snippets-generated/c/contract/api_append_polygon_annotation.md",
+  "docs-site/src/snippets-generated/c/contract/api_append_polygon_annotations.md",
+]
 languages = [
   "python",
   "rust",
