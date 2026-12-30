@@ -135,7 +135,7 @@ class FeatureMatrixTests(unittest.TestCase):
             assert result.stderr == "unknown token 'libs' for feature set 'pdf'\n"
 
     def test_ci_builds_its_matrix_from_the_task(self) -> None:
-        workflow = (ROOT / ".github" / "workflows" / "ci-rust.yaml").read_text()
+        workflow = (ROOT / ".github" / "workflows" / "ci-rust-execution.yaml").read_text()
         assert 'matrix="$(bash mise-tasks/rust/check/feature-matrix.sh --json)"' in workflow
         assert "matrix: ${{ fromJSON(needs.feature-matrix.outputs.matrix) }}" in workflow
 

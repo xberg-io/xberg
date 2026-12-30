@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").body)
 EXPECTED_WORKFLOWS = 23
-EXPECTED_JOBS = 101
+EXPECTED_JOBS = 103
 EXPECTED_CHECKOUTS = 99
 # Focused regression tests on main pushes and main dispatches; tested separately for its dispatch modes.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
@@ -34,6 +34,10 @@ QUEUED_WORKFLOWS = {"benchmarks", "ci-corpus-baseline"}
 # replaces the running one. The focused workflow follows the same rule. ~keep
 PUSH_QUEUED_WORKFLOWS = {"ci-e2e", "ci-integrations", "ci-lint", "ci-rust"}
 CANCEL_ON_DISPATCH = "${{ github.event_name == 'workflow_dispatch' }}"
+NIGHTLY_EXECUTIONS = {
+    "ci-rust": "ci-rust-execution.yaml",
+    "ci-e2e": "ci-e2e-execution.yaml",
+}
 NIGHTLY_CRONS = {"ci-e2e.yaml": "13 2 * * *", "ci-rust.yaml": "43 1 * * *"}
 PYTHON_CALLBACK_SMOKE = "python-callback-smoke"
 PYTHON_CALLBACK_SMOKE_GUARD = (
@@ -264,8 +268,45 @@ def ci_workflows() -> list[Path]:
             "prepare-swift-release.yaml",
             FOCUSED_PR_WORKFLOW,
             ACTIONS_BUMP_WORKFLOW,
+            *NIGHTLY_EXECUTIONS.values(),
         }
     )
+
+
+def ci_job_workflows() -> list[Path]:
+    """Include the called nightly graphs when checking jobs and checkout steps."""
+    return sorted([*ci_workflows(), *(WORKFLOWS / name for name in NIGHTLY_EXECUTIONS.values())])
+
+
+def nightly_execution_violations(workflow: dict, stem: str, execution: dict) -> list[str]:
+    """Require a single serialized call to the complete, main-only nightly graph."""
+    violations = []
+    jobs = workflow.get("jobs", {})
+    if set(jobs) != {"execute"}:
+        return ["entry must contain exactly one execution call"]
+    job = jobs["execute"]
+    expected = {
+        "group": f"{stem}-execution-${{{{ github.ref }}}}",
+        "cancel-in-progress": False,
+        "queue": "max",
+    }
+    if job.get("concurrency") != expected:
+        violations.append("execution must hold the shared non-cancelling queue")
+    if job.get("uses") != f"./.github/workflows/{NIGHTLY_EXECUTIONS[stem]}":
+        violations.append("execution must call the matching local workflow")
+    if job.get("if") != (
+        "${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' "
+        "&& github.actor != 'dependabot[bot]' }}"
+    ):
+        violations.append("execution must require the upstream main ref")
+    if workflow.get("permissions") != {"contents": "read"} or execution.get("permissions") != {"contents": "read"}:
+        violations.append("entry and execution permissions must remain contents: read")
+    triggers = execution.get("on", execution.get(True))
+    if triggers != {"workflow_call": None} or not execution.get("jobs"):
+        violations.append("execution must be callable only and contain the original jobs")
+    if "secrets" in job:
+        violations.append("execution must not inherit secrets")
+    return violations
 
 
 def checks_out_main_source(step: dict[str, object]) -> bool:
@@ -292,12 +333,21 @@ def cancels_as_expected(value: object, workflow: str) -> bool:
     return type(value) is type(expected) and value == expected
 
 
+def expected_ci_group(workflow: str) -> str:
+    """Separate scheduled runs from the coalescing change lane for the two nightly graphs."""
+    group = f"{workflow}-${{{{ github.ref }}}}"
+    if workflow in NIGHTLY_EXECUTIONS:
+        group += "-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}"
+    return group
+
+
 def keeps_latest_ci_run(concurrency: object, workflow: str) -> bool:
     """Keep one workflow's stable ref group and the cancellation rule of that workflow."""
     return (
         isinstance(concurrency, dict)
         and cancels_as_expected(concurrency.get("cancel-in-progress"), workflow)
-        and concurrency.get("group") == f"{workflow}-${{{{ github.ref }}}}"
+        and concurrency.get("group") == expected_ci_group(workflow)
+        and (workflow not in NIGHTLY_EXECUTIONS or "queue" not in concurrency)
     )
 
 
@@ -315,6 +365,7 @@ def focused_pr_violations(workflow: dict) -> list[str]:
         "packages/**",
         "deny.exceptions.toml",
         ".github/workflows/ci-rust.yaml",
+        ".github/workflows/ci-rust-execution.yaml",
         ".github/actions/setup-onnx-runtime/**",
         "scripts/ci/actions/setup-onnx-runtime/**",
         "mise-tasks/nli/**",
@@ -1478,14 +1529,22 @@ class MainOnlyCiTests(unittest.TestCase):
         assert len(paths) == EXPECTED_WORKFLOWS, "CI workflow inventory changed"
         assert len({path.stem for path in paths}) == EXPECTED_WORKFLOWS, "CI workflow group prefixes collide"
         job_count = 0
-        for path in paths:
+        for stem, execution_name in NIGHTLY_EXECUTIONS.items():
+            entry = yaml.safe_load((WORKFLOWS / f"{stem}.yaml").read_text())
+            execution = yaml.safe_load((WORKFLOWS / execution_name).read_text())
+            assert not nightly_execution_violations(entry, stem, execution), stem
+        for path in ci_job_workflows():
             workflow = yaml.safe_load(path.read_text())
-            with self.subTest(workflow=path.name):
-                assert keeps_latest_ci_run(workflow.get("concurrency"), path.stem), (
-                    f"{path}: require a stable workflow-ref group with the expected cancellation"
-                )
+            if path.name not in NIGHTLY_EXECUTIONS.values():
+                with self.subTest(workflow=path.name):
+                    assert keeps_latest_ci_run(workflow.get("concurrency"), path.stem), (
+                        f"{path}: require a stable workflow-ref group with the expected cancellation"
+                    )
             for name, job in workflow["jobs"].items():
                 with self.subTest(workflow=path.name, job=name):
+                    if path.stem in NIGHTLY_EXECUTIONS and name == "execute":
+                        job_count += 1
+                        continue  # The matching reusable call is checked above.
                     if job.get("concurrency") == REPORT_CONCURRENCY and name == NIGHTLY_REPORT_JOB:
                         job_count += 1  # the report queues and never cancels, so it replaces no other job
                         continue
@@ -1499,7 +1558,7 @@ class MainOnlyCiTests(unittest.TestCase):
         assert len(paths) == EXPECTED_WORKFLOWS, "CI workflow inventory changed"
         for path in paths:
             with self.subTest(workflow=path.name):
-                group = f"{path.stem}-${{{{ github.ref }}}}"
+                group = expected_ci_group(path.stem)
                 cancels = expected_cancellation(path.stem)
                 assert keeps_latest_ci_run({"group": group, "cancel-in-progress": cancels}, path.stem)
                 for other in {True, False, CANCEL_ON_DISPATCH} - {cancels}:
@@ -1520,6 +1579,23 @@ class MainOnlyCiTests(unittest.TestCase):
             with self.subTest(workflow=workflow):
                 group = f"{workflow}-${{{{ github.ref }}}}"
                 assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": True}, workflow)
+
+    def test_nightly_execution_rejects_unserialized_or_misdirected_calls(self) -> None:
+        for stem, name in NIGHTLY_EXECUTIONS.items():
+            with self.subTest(workflow=stem):
+                entry = yaml.safe_load((WORKFLOWS / f"{stem}.yaml").read_text())
+                execution = yaml.safe_load((WORKFLOWS / name).read_text())
+                assert not nightly_execution_violations(entry, stem, execution)
+                for key, value in (
+                    ("concurrency", {}),
+                    ("concurrency", {"group": f"{stem}-execution-${{{{ github.run_id }}}}", "queue": "max"}),
+                    ("uses", "./.github/workflows/other.yaml"),
+                    ("if", "always()"),
+                    ("secrets", "inherit"),
+                ):
+                    broken = {**entry, "jobs": {"execute": {**entry["jobs"]["execute"], key: value}}}
+                    assert nightly_execution_violations(broken, stem, execution)
+                assert nightly_execution_violations(entry, stem, {**execution, "permissions": {"contents": "write"}})
 
     def test_the_nightly_run_is_scheduled(self) -> None:
         for name, cron in NIGHTLY_CRONS.items():
@@ -1553,14 +1629,14 @@ class MainOnlyCiTests(unittest.TestCase):
                 assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": CANCEL_ON_DISPATCH}, "ci-rust")
 
     def test_every_ci_job_requires_main_and_no_workflow_has_pr_triggers(self) -> None:
-        paths = ci_workflows()
+        paths = ci_job_workflows()
         assert paths, "no CI workflows discovered"
         assert WORKFLOWS / "ci-rust.yaml" in paths
         job_count = 0
         for path in paths:
             workflow = yaml.safe_load(path.read_text())
             triggers = workflow.get("on", workflow.get(True))
-            assert not {"pull_request", "pull_request_target"}.intersection(triggers), path
+            assert not {"pull_request", "pull_request_target"}.intersection(triggers or {}), path
             jobs = workflow["jobs"]
             assert jobs, f"{path}: no jobs discovered"
             for name, job in jobs.items():
@@ -1573,7 +1649,7 @@ class MainOnlyCiTests(unittest.TestCase):
 
     def test_ci_checkouts_cannot_override_the_dispatched_main_revision(self) -> None:
         checkout_count = 0
-        for path in ci_workflows():
+        for path in ci_job_workflows():
             workflow = yaml.safe_load(path.read_text())
             for name, job in workflow["jobs"].items():
                 for step in job.get("steps", []):
