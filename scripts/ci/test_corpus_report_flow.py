@@ -2835,6 +2835,35 @@ class StandaloneReportTests(Base):
         assert self.issue(self.by_title(RUN_TITLE)[0])["state"] == "closed"
         assert H3 in self.issue(checkpoint)["body"]
 
+    def test_should_file_each_failed_commit_and_digest_without_changing_other_failures(self) -> None:
+        checkpoint = self.checkpoint()
+        options = self.options(checkpoint)
+        before = self.issue(checkpoint)
+        self.ok(part([], run=UNREAD, scope="only"), commit=H2, event="push", extra=options)
+        first = self.by_title(RUN_TITLE)[0]
+        first_record = self.issue(first)
+        self.ok(part([], run=UNREAD, scope="only"), commit=H3, event="push", extra=options)
+        self.ok(part([], run=[{"kind": "THIN", "text": "a second reason"}]), commit=H3, extra=options)
+        failures = self.by_title(RUN_TITLE)
+        assert len(failures) == 3
+        at = self.mark()
+        self.ok(part([], run=[{"kind": "THIN", "text": "a second reason"}]), commit=H3, extra=options)
+        assert self.writes(at) == []
+        assert self.issue(first) == first_record
+        assert self.issue(checkpoint) == before
+
+    def test_should_order_against_legacy_trackers_but_write_only_the_checkpoint(self) -> None:
+        checkpoint = self.checkpoint(H1)
+        legacy = self.add_issue(EPIC_TITLE, ["epic"], f"Legacy text\n<!-- corpus-regression-epic: last {H3} -->\n")
+        checkpoint_before, legacy_before = self.issue(checkpoint), self.issue(legacy)
+        at = self.mark()
+        done = self.ok(part(docs(2)), commit=H2, extra=self.options(checkpoint))
+        assert "SKIP" in done.stdout
+        assert self.writes(at) == []
+        self.ok(part([], ok=["a.epub"]), commit=H4, extra=self.options(checkpoint))
+        assert self.issue(checkpoint)["body"] == checkpoint_before["body"].replace(H1, H4)
+        assert self.issue(legacy) == legacy_before
+
     def test_should_file_all_groups_even_above_the_legacy_limit(self) -> None:
         checkpoint = self.checkpoint()
         self.ok(part(formats(4)), commit=H2, extra=(*self.options(checkpoint), "--limit", "1"))

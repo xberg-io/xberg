@@ -3864,15 +3864,16 @@ class Reporter:
                 night["body"] = body
 
     def report_failure(self, failures: list[str], run_issues: list[Record]) -> None:
-        """A run that failed as a whole files one run issue, and one comment when the failure changes."""
+        """File each standalone failure once, or update the legacy run issue when its failure changes."""
         digest = hashlib.sha256("\n".join(sorted(failures)).encode()).hexdigest()[:16]
         text = "The word check run failed as a whole:\n\n" + "\n".join(f"- {f}" for f in failures)
-        if not run_issues:
-            mark = f"\n<!-- corpus-regression-run: {self.a.commit} {digest} -->\n"
+        marker = f"<!-- corpus-regression-run: {self.a.commit} {digest} -->"
+        matched = any(marker in issue["body"] for issue in run_issues)
+        if not run_issues or (self.checkpoint_issue is not None and not matched):
             title = f"fix(ci): the corpus word check failed on {short_day(self.day)}"
             run = f"The run ({self.a.run_url}) read main at commit {commit_link(self.a.repo, self.a.commit)}."
-            self.file(title, f"{text}\n\n{run}\n\nRun: {self.a.run_url}{mark}")
-        elif f" {digest} -->" not in run_issues[0]["body"]:
+            self.file(title, f"{text}\n\n{run}\n\nRun: {self.a.run_url}\n{marker}\n")
+        elif self.checkpoint_issue is None and f" {digest} -->" not in run_issues[0]["body"]:
             # A push never changes a run issue, and no report changes one that a newer commit filed. ~keep
             filed_at = re.search(r"corpus-regression-run: (\w+)", run_issues[0]["body"])[1]
             if not self.partial and not self.newer_than_run(filed_at):
@@ -4269,16 +4270,18 @@ class Reporter:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
         run_issues = [i for i in listing if "<!-- corpus-regression-run: " in i["body"]]
+        labelled = self.open_issues("epic")
+        epics = [i for i in labelled if i["title"] in (EPIC_TITLE, LEGACY_EPIC_TITLE)]
+        checkpoint = None
         if self.checkpoint_issue is not None:
             checkpoint = self.call("GET", f"issues/{self.checkpoint_issue}")
             checkpoint = {**checkpoint, "body": checkpoint.get("body") or ""}
             if not re.search(r"<!-- corpus-regression-epic: last (\w+) -->", checkpoint["body"]):
                 raise GhError(f"checkpoint #{self.checkpoint_issue} has no applied commit marker")
-            epics = [checkpoint]
+            # A reverted reporter may have advanced an open legacy tracker after the checkpoint. ~keep
+            epics.append(checkpoint)
         else:
-            labelled = self.open_issues("epic")
             # Prefer the original umbrella even if a newer duplicate was updated more recently.
-            epics = [i for i in labelled if i["title"] in (EPIC_TITLE, LEGACY_EPIC_TITLE)]
             self.epic = min(epics, key=lambda issue: issue["number"], default=None)
         applied, latest_epic = None, None
         commits = {}
@@ -4337,9 +4340,8 @@ class Reporter:
             else:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
         left = self.open_groups(fresh, ref)
-        if self.checkpoint_issue is not None:
-            assert latest_epic is not None
-            body = latest_epic["body"]
+        if checkpoint is not None:
+            body = checkpoint["body"]
             if not self.partial:
                 # The historical tracker remains intact; only its ordering marker advances. ~keep
                 body = re.sub(
@@ -4348,7 +4350,7 @@ class Reporter:
                     body,
                     count=1,
                 )
-            if body != latest_epic["body"]:
+            if body != checkpoint["body"]:
                 self.call("PATCH", f"issues/{self.checkpoint_issue}", {"body": body})
             return
         self.refresh_epic(fresh, left, applied if self.partial else self.a.commit, latest_epic)
