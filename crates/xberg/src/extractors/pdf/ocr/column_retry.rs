@@ -4,6 +4,8 @@ use super::{
 };
 use crate::cancellation::CancellationToken;
 use crate::core::config::OcrConfig;
+use crate::extractors::image::OcrPage;
+use crate::plugins::{OcrBackend, OcrPageRead, set::PluginSet};
 use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 use std::{future::Future, ops::Range, sync::Arc, time::Duration};
 
@@ -28,10 +30,10 @@ const MIN_GUTTER_JUMPS: usize = 12;
 const RETRY_STOP_POLL: Duration = Duration::from_millis(25);
 
 pub(super) async fn retry(
-    plugins: &crate::plugins::set::PluginSet,
+    plugins: &PluginSet,
     baseline: ExtractedDocument,
-    backend: &Arc<dyn crate::plugins::OcrBackend>,
-    raster: crate::extractors::image::OcrPage,
+    backend: &Arc<dyn OcrBackend>,
+    raster: OcrPage,
     config: &OcrConfig,
     cancel: Option<&CancellationToken>,
 ) -> crate::Result<(ExtractedDocument, Option<LineOrder>)> {
@@ -41,9 +43,40 @@ pub(super) async fn retry(
     }
     let config = automatic_read_config(config, &baseline);
     retry_order_read(plugins, baseline, backend.name(), cancel, || async {
-        raster.read(backend.as_ref(), &config).await
+        read_candidate(plugins, backend, raster, &config).await
     })
     .await
+}
+
+async fn read_candidate(
+    plugins: &PluginSet,
+    backend: &Arc<dyn OcrBackend>,
+    raster: OcrPage,
+    config: &OcrConfig,
+) -> crate::Result<OcrPageRead> {
+    let builtin = plugins.ocr().read().builtin_tesseract_for(backend);
+    if let Some(builtin) = builtin {
+        return match raster {
+            OcrPage::Encoded(bytes) => builtin.process_page(bytes, config).await,
+            OcrPage::Raster(pixels) => builtin.process_raster_read(pixels, config).await,
+        };
+    }
+    raster
+        .read(backend.as_ref(), config)
+        .await
+        .map(|document| legacy_candidate(plugins, backend.name(), document))
+}
+
+fn legacy_candidate(plugins: &PluginSet, backend: &str, document: ExtractedDocument) -> OcrPageRead {
+    OcrPageRead {
+        processed_size: document::processed_ocr_layout_dimensions(&document.metadata),
+        psm: pipeline::effective_tesseract_psm(plugins, &document.metadata, backend),
+        document,
+    }
+}
+
+fn automatic_in_frame(read: &OcrPageRead, frame: (u32, u32)) -> bool {
+    read.psm == Some(3) && read.processed_size == Some(frame)
 }
 
 /// The automatic-segmentation read of `baseline`'s page. A baseline that was turned upright was
@@ -63,11 +96,11 @@ fn correction(read: &ExtractedDocument) -> u16 {
 }
 
 async fn retry_order_read(
-    plugins: &crate::plugins::set::PluginSet,
+    plugins: &PluginSet,
     mut baseline: ExtractedDocument,
     backend: &str,
     cancel: Option<&CancellationToken>,
-    read: impl AsyncFnOnce() -> crate::Result<ExtractedDocument>,
+    read: impl AsyncFnOnce() -> crate::Result<OcrPageRead>,
 ) -> crate::Result<(ExtractedDocument, Option<LineOrder>)> {
     if explicitly_cancelled(cancel) {
         return Err(crate::XbergError::Cancelled);
@@ -84,12 +117,16 @@ async fn retry_order_read(
         return Err(crate::XbergError::Cancelled);
     }
     match read {
-        Some(Ok(candidate)) if !stop_retry(cancel) => {
-            if let Some(plan) = regroup::plan(plugins, &baseline, &candidate, backend, frame) {
+        Some(Ok(candidate))
+            if !stop_retry(cancel)
+                && automatic_in_frame(&candidate, frame)
+                && crate::plugins::registry::uses_stock_tesseract_profile(plugins, backend) =>
+        {
+            if let Some(plan) = regroup::plan(&baseline, &candidate.document, frame) {
                 plan.apply(&mut baseline);
                 return Ok((baseline, None));
             }
-            if let Some(order) = ordering::plan(plugins, &baseline, &candidate, backend, frame, cancel) {
+            if let Some(order) = ordering::plan(&baseline, &candidate.document, frame, cancel) {
                 return Ok((baseline, Some(order)));
             }
         }
