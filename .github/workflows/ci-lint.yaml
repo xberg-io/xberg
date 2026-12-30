@@ -66,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Stage the signed candidate projection
         shell: bash
@@ -74,7 +74,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$BASE"
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          test "$(git diff --name-only "$BASE" "$GITHUB_SHA")" = .github/workflows/ci-lint.yaml
           for sha in "$GITHUB_SHA" "$BASE" "$HOOK_HEAD" "$TESTS_HEAD"; do
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha" --jq .commit.verification.verified)" = true
           done
@@ -102,6 +103,12 @@ jobs:
           install-llvm-cov: "false"
       - name: Install system dependencies
         uses: xberg-io/actions/install-system-deps@v1
+      - name: Provision external hook channels
+        shell: bash
+        run: |
+          test ! -e poly.local.toml
+          git check-ignore -q -- poly.local.toml
+          printf '[hook_preferences]\nchannels = ["npm", "system"]\n' > poly.local.toml
       - name: Run the normal pre-commit hooks against the candidate
         shell: bash
         run: |
