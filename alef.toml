@@ -1992,6 +1992,7 @@ features = [
   # which is exactly what the pending regen had already done before this was caught.
   # Go, C, Java-native and C# all build from this crate. ~keep
   "excel",
+  "sqlite",
   "hwp",
   "hwpx",
   "iwork",
@@ -2102,6 +2103,7 @@ package_name = "xberg"
 features = [
   "pdf",
   "excel",
+  "sqlite",
   "hwp",
   "hwpx",
   "iwork",
@@ -2185,6 +2187,7 @@ ffi_style = "panama"
 features = [
   "pdf",
   "excel",
+  "sqlite",
   "hwp",
   "hwpx",
   "iwork",
@@ -2642,6 +2645,7 @@ project_file = "packages/csharp/Xberg/Xberg.csproj"
 features = [
   "pdf",
   "excel",
+  "sqlite",
   "hwp",
   "hwpx",
   "iwork",
@@ -2714,6 +2718,7 @@ module_name = "xberg"
 features = [
   "pdf",
   "excel",
+  "sqlite",
   "hwp",
   "hwpx",
   "iwork",
