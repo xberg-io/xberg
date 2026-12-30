@@ -1068,6 +1068,27 @@ fn numbers_disagree(known: &Word, candidate: &Word) -> bool {
     is_number(&known.key) && is_number(&candidate.key) && known.key != candidate.key
 }
 
+/// A directional single-digit OCR confusion in the retry (#5819).
+fn is_numeric_confusion(known: &Word, candidate: &Word) -> bool {
+    let (first, second) = (known.text.trim().as_bytes(), candidate.text.trim().as_bytes());
+    if first.len() != second.len()
+        || !known
+            .key
+            .as_bytes()
+            .iter()
+            .chain(candidate.key.as_bytes())
+            .all(u8::is_ascii_digit)
+    {
+        return false;
+    }
+    let mut differences = first
+        .iter()
+        .zip(second)
+        .filter(|(left, right)| left != right)
+        .map(|(&left, &right)| (left, right));
+    matches!(differences.next(), Some((b'7', b'1') | (b'5', b'9'))) && differences.next().is_none()
+}
+
 /// Whether the candidate is the start or the end of a number that `known` prints whole.
 ///
 /// Read on its own, its box is as much narrower as it has fewer characters. A shorter number that fills the
@@ -1093,7 +1114,7 @@ fn is_piece_of_number(known: &Word, candidate: &Word, mapped: &BoxBounds) -> boo
 /// is still added. Same-text boxes shifted within a word height also coincide. A distinct word at
 /// a shared place is kept when the retry reads it more confidently or completes a fragment of the
 /// word the default read cut short, so a weak first reading does not hide the right word. Two
-/// different numbers at one place are always both kept.
+/// different numbers at one place are both kept except for directional OCR confusions (#5819).
 fn word_shares_place(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
     if candidate.key.is_empty() {
         return known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE;
@@ -1103,7 +1124,9 @@ fn word_shares_place(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool
     }
     let same_word = known.key == candidate.key;
     if known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE {
-        return same_word || !(numbers_disagree(known, candidate) || candidate_beats_primary(known, candidate));
+        return same_word
+            || is_numeric_confusion(known, candidate)
+            || !(numbers_disagree(known, candidate) || candidate_beats_primary(known, candidate));
     }
     if !same_word {
         return false;
@@ -1216,6 +1239,8 @@ fn printed_on_another_line(lines: &[TextLine], own_line: usize, candidate: &Word
     let holds = |line: &TextLine| {
         line.words.iter().any(|known| {
             (known.key == candidate.key && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE)
+                || (known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE
+                    && is_numeric_confusion(known, candidate))
                 || is_piece_of_number(known, candidate, mapped)
         })
     };
