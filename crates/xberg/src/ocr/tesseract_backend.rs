@@ -1020,6 +1020,7 @@ impl OcrBackend for TesseractBackend {
             ocr_elements: ocr_elements.unwrap_or_default(),
             ocr_internal_document: ocr_result.internal_document,
             raw_ocr_source_frame: ocr_result.raw_ocr_source_frame,
+            ocr_read_receipt: ocr_result.read_receipt,
             retained_hocr_read: ocr_result.retained_hocr_read,
             processing_warnings,
             ..Default::default()
@@ -3425,6 +3426,13 @@ mod probe_tests {
         assert_eq!(page.processed_size, published.processed_size);
         assert_eq!(page.psm, Some(11));
         assert_eq!(page.psm, published.psm);
+        assert_eq!(
+            page.document
+                .ocr_read_receipt
+                .expect("native page receipt")
+                .backend_rotation,
+            crate::ocr_receipt::OcrBackendRotation::Unturned,
+        );
     }
 
     #[cfg(feature = "bundle-tessdata-eng")]
@@ -3486,6 +3494,7 @@ mod probe_tests {
             OcrReadReceipt {
                 processed_size: Some((1, 2)),
                 psm: Some(6),
+                ..Default::default()
             },
             "the metadata change proves this is a cache hit"
         );
@@ -3506,6 +3515,7 @@ mod probe_tests {
             Some(OcrReadReceipt {
                 processed_size: Some(size),
                 psm: Some(11),
+                ..Default::default()
             })
         );
     }

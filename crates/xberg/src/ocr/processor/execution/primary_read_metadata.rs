@@ -2,7 +2,7 @@ use super::{insert_dictionary_line_counts, insert_retained_word_confidence_metad
 use crate::ocr::error::OcrError;
 use crate::ocr::hocr_parser::RetainedWordConfidenceStats;
 use crate::ocr::types::TesseractConfig;
-use crate::ocr_receipt::{OcrReadReceipt, set_processed_size, set_psm};
+use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt, set_processed_size, set_psm};
 use crate::types::ImagePreprocessingMetadata;
 use std::collections::HashMap;
 
@@ -19,12 +19,14 @@ pub(super) struct PrimaryRead<'a> {
     pub(super) mean_text_conf: i32,
     pub(super) word_confidence_stats: Option<WordConfidenceStats>,
     pub(super) detected_orientation: Option<(i32, f32)>,
+    pub(super) backend_rotation: OcrBackendRotation,
 }
 
 pub(super) fn build(read: PrimaryRead<'_>) -> Result<(HashMap<String, serde_json::Value>, OcrReadReceipt), OcrError> {
     let receipt = OcrReadReceipt {
         processed_size: Some(read.dimensions),
         psm: Some(i32::from(read.config.psm)),
+        backend_rotation: read.backend_rotation,
     };
     let mut metadata: HashMap<String, serde_json::Value> = HashMap::new();
     if let Some(image_preprocessing) = read.image_preprocessing {
@@ -166,6 +168,7 @@ mod tests {
             mean_text_conf: 80,
             word_confidence_stats: Some((71, 24, 6, 1)),
             detected_orientation: None,
+            backend_rotation: OcrBackendRotation::Unturned,
         }
     }
 
@@ -222,7 +225,9 @@ mod tests {
         read.retained_hocr_confidence_stats = Some(&stats);
         read.dictionary_line_counts = (3, 1);
         read.detected_orientation = Some((180, 0.75));
-        let (values, _) = build(read).unwrap();
+        read.backend_rotation = OcrBackendRotation::HalfTurn;
+        let (values, receipt) = build(read).unwrap();
+        assert_eq!(receipt.backend_rotation.correction_degrees(), Some(180));
         assert_eq!(values["source_format"], json!("hocr"));
         assert_eq!(values["mean_text_conf"], json!(52));
         assert_eq!(values["median_word_conf"], json!(52));

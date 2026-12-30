@@ -1,7 +1,7 @@
 use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
-use crate::security::SecurityLimits;
 use crate::ocr::preprocessing::geometry_evidence::WordInventory;
 use crate::ocr_receipt::{is_sparse_text_read, selected_processed_size};
+use crate::security::SecurityLimits;
 use crate::types::document_structure::ContentLayer;
 use crate::types::formats::OcrTableBoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipTarget};
@@ -502,6 +502,7 @@ mod tests {
         untrusted.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
             processed_size: Some(frame),
             psm: Some(11),
+            ..Default::default()
         });
         let (native, _) = capture(&untrusted, frame, &mut SecurityLimits::default(), inventory)
             .expect("caption proof follows the native sparse read's frame");
