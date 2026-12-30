@@ -516,8 +516,8 @@ fn recover_rgba(parent: &Pixmap, group: &mut Pixmap, alpha: &Pixmap, group_rect:
     if full {
         for (pixel, source) in group.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let source_alpha = alpha.data()[pixel * 4 + 3];
-            for channel in 0..3 {
-                source[channel] = recover_byte(source[channel], parent.data()[pixel * 4 + channel], source_alpha);
+            for (channel, component) in source[..3].iter_mut().enumerate() {
+                *component = recover_byte(*component, parent.data()[pixel * 4 + channel], source_alpha);
             }
             source[3] = source_alpha;
         }

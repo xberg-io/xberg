@@ -2711,9 +2711,7 @@ fn a_run_narrow_enough_to_be_a_gutter_keeps_its_midpoint() {
     // 20 empty bins in a 200-bin region: 10%, the shape of a real column gutter. An
     // off-centre single-bin dip would otherwise win the candidate search.
     let mut density = vec![5.0f32; 200];
-    for bin in 90..110 {
-        density[bin] = 1.0;
-    }
+    density[90..110].fill(1.0);
     density[92] = 0.0;
     let (start, end) = (90usize, 110usize);
     assert!(
@@ -4984,8 +4982,8 @@ fn column_split_reads_a_form_title_row_and_instructions_in_rows_gh3465() {
 fn projection_bin_by_bin(len: usize, ranges: &[(usize, usize, f32)]) -> Vec<f32> {
     let mut density = vec![0.0; len];
     for &(start, end, weight) in ranges {
-        for bin in start..end.min(len) {
-            density[bin] += weight;
+        for bucket in density.iter_mut().take(end.min(len)).skip(start) {
+            *bucket += weight;
         }
     }
     density
