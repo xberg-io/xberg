@@ -4992,9 +4992,11 @@ impl<R: Read + Seek> DocxParser<R> {
                     if let Some(ref mut run) = current_run {
                         run.text.truncate(kept_run_text);
                     }
-                    // Nothing in it counts as contributed, also when it began before the `mc:Choice`.
-                    let before_choice = alternate_content.last().map_or(0, |a| a.content_before_choice);
-                    content_read = content_before_instruction.max(before_choice);
+                    // Nothing in it counts as contributed, also for a `mc:Choice` that began in it.
+                    content_read = content_before_instruction;
+                    for alternate in &mut alternate_content {
+                        alternate.content_before_choice = alternate.content_before_choice.min(content_read);
+                    }
                 } else {
                     kept_run_text = current_run.as_ref().map_or(0, |run| run.text.len());
                     content_before_instruction = content_read;
@@ -10522,6 +10524,21 @@ mod tests {
         let result = choice_and_fallback(&format!("{FIELD_SEPARATE}{}", text_run("high")), &backup);
         let paragraph = parse_paragraph(&format!("{FIELD_BEGIN}{inner}{result}{FIELD_END}"));
         assert_eq!(paragraph.to_text(), "high");
+    }
+
+    /// The separator can stand in a choice of its own, after what counted in the instruction.
+    #[test]
+    fn a_choice_around_a_field_instruction_counts_only_what_is_shown() {
+        const BEGIN: &str = r#"<w:fldChar w:fldCharType="begin"/>"#;
+        const SEPARATE: &str = r#"<w:fldChar w:fldCharType="separate"/>"#;
+        const END: &str = r#"<w:fldChar w:fldCharType="end"/>"#;
+        for (result, expected) in [("", "fallback"), ("<w:t>result</w:t>", "result")] {
+            let inner = format!(
+                r#"<mc:AlternateContent><mc:Choice Requires="x">{SEPARATE}{result}{END}</mc:Choice></mc:AlternateContent>"#
+            );
+            let doc = alternate_content_paragraph(&format!("{BEGIN}<w:noBreakHyphen/>{inner}"), "<w:t>fallback</w:t>");
+            assert_eq!(doc.paragraphs[0].to_text(), expected, "{result}");
+        }
     }
 
     #[test]
