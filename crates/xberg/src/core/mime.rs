@@ -2170,13 +2170,18 @@ fn is_email_mbox_mismatch(extension_mime: &str, content_mime: &str) -> bool {
     extension_mime == "message/rfc822" && content_mime == "application/mbox"
 }
 
-/// Scan without retaining message bodies. An overlong envelope-like line or any incomplete
-/// scan is ambiguous, so keep the content-detected mailbox type. ~keep
+pub(crate) fn is_mboxrd_quoted_line(line: &[u8]) -> bool {
+    let quotes = line.iter().take_while(|byte| **byte == b'>').count();
+    quotes > 0 && line[quotes..].starts_with(b"From ")
+}
+
+/// Keep the mailbox route for mboxrd quoting and ambiguous or incomplete scans. ~keep
 fn is_single_mbox_message(mut reader: impl BufRead, limits: &SecurityLimits) -> bool {
     let mut prefix = Vec::with_capacity(MIME_SNIFF_LENGTH);
     let mut truncated = false;
     let mut bytes_read = 0usize;
     let mut lines_read = 0usize;
+    let mut in_body = false;
     loop {
         let buffer = match reader.fill_buf() {
             Ok(buffer) => buffer,
@@ -2209,6 +2214,12 @@ fn is_single_mbox_message(mut reader: impl BufRead, limits: &SecurityLimits) -> 
                 }
             } else if (truncated && prefix.starts_with(b"From ")) || (!truncated && is_mbox_envelope(&prefix)) {
                 return false;
+            } else if in_body {
+                if is_mboxrd_quoted_line(&prefix) || (truncated && prefix.starts_with(b">")) {
+                    return false;
+                }
+            } else if !truncated && prefix.trim_ascii().is_empty() {
+                in_body = true;
             }
             lines_read += 1;
             if eof {
@@ -4893,8 +4904,9 @@ mod tests {
 
         let first = "From alice@example.org Sat Jan  1 00:00:00 2022\r\nFrom: Alice <alice@example.org>\r\nSubject: First\r\n\r\n";
         let second = "From bob@example.org Sun Jan  2 00:00:00 2022\r\nFrom: Bob <bob@example.org>\r\nSubject: Second\r\n\r\nSecond body\r\n";
-        // Put the second envelope beyond the file sniff window. A quoted body line is not an envelope.
-        let single = format!("{first}{}\r\n>From quoted text\r\n", "x".repeat(MIME_SNIFF_LENGTH * 2));
+        // Put the second envelope beyond the file sniff window.
+        let single = format!("{first}{}\r\n>Ordinary quote\r\n", "x".repeat(MIME_SNIFF_LENGTH * 2));
+        let quoted = format!("{single}>From quoted message\r\n");
         let multiple = format!("{single}{second}");
         let directory = tempdir().unwrap();
         let limits = SecurityLimits::default();
@@ -4905,6 +4917,13 @@ mod tests {
                 MimeDetectionPolicy::PreferContent,
                 None,
                 "message/rfc822",
+            ),
+            (
+                "quoted.eml",
+                quoted.as_str(),
+                MimeDetectionPolicy::PreferContent,
+                None,
+                "application/mbox",
             ),
             (
                 "multiple.eml",
@@ -4961,6 +4980,31 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[cfg(all(feature = "email", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn named_eml_with_mboxrd_quoting_retains_mailbox_unescaping() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("quoted.eml");
+        let content = b"From alice@example.org Sat Jan  1 00:00:00 2022\r\n\
+From: Alice <alice@example.org>\r\n\
+Subject: First\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+>From a quoted mailbox line\r\n";
+        std::fs::write(&path, content).unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            output_format: crate::core::config::OutputFormat::Plain,
+            ..Default::default()
+        };
+        let document = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .unwrap();
+        assert_eq!(document.mime_type, "application/mbox");
+        assert!(document.content.contains("From a quoted mailbox line"));
+        assert!(!document.content.contains(">From a quoted mailbox line"));
     }
 
     #[cfg(all(feature = "email", feature = "tokio-runtime", not(target_arch = "wasm32")))]
