@@ -21,6 +21,7 @@ const FC_FONT_TABLE: usize = 0xD0;
 pub(super) struct Word6Encoding {
     encoding: &'static encoding_rs::Encoding,
     two_byte: bool,
+    japanese_kana: bool,
 }
 
 impl Word6Encoding {
@@ -29,7 +30,8 @@ impl Word6Encoding {
         let two_byte = field(0x0A) & FLAG_EXT_CHAR != 0;
         // The East Asian versions write English as the language, and Chinese
         // Word one wIdent for both scripts: their fonts tell the code page.
-        let east_asian = match field(0) {
+        let ident = field(0);
+        let east_asian = match ident {
             IDENT_JAPANESE => Some(932),
             IDENT_KOREAN => Some(949),
             IDENT_CHINESE => Some(936),
@@ -42,6 +44,7 @@ impl Word6Encoding {
         Self {
             encoding: encoding_for_windows_codepage(codepage),
             two_byte,
+            japanese_kana: ident == IDENT_JAPANESE && codepage == 932,
         }
     }
 
@@ -66,12 +69,15 @@ impl Word6Encoding {
     /// Decode little-endian two-byte units. A unit holds a double-byte
     /// character with its lead byte high, or a single-byte character in the
     /// low byte; the high byte is then no lead byte, and not always zero
-    /// (Chinese Word writes curly quotes as 0x1093 and 0x1094).
+    /// (Chinese Word writes curly quotes as 0x1093 and 0x1094). Recognize
+    /// zero-padded CP932 half-width kana in Japanese Word documents.
     fn decode_two_byte(&self, text: &[u8]) -> String {
         let mut result = String::with_capacity(text.len());
         for &[low, high] in text.as_chunks::<2>().0 {
             if high > 0x80 {
                 result.push_str(&self.encoding.decode_without_bom_handling(&[high, low]).0);
+            } else if self.japanese_kana && high == 0 && (0xA1..=0xDF).contains(&low) {
+                result.push_str(&self.encoding.decode_without_bom_handling(&[low]).0);
             } else {
                 result.push(cp1252_to_char(low));
             }
@@ -167,6 +173,34 @@ fn ansi_codepage(lid: u16) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padded_half_width_kana_requires_the_japanese_signature_and_cp932() {
+        let text = [0xA1, 0x00, 0xB6, 0x00, 0xDE, 0x00, 0xDF, 0x00, 0xFA, 0x93, 0xA1, 0x10];
+        for (ident, lid, expected) in [(IDENT_JAPANESE, 0x0409u16, "｡ｶﾞﾟ日¡"), (0xA5DC, 0x0411, "¡¶Þß日¡")]
+        {
+            let mut fib = [0; 0x16];
+            fib[..2].copy_from_slice(&ident.to_le_bytes());
+            fib[6..8].copy_from_slice(&lid.to_le_bytes());
+            fib[0x0A..0x0C].copy_from_slice(&FLAG_EXT_CHAR.to_le_bytes());
+            assert_eq!(Word6Encoding::from_fib(&fib).decode(&text), expected);
+        }
+    }
+
+    #[test]
+    fn padded_kana_does_not_override_the_font_codepage_or_chinese_quotes() {
+        let mut fib = [0; FC_FONT_TABLE + 8 + 7];
+        fib[..2].copy_from_slice(&IDENT_JAPANESE.to_le_bytes());
+        fib[0x0A..0x0C].copy_from_slice(&FLAG_EXT_CHAR.to_le_bytes());
+        let font_table = (FC_FONT_TABLE + 8) as u32;
+        fib[FC_FONT_TABLE..FC_FONT_TABLE + 4].copy_from_slice(&font_table.to_le_bytes());
+        fib[FC_FONT_TABLE + 4..FC_FONT_TABLE + 8].copy_from_slice(&7u32.to_le_bytes());
+        fib[FC_FONT_TABLE + 8..].copy_from_slice(&[7, 0, 4, 0, 0, 0, 0x86]);
+        assert_eq!(Word6Encoding::from_fib(&fib).decode(&[0xB6, 0]), "¶");
+
+        fib[..2].copy_from_slice(&IDENT_CHINESE.to_le_bytes());
+        assert_eq!(Word6Encoding::from_fib(&fib).decode(&[0x93, 0x10, 0x94, 0x10]), "“”");
+    }
 
     #[test]
     fn legacy_byte_scan_requires_single_byte_windows_1252() {
