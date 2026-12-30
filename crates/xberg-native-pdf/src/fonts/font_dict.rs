@@ -4791,7 +4791,8 @@ impl FontInfo {
         let program = self.embedded_font_data.as_deref()?;
         let code = u8::try_from(char_code).ok()?;
         if let Some(names) = super::cff_encoding::parse_cff_encoding_names(program) {
-            return glyph_name_to_unicode_string(names.get(&code)?);
+            // An assigned but unmappable glyph must not inherit the character of another encoding. ~keep
+            return Some(glyph_name_to_unicode_string(names.get(&code)?).unwrap_or_else(|| "\u{FFFD}".to_string()));
         }
         if super::type1_encoding::uses_standard_encoding(program) {
             // A text font without an encoding of its own. ~keep

@@ -24,7 +24,7 @@ use std::collections::HashMap;
 /// definitions and extracts `dup CODE /GLYPHNAME put` entries.
 ///
 /// Returns a HashMap mapping character codes (u8) to Unicode characters,
-/// or None if no custom encoding is found.
+/// with U+FFFD for explicit assignments to unmappable glyphs, or None if no custom encoding is found.
 pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
     // Find the /Encoding keyword in the clear text section.
     // The clear text section ends at "currentfile eexec" or at binary data.
@@ -69,14 +69,11 @@ pub fn parse_type1_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
 
         let remaining = &search_data[pos..search_limit.min(search_data.len())];
         if let Some((code, glyph_name, consumed)) = parse_dup_entry(remaining) {
-            if let Some(unicode_char) = super::font_dict::glyph_name_to_unicode(&glyph_name) {
-                encoding_map.insert(code, unicode_char);
-            } else if glyph_name == ".notdef" {
-                encoding_map.remove(&code);
-            } else if standard_encoding == Some(StandardEncodingUse::Copied) {
-                // Some other glyph took the place of the standard one. ~keep
-                encoding_map.insert(code, char::REPLACEMENT_CHARACTER);
-            }
+            // An explicit slot assignment replaces any inherited glyph, even when its name
+            // has no Unicode mapping. Leave slots without an assignment alone. ~keep
+            let unicode_char =
+                super::font_dict::glyph_name_to_unicode(&glyph_name).unwrap_or(char::REPLACEMENT_CHARACTER);
+            encoding_map.insert(code, unicode_char);
             pos += consumed;
         }
 
@@ -260,10 +257,16 @@ mod tests {
     fn a_changed_copy_of_the_standard_encoding_is_read() {
         let copy = b"/Encoding StandardEncoding 256 array copy\ndup 65 /Alpha put\ndup 67 /g123 put\ndup 68 /.notdef put\nreadonly def\n";
         let map = parse_type1_encoding(copy).unwrap();
-        // Nothing is known about the glyph of code 67, but it isn't `C` anymore.
         assert_eq!(
             [65, 66, 67, 68, 0xAE, 0x80].map(|code| map.get(&code).copied()),
-            [Some('Α'), Some('B'), Some('\u{FFFD}'), None, Some('ﬁ'), None]
+            [
+                Some('Α'),
+                Some('B'),
+                Some('\u{FFFD}'),
+                Some('\u{FFFD}'),
+                Some('ﬁ'),
+                None
+            ]
         );
         assert!(!uses_standard_encoding(copy));
         for unchanged in [
@@ -273,6 +276,20 @@ mod tests {
             assert!(uses_standard_encoding(unchanged));
             assert!(parse_type1_encoding(unchanged).is_none());
         }
+    }
+
+    #[test]
+    fn explicit_unmappable_slots_in_a_custom_encoding_are_distinct_from_unspecified_slots() {
+        let custom = b"/Encoding 256 array
+0 1 255 {1 index exch /.notdef put} for
+dup 67 /g123 put
+dup 68 /.notdef put
+readonly def";
+        let map = parse_type1_encoding(custom).unwrap();
+        assert_eq!(
+            [66, 67, 68, 69].map(|code| map.get(&code).copied()),
+            [None, Some('\u{FFFD}'), Some('\u{FFFD}'), None]
+        );
     }
 
     #[test]

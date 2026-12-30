@@ -46,9 +46,22 @@ fn type1_font(encoding: &str) -> FontInfo {
 /// A bare CFF (Type 1C) program with a format 0 Encoding table that gives each listed code
 /// the glyph with the listed standard string id.
 pub(super) fn cff_program(glyphs: &[(u8, u16)]) -> Vec<u8> {
+    cff_program_with_name(glyphs, None)
+}
+
+/// A custom string, when present, has string ID 391.
+pub(super) fn cff_program_with_name(glyphs: &[(u8, u16)], name: Option<&str>) -> Vec<u8> {
     const HEADER_AND_NAME: &[u8] = &[1, 0, 4, 1, 0, 1, 1, 1, 4, b'F', b'o', b'o'];
     const TOP_DICT_INDEX_LEN: usize = 5 + 18;
-    const EMPTY_STRING_AND_SUBR_INDEXES: &[u8] = &[0, 0, 0, 0];
+    let mut string_and_subr_indexes = Vec::new();
+    if let Some(name) = name {
+        assert!(name.len() < 255);
+        string_and_subr_indexes.extend([0, 1, 1, 1, (name.len() + 1) as u8]);
+        string_and_subr_indexes.extend(name.as_bytes());
+    } else {
+        string_and_subr_indexes.extend([0, 0]);
+    }
+    string_and_subr_indexes.extend([0, 0]);
 
     let mut encoding = vec![0, glyphs.len() as u8];
     encoding.extend(glyphs.iter().map(|(code, _)| *code));
@@ -59,7 +72,7 @@ pub(super) fn cff_program(glyphs: &[(u8, u16)]) -> Vec<u8> {
     char_strings.extend((1..=glyph_count + 1).map(|offset| offset as u8));
     char_strings.extend(std::iter::repeat_n(14, glyph_count));
 
-    let encoding_at = HEADER_AND_NAME.len() + TOP_DICT_INDEX_LEN + EMPTY_STRING_AND_SUBR_INDEXES.len();
+    let encoding_at = HEADER_AND_NAME.len() + TOP_DICT_INDEX_LEN + string_and_subr_indexes.len();
     let charset_at = encoding_at + encoding.len();
     let char_strings_at = charset_at + charset.len();
     let mut cff = HEADER_AND_NAME.to_vec();
@@ -69,7 +82,7 @@ pub(super) fn cff_program(glyphs: &[(u8, u16)]) -> Vec<u8> {
         cff.extend((offset as u32).to_be_bytes());
         cff.push(operator);
     }
-    cff.extend(EMPTY_STRING_AND_SUBR_INDEXES);
+    cff.extend(string_and_subr_indexes);
     cff.extend(encoding);
     cff.extend(charset);
     cff.extend(char_strings);

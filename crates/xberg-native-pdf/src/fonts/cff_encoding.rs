@@ -808,7 +808,8 @@ pub fn parse_cff_encoding(font_data: &[u8]) -> Option<HashMap<u8, char>> {
 }
 
 /// The names of the glyphs that the encoding of a CFF font program gives the codes. A code without a
-/// glyph is left out. `None` when the program has no such names, like a CID-keyed one.
+/// glyph is left out. An assigned glyph with an unresolved name is represented by `.notdef`.
+/// `None` when the program has no such names, like a CID-keyed one.
 ///
 /// A program with the predefined StandardEncoding gives a code the glyph of that name, if its charset
 /// has it. [`parse_cff_encoding`] takes the codes of such a program for glyph IDs.
@@ -854,7 +855,7 @@ pub(crate) fn parse_cff_encoding_names(font_data: &[u8]) -> Option<HashMap<u8, S
             Some(
                 encoded
                     .chain(supplement)
-                    .filter_map(|(code, sid)| Some((code, glyph_name(sid)?)))
+                    .map(|(code, sid)| (code, glyph_name(sid).unwrap_or_else(|| ".notdef".to_string())))
                     .collect(),
             )
         }

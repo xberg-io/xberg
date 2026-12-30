@@ -1,7 +1,7 @@
 //! Symbolic fonts that only have a name like Symbol or ZapfDingbats. The charts of the standard fonts
 //! describe those two. Another font keeps the characters that its embedded program gives the codes.
 
-use super::named_base_encoding::{cff_program, type1_program};
+use super::named_base_encoding::{cff_program, cff_program_with_name, type1_program};
 use super::*;
 
 /// A symbolic font whose descriptor embeds `program` under `font_file_key`.
@@ -222,15 +222,39 @@ fn a_ligature_of_the_encoding_is_found_in_the_program() {
     }
 }
 
-/// A Type 1 program can also change some codes of a copy of the standard encoding. A new glyph with
-/// a name that says nothing is neither the standard one nor the one of the chart.
 #[test]
-fn a_changed_copy_of_the_standard_encoding_is_an_encoding_of_the_program() {
-    let copy = "%!PS-AdobeFont-1.0: Foo 1.0\n/Encoding StandardEncoding 256 array copy\ndup 65 /Alpha put\ndup 67 /zzUnknown put\nreadonly def\n";
-    for encoding in ["", "/Encoding /StandardEncoding"] {
-        let font = type1_font(&format!("/BaseFont /Symbol-Geometric {encoding}"), copy);
-        assert_codes(&font, &[(65, "Α"), (66, "B"), (67, "\u{FFFD}"), (0xAE, "fi")]);
+fn explicit_unmappable_type1_slots_do_not_fall_back_to_the_chart() {
+    for (vector, unspecified) in [
+        ("StandardEncoding 256 array copy", "B"),
+        ("256 array 0 1 255 {1 index exch /.notdef put} for", "Β"),
+    ] {
+        let program = format!(
+            "%!PS-AdobeFont-1.0: Foo 1.0\n/Encoding {vector}\ndup 65 /Alpha put\ndup 67 /zzUnknown put\ndup 68 /.notdef put\nreadonly def\n"
+        );
+        for encoding in ["", "/Encoding /StandardEncoding"] {
+            let font = type1_font(&format!("/BaseFont /Symbol-Geometric {encoding}"), &program);
+            assert_codes(
+                &font,
+                &[(65, "Α"), (66, unspecified), (67, "\u{FFFD}"), (68, "\u{FFFD}")],
+            );
+            if vector.starts_with("StandardEncoding") {
+                assert_codes(&font, &[(0xAE, "fi")]);
+            }
+        }
     }
+}
+
+#[test]
+fn explicit_unmappable_cff_slots_do_not_fall_back_to_the_chart() {
+    let program = cff_program_with_name(&[(65, 34), (67, 391), (68, 0)], Some("zzUnknown"));
+    let font = symbolic_font(
+        "/Subtype /Type1 /BaseFont /Symbol-Geometric",
+        "FontFile3",
+        "/Subtype /Type1C",
+        &program,
+    );
+    // Code 66 is unassigned; codes 67 and 68 explicitly name an unknown glyph and .notdef.
+    assert_codes(&font, &[(65, "A"), (66, "Β"), (67, "\u{FFFD}"), (68, "\u{FFFD}")]);
 }
 
 /// A text font can have such a name too. Where the PDF names its encoding and the program has the
