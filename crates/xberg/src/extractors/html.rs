@@ -672,9 +672,24 @@ fn element_tree(
     #[cfg(not(feature = "office"))]
     let (masked, equations) = (Cow::Borrowed(html), None::<tree::Equations>);
 
+    // The tree preserves emphasis subtrees verbatim for rendering. The converter skips the
+    // link and image handlers inside those subtrees, so public metadata follows the caller's
+    // options on the original HTML. ~keep
+    let mut metadata = if options.extract_metadata {
+        let (_, metadata, _) = crate::extraction::html::convert_html_to_text(
+            html,
+            Some(options.clone()),
+            Some(config.output_format.clone()),
+        )?;
+        metadata
+    } else {
+        None
+    };
+
     let tree_html = tree::prepare_html(&masked);
-    let tree_options = tree::tree_options(options);
-    let (markdown, mut metadata, _, structure, conversion_warnings, inline_images) =
+    let mut tree_options = tree::tree_options(options);
+    tree_options.extract_metadata = false;
+    let (markdown, _, _, structure, conversion_warnings, inline_images) =
         crate::extraction::html::convert_html_structured(
             &tree_html,
             Some(tree_options.clone()),
@@ -691,16 +706,7 @@ fn element_tree(
         normalize_redaction_headings(metadata, structure);
     }
     // Equations that did not convert leave the conversion's MathML comment behind.
-    let mut markdown = MATHML_COMMENT_RE.replace_all(&markdown, "").into_owned();
-    // Metadata is extracted in this one conversion, which prefixes YAML front matter to the
-    // Markdown it returns. The metadata is rendered from the document, so the parsed body must
-    // not read that front matter as a setext heading. ~keep
-    if metadata.is_some()
-        && let Some(body) = markdown.strip_prefix("---\n")
-        && let Some(end) = body.find("\n---\n")
-    {
-        markdown = body[end + 5..].trim_start_matches('\n').to_string();
-    }
+    let markdown = MATHML_COMMENT_RE.replace_all(&markdown, "");
 
     let sources = match &structure {
         Some(structure) => {
