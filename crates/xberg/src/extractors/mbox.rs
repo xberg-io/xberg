@@ -111,8 +111,7 @@ fn parse_messages(content: &[u8], config: &ExtractionConfig, include_nested: boo
             in_body = true;
         }
         // mboxrd quotes each body line matching ^>*From with one additional '>'.
-        let quotes = line.iter().take_while(|byte| **byte == b'>').count();
-        let line = if in_body && quotes > 0 && line[quotes..].starts_with(b"From ") {
+        let line = if in_body && crate::core::mime::is_mboxrd_quoted_line(line) {
             &line[1..]
         } else {
             line
