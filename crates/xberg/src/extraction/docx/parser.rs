@@ -2376,6 +2376,15 @@ struct DirectStrike {
 }
 
 impl DirectStrike {
+    /// Record a `w:strike` or `w:dstrike`; other elements are ignored.
+    fn record(&mut self, e: &BytesStart) {
+        match e.local_name().as_ref() {
+            "strike" => self.single = Some(is_format_enabled(e)),
+            "dstrike" => self.double = Some(is_format_enabled(e)),
+            _ => {}
+        }
+    }
+
     fn on(self) -> bool {
         self.single == Some(true) || self.double == Some(true)
     }
@@ -2407,12 +2416,8 @@ fn apply_run_formatting(e: &BytesStart, current_run: &mut Option<Run>, direct_st
             "w:b" => run.bold = is_format_enabled(e),
             "w:i" => run.italic = is_format_enabled(e),
             "w:u" => run.underline = is_format_enabled(e),
-            "w:strike" => {
-                direct_strike.single = Some(is_format_enabled(e));
-                run.strikethrough = direct_strike.on();
-            }
-            "w:dstrike" => {
-                direct_strike.double = Some(is_format_enabled(e));
+            "w:strike" | "w:dstrike" => {
+                direct_strike.record(e);
                 run.strikethrough = direct_strike.on();
             }
             "w:vertAlign" => {
@@ -2560,23 +2565,59 @@ fn push_current_run_property_changes(run: &Run, changes: &mut Vec<crate::types::
     }
 }
 
-/// `strikethrough` is the run's strikethrough with its styles counted. A change the old
-/// formatting records is compared with it. Strikethrough the old formatting does not mention
-/// is reported only when the run sets it itself, since a style gives both versions the same.
+/// A run's strikethrough before and after a tracked format change, each with the styles
+/// that version uses counted.
+#[derive(Debug, Clone, Copy)]
+struct StrikeChange {
+    from: bool,
+    to: bool,
+}
+
+impl StrikeChange {
+    /// `old` and `new` are each version's own strikethrough and character style.
+    fn between(
+        toggles: &super::style_toggles::StyleToggles,
+        paragraph_style: Option<&str>,
+        old: (DirectStrike, Option<&str>),
+        new: (DirectStrike, Option<&str>),
+    ) -> Self {
+        Self {
+            from: old.0.resolved(toggles, paragraph_style, old.1),
+            to: new.0.resolved(toggles, paragraph_style, new.1),
+        }
+    }
+}
+
+/// Strikethrough is reported from `strikethrough`, the two resolved values, and only when
+/// they differ: a style can strike a run through with nothing on the run itself, and a style
+/// both versions use changes nothing.
 fn finalize_run_property_changes(
     mut changes: Vec<crate::types::revisions::PropertyChange>,
     current_run: Option<&Run>,
-    strikethrough: bool,
+    strikethrough: StrikeChange,
 ) -> Vec<crate::types::revisions::PropertyChange> {
+    const STRIKETHROUGH: &str = "strikethrough";
     if let Some(run) = current_run {
         for change in &mut changes {
-            change.to = if change.name == "strikethrough" {
-                Some(strikethrough.to_string())
-            } else {
-                run_property_value(run, &change.name)
-            };
+            change.to = run_property_value(run, &change.name);
         }
+        let recorded = changes.iter().position(|change| change.name == STRIKETHROUGH);
         push_current_run_property_changes(run, &mut changes);
+        let position = recorded
+            .or_else(|| changes.iter().position(|change| change.name == STRIKETHROUGH))
+            .unwrap_or(changes.len());
+        changes.retain(|change| change.name != STRIKETHROUGH);
+        if strikethrough.from != strikethrough.to {
+            changes.insert(
+                position.min(changes.len()),
+                crate::types::revisions::PropertyChange {
+                    name: STRIKETHROUGH.to_string(),
+                    // An old version that says nothing about a strikethrough it lacks has none to name.
+                    from: (recorded.is_some() || strikethrough.from).then(|| strikethrough.from.to_string()),
+                    to: Some(strikethrough.to.to_string()),
+                },
+            );
+        }
     }
 
     changes.into_iter().filter(|change| change.from != change.to).collect()
@@ -2587,7 +2628,7 @@ fn push_format_revision(
     attrs: (Option<String>, Option<String>, Option<String>),
     property_changes: Vec<crate::types::revisions::PropertyChange>,
     current_run: Option<&Run>,
-    strikethrough: bool,
+    strikethrough: StrikeChange,
     current_paragraph_index: usize,
     revision_id_counter: &mut usize,
 ) {
@@ -4027,6 +4068,9 @@ impl<R: Read + Seek> DocxParser<R> {
         // Strikethrough the open run sets itself. A run that sets none takes it from its styles.
         let style_toggles = super::style_toggles::StyleToggles::new(self.styles.as_ref());
         let mut run_strike = DirectStrike::default();
+        // The same for the run's old formatting in a `w:rPrChange`, with its old character style.
+        let mut old_run_strike = DirectStrike::default();
+        let mut old_run_style: Option<String> = None;
         // The open paragraph lost a run to hidden text. Left with no text or equation, it is
         // dropped whole, so it adds no empty paragraph and takes no list number.
         let mut paragraph_lost_hidden_run = false;
@@ -4067,6 +4111,8 @@ impl<R: Read + Seek> DocxParser<R> {
                             kept_run_text = 0;
                             run_visibility = super::hidden_text::RunVisibility::default();
                             run_strike = DirectStrike::default();
+                            old_run_strike = DirectStrike::default();
+                            old_run_style = None;
                             run_vanishes = move_from_depth > 0
                                 || run_is_hidden(
                                     hidden_text.as_ref(),
@@ -4291,6 +4337,9 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
+                        "w:rStyle" if current_run.is_some() && in_run_property_change => {
+                            old_run_style = get_val_attr_string(e);
+                        }
                         "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
                             if current_run.is_some() && !in_run_property_change =>
                         {
@@ -4300,6 +4349,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         | "w:highlight" => {
                             if in_run_property_change {
                                 collect_run_property_change(e, &mut pending_property_changes);
+                                old_run_strike.record(e);
                             } else {
                                 apply_run_formatting(e, &mut current_run, &mut run_strike);
                             }
@@ -4490,6 +4540,8 @@ impl<R: Read + Seek> DocxParser<R> {
                         "w:rPrChange" => {
                             in_run_property_change = true;
                             pending_property_changes.clear();
+                            old_run_strike = DirectStrike::default();
+                            old_run_style = None;
                             if revision_kind.is_none() {
                                 pending_format_revision_attrs = Some(collect_revision_attrs(e));
                             }
@@ -4538,6 +4590,9 @@ impl<R: Read + Seek> DocxParser<R> {
                             run_vanishes =
                                 run_is_hidden(hidden_text.as_ref(), &table_stack, &current_paragraph, &run_visibility);
                         }
+                        "w:rStyle" if current_run.is_some() && in_run_property_change => {
+                            old_run_style = get_val_attr_string(e);
+                        }
                         "w:rFonts" | "w:cs" | "w:rtl" | "w:lang"
                             if current_run.is_some() && !in_run_property_change =>
                         {
@@ -4547,6 +4602,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         | "w:highlight" => {
                             if in_run_property_change {
                                 collect_run_property_change(e, &mut pending_property_changes);
+                                old_run_strike.record(e);
                             } else {
                                 apply_run_formatting(e, &mut current_run, &mut run_strike);
                             }
@@ -4780,10 +4836,11 @@ impl<R: Read + Seek> DocxParser<R> {
                                     attrs,
                                     std::mem::take(&mut pending_property_changes),
                                     current_run.as_ref(),
-                                    run_strike.resolved(
+                                    StrikeChange::between(
                                         &style_toggles,
                                         open_paragraph_style(&table_stack, &current_paragraph),
-                                        run_visibility.style(),
+                                        (old_run_strike, old_run_style.as_deref()),
+                                        (run_strike, run_visibility.style()),
                                     ),
                                     current_paragraph_index,
                                     &mut revision_id_counter,
@@ -4797,10 +4854,11 @@ impl<R: Read + Seek> DocxParser<R> {
                                     attrs,
                                     std::mem::take(&mut pending_property_changes),
                                     current_run.as_ref(),
-                                    run_strike.resolved(
+                                    StrikeChange::between(
                                         &style_toggles,
                                         open_paragraph_style(&table_stack, &current_paragraph),
-                                        run_visibility.style(),
+                                        (old_run_strike, old_run_style.as_deref()),
+                                        (run_strike, run_visibility.style()),
                                     ),
                                     current_paragraph_index,
                                     &mut revision_id_counter,
@@ -10268,6 +10326,38 @@ mod tests {
                 changes[0].to.as_deref()
             ),
             ("strikethrough", Some("false"), Some("true"))
+        );
+    }
+
+    #[test]
+    fn a_format_revision_reports_strikethrough_from_a_changed_character_style() {
+        let run = |new: &str, old: &str| {
+            format!(
+                r#"<w:p><w:r><w:rPr><w:rStyle w:val="{new}"/><w:rPrChange w:id="1" w:author="A"><w:rPr><w:rStyle w:val="{old}"/></w:rPr></w:rPrChange></w:rPr><w:t>Text</w:t></w:r></w:p>"#
+            )
+        };
+        let xml = wrap_body(&[run("StruckChar", "PlainChar"), run("PlainChar", "StruckChar")].concat());
+        let styles = format!(r#"{STRUCK_STYLES}<w:style w:type="character" w:styleId="PlainChar"/>"#);
+        let doc = parse_xml_with_styles(&xml, &styles);
+        let changes: Vec<_> = doc
+            .revisions
+            .iter()
+            .map(|revision| {
+                let changes = &revision.delta.property_changes;
+                assert_eq!(changes.len(), 1, "{changes:?}");
+                (
+                    changes[0].name.as_str(),
+                    changes[0].from.as_deref(),
+                    changes[0].to.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                ("strikethrough", None, Some("true")),
+                ("strikethrough", Some("true"), Some("false"))
+            ]
         );
     }
 
