@@ -417,6 +417,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["text/srt", "text/x-subrip"],
     },
     FormatEntry {
+        extensions: &["ass"],
+        mime_type: "text/x-ass",
+        aliases: &["text/x-ssa"],
+    },
+    FormatEntry {
         extensions: &["ics"],
         mime_type: "text/calendar",
         aliases: &["text/x-vcalendar"],
