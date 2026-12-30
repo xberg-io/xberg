@@ -696,7 +696,11 @@ fn single_stage_pipeline_for_layout_keeps_the_vlm_config() {
 #[test]
 fn ocr_detection_rotation_matches_clockwise_90_pixel_transform() {
     let metadata = rotated_ocr_metadata(200, 100, 270);
-    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &metadata, 100, 200);
+    let read = crate::types::ExtractedDocument {
+        metadata,
+        ..Default::default()
+    };
+    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &read, 100, 200);
     let bbox = scaled.detections[0].bbox;
 
     assert_eq!((scaled.page_width, scaled.page_height), (200, 100));
@@ -707,7 +711,11 @@ fn ocr_detection_rotation_matches_clockwise_90_pixel_transform() {
 #[test]
 fn ocr_detection_rotation_matches_180_pixel_transform() {
     let metadata = rotated_ocr_metadata(100, 200, 180);
-    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &metadata, 100, 200);
+    let read = crate::types::ExtractedDocument {
+        metadata,
+        ..Default::default()
+    };
+    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &read, 100, 200);
     let bbox = scaled.detections[0].bbox;
 
     assert_eq!((scaled.page_width, scaled.page_height), (100, 200));
@@ -718,7 +726,11 @@ fn ocr_detection_rotation_matches_180_pixel_transform() {
 #[test]
 fn ocr_detection_rotation_matches_clockwise_270_pixel_transform() {
     let metadata = rotated_ocr_metadata(200, 100, 90);
-    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &metadata, 100, 200);
+    let read = crate::types::ExtractedDocument {
+        metadata,
+        ..Default::default()
+    };
+    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &read, 100, 200);
     let bbox = scaled.detections[0].bbox;
 
     assert_eq!((scaled.page_width, scaled.page_height), (200, 100));
@@ -855,7 +867,11 @@ fn disabled_table_model_turns_off_tatr_on_the_force_ocr_route() {
 #[test]
 fn invalid_rotation_metadata_preserves_dimension_only_fallback() {
     let metadata = rotated_ocr_metadata(200, 400, 45);
-    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &metadata, 100, 200);
+    let read = crate::types::ExtractedDocument {
+        metadata,
+        ..Default::default()
+    };
+    let scaled = scale_detection_to_ocr_coordinates(&rotation_test_detection(), &read, 100, 200);
     let bbox = scaled.detections[0].bbox;
 
     assert_eq!((scaled.page_width, scaled.page_height), (200, 400));

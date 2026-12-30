@@ -3,7 +3,7 @@
 use super::super::rendering::FullPdfRenderState;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use super::page_dimensions_pt;
-use super::{PageBoxPt, detached_mixed_frame, rescale_ocr_bboxes_to_page_box, resolved_ocr_layout_dimensions};
+use super::{PageBoxPt, detached_mixed_frame, page_read_dimensions, rescale_ocr_bboxes_to_page_box};
 
 use super::DetachedOcrPage;
 
@@ -64,7 +64,7 @@ pub(super) fn prepare_primary_tables(
         // (`build_pipeline_ocr_page_document`), but recognition may have read a resampled
         // image (GH#1895): bring the rectangles from that frame to the render's.
         let render = frame.render_raster;
-        let processed = resolved_ocr_layout_dimensions(&ocr_result.metadata, render.0, render.1);
+        let processed = page_read_dimensions(ocr_result).unwrap_or(render);
         detached_mixed_frame::scale_tables_into_render(&mut backend_tables, processed, render);
     }
     let table_page_box = if let Some((pdf, _, _)) = frame.native_render {
@@ -79,8 +79,7 @@ pub(super) fn prepare_primary_tables(
         // every TSV table's page-space bbox by the processed/render ratio, while the
         // formula bbox path already resolved the same dims from metadata
         // (xberg-io/xberg#1813).
-        let (table_px_width, table_px_height) =
-            resolved_ocr_layout_dimensions(&ocr_result.metadata, frame.render_raster.0, frame.render_raster.1);
+        let (table_px_width, table_px_height) = page_read_dimensions(ocr_result).unwrap_or(frame.render_raster);
         rescale_ocr_bboxes_to_page_box(None, &mut backend_tables, table_px_width, table_px_height, page_box);
     }
     #[cfg(feature = "pdf")]

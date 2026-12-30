@@ -580,6 +580,7 @@ fn apply_recovery(original: &mut ExtractedDocument, recovered: TextAccumulator, 
     super::document::copy_source_strip_frames(&original.metadata, &mut document.metadata);
     original.ocr_internal_document = Some(document);
     original.metadata.image_preprocessing = None;
+    original.ocr_read_receipt = None;
     crate::ocr_receipt::clear_processed_size(&mut original.metadata);
     let additional = &mut original.metadata.additional;
     // Neither the old raster frame nor the old word percentiles describe the recovered text. ~keep

@@ -881,6 +881,7 @@ impl TesseractBackend {
             ocr_elements: ocr_elements.unwrap_or_default(),
             ocr_internal_document: ocr_result.internal_document,
             raw_ocr_source_frame: ocr_result.raw_ocr_source_frame,
+            ocr_read_receipt: ocr_result.read_receipt,
             retained_hocr_read: ocr_result.retained_hocr_read,
             processing_warnings,
             ..Default::default()
@@ -3484,7 +3485,10 @@ mod probe_tests {
         set_psm(metadata, 6);
         std::fs::write(entry, rmp_serde::to_vec_named(&envelope).expect("encode OCR cache")).expect("replace metadata");
 
-        let cached = backend.process_page(png, &config).await.expect("cached OCR read");
+        let cached = backend
+            .process_page(png.clone(), &config)
+            .await
+            .expect("cached OCR read");
         assert_eq!(cached.document.content, first.document.content);
         assert_eq!(
             OcrReadReceipt::from_metadata(&cached.document.metadata),
@@ -3496,5 +3500,22 @@ mod probe_tests {
         );
         assert_eq!(cached.processed_size, Some(size));
         assert_eq!(cached.psm, Some(11));
+
+        let document = backend
+            .process_image_owned(png, &config)
+            .await
+            .expect("cached image read");
+        assert_eq!(document.content, first.document.content);
+        assert_eq!(
+            OcrReadReceipt::from_metadata(&document.metadata).processed_size,
+            Some((1, 2))
+        );
+        assert_eq!(
+            document.ocr_read_receipt,
+            Some(OcrReadReceipt {
+                processed_size: Some(size),
+                psm: Some(11),
+            })
+        );
     }
 }

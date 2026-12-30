@@ -876,12 +876,17 @@ impl RotationOutcome {
 }
 
 /// Report the dimensions of the pixels actually passed to recognition.
-fn paddle_page_read(document: ExtractedDocument, processed_size: (u32, u32)) -> OcrPageRead {
-    OcrPageRead {
-        document,
+fn paddle_page_read(mut document: ExtractedDocument, processed_size: (u32, u32)) -> OcrPageRead {
+    let receipt = crate::ocr_receipt::OcrReadReceipt {
         processed_size: Some(processed_size),
         // Paddle publishes a compatibility PSM in FormatMetadata, not a read segmentation mode.
         psm: None,
+    };
+    document.ocr_read_receipt = Some(receipt);
+    OcrPageRead {
+        document,
+        processed_size: receipt.processed_size,
+        psm: receipt.psm,
     }
 }
 
@@ -4897,6 +4902,13 @@ mod tests {
         let page = paddle_page_read(document, (13, 7));
         assert_eq!(page.processed_size, Some((13, 7)));
         assert_eq!(page.psm, None);
+        assert_eq!(
+            page.document.ocr_read_receipt,
+            Some(crate::ocr_receipt::OcrReadReceipt {
+                processed_size: Some((13, 7)),
+                psm: None,
+            })
+        );
         let Some(FormatMetadata::Ocr(metadata)) = page.document.metadata.format else {
             panic!("expected public OCR metadata");
         };
