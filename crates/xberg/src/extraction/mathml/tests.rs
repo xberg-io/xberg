@@ -1200,3 +1200,41 @@ fn test_depth_failure_does_not_leak_mathml_budget_depth() {
         "x"
     );
 }
+
+#[test]
+fn test_content_mathml_honors_depth_and_restores_it_for_other_formulas() {
+    let nested = "<apply><power/><ci>x</ci><apply><plus/><cn>1</cn><cn>2</cn></apply></apply>";
+    let simple = "<apply><power/><ci>y</ci><cn>2</cn></apply>";
+    let as_annotation = |body: &str| {
+        format!(r#"<semantics><annotation-xml encoding="MathML-Content">{body}</annotation-xml></semantics>"#)
+    };
+    let limits = |depth| crate::security::SecurityLimits {
+        max_nesting_depth: depth,
+        max_xml_depth: depth,
+        ..Default::default()
+    };
+
+    for (nested, simple, allowed_depth) in [
+        (nested.to_string(), simple.to_string(), 4),
+        (as_annotation(nested), as_annotation(simple), 5),
+    ] {
+        let nested = format!("<math>{nested}</math>");
+        let simple = format!("<math>{simple}</math>");
+        let mut budget = SecurityBudget::from_limits(&limits(allowed_depth - 1));
+        assert!(matches!(
+            convert_mathml_str_to_latex(&nested, &mut budget),
+            Err(SecurityError::NestingTooDeep { depth, max })
+                if depth == allowed_depth && max == allowed_depth - 1
+        ));
+        assert_eq!(
+            convert_mathml_str_to_latex(&simple, &mut budget).expect("independent formula still fits"),
+            "y^{2}"
+        );
+
+        let mut budget = SecurityBudget::from_limits(&limits(allowed_depth));
+        assert_eq!(
+            convert_mathml_str_to_latex(&nested, &mut budget).expect("nested formula fits"),
+            "x^{1+2}"
+        );
+    }
+}

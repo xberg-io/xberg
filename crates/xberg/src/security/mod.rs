@@ -869,6 +869,18 @@ impl SecurityBudget {
         self.depth.push()
     }
 
+    /// Scope a recursive visit so success and errors restore the caller's nesting depth.
+    #[cfg(any(feature = "xml", feature = "office"))]
+    pub(crate) fn with_nesting<T>(
+        &mut self,
+        visit: impl FnOnce(&mut Self) -> Result<T, SecurityError>,
+    ) -> Result<T, SecurityError> {
+        self.check_cancelled()?;
+        let result = self.depth.push().and_then(|()| visit(self));
+        self.depth.pop();
+        result
+    }
+
     /// Apply nesting on an End event. Saturates at zero on unbalanced input.
     pub(crate) fn leave(&mut self) {
         self.depth.pop();

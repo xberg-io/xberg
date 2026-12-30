@@ -240,13 +240,7 @@ fn is_annotation(node: Node) -> bool {
 /// Collect a single MathML element into an `MmlNode`, dispatching on tag name.
 fn collect_node(node: Node, budget: &mut SecurityBudget) -> Result<MmlNode, SecurityError> {
     budget.step()?;
-    if let Err(error) = budget.enter() {
-        budget.leave();
-        return Err(error);
-    }
-    let result = collect_node_inner(node, budget);
-    budget.leave();
-    result
+    budget.with_nesting(|budget| collect_node_inner(node, budget))
 }
 
 /// The LaTeX of a `semantics` child annotation that carries TeX, if any.
@@ -492,6 +486,10 @@ fn convert_apply_bigop(
 /// Convert one content-MathML node to LaTeX.
 fn convert_content_node(node: Node, budget: &mut SecurityBudget) -> Result<String, SecurityError> {
     budget.step()?;
+    budget.with_nesting(|budget| convert_content_node_inner(node, budget))
+}
+
+fn convert_content_node_inner(node: Node, budget: &mut SecurityBudget) -> Result<String, SecurityError> {
     match node.tag_name().name().to_ascii_lowercase().as_str() {
         "apply" => convert_apply(node, budget),
         "ci" | "cn" | "csymbol" => {
@@ -581,7 +579,9 @@ fn collect_node_inner(node: Node, budget: &mut SecurityBudget) -> Result<MmlNode
         // operator. It appears as a `math` child in content documents and inside
         // `annotation-xml` in mixed ones.
         "apply" | "piecewise" | "matrix" | "vector" | "set" | "list" | "ci" | "cn" | "csymbol" => {
-            Ok(MmlNode::Verbatim(convert_content_node(node, budget)?))
+            // The collector already entered this node's depth scope.
+            budget.step()?;
+            Ok(MmlNode::Verbatim(convert_content_node_inner(node, budget)?))
         }
         "semantics" => collect_semantics_node(node, budget),
         t if TRANSPARENT_ELEMENTS.contains(&t) => Ok(MmlNode::Group {
