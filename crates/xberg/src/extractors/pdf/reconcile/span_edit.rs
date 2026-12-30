@@ -24,12 +24,30 @@ pub(in crate::extractors::pdf) enum SpanEdit {
     Words(Vec<OcrElement>),
     /// Replace the OCR elements the document carries.
     DocumentWords(Vec<OcrElement>),
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    AnnotateSourceSpan {
+        element: usize,
+        span: usize,
+        annotation: OcrSourceAnnotation,
+    },
     /// Remove one table of the document and turn the element that shows it into a paragraph.
     TableAsParagraph {
         table: usize,
         element: usize,
         text: String,
         bbox: BoundingBox,
+    },
+}
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[derive(Clone, Debug)]
+pub(in crate::extractors::pdf) enum OcrSourceAnnotation {
+    Gap(crate::types::internal::OcrGapInsertion),
+    PanelOrder(crate::types::internal::OcrPanelOrder),
+    Replacement {
+        expected: String,
+        replacement: String,
+        count: usize,
     },
 }
 
@@ -87,6 +105,27 @@ pub(in crate::extractors::pdf) fn apply(mut read: ReadSurfaces<'_>, edits: Vec<S
             SpanEdit::DocumentWords(words) => {
                 if let Some(document) = read.document.as_deref_mut() {
                     document.prebuilt_ocr_elements = Some(words);
+                }
+            }
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            SpanEdit::AnnotateSourceSpan {
+                element,
+                span,
+                annotation,
+            } => {
+                if let Some(document) = read.document.as_deref_mut() {
+                    let owner = &mut document.elements[element].ocr_source_spans[span];
+                    match annotation {
+                        OcrSourceAnnotation::Gap(insertion) => owner.insertion = Some(insertion),
+                        OcrSourceAnnotation::PanelOrder(order) => owner.panel_order = Some(order),
+                        OcrSourceAnnotation::Replacement {
+                            expected,
+                            replacement,
+                            count,
+                        } => {
+                            owner.replacement = Some((expected, replacement, count));
+                        }
+                    }
                 }
             }
             SpanEdit::TableAsParagraph {

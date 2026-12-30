@@ -7,6 +7,7 @@ use super::tall_geometry::{StripLimits, plan_strips};
 use crate::cancellation::CancellationToken;
 use crate::core::config::{ExtractionConfig, OcrConfig};
 use crate::extractors::image::optional_read_failed;
+use crate::extractors::pdf::reconcile::span_edit::{OcrSourceAnnotation, SpanEdit};
 use crate::ocr_receipt::psm_value;
 use crate::plugins::{OcrBackend, OcrPageRead, set::PluginSet};
 use crate::types::{ExtractedDocument, ProcessingWarning};
@@ -264,10 +265,8 @@ pub(in crate::extractors::pdf) fn with_document_region_ocr_budget(
 /// the page text or the ownership inventory used by later reconciliation.
 #[derive(Default)]
 pub(super) struct AnchoredPlan {
-    insertion: Option<crate::types::internal::OcrGapInsertion>,
-    panel_order: Option<crate::types::internal::OcrPanelOrder>,
-    replacements: Option<Vec<(usize, String, String)>>,
-    read_error: Option<crate::XbergError>,
+    pub(super) edits: Vec<SpanEdit>,
+    pub(super) read_error: Option<crate::XbergError>,
 }
 
 pub(super) async fn plan_anchored_occurrences(
@@ -368,77 +367,73 @@ pub(super) async fn plan_anchored_occurrences(
         None
     };
     Ok(AnchoredPlan {
-        insertion,
-        panel_order,
-        replacements: edits,
+        edits: selected
+            .ocr_internal_document
+            .as_ref()
+            .map_or_else(Vec::new, |document| {
+                anchored_span_edits(document, insertion, panel_order, edits)
+            }),
         read_error: attempt.read_error.into_inner(),
     })
 }
 
-impl AnchoredPlan {
-    pub(super) fn apply(self, selected: &mut ExtractedDocument) {
-        let Self {
-            insertion,
-            panel_order,
-            replacements,
-            read_error,
-        } = self;
-        if let Some(insertion) = insertion
-            && let Some(doc) = selected.ocr_internal_document.as_mut()
-        {
-            let id = insertion.anchors[1][0];
-            let mut matches = doc
-                .elements
-                .iter_mut()
-                .flat_map(|element| &mut element.ocr_source_spans)
-                .filter(|span| span.occurrence == id);
-            if let Some(owner) = matches.next()
-                && matches.next().is_none()
-            {
-                owner.insertion = Some(insertion);
-            }
-        }
-        if let Some(order) = panel_order
-            && let Some(doc) = selected.ocr_internal_document.as_mut()
-        {
-            let mut matches = doc
-                .elements
-                .iter_mut()
-                .flat_map(|element| &mut element.ocr_source_spans)
-                .filter(|span| span.occurrence == order.panel[2]);
-            if let Some(owner) = matches.next()
-                && matches.next().is_none()
-            {
-                owner.panel_order = Some(order);
-            }
-        }
-        if let Some(edits) = replacements
-            && let Some(doc) = selected.ocr_internal_document.as_mut()
-            && edits.iter().all(|(id, _, _)| {
-                doc.elements
-                    .iter()
-                    .flat_map(|element| &element.ocr_source_spans)
-                    .filter(|span| span.occurrence == *id)
-                    .count()
-                    == 1
-            })
-        {
-            let edit_count = edits.len();
-            for (id, expected, replacement) in edits {
-                if let Some(owner) = doc
-                    .elements
-                    .iter_mut()
-                    .flat_map(|element| &mut element.ocr_source_spans)
-                    .find(|span| span.occurrence == id)
-                {
-                    owner.replacement = Some((expected, replacement, edit_count));
-                }
-            }
-        }
-        if let Some(error) = read_error.as_ref() {
-            optional_read_failed(&mut selected.processing_warnings, "source strips", error);
-        }
+fn unique_source_span(document: &crate::types::internal::InternalDocument, id: usize) -> Option<(usize, usize)> {
+    let mut owners = document.elements.iter().enumerate().flat_map(|(element, value)| {
+        value
+            .ocr_source_spans
+            .iter()
+            .enumerate()
+            .filter_map(move |(span, value)| (value.occurrence == id).then_some((element, span)))
+    });
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
+}
+
+fn anchored_span_edits(
+    document: &crate::types::internal::InternalDocument,
+    insertion: Option<crate::types::internal::OcrGapInsertion>,
+    panel_order: Option<crate::types::internal::OcrPanelOrder>,
+    replacements: Option<Vec<(usize, String, String)>>,
+) -> Vec<SpanEdit> {
+    let mut edits = Vec::new();
+    if let Some(insertion) = insertion
+        && let Some((element, span)) = unique_source_span(document, insertion.anchors[1][0])
+    {
+        edits.push(SpanEdit::AnnotateSourceSpan {
+            element,
+            span,
+            annotation: OcrSourceAnnotation::Gap(insertion),
+        });
     }
+    if let Some(order) = panel_order
+        && let Some((element, span)) = unique_source_span(document, order.panel[2])
+    {
+        edits.push(SpanEdit::AnnotateSourceSpan {
+            element,
+            span,
+            annotation: OcrSourceAnnotation::PanelOrder(order),
+        });
+    }
+    if let Some(replacements) = replacements {
+        let count = replacements.len();
+        let replacement_edits: Option<Vec<_>> = replacements
+            .into_iter()
+            .map(|(id, expected, replacement)| {
+                let (element, span) = unique_source_span(document, id)?;
+                Some(SpanEdit::AnnotateSourceSpan {
+                    element,
+                    span,
+                    annotation: OcrSourceAnnotation::Replacement {
+                        expected,
+                        replacement,
+                        count,
+                    },
+                })
+            })
+            .collect();
+        edits.extend(replacement_edits.into_iter().flatten());
+    }
+    edits
 }
 
 #[cfg(test)]
@@ -1286,11 +1281,15 @@ mod tests {
             }),
             ..Default::default()
         };
-        let plan = || AnchoredPlan {
-            replacements: Some(vec![(1, "a".into(), "A".into()), (2, "b".into(), "B".into())]),
-            ..Default::default()
+        let plan = |read: &ExtractedDocument| {
+            anchored_span_edits(
+                read.ocr_internal_document.as_ref().expect("internal document"),
+                None,
+                None,
+                Some(vec![(1, "a".into(), "A".into()), (2, "b".into(), "B".into())]),
+            )
         };
-        plan().apply(&mut read);
+        assert!(plan(&read).is_empty());
         let document = read.ocr_internal_document.as_mut().expect("internal document");
         assert!(
             document.elements[0]
@@ -1299,7 +1298,24 @@ mod tests {
                 .all(|span| span.replacement.is_none())
         );
         document.elements[0].ocr_source_spans.pop();
-        plan().apply(&mut read);
+        let edits = plan(&read);
+        assert!(matches!(
+            edits.as_slice(),
+            [
+                SpanEdit::AnnotateSourceSpan {
+                    element: 0,
+                    span: 0,
+                    ..
+                },
+                SpanEdit::AnnotateSourceSpan {
+                    element: 0,
+                    span: 1,
+                    ..
+                }
+            ]
+        ));
+        use crate::extractors::pdf::reconcile::span_edit::{ReadSurfaces, apply};
+        apply(ReadSurfaces::of(&mut read), edits);
         let element = &read.ocr_internal_document.as_ref().expect("internal document").elements[0];
         assert_eq!(element.text, "unchanged");
         assert_eq!(
@@ -1310,6 +1326,58 @@ mod tests {
             element.ocr_source_spans[1].replacement,
             Some(("b".into(), "B".into(), 2))
         );
+    }
+
+    #[test]
+    fn anchored_span_edits_preserve_all_annotations_on_one_owner() {
+        use crate::extractors::pdf::reconcile::span_edit::{ReadSurfaces, apply};
+        use crate::types::internal::{
+            ElementKind, InternalDocument, InternalElement, OcrGapInsertion, OcrPanelOrder, OcrSourceSpan,
+        };
+
+        let mut element = InternalElement::text(ElementKind::Paragraph, "body", 0);
+        element.ocr_source_spans.push(OcrSourceSpan {
+            owner: element.id.clone(),
+            occurrence: 3,
+            replacement: None,
+            insertion: None,
+            panel_order: None,
+            source: 0..4,
+            destination: 0,
+        });
+        let document = InternalDocument {
+            elements: vec![element],
+            ..Default::default()
+        };
+        let gap = OcrGapInsertion {
+            anchors: [[1, 2], [3, 4]],
+            text: "gap".into(),
+        };
+        let order = OcrPanelOrder {
+            heading: [5, 6],
+            panel: [1, 2, 3, 4, 7],
+        };
+        let edits = anchored_span_edits(
+            &document,
+            Some(gap.clone()),
+            Some(order.clone()),
+            Some(vec![(3, "body".into(), "replacement".into())]),
+        );
+        assert_eq!(edits.len(), 3);
+        let mut read = ExtractedDocument {
+            content: "body".into(),
+            ocr_internal_document: Some(document),
+            ..Default::default()
+        };
+        apply(ReadSurfaces::of(&mut read), edits);
+        let element = &read.ocr_internal_document.as_ref().expect("internal document").elements[0];
+        let owner = &element.ocr_source_spans[0];
+        assert_eq!(owner.insertion.as_ref(), Some(&gap));
+        assert_eq!(owner.panel_order.as_ref(), Some(&order));
+        assert_eq!(owner.replacement, Some(("body".into(), "replacement".into(), 1)));
+        assert_eq!(owner.source, 0..4);
+        assert_eq!(element.text, "body");
+        assert_eq!(read.content, "body");
     }
 
     const TALL_FIXTURE: &[u8] = include_bytes!(concat!(

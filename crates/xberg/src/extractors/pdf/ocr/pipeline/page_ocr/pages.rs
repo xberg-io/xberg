@@ -286,7 +286,7 @@ impl PageOcrContext<'_> {
                 &encoded_batch[offset],
             )
             .await?;
-            plan.apply(&mut ocr_result);
+            apply_anchored_source_plan(&mut ocr_result, plan);
         }
 
         #[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
