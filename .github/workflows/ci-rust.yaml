@@ -1,59 +1,124 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  selected-read-frame-proof:
+    name: Selected OCR read frame and feature coverage
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5790-selected-read-frame' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify the exact selected-read-frame product
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(git ls-tree -r HEAD |
+            awk -F '\t' '$2 != ".github/workflows/ci-rust.yaml"' |
+            sha256sum | cut -d ' ' -f 1)"
+          test "$digest" = '1b6961a49759b178729195e9773f6f83b5c96896b3f5444246801dc3ce1e1e3d'
+          printf 'CARGO_TARGET_DIR=%s/xberg-selected-read-frame\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'Verified product tree 3c23504c6080be80bca7ccca13fcc75cbd9434aa plus the proof workflow\n'
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-selected-read-frame
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+
+      - name: Check no-native build, detached pages and layout geometry
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cargo_json() {
+            local receipt=$1 status
+            shift
+            if cargo "$@" --message-format json > "$receipt"; then
+              return
+            else
+              status=$?
+            fi
+            jq -er 'select(.reason == "compiler-message" and .message.level == "error") |
+              .message.rendered | strings' "$receipt" >&2 ||
+              printf 'No rendered compiler errors were available.\n' >&2
+            return "$status"
+          }
+
+          binary_from() {
+            local receipt=$1 target=$2
+            jq -ser --arg target "$target" '[.[] | select(.reason == "compiler-artifact" and .profile.test
+              and .target.name == $target and .executable != null) | .executable] | unique |
+              if length == 1 then .[0] else error("Expected one " + $target + " test harness") end' "$receipt"
+          }
+
+          check_selected() {
+            local label=$1 count=$2 binary=$3 work
+            shift 3
+            work="$RUNNER_TEMP/$label"
+            mkdir -p "$work"
+            (
+              cd crates/xberg
+              "$binary" --list "$@" > "$work/list.txt"
+              sed -nE 's/^([^ ]+): test$/\1/p' "$work/list.txt" | sort > "$work/collected.txt"
+              test "$(wc -l < "$work/collected.txt")" -eq "$count" || {
+                printf '%s expected %s tests; collected:\n' "$label" "$count" >&2
+                cat "$work/collected.txt" >&2
+                exit 1
+              }
+              "$binary" --test-threads=1 "$@" || exit "$?"
+            ) | tee "$work/results.txt"
+            sed -nE 's/^test ([^ ]+) \.\.\. ok$/\1/p' "$work/results.txt" | sort > "$work/passed.txt"
+            diff -u "$work/collected.txt" "$work/passed.txt"
+            printf '%s collected_and_passed=%s\n' "$label" "$count"
+          }
+
+          no_native="$RUNNER_TEMP/no-native.jsonl"
+          cargo_json "$no_native" check --locked -p xberg --no-default-features --features pdf,ocr-pipeline --lib
+          jq -se '[.[] | select(.reason == "compiler-artifact" and .target.name == "xberg"
+            and (.target.src_path | endswith("/crates/xberg/src/lib.rs")) and (.profile.test | not))] | any(.features |
+            index("pdf") and index("ocr-pipeline") and (index("ocr") | not) and
+            (index("layout-detection") | not) and (index("tokio-runtime") | not))' "$no_native" >/dev/null
+          printf 'No-native PDF OCR pipeline compiled without OCR, layout or Tokio\n'
+
+          native=pdf,ocr,tokio-runtime,bundle-tessdata-eng
+          detached="$RUNNER_TEMP/detached.jsonl"
+          cargo_json "$detached" test --locked -p xberg --no-default-features --features "$native" \
+            --test pdf_detached_paragraph_points_3120 --no-run
+          detached_bin="$(binary_from "$detached" pdf_detached_paragraph_points_3120)"
+          check_selected detached 2 "$detached_bin" \
+            detached_table_free_plain_paragraph_is_in_page_points resized_quarter_turn_paragraph_uses_mediabox_axes
+
+          layout="$RUNNER_TEMP/layout.jsonl"
+          cargo_json "$layout" test --locked -p xberg --no-default-features \
+            --features "$native,layout-detection,paddle-ocr-ort,ort-dynamic" --lib --no-run
+          layout_bin="$(binary_from "$layout" xberg)"
+          check_selected layout-geometry 12 "$layout_bin" upright_processed_geometry_tests
+          check_selected layout-upright 1 "$layout_bin" \
+            should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotated_page
+          check_selected stored-scan 1 "$layout_bin" stored_scan_page_route_reads_its_single_batch_page
