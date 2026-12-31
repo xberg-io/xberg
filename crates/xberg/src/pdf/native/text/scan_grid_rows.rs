@@ -9,20 +9,7 @@ const MIN_ROWS: usize = 3;
 /// Words arrive in page-x order from one chained baseline group. Rewrite the order only when
 /// repeated decimal columns establish a common slant and account for every heading and cell.
 pub(super) fn repair_word_rows<'a>(words: &[&'a TextSpan]) -> Option<Vec<Vec<&'a TextSpan>>> {
-    if words.len() > MAX_GROUP_WORDS || !words.iter().all(|word| valid_horizontal_word(word)) {
-        return None;
-    }
-    let first_decimal = words.iter().position(|word| scan_decimal_literal(word.text.trim()))?;
-    let (headings, decimals) = words.split_at(first_decimal);
-    if headings.len() < MIN_ROWS
-        || headings
-            .iter()
-            .any(|word| !word.text.chars().all(|c| c.is_alphabetic() || c.is_whitespace()))
-        || !decimals.iter().all(|word| scan_decimal_literal(word.text.trim()))
-    {
-        return None;
-    }
-
+    let (headings, decimals) = words.split_at(first_decimal_in_labelled_grid(words)?);
     let columns = decimal_columns(decimals);
     let first = columns.first()?;
     if columns.len() < MIN_DECIMAL_COLUMNS || first.len() < MIN_ROWS || columns.iter().any(|c| c.len() != first.len()) {
@@ -75,6 +62,20 @@ pub(super) fn repair_word_rows<'a>(words: &[&'a TextSpan]) -> Option<Vec<Vec<&'a
         }
     }
     Some(rows)
+}
+
+fn first_decimal_in_labelled_grid(words: &[&TextSpan]) -> Option<usize> {
+    if words.len() > MAX_GROUP_WORDS || !words.iter().all(|word| valid_horizontal_word(word)) {
+        return None;
+    }
+    let first_decimal = words.iter().position(|word| scan_decimal_literal(word.text.trim()))?;
+    let (headings, decimals) = words.split_at(first_decimal);
+    (headings.len() >= MIN_ROWS
+        && headings
+            .iter()
+            .all(|word| word.text.chars().all(|c| c.is_alphabetic() || c.is_whitespace()))
+        && decimals.iter().all(|word| scan_decimal_literal(word.text.trim())))
+    .then_some(first_decimal)
 }
 
 fn valid_horizontal_word(word: &TextSpan) -> bool {
