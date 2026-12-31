@@ -59,9 +59,13 @@ impl RequestModels {
         if let Some(writes) = writes.as_mut() {
             if writes.ocr.len() < MAX_PENDING_OCR_WRITES {
                 writes.ocr.push(Box::new(write));
+                tracing::debug!(target: "xberg::ocr::cache_publication_proof", "queue_enqueued");
             } else {
                 writes.dropped_ocr += 1;
+                tracing::debug!(target: "xberg::ocr::cache_publication_proof", "queue_saturated");
             }
+        } else {
+            tracing::debug!(target: "xberg::ocr::cache_publication_proof", "queue_already_closed");
         }
     }
 
@@ -81,7 +85,17 @@ impl RequestModels {
                 "OCR cache writes over the per-request bound were not queued; those pages are not cached"
             );
         }
-        if ocr_stop_requested() || !is_cacheable() {
+        if writes.ocr.is_empty() {
+            tracing::debug!(target: "xberg::ocr::cache_publication_proof", "finish_empty");
+        } else {
+            tracing::debug!(target: "xberg::ocr::cache_publication_proof", "finish_with_pending");
+        }
+        if ocr_stop_requested() {
+            tracing::debug!(target: "xberg::ocr::cache_publication_proof", "finish_stopped");
+            return;
+        }
+        if !is_cacheable() {
+            tracing::debug!(target: "xberg::ocr::cache_publication_proof", "finish_invalidated");
             return;
         }
         let digests = self.digests.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -103,6 +117,7 @@ impl RequestModels {
         drop(digests);
         for write in writes.ocr {
             if ocr_stop_requested() {
+                tracing::debug!(target: "xberg::ocr::cache_publication_proof", "drain_stopped");
                 break;
             }
             write();

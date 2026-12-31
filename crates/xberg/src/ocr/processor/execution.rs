@@ -3013,11 +3013,19 @@ fn process_source_resolved(
     if orientation_failed {
         crate::core::extractor::cacheability::block_outer_result_publication();
     }
-    if config.use_cache && !orientation_failed && !crate::core::extractor::cacheability::ocr_stop_requested() {
-        models.if_result_current(config, || {
+    if !config.use_cache {
+        tracing::debug!(target: "xberg::ocr::cache_publication_proof", "read_cache_disabled");
+    } else if orientation_failed {
+        tracing::debug!(target: "xberg::ocr::cache_publication_proof", "read_orientation_failed");
+    } else if crate::core::extractor::cacheability::ocr_stop_requested() {
+        tracing::debug!(target: "xberg::ocr::cache_publication_proof", "read_stopped");
+    } else {
+        let eligible = models.if_result_current(config, || {
+            tracing::debug!(target: "xberg::ocr::cache_publication_proof", "read_defer_eligible");
             let cache = cache.clone();
             let result = result.clone();
             crate::core::extractor::cacheability::defer_ocr_cache_write(move || {
+                tracing::debug!(target: "xberg::ocr::cache_publication_proof", "write_invoked");
                 let format = output_format.as_ref();
                 let stored =
                     cache.set_cached_read(&image_hash, "tesseract", &config_str, format, &result, &observations);
@@ -3026,6 +3034,9 @@ fn process_source_resolved(
                 }
             });
         });
+        if eligible.is_none() {
+            tracing::debug!(target: "xberg::ocr::cache_publication_proof", "read_models_not_current");
+        }
     }
 
     block_outer_cache_for_retry(&result);
