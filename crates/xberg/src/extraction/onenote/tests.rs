@@ -150,6 +150,13 @@ fn deleted_pages_are_left_out() {
 }
 
 #[test]
+fn conflict_copies_are_left_out() {
+    let section = read(&page_with(vec![object(2, 0x0002_0030, &[(0x1D7C, Value::True)])])).unwrap();
+    assert!(section.pages.is_empty());
+    assert_eq!(section.warnings, Vec::<String>::new());
+}
+
+#[test]
 fn lists_and_tables_keep_their_structure() {
     let content = section(&[page(
         "Plan",
@@ -232,9 +239,27 @@ fn a_loop_of_revisions_skips_only_its_page() {
 }
 
 #[test]
+fn the_content_limit_counts_the_decoded_text() {
+    let euro = object(6, 0x0006_000E, &[(0x3498, Value::Bytes(b"\x80".to_vec()))]);
+    let content = page_with(vec![euro]);
+    let read = |max_content_size| {
+        let limits = SecurityLimits {
+            max_content_size,
+            ..SecurityLimits::default()
+        };
+        read_with(&content, &limits)
+    };
+    let len = "€kept".len();
+    assert_eq!(read(len).unwrap().pages[0].blocks, ["€", "kept"].map(paragraph));
+    assert!(matches!(read(len - 1), Err(OneNoteError::Limit(_))));
+}
+
+#[test]
 fn damaged_objects_leave_the_rest_of_the_page() {
     let looped = object(6, 0x0006_000D, &[(0x1C20, Value::Objects(vec![6]))]);
     let missing = object(6, 0x0006_000D, &[(0x1C20, Value::Objects(vec![99]))]);
+    let unresolved = object(6, 0x0006_000D, &[(0x1C20, Value::Objects(vec![0x7FFF_FF01]))]);
+    let no_data = ObjectSpec::without_data(6, 0x0006_000E);
     let too_deep = object(
         6,
         0x0006_000E,
@@ -243,6 +268,8 @@ fn damaged_objects_leave_the_rest_of_the_page() {
     for (damaged, reason) in [
         (looped, "a page object is used more than once"),
         (missing, "a referenced object is missing"),
+        (unresolved, "a referenced object is missing"),
+        (no_data, "an object has no data or no type"),
         (too_deep, "property sets are nested too deeply"),
     ] {
         let section = read(&page_with(vec![damaged])).unwrap();

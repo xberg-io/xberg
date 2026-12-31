@@ -132,6 +132,16 @@ pub(crate) fn property_set(properties: &[(u32, Value)]) -> Vec<u8> {
     out
 }
 
+impl ObjectSpec {
+    pub(crate) fn without_data(id: u32, kind: u32) -> Self {
+        Self {
+            id,
+            kind,
+            data: Vec::new(),
+        }
+    }
+}
+
 pub(crate) fn object(id: u32, kind: u32, properties: &[(u32, Value)]) -> ObjectSpec {
     ObjectSpec {
         id,
@@ -353,7 +363,7 @@ fn page_revisions(page: &PageSpec) -> Vec<RevisionSpec> {
     let mut base = objects.base;
     base.push(object(1, 0x0006_0037, &[(0x1C1F, Value::Objects(vec![3]))]));
     let metadata = if page.deleted {
-        vec![(0x1DE9, Value::True)]
+        vec![(0x1DE9, Value::Bytes(vec![1]))]
     } else {
         Vec::new()
     };

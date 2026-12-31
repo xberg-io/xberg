@@ -49,6 +49,10 @@ fn build_document(section: Section, mime_type: &str) -> InternalDocument {
         if let Some(title) = &page.title {
             builder.push_heading(1, title, Some(number), None);
         }
+        if page.title.is_none() && page.blocks.is_empty() {
+            // Keeps the page in `pages` and in the page numbers.
+            builder.push_paragraph("", Vec::new(), Some(number), None);
+        }
         push_blocks(&mut builder, &page.blocks, number);
         for url in page.links {
             builder.push_uri(ExtractedUri {
@@ -170,6 +174,41 @@ mod tests {
             "# Orchard inventory\n\nThe orchard has twelve trees.\n\n- Oak\n  1. Prune\n- Elm\n\n\
              | Tree | Age |\n| --- | --- |\n| Oak | 90 |\n\n# Harbor inventory\n\nAsk the harbor"
         );
+    }
+
+    #[test]
+    fn protected_sections_report_an_encrypted_error() {
+        let content = section(&[PageSpec {
+            title: "Secret",
+            encrypted: true,
+            ..PageSpec::default()
+        }]);
+        let error = extract_section(&content, ONENOTE_MIME_TYPE, &ExtractionConfig::default()).unwrap_err();
+        assert!(matches!(error, crate::XbergError::Encrypted { .. }), "{error}");
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn empty_pages_keep_their_place() {
+        let page = |title| PageSpec {
+            title,
+            ..PageSpec::default()
+        };
+        let content = section(&[page("First"), page(""), page("Third")]);
+        let config = ExtractionConfig {
+            use_cache: false,
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..ExtractionConfig::default()
+        };
+        let input = crate::ExtractInput::from_bytes(content, ONENOTE_MIME_TYPE, None);
+        let result = crate::extract(input, &config).await.unwrap();
+        let document = &result.results[0];
+        assert_eq!(document.content.trim(), "# First\n\n# Third");
+        let pages: Vec<_> = document.pages.iter().map(|page| page.content.trim()).collect();
+        assert_eq!(pages, ["# First", "", "# Third"]);
     }
 
     #[test]

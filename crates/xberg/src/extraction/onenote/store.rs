@@ -17,6 +17,8 @@ const PACKAGE_FORMAT: [u8; 16] = [
     0x2F, 0xE9, 0x8D, 0x63, 0xD4, 0xA6, 0xC1, 0x4B, 0x9A, 0x36, 0xB3, 0xFC, 0x25, 0x11, 0xA5, 0xB7,
 ];
 
+const INCOMPLETE: OneNoteError = OneNoteError::Malformed("an object has no data or no type");
+
 /// An object space in one context. The desktop encoding only refers to the default context.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) struct SpaceId {
@@ -47,12 +49,14 @@ pub(super) enum ObjectSource<'a> {
         body: &'a [u8],
         space: ObjectId,
     },
+    /// The current revision declares the object, but the file lacks its data.
+    Missing,
 }
 
 /// An object of the current revision.
 #[derive(Debug)]
 pub(super) struct Object<'a> {
-    /// The JCID that names the object type.
+    /// The JCID that names the object type, or 0 when the file does not say.
     pub(super) kind: u32,
     pub(super) source: ObjectSource<'a>,
 }
@@ -69,6 +73,7 @@ impl<'a> Object<'a> {
                 };
                 parse_property_set(parts.data, &references, budget)
             }
+            ObjectSource::Missing => Err(INCOMPLETE),
         }
     }
 }
@@ -83,9 +88,11 @@ pub(super) struct Space<'a> {
 
 impl<'a> Space<'a> {
     pub(super) fn object(&self, id: ObjectId) -> Result<&Object<'a>> {
-        self.objects
-            .get(&id)
-            .ok_or(OneNoteError::Malformed("a referenced object is missing"))
+        match self.objects.get(&id) {
+            Some(object) if object.kind == 0 => Err(INCOMPLETE),
+            Some(object) => Ok(object),
+            None => Err(OneNoteError::Malformed("a referenced object is missing")),
+        }
     }
 
     pub(super) fn content_root(&self) -> Result<&Object<'a>> {

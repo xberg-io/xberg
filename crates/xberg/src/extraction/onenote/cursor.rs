@@ -15,6 +15,12 @@ impl ObjectId {
         value: 0,
     };
 
+    /// Stands for a reference the file does not define, so that a lookup reports it.
+    pub(super) const UNRESOLVED: Self = Self {
+        guid: [0xFF; 16],
+        value: u32::MAX,
+    };
+
     pub(super) fn is_nil(&self) -> bool {
         self.guid == [0; 16]
     }

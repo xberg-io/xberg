@@ -85,6 +85,7 @@ impl From<OneNoteError> for crate::XbergError {
     fn from(error: OneNoteError) -> Self {
         match error {
             OneNoteError::Limit(error) => error.into(),
+            OneNoteError::Encrypted => Self::encrypted("onenote", error.to_string()),
             other => Self::parsing(format!("Cannot read OneNote section: {other}")),
         }
     }

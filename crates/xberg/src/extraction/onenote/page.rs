@@ -9,6 +9,7 @@ use ahash::AHashSet;
 
 /// Outlines nest far less than this. The cap bounds the stack.
 const MAX_OBJECT_DEPTH: usize = 128;
+const TEXT_BYTES_PER_STEP: usize = 64;
 
 /// Object types ([MS-ONE] 2.1.13).
 mod kind {
@@ -237,8 +238,14 @@ impl PageReader<'_, '_> {
             Some(bytes) => (bytes, true),
             None => (node.bytes(property::TEXT_EXTENDED_ASCII).unwrap_or_default(), false),
         };
-        budget.account_text(bytes.len())?;
+        // Objects can share text, so the input has its own bound.
+        for _ in bytes.chunks(TEXT_BYTES_PER_STEP) {
+            budget.step()?;
+        }
+        let known = self.page.links.len();
         let text = decode_text(bytes, unicode, &mut self.page.links);
+        budget.account_text(self.page.links[known..].iter().map(String::len).sum())?;
+        budget.account_text(text.len())?;
         let text = text.trim();
         if text.is_empty() {
             return Ok(());

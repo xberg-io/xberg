@@ -244,9 +244,8 @@ impl<'a> DesktopStore<'a> {
                 | node_id::READ_ONLY_OBJECT_LARGE_COUNT => {
                     let compact = node.fields.u32()?;
                     let kind = node.fields.u32()?;
-                    // An object without data has no properties to read.
-                    let Some(chunk) = node.chunk else { continue };
-                    declared.push((compact, kind, self.bytes(chunk)?));
+                    let data = node.chunk.map(|chunk| self.bytes(chunk)).transpose()?;
+                    declared.push((compact, kind, data));
                 }
                 _ => {}
             }
@@ -263,9 +262,12 @@ impl<'a> DesktopStore<'a> {
                 compact_id(&table, compact).ok_or(OneNoteError::Malformed("an object has an unknown identifier"))?;
             space.objects.entry(id).or_insert_with(|| Object {
                 kind,
-                source: ObjectSource::Desktop {
-                    data,
-                    table: Rc::clone(&table),
+                source: match data {
+                    Some(data) => ObjectSource::Desktop {
+                        data,
+                        table: Rc::clone(&table),
+                    },
+                    None => ObjectSource::Missing,
                 },
             });
         }

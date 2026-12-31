@@ -30,7 +30,12 @@ impl<'a> PropertySet<'a> {
     }
 
     pub(super) fn bool(&self, id: u32) -> bool {
-        matches!(self.get(id), Some(Value::Bool(true)))
+        match self.get(id) {
+            Some(Value::Bool(value)) => *value,
+            // [MS-ONE] 2.1.12 gives some Boolean properties an identifier with a length-prefixed type.
+            Some(Value::Bytes(bytes)) => bytes.iter().any(|byte| *byte != 0),
+            _ => false,
+        }
     }
 
     pub(super) fn bytes(&self, id: u32) -> Option<&'a [u8]> {
@@ -206,7 +211,8 @@ impl<'a> Parser<'a, '_> {
                 References::Table(table) => compact_id(table, compact),
                 References::Listed { objects, .. } => objects.get(index).copied(),
             };
-            ids.extend(id.filter(|id| !id.is_nil()));
+            let id = id.unwrap_or(ObjectId::UNRESOLVED);
+            ids.extend(Some(id).filter(|id| !id.is_nil()));
         }
         Ok(ids)
     }
@@ -222,16 +228,24 @@ impl<'a> Parser<'a, '_> {
                 }),
                 References::Listed { spaces, .. } => spaces.get(index).copied(),
             };
-            ids.extend(id.filter(|id| !id.space.is_nil()));
+            let id = id.unwrap_or(SpaceId {
+                context: ObjectId::NIL,
+                space: ObjectId::UNRESOLVED,
+            });
+            ids.extend(Some(id).filter(|id| !id.space.is_nil()));
         }
         Ok(ids)
     }
 }
 
-/// Expand a CompactID: an 8-bit value and a 24-bit index into the identification table.
+/// Expand a CompactID: an 8-bit value and a 24-bit index into the identification table. `None` when
+/// the table has no such entry.
 pub(super) fn compact_id(table: &ahash::AHashMap<u32, [u8; 16]>, compact: u32) -> Option<ObjectId> {
-    table.get(&(compact >> 8)).map(|guid| ObjectId {
-        guid: *guid,
-        value: compact & 0xFF,
-    })
+    match table.get(&(compact >> 8)) {
+        Some(guid) => Some(ObjectId {
+            guid: *guid,
+            value: compact & 0xFF,
+        }),
+        None => (compact == 0).then_some(ObjectId::NIL),
+    }
 }

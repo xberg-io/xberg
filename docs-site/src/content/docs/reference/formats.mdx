@@ -54,7 +54,7 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 
 HWP can return recognized compound-file `Package` streams from `BinData` as child documents. HWPX can return the same kind of child when an explicit OLE reference names a local BinData member in the manifest. The archive depth and per-object limits apply to these children.
 
-OneNote extraction returns the title and text of each page as it was last saved. Earlier revisions, version history, deleted pages and conflict copies that the file still holds are left out. Images, ink, recordings and attached files are not extracted. Notebook packages (`.onepkg`) and tables of contents (`.onetoc2`) are not supported. A section with a password is an error.
+OneNote extraction returns the title and text of each page as it was last saved. Earlier revisions, version history, deleted pages and conflict copies that the file still holds are left out. Images, ink, recordings and attached files are not extracted. Notebook packages (`.onepkg`) and tables of contents (`.onetoc2`) are not supported. A page that is damaged or has a password is skipped, and an unreadable part of a page is left out; check `processing_warnings` for incomplete results. A section with only password-protected pages is an error.
 
 ODT and ODP extraction return referenced OLE objects as child documents when Xberg recognizes the embedded format.
 Archive depth, file count, and embedded size limits apply.

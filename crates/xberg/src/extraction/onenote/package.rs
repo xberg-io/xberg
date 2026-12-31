@@ -224,26 +224,36 @@ fn read_group<'a>(
     let mut declared = Vec::new();
     for (declaration, data) in group.declarations.iter().zip(&group.data) {
         budget.step()?;
-        let (Some((id, partition)), Some(data)) = (declaration, data) else {
+        let Some((id, partition)) = declaration else {
             continue;
         };
-        match *partition {
+        match (*partition, data) {
             // The metadata of an object is its type.
-            PARTITION_METADATA => {
+            (PARTITION_METADATA, Some(data)) => {
                 let mut data = Cursor::new(data);
                 skip_references(&mut data, budget)?;
                 compact_u64(&mut data)?;
                 kinds.insert(*id, data.u32()?);
             }
-            PARTITION_OBJECT_DATA => declared.push((*id, *data)),
+            (PARTITION_METADATA, None) => _ = kinds.entry(*id).or_insert(0),
+            (PARTITION_OBJECT_DATA, data) => declared.push((*id, *data)),
             _ => {}
         }
     }
+    // An incomplete declaration still hides the object of an earlier revision.
     for (id, body) in declared.into_iter().rev() {
-        let Some(kind) = kinds.get(&id) else { continue };
         space.objects.entry(id).or_insert(Object {
-            kind: *kind,
-            source: ObjectSource::Package { body, space: space_id },
+            kind: kinds.remove(&id).unwrap_or_default(),
+            source: match body {
+                Some(body) => ObjectSource::Package { body, space: space_id },
+                None => ObjectSource::Missing,
+            },
+        });
+    }
+    for (id, kind) in kinds {
+        space.objects.entry(id).or_insert(Object {
+            kind,
+            source: ObjectSource::Missing,
         });
     }
     Ok(())
@@ -378,4 +388,41 @@ fn cell_id(cursor: &mut Cursor<'_>) -> Result<SpaceId> {
         context: ex_guid(cursor)?,
         space: ex_guid(cursor)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_incomplete_declaration_hides_the_object_of_an_earlier_revision() {
+        let object = ObjectId {
+            guid: [1; 16],
+            value: 1,
+        };
+        // No references, then the object type.
+        let metadata: &[u8] = &[0, 0, 0, 0x0E, 0, 6, 0];
+        let group = |parts: [(u64, Option<&'static [u8]>); 2]| Group {
+            declarations: parts.iter().map(|(partition, _)| Some((object, *partition))).collect(),
+            data: parts.iter().map(|(_, data)| *data).collect(),
+        };
+        let complete = [
+            (PARTITION_METADATA, Some(metadata)),
+            (PARTITION_OBJECT_DATA, Some(&[][..])),
+        ];
+        let without_data = [(PARTITION_METADATA, Some(metadata)), (PARTITION_OBJECT_DATA, None)];
+        let without_type = [(PARTITION_METADATA, None), (PARTITION_OBJECT_DATA, Some(&[][..]))];
+        for current in [without_data, without_type] {
+            let mut budget = SecurityBudget::with_defaults();
+            let mut space = Space::default();
+            for parts in [current, complete] {
+                read_group(&group(parts), ObjectId::NIL, &mut space, &mut budget).unwrap();
+            }
+            let result = space.object(object).and_then(|object| object.properties(&mut budget));
+            assert!(matches!(
+                result,
+                Err(OneNoteError::Malformed("an object has no data or no type"))
+            ));
+        }
+    }
 }
