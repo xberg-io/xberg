@@ -301,8 +301,8 @@ fn a_table_grid_dotted_leaders_and_filled_squares_are_not_text() {
     }
 }
 
-/// The ink that the check finds on the page of `content`.
-fn ink_of(content: &str) -> uncovered::Uncovered {
+/// The dark and light ink measured on the page of `content`.
+fn ink_of(content: &str) -> [uncovered::Uncovered; 2] {
     uncovered::measure(&page_with_content(content), 0, usize::MAX, true).expect("the page renders")
 }
 
@@ -325,22 +325,26 @@ fn spaced_boxes(rows: u32, columns: u32, width: u32, height: u32, gap: u32) -> S
 
 #[test]
 fn a_mark_is_a_glyph_only_at_the_height_of_a_glyph() {
-    assert_eq!(ink_of(&hollow_boxes(4, 16, 8, 8)).marks, 64);
-    assert_eq!(ink_of(&hollow_boxes(4, 12, 30, 30)).marks, 0, "taller than a glyph");
+    assert_eq!(ink_of(&hollow_boxes(4, 16, 8, 8))[0].marks, 64);
+    assert_eq!(ink_of(&hollow_boxes(4, 12, 30, 30))[0].marks, 0, "taller than a glyph");
     // A box of 1 point with its stroke is 1.5 points: under the least height at every pixel alignment.
     // The gap of 2 points lets boxes of that size chain into rows. ~keep
-    assert_eq!(ink_of(&spaced_boxes(4, 16, 1, 1, 2)).marks, 0, "smaller than a glyph");
+    assert_eq!(
+        ink_of(&spaced_boxes(4, 16, 1, 1, 2))[0].marks,
+        0,
+        "smaller than a glyph"
+    );
 }
 
 #[test]
 fn a_mark_much_wider_than_high_is_not_a_glyph() {
-    assert_eq!(ink_of(&hollow_boxes(4, 6, 40, 10)).marks, 24);
-    assert_eq!(ink_of(&hollow_boxes(4, 6, 75, 10)).marks, 0);
+    assert_eq!(ink_of(&hollow_boxes(4, 6, 40, 10))[0].marks, 24);
+    assert_eq!(ink_of(&hollow_boxes(4, 6, 75, 10))[0].marks, 0);
 }
 
 #[test]
 fn light_ink_on_a_dark_ground_is_measured() {
-    let found = ink_of(&format!("0 g 0 0 612 792 re f 1 g\n{}", outlined_rows_ops()));
+    let [_, found] = ink_of(&format!("0 g 0 0 612 792 re f 1 g\n{}", outlined_rows_ops()));
     assert_eq!((found.text_rows, found.marks), (3, 48));
 }
 
@@ -353,8 +357,8 @@ fn slanted_straight_strokes_are_not_marks() {
             hatching += &format!("{x} {y} m {} {} l S\n", x + 8, y + 8);
         });
     }
-    assert_eq!(ink_of(&hatching).marks, 0);
-    assert_eq!(ink_of(&stroked_letters(3)).marks, 48, "crossed strokes are letters");
+    assert_eq!(ink_of(&hatching)[0].marks, 0);
+    assert_eq!(ink_of(&stroked_letters(3))[0].marks, 48, "crossed strokes are letters");
 }
 
 #[test]
@@ -650,6 +654,27 @@ fn covered_and_added(pdf: &[u8]) -> (Vec<u32>, Vec<u32>) {
 }
 
 #[test]
+fn one_polarity_must_supply_both_rows_and_marks_for_the_native_allowance() {
+    let allowance = MIN_UNCOVERED_MARKS / MIN_MARKS_PER_NATIVE_CHARACTER + 1;
+    let required_marks = allowance * MIN_MARKS_PER_NATIVE_CHARACTER;
+    let text = uncovered::Uncovered {
+        text_rows: MIN_UNCOVERED_ROWS,
+        marks: required_marks - 1,
+    };
+    let decoration = uncovered::Uncovered {
+        text_rows: MIN_UNCOVERED_ROWS - 1,
+        marks: required_marks * 2,
+    };
+    assert!(!sends([text, decoration], allowance));
+    let enough_text = uncovered::Uncovered {
+        marks: required_marks,
+        ..text
+    };
+    assert!(sends([enough_text, decoration], allowance));
+    assert!(sends([decoration, enough_text], allowance));
+}
+
+#[test]
 fn opposite_polarity_decoration_preserves_uncovered_drawn_text_evidence() {
     let cases: [(&str, &[u8], bool); 4] = [
         (
@@ -677,12 +702,9 @@ fn opposite_polarity_decoration_preserves_uncovered_drawn_text_evidence() {
     let routes = cases.map(|(name, pdf, expected)| {
         let doc = PdfDocument::from_bytes(pdf.to_vec()).expect("open polarity fixture");
         assert_eq!(doc.page_count().unwrap(), 1, "{name}");
-        let ink = uncovered::measure(&doc, 0, max_bytes, false).expect("measure polarity fixture");
+        let [dark, light] = uncovered::measure(&doc, 0, max_bytes, false).expect("measure polarity fixture");
         let (covered, added) = covered_and_added(pdf);
-        eprintln!(
-            "polarity route {name}: rows={}, marks={}, covered={covered:?}, uncovered={added:?}",
-            ink.text_rows, ink.marks,
-        );
+        eprintln!("polarity route {name}: dark={dark:?}, light={light:?}, covered={covered:?}, uncovered={added:?}",);
         (name, expected, covered, added)
     });
     for (name, expected, covered, added) in routes {
