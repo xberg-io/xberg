@@ -335,11 +335,12 @@ fn limit_is_close(config: &ExtractionConfig) -> bool {
     }
 }
 
-/// Whether the uncovered marks are a text that the native layer, which claims `allowance` characters,
-/// does not stand for.
-fn sends(ink: uncovered::Uncovered, allowance: usize) -> bool {
-    ink.text_rows >= MIN_UNCOVERED_ROWS
-        && ink.marks >= MIN_UNCOVERED_MARKS.max(allowance * MIN_MARKS_PER_NATIVE_CHARACTER)
+/// Whether one polarity has both text rows and enough marks to exceed the native layer's allowance.
+fn sends(polarities: [uncovered::Uncovered; 2], allowance: usize) -> bool {
+    let required_marks = MIN_UNCOVERED_MARKS.max(allowance * MIN_MARKS_PER_NATIVE_CHARACTER);
+    polarities
+        .into_iter()
+        .any(|ink| ink.text_rows >= MIN_UNCOVERED_ROWS && ink.marks >= required_marks)
 }
 
 /// Whether the page's painted native text leaves no visible glyph ink while drawn prose stays on the

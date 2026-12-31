@@ -42,7 +42,7 @@ export default defineConfig({
         title: "Xberg",
         description:
           "Full content intelligence engine: extract text, tables, entities, and embeddings from " +
-          "137 formats with OCR, transcription, code intelligence, and LLM integration. Native " +
+          "138 formats with OCR, transcription, code intelligence, and LLM integration. Native " +
           "bindings for 15 languages.",
         githubUrl: "https://github.com/xberg-io/xberg",
         editBaseUrl: "https://github.com/xberg-io/xberg/edit/main/docs-site/",

@@ -1946,22 +1946,23 @@ fn run_layout_for_pdf_pages_inner(
     }
 
     let page_rotations = crate::pdf::render::get_page_rotations(&doc, page_count);
-    let run_pages =
-        |detect: &mut dyn FnMut(&[RenderedLayoutPage]) -> Result<Vec<Option<crate::layout::DetectionResult>>>| {
-            detect_layout_pages(
-                &doc,
-                page_count,
-                &page_rotations,
-                gate_decisions.as_deref(),
-                gated_handling,
-                budget,
-                thread_budget.clamp(1, LAYOUT_BATCH_CHUNK_SIZE),
-                cancel,
-                #[cfg(async_native)]
-                window_admission,
-                detect,
-            )
-        };
+    type LayoutChunkDetector<'a> =
+        dyn FnMut(&[RenderedLayoutPage]) -> Result<Vec<Option<crate::layout::DetectionResult>>> + 'a;
+    let run_pages = |detect: &mut LayoutChunkDetector<'_>| {
+        detect_layout_pages(
+            &doc,
+            page_count,
+            &page_rotations,
+            gate_decisions.as_deref(),
+            gated_handling,
+            budget,
+            thread_budget.clamp(1, LAYOUT_BATCH_CHUNK_SIZE),
+            cancel,
+            #[cfg(async_native)]
+            window_admission,
+            detect,
+        )
+    };
     let run_with_model = || {
         let mut engine = crate::layout::take_or_create_engine(layout_config, thread_budget)
             .map_err(|e| XbergError::Other(format!("layout runner: engine init failed: {e}")))?;

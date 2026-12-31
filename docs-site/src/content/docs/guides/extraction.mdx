@@ -6,7 +6,7 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 import ApiSnippetGroup from "../../../components/ApiSnippetGroup.astro";
 import { Content as Snip_wasm_getting_started_browser_file_input } from "../../../snippets/wasm/getting-started/browser-file-input.md";
 
-Extract text, metadata, and structure from 137 file formats — PDFs, Office documents, images, email, HTML, archives, and more. Single files or batches, from local paths or in-memory bytes, with per-document configuration overrides and built-in content filtering.
+Extract text, metadata, and structure from 138 file formats — PDFs, Office documents, images, email, HTML, archives, and more. Single files or batches, from local paths or in-memory bytes, with per-document configuration overrides and built-in content filtering.
 
 See the [Configuration Reference](/reference/configuration/) for all extraction settings and the [Supported Formats](/reference/formats/) reference for format-specific options.
 
@@ -719,7 +719,7 @@ Use `source`, `outputs`, or `both` (the default).
 
 ## Supported Formats
 
-Xberg supports 137 file formats across 168 unique file extensions and accepts 69 compatibility MIME aliases:
+Xberg supports 138 file formats across 169 unique file extensions and accepts 71 compatibility MIME aliases:
 
 | Category          | Example extensions                                       | Notes                               |
 | ----------------- | -------------------------------------------------------- | ----------------------------------- |
@@ -729,7 +729,7 @@ Xberg supports 137 file formats across 168 unique file extensions and accepts 69
 | **Legacy Office** | `.doc`, `.ppt`, `.pps`, `.wpd`, `.wp`, `.wp5`, `.wp6`    | Native OLE/CFB parsing; WordPerfect via libwpd |
 | **Email**         | `.eml`, `.msg`, `.pst`                                   | Full support including attachments  |
 | **Web**           | `.html`, `.htm`, `.xhtml`, `.xht`                        | Converted to Markdown with metadata |
-| **Text and data** | `.md`, `.txt`, `.xml`, `.json`, `.geojson`, `.kml`, `.yaml`, `.toml`, `.csv`, `.sqlite`, `.sqlite3`, `.db`, `.gpkg`, `.gpkx` | Direct, geospatial, and bounded database extraction |
+| **Text and data** | `.md`, `.txt`, `.xml`, `.json`, `.geojson`, `.kml`, `.yaml`, `.toml`, `.csv`, `.sqlite`, `.sqlite3`, `.db`, `.gpkg`, `.gpkx`, `.parquet` | Direct, geospatial, and bounded database extraction |
 | **Archives**      | `.zip`, `.tar`, `.tgz`, `.gz`, `.7z`                     | Recursive extraction                |
 
 ### Image metadata and EXIF

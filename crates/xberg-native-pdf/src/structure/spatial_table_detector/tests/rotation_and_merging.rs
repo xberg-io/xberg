@@ -383,6 +383,140 @@ fn outlined_tables_of_different_widths_stay_separate_in_page_order() {
     }
 }
 
+fn bridge_test_grid(x: f32, y: f32, width: f32, rows: &[&[&str]]) -> Table {
+    let (mut table, _, _) = outlined_grid(x, y, width, rows);
+    let cell_width = width / table.col_count as f32;
+    let top = y + 20.0 * table.rows.len() as f32;
+    for (row_index, row) in table.rows.iter_mut().enumerate() {
+        for (col_index, cell) in row.cells.iter_mut().enumerate() {
+            cell.bbox = Some(Rect::new(
+                x + col_index as f32 * cell_width,
+                top - (row_index + 1) as f32 * 20.0,
+                cell_width,
+                20.0,
+            ));
+        }
+    }
+    table
+}
+
+fn bridge_test_rows(table: &Table) -> Vec<Vec<&str>> {
+    table
+        .rows
+        .iter()
+        .map(|row| row.cells.iter().map(|cell| cell.text.as_str()).collect())
+        .collect()
+}
+
+#[test]
+fn an_outer_bridge_without_grid_side_support_keeps_different_schemas_separate() {
+    let lower_rows: &[&[&str]] = &[&["Details", "Count"], &["Parts", "5"]];
+    let upper_rows: &[&[&str]] = &[
+        &["Name", "Mass", "Unit"],
+        &["Oak", "4", "kg"],
+        &["Ash", "5", "kg"],
+        &["Elm", "6", "kg"],
+        &["Pine", "7", "kg"],
+        &["Yew", "8", "kg"],
+        &["Fir", "9", "kg"],
+    ];
+    let sibling_rows: &[&[&str]] = &[
+        &["Section", "Value"],
+        &["A", "1"],
+        &["B", "2"],
+        &["C", "3"],
+        &["D", "4"],
+    ];
+    let lower = bridge_test_grid(0.0, 100.0, 150.0, lower_rows);
+    let upper = bridge_test_grid(0.0, 147.0, 300.0, upper_rows);
+    let sibling = bridge_test_grid(0.0, 340.0, 150.0, sibling_rows);
+    let rail = Edge {
+        coord: 0.0,
+        start: 140.0,
+        end: 147.0,
+    };
+    let supporting_rail = Edge {
+        start: 120.0,
+        end: 167.0,
+        ..rail
+    };
+    let mut joined = vec![sibling.clone(), upper.clone(), lower.clone()];
+    merge_vertically_adjacent_tables(&mut joined, &[], &[supporting_rail]);
+    assert_eq!(joined.len(), 2);
+    assert_eq!(
+        bridge_test_rows(&joined[0]),
+        [vec!["Details", "Count", ""], vec!["Parts", "5", ""],]
+            .into_iter()
+            .chain(upper_rows.iter().map(|row| row.to_vec()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        bridge_test_rows(&joined[1]),
+        sibling_rows.iter().map(|row| row.to_vec()).collect::<Vec<_>>()
+    );
+
+    let mut tables = vec![sibling, upper, lower];
+    merge_vertically_adjacent_tables(&mut tables, &[], &[rail]);
+    assert_eq!(
+        tables.iter().map(bridge_test_rows).collect::<Vec<_>>(),
+        [lower_rows, upper_rows, sibling_rows].map(|rows| rows.iter().map(|row| row.to_vec()).collect::<Vec<_>>()),
+    );
+}
+
+#[test]
+fn incomplete_cell_geometry_and_equal_schemas_keep_the_existing_bridge_join() {
+    let lower_rows: &[&[&str]] = &[&["Label", "Value"], &["Parts", "5"]];
+    let wider_rows: &[&[&str]] = &[&["Name", "Mass", "Unit"], &["Oak", "4", "kg"]];
+    let lower = bridge_test_grid(0.0, 100.0, 150.0, lower_rows);
+    let upper = bridge_test_grid(0.0, 147.0, 300.0, wider_rows);
+    let mut incomplete = lower.clone();
+    incomplete.rows[0].cells[0].bbox = None;
+    let same_schema = bridge_test_grid(0.0, 147.0, 300.0, lower_rows);
+    let rail = Edge {
+        coord: 0.0,
+        start: 140.0,
+        end: 147.0,
+    };
+    for mut tables in [vec![incomplete, upper], vec![lower, same_schema]] {
+        merge_vertically_adjacent_tables(&mut tables, &[], &[rail]);
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].rows.len(), 4);
+    }
+}
+
+#[test]
+fn an_aggregate_checks_the_last_original_grid_at_the_next_bridge() {
+    let a = bridge_test_grid(0.0, 100.0, 300.0, &[&["Species", "Mass", "Unit"], &["Oak", "4", "kg"]]);
+    let b = bridge_test_grid(0.0, 147.0, 150.0, &[&["Notes", "Count"], &["Samples", "6"]]);
+    let c = bridge_test_grid(0.0, 194.0, 300.0, &[&["Species", "Mass", "Unit"], &["Fir", "9", "kg"]]);
+    let rails = [
+        Edge {
+            coord: 0.0,
+            start: 120.0,
+            end: 167.0,
+        },
+        Edge {
+            coord: 0.0,
+            start: 187.0,
+            end: 194.0,
+        },
+    ];
+    let mut tables = vec![c, a, b];
+    merge_vertically_adjacent_tables(&mut tables, &[], &rails);
+    assert_eq!(
+        tables.iter().map(bridge_test_rows).collect::<Vec<_>>(),
+        [
+            vec![
+                vec!["Species", "Mass", "Unit"],
+                vec!["Oak", "4", "kg"],
+                vec!["Notes", "Count", ""],
+                vec!["Samples", "6", ""],
+            ],
+            vec![vec!["Species", "Mass", "Unit"], vec!["Fir", "9", "kg"]],
+        ],
+    );
+}
+
 #[test]
 fn outlined_same_schema_stack_merges_in_top_down_order() {
     let upper = outlined_grid(0.0, 147.0, 300.0, &[&["Region", "North"], &["Tier", "Gold"]]);
