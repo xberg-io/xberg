@@ -424,7 +424,8 @@ fn cut_at_gaps(
         let ink = piece.ink_x_range();
         if let Some(last) = piece.char_widths.last_mut() {
             let width = gap.width;
-            piece.bbox.width += width - *last;
+            // The old width goes first: a new width under its float spacing would be lost. ~keep
+            piece.bbox.width = piece.bbox.width - *last + width;
             *last = width;
             let right = piece.bbox.x + piece.bbox.width;
             piece.set_ink_x_range(ink.map(|(left, _)| (left, right)));
@@ -895,6 +896,20 @@ mod tests {
         let spans = cut_around(vec![narrow, filler(-0.2, 20.0), filler(0.1, 20.0)]);
         assert_eq!(texts(&spans), [".", ".", "1", "1"]);
         assert!((spans[0].bbox.width - 0.1).abs() < 0.01, "{}", spans[0].bbox.width);
+    }
+
+    /// Ink that starts at the next float after the origin of the glyph leaves it a width far under
+    /// the float spacing of the old width. The box keeps that width.
+    #[test]
+    fn cut_around_ink_keeps_the_box_of_a_glyph_cut_to_the_smallest_width() {
+        let width = 0.0_f32.next_up();
+        let mut narrow = points("..");
+        narrow.set_ink_rooms(vec![room(0.0, 0.2, 37.0)]);
+        let spans = cut_around(vec![narrow, filler(width, 20.0)]);
+        assert_eq!(texts(&spans), [".", ".", "1"]);
+        assert_eq!(spans[0].char_widths, [width]);
+        assert_eq!(spans[0].bbox.width, width);
+        assert_eq!(spans[0].ink_x_range(), Some((0.0, width)));
     }
 
     #[test]
