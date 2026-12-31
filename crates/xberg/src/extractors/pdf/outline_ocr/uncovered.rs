@@ -269,7 +269,7 @@ impl OpenRows {
 
 /// Chain the marks left to right. The marks of a row overlap vertically, have like heights and
 /// have gaps of at most one and a half heights.
-fn chain_marks(mut marks: Vec<Mark>) -> Vec<Row> {
+fn chain_marks(mut marks: Vec<Mark>, #[cfg(test)] checked: &mut usize) -> Vec<Row> {
     marks.sort_unstable_by_key(|mark| (mark.x0, mark.y0));
     let max_vertical_span = marks.iter().map(|mark| mark.y1 - mark.y0).max().unwrap_or_default();
     let mut rows: Vec<Row> = Vec::new();
@@ -278,7 +278,13 @@ fn chain_marks(mut marks: Vec<Mark>) -> Vec<Row> {
         open.expire_before(mark.x0, &rows);
         let nearest = open
             .candidates(mark, max_vertical_span)
-            .filter_map(|index| joining_gap(&rows[index].last, &mark).map(|gap| (gap, index)))
+            .filter_map(|index| {
+                #[cfg(test)]
+                {
+                    *checked += 1;
+                }
+                joining_gap(&rows[index].last, &mark).map(|gap| (gap, index))
+            })
             // Equal gaps still favor the row opened first, regardless of its height.
             .min();
         if let Some((_, index)) = nearest {
@@ -304,7 +310,11 @@ fn chain_marks(mut marks: Vec<Mark>) -> Vec<Row> {
 }
 
 fn rows_of(marks: Vec<Mark>, pictures: bool) -> Uncovered {
-    let rows = chain_marks(marks);
+    let rows = chain_marks(
+        marks,
+        #[cfg(test)]
+        &mut 0,
+    );
     Uncovered {
         text_rows: rows.iter().filter(|row| row.count >= MIN_MARKS_PER_TEXT_ROW).count(),
         marks: rows

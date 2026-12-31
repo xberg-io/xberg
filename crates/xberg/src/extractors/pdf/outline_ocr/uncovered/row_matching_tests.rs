@@ -63,9 +63,15 @@ fn indexed_rows_match_the_exhaustive_alignment() {
             }
         }
         marks.reverse();
-        assert_eq!(chain_marks(marks.clone()), exhaustive_rows(marks).0);
+        assert_eq!(chain_marks(marks.clone(), &mut 0), exhaustive_rows(marks).0);
     }
-    let tie = chain_marks(vec![mark(0, 0, 6, 6), mark(0, 7, 6, 6), mark(7, 3, 5, 9)]);
+    // Both open rows end at x=5, but the lower row opened first. ~keep
+    let first = mark(0, 7, 6, 6);
+    let second = mark(1, 0, 5, 6);
+    let next = mark(7, 3, 5, 9);
+    assert_eq!(joining_gap(&first, &next), Some(2));
+    assert_eq!(joining_gap(&second, &next), Some(2));
+    let tie = chain_marks(vec![first, second, next], &mut 0);
     assert_eq!(tie.iter().map(|row| row.count).collect::<Vec<_>>(), [2, 1]);
 }
 
@@ -77,22 +83,9 @@ fn indexed_rows_bound_matching_work_for_a_tall_active_column() {
     let marks: Vec<_> = first.iter().chain(&second).copied().collect();
     let (baseline, checked) = exhaustive_rows(marks.clone());
     assert_eq!(checked, count * (count - 1) / 2 + count * count);
-    assert_eq!(chain_marks(marks), baseline);
-    assert!(baseline.iter().all(|row| row.count == 2));
-
-    let mut open = OpenRows::default();
     let mut inspected = 0;
-    for (index, first) in first.iter().copied().enumerate() {
-        inspected += open.candidates(first, 5).count();
-        open.insert(index, first);
-    }
-    for (index, second) in second.into_iter().enumerate() {
-        let candidates: Vec<_> = open.candidates(second, 5).collect();
-        assert_eq!(candidates, [index]);
-        inspected += candidates.len();
-        open.remove(index, first[index]);
-        open.insert(index, second);
-    }
+    assert_eq!(chain_marks(marks, &mut inspected), baseline);
+    assert!(baseline.iter().all(|row| row.count == 2));
     assert_eq!(inspected, count);
     println!(
         "drawn_rows marks={} exhaustive_checks={checked} indexed_checks={inspected}",
