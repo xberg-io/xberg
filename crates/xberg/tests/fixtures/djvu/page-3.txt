@@ -1,0 +1,1 @@
+(page 0 0 64 80 (line 2 60 62 70 "Last page of the log."))

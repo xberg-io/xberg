@@ -1,0 +1,5 @@
+(page 0 0 64 80
+ (para 2 60 62 78
+  (line 2 70 62 78 "The harbour café opened")
+  (line 2 60 62 68 "before sunrise."))
+ (para 2 40 62 50 (line 2 40 62 50 "Κύμα 42 metres.")))

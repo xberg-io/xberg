@@ -329,6 +329,7 @@ pub(crate) const GPX_MIME_TYPE: &str = "application/gpx+xml";
 pub(crate) const SHP_MIME_TYPE: &str = "application/vnd.shp";
 pub(crate) const SHAPEFILE_ZIP_MIME_TYPE: &str = "application/vnd.shp+zip";
 pub(crate) const GML_MIME_TYPE: &str = "application/gml+xml";
+pub(crate) const DJVU_MIME_TYPE: &str = "image/vnd.djvu";
 pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
 const DXF_SNIFF_BYTES: usize = 4096;
 const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF\r\n\x1a\x00";
@@ -845,6 +846,11 @@ static FORMATS: &[FormatEntry] = &[
         extensions: &["shz"],
         mime_type: SHAPEFILE_ZIP_MIME_TYPE,
         aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["djvu", "djv"],
+        mime_type: DJVU_MIME_TYPE,
+        aliases: &["image/vnd.djvu+multipage", "image/x-djvu", "image/x.djvu"],
     },
     FormatEntry {
         extensions: &["dxf"],
