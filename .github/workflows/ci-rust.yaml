@@ -57,3 +57,64 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  ocr-grid-association-green:
+    name: Exact OCR grid association GREEN
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5749-grid-cell-association-green'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_BACKTRACE: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact product projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_file=crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/table_words.rs
+          workflow=.github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD^)" = '5c398bf14c89c17b3d9c736b0dfc36c7cbfa6941'
+          test "$(git rev-parse "HEAD:$source_file")" = '32acd9a5b864d61c1af14de2bb952e577799ba03'
+          git diff --exit-code HEAD^ HEAD -- . ":(exclude)$source_file" ":(exclude)$workflow"
+
+          export GIT_INDEX_FILE="$RUNNER_TEMP/ocr-grid-product.index"
+          git read-tree HEAD
+          base_workflow="$(git rev-parse "HEAD^:$workflow")"
+          git update-index --cacheinfo "100644,$base_workflow,$workflow"
+          test "$(git write-tree)" = 'e624ffcbc7206d2fd49a4cddf8fd6ceea4d96dc0'
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-pdf-reconciliation-red-linux
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Require all table word association tests to pass
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=pdf,ocr,layout-detection,tokio-runtime,bundle-tessdata-eng
+          suite=extractors::pdf::ocr::pipeline::page_ocr::table_words::tests
+          expected=36
+          log="$RUNNER_TEMP/ocr-grid-association-green.log"
+          cargo test --locked -p xberg --no-default-features --features "$features" --lib "$suite::" -- --test-threads=1 2>&1 | tee "$log"
+          grep -Fx "running $expected tests" "$log"
+          grep -F "test result: ok. $expected passed; 0 failed; 0 ignored;" "$log"
+          passed="$(awk -v prefix="test $suite::" 'index($0, prefix) == 1 && / \.\.\. ok$/ {print $2}' "$log" | sort -u | wc -l)"
+          test "$passed" -eq "$expected"
+          grep -Fx "test $suite::more_filled_cells_do_not_prove_a_value_still_belongs_to_its_row ... ok" "$log"
+          printf 'table_words_expected=%s table_words_passed=%s\n' "$expected" "$expected"
