@@ -119,7 +119,11 @@ fn read_page(
         malformed: None,
     };
     let mut blocks = Vec::new();
-    let is_title = |id: &ObjectId| space.objects.get(id).is_some_and(|object| object.kind == kind::TITLE);
+    // A child without a known type can be the title, so its visit reports it.
+    let is_title = |id: &ObjectId| {
+        let child = space.objects.get(id);
+        child.is_none_or(|object| matches!(object.kind, kind::TITLE | 0))
+    };
     let structure = node.objects(property::STRUCTURE_CHILDREN).iter();
     let titles: Vec<ObjectId> = structure.copied().filter(is_title).collect();
     reader.objects(&titles, 0, &mut blocks, budget)?;
