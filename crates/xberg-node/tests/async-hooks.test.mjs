@@ -16,7 +16,7 @@ function textInput() {
 async function assertExtractsText() {
   const result = await xberg.extract(textInput());
   assert.equal(result.results?.length, 1);
-  assert.equal(result.results[0].content, "hi");
+  assert.equal(result.results[0].content, "hi\n");
 }
 
 async function assertBatchExtractsText() {
@@ -24,7 +24,7 @@ async function assertBatchExtractsText() {
   assert.equal(result.results?.length, 2);
   assert.deepEqual(
     result.results.map(({ content }) => content),
-    ["hi", "hi"],
+    ["hi\n", "hi\n"],
   );
 }
 
