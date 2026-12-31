@@ -26,6 +26,9 @@ const MACROBLOCK_STATE_BYTES: u64 = 816;
 /// `rust_h264` clones the picture so far for each slice but the first, so many small slices are
 /// slow. One slice per macroblock row of an 8K picture is 270.
 const MAX_SLICES: usize = 512;
+/// Macroblocks that those clones may copy in total. It allows 8 slices in a 33-megapixel picture
+/// and 64 in a 4-megapixel one, and keeps the copies under about half a second.
+const MAX_CLONED_MACROBLOCKS: u64 = 1 << 20;
 /// Copies of the largest NAL unit that live at once: its payload, the slice plan's and two bit
 /// readers'.
 const NAL_COPIES: u64 = 4;
@@ -134,12 +137,20 @@ impl AvcPicture<'_> {
         } else {
             0
         };
-        // Input, retained avcC property, parameter sets, and the copies of one sample NAL at a time.
+        // Input, retained properties, parameter sets, and the copies of one sample NAL at a time.
         let copied_bytes = payload_size
             .checked_mul(NAL_COPIES)
             .ok_or_else(|| invalid("AVC encoded size overflow"))?;
-        let config_bytes = (config_len as u64)
-            .checked_mul(2)
+        // The parser copies every property that it does not know, used by an item or not. ~keep
+        let properties = &self.file.properties;
+        let config_bytes = properties
+            .iter()
+            .map(|property| match property {
+                Property::Unknown(_, bytes) | Property::Color(ColorInfo::Icc(bytes)) => bytes.len(),
+                _ => 0,
+            })
+            .chain([std::mem::size_of_val(properties.as_slice())])
+            .try_fold(config_len as u64, |total, bytes| total.checked_add(bytes as u64))
             .ok_or_else(|| invalid("AVC configuration size overflow"))?;
         let nal_index_bytes = (31 + 255 + 4) * std::mem::size_of::<NalUnit<'_>>() as u64;
         [
@@ -213,7 +224,7 @@ fn decode_picture(
     limits: &SecurityLimits,
 ) -> Result<Frame> {
     validate_coded_size(sps, encoded_bytes, limits)?;
-    validate_single_picture(data, config.length_size)?;
+    validate_single_picture(data, config.length_size, macroblocks(sps))?;
 
     let mut decoder = Decoder::new();
     for unit in config.sps_nals.iter().chain(&config.pps_nals) {
@@ -245,8 +256,8 @@ fn several_pictures() -> XbergError {
 }
 
 /// Check that the slices of an item form one picture, before any is decoded.
-fn validate_single_picture(data: &[u8], nal_length_size: usize) -> Result<()> {
-    let (mut slices, mut pictures) = (0, 0);
+fn validate_single_picture(data: &[u8], nal_length_size: usize, macroblocks: u64) -> Result<()> {
+    let (mut slices, mut pictures) = (0usize, 0);
     let mut rest = data;
     while !rest.is_empty() {
         let (framed, next) = next_avcc_unit(rest, nal_length_size)?;
@@ -265,9 +276,10 @@ fn validate_single_picture(data: &[u8], nal_length_size: usize) -> Result<()> {
         // is a single 1 bit. ~keep
         pictures += usize::from(first & 0x80 != 0);
     }
+    let cloned = (slices.saturating_sub(1) as u64).saturating_mul(macroblocks);
     match pictures {
         0 => Err(no_picture()),
-        1 if slices <= MAX_SLICES => Ok(()),
+        1 if slices <= MAX_SLICES && cloned <= MAX_CLONED_MACROBLOCKS => Ok(()),
         1 => Err(invalid("too many slices")),
         _ => Err(several_pictures()),
     }
@@ -395,6 +407,10 @@ fn validate_coded_size(sps: &SpsInfo, encoded_bytes: u64, limits: &SecurityLimit
     ImageDecodeBudget::from_security_limits(limits).validate(width, height, bytes)
 }
 
+fn macroblocks(sps: &SpsInfo) -> u64 {
+    u64::from(sps.coded_width / 16) * u64::from(sps.coded_height / 16)
+}
+
 /// Peak memory of a decode with `encoded_bytes` of live input. `None` is an overflow.
 fn decode_live_bytes(sps: &SpsInfo, encoded_bytes: u64) -> Option<u64> {
     let sample_bytes = if sps.bit_depth_luma > 8 { 2 } else { 1 };
@@ -410,8 +426,7 @@ fn decode_live_bytes(sps: &SpsInfo, encoded_bytes: u64) -> Option<u64> {
     let decoder = 3 * planes + 2 * MACROBLOCK_STATE_BYTES;
     // Then the decoder is gone, and a transform copies the RGBA image. ~keep
     let conversion = planes + 2 * 4 * MACROBLOCK_PIXELS;
-    let macroblocks = u64::from(sps.coded_width / 16).checked_mul(u64::from(sps.coded_height / 16))?;
-    macroblocks
+    macroblocks(sps)
         .checked_mul(decoder.max(conversion))?
         .checked_add(encoded_bytes)
 }

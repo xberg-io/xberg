@@ -140,6 +140,15 @@ fn the_budget_covers_the_coded_size_and_the_encoded_data() {
     let config_len = picture.config().expect("avcC property").len();
     let encoded = picture.encoded_charge(config_len).expect("encoded charge");
     assert!(encoded > SEQUENCE.len() as u64);
+    let mut wider = primary_picture(SEQUENCE).expect("read the container").expect("AVC");
+    let unused = Property::Unknown(FourCC(*b"test"), vec![0; 1000]);
+    wider.file.properties.push(unused);
+    assert_eq!(
+        wider.encoded_charge(config_len).expect("encoded charge"),
+        encoded + 1000 + std::mem::size_of::<Property>() as u64,
+        "a property that no item uses is held too"
+    );
+
     // Three sets of 4:2:0 planes and two sets of macroblock data. ~keep
     let bytes = 57 * 19 * (3 * 384 + 2 * MACROBLOCK_STATE_BYTES) + encoded;
     assert_eq!(decode_live_bytes(&info, encoded), Some(bytes));
@@ -187,6 +196,14 @@ fn an_item_holds_exactly_one_picture() {
     slices[0] = first;
     let error = decode_item(&slices).expect_err("too many slices").to_string();
     assert!(error.contains("too many slices"), "{error}");
+    // The same slices are fine in a small picture, and too much to copy in a large one. ~keep
+    let slices = item(&slices[..MAX_SLICES]);
+    validate_single_picture(&slices, 4, 16).expect("64x64");
+    let error = validate_single_picture(&slices, 4, 194 * 194)
+        .expect_err("3104x3104")
+        .to_string();
+    assert!(error.contains("too many slices"), "{error}");
+    validate_single_picture(&item(&[first]), 4, u64::MAX).expect("one slice copies nothing");
     let error = decode_item(&[PQ_WITHOUT_MATRIX, first, second])
         .expect_err("other parameters")
         .to_string();
