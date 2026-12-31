@@ -1151,19 +1151,65 @@ fn the_search_for_unlisted_pictures_keeps_the_decode_limit_of_the_document() {
     }
 }
 
-/// Each page but the last draws a form of 2 MiB, and the last one draws an empty form. The search stops at the limit
-/// of the document in each long form, and these stops share the work of the pages that it refuses: 384 MiB.
+/// `bytes` spaces as run-length codes that copy them, 128 for each code.
+fn copied_spaces(bytes: usize) -> String {
+    let codes = "\x7f".to_string() + &" ".repeat(128);
+    let rest = match bytes % 128 {
+        0 => String::new(),
+        rest => char::from(rest as u8 - 1).to_string() + &" ".repeat(rest),
+    };
+    codes.repeat(bytes / 128) + &rest
+}
+
+/// A form of exactly the limit is read, and one byte more is refused, for the limit of the document and for the work
+/// of a page.
 #[test]
-fn a_form_past_the_limit_of_the_document_costs_the_work_until_the_limit() {
+fn the_search_for_unlisted_pictures_has_exact_limits_for_plain_and_compressed_forms() {
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >>";
+    let admits = |form: String, limit| {
+        let page = "/Resources << /XObject << /F0 5 0 R >> >>";
+        let limits = xberg_native_pdf::ResourceLimits::default().with_max_decompressed_size(limit);
+        let bytes = bytes_of_objects(&page_and_objects(page, "/F0 Do", &[form]));
+        admits(&PdfDocument::from_bytes_with_limits(bytes, limits).unwrap())
+    };
+    let plain = |bytes| stream(form, &" ".repeat(bytes));
+    let compressed = |bytes| stream(&format!("{form} /Filter /RL"), &copied_spaces(bytes));
+    for limit in [1_000, 100_000] {
+        assert!(
+            admits(plain(limit), limit) && admits(compressed(limit), limit),
+            "{limit}"
+        );
+        assert!(!admits(plain(limit + 1), limit), "{limit}");
+        assert!(!admits(compressed(limit + 1), limit), "{limit}");
+    }
+    // The work beside the content of the form is that of the first case of the test
+    // `the_search_for_unlisted_pictures_has_a_work_limit`, and 137 for the copy of the
+    // resources, which the page holds itself. A filter adds a key of 6 bytes and a name of 64 and 2. ~keep
+    let left = (64 << 20) - (16 << 10) - 27 * 64 - 93 - 137;
+    for (filter, form) in [(0, &plain as &dyn Fn(usize) -> String), (72, &compressed)] {
+        let own = left - filter;
+        assert!(admits(form(own), 0), "{filter}");
+        assert!(!admits(form(own + 1), 0), "{filter}");
+    }
+}
+
+/// Each page but the last draws one long form that cannot be read, and the last one draws an empty form. What the
+/// decoder wrote until it stopped counts for the work that the refused pages share: 384 MiB.
+#[test]
+fn a_form_that_cannot_be_read_costs_the_work_until_the_decoder_stopped() {
     let limits = |bytes, ratio| {
         xberg_native_pdf::ResourceLimits::default()
             .with_max_decompressed_size(bytes)
             .with_max_decompression_ratio(ratio)
     };
     let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >>";
-    // Four digits stand for 128 spaces. The codes take 64 KiB, so 16 times their size is 1 MiB. ~keep
+    // Four digits stand for 128 spaces: 64 KiB of digits, so 16 times their size is 1 MiB. ~keep
     let long = stream(&format!("{form} /Filter [/AHx /RL]"), &"8120".repeat((2 << 20) / 128));
-    let last_admitted = |costly: usize, limits| {
+    // The second filter fails at the end, where the code 81 has no byte after it. It does not say what it wrote, so
+    // each page costs the 16 MiB that it may have written. ~keep
+    let broken = "0020".repeat((1 << 20) / 8) + "81>";
+    let broken = stream(&format!("{form} /Filter [/AHx /RL]"), &broken);
+    let last_admitted = |long: &str, costly: usize, limits| {
         let kids: String = (0..=costly).map(|at| format!("{} 0 R ", at + 6)).collect();
         let page = |form: usize| {
             format!(
@@ -1174,7 +1220,7 @@ fn a_form_past_the_limit_of_the_document_costs_the_work_until_the_limit() {
         let mut objects = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", costly + 1),
-            long.clone(),
+            long.to_string(),
             stream(form, ""),
             stream("", "/F Do"),
         ];
@@ -1186,15 +1232,16 @@ fn a_form_past_the_limit_of_the_document_costs_the_work_until_the_limit() {
         assert!(admitted.iter().all(|&page| page == costly), "{admitted:?}");
         !admitted.is_empty()
     };
-    for (bytes, ratio) in [(1 << 20, 0), (1 << 20, 100), (0, 16)] {
-        assert!(last_admitted(300, limits(bytes, ratio)), "{bytes} bytes, ratio {ratio}");
-        assert!(
-            !last_admitted(400, limits(bytes, ratio)),
-            "{bytes} bytes, ratio {ratio}"
-        );
+    for (case, form, few, many, bytes, ratio) in [
+        ("the size limit", &long, 300, 400, 1 << 20, 0),
+        ("the ratio limit", &long, 300, 400, 0, 16),
+        ("a filter that fails", &broken, 20, 25, 16 << 20, 100),
+    ] {
+        assert!(last_admitted(form, few, limits(bytes, ratio)), "{case}");
+        assert!(!last_admitted(form, many, limits(bytes, ratio)), "{case}");
     }
     // A low limit makes each stop cheap. ~keep
-    assert!(last_admitted(400, limits(1 << 10, 100)));
+    assert!(last_admitted(&long, 400, limits(1 << 10, 100)));
 }
 
 /// A copied dictionary costs the bytes of its keys and names, and the content of the page those of its names.

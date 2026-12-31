@@ -6,8 +6,8 @@
 use ahash::{AHashMap, AHashSet};
 use std::collections::HashMap;
 use std::rc::Rc;
+use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::object::{Object, ObjectRef};
-use xberg_native_pdf::{Error, PdfDocument};
 
 /// The work that the search spends on one page, in units of about one byte. A page that needs more counts as one
 /// that may draw such a picture.
@@ -223,7 +223,9 @@ impl<'a> Search<'a> {
         }
         self.spend(WORK_PER_STREAM)?;
         let names = if matches!(stream, Object::Stream { .. }) {
-            let content = self.decode(stream)?;
+            let content = stream
+                .decode_stream_data_within_work(self.doc.limits(), &mut self.left)
+                .ok()?;
             self.names_in(&content)?
         } else {
             Some(AHashSet::new())
@@ -235,33 +237,6 @@ impl<'a> Search<'a> {
             listed,
         });
         Some(())
-    }
-
-    /// The content of `stream`, under the limits of the document and no longer than the work that is left. A stream
-    /// that passes a limit costs what the decoder may have written before it stopped.
-    fn decode(&mut self, stream: &Object) -> Option<Vec<u8>> {
-        let limits = self.doc.limits();
-        let longest = match limits.max_decompressed_size {
-            0 => self.left,
-            size => size.min(self.left),
-        };
-        // The decoder reads 0 as no limit. ~keep
-        let bounded = limits.clone().with_max_decompressed_size(longest.max(1));
-        match stream.decode_stream_data_with_limits(&bounded) {
-            Ok(content) => {
-                self.spend(content.len())?;
-                Some(content)
-            }
-            Err(Error::LimitExceeded { .. }) => {
-                let written = match (stream, limits.max_decompression_ratio) {
-                    (Object::Stream { data, .. }, ratio @ 1..) => data.len().saturating_mul(ratio as usize),
-                    _ => longest,
-                };
-                self.spend(written.min(longest))?;
-                None
-            }
-            Err(_) => None,
-        }
     }
 
     /// The names in a content stream. The inner value is `None` when one of them is written with an escape.
