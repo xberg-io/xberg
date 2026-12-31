@@ -33,6 +33,7 @@ pub struct SupportedFormat {
 
 pub(crate) const OCTET_STREAM_MIME_TYPE: &str = "application/octet-stream";
 pub(crate) const HTML_MIME_TYPE: &str = "text/html";
+const DBF_MIME_TYPE: &str = "application/vnd.dbf";
 const MIME_SNIFF_LENGTH: usize = 4096;
 const NAMED_MIME_SNIFF_LENGTH: usize = 8192;
 const SQLITE_APPLICATION_ID_OFFSET: usize = 68;
@@ -646,7 +647,7 @@ static FORMATS: &[FormatEntry] = &[
     },
     FormatEntry {
         extensions: &["dbf"],
-        mime_type: "application/vnd.dbf",
+        mime_type: DBF_MIME_TYPE,
         aliases: &["application/x-dbf", "application/dbase"],
     },
     FormatEntry {
@@ -1440,7 +1441,7 @@ pub(crate) fn detect_or_validate_bytes(
                         return validate_mime_type(&extension);
                     }
                     if needs_named_content_probe(&extension, &content_mime) {
-                        let head = &content[..content.len().min(NAMED_MIME_SNIFF_LENGTH)];
+                        let head = &content[..content.len().min(named_mime_sniff_length(&extension))];
                         if let Some(detected) = sniff_named_content(&extension, head, content.len() as u64) {
                             return validate_mime_type(detected);
                         }
@@ -1602,7 +1603,7 @@ fn magic_override(
 }
 
 fn needs_named_content_probe(extension_mime: &str, content_mime: &str) -> bool {
-    (extension_mime == PDF_MIME_TYPE && content_mime == PLAIN_TEXT_MIME_TYPE)
+    (matches!(extension_mime, PDF_MIME_TYPE | DBF_MIME_TYPE) && content_mime == PLAIN_TEXT_MIME_TYPE)
         || (cfg!(feature = "image-encode")
             && matches!(content_mime, PLAIN_TEXT_MIME_TYPE | OCTET_STREAM_MIME_TYPE)
             && matches!(
@@ -1614,17 +1615,31 @@ fn needs_named_content_probe(extension_mime: &str, content_mime: &str) -> bool {
             ))
 }
 
+fn named_mime_sniff_length(extension_mime: &str) -> usize {
+    if extension_mime == DBF_MIME_TYPE {
+        // The format stores the first record offset in a 16-bit field.
+        usize::from(u16::MAX)
+    } else {
+        NAMED_MIME_SNIFF_LENGTH
+    }
+}
+
 fn probe_named_file_content(file: &mut std::fs::File, extension_mime: &str) -> Option<&'static str> {
     let source_len = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(0)).ok()?;
     let mut head = Vec::new();
-    file.take(NAMED_MIME_SNIFF_LENGTH as u64).read_to_end(&mut head).ok()?;
+    file.take(named_mime_sniff_length(extension_mime) as u64)
+        .read_to_end(&mut head)
+        .ok()?;
     sniff_named_content(extension_mime, &head, source_len)
 }
 
-fn sniff_named_content(extension_mime: &str, head: &[u8], _source_len: u64) -> Option<&'static str> {
+fn sniff_named_content(extension_mime: &str, head: &[u8], source_len: u64) -> Option<&'static str> {
     if extension_mime == PDF_MIME_TYPE {
         return sniff_late_pdf_header(head).then_some(PDF_MIME_TYPE);
+    }
+    if extension_mime == DBF_MIME_TYPE {
+        return sniff_named_dbf_header(head, source_len).then_some(DBF_MIME_TYPE);
     }
     #[cfg(feature = "image-encode")]
     if let Some(short) = head.get(..MIME_SNIFF_LENGTH).filter(|short| short.len() < head.len())
@@ -1632,9 +1647,48 @@ fn sniff_named_content(extension_mime: &str, head: &[u8], _source_len: u64) -> O
     {
         // A later frame can start in the first window without its full header.
         // Revalidate the longer continuation instead of guessing from a partial signature.
-        return sniff_netpbm_mime(head, _source_len);
+        return sniff_netpbm_mime(head, source_len);
     }
     None
+}
+
+fn sniff_named_dbf_header(head: &[u8], source_len: u64) -> bool {
+    let [
+        version,
+        _,
+        _,
+        _,
+        count0,
+        count1,
+        count2,
+        count3,
+        offset0,
+        offset1,
+        width0,
+        width1,
+        ..,
+    ] = head
+    else {
+        return false;
+    };
+    let backlink_bytes = match version {
+        0x30..=0x32 => 263,
+        0x02 | 0x03 | 0x43 | 0x63 | 0x83 | 0x8b | 0xcb | 0xf5 | 0xfb => 0,
+        _ => return false,
+    };
+    let first_record = u16::from_le_bytes([*offset0, *offset1]);
+    let record_width = u16::from_le_bytes([*width0, *width1]);
+    let record_count = u32::from_le_bytes([*count0, *count1, *count2, *count3]);
+    // The 32-byte fixed header is followed by 32-byte field descriptors and a terminator.
+    // Visual FoxPro leaves a backlink area between the terminator and the first record.
+    let Some(terminator) = first_record.checked_sub(1 + backlink_bytes) else {
+        return false;
+    };
+    terminator >= 32
+        && terminator.is_multiple_of(32)
+        && head.get(usize::from(terminator)) == Some(&0x0d)
+        && record_width > 0
+        && u64::from(first_record) + u64::from(record_width) * u64::from(record_count) <= source_len
 }
 
 fn sniff_late_pdf_header(head: &[u8]) -> bool {
@@ -2664,10 +2718,7 @@ fn detect_mime_type_from_bytes_with_inspection(
             return Ok(SOURCE_CODE_MIME_TYPE.to_string());
         }
 
-        // Some binary formats, including dBASE tables, have UTF-8-compatible headers with NUL bytes.
-        if !content.contains(&0) {
-            return Ok(PLAIN_TEXT_MIME_TYPE.to_string());
-        }
+        return Ok(PLAIN_TEXT_MIME_TYPE.to_string());
     }
 
     // A legacy single-byte encoding (Windows-1252, ISO-8859-1) can also represent text our
@@ -2713,7 +2764,7 @@ fn is_legacy_text_byte(byte: u8) -> bool {
 }
 
 /// Heuristic check for legacy-encoded plain text, used only after the UTF-8 fast
-/// path above has declined the bytes. A NUL byte rules out text outright; otherwise the content is
+/// path above has failed. A NUL byte rules out legacy text; otherwise the content is
 /// accepted when at least [`LEGACY_TEXT_PRINTABLE_BYTE_RATIO`] of its bytes are printable
 /// (see [`is_legacy_text_byte`]).
 fn looks_like_legacy_encoded_text(content: &[u8]) -> bool {
@@ -5391,6 +5442,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn valid_utf8_with_a_stray_nul_remains_plain_without_a_mime_hint() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("notice.dbf");
+        let text = b"alpha\0beta\n";
+        let limits = SecurityLimits::default();
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(detect_mime_type_from_bytes(text).unwrap(), PLAIN_TEXT_MIME_TYPE);
+        for policy in [MimeDetectionPolicy::PreferContent, MimeDetectionPolicy::ContentOnly] {
+            for name in [None, Some("notice.dbf")] {
+                assert_eq!(
+                    detect_or_validate_bytes(text, name, None, policy, &limits).unwrap(),
+                    PLAIN_TEXT_MIME_TYPE
+                );
+            }
+            let mut file = File::open(&path).unwrap();
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                PLAIN_TEXT_MIME_TYPE
+            );
+        }
+    }
+
+    #[cfg(feature = "quality")]
+    #[tokio::test]
+    async fn detected_utf8_with_a_stray_nul_reaches_the_plain_text_decoder() {
+        let config = crate::ExtractionConfig {
+            mime_detection_policy: crate::core::config::MimeDetectionPolicy::ContentOnly,
+            output_format: crate::OutputFormat::Plain,
+            use_cache: false,
+            ..Default::default()
+        };
+        let input = crate::ExtractInput::from_bytes(b"alpha\0beta\n".to_vec(), OCTET_STREAM_MIME_TYPE, None);
+        let batch = crate::extract(input, &config).await.unwrap();
+        assert!(batch.errors.is_empty());
+        assert_eq!(batch.results.len(), 1);
+        assert_eq!(batch.results[0].mime_type, PLAIN_TEXT_MIME_TYPE);
+        assert_eq!(batch.results[0].content, "alphabeta");
     }
 
     #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
