@@ -12,7 +12,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hayro_jbig2::{DecodeError, DecodeSettings, File, PageBitmap};
+use hayro_jbig2::{DecodeError, DecodeSettings, File, FormatError, PageBitmap};
 
 #[path = "../src/extraction/image/jbig2_memory.rs"]
 #[allow(dead_code)]
@@ -75,7 +75,7 @@ fn decode(bytes: &[u8], memory_limit: usize) -> Result<PageBitmap, DecodeError> 
         ..DecodeSettings::default()
     };
     let file = File::new(bytes, &settings)?;
-    file.page(0).expect("a page").decode()
+    file.page(0).ok_or(FormatError::MissingPageInfo)?.decode()
 }
 
 /// The smallest budget with which the first page decodes.
@@ -213,6 +213,25 @@ fn repeated_exports(two_lines: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// A file that ends in the header of a segment without data. It has the lowest number and another
+/// page, but the decoder drops it, so the first page stays the same.
+fn with_header_without_data(mut bytes: Vec<u8>) -> Vec<u8> {
+    bytes.extend(header(0, 0, &[], 2, 1_000));
+    bytes
+}
+
+/// An empty dictionary that refers to a valid one many times. The decoder lists the symbols it
+/// refers to before it reads the header that is not there.
+fn empty_dictionary_with_many_symbols(two_lines: &[u8]) -> Vec<u8> {
+    let length = 11 + u32::from_be_bytes(two_lines[20..24].try_into().unwrap()) as usize;
+    let mut bytes = SEQUENTIAL.to_vec();
+    bytes.extend(&two_lines[13..13 + length]);
+    bytes.extend(segment(1, 0, &[0; 40], 1, &exporting_dictionary(23 * 40)));
+    bytes.extend(segment(2, 0, &[1; 1_100], 1, &[]));
+    bytes.extend(segment(3, PAGE_INFORMATION, &[], 1, &page_information(8, 8)));
+    bytes
+}
+
 /// A custom Huffman table of `lines` lines, two bits each.
 fn custom_table(lines: u32) -> Vec<u8> {
     let mut data = vec![0x00];
@@ -262,6 +281,10 @@ fn the_plan_covers_what_the_decoder_allocates() {
         ("many references", many_references(1_000_000)),
         ("cut-off references", cut_off_references(1_000_000)),
         ("repeated exports", repeated_exports(two_lines)),
+        (
+            "header without data",
+            with_header_without_data(repeated_exports(two_lines)),
+        ),
         ("custom table", custom_table(200_000)),
         ("alternating MMR line", alternating_mmr_line(200_000)),
         ("many patterns", many_patterns(1_000_000)),
@@ -318,6 +341,17 @@ fn the_plan_covers_what_the_decoder_allocates() {
             Some(packed + expanding),
             "{name}: the packed page stays live beside the grayscale page"
         );
+    }
+
+    // This dictionary cannot be read, whatever the budget is. ~keep
+    let bytes = empty_dictionary_with_many_symbols(two_lines);
+    let budget = 1 << 20;
+    let plan = Jbig2MemoryPlan::for_first_page(&bytes);
+    let planned = plan.fixed_bytes(0) + plan.charged_budgets * budget as u64;
+    let (result, failing) = measured(|| decode(&bytes, budget).map(drop));
+    assert!(matches!(result, Err(DecodeError::Parse(_))), "{result:?}");
+    if failing > planned {
+        failures.push(format!("empty dictionary: failing took {failing} of {planned}"));
     }
     assert!(
         failures.is_empty(),

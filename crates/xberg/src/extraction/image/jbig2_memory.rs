@@ -70,8 +70,9 @@ impl Jbig2MemoryPlan {
         for segment in walk.by_ref() {
             segments += 1;
             references += segment.references;
-            // The decoder sorts by segment number, then takes pages in the order they appear.
-            if segment.page != 0 && first.is_none_or(|(number, _)| segment.number < number) {
+            // The decoder sorts by segment number, then takes pages in the order they appear. It drops
+            // a last segment without its data.
+            if segment.complete && segment.page != 0 && first.is_none_or(|(number, _)| segment.number < number) {
                 first = Some((segment.number, segment.page));
             }
         }
@@ -96,7 +97,9 @@ impl Jbig2MemoryPlan {
             retained = retained
                 .saturating_add(RETAINED_BYTES_PER_SEGMENT)
                 .saturating_add(segment.table_bytes());
-            if let Some((_, new)) = segment.symbol_counts() {
+            if segment.kind == SYMBOL_DICTIONARY {
+                // The input symbols are listed even when the dictionary itself cannot be read. ~keep
+                let new = segment.symbol_counts().map_or(0, |(_, new)| new);
                 let symbols = input_symbols + new;
                 retained = retained
                     .saturating_add(RETAINED_BYTES_PER_DICTIONARY)
@@ -149,6 +152,8 @@ struct Segment<'a> {
     kind: u8,
     page: u32,
     references: u64,
+    /// Whether the file holds all of the data.
+    complete: bool,
     data: &'a [u8],
 }
 
@@ -303,6 +308,7 @@ impl<'a> Iterator for Segments<'a> {
             kind: header.kind,
             page: header.page,
             references: header.references,
+            complete: data.is_some(),
             data: data.unwrap_or_default(),
         })
     }
