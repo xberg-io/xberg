@@ -1027,8 +1027,8 @@ fn stacked_scan_decimal_words(left: &TextSpan, right: &TextSpan, gap: f32) -> bo
         && is_horizontal_ltr(left)
         && is_horizontal_ltr(right)
         && (left.reading_order_y() - right.reading_order_y()).abs() > line_tolerance
-        && scan_decimal_literal(&left.text)
-        && scan_decimal_literal(&right.text)
+        && scan_decimal_literal(left.text.trim())
+        && scan_decimal_literal(right.text.trim())
 }
 
 fn scan_decimal_literal(text: &str) -> bool {
