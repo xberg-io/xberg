@@ -1861,6 +1861,65 @@ mod outlined_pages_tests {
                 "the raw stock probe must accept the stopped page when given both pages"
             );
 
+            let mut partial_routing = OcrRoutingState::default();
+            let partial_run = ocr::MixedOcrRun {
+                pages: MixedOcrPages {
+                    text: text.replacen(native_pages[0], "completed OCR sibling", 1),
+                    results_map: [(1, "completed OCR sibling".into())].into_iter().collect(),
+                    structured_pages: Default::default(),
+                    llm_usage: Vec::new(),
+                    page_rasters: None,
+                    formulas: Vec::new(),
+                    preprocessing_by_page: Default::default(),
+                    confidence_by_page: Default::default(),
+                    warnings: Vec::new(),
+                    page_failures: vec![crate::types::OcrPageFailure {
+                        page: 2,
+                        error: ocr::TIME_LIMIT_UNREAD_PAGE_ERROR.into(),
+                        recovered: false,
+                    }],
+                },
+                #[cfg(feature = "formula-recognition")]
+                formula_layout_inputs: None,
+                #[cfg(feature = "layout-detection")]
+                layout_inputs: None,
+            };
+            let (partial, layer_for_probe) = finish_selected_pages_read(
+                &mut partial_routing,
+                text.clone(),
+                &boundaries,
+                &[1, 2],
+                Some(Ok(partial_run)),
+            )
+            .unwrap()
+            .into_route(Some(text.clone()));
+            assert_eq!(partial.1, ExtractionMethod::Mixed);
+            let mut partial_reads = probe_rejected_selected_layers(
+                &mut route,
+                &partial_routing,
+                &layer_for_probe.expect("the page-level receipt decides which reads can run"),
+                &[],
+                &[1, 2],
+            )
+            .await
+            .unwrap();
+            assert!(
+                !partial_reads.pages.contains_key(&2),
+                "a time-unread page must not enter the terminal stock probe"
+            );
+            partial_reads.pages.insert(2, "stale hidden read".into());
+            let (partial, _) = put_hidden_layer_reads(
+                route.boundaries,
+                &mut partial_routing,
+                partial,
+                partial_reads,
+                &route.outlined_ocr_pages.stopped,
+            );
+            assert!(partial.starts_with("completed OCR sibling"));
+            assert!(partial.ends_with(&format!("{layer}\n\n{layer}")));
+            assert_eq!(partial_routing.results_map.as_ref().unwrap().len(), 1);
+            assert!(!partial_routing.page_failures[0].recovered);
+
             let mut routing = OcrRoutingState::default();
             let routed = selected_pages_failed(
                 &mut routing,
