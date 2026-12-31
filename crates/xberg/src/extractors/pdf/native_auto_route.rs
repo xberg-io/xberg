@@ -1388,17 +1388,39 @@ fn scanned_pages<'a>(route: &'a OcrRouteInputs<'_>) -> impl Iterator<Item = u32>
 
 #[cfg(ocr_native)]
 async fn probe_rejected_selected_layers(
-    route: &OcrRouteInputs<'_>,
+    route: &mut OcrRouteInputs<'_>,
     routing: &OcrRoutingState,
     native_text: &str,
     judged: &[u32],
     selected: &[u32],
 ) -> Result<HiddenLayerReads> {
     let accepted = routing.results_map.as_ref();
-    let excluded: Vec<_> = scanned_pages(route)
-        .filter(|page| !selected.contains(page) || accepted.is_some_and(|pages| pages.contains_key(page)))
-        .collect();
-    probe_hidden_layers(route, native_text, judged, &excluded).await
+    let mut excluded = Vec::new();
+    let mut added = Vec::new();
+    for page in scanned_pages(route) {
+        if !selected.contains(&page) || accepted.is_some_and(|pages| pages.contains_key(&page)) {
+            excluded.push(page);
+        } else if route.outlined_ocr_pages.uncovered.contains(&page)
+            && !judged.contains(&page)
+            && !route.outlined_ocr_pages.stopped.contains(&page)
+        {
+            added.push(page);
+        }
+    }
+
+    let limited = route
+        .config
+        .runtime
+        .added_page_work
+        .as_ref()
+        .filter(|_| !added.is_empty())
+        .map(|work| work.read(&added));
+    let probe = probe_hidden_layers(route, native_text, judged, &excluded).await;
+    let stopped = limited.map(AddedPageRead::stopped).unwrap_or_default();
+    route.outlined_ocr_pages.leave_out(&stopped);
+    let mut reads = probe?;
+    reads.pages.retain(|page, _| !stopped.contains(page));
+    Ok(reads)
 }
 
 #[cfg(ocr_native)]
@@ -1794,7 +1816,7 @@ mod outlined_pages_tests {
                 any(feature = "formula-recognition", feature = "liter-llm")
             ))]
             let mut native_only = None;
-            let route = OcrRouteInputs {
+            let mut route = OcrRouteInputs {
                 content: &content,
                 config: &config,
                 path: None,
@@ -1850,7 +1872,7 @@ mod outlined_pages_tests {
             .unwrap();
             assert_eq!(routed.1, ExtractionMethod::Native);
             let recorded = work.events().len();
-            let mut reads = probe_rejected_selected_layers(&route, &routing, &text, &[], &[2, 3])
+            let mut reads = probe_rejected_selected_layers(&mut route, &routing, &text, &[], &[2, 3])
                 .await
                 .unwrap();
             assert!(
