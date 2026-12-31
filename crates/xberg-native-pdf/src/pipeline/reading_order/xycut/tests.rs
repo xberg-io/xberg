@@ -110,6 +110,7 @@ fn make_span_text(x: f32, y: f32, width: f32, height: f32, text: &str, font_size
         horizontal_scaling: 100.0,
         primary_detected: false,
         char_widths: vec![],
+        glyph_geometry: None,
         char_x_offsets: Vec::new(),
         heading_level: None,
         rotation_degrees: 0.0,

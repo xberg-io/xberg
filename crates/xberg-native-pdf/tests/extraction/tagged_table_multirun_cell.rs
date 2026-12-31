@@ -29,6 +29,7 @@ fn span(text: &str, x: f32, y: f32, mcid: u32, seq: usize) -> TextSpan {
         primary_detected: false,
         char_widths: vec![],
         inferred_space_offsets: Vec::new(),
+        glyph_geometry: None,
         char_x_offsets: Vec::new(),
         heading_level: None,
         rotation_degrees: 0.0,

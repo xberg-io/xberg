@@ -470,6 +470,7 @@ fn hash_span(out: &mut Digest, span: &TextSpan) {
         primary_detected,
         artifact_type,
         char_widths,
+        glyph_geometry,
         char_x_offsets,
         heading_level,
         rotation_degrees,
@@ -509,6 +510,16 @@ fn hash_span(out: &mut Digest, span: &TextSpan) {
     out.artifact_type(artifact_type.as_ref());
     out.floats(char_widths);
     out.floats(char_x_offsets);
+    match glyph_geometry {
+        Some(geometry) => {
+            out.u8(1);
+            out.u64(geometry.len() as u64);
+            for (bounds, rotation) in geometry {
+                out.floats(&[bounds.x, bounds.y, bounds.width, bounds.height, *rotation]);
+            }
+        }
+        None => out.u8(0),
+    }
     match heading_level {
         Some(level) => {
             out.u8(1);

@@ -50,6 +50,10 @@ struct Glyphs {
 }
 
 fn split_span_at_glyph_gaps(mut span: TextSpan, word_spaced: bool, stretch: f32) -> Vec<TextSpan> {
+    // The curved run already has explicit per-glyph boxes and word spaces.
+    if span.glyph_geometry.is_some() {
+        return vec![span];
+    }
     let Some((chars, positions, positions_from_offsets)) = measure_glyphs(&span) else {
         return vec![span];
     };
@@ -286,6 +290,7 @@ mod tests {
             horizontal_scaling: 100.0,
             primary_detected: false,
             char_widths,
+            glyph_geometry: None,
             char_x_offsets,
             heading_level: None,
             rotation_degrees: 0.0,

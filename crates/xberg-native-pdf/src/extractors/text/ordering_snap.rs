@@ -42,7 +42,7 @@ fn is_multi_glyph_run(text: &str, width: f32, font_size: f32) -> bool {
 
 /// Base-line Y each span snaps to for reading order, or `None` when it stays on its own line.
 pub(crate) fn ordering_script_baselines(spans: &[OrderingSpan<'_>]) -> Vec<Option<f32>> {
-    ordering_script_bases(spans)
+    ordering_script_bases(spans, None)
         .into_iter()
         .map(|base| base.map(|(y, _)| y))
         .collect()
@@ -56,12 +56,15 @@ pub(crate) fn ordering_script_baselines(spans: &[OrderingSpan<'_>]) -> Vec<Optio
 /// markers never count as marks, and a phrase snaps only when it abuts its base on its own line.
 /// A multi-glyph run continues its line up to the extractor's rise, because an ordinal suffix
 /// (`2nd`) is set higher than a lone mark but still belongs to the sentence it follows.
-pub(crate) fn ordering_script_bases(spans: &[OrderingSpan<'_>]) -> Vec<Option<(f32, usize)>> {
+pub(crate) fn ordering_script_bases(
+    spans: &[OrderingSpan<'_>],
+    physical_baselines: Option<&[bool]>,
+) -> Vec<Option<(f32, usize)>> {
     let snapshot: Vec<_> = spans.iter().map(|&(_, x, y, w, fs)| (x, y, w, fs)).collect();
-    let single = snapped_script_bases(&snapshot, SnapReach::ORDERING);
-    let phrase = snapped_script_bases(&snapshot, SnapReach::ORDERING_PHRASE);
-    let run = snapped_script_bases(&snapshot, ORDERING_RUN);
-    let raised = snapped_script_bases(&snapshot, SnapReach::RAISED);
+    let single = snapped_script_bases(&snapshot, SnapReach::ORDERING, physical_baselines);
+    let phrase = snapped_script_bases(&snapshot, SnapReach::ORDERING_PHRASE, physical_baselines);
+    let run = snapped_script_bases(&snapshot, ORDERING_RUN, physical_baselines);
+    let raised = snapped_script_bases(&snapshot, SnapReach::RAISED, physical_baselines);
     let own: Vec<Option<(f32, usize)>> = spans
         .iter()
         .enumerate()
@@ -173,6 +176,14 @@ pub fn script_stacks(spans: &[StackSpan<'_>]) -> Vec<(usize, Vec<usize>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_not_order_a_label_as_a_script_of_an_ineligible_base() {
+        let spans = [("base", 100.0, 180.0, 70.0, 64.0), ("a", 180.0, 200.0, 4.0, 12.0)];
+        assert_eq!(ordering_script_bases(&spans, None)[1], Some((180.0, 0)));
+        assert_eq!(ordering_script_bases(&spans, Some(&[false, true]))[1], None);
+        assert_eq!(ordering_script_bases(&spans, Some(&[true, false]))[1], None);
+    }
 
     #[test]
     fn should_snap_a_wide_ordinal_run_at_038em_and_leave_a_lone_mark_raw() {

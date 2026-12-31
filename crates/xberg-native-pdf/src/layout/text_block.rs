@@ -94,6 +94,11 @@ pub struct TextSpan {
     /// byte-for-byte.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub char_x_offsets: Vec<f32>,
+    /// Optional per-character boxes and rotations for a span whose baseline bends.
+    /// The entries correspond to `text.chars()`, including inferred spaces.
+    /// Runtime geometry only, omitted from serialized spans. Ordinary spans leave it absent.
+    #[serde(skip)]
+    pub glyph_geometry: Option<Vec<(Rect, f32)>>,
     /// Heading level (1-6) when this span belongs to a document heading.
     /// Populated either from the source PDF's structure tree
     /// (`StructRole::Heading(n)`) or from a font-size-ratio heuristic when
@@ -498,6 +503,7 @@ impl Default for TextSpan {
             artifact_type: None,
             char_widths: Vec::new(),
             char_x_offsets: Vec::new(),
+            glyph_geometry: None,
             heading_level: None,
             rotation_degrees: 0.0,
             wmode: 0,
@@ -857,6 +863,19 @@ impl TextSpan {
 
         if self.wmode != 0 {
             return self.to_chars_vertical(char_count);
+        }
+
+        if let Some(geometry) = self.glyph_geometry.as_ref().filter(|g| g.len() == char_count) {
+            return self
+                .text
+                .chars()
+                .zip(geometry)
+                .map(|(c, &(bbox, rotation))| {
+                    let mut glyph = self.text_char_at_rect(c, bbox, bbox.width);
+                    glyph.rotation_degrees = rotation;
+                    glyph
+                })
+                .collect();
         }
 
         // Preferred path: accurate per-glyph x-origins captured from the

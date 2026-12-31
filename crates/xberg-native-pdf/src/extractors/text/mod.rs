@@ -3193,6 +3193,7 @@ mod config_tests;
 mod adaptive_spacing;
 mod advance;
 mod clustering;
+mod curved_runs;
 mod font_provenance;
 mod form_bbox_clip;
 mod marked_content;

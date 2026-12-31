@@ -354,7 +354,7 @@ fn push_turned_run(runs: &mut Vec<Vec<usize>>, chain: Vec<usize>, spans: &[TextS
 }
 
 fn continues_pen(previous: &TextSpan, next: &TextSpan, mark: FoldMarks) -> bool {
-    if previous.wmode != 0 || next.wmode != 0 {
+    if previous.wmode != 0 || next.wmode != 0 || previous.glyph_geometry.is_some() || next.glyph_geometry.is_some() {
         return false;
     }
     let (along, across) = RunAnchor::of(previous, 0.0).offset_to(next);

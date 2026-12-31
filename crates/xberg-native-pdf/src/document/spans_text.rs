@@ -310,7 +310,7 @@ impl PdfDocument {
     /// The threshold scales with the larger font size so mixed-size runs
     /// (for example superscripts and subscripts) are not split by a fixed
     /// absolute tolerance.
-    pub(super) fn same_line_threshold(prev: &TextSpan, current: &TextSpan) -> f32 {
+    pub(crate) fn same_line_threshold(prev: &TextSpan, current: &TextSpan) -> f32 {
         let max_fs = prev.font_size.max(current.font_size).max(1.0);
         let min_fs = prev.font_size.min(current.font_size).max(1.0);
         // Continuous formula — avoids the step discontinuity at the 4×
