@@ -402,12 +402,18 @@ fn has_flanked_middle_column(
 // with a real vertical overlap, which `MIN_VERTICAL_OVERLAP_RATIO` below already tests.
 // The ratio is deleted, not loosened: `academic_columns_with_crossing_regions_use_column_
 // aware` passes at 7/26 = 0.27 today and keeps passing unchanged without it. ~keep
-fn has_balanced_vertical_support(left: &[ProseLine], right: &[ProseLine]) -> bool {
+fn has_balanced_vertical_support(
+    mut left: impl DoubleEndedIterator<Item = f32> + ExactSizeIterator,
+    mut right: impl DoubleEndedIterator<Item = f32> + ExactSizeIterator,
+) -> bool {
     if left.len() < MIN_PROSE_LINES_PER_SIDE || right.len() < MIN_PROSE_LINES_PER_SIDE {
         return false;
     }
-    let (left_low, left_high) = (left[0].y, left[left.len() - 1].y);
-    let (right_low, right_high) = (right[0].y, right[right.len() - 1].y);
+    let (Some(left_low), Some(left_high), Some(right_low), Some(right_high)) =
+        (left.next(), left.next_back(), right.next(), right.next_back())
+    else {
+        return false;
+    };
     let overlap = (left_high.min(right_high) - left_low.max(right_low)).max(0.0);
     let shorter_extent = (left_high - left_low).min(right_high - right_low);
     shorter_extent > 0.0 && overlap / shorter_extent >= MIN_VERTICAL_OVERLAP_RATIO
@@ -444,7 +450,7 @@ fn select_reading_order(
             .collect(),
     );
     let right = side_support(body.iter().copied().filter(|span| span.bbox.x >= gutter_x).collect());
-    if !has_balanced_vertical_support(&left, &right) {
+    if !has_balanced_vertical_support(left.iter().map(|line| line.y), right.iter().map(|line| line.y)) {
         return ReadingOrder::TopToBottom;
     }
     if gutter.is_none() {
