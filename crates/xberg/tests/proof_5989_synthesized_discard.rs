@@ -24,21 +24,24 @@ fn discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure() 
     let models = bundled_model();
     let extract =
         |config: &ExtractionConfig| helpers::extract_bytes_document_blocking(PHOTO, "application/pdf", config).unwrap();
-    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
-        let config = discard_noise_config(models.path(), output_format);
+    let cases =
+        [("plain", OutputFormat::Plain), ("markdown", OutputFormat::Markdown)].map(|(format, output_format)| {
+            let config = discard_noise_config(models.path(), output_format);
+            let forced = read_stock_policy("photo", format, "force", PHOTO, &config, xberg::OcrMode::Force);
+            let auto = read_stock_policy("photo", format, "auto", PHOTO, &config, xberg::OcrMode::Auto);
+            (config, forced, auto)
+        });
+    for (config, forced, auto) in cases {
         let native = extract(&ExtractionConfig {
             ocr_mode: xberg::OcrMode::Disabled,
-            ..config.clone()
+            ..config
         });
+        let forced = forced.expect("photo Force OCR returned a document");
+        let auto = auto.expect("photo Auto OCR returned a document");
         assert_eq!(native.content.trim(), "SECTION TITLE");
-        let forced = extract(&ExtractionConfig {
-            ocr_mode: xberg::OcrMode::Force,
-            ..config.clone()
-        });
         assert_eq!(forced.extraction_method, Some(ExtractionMethod::Ocr));
         assert!(forced.content.trim().is_empty());
         assert!(forced.pages[0].content.trim().is_empty());
-        let auto = extract(&config);
         assert!(
             auto.processing_warnings
                 .iter()
@@ -72,17 +75,16 @@ fn a_same_colour_native_title_does_not_replace_discarded_ocr() {
         ..config.clone()
     });
     assert_eq!(native.content.trim(), "SECTION TITLE");
-    let auto = extract(&config);
+    let forced = read_stock_policy("same_colour", "plain", "force", SOURCE, &config, xberg::OcrMode::Force);
+    let auto = read_stock_policy("same_colour", "plain", "auto", SOURCE, &config, xberg::OcrMode::Auto);
+    let auto = auto.expect("same-colour Auto OCR returned a document");
     assert!(auto.processing_warnings.iter().any(|warning| {
         warning.source == "ocr" && warning.message.contains("discard_suspected_ocr_noise is enabled")
     }));
     assert_eq!(auto.extraction_method, Some(ExtractionMethod::Ocr));
     assert!(auto.content.trim().is_empty());
     assert!(auto.pages[0].content.trim().is_empty());
-    let forced = extract(&ExtractionConfig {
-        ocr_mode: xberg::OcrMode::Force,
-        ..config
-    });
+    let forced = forced.expect("same-colour Force OCR returned a document");
     assert_eq!(forced.extraction_method, Some(ExtractionMethod::Ocr));
     assert!(forced.content.trim().is_empty());
     assert!(forced.pages[0].content.trim().is_empty());
@@ -111,6 +113,53 @@ fn disabling_discard_keeps_ocr_noise() {
     assert!(!result.processing_warnings.iter().any(|warning| {
         warning.source == "ocr" && warning.message.contains("discard_suspected_ocr_noise is enabled")
     }));
+}
+
+fn read_stock_policy(
+    fixture: &str,
+    format: &str,
+    route: &str,
+    source: &[u8],
+    config: &ExtractionConfig,
+    ocr_mode: xberg::OcrMode,
+) -> xberg::Result<xberg::ExtractedDocument> {
+    eprintln!("proof5989 begin fixture={fixture} format={format} route={route}");
+    let result = helpers::extract_bytes_document_blocking(
+        source,
+        "application/pdf",
+        &ExtractionConfig {
+            ocr_mode,
+            ..config.clone()
+        },
+    );
+    if let Ok(document) = &result {
+        let method = match document.extraction_method {
+            Some(ExtractionMethod::Native) => "native",
+            Some(ExtractionMethod::Ocr) => "ocr",
+            _ => "other",
+        };
+        let empty_pages = document
+            .pages
+            .iter()
+            .filter(|page| page.content.trim().is_empty())
+            .count();
+        let failures = document.ocr_page_failures.len();
+        let warnings = document
+            .processing_warnings
+            .iter()
+            .filter(|warning| {
+                warning.source == "ocr" && warning.message.contains("discard_suspected_ocr_noise is enabled")
+            })
+            .count();
+        eprintln!(
+            "proof5989 end fixture={fixture} format={format} route={route} result=ok method={method} empty={} pages={} empty_pages={empty_pages} failures={failures} discard_warnings={warnings}",
+            document.content.trim().is_empty(),
+            document.pages.len(),
+        );
+    } else {
+        eprintln!("proof5989 end fixture={fixture} format={format} route={route} result=error");
+    }
+    result
 }
 
 fn bundled_model() -> tempfile::TempDir {

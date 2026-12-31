@@ -936,45 +936,34 @@ mod whole_pipeline_discard {
             xberg_tesseract::bundled_eng_traineddata().expect("bundled English model"),
         )
         .unwrap();
-        let reads = Arc::new(Mutex::new(Vec::new()));
-        let plugins = crate::plugins::set::PluginSet::new().unwrap();
-        plugins
-            .replace_ocr_backend(Arc::new(ReadStage {
-                name: crate::plugins::registry::PADDLE_OCR,
-                text: None,
-                narrow_text: None,
-                reads: Arc::clone(&reads),
-            }))
-            .unwrap();
-        let config = ExtractionConfig {
-            use_cache: false,
-            ocr: Some(OcrConfig {
-                tessdata_path: Some(models.path().to_path_buf()),
-                quality_thresholds: Some(OcrQualityThresholds {
-                    discard_suspected_ocr_noise: true,
+        for (pdf, fallback_text, visible) in [
+            (PAINTED, Some(""), true),
+            (COVERED, Some(""), false),
+            (PAINTED, None, false),
+        ] {
+            let reads = Arc::new(Mutex::new(Vec::new()));
+            let plugins = crate::plugins::set::PluginSet::new().unwrap();
+            plugins
+                .replace_ocr_backend(Arc::new(ReadStage {
+                    name: crate::plugins::registry::PADDLE_OCR,
+                    text: fallback_text,
+                    narrow_text: None,
+                    reads: Arc::clone(&reads),
+                }))
+                .unwrap();
+            let config = ExtractionConfig {
+                use_cache: false,
+                ocr: Some(OcrConfig {
+                    tessdata_path: Some(models.path().to_path_buf()),
+                    quality_thresholds: Some(OcrQualityThresholds {
+                        discard_suspected_ocr_noise: true,
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        }
-        .with_plugin_set(Arc::new(plugins));
-        let mut visibility = Vec::new();
-        for (pdf, visible) in [(PAINTED, true), (COVERED, false)] {
-            if std::env::var_os("XBERG_PROOF_5989_DISCARD").is_some() {
-                eprintln!("proof5989 case expected_visible={visible}");
-                let pdf = bytes::Bytes::from_static(pdf);
-                let (doc, count, _) = crate::extractors::pdf::ocr::rendering::open_pdf_for_page_ocr_limited(
-                    &pdf,
-                    &crate::extractors::pdf::pdf_reopen(&config),
-                )
-                .expect("reopen the exact fixture for independent native contrast");
-                assert_eq!(count, 1);
-                let limit = crate::extractors::pdf::ocr::hidden_layer::preview_byte_limit(&config);
-                let contrast =
-                    crate::extractors::pdf::ocr::hidden_layer::has_visible_native_line(&doc, "SECTION TITLE", limit);
-                eprintln!("proof5989 independent_contrast={contrast}");
             }
+            .with_plugin_set(Arc::new(plugins));
             let hints = crate::extractors::pdf::ocr::PageOcrHints {
                 native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, "SECTION TITLE".to_owned())]))),
                 ..Default::default()
@@ -993,10 +982,13 @@ mod whole_pipeline_discard {
             )
             .await
             .expect("the builtin stage still owns the discarded read");
+            assert!(
+                reads.lock().unwrap().contains(&crate::plugins::registry::PADDLE_OCR),
+                "the synthesized fallback must execute even when it returns no text"
+            );
             assert_eq!(read.discard.pages, [1]);
-            visibility.push(read.discard.visible_native_page);
+            assert_eq!(read.discard.visible_native_page, visible);
         }
-        assert_eq!(visibility, [true, false]);
     }
 }
 

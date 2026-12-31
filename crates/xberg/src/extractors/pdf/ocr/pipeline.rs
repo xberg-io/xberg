@@ -6751,23 +6751,6 @@ impl MixedOcrContext<'_> {
             && self.accumulated_llm_usage.is_empty()
             && self.page_failures.is_empty()
             && !self.capture_rasters;
-        #[cfg(all(test, ocr_native))]
-        if std::env::var_os("XBERG_PROOF_5989_DISCARD").is_some()
-            && self.page_count == 1
-            && discarded_pipeline_pages == [1]
-        {
-            eprintln!(
-                "proof5989 assemble original={} accepted_empty={} structured={} formulas={} usage={} failures={} rasters={} receipt={}",
-                self.original_tesseract_raster_pages.contains(&1),
-                accepted_replacements.values().all(|text| text.trim().is_empty()),
-                self.structured_ocr_pages.len(),
-                self.accumulated_formulas.len(),
-                self.accumulated_llm_usage.len(),
-                self.page_failures.len(),
-                self.capture_rasters,
-                single_tesseract_discard,
-            );
-        }
         MixedOcrRun {
             discarded_pipeline_pages,
             #[cfg(ocr_native)]
@@ -7173,19 +7156,18 @@ async fn extract_pages_with_per_page_pipeline(
         && !config.requests_scanned_pages()
         && super::document::native_preservation_is_automatic(config, 1)
         && certify_discarded_native_layer(Some(render), page_ocr_hints.as_ref(), config).await?;
-    #[cfg(all(test, ocr_native))]
-    if std::env::var_os("XBERG_PROOF_5989_DISCARD").is_some() && discarded_pipeline_pages == [1] {
+    #[cfg(not(ocr_native))]
+    let visible_native_page = false;
+    if std::env::var_os("XBERG_PROOF_5989_STOCK").is_some() {
         eprintln!(
-            "proof5989 certificate receipt={} text_empty={} automatic={} scanned={} visible={}",
-            single_tesseract_discard,
-            text.trim().is_empty(),
-            super::document::native_preservation_is_automatic(config, 1),
-            config.requests_scanned_pages(),
+            "proof5989 assembled accepted={} accepted_nonempty={} discarded={} failures={} visible={}",
+            accepted_pages.len(),
+            accepted_pages.values().filter(|text| !text.trim().is_empty()).count(),
+            discarded_pipeline_pages.len(),
+            page_failures.len(),
             visible_native_page,
         );
     }
-    #[cfg(not(ocr_native))]
-    let visible_native_page = false;
     let discard = WholeReadDiscard {
         pages: discarded_pipeline_pages,
         visible_native_page,

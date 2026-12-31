@@ -158,6 +158,7 @@ pub(super) async fn run_pipeline_stage_loop<'a>(
                     error = %failed_stage.error.pdf_ocr_trace_category(),
                     "Pipeline: backend failed, trying next"
                 );
+                stock_stage_receipt(&stage.backend, "error", false, 0, failed_stage.page_failures.len());
                 state.stage_failures.push((stage.backend.clone(), failed_stage.error));
                 state.unrecovered_glyphs_on_page_one = state
                     .unrecovered_glyphs_on_page_one
@@ -287,17 +288,10 @@ fn select_pipeline_stage<'a>(
         return Err(crate::XbergError::Cancelled.into());
     }
 
-    #[cfg(test)]
-    if std::env::var_os("XBERG_PROOF_5989_DISCARD").is_some()
-        && stage_recognition_noise_verdicts.iter().any(|verdict| verdict.discarded)
-    {
-        eprintln!(
-            "proof5989 stage automatic_paddle={} original={} tesseract={}",
-            automatic_paddle,
-            read_evidence.original_tesseract_raster,
-            crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::TESSERACT),
-        );
-    }
+    let discarded_count = stage_recognition_noise_verdicts.iter().filter(|v| v.discarded).count();
+    let failure_count = stage_doc.as_ref().map_or(0, |doc| doc.ocr_page_failures.len());
+    let stage_empty = text.trim().is_empty();
+    stock_stage_receipt(&stage.backend, "read", stage_empty, discarded_count, failure_count);
     let selected_read_evidence = if automatic_paddle && read_evidence.original_tesseract_raster {
         read_evidence
     } else {
@@ -391,6 +385,7 @@ fn select_pipeline_stage<'a>(
             stage_failures,
             escalation_skips,
         );
+        stock_stage_receipt(&stage.backend, "accepted", stage_empty, discarded_count, failure_count);
         return Ok(Some((
             text,
             stage_tables,
@@ -432,6 +427,7 @@ fn select_pipeline_stage<'a>(
         score,
         &pipeline.quality_thresholds,
     ) {
+        stock_stage_receipt(&stage.backend, "best", stage_empty, discarded_count, failure_count);
         *best_result = Some((
             text,
             score,
@@ -449,4 +445,21 @@ fn select_pipeline_stage<'a>(
         ));
     }
     Ok(None)
+}
+
+fn stock_stage_receipt(backend: &str, phase: &str, empty: bool, discarded: usize, failures: usize) {
+    if std::env::var_os("XBERG_PROOF_5989_STOCK").is_none() {
+        return;
+    }
+    use crate::plugins::registry::{PADDLE_OCR, TESSERACT, backend_is};
+    let backend = if backend_is(backend, TESSERACT) {
+        "tesseract"
+    } else if backend_is(backend, PADDLE_OCR) {
+        "paddle"
+    } else {
+        "other"
+    };
+    eprintln!(
+        "proof5989 stage backend={backend} phase={phase} empty={empty} discarded={discarded} failures={failures}"
+    );
 }
