@@ -56,7 +56,7 @@ The full-registry counts are verified against published claims by
 - Web: HTML, XHTML, XML, and MDX under `extractors/` and `extraction/html/`.
 - Email: EML, MSG, and PST under `extractors/` and `extraction/email/`.
 - Archives: ZIP, TAR, GZIP, and 7z under `extractors/archive.rs` and `extraction/archive/`.
-- Structured: JSON, GeoJSON, YAML, TOML, CSV, DBF, SQLite, and GeoPackage under `extractors/`.
+- Structured: JSON, GeoJSON, YAML, TOML, CSV, DBF, SQLite, GeoPackage, and Parquet under `extractors/`.
 
 ## Fallback strategies
 
