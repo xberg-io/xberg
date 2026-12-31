@@ -18,6 +18,11 @@ document. `mime` is the MIME type the CLI detected, `-` when the document did no
 that cell existed has six cells and still loads. `--only F` reads and compares the documents that the lines of the
 file F name and no others: the floors count those documents, and a lost word of any other document is not read.
 A name in F that neither the corpus nor the reference holds fails the run.
+Optional `order/<path>.tsv` sidecars retain up to 512 ordered digests of singleton words from each stable read.
+`ORDER-CHANGED` counts the minimum sampled words that moved relative to other shared words. Alternate reading orders
+can also move words: this is a diagnostic on stderr, and never enters findings or changes the verdict. The `ORDER` summary
+counts comparisons and unavailable documents. A reference with no order files still grades words normally, and the
+next complete reference carries the new samples. The checker never derives order from sorted word counts or scan text.
 The config file names the `output_format` at which the extractor writes the content, and `run` stops when it names none.
 The manifest records that format. A reference of another format grades no word and fails the run with `FORMAT`.
 After each pass over the documents, every document that did not read `ok` is read again, alone, with `--retry-timeout`
@@ -74,6 +79,7 @@ import concurrent.futures as cf
 import fnmatch
 import functools
 import hashlib
+import heapq
 import html
 import importlib.util
 import json
@@ -245,6 +251,10 @@ OTHER_DIR = "other"
 # `# grading N` line: from 2 on it serves the numbers, the scans that only Tesseract reads and the repeats. Lists from
 # before the line serve none of them. ~keep
 NUMBERS_DIR = "numbers"
+ORDER_DIR = "order"
+ORDER_HEADER = "# order-format 1"
+ORDER_LIMIT = 512
+ORDER_ANCHOR = re.compile(r"[0-9a-f]{32}")
 GRADING = 2
 GRADING_LINE = re.compile(r"# grading (\d+)")
 # The folder of a reference that holds the lists of a later run, for the rules that the reference does not serve. ~keep
@@ -2292,6 +2302,75 @@ def stable_counts(runs: list[dict[str, Record]], f: str, key: str) -> Counter[st
     return common
 
 
+def order_anchors(words: Counter[str]) -> tuple[str, ...]:
+    """Keep up to ORDER_LIMIT singleton words in their original order, sampled by digest, not by position."""
+    # Counter retains the tokenizer's first occurrence order. Repeated words cannot identify a position. ~keep
+    sampled = heapq.nsmallest(
+        ORDER_LIMIT,
+        (
+            (hashlib.blake2b(word.encode("utf-8"), digest_size=16).hexdigest(), index)
+            for index, (word, count) in enumerate(words.items())
+            if count == 1
+        ),
+    )
+    return tuple(anchor for anchor, _ in sorted(sampled, key=lambda entry: entry[1]))
+
+
+def write_order(path: Path, runs: list[dict[str, Record]], f: str, first: Record) -> None:
+    if first["status"] == "ok":
+        anchors = order_anchors(first["words"])
+        if len(anchors) >= 2 and all(order_anchors(run[f]["words"]) == anchors for run in runs[1:]):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join((ORDER_HEADER, *anchors)) + "\n", encoding="ascii")
+            return
+    path.unlink(missing_ok=True)
+
+
+def read_order(folder: Path, rel: str) -> list[str]:
+    """Read an optional bounded sidecar. A missing, unsupported or damaged sample has no order evidence."""
+    bound = len(ORDER_HEADER) + 1 + ORDER_LIMIT * 33
+    try:
+        with (folder / ORDER_DIR / (rel + ".tsv")).open(encoding="ascii") as source:
+            data = source.read(bound + 1)
+    except (OSError, UnicodeError):
+        return []
+    header, *anchors = data.splitlines() or [""]
+    if (
+        len(data) > bound
+        or header != ORDER_HEADER
+        or len(anchors) > ORDER_LIMIT
+        or len(set(anchors)) != len(anchors)
+        or not all(ORDER_ANCHOR.fullmatch(anchor) for anchor in anchors)
+    ):
+        return []
+    return anchors
+
+
+def report_order(reference: Path | None, out: Path, files: list[str]) -> None:
+    if reference is None:
+        print(f"ORDER compared=0 changed=0 unavailable={len(files)}", file=sys.stderr)
+        return
+    compared = changed = 0
+    for rel in files:
+        previous = {anchor: rank for rank, anchor in enumerate(read_order(reference, rel))}
+        ranks = [previous[anchor] for anchor in read_order(out, rel) if anchor in previous]
+        if len(ranks) < 2:
+            continue
+        compared += 1
+        # A longest increasing subsequence counts the shared anchors that keep their relative order. ~keep
+        tails: list[int] = []
+        for rank in ranks:
+            end = bisect.bisect_left(tails, rank)
+            if end == len(tails):
+                tails.append(rank)
+            else:
+                tails[end] = rank
+        if moved := len(ranks) - len(tails):
+            changed += 1
+            print(f"ORDER-CHANGED {rel} moved={moved} shared={len(ranks)}", file=sys.stderr)
+    print(f"ORDER compared={compared} changed={changed} unavailable={len(files) - compared}", file=sys.stderr)
+
+
 def write_lists(
     out: Path, files: list[str], runs: list[dict[str, Record]], pin: str, universe_size: int, *, output_format: str
 ) -> int:
@@ -2306,6 +2385,7 @@ def write_lists(
     noisy = 0
     for f in files:
         first, core, same = stable_core(runs, f)
+        write_order(out / ORDER_DIR / (f + ".tsv"), runs, f, first)
         noisy += not same
         if first["status"] == "ok":
             dst = out / "words" / (f + ".tsv")
@@ -2880,6 +2960,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     begun = time.monotonic()
     runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone), output_format=output_format)
+    orders = a.reference if ref is not None and reference_output_format(a.reference) == output_format else None
+    report_order(orders, a.out, mine)
     rows: list[Record] = []
     found = [f"MISSING {f}" for f in gone]
     if scope is not None:
@@ -2995,7 +3077,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     total = sizes.pop()
     if not rows or len(rows) * 100 < total * MIN_PERCENT:
         sys.exit(f"the parts hold {len(rows)} of the {total} documents of the corpus; at least {MIN_PERCENT}% must")
-    for lists in ("words", OTHER_DIR, NUMBERS_DIR):
+    for lists in ("words", OTHER_DIR, NUMBERS_DIR, ORDER_DIR):
         for part in a.parts:
             if (part / lists).is_dir():
                 shutil.copytree(part / lists, a.out / lists, dirs_exist_ok=True)
