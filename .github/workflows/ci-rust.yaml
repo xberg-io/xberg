@@ -1,59 +1,174 @@
-name: CI Rust
+name: DjVu exact-head proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  PRODUCT_HEAD: 387bcb767e0191c12a91d3c811a505491a80859f
+  PRODUCT_TREE: 1751870b89207bca295d62ba6236fcdcfd480eb6
+  RUST_MIN_STACK: "16777216"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  exact:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6101-djvu-head'
+    name: DjVu exact / ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [core, csharp, elixir, wasm]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: ${{ matrix.check != 'core' && 'recursive' || 'false' }}
+
+      - name: Confirm exact product and isolated workflow
+        run: |
+          test "$(git rev-parse HEAD^)" = "$PRODUCT_HEAD"
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$PRODUCT_HEAD" HEAD)" = '.github/workflows/ci-rust.yaml'
+          printf 'product=%s tree=%s scratch=%s\n' "$PRODUCT_HEAD" "$PRODUCT_TREE" "$(git rev-parse HEAD)"
+
+      - name: Fetch the shared mock-server corpus
+        if: matrix.check != 'core'
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: djvu-exact-${{ matrix.check }}
+          target: ${{ matrix.check == 'wasm' && 'wasm32-unknown-unknown' || '' }}
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Install pinned tools
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: ${{ (matrix.check == 'core' || matrix.check == 'wasm') && 'true' || 'false' }}
+          install-args: ${{ matrix.check == 'core' && 'python uv' || matrix.check == 'wasm' && 'node pnpm' || '' }}
+
+      - name: Verify published supported counts
+        if: matrix.check == 'core'
+        run: |
+          log="$RUNNER_TEMP/djvu-supported-counts.log"
+          mise run supported-counts:verify 2>&1 | tee "$log"
+          grep -E '[1-9][0-9]* passed' "$log"
+          grep -Ex 'verified [1-9][0-9]* advertisements: 138 formats / 170 file extensions / 72 MIME aliases' "$log"
+
+      - name: Exercise all Rust DjVu text-layer tests
+        if: matrix.check == 'core'
+        run: |
+          log="$RUNNER_TEMP/djvu-core.log"
+          cargo test --locked -p xberg --no-default-features --features office,tokio-runtime \
+            --test djvu_text_layer 2>&1 | tee "$log"
+          grep -Fx 'running 11 tests' "$log"
+          grep -Fx 'test reads_a_bundled_document_from_a_file_in_page_order ... ok' "$log"
+          grep -Fx 'test reads_an_uncompressed_text_chunk_of_a_single_page ... ok' "$log"
+          grep -Fx 'test security_limits_bound_pages_text_and_work ... ok' "$log"
+          grep -E '^test result: ok\. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$log"
+
+      - name: Set up ONNX Runtime for native bindings
+        if: matrix.check == 'csharp' || matrix.check == 'elixir'
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          strategy: system
+          verify-linux-archive: "true"
+
+      - name: Set up the Tesseract cache
+        if: matrix.check == 'csharp' || matrix.check == 'elixir'
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: djvu-exact-${{ matrix.check }}
+
+      - name: Build the shared mock server
+        if: matrix.check != 'core'
+        run: bash scripts/e2e/build-mock-server.sh
+
+      - uses: actions/setup-dotnet@v6
+        if: matrix.check == 'csharp'
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Exercise C# Test_FormatDjvu
+        if: matrix.check == 'csharp'
+        run: |
+          cargo build --locked --release -p xberg-ffi
+          bash scripts/stage_csharp_native_local.sh
+          reports="$RUNNER_TEMP/djvu-csharp"
+          dotnet test e2e/csharp/Xberg.E2eTests.csproj \
+            --filter 'FullyQualifiedName=Xberg.FormatSpecificTests.Test_FormatDjvu' \
+            --logger 'trx;LogFileName=djvu.trx' --results-directory "$reports"
+          python3 - "$reports/djvu.trx" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          results = ET.parse(sys.argv[1]).findall(".//{*}UnitTestResult")
+          receipts = [(row.attrib["testName"].rsplit(".", 1)[-1], row.attrib["outcome"]) for row in results]
+          assert receipts == [("Test_FormatDjvu", "Passed")], receipts
+          print("C# Test_FormatDjvu passed (1 executed)")
+          PY
+
+      - uses: xberg-io/actions/setup-elixir@v1
+        if: matrix.check == 'elixir'
+        with:
+          elixir-version: "1.19"
+          otp-version: "28"
+
+      - name: Exercise Elixir format_djvu
+        if: matrix.check == 'elixir'
+        env:
+          XBERG_BUILD: "1"
+          CRAWLBERG_ALLOW_PRIVATE_NETWORK: "true"
+        run: |
+          (cd packages/elixir && mix deps.get && mix compile)
+          cd e2e/elixir
+          mix deps.get
+          source=test/format_specific_test.exs
+          selector="$(grep -nE '^[[:space:]]*test "format_djvu" do$' "$source" | cut -d: -f1)"
+          [[ "$selector" =~ ^[0-9]+$ ]]
+          log="$RUNNER_TEMP/djvu-elixir.log"
+          mix test "$source:$selector" --trace --no-color 2>&1 | tee "$log"
+          tr '\r' '\n' < "$log" > "$log.clean"
+          test "$(grep -Ec '^[[:space:]]*\* test .*\([0-9.]+ms\)' "$log.clean")" -eq 1
+          grep -E '^[[:space:]]*\* test .*format_djvu.*\([0-9.]+ms\)' "$log.clean"
+          grep -E '[1-9][0-9]* tests?, 0 failures' "$log.clean"
+
+      - uses: xberg-io/actions/install-wasi-sdk@v1
+        if: matrix.check == 'wasm'
+
+      - name: Exercise Node WASM format_djvu
+        if: matrix.check == 'wasm'
+        run: |
+          unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+          mise run demo:dev:setup:wasm-pack
+          wasm-pack build crates/xberg-wasm --release --target nodejs --out-dir pkg/nodejs
+          node crates/xberg-wasm/scripts/fix-wasi-imports.mjs
+          cd e2e/wasm
+          pnpm --config.minimumReleaseAge=0 install --ignore-workspace
+          report="$RUNNER_TEMP/djvu-wasm.json"
+          pnpm --config.minimumReleaseAge=0 test tests/format_specific.test.ts \
+            --testNamePattern='format_djvu: DjVu text layer extraction from bytes' \
+            --reporter=default --reporter=json --outputFile.json="$report"
+          node --input-type=module - "$report" <<'JS'
+          import { readFileSync } from 'node:fs';
+
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const tests = report.testResults.flatMap((suite) => suite.assertionResults);
+          const title = 'format_djvu: DjVu text layer extraction from bytes';
+          const selected = tests.filter((test) => test.title === title);
+          if (selected.length !== 1 || selected[0].status !== 'passed' || report.numPassedTests !== 1) {
+            throw new Error('Expected exactly one completed, passing format_djvu test');
+          }
+          console.log('Node WASM format_djvu passed (1 executed)');
+          JS
