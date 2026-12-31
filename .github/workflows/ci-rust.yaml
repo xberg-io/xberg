@@ -1,59 +1,195 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  jbig2-exact:
+    name: Standalone and PDF JBIG2 receipts
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6082-jbig2-exact-count-direct' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PRODUCT: b2c149f416792dd88859ae172709ce35047251c8
+      PRODUCT_TREE: 7cbff7eccd09e92d993e002dbfdad19301e50084
+      BASELINE: 46e706599a44b75f25a9b8bb666de7b202088d3d
+      BASELINE_TREE: 320ee9e08966c8ab36dbe67baf1f1b52ccf21473
+      XBERG_FEATURES: pdf,ocr,tokio-runtime,bundle-tessdata-eng
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      OMP_THREAD_LIMIT: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASELINE }}
+          path: paired-main
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact candidate parent and paired main
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$PRODUCT" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C paired-main rev-parse HEAD)" = "$BASELINE"
+          test "$(git -C paired-main rev-parse 'HEAD^{tree}')" = "$BASELINE_TREE"
+          for checkout in . paired-main; do
+            test "$(git -C "$checkout/test_documents" rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          done
+          printf 'candidate=%s tree=%s baseline=%s tree=%s features=%s\n' \
+            "$PRODUCT" "$PRODUCT_TREE" "$BASELINE" "$BASELINE_TREE" "$XBERG_FEATURES"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: jbig2-standalone-proof
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Stage the pinned English OCR data
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/6082-tessdata"
+          mkdir "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Prove standalone and native PDF JBIG2 behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/6082-candidate-target"
+          core=(-p xberg --no-default-features --features "$XBERG_FEATURES")
+          native=(-p xberg-native-pdf --no-default-features)
+          require_passes() {
+            local label=$1 count=$2 log status=0
+            shift 2
+            log="$RUNNER_TEMP/6082-$label.log"
+            cargo test --locked "$@" > "$log" 2>&1 || status=$?
+            printf '%s exit=%s expected_executed=%s\n' "$label" "$status" "$count"
+            grep -E '^error(\[E[0-9]+\]|: could not compile)' "$log" | cut -d ':' -f 1 || true
+            grep -E '^running [0-9]+ tests?$|^test [[:alnum:]_:]+ \.\.\. (ok|FAILED|ignored)$|^test result:' "$log" || true
+            test "$status" -eq 0
+            test "$(grep -Ec '^test [[:alnum:]_:]+ \.\.\. ok$' "$log")" -eq "$count"
+            test "$(grep -Ec "^test result: ok\. $count passed; 0 failed; 0 ignored;" "$log")" -eq 1
+          }
+          require_passes standalone 3 "${core[@]}" --test issue_5849_jbig2_image_file -- --test-threads=1 --exact \
+            a_jbig2_file_is_read_by_ocr \
+            a_jbig2_file_reports_its_size_without_ocr \
+            unread_jbig2_pages_are_reported
+          require_passes memory-plan 1 "${core[@]}" --test jbig2_memory_plan -- \
+            --exact the_plan_covers_what_the_decoder_allocates
+          unit=extraction::image::jp2_decode_tests
+          require_passes core-unit 8 "${core[@]}" --lib -- --test-threads=1 --exact \
+            "$unit::jbig2_peaks_count_encoded_input_and_gray_to_rgb_conversion" \
+            "$unit::test_jbig2_magic_detection" \
+            "$unit::jbig2_metadata_is_read_with_and_without_a_pixel_decode" \
+            "$unit::jbig2_metadata_respects_the_decode_limit" \
+            "$unit::a_jbig2_file_without_a_page_is_a_parsing_error" \
+            "$unit::a_jbig2_region_larger_than_its_page_stays_within_the_limit" \
+            "$unit::the_packed_and_grayscale_jbig2_pages_are_counted_together" \
+            "$unit::a_jbig2_segment_list_is_rejected_before_it_is_parsed"
+          require_passes native-unit 9 "${native[@]}" --lib jbig2 -- --test-threads=1
+          require_passes native-rendering 3 "${native[@]}" --test rendering jbig2_image_honours_its_decode_array -- \
+            --test-threads=1
+          require_passes native-limits 2 "${native[@]}" --test security dictionary_dimension_overflow_guards::oversized_jbig2 \
+            -- --test-threads=1
+          echo 'The optional scanner PDF is not vendored and its environment-gated test was not selected.'
+
+      - name: Compare the two reported failures on exact main and product
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit=extraction::image_decode::tests::direct_image_decode_api_calls_are_audited
+          table=extractors::image::image_value_column_retry::tests::tesseract_pages::should_keep_table_rows_whole_on_a_page_read_with_automatic_layout
+          capture() {
+            local role=$1 checkout=$2 label=$3 selector=$4 log status=0
+            log="$RUNNER_TEMP/6082-$role-$label.log"
+            (
+              cd "$checkout"
+              export CARGO_TARGET_DIR="$RUNNER_TEMP/6082-$role-target"
+              cargo test --locked -p xberg --no-default-features --features "$XBERG_FEATURES" \
+                --lib "$selector" -- --exact --test-threads=1
+            ) > "$log" 2>&1 || status=$?
+            printf '%s\n' "$status" > "$RUNNER_TEMP/6082-$role-$label.exit"
+          }
+          capture candidate . audit "$audit"
+          capture candidate . table "$table"
+          cargo clean --target-dir "$RUNNER_TEMP/6082-candidate-target"
+          capture baseline paired-main audit "$audit"
+          capture baseline paired-main table "$table"
+
+          python3 - "$RUNNER_TEMP" "$audit" "$table" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import re
+          import sys
+
+          folder = Path(sys.argv[1])
+
+          def receipt(role, kind, selector):
+              path = folder / f"6082-{role}-{kind}"
+              status = int(path.with_suffix(".exit").read_text())
+              log = path.with_suffix(".log").read_text(errors="replace")
+              lines = log.splitlines()
+              executed = lines.count("running 1 test") == 1
+              passed = f"test {selector} ... ok" in lines
+              failed = f"test {selector} ... FAILED" in lines
+              pass_summary = "test result: ok. 1 passed; 0 failed; 0 ignored;"
+              fail_summary = "test result: FAILED. 0 passed; 1 failed; 0 ignored;"
+              detail = None
+              if executed and status == 0 and passed and any(line.startswith(pass_summary) for line in lines):
+                  outcome = "passed"
+              elif executed and status == 101 and failed and any(line.startswith(fail_summary) for line in lines):
+                  marker = (
+                      r"(?m)^(assertion .+ failed: direct image decoder calls must live in an audited wrapper\n"
+                      r"  left: .*core/mime\.rs.*PnmDecoder::new.*\n right: \{\})$"
+                      if kind == "audit"
+                      else r"(?ms)^(the row \x60[^\n]+\x60 must be read whole:\n.*?)"
+                           r"(?=\nnote:|\n\nfailures:|\n\nerror:|\Z)"
+                  )
+                  match = re.search(marker, log)
+                  if match is not None:
+                      detail = hashlib.sha256(match[1].strip().encode()).hexdigest()
+                  outcome = "reported_assertion" if detail is not None else "unexpected_failure"
+              else:
+                  outcome = "invalid_execution"
+              codes = sorted(set(re.findall(r"^error\[(E\d+)\]", log, re.M)))
+              print(f"role={role} check={kind} exit={status} ran={executed} outcome={outcome} "
+                    f"assertion_sha256={detail} compiler_codes={','.join(codes) or 'none'}")
+              return outcome, detail
+
+          comparisons = []
+          for kind, selector in zip(("audit", "table"), sys.argv[2:], strict=True):
+              baseline = receipt("baseline", kind, selector)
+              candidate = receipt("candidate", kind, selector)
+              equivalent = baseline == candidate and baseline[0] in ("passed", "reported_assertion")
+              print(f"check={kind} inherited_pair={equivalent}")
+              comparisons.append(equivalent)
+          if comparisons != [True, True]:
+              sys.exit("Both tests must pass on both revisions or reproduce the same named assertion.")
+          PY
