@@ -1,6 +1,7 @@
 use super::*;
 use crate::pdf::native::added_page_work::MAX_PAGE_WORK;
 
+#[path = "uncovered_tests/short_cell_tests.rs"]
 mod short_cell_tests;
 
 fn page_with_content(content: &str) -> PdfDocument {
