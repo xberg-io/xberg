@@ -2529,14 +2529,18 @@ def write_structure(path: Path, held: Record) -> None:
 
 
 def join_structure(folders: list[Path], out: Path) -> None:
-    """Copy the sidecars of `folders` to `out`, and remove those that an earlier join left there."""
+    """Copy the sidecars of the documents that each folder lists to `out`, and remove those of an earlier join.
+
+    A folder that an earlier run also wrote can hold the sidecar of a document that its manifest no longer lists.
+    """
     target = out / STRUCTURE_DIR
     sources: dict[Path, Path] = {}
 
     def look() -> None:
         for folder in folders:
             held = folder / STRUCTURE_DIR
-            sources.update({path.relative_to(held): path for path in held.rglob("*.json") if path.is_file()})
+            listed = {held / (rel + ".json") for rel in load_manifest(folder)}
+            sources.update({path.relative_to(held): path for path in held.rglob("*.json") if path in listed})
 
     def copy(rel: Path) -> None:
         (target / rel).unlink(missing_ok=True)
@@ -2608,20 +2612,27 @@ def shape_label(shape: tuple[tuple[int, int], ...]) -> str:
     return "+".join([*parts[:STRUCTURE_DETAILS], *more]) or "0x0"
 
 
+def both_hold(key: str, old: Record, new: Record) -> bool:
+    return old.get(key) is not None and new.get(key) is not None
+
+
 def table_changes(old: Record, new: Record) -> list[str]:
+    """The changed shapes and rows. Each of the two lists compares when both runs hold it."""
+
     def shapes(held: Record) -> Counter[tuple[tuple[int, int], ...]]:
         return Counter(tuple((cells, rows) for cells, rows in shape) for shape in held["tables"])
 
-    was, now = shapes(old), shapes(new)
-    parts = [f"count={was.total()}->{now.total()}"] if was.total() != now.total() else []
-    for name, differ in (("lost", was - now), ("gained", now - was)):
-        if differ:
-            parts.append(f"{name}=[{shown(sorted(map(shape_label, differ.elements())))}]")
-    if old["row_words"] is None or new["row_words"] is None:
-        return parts
-    split, joined, shared = moved_words(old["row_words"], new["row_words"])
-    if split or joined:
-        parts.append(f"row-words split={split} joined={joined} shared={shared}")
+    parts = []
+    if both_hold("tables", old, new):
+        was, now = shapes(old), shapes(new)
+        parts += [f"count={was.total()}->{now.total()}"] if was.total() != now.total() else []
+        for name, differ in (("lost", was - now), ("gained", now - was)):
+            if differ:
+                parts.append(f"{name}=[{shown(sorted(map(shape_label, differ.elements())))}]")
+    if both_hold("row_words", old, new):
+        split, joined, shared = moved_words(old["row_words"], new["row_words"])
+        if split or joined:
+            parts.append(f"row-words split={split} joined={joined} shared={shared}")
     return parts
 
 
@@ -2712,21 +2723,28 @@ def heading_changes(old: Record, new: Record) -> list[str]:
 def report_structure(reference: Path | None, runs: list[dict[str, Record]], files: list[str]) -> None:
     """Print the changed tables and headings of each document on stderr. No finding comes from here."""
     counts = {"tables": [0, 0], "headings": [0, 0]}
-    wordless = 0
+    lacking = {"tables": 0, "row_words": 0}  # the documents that compare only the other of these two lists
     for rel in files if reference is not None else []:
         old, new = read_structure(reference, rel), stable_structure(runs, rel)
-        for name, changes_of in (("tables", table_changes), ("headings", heading_changes)):
-            if old.get(name) is None or new.get(name) is None:
+        for name, keys, changes_of in (
+            ("tables", ("tables", "row_words"), table_changes),
+            ("headings", ("headings",), heading_changes),
+        ):
+            missing = [key for key in keys if not both_hold(key, old, new)]
+            if len(missing) == len(keys):
                 continue
             counts[name][0] += 1
-            wordless += name == "tables" and (old["row_words"] is None or new["row_words"] is None)
+            for key in missing:
+                lacking[key] += 1
             if changes := changes_of(old, new):
                 counts[name][1] += 1
                 print(f"{name.upper()}-CHANGED {rel} {' '.join(changes)}", file=sys.stderr)
     for name, (compared, changed) in counts.items():
-        unavailable = len(files) - compared
-        rows = f" row-words-unavailable={wordless}" if name == "tables" and wordless else ""
-        print(f"{name.upper()} compared={compared} changed={changed} unavailable={unavailable}{rows}", file=sys.stderr)
+        parts = [f"{name.upper()} compared={compared} changed={changed} unavailable={len(files) - compared}"]
+        if name == "tables":
+            named = (("shapes", lacking["tables"]), ("row-words", lacking["row_words"]))
+            parts += [f"{label}-unavailable={count}" for label, count in named if count]
+        print(*parts, file=sys.stderr)
 
 
 def write_lists(

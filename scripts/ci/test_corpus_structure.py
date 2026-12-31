@@ -296,7 +296,7 @@ class AvailabilityTests(StructureCase):
         headings = 'HEADINGS-CHANGED a.html level=["Shifts" 3->2]'
         ends = {
             "row_words": [tables, headings, "TABLES compared=2 changed=1 unavailable=0 row-words-unavailable=1"],
-            "tables": [headings, "TABLES compared=1 changed=0 unavailable=1"],
+            "tables": [headings, "TABLES compared=2 changed=0 unavailable=0 shapes-unavailable=1"],
             "headings": [tables, "TABLES compared=2 changed=1 unavailable=0"],
         }
         for missing, lines in ends.items():
@@ -304,6 +304,36 @@ class AvailabilityTests(StructureCase):
             assert self.compare(reference)[:-1] == lines, missing
         held.write_text(json.dumps({"format": whole["format"]}))
         assert self.compare(reference)[0] == "TABLES compared=1 changed=0 unavailable=1"
+
+    def test_should_compare_the_row_words_of_a_reference_that_lacks_the_shapes(self) -> None:
+        def rows(*cells: list[str]) -> dict[str, Any]:
+            return result_of([list(cells)], "")
+
+        self.reads("a.html", rows(["alpha", "beta"], ["gamma", "delta"]))
+        reference = self.reference()
+        held = self.tmp / "reference/structure/a.html.json"
+        held.write_text(json.dumps({**json.loads(held.read_text()), "tables": None}))
+        self.reads("a.html", rows(["alpha", "gamma"], ["beta", "delta"]))
+        assert self.compare(reference)[:2] == [
+            "TABLES-CHANGED a.html row-words split=2 joined=2 shared=4",
+            "TABLES compared=2 changed=1 unavailable=0 shapes-unavailable=1",
+        ]
+
+    def test_should_merge_the_sidecar_of_the_part_that_lists_the_document(self) -> None:
+        self.reference()
+        first, second, out = self.tmp / "first", self.tmp / "part", self.tmp / "joined"
+        shutil.copytree(second, first)
+        for part, name in ((first, "a.html"), (second, "b.html")):
+            lines = (part / "manifest.tsv").read_text().split("\n")
+            kept = [line for line in lines if "\t" not in line or line.startswith(name + "\t")]
+            (part / "manifest.tsv").write_text("\n".join(kept).replace("# documents 2", "# documents 1"))
+        stale = second / "structure/a.html.json"
+        stale.write_text(json.dumps({**json.loads(stale.read_text()), "tables": []}))
+        args = ["merge", "--out", str(out), "--commit", "b" * 40, str(first), str(second)]
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), *args], capture_output=True, text=True, check=False)
+        assert done.returncode == 0, done.stderr
+        for part, name in ((first, "a.html.json"), (second, "b.html.json")):
+            assert (out / "structure" / name).read_bytes() == (part / "structure" / name).read_bytes(), name
 
     def test_should_merge_the_required_lists_when_the_place_of_the_sidecars_is_taken(self) -> None:
         self.reference()
