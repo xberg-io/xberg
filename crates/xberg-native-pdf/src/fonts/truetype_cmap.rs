@@ -460,7 +460,6 @@ impl TrueTypeCMap {
     /// glyphIdArray. Split out of `parse_cmap_format4` purely to keep that
     /// function within the repository's line-length guideline; behavior is
     /// unchanged. ~keep
-    #[allow(clippy::type_complexity)]
     fn read_cmap_format4_segments(
         cursor: &mut Cursor<&[u8]>,
         seg_count: usize,

@@ -133,7 +133,7 @@ pub fn parse_object_stream(stream_obj: &Object) -> Result<HashMap<u32, Object>> 
 /// - Object parsing fails
 pub fn parse_object_stream_with_decryption(
     stream_obj: &Object,
-    decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+    decryption_fn: Option<StreamDecryptor<'_>>,
     obj_num: u32,
     gen_num: u32,
 ) -> Result<HashMap<u32, Object>> {
