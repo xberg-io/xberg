@@ -998,7 +998,17 @@ impl PageRenderer {
         self.image_selection_matches = 0;
         let knockout = knockout::page_is_knockout(doc, page_num);
         if knockout {
-            self.execute_knockout_group(&mut pixmap, transform, &operators, doc, page_num, &resources, Some(0))?;
+            self.execute_knockout_group(
+                &mut pixmap,
+                &operators,
+                OpEnv {
+                    base_transform: transform,
+                    doc,
+                    page_num,
+                    resources: &resources,
+                },
+                Some(0),
+            )?;
         } else {
             self.execute_operators(&mut pixmap, transform, &operators, doc, page_num, &resources)?;
         }
@@ -1358,20 +1368,27 @@ impl PageRenderer {
         page_num: usize,
         resources: &Object,
     ) -> Result<()> {
-        self.execute_operators_with_backdrop(pixmap, base_transform, operators, doc, page_num, resources, None)
+        self.execute_operators_with_backdrop(
+            pixmap,
+            operators,
+            OpEnv {
+                base_transform,
+                doc,
+                page_num,
+                resources,
+            },
+            None,
+        )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn execute_operators_with_backdrop(
         &mut self,
         pixmap: &mut Pixmap,
-        base_transform: Transform,
         operators: &[Operator],
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
+        env: OpEnv<'_>,
         knockout: Option<&mut KnockoutGroup>,
     ) -> Result<()> {
+        let OpEnv { doc, resources, .. } = env;
         // Per-render snapshot lives on `self.excluded_layers_snapshot` (filled
         // by `render_page_with_options`). Recursive calls into this function
         // reuse the same `Arc` without any allocation. We snapshot it as a
@@ -1415,12 +1432,6 @@ impl PageRenderer {
         };
         let ext_g_states: Option<&std::collections::HashMap<String, Object>> =
             ext_g_state_resolved.as_deref().and_then(|o| o.as_dict());
-        let env = OpEnv {
-            base_transform,
-            doc,
-            page_num,
-            resources,
-        };
         let mut st = OpLoopState::new(gs_stack, excluded_layers, ext_g_states);
         // Depth 0 carries the caller's clip.
         st.clip = entry.and_then(|e| e.clip);
@@ -1808,18 +1819,15 @@ impl PageRenderer {
     /// coverage times the fill alpha, as the spot mirror composes a uniform tint. Without
     /// overprint the process plates the image does not name are erased under it. `shape`, the
     /// image's geometry, joins each lane's knockout shape. ~keep
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn mirror_spot_image_into_sidecar(
+    fn mirror_spot_image_into_sidecar(
         &mut self,
         image: &Object,
         image_ref: Option<ObjectRef>,
-        transform: Transform,
-        gs: &GraphicsState,
         resources: &Object,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        replay: ImagePaint<'_>,
         shape: Option<&[u8]>,
     ) {
+        let ImagePaint { gs, doc, .. } = replay;
         let Some(space) = image
             .as_dict()
             .and_then(|dict| dict.get("ColorSpace"))
@@ -1831,12 +1839,6 @@ impl PageRenderer {
             return;
         };
         let budgeted = self.source_image_budget.is_some();
-        let replay = ImagePaint {
-            transform,
-            gs,
-            doc,
-            clip: clip_mask,
-        };
         let mut last_paint = None;
         let mut named = [false; 4];
         for (colorant, name) in plan.colorants.iter().enumerate() {
@@ -2275,11 +2277,13 @@ impl PageRenderer {
                 // overlap regions. ~keep
                 self.execute_knockout_group(
                     &mut group_pixmap,
-                    group_transform,
                     &operators,
-                    doc,
-                    page_num,
-                    form_resources,
+                    OpEnv {
+                        base_transform: group_transform,
+                        doc,
+                        page_num,
+                        resources: form_resources,
+                    },
                     None,
                 )
                 .map(|fallback| {

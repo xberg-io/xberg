@@ -160,11 +160,13 @@ fn runtime_work_exhaustion_restarts_the_group_from_its_initial_backdrop() {
     renderer
         .execute_knockout_group(
             &mut pixmap,
-            tiny_skia::Transform::identity(),
             &operators,
-            &doc,
-            0,
-            &resources,
+            OpEnv {
+                base_transform: tiny_skia::Transform::identity(),
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+            },
             Some(0),
         )
         .expect("runtime work exhaustion degrades transactionally");
@@ -195,11 +197,13 @@ fn ordinary_group_after_work_fallback_can_still_render() {
         renderer
             .execute_knockout_group(
                 &mut pixmap,
-                tiny_skia::Transform::identity(),
                 &operators,
-                &doc,
-                0,
-                &resources,
+                OpEnv {
+                    base_transform: tiny_skia::Transform::identity(),
+                    doc: &doc,
+                    page_num: 0,
+                    resources: &resources,
+                },
                 Some(0),
             )
             .expect("first group degrades"),
@@ -962,11 +966,13 @@ fn native_with_room_for_floor(content: &str, shows: usize, initial: Option<u8>) 
     let fallback = renderer
         .execute_knockout_group(
             &mut pixmap,
-            tiny_skia::Transform::identity(),
             &operators,
-            &doc,
-            0,
-            &resources,
+            OpEnv {
+                base_transform: tiny_skia::Transform::identity(),
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+            },
             initial,
         )
         .expect("group renders");
@@ -1157,11 +1163,13 @@ fn run_with_room_for(content: &str, surfaces: usize, hidden_layer: bool) -> (boo
     let fallback = renderer
         .execute_knockout_group(
             &mut pixmap,
-            tiny_skia::Transform::identity(),
             &operators,
-            &doc,
-            0,
-            &resources,
+            OpEnv {
+                base_transform: tiny_skia::Transform::identity(),
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+            },
             None,
         )
         .expect("group renders");
