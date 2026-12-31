@@ -237,12 +237,15 @@ fn retry_region_for_row(
 }
 
 pub(super) fn parse_retry_quantity(text: &str) -> Option<&str> {
-    let quantity = text.trim();
-    (!quantity.is_empty()
-        && quantity.len() <= MAX_RETRY_QUANTITY_DIGITS
-        && quantity.bytes().all(|byte| byte.is_ascii_digit())
-        && quantity.bytes().any(|byte| byte != b'0'))
-    .then_some(quantity)
+    parse_retry_digits(text).filter(|quantity| quantity.bytes().any(|byte| byte != b'0'))
+}
+
+pub(super) fn parse_retry_digits(text: &str) -> Option<&str> {
+    let digits = text.trim();
+    (!digits.is_empty()
+        && digits.len() <= MAX_RETRY_QUANTITY_DIGITS
+        && digits.bytes().all(|byte| byte.is_ascii_digit()))
+    .then_some(digits)
 }
 
 pub(super) fn recover_blank_quantity_word(
@@ -325,22 +328,47 @@ pub(super) fn recover_blank_quantity_from_source<'a>(
         source.height(),
     )?;
     let crop = image::imageops::crop_imm(source, left, top, width, height).to_image();
-    let languages: Vec<String> = config.language.split('+').map(str::to_owned).collect();
-    let model_set = script_retry::ModelSet::snapshot(models.directory.clone(), &languages, false).ok()?;
-    retry_engines
-        .with_engine(RetryStage::Quantity, &model_set, config.oem, Vec::new(), |api| {
-            Ok(read_source_quantity(api, config, region, &crop))
-        })
-        .ok()
-        .flatten()
+    let (text, confidence) = with_source_quantity_reader(config, retry_engines, models, |api| {
+        read_source_number(api, config, &crop, parse_retry_quantity)
+    })?;
+    Some(HocrWord {
+        text,
+        left: region.word_left,
+        top: region.word_top,
+        width: region.word_width,
+        height: region.word_height,
+        confidence,
+    })
 }
 
-fn read_source_quantity(
+pub(super) fn with_source_quantity_reader<T>(
+    config: &TesseractConfig,
+    retry_engines: &RetryApiPools,
+    models: &ModelContext,
+    read: impl FnOnce(&TesseractAPI) -> Option<T>,
+) -> Option<T> {
+    let languages: Vec<String> = config.language.split('+').map(str::to_owned).collect();
+    let result = script_retry::ModelSet::snapshot(models.directory.clone(), &languages, false).and_then(|models| {
+        retry_engines.with_engine(RetryStage::Quantity, &models, config.oem, Vec::new(), |api| {
+            Ok(read(api))
+        })
+    });
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            models.invalidate_preprocessing();
+            tracing::debug!(%error, "Source quantity reader unavailable; skipping OCR result cache publication");
+            None
+        }
+    }
+}
+
+pub(super) fn read_source_number(
     api: &TesseractAPI,
     config: &TesseractConfig,
-    region: &QuantityRetryRegion,
     crop: &image::RgbImage,
-) -> Option<HocrWord> {
+    parse: fn(&str) -> Option<&str>,
+) -> Option<(String, f64)> {
     let (width, height) = crop.dimensions();
     api.set_page_seg_mode(TessPageSegMode::PSM_SINGLE_LINE).ok()?;
     api.set_image(
@@ -353,19 +381,12 @@ fn read_source_quantity(
     .ok()?;
     recognize_until_stop(api).ok()?;
     let text = api.get_utf8_text().ok()?;
-    let quantity = parse_retry_quantity(&text)?;
+    let quantity = parse(&text)?;
     let confidence = f64::from(api.mean_text_conf().ok()?);
     if confidence < config.table_min_confidence.max(MIN_SOURCE_QUANTITY_RETRY_CONFIDENCE) {
         return None;
     }
-    Some(HocrWord {
-        text: quantity.to_string(),
-        left: region.word_left,
-        top: region.word_top,
-        width: region.word_width,
-        height: region.word_height,
-        confidence,
-    })
+    Some((quantity.to_owned(), confidence))
 }
 
 fn recognize_quantity_region(

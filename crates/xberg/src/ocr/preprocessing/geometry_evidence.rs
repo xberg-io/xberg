@@ -54,6 +54,16 @@ pub(crate) fn recording<T>(read: impl FnOnce() -> T) -> (T, ReadObservations) {
     (result, observations)
 }
 
+/// Whether the in-progress read observed exactly one deskew pass that left the raster unrotated.
+#[cfg(ocr_native)]
+pub(crate) fn current_deskew_is_scale_only() -> bool {
+    COLLECTOR.with_borrow(|collector| {
+        collector
+            .as_ref()
+            .is_some_and(|observations| observations.deskews.as_slice() == [true])
+    })
+}
+
 pub(crate) fn record_word_inventory(inventory: WordInventory) {
     COLLECTOR.with_borrow_mut(|collector| {
         if let Some(observations) = collector {

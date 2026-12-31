@@ -50,6 +50,8 @@ fn tables_of(tsv: &str) -> (Vec<OcrTable>, bool) {
         models: &models,
         policy: ImageOcrPolicy::Default,
         ci_debug_enabled: false,
+        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+        call_allowance: None,
         security_limits: SecurityLimits::default(),
         source_raster: std::sync::OnceLock::new(),
     };
@@ -62,6 +64,8 @@ fn tables_of(tsv: &str) -> (Vec<OcrTable>, bool) {
                 table_mark_symbols: &[],
                 dimensions: (800, 800),
                 apply_pix_preprocessing: false,
+                #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+                scale_only_source: false,
                 #[cfg(feature = "pdf")]
                 content: "",
                 hocr_for_tables: None,

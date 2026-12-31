@@ -60,6 +60,8 @@ mod table_region;
 use table_region::{TableRegion, has_semantic_ocr_table_content, is_small_aligned_value_grid, table_regions};
 
 mod quantity_retry;
+#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+mod ruled_count_grid;
 #[cfg(all(test, feature = "bundle-tessdata-eng"))]
 use quantity_retry::MIN_SOURCE_QUANTITY_RETRY_CONFIDENCE;
 use quantity_retry::{
@@ -964,6 +966,8 @@ pub(super) fn perform_ocr_source(
         models,
         policy,
         ci_debug_enabled,
+        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+        call_allowance: read.call_allowance.as_ref(),
         security_limits: security_limits_for_ocr(config, extraction_config),
         source_raster: std::sync::OnceLock::new(),
     };
@@ -1110,6 +1114,17 @@ pub(super) fn perform_ocr_source(
                 table_mark_symbols: &table_mark_symbols,
                 dimensions: (ocr_image_width, ocr_image_height),
                 apply_pix_preprocessing: image.apply_pix_preprocessing,
+                #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+                scale_only_source: {
+                    let may_deskew = image.apply_pix_preprocessing
+                        && image.preprocessing.as_ref().is_some_and(|options| options.deskew);
+                    #[cfg(feature = "tokio-runtime")]
+                    let observed_unrotated =
+                        crate::ocr::preprocessing::geometry_evidence::current_deskew_is_scale_only();
+                    #[cfg(not(feature = "tokio-runtime"))]
+                    let observed_unrotated = false;
+                    !may_deskew || observed_unrotated
+                },
                 #[cfg(feature = "pdf")]
                 content: &page.content,
                 hocr_for_tables: hocr_for_tables.as_deref(),
@@ -1213,7 +1228,9 @@ struct OcrRequest<'a> {
     policy: ImageOcrPolicy,
     ci_debug_enabled: bool,
     security_limits: SecurityLimits,
-    /// The decoded source page, read once for every blank-quantity retry on the page.
+    #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+    call_allowance: Option<&'a crate::security::OcrCallAllowance>,
+    /// The decoded source page, shared by retries that need original pixels.
     source_raster: std::sync::OnceLock<Option<image::RgbImage>>,
 }
 
@@ -1817,7 +1834,14 @@ impl OcrRequest<'_> {
                 skipped_for_stop = true;
                 break;
             }
-            let outcome = self.build_region_table(region_index, region, &detection, single_region);
+            let outcome = self.build_region_table(
+                region_index,
+                region,
+                &detection,
+                single_region,
+                &words.read_boxes,
+                stopped,
+            );
             detected.fully_claimed |= outcome.claims_page;
             if let Some(read_boxes) = outcome.rejected_boxes {
                 detected.rejected_regions.push(read_boxes);
@@ -1825,6 +1849,10 @@ impl OcrRequest<'_> {
             detected.mark_words.extend(outcome.mark_words);
             detected.text_not_of_region |= outcome.table.is_some() && outcome.text_not_of_region;
             detected.tables.extend(outcome.table);
+            if outcome.stopped_during_recovery {
+                skipped_for_stop = true;
+                break;
+            }
         }
         if detected.text_not_of_region {
             tracing::debug!(
@@ -1880,9 +1908,13 @@ impl OcrRequest<'_> {
         mut region: TableRegion,
         detection: &TableDetection<'_>,
         single_region: bool,
+        page_read_boxes: &[HocrWord],
+        stopped: &dyn Fn() -> bool,
     ) -> RegionOutcome {
         #[cfg(not(feature = "pdf"))]
         let _ = single_region;
+        #[cfg(not(all(feature = "pdf", not(target_arch = "wasm32"))))]
+        let _ = (page_read_boxes, stopped);
         let mut outcome = RegionOutcome::default();
         #[cfg(feature = "pdf")]
         if self.config.known_full_page_scan {
@@ -1892,12 +1924,28 @@ impl OcrRequest<'_> {
         if self.policy == ImageOcrPolicy::ImplicitStandaloneSparseRows
             && !self.config.known_full_page_scan
             && full_scan_table::uses_default_table_thresholds(self.config)
-            && region.has_prose_before_an_unproven_grid(self.config.table_row_threshold_ratio)
+            && let Some((header, labels)) = region.incomplete_grid_below_prose(self.config.table_row_threshold_ratio)
         {
+            if single_region && detection.scale_only_source {
+                let recovery_stopped = std::cell::Cell::new(false);
+                let stop_recovery = || {
+                    let observed = recovery_stopped.get() || stopped();
+                    recovery_stopped.set(observed);
+                    observed
+                };
+                outcome.table =
+                    self.recover_ruled_counts(header, &labels, page_read_boxes, detection.dimensions, &stop_recovery);
+                // Count cells come from crop reads and cannot certify ownership of the original words. ~keep
+                outcome.text_not_of_region = outcome.table.is_some();
+                // The worker can hit its deadline in decoding or an engine call that returned
+                // no crop without invoking the table-phase callback itself. ~keep
+                outcome.stopped_during_recovery = outcome.table.is_none() && stop_recovery();
+            }
             tracing::debug!(
                 target: "xberg::ocr::tables",
                 region_index,
-                "Preserving prose above an incomplete standalone table as text"
+                ruled_counts_recovered = outcome.table.is_some(),
+                "Preserving prose above the standalone table as text"
             );
             if (detection.dictionary_filtered_line_count > 0 && detection.hocr_for_tables.is_some())
                 || detection.merged_first_filtered
@@ -2078,30 +2126,7 @@ impl OcrRequest<'_> {
                 return None;
             }
             recover_blank_quantity_from_source(
-                || {
-                    self.source_raster
-                        .get_or_init(|| match self.source {
-                            OcrSource::Encoded(bytes) => {
-                                crate::extraction::image::load_image_for_ocr(bytes, &self.security_limits)
-                                    .ok()
-                                    .map(image::DynamicImage::into_rgb8)
-                            }
-                            OcrSource::Rgb(raw) => {
-                                // The working copy is admitted before it exists, as a decode is. ~keep
-                                let copy = u64::try_from(raw.pixels.len()).unwrap_or(u64::MAX);
-                                crate::extraction::image_decode::validate_image_live_bytes(
-                                    raw.width,
-                                    raw.height,
-                                    0,
-                                    copy,
-                                    &self.security_limits,
-                                )
-                                .ok()
-                                .and_then(|()| image::RgbImage::from_raw(raw.width, raw.height, raw.pixels.to_vec()))
-                            }
-                        })
-                        .as_ref()
-                },
+                || self.source_raster(),
                 self.config,
                 retry_region,
                 width,
@@ -2109,6 +2134,106 @@ impl OcrRequest<'_> {
                 self.api_pool.retry(),
                 self.models,
             )
+        })
+    }
+
+    fn source_raster(&self) -> Option<&image::RgbImage> {
+        self.source_raster
+            .get_or_init(|| match self.source {
+                OcrSource::Encoded(bytes) => crate::extraction::image::load_image_for_ocr(bytes, &self.security_limits)
+                    .ok()
+                    .map(image::DynamicImage::into_rgb8),
+                OcrSource::Rgb(raw) => {
+                    // The working copy is admitted before it exists, as a decode is. ~keep
+                    let copy = u64::try_from(raw.pixels.len()).unwrap_or(u64::MAX);
+                    crate::extraction::image_decode::validate_image_live_bytes(
+                        raw.width,
+                        raw.height,
+                        0,
+                        copy,
+                        &self.security_limits,
+                    )
+                    .ok()
+                    .and_then(|()| image::RgbImage::from_raw(raw.width, raw.height, raw.pixels.to_vec()))
+                }
+            })
+            .as_ref()
+    }
+
+    #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+    fn recover_ruled_counts(
+        &self,
+        header: [&HocrWord; 2],
+        labels: &[&HocrWord],
+        page_read_boxes: &[HocrWord],
+        dimensions: (u32, u32),
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<OcrTable> {
+        if stopped()
+            || self.config.auto_rotate
+            || self.config.preprocessing.is_some()
+            || !header[1].text.eq_ignore_ascii_case("count")
+            || !ruled_count_grid::fits_cell_budget(labels.len(), self.security_limits.max_table_cells)
+        {
+            return None;
+        }
+        let source = self.source_raster()?;
+        let grid = ruled_count_grid::CountGrid::prove(
+            source,
+            dimensions,
+            ruled_count_grid::CountWords { header, labels },
+            page_read_boxes,
+            &self.security_limits,
+            stopped,
+        )?;
+        let live_source = u64::try_from(source.as_raw().len()).ok()?;
+        for crop in grid.crops.iter().flatten() {
+            // Reserve the RGB crop and the engine's working pixels before either exists. ~keep
+            crate::extraction::image_decode::validate_image_live_bytes(
+                source.width(),
+                source.height(),
+                live_source,
+                ruled_count_grid::area(*crop)?.checked_mul(7)?,
+                &self.security_limits,
+            )
+            .ok()?;
+        }
+        let cells =
+            quantity_retry::with_source_quantity_reader(self.config, self.api_pool.retry(), self.models, |api| {
+                let mut cells = vec![vec![header[0].text.clone(), header[1].text.clone()]];
+                for (label, crop) in labels.iter().zip(grid.crops) {
+                    let value = if let Some(crop) = crop {
+                        if stopped() || self.call_allowance.is_some_and(|allowance| !allowance.admit()) {
+                            self.models.invalidate_preprocessing();
+                            return None;
+                        }
+                        let patch = image::imageops::crop_imm(
+                            source,
+                            crop.left,
+                            crop.top,
+                            crop.right - crop.left,
+                            crop.bottom - crop.top,
+                        )
+                        .to_image();
+                        quantity_retry::read_source_number(
+                            api,
+                            self.config,
+                            &patch,
+                            quantity_retry::parse_retry_digits,
+                        )?
+                        .0
+                    } else {
+                        String::new()
+                    };
+                    cells.push(vec![label.text.clone(), value]);
+                }
+                Some(cells)
+            })?;
+        Some(OcrTable {
+            markdown: table_to_markdown(&cells),
+            cells,
+            page_number: self.config.page_number,
+            bounding_box: Some(grid.bounds),
         })
     }
 
@@ -2525,6 +2650,8 @@ struct TableDetection<'a> {
     table_mark_symbols: &'a [xberg_tesseract::WordSymbols],
     dimensions: (u32, u32),
     apply_pix_preprocessing: bool,
+    #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+    scale_only_source: bool,
     #[cfg(feature = "pdf")]
     content: &'a str,
     hocr_for_tables: Option<&'a str>,
@@ -2577,6 +2704,7 @@ struct RegionOutcome {
     mark_words: Vec<HocrWord>,
     rejected_boxes: Option<Vec<HocrWord>>,
     claims_page: bool,
+    stopped_during_recovery: bool,
     /// A cell of the table can hold a text that is not a word of its region. ~keep
     text_not_of_region: bool,
 }
@@ -2832,7 +2960,7 @@ fn process_source_resolved(
         #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
         ImageOcrPolicy::StandaloneSparseRows => ":standalone-sparse-rows",
         #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
-        ImageOcrPolicy::ImplicitStandaloneSparseRows => ":implicit-standalone-sparse-rows-prose-guard",
+        ImageOcrPolicy::ImplicitStandaloneSparseRows => ":implicit-standalone-sparse-rows-count-grid",
     });
     #[cfg(auto_rotate)]
     config_str.push_str(&orientation_key_suffix(config));
