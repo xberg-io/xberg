@@ -1,6 +1,9 @@
 use super::*;
 use crate::pdf::native::added_page_work::MAX_PAGE_WORK;
 
+#[path = "uncovered_tests/short_cell_tests.rs"]
+mod short_cell_tests;
+
 fn page_with_content(content: &str) -> PdfDocument {
     page_with_media_box("0 0 612 792", content)
 }
@@ -660,10 +663,12 @@ fn one_polarity_must_supply_both_rows_and_marks_for_the_native_allowance() {
     let text = uncovered::Uncovered {
         text_rows: MIN_UNCOVERED_ROWS,
         marks: required_marks - 1,
+        short_cell_marks: 0,
     };
     let decoration = uncovered::Uncovered {
         text_rows: MIN_UNCOVERED_ROWS - 1,
         marks: required_marks * 2,
+        short_cell_marks: required_marks * 2,
     };
     assert!(!sends([text, decoration], allowance));
     let enough_text = uncovered::Uncovered {
