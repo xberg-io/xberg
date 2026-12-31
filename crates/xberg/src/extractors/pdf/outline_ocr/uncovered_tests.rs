@@ -1063,9 +1063,9 @@ fn admits(doc: &PdfDocument) -> bool {
 
 #[test]
 fn the_search_for_unlisted_pictures_has_a_work_limit() {
-    // One form costs 16 KiB and one for each byte. The search also copies 26 objects and keeps one name, each for 64,
-    // with 93 bytes of keys and names. So the first case is the limit itself. ~keep
-    let long = " ".repeat((64 << 20) - (16 << 10) - 27 * 64 - 93 + 1);
+    // One form costs 16 KiB and one for each byte. The search also looks at 26 objects and keeps one name, each for 64,
+    // with 93 bytes of keys and names, and the page has 7 bytes. So the first case is the limit itself. ~keep
+    let long = " ".repeat((64 << 20) - (16 << 10) - 27 * 64 - 93 - 7 + 1);
     let named: String = (0..50_000).map(|at| format!("/N{at} ")).collect();
     for (forms, form, more, admitted) in [
         (1, &long[1..], 0, true),
@@ -1183,9 +1183,9 @@ fn the_search_for_unlisted_pictures_has_exact_limits_for_plain_and_compressed_fo
         assert!(!admits(compressed(limit + 1), limit), "{limit}");
     }
     // The work beside the content of the form is that of the first case of the test
-    // `the_search_for_unlisted_pictures_has_a_work_limit`, and 137 for the copy of the
+    // `the_search_for_unlisted_pictures_has_a_work_limit`, but the page has 6 bytes, and 137 for the
     // resources, which the page holds itself. A filter adds a key of 6 bytes and a name of 64 and 2. ~keep
-    let left = (64 << 20) - (16 << 10) - 27 * 64 - 93 - 137;
+    let left = (64 << 20) - (16 << 10) - 27 * 64 - 93 - 6 - 137;
     for (filter, form) in [(0, &plain as &dyn Fn(usize) -> String), (72, &compressed)] {
         let own = left - filter;
         assert!(admits(form(own), 0), "{filter}");
@@ -1244,7 +1244,20 @@ fn a_form_that_cannot_be_read_costs_the_work_until_the_decoder_stopped() {
     assert!(last_admitted(&long, 400, limits(1 << 10, 100)));
 }
 
-/// A copied dictionary costs the bytes of its keys and names, and the content of the page those of its names.
+/// The search pays for each byte of the content of the page, also when a name comes again and when the document has
+/// decoded the content before.
+#[test]
+fn the_search_for_unlisted_pictures_counts_the_content_of_the_page() {
+    for (bytes, admitted) in [(32 << 20, true), (64 << 20, false)] {
+        let content = "/N ".to_string() + &" ".repeat(bytes - 6) + "/N ";
+        let doc = pdf_of_objects(&page_and_objects("", &content, &[]));
+        for read in ["first", "second"] {
+            assert_eq!(admits(&doc), admitted, "{bytes} bytes, {read} read");
+        }
+    }
+}
+
+/// A dictionary costs the bytes of its keys and names, and the content of the page those of its names.
 #[test]
 fn the_search_for_unlisted_pictures_counts_names_and_keys() {
     let long = "N".repeat(1 << 20);

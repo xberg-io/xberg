@@ -5,7 +5,7 @@
 
 use ahash::{AHashMap, AHashSet};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::object::{Object, ObjectRef};
 
@@ -14,8 +14,8 @@ use xberg_native_pdf::object::{Object, ObjectRef};
 pub(super) const MAX_WORK: usize = 64 * 1024 * 1024;
 /// The work of an opened stream beside the bytes of its content.
 const WORK_PER_STREAM: usize = 16 * 1024;
-/// The work of an object that is copied, or of a name that is kept: about the memory that it takes beside the bytes
-/// of its text.
+/// The work of an object that the search looks at, or of a name that is kept: about the memory that a copy takes
+/// beside the bytes of its text.
 const WORK_PER_ITEM: usize = 64;
 /// The owner of the resources of the page. No object has the number 0. ~keep
 const PAGE: ObjectRef = ObjectRef { id: 0, generation: 0 };
@@ -37,7 +37,7 @@ pub(super) fn may_draw_unlisted_ccitt(doc: &PdfDocument, index: usize, left_for_
 
 #[derive(Clone)]
 struct Resources {
-    entries: Rc<Object>,
+    entries: Arc<Object>,
     /// The object that holds them. `None` when it has no number.
     owner: Option<ObjectRef>,
 }
@@ -85,20 +85,27 @@ impl<'a> Search<'a> {
     }
 
     fn finds_one(&mut self, index: usize) -> Option<bool> {
-        let entries = self.doc.get_page_resources(index).ok()?;
-        self.spend(work_of_copy(&entries))?;
+        let page = self.doc.get_page_shared(index).ok()?;
+        self.spend(work_of(&page))?;
         let resources = Resources {
-            entries: Rc::new(entries),
+            entries: self
+                .entry(&page, "Resources")?
+                .unwrap_or_else(|| Arc::new(Object::Null)),
             owner: Some(PAGE),
         };
-        let names = self.names_in(&self.doc.get_page_content_shared(index).ok()?)?;
+        // The document keeps the content of a page and decodes it under its own limits, which the work that is left
+        // does not lower: the page is read in any case. So the search pays for its scan alone, and as much for content
+        // that was not decoded before. ~keep
+        let content = self.doc.get_page_content_shared(index).ok()?;
+        self.spend(content.len())?;
+        let names = self.names_in(&content)?;
         self.open.push(Content {
             key: None,
             names,
             resources: resources.clone(),
             listed: true,
         });
-        for (at, appearance) in self.appearances(index)? {
+        for (at, appearance) in self.appearances(&page)? {
             self.open(at, &appearance, &resources, false)?;
         }
         while let Some(content) = self.open.pop() {
@@ -115,7 +122,7 @@ impl<'a> Search<'a> {
                 }
             }
             for (at, pattern) in self.resources(&content, "Pattern")? {
-                if matches!(pattern, Object::Stream { .. }) {
+                if matches!(*pattern, Object::Stream { .. }) {
                     self.open(at, &pattern, &content.resources, false)?;
                 }
             }
@@ -182,15 +189,20 @@ impl<'a> Search<'a> {
         left.map(|_| ())
     }
 
-    /// A copy of the object that `object` is or refers to.
-    fn resolve(&mut self, object: &Object) -> Option<Object> {
-        let object = self.doc.resolve_object(object).ok()?;
-        self.spend(work_of_copy(&object))?;
-        Some(object)
+    /// The object that `object` is or refers to. The document shares the object of a reference, and another one is
+    /// copied once its work is paid.
+    fn resolve(&mut self, object: &Object) -> Option<Arc<Object>> {
+        if let Some(reference) = object.as_reference() {
+            let shared = self.doc.load_object_shared(reference).ok()?;
+            self.spend(work_of(&shared))?;
+            return Some(shared);
+        }
+        self.spend(work_of(object))?;
+        Some(Arc::new(object.clone()))
     }
 
     /// The value of `key` when `object` is a dictionary or a stream that has it.
-    fn entry(&mut self, object: &Object, key: &str) -> Option<Option<Object>> {
+    fn entry(&mut self, object: &Object, key: &str) -> Option<Option<Arc<Object>>> {
         match object.as_dict().and_then(|dict| dict.get(key)) {
             Some(value) => self.resolve(value).map(Some),
             None => Some(None),
@@ -203,7 +215,7 @@ impl<'a> Search<'a> {
         Some(own.map_or_else(
             || inherited.clone(),
             |own| Resources {
-                entries: Rc::new(own),
+                entries: own,
                 owner: at,
             },
         ))
@@ -239,7 +251,7 @@ impl<'a> Search<'a> {
         Some(())
     }
 
-    /// The names in a content stream. The inner value is `None` when one of them is written with an escape.
+    /// The names in a content stream, whose bytes are paid already. The inner value is `None` when one of them is written with an escape.
     fn names_in(&mut self, content: &[u8]) -> Option<Option<AHashSet<Vec<u8>>>> {
         let is_end = |byte: &u8| byte.is_ascii_whitespace() || b"\0()<>[]{}/%".contains(byte);
         let mut names = AHashSet::new();
@@ -257,21 +269,19 @@ impl<'a> Search<'a> {
     }
 
     /// The resources of `kind` that the stream uses.
-    fn resources(&mut self, content: &Content, kind: &str) -> Option<Vec<(Option<ObjectRef>, Object)>> {
+    fn resources(&mut self, content: &Content, kind: &str) -> Option<Vec<(Option<ObjectRef>, Arc<Object>)>> {
         let entries = self.entry(&content.resources.entries, kind)?;
-        let entries = entries.as_ref().and_then(Object::as_dict).into_iter().flatten();
+        let entries = entries.as_deref().and_then(Object::as_dict).into_iter().flatten();
         let used = entries.filter(|(name, _)| content.uses(name));
         used.map(|(_, entry)| Some((entry.as_reference(), self.resolve(entry)?)))
             .collect()
     }
 
-    /// The normal appearances of the annotations of a page, in each of their states.
-    fn appearances(&mut self, index: usize) -> Option<Vec<(Option<ObjectRef>, Object)>> {
-        let page = self.doc.get_page(index).ok()?;
-        self.spend(work_of_copy(&page))?;
-        let annotations = self.entry(&page, "Annots")?;
+    /// The normal appearances of the annotations of `page`, in each of their states.
+    fn appearances(&mut self, page: &Object) -> Option<Vec<(Option<ObjectRef>, Arc<Object>)>> {
+        let annotations = self.entry(page, "Annots")?;
         let mut found = Vec::new();
-        for annotation in annotations.as_ref().and_then(Object::as_array).into_iter().flatten() {
+        for annotation in annotations.as_deref().and_then(Object::as_array).into_iter().flatten() {
             let annotation = self.resolve(annotation)?;
             let Some(appearance) = self.entry(&annotation, "AP")? else {
                 continue;
@@ -280,7 +290,7 @@ impl<'a> Search<'a> {
                 continue;
             };
             let normal = self.resolve(at)?;
-            if let Object::Dictionary(states) = &normal {
+            if let Object::Dictionary(states) = &*normal {
                 for state in states.values() {
                     found.push((state.as_reference(), self.resolve(state)?));
                 }
@@ -311,7 +321,7 @@ impl<'a> Search<'a> {
         };
         let filters = filter
             .as_array()
-            .map_or(std::slice::from_ref(&filter), |filters| &filters[..]);
+            .map_or(std::slice::from_ref(&*filter), |filters| &filters[..]);
         for filter in filters {
             if matches!(self.resolve(filter)?.as_name(), Some("CCITTFaxDecode" | "CCF")) {
                 return Some(true);
@@ -321,12 +331,12 @@ impl<'a> Search<'a> {
     }
 }
 
-/// The work of a copy of `object`: its objects, and the bytes of its strings, names and keys.
-fn work_of_copy(object: &Object) -> usize {
+/// The work of `object`: its objects, and the bytes of its strings, names and keys.
+fn work_of(object: &Object) -> usize {
     let inner: usize = match object {
-        Object::Array(items) => items.iter().map(work_of_copy).sum(),
+        Object::Array(items) => items.iter().map(work_of).sum(),
         Object::Dictionary(dict) | Object::Stream { dict, .. } => {
-            dict.iter().map(|(key, value)| key.len() + work_of_copy(value)).sum()
+            dict.iter().map(|(key, value)| key.len() + work_of(value)).sum()
         }
         Object::String(bytes) => bytes.len(),
         Object::Name(name) => name.len(),
