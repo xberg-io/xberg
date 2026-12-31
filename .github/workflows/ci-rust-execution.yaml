@@ -343,9 +343,9 @@ jobs:
         # real pass from a run that executed nothing: a feature-gating typo that drops an entire
         # `#[cfg(test)]` module still exits 0. The sibling legs in this file (tract-no-ort,
         # pdfium-engine, the cli feature legs) already assert a nonzero pass count; this is the
-        # broadest leg and was the one without that guard. The total is echoed so a silent
-        # collapse is visible in the log as a number, not inferred from the word "ok" -- note
-        # ~23 test binaries legitimately report "ok. 0 passed", so only the SUM is meaningful.
+        # broadest leg and was the one without that guard. The aggregate is echoed so a silent
+        # collapse is visible as a number. The integration targets also need their own Cargo
+        # Running/result pair; the aggregate alone can hide a selected target that never completed.
         run: |
           set -euo pipefail
           mise run rust:test:ci 2>&1 | tee /tmp/rust-tests.log
@@ -369,7 +369,14 @@ jobs:
                 echo "::error::shard ${XBERG_TEST_SHARD} selected no integration-test targets" >&2
                 exit 1
               fi
-              echo "::notice::shard ${XBERG_TEST_SHARD} ran ${targets} integration-test targets"
+              receipt="$(awk -v shard="${XBERG_TEST_SHARD}" '$0 ~ "^xberg integration-test receipt in shard " shard ":" { receipt = $0 } END { print receipt }' /tmp/rust-tests.log)"
+              selected="$(sed -n 's/.* selected=\([0-9][0-9]*\) .*/\1/p' <<< "${receipt}")"
+              observed="$(sed -n 's/.* observed=\([0-9][0-9]*\) .*/\1/p' <<< "${receipt}")"
+              if [ -z "${selected}" ] || [ -z "${observed}" ] || [ "${selected}" -ne "${targets}" ] || [ "${observed}" -ne "${targets}" ]; then
+                echo "::error::shard ${XBERG_TEST_SHARD} did not complete a receipt for each selected integration-test target" >&2
+                exit 1
+              fi
+              echo "::notice::shard ${XBERG_TEST_SHARD} completed ${observed}/${selected} selected integration-test targets"
               ;;
           esac
         shell: bash
@@ -380,6 +387,7 @@ jobs:
           XBERG_TEST_PHASES: ${{ matrix.phases }}
           XBERG_TEST_SHARD: ${{ matrix.shard }}
           XBERG_REQUIRE_TEST_FIXTURES: "1"
+          XBERG_REQUIRE_TEST_TARGET_RECEIPTS: "1"
           # ~keep Not XBERG_REQUIRE_MODELS: tests read that one as "the orientation and candle models are
           # provisioned", which this job does not do.
           XBERG_REQUIRE_TESSDATA: "1"
