@@ -57,9 +57,9 @@ pub(super) use representation::take_if_represented;
 pub(super) use representation::token_multiset;
 pub(super) use representation::{attach_unrepresented_tables, inject_unrepresented_table_elements};
 #[cfg(feature = "ocr-pipeline")]
-use table_replacement::merge_structured_pages_replacing_tables;
-#[cfg(feature = "ocr-pipeline")]
 pub(super) use table_replacement::replace_tables_with_ocr_output;
+#[cfg(feature = "ocr-pipeline")]
+use table_replacement::{merge_structured_pages_replacing_tables, number_whole_document_ocr_tables};
 
 /// The page content the merge steps rewrite, from the native read to the assignment of tables to pages.
 struct PageContentState {
@@ -592,6 +592,17 @@ fn strip_lost_glyphs_and_select_tables(
     // time. ~keep
     {
         state.tables_from_ocr = !state.routing.tables.is_empty();
+        if state.extraction_method == ExtractionMethod::Ocr {
+            number_whole_document_ocr_tables(
+                &state.tables,
+                &mut state.routing.tables,
+                state
+                    .routing
+                    .internal_doc
+                    .as_mut()
+                    .map_or(&mut [], |doc| doc.tables.as_mut_slice()),
+            );
+        }
         replace_tables_with_ocr_output(&mut state.tables, std::mem::take(&mut state.routing.tables));
     }
 }
@@ -664,20 +675,18 @@ fn assign_page_tables(state: &mut PageContentState) -> Option<Vec<crate::types::
         merge_mixed_ocr_tables(&mut state.tables, accepted_pages);
     }
 
-    // OCR tables are numbered from one on their own page. Restore that after the page tables
+    // Mixed OCR tables are numbered from one on their own page. Restore that after the page tables
     // have been merged and deduplicated, so a layout table and a backend table on one page do
     // not leave the survivor with `table-2`. ~keep
     #[cfg(feature = "ocr-pipeline")]
-    if state.extraction_method.used_ocr() {
+    if state.extraction_method == ExtractionMethod::Mixed {
         let mut per_page: ahash::AHashMap<u32, usize> = ahash::AHashMap::new();
         let ocr_pages = state.routing.structured_pages.as_ref();
         for table in &mut state.tables {
             if table.table_id.is_none() {
                 continue;
             }
-            let ocr_page = state.extraction_method == ExtractionMethod::Ocr
-                || ocr_pages.is_some_and(|pages| pages.contains_key(&table.page_number));
-            if ocr_page {
+            if ocr_pages.is_some_and(|pages| pages.contains_key(&table.page_number)) {
                 let next = per_page.entry(table.page_number).or_default();
                 *next += 1;
                 table.table_id = Some(format!("table-{next}"));
