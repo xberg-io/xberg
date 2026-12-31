@@ -2,7 +2,10 @@
 //! words stay in their place. A figure without lettering and a small picture change nothing (#4790).
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 
-use xberg::{ExtractInput, ExtractionConfig, OcrConfig, types::ExtractionMethod};
+use xberg::{
+    ExtractInput, ExtractionConfig, OcrConfig,
+    types::{ExtractedDocument, ExtractionMethod},
+};
 
 /// The words and the numbers of the first and the last sentences that the pages draw.
 const BODY: [&str; 5] = [
@@ -33,6 +36,11 @@ async fn read(pdf: &'static [u8]) -> (String, Option<ExtractionMethod>) {
 }
 
 async fn read_with(pdf: &'static [u8], ocr: Option<OcrConfig>) -> (String, Option<ExtractionMethod>) {
+    let document = read_document_with(pdf, ocr).await;
+    (document.content, document.extraction_method)
+}
+
+async fn read_document_with(pdf: &'static [u8], ocr: Option<OcrConfig>) -> ExtractedDocument {
     let config = ExtractionConfig {
         use_cache: false,
         ocr,
@@ -40,8 +48,7 @@ async fn read_with(pdf: &'static [u8], ocr: Option<OcrConfig>) -> (String, Optio
     };
     let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
     let mut output = xberg::extract(input, &config).await.expect("extract the page");
-    let document = output.results.remove(0);
-    (document.content, document.extraction_method)
+    output.results.remove(0)
 }
 
 /// Checks that `text` holds each of `parts` once, in this order.
@@ -140,4 +147,77 @@ async fn guard_the_text_of_a_small_picture_is_there_once() {
             "two pumps",
         ],
     );
+}
+
+const POLARITY_TEXT: [&str; 5] = [
+    "Quarterly notice",
+    "The members met at seven and approved the minutes",
+    "of the previous meeting without any correction",
+    "The pump house needs a new valve before winter",
+    "Two bids came in and both were above the estimate",
+];
+
+#[tokio::test]
+async fn drawn_text_beside_more_opposite_polarity_decoration_is_read() {
+    let expected: Vec<_> = POLARITY_TEXT.iter().flat_map(|line| line.split_whitespace()).collect();
+    let mut receipts = Vec::new();
+    for (name, pdf) in [
+        (
+            "letters only",
+            include_bytes!("fixtures/ocr/drawn_polarity_5751/letters.pdf").as_slice(),
+        ),
+        (
+            "letters and decoration",
+            include_bytes!("fixtures/ocr/drawn_polarity_5751/letters-and-decoration.pdf"),
+        ),
+    ] {
+        let document = read_document_with(pdf, None).await;
+        let method = document.extraction_method;
+        let tables = document.tables.len();
+        // A table separator can split a line while leaving its exact word order intact.
+        let words: Vec<_> = document
+            .content
+            .split(|character: char| character.is_whitespace() || character == '|')
+            .filter(|word| !word.is_empty() && *word != "---")
+            .collect();
+        let word_count = words.len();
+        let ordered = words == expected;
+        eprintln!("polarity public {name}: {method:?}, tables={tables}, words={word_count}, ordered={ordered}");
+        receipts.push((name, method, word_count, ordered));
+    }
+    for (name, method, word_count, ordered) in receipts {
+        assert!(
+            method.is_some_and(ExtractionMethod::used_ocr),
+            "{name} must enter Auto OCR, got {method:?}"
+        );
+        assert!(
+            ordered,
+            "{name} must hold the expected ordered words, got {word_count} words"
+        );
+    }
+}
+
+#[tokio::test]
+async fn decoration_and_two_text_rows_per_polarity_stay_native() {
+    for (name, pdf) in [
+        (
+            "decoration only",
+            include_bytes!("fixtures/ocr/drawn_polarity_5751/decoration.pdf").as_slice(),
+        ),
+        (
+            "two dark and two light text rows",
+            include_bytes!("fixtures/ocr/drawn_polarity_5751/split-polarity.pdf"),
+        ),
+    ] {
+        let document = read_document_with(pdf, None).await;
+        eprintln!(
+            "polarity public {name}: {:?}, tables={}, words={}",
+            document.extraction_method,
+            document.tables.len(),
+            document.content.split_whitespace().count()
+        );
+        assert_eq!(document.extraction_method, Some(ExtractionMethod::Native), "{name}");
+        assert_eq!(document.content.trim(), POLARITY_TEXT[0], "{name}");
+        assert!(document.tables.is_empty(), "{name}");
+    }
 }

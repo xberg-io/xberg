@@ -338,10 +338,8 @@ fn bundled_cjk_bytes() -> Arc<Vec<u8>> {
 }
 
 fn bundled_latin_face(text: &str, bold: bool) -> Option<Arc<Vec<u8>>> {
-    use crate::fonts::bundled::{DEJAVU_SANS, DEJAVU_SANS_BOLD};
-
-    let bytes = if bold { DEJAVU_SANS_BOLD } else { DEJAVU_SANS };
-    let face = OutlineFace::new(bytes, 0)?;
+    let data = bundled_latin_bytes(bold);
+    let face = OutlineFace::new(&data, 0)?;
     if !text.chars().all(char::is_whitespace)
         && !text
             .chars()
@@ -349,11 +347,40 @@ fn bundled_latin_face(text: &str, bold: bool) -> Option<Arc<Vec<u8>>> {
     {
         return None;
     }
+    Some(data)
+}
+
+/// The bundled DejaVu Sans bytes, copied out of the binary once per weight.
+fn bundled_latin_bytes(bold: bool) -> Arc<Vec<u8>> {
+    use crate::fonts::bundled::{DEJAVU_SANS, DEJAVU_SANS_BOLD};
 
     static REGULAR: std::sync::OnceLock<Arc<Vec<u8>>> = std::sync::OnceLock::new();
     static BOLD: std::sync::OnceLock<Arc<Vec<u8>>> = std::sync::OnceLock::new();
+    let (cached, bytes) = if bold {
+        (&BOLD, DEJAVU_SANS_BOLD)
+    } else {
+        (&REGULAR, DEJAVU_SANS)
+    };
+    Arc::clone(cached.get_or_init(|| Arc::new(bytes.to_vec())))
+}
+
+/// The bundled DejaVu Sans as a parsed face, for the characters a substitute font lacks.
+fn bundled_latin_fallback_face(bold: bool) -> Option<Arc<CachedFace>> {
+    static REGULAR: std::sync::OnceLock<Option<Arc<CachedFace>>> = std::sync::OnceLock::new();
+    static BOLD: std::sync::OnceLock<Option<Arc<CachedFace>>> = std::sync::OnceLock::new();
     let cached = if bold { &BOLD } else { &REGULAR };
-    Some(Arc::clone(cached.get_or_init(|| Arc::new(bytes.to_vec()))))
+    cached
+        .get_or_init(|| CachedFace::new(bundled_latin_bytes(bold), 0).map(Arc::new))
+        .clone()
+}
+
+/// The outline `face` has for `ch`, in font units, with its glyph. `None` when the face does not
+/// map the character or its glyph draws nothing.
+fn character_outline(face: &OutlineFace<'_>, ch: char) -> Option<(GlyphId, tiny_skia::Path)> {
+    let glyph = face.glyph_index(ch)?;
+    let mut path = PathBuilder::new();
+    face.outline_glyph(glyph, &mut SkiaOutlineBuilder(&mut path))?;
+    Some((glyph, path.finish()?))
 }
 
 /// Default byte budget of the process-wide font file cache.
@@ -1991,38 +2018,63 @@ impl TextRasterizer {
                     has_outline = false;
                 }
 
+                let (rise_x, rise_y) = if wmode == 0 {
+                    (0.0, gs.text_rise)
+                } else {
+                    (gs.text_rise, 0.0)
+                };
+                let glyph_origin = combined_base.pre_translate(
+                    (x_cursor + x_offset + paint_origin_dx) * h_scale + rise_x,
+                    y_cursor + y_offset + paint_origin_dy + rise_y,
+                );
+                let mut fallback_painted = false;
+
                 // Try to find character in fallback CJK fonts.
                 // get_cjk_fallback_cached() hits a process-wide OnceLock after the
                 // first call — no fontdb queries or font clones on subsequent glyphs. ~keep
-                if let Some((cjk_id, cjk_arc, cjk_index)) = get_cjk_fallback_cached(self.font_db(), self.bundled_only) {
-                    if let Some(cjk_cached) = cached_face((self.bundled_only, cjk_id, cjk_index), cjk_arc) {
-                        let cjk_face = cjk_cached.outline_face();
-                        if let Some(cjk_glyph_id) = cjk_face.glyph_index(char_at_pos) {
-                            let mut cjk_pb = PathBuilder::new();
-                            let mut cjk_builder = SkiaOutlineBuilder(&mut cjk_pb);
-                            if cjk_face.outline_glyph(cjk_glyph_id, &mut cjk_builder).is_some() {
-                                if let Some(cjk_path) = cjk_pb.finish() {
-                                    let cjk_scale = font_size / cjk_cached.units_per_em;
-                                    let (rise_x, rise_y) = if wmode == 0 {
-                                        (0.0, gs.text_rise)
-                                    } else {
-                                        (gs.text_rise, 0.0)
-                                    };
-                                    let px = (x_cursor + x_offset + paint_origin_dx) * h_scale + rise_x;
-                                    let py = y_cursor + y_offset + paint_origin_dy + rise_y;
-                                    let cjk_transform = combined_base
-                                        .pre_translate(px, py)
-                                        .pre_scale(cjk_scale * h_scale, cjk_scale);
-                                    self.place_glyph(target, &cjk_path, cjk_transform, base_transform);
-                                    has_outline = true;
+                if let Some((cjk_id, cjk_arc, cjk_index)) = get_cjk_fallback_cached(self.font_db(), self.bundled_only)
+                    && let Some(cjk_cached) = cached_face((self.bundled_only, cjk_id, cjk_index), cjk_arc)
+                {
+                    let cjk_face = cjk_cached.outline_face();
+                    if let Some((cjk_glyph_id, cjk_path)) = character_outline(&cjk_face, char_at_pos) {
+                        let cjk_scale = font_size / cjk_cached.units_per_em;
+                        let cjk_transform = glyph_origin.pre_scale(cjk_scale * h_scale, cjk_scale);
+                        self.place_glyph(target, &cjk_path, cjk_transform, base_transform);
+                        has_outline = true;
+                        fallback_painted = true;
 
-                                    if let Some(adv) = cjk_face.glyph_hor_advance(cjk_glyph_id)
-                                        && (!paint_missing_glyphs || font_info.is_none())
-                                    {
-                                        x_advance_override = Some(adv / cjk_cached.units_per_em * font_size);
-                                    }
-                                }
-                            }
+                        if let Some(adv) = cjk_face.glyph_hor_advance(cjk_glyph_id)
+                            && (!paint_missing_glyphs || font_info.is_none())
+                        {
+                            x_advance_override = Some(adv / cjk_cached.units_per_em * font_size);
+                        }
+                    }
+                }
+
+                // A substitute font (one with a database ID) stands in for the font the PDF names,
+                // so a character it does not map is still text of the page. An embedded font is the
+                // font the PDF names, and what it does not map stays blank.
+                // `char_at_pos` is the first character of the cluster, so a later glyph of it, such as
+                // a missing combining mark, must not draw that character again. ~keep
+                let starts_cluster = i == 0 || info[i - 1].cluster != info[i].cluster;
+                if !fallback_painted
+                    && starts_cluster
+                    && glyph_id == 0
+                    && font_id.is_some()
+                    && let Some(latin) =
+                        bundled_latin_fallback_face(font_info.is_some_and(crate::fonts::FontInfo::is_bold))
+                {
+                    let latin_face = latin.outline_face();
+                    if let Some((latin_glyph_id, latin_path)) = character_outline(&latin_face, char_at_pos) {
+                        let latin_scale = font_size / latin.units_per_em;
+                        let latin_transform = glyph_origin.pre_scale(latin_scale * h_scale, latin_scale);
+                        self.place_glyph(target, &latin_path, latin_transform, base_transform);
+                        has_outline = true;
+
+                        if font_info.is_none() {
+                            x_advance_override = latin_face
+                                .glyph_hor_advance(latin_glyph_id)
+                                .map(|advance| advance * latin_scale);
                         }
                     }
                 }
@@ -2030,14 +2082,7 @@ impl TextRasterizer {
                 if !has_outline {
                     if paint_missing_glyphs && glyph_id == 0 {
                         if let Some(path) = pb.finish() {
-                            let (rise_x, rise_y) = if wmode == 0 {
-                                (0.0, gs.text_rise)
-                            } else {
-                                (gs.text_rise, 0.0)
-                            };
-                            let px = (x_cursor + x_offset + paint_origin_dx) * h_scale + rise_x;
-                            let py = y_cursor + y_offset + paint_origin_dy + rise_y;
-                            let transform = combined_base.pre_translate(px, py).pre_scale(scale * h_scale, scale);
+                            let transform = glyph_origin.pre_scale(scale * h_scale, scale);
                             self.place_glyph(target, &path, transform, base_transform);
                         }
                     }

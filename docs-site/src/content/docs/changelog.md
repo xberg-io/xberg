@@ -439,6 +439,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **html:** `security_limits.max_html_elements` (default 1,000,000) caps HTML input by an approximate count of markup tags: start and end tags, comments, declarations and processing instructions, including tag-shaped text inside scripts and styles. A linear pre-scan takes the count before any DOM is built. An HTML document over the cap fails with a security error naming the count and the limit. Each EPUB spine member is charged to one total as it is read, navigation and empty members included, and the EPUB fails the same way. An EML or MSG HTML body over the cap is neither converted nor parsed into document structure: its text comes from tag stripping, with a warning, or from the plain-text body. PST message bodies use the default cap. Conversion memory grows by about 0.9 KB per element, so the cap bounds the peak for very large pages; raise it for trusted input. (#3918).
 - **formats:** SubRip (`.srt`), iCalendar (`.ics`), vCard (`.vcf`) and MHTML (`.mht`, `.mhtml`) extraction.
 - **formats:** OpenDocument drawings, text templates and flat documents (`.odg`, `.ott`, `.fodt`, `.fods`) and `.tar.bz2`, `.tar.xz` and `.tar.zst` archives are supported; `.tar.zst` is not available on wasm32.
+- **formats:** Apache Parquet (`.parquet`, `application/vnd.apache.parquet`) is supported with the `parquet` feature, which every format and platform aggregate includes. The rows of the top-level scalar columns become one table; nested columns are left out with a warning, and binary values become a size placeholder. Uncompressed, Snappy, gzip and Zstandard pages are read (Zstandard is not available on wasm32). A file with more cells than `security_limits.max_table_cells` is refused before its rows are read, and decompression is held to `max_archive_size`, `max_content_size` and, past 32 MiB of decompressed data, `max_compression_ratio` (#5775).
 - **mime:** `canonical_mime_type` and `mime_aliases`.
 - **json:** JSON output lists inline formatting and links (`annotations`, `title_annotations`, `cell_annotations`) with UTF-8 byte offsets into the string they apply to. Consumers that reject unknown fields must accept them.
 
@@ -798,6 +799,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **pdf:** a page drawn for OCR keeps the characters that the font of the machine does not have. When a PDF names a font without embedding it, a character missing from the substitute font is drawn with the bundled DejaVu Sans; it used to be left blank, so OCR lost it without a warning. (#5998)
 - **pptx:** numeric chart value caches with no point records contribute no separators to slide text. Category slots and blank positions in populated series are preserved.
 - **ocr:** Healthy scan retries attach list markers without reordering body words. Cached Tesseract reads use a new schema so earlier retries do not hide the fix. (#5740)
 - **formats:** prefer detected plain text when a binary filename extension is misleading. Keep filename hints for text formats such as CSV and Markdown. (#5731)
@@ -1449,6 +1451,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **html:** annotations stay on their words when whitespace is normalised.
 - **detection:** text formats that open with a tag or comment keep their type, a sampled prefix that ends inside a character no longer changes the detected type, and long GeoJSON files are typed like short ones.
 - **images:** renderings name images by the format they are encoded to, re-encoded images follow their EXIF orientation, and local images beside a bare file name are read.
+- **images:** in native builds with the `ocr` feature, standalone JBIG2 files (`.jb2`, `.jbig2`) are read with OCR and report their size, instead of failing with "Could not determine image format". Only the first page of a multi-page file is read, with a warning. (#5849)
 - **heic:** grey-scale HEIF image sequences (`.heifs`, `.heics`), whose major brand is `hevx`, are read instead of failing with "Could not determine image format". (#5850)
 - **markup:** a local image that a document references is read once and stays within `security_limits`.
 

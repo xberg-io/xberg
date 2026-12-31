@@ -79,11 +79,11 @@ pub(crate) use pipeline::extract_mixed_ocr_native_with_probe_reads;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use pipeline::read_rendered_page;
 #[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"),
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]
-mod page_permits;
+pub(super) mod page_permits;
 mod pipeline;
 #[cfg(feature = "ocr-pipeline")]
 pub(super) use pipeline::render_mixed_plain_pages;
