@@ -900,6 +900,21 @@ mod tests {
     }
 
     #[test]
+    fn cut_around_ink_gives_the_spaces_at_the_ends_no_width() {
+        let mut span = span_with_glyphs(" .. ", vec![3.0, 37.0, 2.5, 3.0], vec![-3.0, 0.0, 37.0, 39.5]);
+        span.bbox = Rect::new(-3.0, 0.0, 45.5, 10.0);
+        span.sequence = 2;
+        span.set_ink_x_range(Some((0.0, 39.5)));
+        span.set_ink_rooms(vec![room(0.0, 2.5, 37.0)]);
+        let spans = cut_around(vec![span, filler(2.5, 20.0)]);
+        assert_eq!(texts(&spans), [" .", ". ", "1"]);
+        assert_eq!(spans[0].char_widths, [0.0, 2.5]);
+        assert_eq!(spans[1].char_widths, [2.5, 0.0]);
+        assert_eq!((spans[0].bbox.x, spans[0].bbox.width), (0.0, 2.5));
+        assert_eq!((spans[1].bbox.x, spans[1].bbox.width), (37.0, 2.5));
+    }
+
+    #[test]
     fn cut_around_ink_adds_no_word_boundary_and_ends_the_glyph_at_that_ink() {
         let spans = cut_around(vec![points(".."), filler(2.5, 20.0)]);
         assert_eq!(texts(&spans), [".", ".", "1"]);
