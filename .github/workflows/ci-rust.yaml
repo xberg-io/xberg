@@ -8,19 +8,19 @@ permissions:
 
 jobs:
   synthesized-ocr-discard-proof:
-    name: Synthesized OCR discard and native fallback
+    name: Reporter ONNX Runtime OCR discard
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5989-stock-discard-counts' &&
+          github.ref == 'refs/heads/proof/5989-reporter-ort-discard' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       CARGO_BUILD_WARNINGS: deny
       CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_TERM_COLOR: never
-      FEATURES: tokio-runtime,pdf,ocr,paddle-ocr-tract,bundle-tessdata-eng
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      HF_HUB_OFFLINE: "1"
       RUST_MIN_STACK: "16777216"
     steps:
       - uses: actions/checkout@v7
@@ -34,6 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           product=ee1954f661318fdfb736fff4da2bad968b4f3ef5
+          test "$(git rev-parse HEAD^)" = eeb57a5deed01f850c6736bdeec1f5eb273c6779
           git merge-base --is-ancestor "$product" HEAD
           test "$(git rev-parse "$product^")" = 799dc935191c10792aff3933c32286c283e1dd7e
           git diff --name-only "$product" HEAD > "$RUNNER_TEMP/proof-paths.txt"
@@ -50,16 +51,9 @@ jobs:
           PINNED
           printf 'CARGO_TARGET_DIR=%s/xberg-synthesized-discard-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
-      - name: Fetch image fixtures embedded by the OCR library tests
-        uses: xberg-io/actions/fetch-test-documents@v1
-        with:
-          include: |
-            images/**
-            pdf/ocr_test*.pdf
-
       - uses: xberg-io/actions/setup-rust@v1
         with:
-          cache-key-prefix: synthesized-ocr-discard-tract
+          cache-key-prefix: reporter-ocr-discard-ort
           use-sccache: "true"
 
       - uses: ./.github/actions/install-system-deps
@@ -81,53 +75,149 @@ jobs:
             "$tessdata/eng.traineddata" | sha256sum --check
           printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
 
-      - name: Verify the actual Tract feature graph
-        id: tract-graph
-        shell: bash
-        run: |
-          set -euo pipefail
-          graph="$RUNNER_TEMP/paddle-features.txt"
-          cargo tree --locked -p xberg --no-default-features --features "$FEATURES" \
-            -e features -i xberg-paddle-ocr > "$graph"
-          grep -F 'xberg-paddle-ocr feature "tract"' "$graph"
-          cargo tree --locked -p xberg --no-default-features --features "$FEATURES" \
-            -e normal,build,dev > "$RUNNER_TEMP/tract-dependencies.txt"
-          if grep -qE '(^|[[:space:]])ort v[0-9]' "$RUNNER_TEMP/tract-dependencies.txt"; then
-            echo '::error::Unexpected ONNX Runtime in the Paddle Tract proof'
-            exit 1
-          fi
-          echo 'paddle_tract=1 ort=0'
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          verify-linux-archive: "true"
+          dest-dir: ort-libs
 
-      - name: Provision pinned models for the stock Paddle-enabled engine
-        id: stock-models
-        if: ${{ !cancelled() && steps.tract-graph.outcome == 'success' }}
-        uses: ./.github/actions/setup-paddle-ocr-models
+      - uses: ./.github/actions/setup-paddle-ocr-models
         with:
           models: det,cls,rec,doc-ori
 
-      - name: Run stock Paddle-enabled Auto and Force policy and discard-off controls
-        if: ${{ !cancelled() && steps.stock-models.outcome == 'success' }}
+      - name: Verify the reporter feature graph and build the CLI
         shell: bash
         run: |
           set -euo pipefail
-          results="$RUNNER_TEMP/synthesized-public-results.txt"
-          status=0
-          XBERG_PROOF_5989_STOCK=1 cargo test --locked -p xberg --no-default-features --features "$FEATURES" \
-            --test proof_5989_synthesized_discard -- --exact --test-threads=1 --show-output \
-            discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure \
-            a_same_colour_native_title_does_not_replace_discarded_ocr \
-            disabling_discard_keeps_ocr_noise > "$results" 2>&1 || status=$?
-          awk '/^proof5989 (begin|end|stage|assembled) / || /^test result:/ ||
-               /^test [a-z_]+ \.\.\. (ok|FAILED)$/ { print }' "$results"
-          printf 'stock_test_exit=%s\n' "$status"
-          for event in begin end; do
-            expected="$RUNNER_TEMP/$event.expected"
-            printf '%s\n' \
-              'photo markdown auto' 'photo markdown force' 'photo plain auto' 'photo plain force' \
-              'same_colour plain auto' 'same_colour plain force' > "$expected"
-            sed -nE "s/^proof5989 $event fixture=([a-z_]+) format=([a-z]+) route=([a-z]+)( .*)?$/\1 \2 \3/p" \
-              "$results" | sort | diff -u "$expected" -
-          done
-          test "$status" -eq 0
-          grep -qE '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$results"
-          echo 'stock_paddle_public_policy_passed=3'
+          cargo tree --locked -p xberg-cli --features all,ort-dynamic -e features -i xberg-paddle-ocr             > "$RUNNER_TEMP/paddle-features.txt"
+          cargo tree --locked -p xberg-cli --features all,ort-dynamic -e features -i ort             > "$RUNNER_TEMP/ort-features.txt"
+          grep -qF 'xberg-paddle-ocr feature "ort"' "$RUNNER_TEMP/paddle-features.txt"
+          grep -qF 'ort feature "load-dynamic"' "$RUNNER_TEMP/ort-features.txt"
+          test -s "$ORT_DYLIB_PATH"
+          echo 'reporter_cli_all=1 paddle_ort=1 ort_dynamic=1'
+          cargo build --locked -p xberg-cli --features all,ort-dynamic --bin xberg
+
+      - name: Compare stock file extraction routes and reporter expectations
+        env:
+          XBERG_PROOF_5989_STOCK: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYCODE'
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          cli = Path(os.environ["CARGO_TARGET_DIR"]) / "debug" / "xberg"
+          fixture_dir = Path("crates/xberg/tests/fixtures/pdf/discarded-noise-2312")
+          fixtures = {"photo": "photo-title.pdf", "same_colour": "same-colour-title.pdf"}
+          receipt = re.compile(
+              r"proof5989 (?:stage backend=(?:paddle|tesseract|other) phase=[a-z_]+"
+              r" empty=(?:true|false) discarded=\d+ failures=\d+|assembled accepted=\d+"
+              r" accepted_nonempty=\d+ discarded=\d+ failures=\d+ visible=(?:true|false))"
+          )
+          cases = [(mode, discard) for mode in ("auto", "force") for discard in (True, False)]
+          cases.append(("disabled", True))
+          rows = {}
+          attempted = 0
+          stage_receipts = 0
+
+          with tempfile.TemporaryDirectory() as work:
+              for fixture, filename in fixtures.items():
+                  for mode, discard in cases:
+                      attempted += 1
+                      label = f"fixture={fixture} mode={mode} discard={int(discard)}"
+                      config = {
+                          "ocr_mode": {"mode": mode},
+                          "output_format": "plain",
+                          "include_document_structure": True,
+                          "pages": {"extract_pages": True},
+                          "ocr": {
+                              "tessdata_path": os.environ["TESSDATA_PREFIX"],
+                              "quality_thresholds": {
+                                  "discard_suspected_ocr_noise": discard,
+                                  "prune_symbol_noise_lines": discard,
+                              },
+                          },
+                      }
+                      plan = Path(work) / "config.json"
+                      plan.write_text(json.dumps(config), encoding="utf-8")
+                      env = {**os.environ, "XBERG_CACHE_DIR": work}
+                      command = [
+                          cli, "extract", fixture_dir / filename, "--config", plan,
+                          "--format", "json", "--no-cache", "--ocr-no-cache",
+                      ]
+                      try:
+                          result = subprocess.run(command, env=env, capture_output=True, timeout=360, check=False)
+                      except subprocess.TimeoutExpired:
+                          print(f"proof5989 {label} timeout=1")
+                          continue
+                      events = [line for line in result.stderr.decode(errors="replace").splitlines()
+                                if receipt.fullmatch(line)]
+                      stage_receipts += len(events)
+                      for event in events:
+                          print(f"{label} {event}")
+                      if result.returncode:
+                          print(f"proof5989 {label} exit={result.returncode} outputs=0 stages={len(events)}")
+                          continue
+                      try:
+                          doc = json.loads(result.stdout)["result"]
+                          content = doc["content"].strip()
+                          pages = doc["pages"]
+                          method = doc["extraction_method"]
+                          warnings = sum(
+                              warning.get("source") == "ocr"
+                              and "discard_suspected_ocr_noise is enabled" in warning.get("message", "")
+                              for warning in doc.get("processing_warnings", [])
+                          )
+                          empty_pages = sum(not page["content"].strip() for page in pages)
+                          failures = len(doc.get("ocr_page_failures", []))
+                          ocr_used = bool(doc["metadata"].get("ocr_used"))
+                          title = content == "SECTION TITLE"
+                          words = len(content.split())
+                      except (KeyError, ValueError, TypeError, AttributeError):
+                          print(f"proof5989 {label} invalid_result=1 stages={len(events)}")
+                          continue
+                      if method not in {"native", "ocr", "mixed"} or len(pages) != 1:
+                          print(f"proof5989 {label} unexpected_method_or_page_count=1 stages={len(events)}")
+                          continue
+                      rows[(fixture, mode, discard)] = (method, empty_pages == 1, title, words)
+                      print(
+                          f"proof5989 {label} exit=0 method={method} ocr_used={int(ocr_used)}"
+                          f" empty={int(not content)} pages=1 empty_pages={empty_pages}"
+                          f" native_title={int(title)} words={words} failures={failures} discard_warnings={warnings} stages={len(events)}"
+                      )
+
+          print(
+              f"proof5989 attempted={attempted} valid_reads={len(rows)}"
+              f" expected_reads=10 stage_receipts={stage_receipts}"
+          )
+          if attempted != 10 or len(rows) != 10:
+              raise SystemExit("Reporter probe did not collect every expected read")
+
+          if not stage_receipts:
+              raise SystemExit("Reporter probe did not collect any OCR attribution receipts")
+
+          def empty_ocr(fixture, mode):
+              method, empty_page, _, words = rows[(fixture, mode, True)]
+              return method == "ocr" and empty_page and words == 0
+
+          checks = {
+              "photo_force_empty": empty_ocr("photo", "force"),
+              "same_colour_auto_empty": empty_ocr("same_colour", "auto"),
+              "same_colour_force_empty": empty_ocr("same_colour", "force"),
+              "photo_auto_native_title": rows[("photo", "auto", True)][0:3] == ("native", False, True),
+              "photo_discard_off_nonempty": all(
+                  rows[("photo", mode, False)][3] > 0 and not rows[("photo", mode, False)][2]
+                  for mode in ("auto", "force")
+              ),
+              "disabled_native_titles": all(rows[(fixture, "disabled", True)][0:3] == ("native", False, True)
+                                            for fixture in fixtures),
+          }
+          print("proof5989 reporter " + " ".join(f"{key}={int(ok)}" for key, ok in checks.items()))
+          if not all(checks.values()):
+              raise SystemExit("Reporter policy expectations did not all hold")
+          PYCODE
