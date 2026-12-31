@@ -683,11 +683,7 @@ pub(super) fn authenticate_owner_password(
     owner_encryption: Option<&[u8]>,
 ) -> crate::Result<Option<Vec<u8>>> {
     let PasswordParameters {
-        permissions,
-        file_id,
-        revision,
-        key_length,
-        encrypt_metadata,
+        revision, key_length, ..
     } = parameters;
     if revision >= 5 {
         return Ok(authenticate_owner_password_r5_r6(
