@@ -1,59 +1,210 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
+concurrency:
+  group: proof-5956-gutenberg-p458-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  execute:
+  gutenberg-page:
+    name: Gutenberg p458 (${{ matrix.profile }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5956-gutenberg-p458-counts' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: historical
+            revision: e74c7b1e3592f34dbfd4c9cbe25a60abc9a9fd70
+            tree: 384ebac54412296dd6bfbe9d0a1c6475f26490ad
+            corpus: 44dc82d9f7596d83f134a92646ff4ac06007cc6d
+          - profile: current
+            revision: 395711e67b604a415650230a9b7e2264935ca7d6
+            tree: 8146562fe7e4b438be037acded99a9ba0890ad2f
+            corpus: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+    env:
+      PROFILE: ${{ matrix.profile }}
+      SOURCE_SHA: ${{ matrix.revision }}
+      SOURCE_TREE: ${{ matrix.tree }}
+      CORPUS_SHA: ${{ matrix.corpus }}
+      PRODUCT_SHA: 395711e67b604a415650230a9b7e2264935ca7d6
+      PRODUCT_TREE: 8146562fe7e4b438be037acded99a9ba0890ad2f
+      TOKENIZER_SHA: 1c0f457ec35307984aee079fe07e6aa892f68e1f
+      FIXTURE: pdf/regression_pages/gutenberg-38769-p458.pdf
+      FIXTURE_SHA256: f073871cd757fe2c2e29b4da24f1d92c42bd3ded897653d39e6f10791a8f90f0
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact proof, build source and corpus pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -1 HEAD)" = "$GITHUB_SHA $PRODUCT_SHA"
+          test "$(git rev-parse "$PRODUCT_SHA^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-status "$PRODUCT_SHA" HEAD)" = $'M\t.github/workflows/ci-rust.yaml'
+          if ! git cat-file -e "$SOURCE_SHA^{commit}"; then
+            git fetch --no-tags --depth=1 origin "$SOURCE_SHA"
+          fi
+          test "$(git rev-parse "$SOURCE_SHA^{tree}")" = "$SOURCE_TREE"
+          test "$(git ls-tree "$SOURCE_SHA" test_documents)" = $'160000 commit '"$CORPUS_SHA"$'\ttest_documents'
+          git worktree add --detach "$RUNNER_TEMP/p458-source" "$SOURCE_SHA"
+          test "$(git -C "$RUNNER_TEMP/p458-source" rev-parse HEAD)" = "$SOURCE_SHA"
+          git fetch --no-tags --depth=1 origin "$TOKENIZER_SHA"
+          git show "$TOKENIZER_SHA:scripts/ci/corpus-baseline.py" > "$RUNNER_TEMP/p458-tokenizer.py"
+          printf '%s  %s\n' b2765789d860df3f227a071bd6b9e339a186737ab485d89d9656fbe5942d63db \
+            "$RUNNER_TEMP/p458-tokenizer.py" | sha256sum --check
+          printf '%s  %s\n' 5067713e6e463d4d2717dc0fffc858f8d32965ff646cd3522a70efca884a4d45 \
+            "$RUNNER_TEMP/p458-source/scripts/ci/corpus-baseline/config.json" | sha256sum --check
+          printf 'profile=%s source=%s tree=%s corpus=%s tokenizer=%s proof=%s\n' \
+            "$PROFILE" "$SOURCE_SHA" "$SOURCE_TREE" "$CORPUS_SHA" "$TOKENIZER_SHA" "$GITHUB_SHA"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/test_documents
+          ref: ${{ matrix.corpus }}
+          path: p458-corpus
+          sparse-checkout: corpus.lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the single authorized manifest entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C p458-corpus rev-parse HEAD)" = "$CORPUS_SHA"
+          jq -e --arg fixture "$FIXTURE" --arg digest "$FIXTURE_SHA256" \
+            '.objects[$fixture] == {"sha256": $digest, "size": 168402}' p458-corpus/corpus.lock.json
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          path: p458-corpus
+          include: pdf/regression_pages/gutenberg-38769-p458.pdf
+          cache: "false"
+
+      - name: Verify the public page checksum
+        shell: bash
+        run: printf '%s  %s\n' "$FIXTURE_SHA256" "p458-corpus/$FIXTURE" | sha256sum --check
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-corpus-baseline-cli
+          use-sccache: "true"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+
+      - name: Build the release CLI from the exact business source
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/p458-cli"
+          mkdir "$bundle"
+          (
+            cd "$RUNNER_TEMP/p458-source"
+            cargo build --locked --release -p xberg-cli
+            cp target/release/xberg "$bundle/"
+          )
+          cp ort-libs/libonnxruntime*.so* "$bundle/"
+          sha256sum "$bundle/xberg"
+
+      - name: Stage the normal corpus Tesseract pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$(bash "$RUNNER_TEMP/p458-source/scripts/ci/corpus-baseline-tessdata.sh" "$RUNNER_TEMP/p458-tessdata")"
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Count the Plain case-sensitive tokens
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import importlib.util
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          profile = os.environ["PROFILE"]
+          fixture = Path("p458-corpus", os.environ["FIXTURE"]).resolve()
+          config = root / "p458-source/scripts/ci/corpus-baseline/config.json"
+          executable = root / "p458-cli/xberg"
+          spec = importlib.util.spec_from_file_location("p458_tokenizer", root / "p458-tokenizer.py")
+          assert spec and spec.loader
+          tokenizer = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(tokenizer)
+          assert tokenizer.WORDS_FORMAT == 2
+
+          modes = ("reference_auto", "native_only") if profile == "current" else ("reference_auto",)
+          for mode in modes:
+              args = [
+                  str(executable), "extract", str(fixture), "--config", str(config),
+                  "--format", "json", "--no-cache", "--ocr-no-cache",
+              ]
+              if mode == "native_only":
+                  args.extend(("--ocr-mode", "disabled"))
+              with tempfile.TemporaryDirectory(prefix="p458-cache-", dir=root) as cache:
+                  env = {**os.environ, "RUST_BACKTRACE": "0", "OMP_THREAD_LIMIT": "1", "XBERG_CACHE_DIR": cache}
+                  try:
+                      process = subprocess.run(args, env=env, capture_output=True, timeout=180, check=False)
+                  except subprocess.TimeoutExpired:
+                      raise SystemExit(f"{profile}/{mode}: CLI extraction timed out") from None
+              if process.returncode:
+                  raise SystemExit(f"{profile}/{mode}: CLI extraction exit={process.returncode}")
+              try:
+                  result = json.loads(process.stdout)["result"]
+                  content = result["content"]
+                  method = result["extraction_method"]
+                  ocr = bool(result.get("metadata", {}).get("ocr_used"))
+                  assert result["mime_type"] == "application/pdf"
+                  assert content.strip() and method in ("native", "mixed", "ocr")
+              except (AssertionError, KeyError, TypeError, AttributeError, ValueError):
+                  raise SystemExit(f"{profile}/{mode}: invalid PDF result") from None
+              if mode == "native_only" and (method != "native" or ocr):
+                  raise SystemExit("native-only control used OCR")
+              words = tokenizer.words_of(content)
+              if not words:
+                  raise SystemExit(f"{profile}/{mode}: no words graded")
+              word_list = json.dumps(sorted(words.items()), ensure_ascii=False, separators=(",", ":")).encode()
+              receipt = {
+                  "profile": profile,
+                  "source": os.environ["SOURCE_SHA"],
+                  "mode": mode,
+                  "method": method,
+                  "ocr_used": int(ocr),
+                  "words": sum(words.values()),
+                  "Z": words["Z"],
+                  "p": words["p"],
+                  "reference_Z": 13,
+                  "reference_p": 5,
+                  "integral_glyphs": content.count("\u222b"),
+                  "sum_glyphs": content.count("\u2211"),
+                  "integral_commands": content.count(r"\int"),
+                  "sum_commands": content.count(r"\sum"),
+                  "word_multiset_sha256": hashlib.sha256(word_list).hexdigest(),
+                  "plain_sha256": hashlib.sha256(content.encode()).hexdigest(),
+              }
+              print("p458_read=" + json.dumps(receipt, sort_keys=True), flush=True)
+          print(f"p458_profile={profile} reads={len(modes)}", flush=True)
+          PY
