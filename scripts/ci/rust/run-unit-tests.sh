@@ -177,14 +177,18 @@ run_xberg_tests_in_chunks() {
     df -h "$target_dir" | tail -1 | sed 's/^/disk after lib+benches: /'
   fi
 
-  local i=0
+  local i=0 chunk_log integration_passes=0
+  chunk_log="$(mktemp)" || return 90
   while [ "$i" -lt "${#tests[@]}" ]; do
     chunk=("${tests[@]:i:chunk_size}")
     args=()
     for name in "${chunk[@]}"; do args+=(--test "$name"); done
     rc=0
     RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$features" \
-      "${args[@]}" --verbose || rc=$?
+      "${args[@]}" --verbose --color never 2>&1 | tee "$chunk_log" || rc=$?
+    local chunk_passes
+    chunk_passes="$(awk '/^test result: ok\. [0-9]+ passed;/ { total += $4 } END { print total + 0 }' "$chunk_log")"
+    integration_passes=$((integration_passes + chunk_passes))
     [ "$rc" -eq 0 ] || status=$rc
     if ! prune_test_binaries "${chunk[@]}" && [ "$rc" -eq 0 ]; then
       echo "ERROR: no test executables found to prune for: ${chunk[*]}" >&2
@@ -193,6 +197,14 @@ run_xberg_tests_in_chunks() {
     df -h "$target_dir" | tail -1 | sed "s/^/disk after tests $((i + 1))-$((i + ${#chunk[@]})): /"
     i=$((i + chunk_size))
   done
+  rm -f "$chunk_log"
+  if has_phase integration; then
+    echo "xberg integration-test cases passed in shard $XBERG_TEST_SHARD: $integration_passes"
+    if [ "$integration_passes" -eq 0 ] && [ "$status" -eq 0 ]; then
+      echo "ERROR: shard $XBERG_TEST_SHARD ran no passing integration-test cases" >&2
+      return 94
+    fi
+  fi
   return "$status"
 }
 

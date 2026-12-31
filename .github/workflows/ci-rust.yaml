@@ -1,59 +1,147 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_BACKTRACE: short
+  RUST_MIN_STACK: "16777216"
+  BUILD_PROFILE: ci
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  BASELINE: d108bd267596a3475df5f4c1a33d40d893f095ad
+  PRODUCT_TREE: c01c466620a2319cc7a925f9aca08cabbcde68ca
+  RECEIPT_SCRIPT: scripts/ci/rust/prove-arm-shard-receipts.py
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  arm:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5826-arm-receipt-comparison'
+    name: ARM ${{ matrix.variant }} ${{ matrix.phases }} (${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04-arm
+    # The original ARM candidate lost one shard at the 300-minute cap. ~keep
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        variant: [baseline, candidate]
+        slice: [lib, workspace]
+        include:
+          - slice: lib
+            phases: "lib,integration"
+            shard: "0"
+            leg: lib-and-integration-0
+          - slice: workspace
+            phases: "integration,workspace"
+            shard: "1"
+            leg: integration-1-and-workspace
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Verify the exact baseline and candidate projection
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASELINE"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/5826-product-index"
+          git read-tree HEAD
+          git reset -q "$BASELINE" -- .github/workflows/ci-rust.yaml "$RECEIPT_SCRIPT"
+          test "$(git write-tree)" = "$PRODUCT_TREE"
+          unset GIT_INDEX_FILE
+          cp "$RECEIPT_SCRIPT" "$RUNNER_TEMP/5826-receipts.py"
+          if [[ "$VARIANT" == baseline ]]; then
+            git switch --detach "$BASELINE"
+            test "$(git rev-parse HEAD)" = "$BASELINE"
+          fi
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04-arm-${{ matrix.leg }}
+          use-sccache: "true"
+      - uses: ./.github/actions/install-system-deps
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          add-macos-rpath: "false"
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04-arm
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+      - name: Add swap on ARM Linux
+        shell: bash
+        run: |
+          sudo fallocate -l 16G /swapfile-ci
+          sudo chmod 600 /swapfile-ci
+          sudo mkswap /swapfile-ci
+          sudo swapon /swapfile-ci
+          free -h
+
+      - name: Record actual test execution and exit status
+        id: receipt
+        continue-on-error: true
+        shell: bash
+        env:
+          MISE_TASK_OUTPUT: interleave
+          XBERG_TEST_PHASES: ${{ matrix.phases }}
+          XBERG_TEST_SHARD: ${{ matrix.shard }}/2
+          XBERG_REQUIRE_TEST_FIXTURES: "1"
+          XBERG_REQUIRE_TESSDATA: "1"
+          CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+          VARIANT: ${{ matrix.variant }}
+          SLICE: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          source scripts/ci/rust/test-shards.sh
+          cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.name == "xberg") | .targets[] | select(.kind | index("test")) | .name' |
+            select_test_shard "$XBERG_TEST_SHARD" | tr '-' '_' > "$RUNNER_TEMP/5826-selected.txt"
+          test -s "$RUNNER_TEMP/5826-selected.txt"
+          log="$RUNNER_TEMP/5826-rust-tests.log"
+          status=0
+          mise run rust:test:ci > "$log" 2>&1 || status=$?
+          python3 "$RUNNER_TEMP/5826-receipts.py" collect --variant "$VARIANT" --shard "$SLICE" \
+            --source "$(git rev-parse HEAD)" --status "$status" \
+            --selected "$RUNNER_TEMP/5826-selected.txt" --log "$log" \
+            --out "$RUNNER_TEMP/5826-$VARIANT-$SLICE.json"
+          exit "$status"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: arm-receipt-${{ matrix.variant }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/5826-${{ matrix.variant }}-${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  compare-arm:
+    if: always() && github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/5826-arm-receipt-comparison'
+    name: Compare both ARM receipt pairs
+    needs: arm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: arm-receipt-*
+          path: ${{ runner.temp }}/5826-receipts
+      - name: Require coverage and no candidate-only failures
+        run: python3 "$RECEIPT_SCRIPT" compare "$RUNNER_TEMP/5826-receipts"
