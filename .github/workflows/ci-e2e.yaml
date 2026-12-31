@@ -1,49 +1,128 @@
 name: CI E2E
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby_binding_coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
+env:
+  PRODUCT_SHA: ab50e76a272c3f9e83dc04db930a1238db7e6d77
+  PRODUCT_TREE: d1230fce357c3a9814c94560b7ef05d41c0b11c9
+  ORT_VERSION: "1.32.0"
+  BUILD_PROFILE: ci
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_RELEASE_LTO: fat
+  RUST_MIN_STACK: 16777216
+  UV_PYTHON_PREFERENCE: only-system
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
-  execute:
+  build-ffi:
+    name: Build exact native FFI (x86_64-unknown-linux-gnu)
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5870-current-contract-fixtures' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the exact product and proof paths
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $PRODUCT_SHA"
+          test "$(git rev-parse "$PRODUCT_SHA^{tree}")" = "$PRODUCT_TREE"
+          expected=$(printf '%s\n' .github/workflows/ci-e2e.yaml scripts/e2e/prove-contract-fixtures.py)
+          test "$(git diff --name-only "$PRODUCT_SHA" HEAD)" = "$expected"
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5870-ffi-x64
+          target: x86_64-unknown-linux-gnu
+      - uses: ./.github/actions/install-system-deps
+      - name: Build FFI library
+        uses: xberg-io/actions/build-rust-ffi@v1
+        with:
+          crate-name: xberg-ffi
+      - name: Bind the native artifact to the product tree
+        shell: bash
+        run: |
+          mkdir -p proof-ffi
+          test -s target/release/libxberg_ffi.so
+          install -m 755 target/release/libxberg_ffi.so proof-ffi/libxberg_ffi.so
+          cd proof-ffi
+          printf '%s\n' "$PRODUCT_SHA" "$PRODUCT_TREE" > source.txt
+          sha256sum libxberg_ffi.so > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: proof-5870-native-ffi
+          path: proof-ffi/
+          retention-days: 7
+          if-no-files-found: error
+
+  contract-fixtures:
+    name: Contract fixtures (${{ matrix.language }})
+    needs: build-ffi
+    runs-on: ubuntu-latest
+    timeout-minutes: 160
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, rust]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-5870-${{ matrix.language }}
+          use-sccache: "true"
+      - uses: ./.github/actions/install-system-deps
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: ${{ env.ORT_VERSION }}
+          strategy: system
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: proof-5870-${{ matrix.language }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: proof-5870-native-ffi
+          path: proof-ffi
+      - name: Verify and stage the same native FFI
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd proof-ffi
+          expected_source=$(printf '%s\n' "$PRODUCT_SHA" "$PRODUCT_TREE")
+          test "$(cat source.txt)" = "$expected_source"
+          test -s libxberg_ffi.so
+          test "$(sha256sum libxberg_ffi.so)" = "$(cat SHA256SUMS)"
+          sudo install -m 755 libxberg_ffi.so /usr/local/lib/libxberg_ffi.so
+          sudo ldconfig
+          echo "PKG_CONFIG_PATH=$GITHUB_WORKSPACE/crates/xberg-ffi${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=/usr/local/lib${ORT_LIB_LOCATION:+:$ORT_LIB_LOCATION}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+      - name: Select Python and uv from mise
+        if: matrix.language == 'python'
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "true"
+          install-args: python uv
+      - name: Install Python E2E dependencies
+        if: matrix.language == 'python'
+        working-directory: e2e/python
+        run: uv sync --reinstall-package xberg
+      - name: Run six generated contract cases and require one classifier POST
+        shell: bash
+        env:
+          FIXTURE_LANGUAGE: ${{ matrix.language }}
+        run: |
+          cargo build --locked --release --manifest-path e2e/rust/Cargo.toml --bin mock-server
+          target_dir=$(cargo metadata --locked --no-deps --format-version 1 --manifest-path e2e/rust/Cargo.toml | jq -er .target_directory)
+          python3 scripts/e2e/prove-contract-fixtures.py "$FIXTURE_LANGUAGE" "$target_dir/release/mock-server"
