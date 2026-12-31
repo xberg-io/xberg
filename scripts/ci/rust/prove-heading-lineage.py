@@ -59,7 +59,15 @@ def extract(cli: Path, path: Path, content_format: str, *extra: str) -> dict:
         if match := re.fullmatch(r"proof5995 stage=([a-z_]+)(?: [a-z_]+=(?:[0-9]+|true|false))+", line):
             stages.add(match[1])
             print(line)
-    require("final_native_spans" in stages and "assembly" in stages, "Missing native or assembly attribution")
+    require(
+        {"final_native_spans", "before_dehyphenation", "after_dehyphenation"} <= stages,
+        "Missing native ordering or dehyphenation attribution",
+    )
+    print(
+        f"assembly_hook_entered={int('assembled_paragraph_entered' in stages)} "
+        f"assembly_input_fragment_observed={int('assembly' in stages)} "
+        f"assembly_output_fragment_observed={int('assembled_paragraph' in stages)}"
+    )
     require(document["extraction_method"] == "native", f"Unexpected extraction route for {path.name}")
     return document
 

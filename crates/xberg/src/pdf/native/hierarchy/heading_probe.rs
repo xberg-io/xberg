@@ -146,6 +146,11 @@ pub(crate) fn rendered_paragraph(text: &str) {
     if !enabled() {
         return;
     }
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ASSEMBLY_REACHED: AtomicBool = AtomicBool::new(false);
+    if !ASSEMBLY_REACHED.swap(true, Ordering::Relaxed) {
+        eprintln!("proof5995 stage=assembled_paragraph_entered count=1");
+    }
     let [heads, tails, kept, fused] = positions(text.lines().enumerate());
     if !heads.is_empty() || !tails.is_empty() || !kept.is_empty() || !fused.is_empty() {
         eprintln!(

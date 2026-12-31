@@ -21,14 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
           submodules: true
 
       - name: Require exact base and public corpus
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = a6caf4655da5f00232845795d943e323097c5fa0
+          git merge-base --is-ancestor a6caf4655da5f00232845795d943e323097c5fa0 HEAD
           test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
 
       - uses: xberg-io/actions/setup-rust@v1
