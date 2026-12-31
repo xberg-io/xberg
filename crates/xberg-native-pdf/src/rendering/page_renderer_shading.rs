@@ -2,7 +2,7 @@
 
 use super::function_eval::{ResolvedGradientStop, evaluate_pdf_function_at, shading_gradient_stops};
 use super::smask_transfer::obj_to_f32;
-use super::{PageRenderer, SHADING_TRACE_TARGET, intersect_with_inherited};
+use super::{PageRenderer, SHADING_TRACE_TARGET, ShadingPaint, intersect_with_inherited};
 use crate::content::graphics_state::GraphicsState;
 use crate::document::PdfDocument;
 use crate::error::Result;
@@ -18,12 +18,10 @@ impl PageRenderer {
         &self,
         pixmap: &mut Pixmap,
         name: &str,
-        transform: Transform,
-        gs: &GraphicsState,
         resources: &Object,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        paint: ShadingPaint<'_>,
     ) -> Result<()> {
+        let doc = paint.doc;
         // Look up shading resource. Retain the full resolved object — for
         // mesh shadings (Types 4-7) the geometry lives in the object's
         // stream body, which `as_dict()` alone would drop. ~keep
@@ -56,7 +54,7 @@ impl PageRenderer {
             return Ok(());
         };
 
-        self.render_shading_object(pixmap, &shading_obj, transform, gs, doc, clip_mask)
+        self.render_shading_object(pixmap, &shading_obj, paint)
     }
 
     /// Intersects the clip with a shading's own `/BBox` (Table 78), a temporary clip applied in
@@ -104,11 +102,14 @@ impl PageRenderer {
         &self,
         pixmap: &mut Pixmap,
         shading_obj: &Object,
-        transform: Transform,
-        gs: &GraphicsState,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        paint: ShadingPaint<'_>,
     ) -> Result<()> {
+        let ShadingPaint {
+            transform,
+            gs,
+            doc,
+            clip: clip_mask,
+        } = paint;
         let Some(shading) = shading_obj.as_dict().cloned() else {
             return Ok(());
         };

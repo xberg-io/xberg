@@ -370,7 +370,17 @@ impl PageRenderer {
                 .as_ref()
                 .filter(|_| spot_snap.is_some() || self.knockout_shape.is_some())
                 .map(Self::extract_alpha_as_coverage);
-            self.render_shading(pixmap, name, transform, &gs_clone, resources, doc, clip)?;
+            self.render_shading(
+                pixmap,
+                name,
+                resources,
+                ShadingPaint {
+                    transform,
+                    gs: &gs_clone,
+                    doc,
+                    clip,
+                },
+            )?;
             if let Some(paint) = shading_paint.filter(|_| own_colour) {
                 self.mirror_own_colour_paint_into_sidecar(&paint, backdrop_alpha.as_deref(), &gs_clone, doc);
             } else if let Some((shading, colorant)) = spot_shading {
