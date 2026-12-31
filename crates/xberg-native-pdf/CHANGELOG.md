@@ -55,6 +55,8 @@ and in the upstream project itself.
 
 ### Changed
 
+- **(pdf, breaking):** `PdfImage::with_spatial` takes `PdfImagePlacement` for its last argument.
+  Move the previous `bbox`, `rotation`, and `matrix` arguments into its `bbox`, `rotation_degrees`, and `matrix` fields.
 - **(pdf):** The `annotations`, `outline` and `structured` modules are private. Import their public types
   from the crate root.
 - **(pdf):** semantic versioning covers only the crate-root re-exports and the modules `content`, `diagnostics`, `document`, `elements`, `error`, `extractors`, `fonts`, `geometry`, `layout`, `limits`, `object`, `optional_content`, `pipeline`, `rendering`, `structure`, `text` and `xfa`. Other public modules are hidden from the documentation, and `annotation_types` and `config` are private (their items are re-exported at the root).
