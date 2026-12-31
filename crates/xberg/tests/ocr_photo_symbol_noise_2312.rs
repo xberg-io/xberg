@@ -26,12 +26,8 @@ const PNG_NOISE_BEFORE: usize = 840;
 const PDF_NOISE_BEFORE: usize = 1056;
 const PDF_PRUNED_LINES_MIN: usize = 150;
 
-/// Plain-text noise bytes remaining after pruning. The PR's Linux read retains 157 bytes.
-/// The band allows the platform variation observed before the trigram rule changed.
-const PDF_NOISE_AFTER_PLAIN_BAND: std::ops::RangeInclusive<usize> = 133..=181;
-/// Markdown escaping and reflow affect the byte count. Measured reads have 186 and 244 noise bytes.
-// Re-measured on the Tesseract 5.5.5 read; the 5.5.4 read left 180-255 bytes. ~keep
-const PDF_NOISE_AFTER_MARKDOWN_BAND: std::ops::RangeInclusive<usize> = 120..=255;
+/// Markdown escaping and reflow still fit within the measured Markdown ceiling.
+const PDF_NOISE_AFTER_MARKDOWN_MAX: usize = 255;
 
 const PROSE: &str = "The committee met on Tuesday to review the annual budget.\n\n\
 Members agreed that the library needs a new roof before winter.\n\n\
@@ -77,20 +73,28 @@ async fn photograph_png_keeps_at_most_a_quarter_of_its_symbol_noise() {
 #[tokio::test]
 async fn photograph_pdf_keeps_at_most_a_quarter_of_its_symbol_noise() {
     for format in [OutputFormat::Plain, OutputFormat::Markdown] {
-        let plain = format == OutputFormat::Plain;
-        let content = read(PHOTO_PDF, "application/pdf", format).await;
-        let noise = noise_bytes(&content);
-        assert!(noise * 4 <= PDF_NOISE_BEFORE, "{content:?}");
-        let band = if plain {
-            PDF_NOISE_AFTER_PLAIN_BAND
-        } else {
-            PDF_NOISE_AFTER_MARKDOWN_BAND
+        let markdown = format == OutputFormat::Markdown;
+        let result = document(PHOTO_PDF, "application/pdf", &config(format)).await;
+        let noise = noise_bytes(&result.content);
+        assert!(noise * 4 <= PDF_NOISE_BEFORE, "retained {noise} noise bytes");
+        if markdown {
+            assert!(
+                noise <= PDF_NOISE_AFTER_MARKDOWN_MAX,
+                "retained {noise} Markdown noise bytes"
+            );
+        }
+        assert!(result.content.trim_start().starts_with(TITLE), "{:?}", result.content);
+        let warnings = prune_warnings(&result);
+        let [warning] = warnings.as_slice() else {
+            panic!("expected one symbol-noise warning on the photographed page: {warnings:?}");
         };
-        assert!(
-            band.contains(&noise),
-            "noise bytes {noise} outside {band:?}: {content:?}"
-        );
-        assert!(content.trim_start().starts_with(TITLE), "{content:?}");
+        // Count actual pruning instead of pinning residual glyphs to one Tesseract version. ~keep
+        let removed = warning
+            .strip_prefix("Page 1: removed ")
+            .and_then(|message| message.split_once(" symbol-noise line(s)"))
+            .and_then(|(count, _)| count.parse::<usize>().ok())
+            .expect("the warning must name page 1 and the number of pruned lines");
+        assert!(removed >= PDF_PRUNED_LINES_MIN, "{removed} lines pruned");
     }
 }
 

@@ -78,6 +78,13 @@ impl Plugin for RecordingBackend {
 
 #[async_trait]
 impl OcrBackend for RecordingBackend {
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            stock_tesseract_profile: true,
+            ..Default::default()
+        }
+    }
+
     async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
         self.calls.lock().expect("calls lock").push(RecordedCall {
             tesseract_config: config.tesseract_config.clone(),
