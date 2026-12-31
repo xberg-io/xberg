@@ -310,11 +310,19 @@ fn chain_marks(mut marks: Vec<Mark>, #[cfg(test)] checked: &mut usize) -> Vec<Ro
 }
 
 fn rows_of(marks: Vec<Mark>, pictures: bool) -> Uncovered {
+    #[cfg(test)]
+    let reference = row_matching_tests::reference_when_measuring(&marks);
+    #[cfg(test)]
+    let mut checked = 0;
     let rows = chain_marks(
         marks,
         #[cfg(test)]
-        &mut 0,
+        &mut checked,
     );
+    #[cfg(test)]
+    if let Some((expected, exhaustive)) = reference {
+        row_matching_tests::record_page_comparison(&rows, &expected, checked, exhaustive);
+    }
     Uncovered {
         text_rows: rows.iter().filter(|row| row.count >= MIN_MARKS_PER_TEXT_ROW).count(),
         marks: rows
@@ -393,3 +401,6 @@ fn joining_gap(last: &Mark, mark: &Mark) -> Option<usize> {
 #[cfg(test)]
 #[path = "uncovered/row_matching_tests.rs"]
 mod row_matching_tests;
+
+#[cfg(test)]
+pub(super) use row_matching_tests::with_page_work_comparison;

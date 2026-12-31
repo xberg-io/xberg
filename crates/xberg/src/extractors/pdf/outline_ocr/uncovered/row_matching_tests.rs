@@ -1,4 +1,59 @@
 use super::*;
+use std::cell::Cell;
+
+#[derive(Default, Clone, Copy)]
+struct PageWork {
+    compared_rasters: usize,
+    marks: usize,
+    indexed: usize,
+    exhaustive: usize,
+}
+
+thread_local! {
+    static PAGE_WORK: Cell<Option<PageWork>> = const { Cell::new(None) };
+}
+
+pub(in super::super) fn with_page_work_comparison<T>(measure: impl FnOnce() -> T) -> T {
+    assert!(PAGE_WORK.replace(Some(PageWork::default())).is_none());
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            PAGE_WORK.set(None);
+        }
+    }
+    let _reset = Reset;
+    let result = measure();
+    let observed = PAGE_WORK.take().expect("active page measurement");
+    assert!(
+        observed.compared_rasters >= 2,
+        "the rendered page must compare both polarities"
+    );
+    assert!(observed.marks > 0 && observed.indexed > 0);
+    assert!(
+        observed.indexed < observed.exhaustive,
+        "the index must skip comparisons on the rendered page"
+    );
+    println!(
+        "drawn_page rasters={} marks={} exhaustive_checks={} indexed_checks={}",
+        observed.compared_rasters, observed.marks, observed.exhaustive, observed.indexed
+    );
+    result
+}
+
+pub(super) fn reference_when_measuring(marks: &[Mark]) -> Option<(Vec<Row>, usize)> {
+    PAGE_WORK.get().map(|_| exhaustive_rows(marks.to_vec()))
+}
+
+pub(super) fn record_page_comparison(rows: &[Row], expected: &[Row], indexed: usize, exhaustive: usize) {
+    assert_eq!(rows, expected);
+    assert!(indexed <= exhaustive);
+    let mut work = PAGE_WORK.get().expect("active page measurement");
+    work.compared_rasters += 1;
+    work.marks += rows.iter().map(|row| row.count).sum::<usize>();
+    work.indexed += indexed;
+    work.exhaustive += exhaustive;
+    PAGE_WORK.set(Some(work));
+}
 
 fn mark(x: usize, y: usize, width: usize, height: usize) -> Mark {
     Mark {

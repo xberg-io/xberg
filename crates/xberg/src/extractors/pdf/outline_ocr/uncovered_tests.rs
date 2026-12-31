@@ -398,7 +398,7 @@ fn a_margin_only_page_with_sparse_ink_is_still_sent() {
 #[test]
 fn a_page_with_body_text_beside_outlines_is_a_sparse_body_page() {
     let content = text_at(600, "Body line") + &outlined_rows_ops();
-    let pages = pages_of(&page_with_content(&content), "Body line");
+    let pages = super::uncovered::with_page_work_comparison(|| pages_of(&page_with_content(&content), "Body line"));
     assert_eq!(pages.sparse_body, vec![1]);
     assert!(pages.margin_only.is_empty() && pages.hidden_layer.is_empty());
 }
