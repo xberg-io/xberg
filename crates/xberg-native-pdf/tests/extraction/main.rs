@@ -42,6 +42,7 @@ mod regression_targets_and_locks;
 mod right_aligned_column_stack;
 mod rotate_orientation;
 mod rounding_word_boundaries;
+mod rtl_marked_review_5127;
 mod rtl_ocr_multiscript_regression;
 mod rtl_struct_order;
 mod rtl_tj_array_word_buffer;
