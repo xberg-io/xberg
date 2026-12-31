@@ -2318,14 +2318,16 @@ fn paint_separation_xobject(
                 name,
                 &xobj,
                 xobj_ref,
-                base_transform,
-                &state.graphics,
-                Some(&state.color),
-                color_spaces,
-                resources,
-                ctx,
-                state.clip.as_deref(),
-                target_inks,
+                SeparationImagePaint {
+                    base_transform,
+                    state,
+                    color_space: ColorSpaceCtx {
+                        color_spaces,
+                        resources,
+                        doc: ctx.doc,
+                    },
+                    target_inks,
+                },
             )?;
         } else if subtype == "Form" && ctx.form_depth < ctx.doc.limits().max_form_depth {
             ctx.count_form()?;
@@ -2832,6 +2834,13 @@ fn blit_image_plane_to_plate(
     dst.draw_pixmap(0, 0, src.as_ref(), &paint, image_transform, clip);
 }
 
+struct SeparationImagePaint<'a> {
+    base_transform: Transform,
+    state: &'a PlateState,
+    color_space: ColorSpaceCtx<'a>,
+    target_inks: &'a [&'a str],
+}
+
 /// Paint an image XObject into the separation plates.
 ///
 /// Per ISO 32000-1 §11.7.4 image samples are routed channel-by-channel to
@@ -2848,20 +2857,12 @@ fn blit_image_plane_to_plate(
 ///   the 1-bit stencil (delegates to `tint_for_ink` for spot/process logic)
 ///
 /// Out of scope, dropped silently for now: RGB/Gray images, inline images. See module-level Limitations.
-#[allow(clippy::too_many_arguments)]
 fn paint_image_to_plates(
     pixmaps: &mut [Pixmap],
     name: &str,
     xobject: &Object,
     obj_ref: Option<crate::object::ObjectRef>,
-    base_transform: Transform,
-    gs_stack: &GraphicsStateStack,
-    color_state: Option<&SeparationColorState>,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
-    ctx: &SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
+    paint: SeparationImagePaint<'_>,
 ) -> Result<()> {
     use crate::extractors::images::{ColorSpace as PdfCs, ImageData, PixelFormat, extract_image_samples_from_xobject};
 
@@ -2878,27 +2879,18 @@ fn paint_image_to_plates(
         .map(|o| matches!(o, Object::Boolean(true)))
         .unwrap_or(false);
     if is_image_mask {
-        return paint_image_mask_to_plates(
-            pixmaps,
-            name,
-            xobject,
-            obj_ref,
-            base_transform,
-            gs_stack,
-            color_state,
-            color_spaces,
-            resources,
-            ctx,
-            clip,
-            target_inks,
-        );
+        return paint_image_mask_to_plates(pixmaps, xobject, obj_ref, paint);
     }
 
     // Resolve the image's declared colour space, honouring DefaultCMYK etc. A JPEG 2000 image may
     // omit it and take the colour space from its decoded codestream (GH#1922). ~keep
+    let ColorSpaceCtx {
+        color_spaces,
+        resources,
+        doc,
+    } = paint.color_space;
     let (resolved_space, decoded_image) =
-        match resolve_image_color_space_with_decoded_fallback(xobject, obj_ref, dict, color_spaces, resources, ctx.doc)
-        {
+        match resolve_image_color_space_with_decoded_fallback(xobject, obj_ref, dict, color_spaces, resources, doc) {
             Ok(resolved) => resolved,
             Err(error) => {
                 crate::diagnostics::diag_warn!(
@@ -2933,12 +2925,8 @@ fn paint_image_to_plates(
     // entirely: that expansion is for on-screen display, and handing its RGB
     // to plate routing would misattribute every palette entry's ink.
     // (GH#1898) ~keep
-    match crate::extractors::images::decode_indexed_image_in_base_space(
-        Some(ctx.doc),
-        xobject,
-        obj_ref,
-        Some(color_spaces),
-    ) {
+    match crate::extractors::images::decode_indexed_image_in_base_space(Some(doc), xobject, obj_ref, Some(color_spaces))
+    {
         Ok(Some(indexed)) => {
             if indexed.width == 0 || indexed.height == 0 {
                 return Ok(());
@@ -2946,21 +2934,20 @@ fn paint_image_to_plates(
             route_image_samples_to_plates(
                 pixmaps,
                 dict,
-                &indexed.samples,
-                indexed.components,
-                indexed.width as usize,
-                indexed.height as usize,
-                // An Indexed image's own /Decode remaps its INDEX values
-                // (§8.9.5.2), not the base-space channels this buffer now
-                // holds, so it does not apply here -- treat it as already
-                // folded in to skip the base-channel /Decode read below. ~keep
-                true,
-                false,
+                PlateImageSamples {
+                    data: &indexed.samples,
+                    stride: indexed.components,
+                    width: indexed.width as usize,
+                    height: indexed.height as usize,
+                    // An Indexed image's own /Decode remaps its INDEX values
+                    // (§8.9.5.2), not the base-space channels this buffer now
+                    // holds, so it does not apply here -- treat it as already
+                    // folded in to skip the base-channel /Decode read below. ~keep
+                    decode_pre_applied: true,
+                    invert_gray_to_ink: false,
+                },
                 &resolved_space,
-                gs_stack,
-                base_transform,
-                clip,
-                target_inks,
+                paint,
             );
             return Ok(());
         }
@@ -2979,7 +2966,7 @@ fn paint_image_to_plates(
     let pdf_image = if let Some(image) = decoded_image {
         image
     } else {
-        match extract_image_samples_from_xobject(Some(ctx.doc), xobject, obj_ref, Some(color_spaces)) {
+        match extract_image_samples_from_xobject(Some(doc), xobject, obj_ref, Some(color_spaces)) {
             Ok(image) => image,
             Err(error) => {
                 crate::diagnostics::diag_warn!(
@@ -3084,24 +3071,31 @@ fn paint_image_to_plates(
         }
     };
     let (samples, stride, decode_pre_applied, invert_gray_to_ink) = decoded_route;
-    let _ = color_state;
 
     route_image_samples_to_plates(
         pixmaps,
         dict,
-        &samples,
-        stride,
-        w,
-        h,
-        decode_pre_applied,
-        invert_gray_to_ink,
+        PlateImageSamples {
+            data: &samples,
+            stride,
+            width: w,
+            height: h,
+            decode_pre_applied,
+            invert_gray_to_ink,
+        },
         &resolved_space,
-        gs_stack,
-        base_transform,
-        clip,
-        target_inks,
+        paint,
     );
     Ok(())
+}
+
+struct PlateImageSamples<'a> {
+    data: &'a [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+    decode_pre_applied: bool,
+    invert_gray_to_ink: bool,
 }
 
 /// Apply `/Decode` (unless the caller says it is already folded into
@@ -3112,22 +3106,21 @@ fn paint_image_to_plates(
 /// `/Indexed` base-space path (GH#1898), so both apply `/Decode` and blit
 /// identically once their samples are in the resolved colour space's own
 /// component order.
-#[allow(clippy::too_many_arguments)]
 fn route_image_samples_to_plates(
     pixmaps: &mut [Pixmap],
     dict: &HashMap<String, Object>,
-    samples: &[u8],
-    stride: usize,
-    w: usize,
-    h: usize,
-    decode_pre_applied: bool,
-    invert_gray_to_ink: bool,
+    samples: PlateImageSamples<'_>,
     resolved_space: &ResolvedSpace,
-    gs_stack: &GraphicsStateStack,
-    base_transform: Transform,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
+    paint: SeparationImagePaint<'_>,
 ) {
+    let PlateImageSamples {
+        data,
+        stride,
+        width: w,
+        height: h,
+        decode_pre_applied,
+        invert_gray_to_ink,
+    } = samples;
     let pixel_count = w * h;
 
     // §8.9.5.2: /Decode maps raw sample values into the colour space's range.
@@ -3141,17 +3134,18 @@ fn route_image_samples_to_plates(
         read_decode_array(dict, stride)
     };
 
-    let gs = gs_stack.current();
-    let transform = combine_transforms(base_transform, &gs.ctm);
+    let gs = paint.state.graphics.current();
+    let transform = combine_transforms(paint.base_transform, &gs.ctm);
+    let clip = paint.state.clip.as_deref();
 
-    for (i, &ink) in target_inks.iter().enumerate() {
+    for (i, &ink) in paint.target_inks.iter().enumerate() {
         let Some(channel_idx) = image_channel_for_ink(resolved_space, ink) else {
             continue;
         };
         if channel_idx >= stride {
             continue;
         }
-        let mut plane = extract_image_channel(samples, pixel_count, stride, channel_idx);
+        let mut plane = extract_image_channel(data, pixel_count, stride, channel_idx);
         if let Some(decode_pairs) = decode.as_ref()
             && let Some(&(dmin, dmax)) = decode_pairs.get(channel_idx)
         {
@@ -3234,20 +3228,11 @@ fn apply_decode_to_plane(plane: &mut [u8], dmin: f32, dmax: f32) {
 /// the current non-stroking graphics state, exactly as a vector fill would.
 /// Each plate's tint comes from `tint_for_ink` for the current fill colour;
 /// the stencil's alpha multiplies the paint into the destination.
-#[allow(clippy::too_many_arguments)]
 fn paint_image_mask_to_plates(
     pixmaps: &mut [Pixmap],
-    _name: &str,
     xobject: &Object,
     obj_ref: Option<crate::object::ObjectRef>,
-    base_transform: Transform,
-    gs_stack: &GraphicsStateStack,
-    color_state: Option<&SeparationColorState>,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
-    ctx: &SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
+    paint: SeparationImagePaint<'_>,
 ) -> Result<()> {
     // §8.9.6.2 ImageMask: the dict has no /ColorSpace, so the standard
     // image-extraction path rejects it. Read width/height/bpc directly from
@@ -3260,7 +3245,8 @@ fn paint_image_mask_to_plates(
     // already rejects non-positive and unbacked dimensions before allocating,
     // and resolves /Width and /Height the same way an indirect reference is
     // resolved for the non-mask image path (ISO 32000-1 §7.3.10). ~keep
-    let layout = crate::rendering::page_renderer::PageRenderer::image_mask_layout(dict, ctx.doc);
+    let doc = paint.color_space.doc;
+    let layout = crate::rendering::page_renderer::PageRenderer::image_mask_layout(dict, doc);
     let (w32, h32, _row_bytes, packed_len, _rgba_len) = match layout {
         Ok(layout) => layout,
         Err(error) => {
@@ -3274,7 +3260,7 @@ fn paint_image_mask_to_plates(
     // same way `page_renderer::render_image_mask` does. ~keep
     let resolve_int = |obj: &Object| -> Option<i64> {
         match obj.as_reference() {
-            Some(r) => ctx.doc.load_object(r).ok().and_then(|o| o.as_integer()),
+            Some(r) => doc.load_object(r).ok().and_then(|o| o.as_integer()),
             None => obj.as_integer(),
         }
     };
@@ -3291,9 +3277,9 @@ fn paint_image_mask_to_plates(
     }
 
     let packed = if let Some(r) = obj_ref {
-        ctx.doc.decode_stream_with_encryption(xobject, r)?
+        doc.decode_stream_with_encryption(xobject, r)?
     } else {
-        ctx.doc.decode_stream(xobject)?
+        doc.decode_stream(xobject)?
     };
     // Checked before expanding, because `expand_1bpc_to_8bpc` zero-pads and
     // would size the buffer from the declaration: `/Width 2147483648 /Height
@@ -3327,18 +3313,12 @@ fn paint_image_mask_to_plates(
         *byte = 255 - *byte;
     }
 
-    let gs = gs_stack.current();
-    let transform = combine_transforms(base_transform, &gs.ctm);
-    let empty = SeparationColorState::new();
-    let cs = color_state.unwrap_or(&empty);
-    let csc = ColorSpaceCtx {
-        color_spaces,
-        resources,
-        doc: ctx.doc,
-    };
+    let gs = paint.state.graphics.current();
+    let transform = combine_transforms(paint.base_transform, &gs.ctm);
+    let clip = paint.state.clip.as_deref();
 
-    for (i, &ink) in target_inks.iter().enumerate() {
-        let PaintAction::Paint(tint) = tint_for_ink(true, gs, csc, ink, cs) else {
+    for (i, &ink) in paint.target_inks.iter().enumerate() {
+        let PaintAction::Paint(tint) = tint_for_ink(true, gs, paint.color_space, ink, &paint.state.color) else {
             continue;
         };
         let gray = (tint.clamp(0.0, 1.0) * 255.0).round() as u8;
