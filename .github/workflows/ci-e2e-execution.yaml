@@ -41,25 +41,9 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Compute FFI source hash
-        id: ffi-hash
+      - name: Verify the FFI source checkout
         shell: bash
-        run: |
-          hash=$(find \
-            Cargo.toml Cargo.lock rust-toolchain.toml \
-            vendored \
-            crates/xberg \
-            crates/xberg-ffi \
-            crates/xberg-cli \
-            crates/xberg-tesseract \
-            crates/xberg-paddle-ocr \
-            -type f \
-            \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \
-               -o -name 'build.rs' -o -name '*.h' -o -name '*.c' \
-               -o -name '*.pc' -o -name 'rust-toolchain.toml' \) \
-            2>/dev/null | LC_ALL=C sort | xargs sha256sum 2>/dev/null | sha256sum | cut -d' ' -f1)
-          echo "value=$hash" >> "$GITHUB_OUTPUT"
-          echo "FFI source hash: $hash"
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Restore FFI artifacts from cache
         id: ffi-cache
@@ -73,7 +57,8 @@ jobs:
             crates/xberg-ffi/include/xberg.h
             crates/xberg-ffi/xberg-ffi.pc
             crates/xberg-ffi/cmake/
-          key: ffi-${{ matrix.target }}-${{ steps.ffi-hash.outputs.value }}-lto-${{ env.CARGO_PROFILE_RELEASE_LTO }}-cache-v3
+            target/release/xberg-e2e-ffi.receipt
+          key: ffi-${{ matrix.os }}-${{ matrix.target }}-release-lto-${{ env.CARGO_PROFILE_RELEASE_LTO }}-${{ github.sha }}-cache-v4
 
       - name: Setup Rust
         if: steps.ffi-cache.outputs.cache-hit != 'true'
@@ -100,6 +85,17 @@ jobs:
           binary-name: xberg
           extra-cargo-args: --features all
 
+      - name: Record and verify exact FFI artifacts
+        env:
+          FFI_CACHE_HIT: ${{ steps.ffi-cache.outputs.cache-hit }}
+          FFI_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          if [[ "$FFI_CACHE_HIT" != true ]]; then
+            bash scripts/e2e/ffi-artifact-receipt.sh write . "$GITHUB_SHA" "$FFI_TARGET"
+          fi
+          bash scripts/e2e/ffi-artifact-receipt.sh verify . "$GITHUB_SHA" "$FFI_TARGET"
+
       - name: Upload FFI artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -112,6 +108,7 @@ jobs:
             crates/xberg-ffi/cmake/
             target/release/xberg
             target/release/xberg.exe
+            target/release/xberg-e2e-ffi.receipt
           retention-days: 7
           if-no-files-found: error
 
@@ -214,31 +211,26 @@ jobs:
           name: ffi-${{ matrix.target }}
           path: ffi-artifacts
 
-      - name: Stage FFI artifacts
+      - name: Verify and stage FFI artifacts
+        env:
+          FFI_TARGET: ${{ matrix.target }}
         shell: bash
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash scripts/e2e/ffi-artifact-receipt.sh verify ffi-artifacts "$GITHUB_SHA" "$FFI_TARGET"
           mkdir -p target/release crates/xberg-ffi/include crates/xberg-ffi/cmake
-          if [ -d ffi-artifacts/target/release ]; then
-            cp -r ffi-artifacts/target/release/. target/release/
-          fi
-          if [ -d ffi-artifacts/crates/xberg-ffi/include ]; then
-            cp -r ffi-artifacts/crates/xberg-ffi/include/. crates/xberg-ffi/include/
-          fi
+          cp -R ffi-artifacts/target/release/. target/release/
+          cp -R ffi-artifacts/crates/xberg-ffi/include/. crates/xberg-ffi/include/
           if [ -d ffi-artifacts/crates/xberg-ffi/cmake ]; then
-            cp -r ffi-artifacts/crates/xberg-ffi/cmake/. crates/xberg-ffi/cmake/
+            cp -R ffi-artifacts/crates/xberg-ffi/cmake/. crates/xberg-ffi/cmake/
           fi
           if [ -f ffi-artifacts/crates/xberg-ffi/xberg-ffi.pc ]; then
             cp ffi-artifacts/crates/xberg-ffi/xberg-ffi.pc crates/xberg-ffi/
           fi
-          # Every matrix.target here builds the same .so, but this step runs for every
-          # lang leg including ones whose task (python/node/wasm/...) links its own native
-          # artifact and never touches this file -- absence is expected, not a failure. ~keep
-          chmod +x target/release/libxberg_ffi.so 2>/dev/null || true
+          chmod +x target/release/libxberg_ffi.so
           ls -la target/release/
-          if [ -f target/release/libxberg_ffi.so ]; then
-            sudo cp target/release/libxberg_ffi.so /usr/local/lib/
-            sudo ldconfig
-          fi
+          sudo cp target/release/libxberg_ffi.so /usr/local/lib/
+          sudo ldconfig
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
