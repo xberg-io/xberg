@@ -1650,11 +1650,8 @@ fn detect_mime_type_from_file_content(
     }
 
     let header = &header[..bytes_read];
-    let content_continues = bytes_read == MIME_SNIFF_LENGTH
-        && file
-            .metadata()
-            .ok()
-            .is_some_and(|metadata| metadata.len() > bytes_read as u64);
+    let source_len = file.metadata().map_or(bytes_read as u64, |metadata| metadata.len());
+    let content_continues = bytes_read == MIME_SNIFF_LENGTH && source_len > bytes_read as u64;
     let json_candidate = bounded_content_may_be_json(file, header, content_continues);
     let iges_head = content_continues && looks_like_iges_head(header);
     let text_head = if content_continues {
@@ -1662,24 +1659,25 @@ fn detect_mime_type_from_file_content(
     } else {
         header
     };
-    let mut from_magic = match detect_mime_type_from_bytes_with_inspection(text_head, package_inspection, limits) {
-        _ if iges_head => IGES_MIME_TYPE.to_string(),
-        Ok(detected) => detected,
-        Err(_) if json_candidate => JSON_MIME_TYPE.to_string(),
-        Err(_) => {
-            // An MS-CFB compound document (.doc/.xls/.ppt) cannot be typed from a
-            // fixed-size prefix: identifying it means following the FAT sector
-            // chain to the root directory entry, and a truncated buffer references
-            // sectors that are not present in `header` (#1590). Escape to a
-            // structure-aware read over the file the same way the ZIP branch below
-            // escapes to `detect_zip_package` for an inconclusive archive header. ~keep
-            #[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
-            if package_inspection == PackageInspection::FullArchive && header.starts_with(&OLE2_MAGIC[..]) {
-                return detect_ole2_package(&mut *file, limits);
+    let mut from_magic =
+        match detect_mime_type_from_bytes_with_inspection(text_head, source_len, package_inspection, limits) {
+            _ if iges_head => IGES_MIME_TYPE.to_string(),
+            Ok(detected) => detected,
+            Err(_) if json_candidate => JSON_MIME_TYPE.to_string(),
+            Err(_) => {
+                // An MS-CFB compound document (.doc/.xls/.ppt) cannot be typed from a
+                // fixed-size prefix: identifying it means following the FAT sector
+                // chain to the root directory entry, and a truncated buffer references
+                // sectors that are not present in `header` (#1590). Escape to a
+                // structure-aware read over the file the same way the ZIP branch below
+                // escapes to `detect_zip_package` for an inconclusive archive header. ~keep
+                #[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
+                if package_inspection == PackageInspection::FullArchive && header.starts_with(&OLE2_MAGIC[..]) {
+                    return detect_ole2_package(&mut *file, limits);
+                }
+                return None;
             }
-            return None;
-        }
-    };
+        };
     if matches!(from_magic.as_str(), PLAIN_TEXT_MIME_TYPE | OCTET_STREAM_MIME_TYPE) && json_candidate {
         from_magic = JSON_MIME_TYPE.to_string();
     }
@@ -1826,7 +1824,12 @@ pub fn detect_mime_type_from_bytes(content: &[u8]) -> Result<String> {
 
 /// [`detect_mime_type_from_bytes`] with the caller's limits on what package inspection may open.
 pub(crate) fn detect_mime_type_from_bytes_with_limits(content: &[u8], limits: &SecurityLimits) -> Result<String> {
-    let detected = detect_mime_type_from_bytes_with_inspection(content, PackageInspection::FullArchive, limits)?;
+    let detected = detect_mime_type_from_bytes_with_inspection(
+        content,
+        content.len() as u64,
+        PackageInspection::FullArchive,
+        limits,
+    )?;
     Ok(canonical_mime_type(&detected).map_or(detected, str::to_string))
 }
 
@@ -2292,30 +2295,89 @@ fn looks_like_mbox(content: &[u8]) -> bool {
 }
 
 #[cfg(feature = "image-encode")]
-fn sniff_netpbm_mime(content: &[u8]) -> Option<&'static str> {
+fn netpbm_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
+}
+
+#[cfg(feature = "image-encode")]
+fn netpbm_ascii_raster_matches(raster: &[u8], samples: u64, max: u32, bitmap: bool, complete: bool) -> bool {
+    if bitmap {
+        let mut count = 0;
+        for byte in raster.iter().copied().filter(|byte| !netpbm_space(*byte)) {
+            if !matches!(byte, b'0' | b'1') {
+                return false;
+            }
+            count += 1;
+        }
+        return count == samples || (!complete && count < samples);
+    }
+
+    let mut count = 0;
+    for sample in raster
+        .split(|byte| netpbm_space(*byte))
+        .filter(|sample| !sample.is_empty())
+    {
+        let value = sample.iter().try_fold(0_u32, |value, byte| {
+            let digit = u32::from(byte.checked_sub(b'0')?);
+            (digit <= 9).then_some(())?;
+            value.checked_mul(10)?.checked_add(digit)
+        });
+        if value.is_none_or(|value| value > max) {
+            return false;
+        }
+        count += 1;
+    }
+    count == samples || (!complete && count < samples)
+}
+
+#[cfg(feature = "image-encode")]
+fn sniff_netpbm_mime(content: &[u8], source_len: u64) -> Option<&'static str> {
+    use image::ImageDecoder;
     use image::codecs::pnm::{PnmDecoder, PnmSubtype, SampleEncoding};
 
-    if !matches!(content, [b'P', b'1'..=b'7', space, ..] if space.is_ascii_whitespace()) {
+    if !matches!(content, [b'P', b'1'..=b'7', space, ..] if netpbm_space(*space)) {
         return None;
     }
     let head = &content[..content.len().min(MIME_SNIFF_LENGTH)];
-    let (raster, header) = PnmDecoder::new(head).ok()?.into_inner();
-    if header.width() == 0 || header.height() == 0 {
+    let decoder = PnmDecoder::new(head).ok()?;
+    let color = decoder.color_type();
+    let (raster, header) = decoder.into_inner();
+    let width = u64::from(header.width());
+    let height = u64::from(header.height());
+    if width == 0 || height == 0 {
         return None;
     }
+
     let subtype = header.subtype();
-    // A numeric preamble can open a prose file. For ASCII Netpbm, require the start of
-    // the raster to look like a sample if it is visible within the sniffed prefix. ~keep
-    let sample = if subtype.sample_encoding() == SampleEncoding::Ascii {
-        raster.trim_ascii_start().first().copied()
+    let bitmap = matches!(subtype, PnmSubtype::Bitmap(_));
+    let plausible = if subtype.sample_encoding() == SampleEncoding::Ascii {
+        let samples = width
+            .checked_mul(height)?
+            .checked_mul(u64::from(color.channel_count()))?;
+        netpbm_ascii_raster_matches(
+            raster,
+            samples,
+            header.maximal_sample(),
+            bitmap,
+            source_len == head.len() as u64,
+        )
     } else {
-        raster.first().copied()
+        let row_bytes = if bitmap {
+            width.div_ceil(8)
+        } else {
+            width.checked_mul(u64::from(color.bytes_per_pixel()))?
+        };
+        let raster_bytes = row_bytes.checked_mul(height)?;
+        let header_bytes = (head.len() - raster.len()) as u64;
+        let available = source_len.checked_sub(header_bytes)?;
+        if source_len == head.len() as u64 {
+            available == raster_bytes
+        } else {
+            available >= raster_bytes
+        }
     };
-    match (subtype, sample) {
-        (PnmSubtype::Bitmap(SampleEncoding::Ascii), Some(byte)) if !matches!(byte, b'0' | b'1') => return None,
-        (_, Some(byte)) if subtype.sample_encoding() == SampleEncoding::Ascii && !byte.is_ascii_digit() => return None,
-        (_, None) if head.len() < MIME_SNIFF_LENGTH => return None,
-        _ => {}
+    if !plausible {
+        return None;
     }
     Some(match subtype {
         PnmSubtype::Bitmap(_) => "image/x-portable-bitmap",
@@ -2327,6 +2389,7 @@ fn sniff_netpbm_mime(content: &[u8]) -> Option<&'static str> {
 
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
+    _source_len: u64,
     package_inspection: PackageInspection,
     limits: &SecurityLimits,
 ) -> Result<String> {
@@ -2425,7 +2488,7 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
 
     #[cfg(feature = "image-encode")]
-    if let Some(mime) = sniff_netpbm_mime(content) {
+    if let Some(mime) = sniff_netpbm_mime(content, _source_len) {
         return Ok(mime.to_string());
     }
 
@@ -4988,6 +5051,62 @@ mod tests {
                     .unwrap();
             assert_eq!(by_path, expected, "path with filename {name}");
             assert_eq!(by_bytes, expected, "bytes with filename {name}");
+        }
+    }
+
+    #[cfg(feature = "image-encode")]
+    #[test]
+    fn prefer_content_requires_bounded_netpbm_raster_evidence() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let limits = SecurityLimits::default();
+        let mut large_binary = b"P6\n40 40\n255\n".to_vec();
+        large_binary.extend(vec![b'X'; 4_800]);
+        let truncated_binary = &large_binary[..large_binary.len() - 600];
+        let mut large_ascii = b"P2\n40 40\n255\n".to_vec();
+        large_ascii.extend(b"100 ".repeat(1_600));
+        for (content, expected) in [
+            (b"P6 40 30 255\nRegional notice.\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P1 2 1\n1 Regional notice.\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P2 2 1 255\n1 256\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P3 1 1 255\n1 2\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P1\n2 1\n01\n".as_slice(), "image/x-portable-bitmap"),
+            (b"P2\n2 1\n255\n1 2".as_slice(), "image/x-portable-graymap"),
+            (b"P3\n1 1\n255\n1 2 3\n".as_slice(), "image/x-portable-pixmap"),
+            (b"P4\n2 1\n@".as_slice(), "image/x-portable-bitmap"),
+            (b"P5\n1 1\n256\n\x00\xff".as_slice(), "image/x-portable-graymap"),
+            (b"P6\n1 1\n255\nABC".as_slice(), "image/x-portable-pixmap"),
+            (
+                b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\nABCD".as_slice(),
+                "image/x-portable-anymap",
+            ),
+            (b"P6\n1 1\n255\nABCD".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (truncated_binary, PLAIN_TEXT_MIME_TYPE),
+            (large_binary.as_slice(), "image/x-portable-pixmap"),
+            (large_ascii.as_slice(), "image/x-portable-graymap"),
+        ] {
+            for name in ["notice.doc", "notice.txt"] {
+                let path = dir.path().join(name);
+                std::fs::write(&path, content).unwrap();
+                for (declared, policy, want) in [
+                    (None, MimeDetectionPolicy::PreferContent, expected),
+                    (Some(PDF_MIME_TYPE), MimeDetectionPolicy::PreferContent, PDF_MIME_TYPE),
+                    (Some(PDF_MIME_TYPE), MimeDetectionPolicy::TrustExtension, PDF_MIME_TYPE),
+                ] {
+                    let mut file = File::open(&path).unwrap();
+                    assert_eq!(
+                        detect_or_validate_file(&path, &mut file, declared, policy, &limits).unwrap(),
+                        want,
+                        "path {name} with expected content MIME {expected}"
+                    );
+                    assert_eq!(
+                        detect_or_validate_bytes(content, Some(name), declared, policy, &limits).unwrap(),
+                        want,
+                        "bytes {name} with expected content MIME {expected}"
+                    );
+                }
+            }
         }
     }
 
