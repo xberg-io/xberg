@@ -1767,6 +1767,7 @@ mod outlined_pages_tests {
             testing::limit_next(MAX_PAGE_WORK, MAX_PAGE_WORK);
             let work = AddedPageWork::of_document();
             work.open(3);
+            assert!(work.check(1, || true));
             assert!(work.check(2, || true));
             let reading = work.read(&[3]);
             assert_eq!(work.start_batch(&[2]), [2]);
@@ -1775,7 +1776,10 @@ mod outlined_pages_tests {
             let stopped = reading.stopped();
             assert_eq!(stopped, [3]);
 
-            let mut outlined = OutlinedPages::default();
+            let mut outlined = OutlinedPages {
+                uncovered: vec![2],
+                ..Default::default()
+            };
             outlined.leave_out(&stopped);
             let mut config = ExtractionConfig {
                 output_format: format,
@@ -1845,6 +1849,7 @@ mod outlined_pages_tests {
             )
             .unwrap();
             assert_eq!(routed.1, ExtractionMethod::Native);
+            let recorded = work.events().len();
             let mut reads = probe_rejected_selected_layers(&route, &routing, &text, &[], &[2, 3])
                 .await
                 .unwrap();
@@ -1855,6 +1860,12 @@ mod outlined_pages_tests {
             assert!(
                 !reads.pages.contains_key(&3),
                 "a stopped page must have no later accepted stock hidden-layer read"
+            );
+            assert!(
+                work.events()[recorded..]
+                    .iter()
+                    .any(|event| matches!(event, testing::Event::Render(1, units) if *units > 0)),
+                "the eligible uncovered sibling must charge its terminal stock render to the work budget"
             );
             reads.pages.insert(3, "stale hidden read".into());
             for (page, label, dpi, words) in [(2, "completed scan", 300, 30), (3, "stopped scan", 200, 20)] {
