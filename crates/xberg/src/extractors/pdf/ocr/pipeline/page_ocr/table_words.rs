@@ -7,6 +7,9 @@
 //! read, so both prints stay. When the places do not say which words of the tables are one word of
 //! the read, the tables stay. ~keep
 
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap};
+
 use crate::types::internal::table_grid::TableGridSidecar;
 use crate::types::{OcrCellWord, OcrTableRead, Table};
 
@@ -94,6 +97,14 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
     let widest: Vec<usize> = rows.iter().map(|row| row.iter().copied().max().unwrap_or(0)).collect();
     let reads: Vec<Option<&OcrTableRead>> = tables.iter().map(|table| table.ocr_read.0.as_deref()).collect();
     let numbers = numbers_of_words(tables);
+    let cell_positions: Vec<_> = (0..tables.len()).map(|_| OnceCell::new()).collect();
+    let cells_of = |index: usize| {
+        cell_positions[index].get_or_init(|| {
+            reads[index].map_or_else(HashMap::new, |read| {
+                word_cells(&tables[index].cells, &read.cell_words, &numbers[index])
+            })
+        })
+    };
     let can_leave = |index: usize| {
         reads[index].filter(|read| {
             read.cell_words_complete && !read.cell_words.is_empty() && numbers[index].iter().all(Option::is_some)
@@ -120,9 +131,12 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
             let holds_its_words = |other: usize| {
                 decided[other]
                     && tables[other].page_number == tables[index].page_number
-                    && ((filled[other] > filled[index] && widest[other] >= widest[index])
-                        || same_cells(&tables[other], &tables[index]))
                     && numbers[index].iter().all(|number| numbers[other].contains(number))
+                    && ((filled[other] > filled[index]
+                        && widest[other] >= widest[index]
+                        && cells_of(index).len() == numbers[index].len()
+                        && refines_cells(cells_of(index), cells_of(other)))
+                        || same_cells(&tables[other], &tables[index]))
             };
             let of_the_other_builder = |other: usize| {
                 reads[other].is_some_and(|holder| holder.layout_words.is_some() != read.layout_words.is_some())
@@ -154,6 +168,85 @@ fn same_cells(one: &Table, other: &Table) -> bool {
             .collect()
     };
     printed(one) == printed(other)
+}
+
+type CellPosition = (usize, usize);
+
+/// A flat read proves a word's cell when all matching printed copies are accounted
+/// for, and all belong to that one cell. Repetition within a cell is unambiguous. ~keep
+fn word_cells(cells: &[Vec<String>], words: &[OcrCellWord], numbers: &[Option<usize>]) -> HashMap<usize, CellPosition> {
+    let mut printed = HashMap::<&str, (Option<CellPosition>, usize)>::new();
+    for (row, cells) in cells.iter().enumerate() {
+        for (column, cell) in cells.iter().enumerate() {
+            for text in cell.split_whitespace() {
+                let position = Some((row, column));
+                let (owner, copies) = printed.entry(text).or_insert((position, 0));
+                if *owner != position {
+                    *owner = None;
+                }
+                *copies += 1;
+            }
+        }
+    }
+    let mut observed = HashMap::<&str, usize>::new();
+    for word in words {
+        *observed.entry(&word.text).or_default() += 1;
+    }
+    words
+        .iter()
+        .zip(numbers)
+        .filter_map(|(word, number)| {
+            let (owner, copies) = printed.get(word.text.as_str())?;
+            if observed.get(word.text.as_str()) != Some(copies) {
+                return None;
+            }
+            Some(((*number)?, (*owner)?))
+        })
+        .collect()
+}
+
+/// Map each source row to a distinct holder row in order. A source cell can
+/// split over multiple columns, but different source columns must occupy distinct,
+/// ordered ranges across the whole table to preserve heading-to-value associations. ~keep
+fn refines_cells(source: &HashMap<usize, CellPosition>, holder: &HashMap<usize, CellPosition>) -> bool {
+    let mut mapped = BTreeMap::<CellPosition, (usize, usize, usize)>::new();
+    for (word, cell) in source {
+        let Some(&(row, column)) = holder.get(word) else {
+            return false;
+        };
+        let (cell_row, left, right) = mapped.entry(*cell).or_insert((row, column, column));
+        if *cell_row != row {
+            return false;
+        }
+        *left = (*left).min(column);
+        *right = (*right).max(column);
+    }
+
+    let mut previous_row = None;
+    let mut columns = BTreeMap::<usize, (usize, usize)>::new();
+    for ((source_row, source_column), (row, left, right)) in mapped {
+        if let Some((previous_source_row, previous_holder_row)) = previous_row {
+            let ordered = if source_row == previous_source_row {
+                row == previous_holder_row
+            } else {
+                row > previous_holder_row
+            };
+            if !ordered {
+                return false;
+            }
+        }
+        previous_row = Some((source_row, row));
+        let (column_left, column_right) = columns.entry(source_column).or_insert((left, right));
+        *column_left = (*column_left).min(left);
+        *column_right = (*column_right).max(right);
+    }
+
+    let mut previous_right = None;
+    columns.into_values().all(|(left, right)| {
+        let ordered = previous_right.is_none_or(|previous| left > previous);
+        previous_right = Some(right);
+        ordered
+    })
 }
 
 /// The number of each word in the record of each table, by table and by place in the record. Two
@@ -354,11 +447,20 @@ mod tests {
 
     #[test]
     fn a_value_at_two_places_of_the_page_is_two_words() {
-        // The page prints `12` in two cells and in the total. The layout table holds two of them.
-        let engine = [word("12", 1, 1), word("12", 1, 2), word("12", 1, 3)];
+        let repeated = [word("12", 1, 1), word("12", 1, 2)];
+        let total = word("Total", 2, 1);
+        let mut tables = vec![
+            table_of_rows(1, false, &[&[&repeated, from_ref(&total)]]),
+            table_of_rows(2, true, &[&[&repeated]]),
+        ];
+        drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+        assert_eq!(ids(&tables), [("table-1", 2)]);
+
+        // Separate cells with identical text have no unique owners in the flat read.
+        let engine = [repeated[0].clone(), repeated[1].clone(), word("12", 1, 3)];
         let mut tables = vec![table(1, false, true, &engine), table(2, true, true, &engine[..2])];
         drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
-        assert_eq!(ids(&tables), [("table-1", 3)]);
+        assert_eq!(ids(&tables), [("table-1", 3), ("table-2", 2)]);
 
         // The same value at another place is not held.
         let elsewhere = [word("12", 1, 1), word("12", 7, 7)];
@@ -891,6 +993,92 @@ mod tests {
     }
 
     #[test]
+    fn more_filled_cells_do_not_prove_a_value_still_belongs_to_its_row() {
+        let north = word("North", 1, 1);
+        let district = word("District", 2, 1);
+        let south = word("South", 1, 2);
+        let north_value = word("125", 3, 1);
+        let south_value = word("250", 3, 2);
+        let engine = table_of_rows(
+            1,
+            false,
+            &[
+                &[&[north.clone(), district.clone()], from_ref(&north_value)],
+                &[from_ref(&south), from_ref(&south_value)],
+            ],
+        );
+        let layout = |first_value: &OcrCellWord, second_value: &OcrCellWord| {
+            table_of_rows(
+                2,
+                true,
+                &[
+                    &[from_ref(&north), from_ref(&district), from_ref(first_value)],
+                    &[from_ref(&south), &[], from_ref(second_value)],
+                ],
+            )
+        };
+
+        // The layout can split an existing label across cells while keeping each value with its
+        // original row. Seeing the same literal value somewhere else on the page is insufficient.
+        let matched = layout(&north_value, &south_value);
+        assert_eq!(tables_held_by_another(&[engine.clone(), matched]), [true, false]);
+        let moved = layout(&word("125", 3, 3), &south_value);
+        assert_eq!(tables_held_by_another(&[engine.clone(), moved]), [false, false]);
+
+        // Reassign both original, positioned values to each other's labels. Word coverage is
+        // unchanged, but dropping the engine would lose its distinct row/value associations.
+        let reassigned = layout(&south_value, &north_value);
+        assert_eq!(tables_held_by_another(&[engine, reassigned]), [false, false]);
+    }
+
+    #[test]
+    fn finer_cells_cannot_swap_values_between_columns_in_either_table_order() {
+        let label = [word("North", 1, 1), word("District", 2, 1)];
+        let count = word("125", 3, 1);
+        let rate = word("250", 4, 1);
+        let source = table_of_rows(1, false, &[&[&label, from_ref(&count), from_ref(&rate)]]);
+        for (values, stays) in [([&count, &rate], false), ([&rate, &count], true)] {
+            let holder = table_of_rows(
+                2,
+                true,
+                &[&[
+                    from_ref(&label[0]),
+                    from_ref(&label[1]),
+                    from_ref(values[0]),
+                    from_ref(values[1]),
+                ]],
+            );
+            assert_eq!(
+                tables_held_by_another(&[source.clone(), holder.clone()]),
+                [!stays, false]
+            );
+            assert_eq!(tables_held_by_another(&[holder, source.clone()]), [false, !stays]);
+        }
+    }
+
+    #[test]
+    fn finer_cells_cannot_move_a_value_under_another_columns_heading() {
+        let heading = [word("District", 1, 1), word("name", 2, 1)];
+        let total = word("Total", 3, 1);
+        let label = word("North", 1, 2);
+        let count = word("125", 3, 2);
+        let source = table_of_rows(
+            1,
+            false,
+            &[&[&heading, from_ref(&total)], &[from_ref(&label), from_ref(&count)]],
+        );
+        let holder = table_of_rows(
+            2,
+            true,
+            &[
+                &[from_ref(&heading[0]), from_ref(&heading[1]), from_ref(&total)],
+                &[from_ref(&label), from_ref(&count), &[]],
+            ],
+        );
+        assert_eq!(tables_held_by_another(&[source, holder]), [false, false]);
+    }
+
+    #[test]
     fn a_table_stays_when_the_table_that_holds_its_words_has_no_row_as_wide_as_its_widest_row() {
         let (code, name, size, value) = (
             word("Code", 1, 1),
@@ -913,7 +1101,7 @@ mod tests {
     }
 
     #[test]
-    fn a_table_leaves_for_a_table_with_a_wider_row_or_with_a_row_as_wide() {
+    fn a_table_leaves_for_a_row_preserving_subset_but_not_for_joined_rows() {
         let (code, name, size, value) = (
             word("Code", 1, 1),
             word("Name", 2, 1),
@@ -930,7 +1118,7 @@ mod tests {
             &[from_ref(&size), from_ref(&value)],
             &[from_ref(&more)],
         ];
-        for holder in [wide, as_wide] {
+        for (holder, expected_count) in [(wide, 2), (as_wide, 1)] {
             let of_the_engine = table_of_rows(
                 1,
                 false,
@@ -941,8 +1129,8 @@ mod tests {
             );
             let mut tables = vec![of_the_engine, table_of_rows(2, true, holder)];
             drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
-            assert_eq!(tables.len(), 1);
-            assert_eq!(tables[0].cells.len(), holder.len());
+            assert_eq!(tables.len(), expected_count);
+            assert_eq!(tables.last().unwrap().cells.len(), holder.len());
         }
     }
 
