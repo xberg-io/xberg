@@ -57,3 +57,92 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  pdf-ocr-regression-green:
+    name: Exact OCR regression and no-Paddle coverage
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5990-ocr-regression-green'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      XBERG_REQUIRE_TESSDATA: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          submodules: recursive
+
+      - name: Verify the exact signed product projection
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD^)" = c3c74b736aec2cc8898ec0feed9f981c52537824
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 71dc24ddd682ab9269244158ab815153f8bf5bb3
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-feature-test-no-paddle-pdf
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Setup Tesseract cache
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: feature-test-no-paddle-pdf
+
+      - name: Check all eight OCR regressions in the issue feature profile
+        id: regression-tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          features=quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,api
+          required=(
+            the_retry_of_a_scan_page_takes_the_scan_page_settings
+            the_retry_of_a_scan_page_keeps_the_callers_psm
+            the_retry_of_a_scan_page_keeps_the_callers_preprocessing
+            a_scan_the_whole_read_read_blank_does_not_drop_the_retry_nor_warn_of_an_unread_page
+            a_retry_failure_unrecovered_on_a_page_the_whole_read_read_drops_the_retry_for_the_whole_read
+            should_replace_stale_native_pages_after_actual_document_ocr
+            test_ocr_embedded_image_retry_text_survives_a_retry_table
+            photograph_pdf_keeps_at_most_a_quarter_of_its_symbol_noise
+          )
+          test "${#required[@]}" -eq 8
+          log="$RUNNER_TEMP/5990-ocr-regression.log"
+
+          cargo test --locked --no-fail-fast -p xberg --no-default-features --features "$features" \
+            --test gh1907_xobject_retry_scan_page_settings --test pdf_marked_page_retry_fallback_2833 \
+            --test pdf_annotation_only_fallback --test ocr_content_integrity --test ocr_photo_symbol_noise_2312 \
+            -- --exact "${required[@]}" 2>&1 | tee "$log"
+
+          for name in "${required[@]}"; do
+            test "$(grep -Fxc "test $name ... ok" "$log")" -eq 1
+          done
+          passed="$(awk '/^test result: ok\./ { total += $4 } END { print total + 0 }' "$log")"
+          test "$passed" -eq "${#required[@]}"
+          echo "::notice::All $passed exact OCR regressions passed."
+
+      - name: Run the existing no-Paddle feature leg
+        if: ${{ !cancelled() && (steps.regression-tests.outcome == 'success' || steps.regression-tests.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          log="$RUNNER_TEMP/5990-no-paddle-pdf.log"
+          bash scripts/ci/rust/run-feature-test-leg.sh no-paddle-pdf 2>&1 | tee "$log"
+          grep -Fx 'no-paddle-pdf: 3 required tests passed' "$log"
