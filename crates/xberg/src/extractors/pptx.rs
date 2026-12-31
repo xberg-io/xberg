@@ -179,7 +179,10 @@ impl PptxExtractor {
                     }
                     crate::extraction::pptx::PptxInternalSlideElement::Title(title) => {
                         saw_title = true;
-                        Self::push_title(&mut builder, title, slide.slide_number, &math_context, budget)?;
+                        Self::push_text_element(&mut builder, title, slide.slide_number, &math_context, true, budget)?;
+                    }
+                    crate::extraction::pptx::PptxInternalSlideElement::Paragraph(text) => {
+                        Self::push_text_element(&mut builder, text, slide.slide_number, &math_context, false, budget)?;
                     }
                     crate::extraction::pptx::PptxInternalSlideElement::Text(text) => {
                         budget.step()?;
@@ -255,20 +258,35 @@ impl PptxExtractor {
         Ok(())
     }
 
-    fn push_title(
+    /// Emit one title placeholder or source paragraph. Process math one line
+    /// at a time so the authored line breaks stay in the text element.
+    fn push_text_element(
         builder: &mut InternalDocumentBuilder,
-        title: &str,
+        text: &str,
         slide_num: u32,
         context: &PptxMathContext<'_>,
+        heading: bool,
         budget: &mut SecurityBudget,
     ) -> Result<()> {
-        budget.step()?;
-        let (title, formulas) = Self::split_line_math(title, context.forms, context.formulas, context.plain_output);
-        Self::push_line_formulas(builder, &formulas, slide_num, budget)?;
-        let title = title.trim();
-        if !title.is_empty() {
-            budget.account_text(title.len())?;
-            builder.push_heading(2, title, Some(slide_num), None);
+        let mut rendered = String::new();
+        for (index, line) in text.trim().split('\n').enumerate() {
+            budget.step()?;
+            let (line, formulas) = Self::split_line_math(line, context.forms, context.formulas, context.plain_output);
+            Self::push_line_formulas(builder, &formulas, slide_num, budget)?;
+            if index != 0 {
+                rendered.push('\n');
+            }
+            rendered.push_str(&line);
+        }
+        let text = rendered.trim();
+        if text.is_empty() {
+            return Ok(());
+        }
+        budget.account_text(text.len())?;
+        if heading {
+            builder.push_heading(2, text, Some(slide_num), None);
+        } else {
+            builder.push_paragraph(text, vec![], Some(slide_num), None);
         }
         Ok(())
     }
@@ -1147,6 +1165,63 @@ mod tests {
                 ]
             );
             assert!(document.tables.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn should_keep_title_and_body_line_breaks_with_their_source_paragraphs() {
+        use crate::core::config::{ExtractionConfig, OutputFormat};
+        use crate::plugins::InternalDocumentExtractor;
+
+        let title = r#"<p:sp>
+            <p:nvSpPr><p:cNvPr id="1" name="Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+            <p:txBody>
+                <a:p><a:r><a:t>First</a:t></a:r><a:br/><a:r><a:t>Second</a:t></a:r></a:p>
+                <a:p><a:r><a:t>Third</a:t></a:r></a:p>
+            </p:txBody>
+        </p:sp>"#;
+        let body = r#"<p:sp><p:txBody>
+            <a:p><a:r><a:rPr b="1"/><a:t>Short</a:t></a:r><a:br/><a:r><a:t>body</a:t></a:r></a:p>
+            <a:p><a:r><a:t>Last paragraph</a:t></a:r></a:p>
+        </p:txBody></p:sp>"#;
+        for title_xml in ["", title] {
+            let slide_xml = format!(
+                r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+                <p:cSld><p:spTree>{title_xml}{body}</p:spTree></p:cSld>
+                </p:sld>"#,
+            );
+            let pptx = crate::extraction::pptx::tests::build_single_slide_pptx(&slide_xml, None, &[]);
+            for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+                let expected_body = if output_format == OutputFormat::Plain {
+                    "Short\nbody"
+                } else {
+                    "**Short**\nbody"
+                };
+                let config = ExtractionConfig {
+                    output_format,
+                    ..Default::default()
+                };
+                let document = PptxExtractor::new()
+                    .extract_content(
+                        &pptx,
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        &config,
+                    )
+                    .await
+                    .expect("PPTX should extract");
+                let elements: Vec<_> = document
+                    .elements
+                    .iter()
+                    .filter(|e| matches!(e.kind.discriminant(), "heading" | "paragraph"))
+                    .map(|e| (e.kind.discriminant(), e.text.as_str()))
+                    .collect();
+                let mut expected = vec![("paragraph", expected_body), ("paragraph", "Last paragraph")];
+                if !title_xml.is_empty() {
+                    expected.insert(0, ("heading", "First\nSecond\nThird"));
+                }
+                assert_eq!(elements, expected);
+            }
         }
     }
 

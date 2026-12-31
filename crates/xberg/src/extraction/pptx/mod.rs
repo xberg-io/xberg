@@ -125,9 +125,11 @@ pub(crate) struct PptxListLine {
 }
 
 pub(crate) enum PptxInternalSlideElement {
-    /// The slide's title, on one line.
+    /// The slide's title placeholder, including authored line breaks.
     Title(String),
-    /// The text of one shape; each non-blank line is a paragraph.
+    /// One source paragraph, including authored line breaks.
+    Paragraph(String),
+    /// Flattened chart or diagram text; each non-blank line is a paragraph.
     Text(String),
     /// The paragraphs of one list shape.
     List(Vec<PptxListLine>),

@@ -92,8 +92,19 @@ impl Run {
 #[derive(Debug, Clone)]
 pub(super) struct TextElement {
     pub(super) runs: Vec<Run>,
+    pub(super) paragraph_ends: Vec<usize>,
     /// Whether this text element comes from a title placeholder shape.
     pub(super) is_title: bool,
+}
+
+impl TextElement {
+    fn paragraphs(&self) -> impl Iterator<Item = &[Run]> {
+        self.paragraph_ends.iter().scan(0, |start, &end| {
+            let runs = &self.runs[*start..end];
+            *start = end;
+            Some(runs)
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -309,13 +320,25 @@ impl Slide {
         })
     }
 
+    fn render_runs(runs: &[Run], config: &ParserConfig) -> String {
+        let extract_fn: fn(&Run) -> String = if config.plain { Run::extract } else { Run::render_as_md };
+        join_runs_with_spacing(runs, extract_fn)
+    }
+
+    fn render_paragraph(runs: &[Run], config: &ParserConfig) -> String {
+        let mut text = Self::render_runs(runs, config);
+        // The parser included one separator for the flat view. The typed
+        // paragraph already carries that boundary.
+        if text.ends_with('\n') {
+            text.pop();
+        }
+        text
+    }
+
     fn render_text_markdown(builder: &mut ContentBuilder, text: &TextElement, config: &ParserConfig) {
-        let text_content: String = if config.plain {
-            join_runs_with_spacing(&text.runs, Run::extract)
-        } else {
-            join_runs_with_spacing(&text.runs, Run::render_as_md)
-        };
-        builder.add_text(&text_content);
+        for paragraph in text.paragraphs() {
+            builder.add_text(&Self::render_paragraph(paragraph, config));
+        }
     }
 
     fn render_table_markdown(builder: &mut ContentBuilder, table: &TableElement, config: &ParserConfig) {
@@ -397,35 +420,12 @@ impl Slide {
         }
     }
 
-    /// Find the element index `to_markdown` should render as the slide's
-    /// title: the first explicitly-marked title with non-empty text, or
-    /// (failing that) the first short (<100 char) text element.
-    fn find_markdown_title_index(elements: &[SlideElement], element_indices: &[usize]) -> Option<usize> {
-        element_indices
-            .iter()
-            .find_map(|&idx| {
-                if let SlideElement::Text(text, _) = &elements[idx]
-                    && text.is_title
-                {
-                    let plain = join_runs_with_spacing(&text.runs, Run::extract);
-                    if !plain.trim().is_empty() {
-                        return Some(idx);
-                    }
-                }
-                None
-            })
-            .or_else(|| {
-                element_indices.iter().find_map(|&idx| {
-                    if let SlideElement::Text(text, _) = &elements[idx] {
-                        let plain = join_runs_with_spacing(&text.runs, Run::extract);
-                        let normalized = plain.replace('\n', " ");
-                        if normalized.len() < 100 && !normalized.trim().is_empty() {
-                            return Some(idx);
-                        }
-                    }
-                    None
-                })
-            })
+    /// The first nonempty title placeholder in reading order.
+    fn title_index(&self, element_indices: &[usize]) -> Option<usize> {
+        element_indices.iter().copied().find(|&idx| {
+            matches!(&self.elements[idx], SlideElement::Text(text, _)
+                if text.is_title && !join_runs_with_spacing(&text.runs, Run::extract).trim().is_empty())
+        })
     }
 
     pub(super) fn to_markdown(&self, config: &ParserConfig) -> String {
@@ -437,18 +437,12 @@ impl Slide {
 
         let element_indices = reading_order(&self.elements);
 
-        let title_idx = Self::find_markdown_title_index(&self.elements, &element_indices);
+        let title_idx = self.title_index(&element_indices);
 
         if let Some(tidx) = title_idx
             && let SlideElement::Text(text, _) = &self.elements[tidx]
         {
-            let text_content: String = if config.plain {
-                join_runs_with_spacing(&text.runs, Run::extract)
-            } else {
-                join_runs_with_spacing(&text.runs, Run::render_as_md)
-            };
-            let normalized = text_content.replace('\n', " ");
-            builder.add_title(normalized.trim());
+            builder.add_title(&Self::render_runs(&text.runs, config));
         }
 
         for &idx in &element_indices {
@@ -493,18 +487,13 @@ impl Slide {
     ) -> Vec<PptxInternalSlideElement> {
         let element_indices = reading_order(&self.elements);
 
-        let title_idx = Self::find_markdown_title_index(&self.elements, &element_indices);
+        let title_idx = self.title_index(&element_indices);
         let mut internal_elements = Vec::with_capacity(element_indices.len());
 
         if let Some(tidx) = title_idx
             && let SlideElement::Text(text, _) = &self.elements[tidx]
         {
-            let text_content = if config.plain {
-                join_runs_with_spacing(&text.runs, Run::extract)
-            } else {
-                join_runs_with_spacing(&text.runs, Run::render_as_md)
-            };
-            let title = text_content.replace('\n', " ").trim().to_string();
+            let title = Self::render_runs(&text.runs, config).trim().to_string();
             if !title.is_empty() {
                 internal_elements.push(PptxInternalSlideElement::Title(title));
             }
@@ -531,8 +520,11 @@ impl Slide {
 
             let text = match &self.elements[idx] {
                 SlideElement::Text(text, _) => {
-                    let extract_fn: fn(&Run) -> String = if config.plain { Run::extract } else { Run::render_as_md };
-                    Some(join_runs_with_spacing(&text.runs, extract_fn))
+                    internal_elements.extend(text.paragraphs().filter_map(|runs| {
+                        let paragraph = Self::render_paragraph(runs, config);
+                        (!paragraph.trim().is_empty()).then_some(PptxInternalSlideElement::Paragraph(paragraph))
+                    }));
+                    None
                 }
                 SlideElement::Table(table, _) => {
                     internal_elements.push(PptxInternalSlideElement::Table {

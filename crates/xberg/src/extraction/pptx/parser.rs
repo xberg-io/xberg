@@ -121,7 +121,17 @@ fn flattened_text(node: &Node) -> Option<SlideElement> {
         }
     }
     push_flattened_run(&mut runs, &mut text);
-    (!runs.is_empty()).then(|| SlideElement::Text(TextElement { runs, is_title: false }, extract_position(node)))
+    (!runs.is_empty()).then(|| {
+        let paragraph_ends = (1..=runs.len()).collect();
+        SlideElement::Text(
+            TextElement {
+                runs,
+                paragraph_ends,
+                is_title: false,
+            },
+            extract_position(node),
+        )
+    })
 }
 
 /// Move the text collected so far into `runs` as one line, leaving `text` empty.
@@ -296,15 +306,21 @@ fn parse_sp(sp_node: &Node) -> Result<Option<ParsedContent>> {
 
 pub(super) fn parse_text(tx_body_node: &Node) -> Result<TextElement> {
     let mut runs = Vec::new();
+    let mut paragraph_ends = Vec::new();
 
     for p_node in tx_body_node.children().filter(|n| {
         n.is_element() && n.tag_name().name() == "p" && n.tag_name().namespace() == Some(DRAWINGML_NAMESPACE)
     }) {
         let mut paragraph_runs = parse_paragraph(&p_node, true)?;
         runs.append(&mut paragraph_runs);
+        paragraph_ends.push(runs.len());
     }
 
-    Ok(TextElement { runs, is_title: false })
+    Ok(TextElement {
+        runs,
+        paragraph_ends,
+        is_title: false,
+    })
 }
 
 fn parse_graphic_frame(node: &Node) -> Result<Option<GraphicFrameContent>> {
