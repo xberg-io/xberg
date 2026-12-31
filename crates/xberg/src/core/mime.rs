@@ -1629,11 +1629,9 @@ fn sniff_named_content(extension_mime: &str, head: &[u8], _source_len: u64) -> O
     #[cfg(feature = "image-encode")]
     if let Some(short) = head.get(..MIME_SNIFF_LENGTH).filter(|short| short.len() < head.len())
         && matches!(short, [b'P', b'1'..=b'7', space, ..] if netpbm_space(*space))
-        && matches!(
-            image::codecs::pnm::PnmDecoder::new(short),
-            Err(image::ImageError::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof
-        )
     {
+        // A later frame can start in the first window without its full header.
+        // Revalidate the longer continuation instead of guessing from a partial signature.
         return sniff_netpbm_mime(head, _source_len);
     }
     None
@@ -1662,7 +1660,19 @@ fn sniff_late_pdf_header(head: &[u8]) -> bool {
         .split(|byte| byte.is_ascii_whitespace())
         .filter(|token| !token.is_empty());
     let is_number = |token: &[u8]| token.iter().all(u8::is_ascii_digit);
-    tokens.next().is_some_and(is_number) && tokens.next().is_some_and(is_number) && tokens.next() == Some(b"obj")
+    tokens.next().is_some_and(is_number)
+        && tokens.next().is_some_and(is_number)
+        && tokens
+            .next()
+            .and_then(|token| token.strip_prefix(b"obj"))
+            .is_some_and(|suffix| {
+                suffix.first().is_none_or(|byte| {
+                    matches!(
+                        byte,
+                        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+                    )
+                })
+            })
 }
 
 fn keep_named_mime(extension_mime: &str, content_mime: &str) -> bool {
@@ -5205,6 +5215,10 @@ mod tests {
                 writeln!(pdf, "{offset:010} 00000 n ").unwrap();
             }
             writeln!(pdf, "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF").unwrap();
+            // Replace the newline with an equal-width blank after the delimiter so xref
+            // offsets in the rest of the generated PDF stay unchanged.
+            let compact = pdf.replacen("1 0 obj\n<<", "1 0 obj<< ", 1);
+            let false_token = pdf.replacen("1 0 obj\n<<", "1 0 object<<", 1);
             let prose = format!("{banner}\n%PDF-1.7\nThe report cites this version.");
             let expected = if padding < NAMED_MIME_SNIFF_LENGTH {
                 PDF_MIME_TYPE
@@ -5213,6 +5227,8 @@ mod tests {
             };
             for (case, content, want) in [
                 ("document", pdf.as_bytes(), expected),
+                ("compact document", compact.as_bytes(), expected),
+                ("longer object token", false_token.as_bytes(), PLAIN_TEXT_MIME_TYPE),
                 ("quoted header", prose.as_bytes(), PLAIN_TEXT_MIME_TYPE),
             ] {
                 std::fs::write(&path, content).unwrap();
@@ -5258,6 +5274,47 @@ mod tests {
                 detect_or_validate_bytes(&content, Some("drawing.pbm"), None, policy, &limits).unwrap(),
                 want
             );
+        }
+    }
+
+    #[cfg(feature = "image-encode")]
+    #[test]
+    fn prefer_content_keeps_raw_netpbm_with_a_later_header_at_the_probe_edge() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("drawing.pgm");
+        let limits = SecurityLimits::default();
+        for visible_header_bytes in [0, 1, 2, 5] {
+            let frame_end = MIME_SNIFF_LENGTH - visible_header_bytes;
+            let header = format!("P5\n{} 1\n255\n", frame_end - b"P5\n0000 1\n255\n".len());
+            let mut first_frame = header.into_bytes();
+            first_frame.resize(frame_end, b'X');
+            let next_frame = b"P5\n1 1\n255\nX";
+            let incomplete = &next_frame[..visible_header_bytes.max(1)];
+            for (tail, want) in [
+                (next_frame.as_slice(), "image/x-portable-graymap"),
+                (incomplete, PLAIN_TEXT_MIME_TYPE),
+                (b"D".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ] {
+                if visible_header_bytes == 0 && want == PLAIN_TEXT_MIME_TYPE {
+                    continue;
+                }
+                let content = [first_frame.as_slice(), tail].concat();
+                std::fs::write(&path, &content).unwrap();
+                let mut file = File::open(&path).unwrap();
+                let policy = MimeDetectionPolicy::PreferContent;
+                assert_eq!(
+                    detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                    want,
+                    "path with {visible_header_bytes} later header bytes at the probe edge"
+                );
+                assert_eq!(
+                    detect_or_validate_bytes(&content, Some("drawing.pgm"), None, policy, &limits).unwrap(),
+                    want,
+                    "bytes with {visible_header_bytes} later header bytes at the probe edge"
+                );
+            }
         }
     }
 
