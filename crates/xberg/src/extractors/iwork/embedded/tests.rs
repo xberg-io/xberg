@@ -381,25 +381,36 @@ async fn a_reference_that_leads_out_of_the_data_folder_or_nowhere_is_reported() 
 }
 
 #[tokio::test]
-async fn malformed_members_leave_a_warning_and_the_other_children() {
-    let content = package(&[
+async fn malformed_members_leave_a_warning_and_no_children() {
+    let image = (5, 3005, Vec::new(), data_ref(11, 1));
+    let root = |held| (1, 1, held, Vec::new());
+    // A media object whose payload cannot be read. ~keep
+    let broken = (6, 3005, Vec::new(), vec![0x0f]);
+    for (damaged, document, section) in [
         (
-            "Index/Document.iwa",
-            &iwa(&[(1, 1, vec![5], Vec::new()), (5, 3005, Vec::new(), data_ref(11, 1))]),
+            "Index/Section-1.iwa",
+            iwa(&[root(vec![5]), image.clone()]),
+            vec![1, 3, 0, 0, 20, 8, 1],
         ),
-        ("Index/Section-1.iwa", &[1, 3, 0, 0, 20, 8, 1]),
-        ("Index/Metadata.iwa", &metadata(&["one.txt"])),
-        ("Data/one.txt", b"First placed file"),
-    ]);
-    let doc = attach(&content, IworkApp::Pages, &ExtractionConfig::default())
-        .await
-        .unwrap();
-    assert_eq!(paths(&doc), ["Data/one.txt"]);
-    assert!(
-        matches!(warnings(&doc)[..], [message] if message.contains("Index/Section-1.iwa")),
-        "{:?}",
-        warnings(&doc)
-    );
+        ("Index/Document.iwa", iwa(&[root(vec![5]), image, broken]), iwa(&[])),
+    ] {
+        let content = package(&[
+            ("Index/Document.iwa", &document),
+            ("Index/Section-1.iwa", &section),
+            ("Index/Metadata.iwa", &metadata(&["one.txt"])),
+            ("Data/one.txt", b"First placed file"),
+        ]);
+        let doc = attach(&content, IworkApp::Pages, &ExtractionConfig::default())
+            .await
+            .unwrap();
+        assert!(doc.children.is_none());
+        assert!(
+            matches!(warnings(&doc)[..], [member, all]
+                if member.contains(damaged) && all.starts_with("Skipped all embedded files: ")),
+            "{:?}",
+            warnings(&doc)
+        );
+    }
 
     let content = package(&[
         ("Index/Document.iwa", &document(&[(3005, data_ref(11, 1))])),
@@ -411,7 +422,7 @@ async fn malformed_members_leave_a_warning_and_the_other_children() {
         .unwrap();
     assert!(doc.children.is_none());
     assert!(
-        matches!(warnings(&doc)[..], [message] if message.starts_with("Could not look for embedded files")),
+        matches!(warnings(&doc)[..], [message] if message.starts_with("Skipped all embedded files: ")),
         "{:?}",
         warnings(&doc)
     );
@@ -474,40 +485,34 @@ async fn limits_on_depth_count_and_bytes_apply_to_children() {
 }
 
 #[tokio::test]
-async fn files_found_before_the_scan_reaches_its_limit_are_kept() {
-    let filler: Vec<Object> = (1000..1500)
+async fn no_file_is_returned_when_a_limit_hides_later_records() {
+    // The last record takes the image out of the document. ~keep
+    let mut later: Vec<Object> = (1000..1500)
         .map(|identifier| (identifier, 7, Vec::new(), Vec::new()))
         .collect();
-    let (document, filler) = (document(&[(3005, data_ref(11, 1))]), iwa(&filler));
-    let metadata = metadata(&["placed.txt"]);
-    let config = ExtractionConfig {
-        security_limits: Some(SecurityLimits {
-            max_iterations: 200,
-            ..Default::default()
-        }),
+    later.push((1, 1, Vec::new(), Vec::new()));
+    let content = package(&[
+        ("Index/Document.iwa", &document(&[(3005, data_ref(11, 1))])),
+        ("Index/Section.iwa", &iwa(&later)),
+        ("Index/Metadata.iwa", &metadata(&["removed.txt"])),
+        ("Data/removed.txt", b"A file that is no longer placed"),
+    ]);
+    let mut config = ExtractionConfig::default();
+    let doc = attach(&content, IworkApp::Pages, &config).await.unwrap();
+    assert!(doc.children.is_none());
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+
+    config.security_limits = Some(SecurityLimits {
+        max_iterations: 200,
         ..Default::default()
-    };
-    // The document object is read before the stop, or not at all. ~keep
-    for (long_member, children) in [
-        ("Index/Section.iwa", vec!["Data/placed.txt"]),
-        ("Index/Block.iwa", vec![]),
-    ] {
-        let content = package(&[
-            ("Index/Document.iwa", &document),
-            (long_member, &filler),
-            ("Index/Metadata.iwa", &metadata),
-            ("Data/placed.txt", b"A placed file"),
-        ]);
-
-        let doc = attach(&content, IworkApp::Pages, &config).await.unwrap();
-
-        assert_eq!(paths(&doc), children);
-        assert!(
-            matches!(warnings(&doc)[..], [message] if message.starts_with(&format!("Stopped at '{long_member}'"))),
-            "{:?}",
-            warnings(&doc)
-        );
-    }
+    });
+    let doc = attach(&content, IworkApp::Pages, &config).await.unwrap();
+    assert!(doc.children.is_none());
+    assert!(
+        matches!(warnings(&doc)[..], [message] if message.starts_with("Skipped all embedded files: ")),
+        "{:?}",
+        warnings(&doc)
+    );
 }
 
 #[tokio::test]

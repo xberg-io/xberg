@@ -77,7 +77,9 @@ enum DataFile {
 ///
 /// A placed file of any type Xberg reads is a child, except a picture, as in the other office
 /// formats. The apps themselves place PDFs, video and audio besides pictures. A file that cannot
-/// be read or extracted leaves a warning, and the parent keeps its text.
+/// be read or extracted leaves a warning, and the parent keeps its text. When a limit or damage
+/// keeps a part of the document from being read, no child is returned, because that part may hold
+/// a later record of what is placed.
 pub(super) async fn attach_children(
     doc: &mut InternalDocument,
     content: &[u8],
@@ -97,7 +99,7 @@ pub(super) async fn attach_children(
             push_warning(
                 warnings,
                 IWORK_WARNING_SOURCE,
-                format!("Could not look for embedded files: {error}"),
+                format!("Skipped all embedded files: {error}"),
             );
             return Ok(());
         }
@@ -176,8 +178,7 @@ fn referenced_files(
     }
 
     // This is a second pass over members the text was read from, so it has budgets of its own. ~keep
-    let new_budget = || SecurityBudget::for_iwork(limits).with_cancel(config.runtime.cancel_token.as_ref());
-    let mut budget = new_budget();
+    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(config.runtime.cancel_token.as_ref());
     let mut expansion = IwaExpansionBudget::from_limits(limits);
     let metadata = read_iwa_file(archive, &format!("{root}{METADATA_MEMBER}"), &mut expansion)?;
     let files = package_files(&metadata, &data_folder, archive, &mut budget)?;
@@ -190,35 +191,30 @@ fn referenced_files(
     members.sort_by(|a, b| natural_path_order(a, b));
 
     let mut objects = Objects::default();
-    let mut stopped = false;
+    let mut complete = true;
     for member in members {
         let scanned = read_iwa_file(archive, member, &mut expansion)
             .and_then(|data| for_each_record(&data, &mut budget, |record, budget| objects.add(app, record, budget)));
         match scanned {
             Ok(()) => {}
-            Err(XbergError::Cancelled) => return Err(XbergError::Cancelled),
-            Err(error @ XbergError::Security { .. }) => {
-                push_warning(
-                    warnings,
-                    IWORK_WARNING_SOURCE,
-                    format!("Stopped at '{member}'; only embedded files found before the stop are returned: {error}"),
-                );
-                stopped = true;
-                break;
+            Err(error @ (XbergError::Cancelled | XbergError::Security { .. })) => return Err(error),
+            Err(error) => {
+                push_member_parse_warning(warnings, member, &error);
+                complete = false;
             }
-            Err(error) => push_member_parse_warning(warnings, member, &error),
         }
+    }
+    // A record that was not read may replace one that was, and move or remove a placement. ~keep
+    if !complete {
+        return Err(XbergError::parsing(
+            "a part of the document could not be read, and it may change which files are placed",
+        ));
     }
     if !objects.0.contains_key(&DOCUMENT_IDENTIFIER) {
-        if stopped {
-            return Ok(Vec::new());
-        }
         return Err(XbergError::parsing("the package holds no document object"));
     }
-    // The scan may have used its budget up, and the files it found are still wanted. A walk takes at
-    // most one step for each reference the scan read, so a budget of its own is enough. ~keep
-    let placed = objects.placed(false, &mut new_budget())?;
-    let maybe_placed = objects.placed(true, &mut new_budget())?;
+    let placed = objects.placed(false, &mut budget)?;
+    let maybe_placed = objects.placed(true, &mut budget)?;
     let found = objects.placed_files(&files, &placed, &maybe_placed);
     if found.absent > 0 {
         push_warning(
