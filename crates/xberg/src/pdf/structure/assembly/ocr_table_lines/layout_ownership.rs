@@ -92,9 +92,7 @@ fn matching_source_words(
     text: &str,
 ) -> Option<Vec<(usize, usize)>> {
     let words = text.split_whitespace();
-    if words.clone().next().is_none() {
-        return None;
-    }
+    words.clone().next()?;
     let [left, bottom, right, top] = [left, bottom, right, top].map(f64::from);
     let mut matching = rows.iter().enumerate().filter_map(|(row_index, row)| {
         let placed = row.iter().enumerate().filter(|(_, word)| {
