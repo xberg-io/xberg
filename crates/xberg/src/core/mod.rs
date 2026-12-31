@@ -30,6 +30,7 @@
 
 #[cfg(feature = "tokio-runtime")]
 pub(crate) mod batch_mode;
+pub(crate) mod clock;
 pub mod config;
 pub mod config_validation;
 // Unconditional: every extractor that reports partial extraction goes through

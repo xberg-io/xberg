@@ -12,6 +12,8 @@ pub(super) struct KnockoutResources {
     live: Arc<AtomicUsize>,
     depth: Arc<AtomicUsize>,
     surface_work: u64,
+    /// The part of `surface_work` that [`Self::take_surface_work`] returned.
+    taken_surface_work: u64,
     paint_operations: usize,
     #[cfg(test)]
     paint_operation_limit: usize,
@@ -38,6 +40,7 @@ impl Default for KnockoutResources {
             live: Arc::new(AtomicUsize::new(0)),
             depth: Arc::new(AtomicUsize::new(0)),
             surface_work: 0,
+            taken_surface_work: 0,
             paint_operations: 0,
             #[cfg(test)]
             paint_operation_limit: MAX_PAINT_OPERATIONS,
@@ -106,12 +109,19 @@ impl KnockoutResources {
         self.live.store(0, Ordering::Relaxed);
         self.depth.store(0, Ordering::Relaxed);
         self.surface_work = 0;
+        self.taken_surface_work = 0;
         self.failure = None;
         self.workspace_shortfall = None;
         self.work_exhausted = false;
         self.degradations = 0;
         self.native.store(0, Ordering::Relaxed);
         self.degraded.store(0, Ordering::Relaxed);
+    }
+
+    /// The pixels of the surfaces that knockout groups planned or went through since the last call.
+    pub(super) fn take_surface_work(&mut self) -> u64 {
+        let taken = std::mem::replace(&mut self.taken_surface_work, self.surface_work);
+        self.surface_work.saturating_sub(taken)
     }
 
     pub(super) fn canvas(&mut self, bytes: usize) {

@@ -96,6 +96,7 @@ async fn read_refused_scan(with_pipeline: bool, discard: bool) -> OcrRunResult<M
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            textless: &[],
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,

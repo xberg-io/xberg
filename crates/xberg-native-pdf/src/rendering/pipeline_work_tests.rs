@@ -134,3 +134,349 @@ fn shadings_resolve_at_most_their_sampled_stops() {
         "{PAINTS} shadings ran {resolutions} resolutions"
     );
 }
+
+/// Renders page 0 without the ink of its outline fonts under `limit`. Returns the work and the paint operators that
+/// the render ran, and whether it needed more work.
+fn work_run(doc: &PdfDocument, limit: u64) -> (u64, usize, bool) {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw()).without_text_ink();
+    renderer.work_left = Some(limit);
+    let refused = renderer.render_page(doc, 0).is_err();
+    assert_eq!(refused, renderer.over_work_limit, "only the limit refuses the page");
+    let left = renderer.work_left.expect("the limit stays");
+    (limit - left, renderer.paint_operator_calls, renderer.over_work_limit)
+}
+
+/// The work that the renders of page 0 may do, and what each of them used.
+struct Shared {
+    limit: u64,
+    used: std::sync::Mutex<Vec<u64>>,
+}
+
+impl crate::limits::RenderWork for Shared {
+    fn left(&self, page: usize) -> Option<u64> {
+        let used: u64 = self.used.lock().unwrap().iter().sum();
+        (page == 0).then(|| self.limit - used)
+    }
+
+    fn spend(&self, page: usize, units: u64) {
+        assert_eq!(page, 0);
+        self.used.lock().unwrap().push(units);
+    }
+}
+
+/// Two renders of a page take their work from one limit. The one that needs more than the rest fails with no
+/// diagnostic, and each later render fails too.
+#[test]
+fn the_renders_of_a_page_share_the_work_that_the_document_leaves_it() {
+    let bytes = document("/XObject << /F 9 0 R >>", &"0 0 9 9 re f /F Do ".repeat(50), &[]);
+    let (alone, _, _) = work_run(&bytes, u64::MAX);
+    let shared = std::sync::Arc::new(Shared {
+        limit: alone + alone / 2,
+        used: Default::default(),
+    });
+    let limits = crate::ResourceLimits::default().with_render_work(shared.clone());
+    let doc = PdfDocument::from_bytes_with_limits(bytes.source_bytes().to_vec(), limits).expect("the PDF opens");
+    let render = || {
+        crate::diagnostics::collect(|| {
+            crate::rendering::render_page_without_glyphs(&doc, 0, 72, 64 << 20).map(|(width, ..)| width)
+        })
+    };
+
+    let (first, _) = render();
+    assert_eq!(first.expect("the first render fits"), 100);
+    for _ in 0..2 {
+        let (refused, diagnostics) = render();
+        assert!(
+            matches!(
+                refused,
+                Err(crate::Error::LimitExceeded {
+                    limit: "render_work",
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+    assert_eq!(*shared.used.lock().unwrap(), [alone, alone / 2, 0]);
+}
+
+/// The work of one more draw of an empty form, pattern cell or glyph, and of a picture.
+#[test]
+fn each_draw_of_a_form_a_pattern_a_glyph_or_a_picture_adds_its_work() {
+    let cell = "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9 /Resources << >>";
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >>";
+    let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 9 9] /FontMatrix [0.1 0 0 0.1 0 0] /FirstChar 97 \
+                /LastChar 97 /Widths [9] /Encoding << /Type /Encoding /Differences [97 /a] >> \
+                /CharProcs << /a 6 0 R >> /Resources << >> >>";
+    let picture = "/Type /XObject /Subtype /Image /Width 1000 /Height 1000 /BitsPerComponent 8 /ColorSpace /DeviceGray";
+    let sample = "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray";
+    let short: Vec<(&str, u64)> = [
+        (
+            "a form",
+            "/XObject << /X 5 0 R >>",
+            "/X Do ",
+            vec![stream(form, b"")],
+            20_000,
+        ),
+        (
+            "a pattern",
+            "/Pattern << /T 5 0 R >>",
+            "/Pattern cs /T scn 0 0 1 1 re f ",
+            vec![stream(cell, b"")],
+            20_000,
+        ),
+        (
+            "a glyph",
+            "/Font << /A 5 0 R >>",
+            "BT /A 1 Tf (a) Tj ET ",
+            vec![font.as_bytes().to_vec(), stream("", b"9 0 d0")],
+            20_000,
+        ),
+        (
+            "a picture",
+            "/XObject << /X 5 0 R >>",
+            "/X Do ",
+            vec![stream(picture, b"")],
+            5_000_000,
+        ),
+        (
+            "an enlarged picture",
+            "/XObject << /X 5 0 R >>",
+            "q 100 0 0 100 0 0 cm /X Do Q ",
+            vec![stream(sample, b"\xff")],
+            1_800_000,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(case, resources, draw, extra, least)| {
+        let work = |draws: usize| work_run(&document(resources, &draw.repeat(draws), &extra), u64::MAX).0;
+        let each = work(2) - work(1);
+        (each < least).then_some((case, each))
+    })
+    .collect();
+    assert!(short.is_empty(), "{short:?}");
+}
+
+/// The work of one more draw of other kinds of paint. The page has 10,000 pixels.
+#[test]
+fn a_kind_of_paint_adds_work_for_each_pixel_or_sample() {
+    let cell = "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5 /Resources << >>";
+    let tint = "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]";
+    let overprint = b"<< /Type /ExtGState /OP true /op true /OPM 1 >>".to_vec();
+    let picture = |entries: &str| {
+        let size = "/Type /XObject /Subtype /Image /Width 1000 /Height 1000";
+        vec![stream(&format!("{size} {entries}"), b"")]
+    };
+    let font = vec![b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()];
+    let letters = format!("BT /F 50 Tf 9 9 Td ({}) Tj ET ", "H".repeat(200));
+    let patterned = format!("/Pattern cs /T scn {letters}");
+    let single = "BT /F 9 Tf 9 9 Td (H) Tj ET ".repeat(20);
+    let short: Vec<(&str, u64)> = [
+        (
+            "400 tiles",
+            "/Pattern << /T 5 0 R >>",
+            "/Pattern cs /T scn 0 0 100 100 re f ",
+            vec![stream(cell, b"1 0 0 rg 0 0 4 4 re f")],
+            1_000_000,
+        ),
+        (
+            "a fill under overprint",
+            "/ColorSpace << /S [/Separation /Gold /DeviceCMYK 5 0 R] >> /ExtGState << /G 6 0 R >>",
+            "/G gs /S cs 0.5 scn 0 0 100 100 re f 0.7 scn 0 0 100 100 re f ",
+            vec![
+                stream(tint, b"{ dup 0.2 mul exch dup 0.3 mul exch dup 0.8 mul exch 0.1 mul }"),
+                overprint,
+            ],
+            1_500_000,
+        ),
+        (
+            "a shading",
+            "/Shading << /S 5 0 R >>",
+            "/S sh ",
+            vec![
+                b"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Extend [true true] \
+                   /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>"
+                    .to_vec(),
+            ],
+            850_000,
+        ),
+        (
+            "20 shows of one letter",
+            "/Font << /F 5 0 R >>",
+            &single,
+            font.clone(),
+            400_000,
+        ),
+        (
+            "20 shows in a knockout group",
+            "/Font << /F 5 0 R >> /XObject << /X 6 0 R >>",
+            "/X Do ",
+            [
+                font.clone(),
+                vec![stream(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency /K true >> \
+                     /Resources << /Font << /F 5 0 R >> >>",
+                    single.as_bytes(),
+                )],
+            ]
+            .concat(),
+            4_000_000,
+        ),
+        (
+            "a picture in four inks",
+            "/XObject << /X 5 0 R >>",
+            "/X Do ",
+            picture("/BitsPerComponent 8 /ColorSpace /DeviceCMYK"),
+            35_000_000,
+        ),
+        (
+            "a stencil",
+            "/XObject << /X 5 0 R >>",
+            "/X Do ",
+            picture("/BitsPerComponent 1 /ImageMask true"),
+            10_000_000,
+        ),
+        (
+            "4 tiles that hold 100 tiles each, twice",
+            "/Pattern << /T 5 0 R >>",
+            "/Pattern cs /T scn 0 0 100 100 re f ",
+            vec![
+                stream(
+                    "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 50 50] /XStep 50 /YStep 50 \
+                     /Resources << /Pattern << /Q 6 0 R >> >>",
+                    b"/Pattern cs /Q scn 0 0 50 50 re f /Q scn 0 0 50 50 re f",
+                ),
+                stream(cell, b"1 0 0 rg 0 0 4 4 re f"),
+            ],
+            780_000,
+        ),
+        (
+            "a picture with a soft mask",
+            "/XObject << /X 5 0 R >>",
+            "/X Do ",
+            [
+                picture("/BitsPerComponent 8 /ColorSpace /DeviceGray /SMask 6 0 R"),
+                picture("/BitsPerComponent 8 /ColorSpace /DeviceGray"),
+            ]
+            .concat(),
+            25_000_000,
+        ),
+        (
+            "200 letters of 50 pixels",
+            "/Font << /F 5 0 R >>",
+            &letters,
+            font.clone(),
+            7_000_000,
+        ),
+        (
+            "200 letters under a pattern that holds a letter",
+            "/Font << /F 5 0 R >> /Pattern << /T 6 0 R >>",
+            &patterned,
+            [
+                font.clone(),
+                vec![stream(
+                    "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 50 50] /XStep 50 /YStep 50 /Resources << /Font << /F 5 0 R >> >>",
+                    b"BT /F 9 Tf (H) Tj ET",
+                )],
+            ]
+            .concat(),
+            10_000_000,
+        ),
+        (
+            "a dashed outline of letters",
+            "/Font << /F 5 0 R >>",
+            "BT /F 90 Tf 1 Tr 0.01 w [0.02 0.02] 0 d 0 9 Td (HHHH) Tj ET ",
+            font.clone(),
+            10_000_000,
+        ),
+        (
+            "a letter that clips",
+            "/Font << /F 5 0 R >>",
+            "q BT /F 9 Tf 7 Tr 9 9 Td (H) Tj ET Q ",
+            font.clone(),
+            250_000,
+        ),
+        (
+            "a letter under a soft mask",
+            "/Font << /F 5 0 R >> /ExtGState << /G 6 0 R >>",
+            "q /G gs BT /F 90 Tf 9 9 Td (H) Tj ET Q ",
+            [
+                font.clone(),
+                vec![
+                    b"<< /Type /ExtGState /SMask << /S /Luminosity /G 7 0 R >> >>".to_vec(),
+                    stream("/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency /CS /DeviceGray >>", b"1 g 0 0 100 100 re f"),
+                ],
+            ]
+            .concat(),
+            250_000,
+        ),
+        (
+            "a JBIG2 picture",
+            "/XObject << /X 5 0 R >>",
+            "/X Do ",
+            picture("/BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /JBIG2Decode"),
+            10_000_000,
+        ),
+        (
+            "a picture behind a predictor",
+            "/XObject << /X 5 0 R >>",
+            "/X Do ",
+            picture(
+                "/BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /FlateDecode \
+                 /DecodeParms << /Predictor 15 /Colors 3 /Columns 1000 >>",
+            ),
+            15_000_000,
+        ),
+        (
+            "a JPEG picture in an ICC space",
+            "/XObject << /X 5 0 R >>",
+            "/X Do ",
+            [
+                picture("/BitsPerComponent 8 /ColorSpace [/ICCBased 6 0 R] /Filter /DCTDecode"),
+                vec![stream("/N 3 /Alternate /DeviceRGB", b"")],
+            ]
+            .concat(),
+            20_000_000,
+        ),
+        (
+            "a picture in an ICC space of four inks",
+            "/XObject << /X 5 0 R >>",
+            "/X Do ",
+            [
+                picture("/BitsPerComponent 8 /ColorSpace [/ICCBased 6 0 R]"),
+                vec![stream("/N 4 /Alternate /DeviceCMYK", b"")],
+            ]
+            .concat(),
+            35_000_000,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(case, resources, draw, extra, least)| {
+        let work = |draws: usize| work_run(&document(resources, &draw.repeat(draws), &extra), u64::MAX).0;
+        let each = work(2) - work(1);
+        (each < least).then_some((case, each))
+    })
+    .collect();
+    assert!(short.is_empty(), "{short:?}");
+}
+
+/// The page draws one form 1,000 times.
+#[test]
+fn a_render_ends_at_its_limit_of_work() {
+    let form = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >>",
+        b"0 0 9 9 re f",
+    );
+    let forms = document("/XObject << /F 5 0 R >>", &"/F Do ".repeat(1_000), &[form]);
+    let (work, paints, over) = work_run(&forms, 10_000_000);
+    assert!(over);
+    assert_eq!(work, 10_000_000);
+    assert!((100..1_000).contains(&paints), "{paints} paints");
+
+    let doc = document("", "0 0 9 9 re f", &[]);
+    let (work, paints, over) = work_run(&doc, u64::MAX);
+    assert_eq!((paints, over), (1, false));
+    assert_eq!(work_run(&doc, work), (work, 1, false));
+    assert!(work_run(&doc, work - 1).2);
+}

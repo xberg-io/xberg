@@ -28,8 +28,18 @@ fn render_admission_hook_receives_planned_dimensions_and_can_skip_before_renderi
         }],
         "the hook must see the page index and the Letter page's planned 150 DPI raster"
     );
-    let (pages, failures, dpis) =
-        render_selected_pages_with_image_config(&doc, &rotations, &admitted, &limits, |_| None, None, &mut Vec::new());
+    let (pages, failures, dpis) = render_selected_pages_with_image_config(
+        &doc,
+        &rotations,
+        &admitted,
+        &limits,
+        |_| PageLook {
+            images_config: None,
+            text_ink: true,
+        },
+        None,
+        &mut Vec::new(),
+    );
     assert!(pages.is_empty());
     assert!(failures.is_empty(), "a skipped page is not a render failure");
     assert!(dpis.is_empty());
@@ -37,8 +47,18 @@ fn render_admission_hook_receives_planned_dimensions_and_can_skip_before_renderi
     // Negative control: with no hook the same page still renders at those planned dimensions.
     let admitted = admit_render_pages(&doc, &[0], &limits, |_| None, None, None);
     assert_eq!(admitted, [0]);
-    let (pages, failures, _) =
-        render_selected_pages_with_image_config(&doc, &rotations, &admitted, &limits, |_| None, None, &mut Vec::new());
+    let (pages, failures, _) = render_selected_pages_with_image_config(
+        &doc,
+        &rotations,
+        &admitted,
+        &limits,
+        |_| PageLook {
+            images_config: None,
+            text_ink: true,
+        },
+        None,
+        &mut Vec::new(),
+    );
     assert!(failures.is_empty());
     assert_eq!(pages.len(), 1);
     assert_eq!(
@@ -62,8 +82,18 @@ fn render_admission_hook_admit_keeps_the_page() {
     });
     let admitted = admit_render_pages(&doc, &[0], &limits, |_| None, None, Some(&hook));
     assert_eq!(admitted, [0]);
-    let (pages, failures, _) =
-        render_selected_pages_with_image_config(&doc, &rotations, &admitted, &limits, |_| None, None, &mut Vec::new());
+    let (pages, failures, _) = render_selected_pages_with_image_config(
+        &doc,
+        &rotations,
+        &admitted,
+        &limits,
+        |_| PageLook {
+            images_config: None,
+            text_ink: true,
+        },
+        None,
+        &mut Vec::new(),
+    );
     assert!(failures.is_empty());
     assert_eq!(pages.len(), 1);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);

@@ -269,6 +269,7 @@ impl PageRenderer {
         if self.knockout_resources.active() {
             self.knockout_resources.raster(width as usize * height as usize)?;
         }
+        self.charge_canvas(width, height, false);
         let mut scratch = Pixmap::new(width, height)
             .ok_or_else(|| Error::InvalidOperation("could not allocate text coverage".into()))?;
         let mut paint = Self::coverage_only_gs(ctx.gs);

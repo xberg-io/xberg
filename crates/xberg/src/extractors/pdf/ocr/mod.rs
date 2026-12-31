@@ -50,12 +50,12 @@ mod markdown;
 pub(crate) use markdown::strip_embedded_gfm_tables;
 #[cfg(ocr_native)]
 mod hidden_layer;
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(super) use hidden_layer::VisibleRasterProof;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use hidden_layer::embedded_gap_placement;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(in crate::extractors::pdf) use hidden_layer::preview_byte_limit;
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+pub(super) use hidden_layer::{PageAdmission, VisibleRasterProof};
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod layer_token_recovery;
 #[cfg(ocr_native)]

@@ -133,6 +133,7 @@ async fn selected_page_with(
             preserve_native: &[],
             native_script: &[],
             band_kept,
+            textless: &[],
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,
@@ -169,6 +170,7 @@ async fn whole_document_page(band_kept: &[u32], visible_margins: Vec<u32>) -> St
             preserve_native: &[],
             native_script: &[],
             band_kept,
+            textless: &[],
             refused_layer: &[],
             native_layers: Some(NativeLayerSelection {
                 text: Arc::new(ahash::AHashMap::from([(1, HEADER.to_owned())])),

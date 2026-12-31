@@ -1,0 +1,394 @@
+//! The page text of a read without native glyphs: the read, with the native lines put in by position.
+
+use super::super::document::{LineAt, LineBox, PageLineBoxes, insert_elements, known_line_boxes, line_key};
+use super::super::hidden_layer::{
+    drop_hidden_lines_in_tables, lines_not_read_in_place, missing_native_lines, place_lines,
+};
+use super::MergeGeometrySession;
+use crate::pdf::hierarchy::{SegmentData, upright_rect_to_page};
+use crate::pdf::structure::types::PdfParagraph;
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use xberg_native_pdf::PdfDocument;
+use xberg_native_pdf::geometry::Rect;
+
+/// What a page lends to its join: the read's line boxes come from its paragraphs, and the page
+/// document takes the same lines as the text.
+pub(super) struct PlacedPage<'a> {
+    pub(super) number: u32,
+    pub(super) scale: Option<(f32, f32)>,
+    pub(super) paragraphs: &'a ahash::AHashMap<u32, Vec<PdfParagraph>>,
+    pub(super) documents: &'a mut ahash::AHashMap<u32, InternalDocument>,
+}
+
+/// The read with the lines of `native` that it does not hold in their place put there. `None` when
+/// the read adds no word to the native text.
+pub(super) fn join(
+    page: PlacedPage<'_>,
+    geometry: &mut MergeGeometrySession<'_>,
+    native: &str,
+    read: &str,
+) -> Option<String> {
+    missing_native_lines(native, read)?;
+    // Geometry is optional evidence: without it the lines follow the read. ~keep
+    let boxes = shown_boxes(&page, geometry);
+    let mut missing = lines_not_read_in_place(native, boxes.as_ref());
+    let tables = page
+        .documents
+        .get(&page.number)
+        .map_or(&[][..], |document| &document.tables);
+    if !tables.is_empty()
+        && let Some(painted) = painted_boxes(page.number, geometry)
+    {
+        drop_hidden_lines_in_tables(&mut missing, &painted, tables);
+    }
+    let (joined, placed) = place_lines(read, &missing, boxes.as_ref());
+    if let Some(document) = page.documents.get_mut(&page.number) {
+        add_table_elements(document, page.number);
+        insert_lines(document, read, &placed);
+    }
+    Some(joined)
+}
+
+/// The line boxes of the page as it is shown, for the comparison and the order alone. Both sides come from the
+/// page before its `/Rotate` turns it: a read is turned back to that page, and the native lines stand on it.
+fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -> Option<PageLineBoxes> {
+    let segments = geometry.native_segments(page.number).ok().flatten()?;
+    let paragraphs = page.paragraphs.get(&page.number).map_or(&[][..], Vec::as_slice);
+    let (doc, index) = native_page(page.number, geometry)?;
+    let (x, y) = geometry.page_box(page.number)?.0.corner();
+    let mut boxes = PageLineBoxes {
+        layer: native_lines(&segments),
+        ocr: known_line_boxes(&[], &with_a_place(paragraphs), page.scale?).ocr,
+    };
+    for line in &mut boxes.layer {
+        line.bbox = as_shown(doc, index, line.bbox);
+    }
+    // The lines of a read are measured from the corner of the page.
+    for line in &mut boxes.ocr {
+        let LineBox {
+            left,
+            top,
+            right,
+            bottom,
+        } = line.bbox;
+        let on_page = LineBox {
+            left: left + x,
+            top: top + y,
+            right: right + x,
+            bottom: bottom + y,
+        };
+        line.bbox = as_shown(doc, index, on_page);
+    }
+    if boxes.ocr.is_empty() {
+        let document = page.documents.get(&page.number);
+        boxes.ocr = document.map_or_else(Vec::new, |document| {
+            table_tops(document, |place| as_shown(doc, index, place))
+        });
+    }
+    if boxes.layer.is_empty() {
+        return None;
+    }
+    Some(boxes)
+}
+
+/// The paragraphs whose lines have a place. The segments of a line without a baseline are placeholders at the
+/// corner of the page.
+fn with_a_place(paragraphs: &[PdfParagraph]) -> Vec<PdfParagraph> {
+    let placed = |paragraph: &&PdfParagraph| paragraph.lines.iter().all(|line| line.baseline_y.is_some());
+    paragraphs.iter().filter(placed).cloned().collect()
+}
+
+/// The native lines with their boxes in the user space of the page. The width of a turned segment runs along its
+/// text, so its lines are made where the text is upright.
+fn native_lines(segments: &[SegmentData]) -> Vec<LineAt> {
+    let mut lines = Vec::new();
+    for run in segments.chunk_by(SegmentData::has_same_rotation) {
+        let upright: Vec<SegmentData> = run
+            .iter()
+            .map(|segment| {
+                let (x, y) = segment.upright_origin();
+                let baseline_y = segment.upright_baseline();
+                SegmentData {
+                    x,
+                    y,
+                    baseline_y,
+                    ..segment.clone()
+                }
+            })
+            .collect();
+        let rotation = run[0].rotation_degrees;
+        let layer = known_line_boxes(&upright, &[], (1.0, 1.0)).layer;
+        lines.extend(layer.into_iter().map(|line| LineAt {
+            bbox: on_the_page(line.bbox, rotation),
+            ..line
+        }));
+    }
+    lines
+}
+
+/// The box on the page of a box in the frame where text turned by `rotation` degrees is upright.
+fn on_the_page(upright: LineBox, rotation: f32) -> LineBox {
+    let (left, top, right, bottom) =
+        upright_rect_to_page((upright.left, upright.top, upright.right, upright.bottom), rotation);
+    LineBox {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+/// The boxes of the text that paints, on the page as it is shown. The read of the spans has turned some of them
+/// with the page already, and says so on each span.
+fn painted_boxes(page_number: u32, geometry: &MergeGeometrySession<'_>) -> Option<Vec<LineBox>> {
+    let (doc, index) = native_page(page_number, geometry)?;
+    let spans = doc.extract_painting_spans(index).ok()?;
+    let painted = spans.iter().filter(|span| !span.text.trim().is_empty());
+    Some(
+        painted
+            .map(|span| {
+                let place = line_box(span.page_bbox());
+                if span.page_rotation_applied == 0 {
+                    as_shown(doc, index, place)
+                } else {
+                    place
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The open native document and the index of the page in it.
+fn native_page<'g>(page_number: u32, geometry: &'g MergeGeometrySession<'_>) -> Option<(&'g PdfDocument, usize)> {
+    let document = geometry.document.as_ref()?.as_ref()?;
+    Some((&document.doc, (page_number as usize).checked_sub(1)?))
+}
+
+/// The place on the page as it is shown of a box in the user space of the page. A page without a box is not
+/// turned: the read of the spans leaves it as it is too.
+fn as_shown(doc: &PdfDocument, index: usize, place: LineBox) -> LineBox {
+    let rect = Rect::new(
+        place.left,
+        place.top,
+        place.right - place.left,
+        place.bottom - place.top,
+    );
+    line_box(doc.rect_as_displayed(index, rect).unwrap_or(rect))
+}
+
+fn line_box(rect: Rect) -> LineBox {
+    LineBox {
+        left: rect.x,
+        top: rect.y,
+        right: rect.x + rect.width,
+        bottom: rect.y + rect.height,
+    }
+}
+
+/// The first row of each table, at the top edge that the table shows: the places of a read that holds tables
+/// alone. A box without height owns no line. The tables lie in the user space of the page.
+fn table_tops(document: &InternalDocument, as_shown: impl Fn(LineBox) -> LineBox) -> Vec<LineAt> {
+    document
+        .tables
+        .iter()
+        .filter_map(|table| {
+            let bbox = table.bounding_box?;
+            let place = as_shown(LineBox {
+                left: bbox.x0 as f32,
+                top: bbox.y0 as f32,
+                right: bbox.x1 as f32,
+                bottom: bbox.y1 as f32,
+            });
+            Some(LineAt {
+                key: first_row_key(table)?,
+                bbox: LineBox {
+                    top: place.bottom,
+                    ..place
+                },
+            })
+        })
+        .collect()
+}
+
+/// The key of the line that prints the first row of `table`, as a Markdown row or as plain text.
+fn first_row_key(table: &crate::types::Table) -> Option<String> {
+    let markdown = crate::rendering::common::render_table_markdown(&table.cells);
+    markdown.lines().next().map(line_key)
+}
+
+/// Give each table of a read of tables alone an element. Without one a table would follow every line, and Plain would
+/// not print it as text.
+fn add_table_elements(document: &mut InternalDocument, page_number: u32) {
+    if !document.elements.is_empty() {
+        return;
+    }
+    for table_index in 0..document.tables.len() as u32 {
+        let element = InternalElement::text(ElementKind::Table { table_index }, "", 0);
+        document.push_element(element.with_page(page_number));
+    }
+}
+
+/// Insert each line before the element that holds the read line it precedes, or after that element
+/// when it also holds the read line above.
+fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &str)]) {
+    let holders = if document.elements.iter().all(|element| element.text.trim().is_empty()) {
+        table_holders(document, read)
+    } else {
+        holders(document, read)
+    };
+    // `placed` is in the order of the page, so each line that is in moves the later ones by one. ~keep
+    for (inserted, &(before, line)) in placed.iter().enumerate() {
+        let element = InternalElement::text(
+            ElementKind::OcrText {
+                level: crate::types::ocr_elements::OcrElementLevel::Block,
+            },
+            line,
+            0,
+        );
+        let (above, below) = holders.split_at(before.min(holders.len()));
+        let above = above.iter().rev().find_map(|&holder| holder);
+        let at = match below.iter().find_map(|&holder| holder) {
+            // The lines that precede the whole read lead the document: its first element need not hold
+            // the first read line. ~keep
+            _ if before == 0 => 0,
+            Some(holder) if above == Some(holder) => holder + 1,
+            Some(holder) => holder,
+            None => document.elements.len() - inserted,
+        };
+        insert_elements(document, at + inserted, vec![element]);
+    }
+}
+
+/// The holders of a read of tables alone: the element of a table holds the line of its first row.
+fn table_holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
+    let mut tables = document
+        .elements
+        .iter()
+        .enumerate()
+        .filter_map(|(at, element)| {
+            let ElementKind::Table { table_index } = element.kind else {
+                return None;
+            };
+            Some((at, first_row_key(document.tables.get(table_index as usize)?)?))
+        })
+        .peekable();
+    read.trim_end()
+        .lines()
+        .map(|line| tables.next_if(|(_, key)| *key == line_key(line)).map(|(at, _)| at))
+        .collect()
+}
+
+/// For each line of the read, the index of the element that holds it. The search goes forward, so that
+/// equal lines take the elements in order. A table cell or a line with markup has none.
+fn holders(document: &InternalDocument, read: &str) -> Vec<Option<usize>> {
+    let lines: Vec<(usize, &str)> = document
+        .elements
+        .iter()
+        .enumerate()
+        .flat_map(|(index, element)| element.text.lines().map(move |line| (index, line.trim())))
+        .collect();
+    let mut next = 0;
+    read.trim_end()
+        .lines()
+        .map(|line| {
+            let line = line.trim();
+            let found = next
+                + lines[next..]
+                    .iter()
+                    .position(|&(_, held)| !line.is_empty() && held == line)?;
+            next = found + 1;
+            Some(lines[found].0)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::internal::{Relationship, RelationshipKind, RelationshipTarget};
+
+    fn element(text: &str) -> InternalElement {
+        let level = crate::types::ocr_elements::OcrElementLevel::Block;
+        InternalElement::text(ElementKind::OcrText { level }, text, 0)
+    }
+
+    #[test]
+    fn lines_above_the_read_lead_the_document_in_their_order() {
+        // The first element renders more than one read line, so no element starts with the first one. ~keep
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element("table"));
+        document.push_element(element("total"));
+        insert_lines(
+            &mut document,
+            "apples\n12\ntotal",
+            &[(0, "Title"), (0, "Subtitle"), (3, "End")],
+        );
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["Title", "Subtitle", "table", "total", "End"]);
+    }
+
+    #[test]
+    fn lines_go_between_the_tables_of_a_read_of_tables_alone() {
+        let table = |head: &str| crate::types::Table {
+            cells: vec![vec![head.into(), "South".into()], vec!["1".into(), "137".into()]],
+            ..Default::default()
+        };
+        let mut document = InternalDocument::new("ocr");
+        document.tables = vec![table("Year"), table("Month")];
+        add_table_elements(&mut document, 2);
+        assert!(document.elements.iter().all(|element| element.page == Some(2)));
+        // The first table is printed as plain text, the second one as Markdown. ~keep
+        let read = "Year South\n1 137\n\n| Month | South |\n| --- | --- |\n| 1 | 137 |";
+        insert_lines(&mut document, read, &[(0, "Above"), (3, "Between"), (6, "Below")]);
+        let order: Vec<String> = document
+            .elements
+            .iter()
+            .map(|element| match element.kind {
+                ElementKind::Table { table_index } => format!("table {table_index}"),
+                _ => element.text.clone(),
+            })
+            .collect();
+        assert_eq!(order, ["Above", "table 0", "Between", "table 1", "Below"]);
+    }
+
+    #[test]
+    fn a_read_with_prose_keeps_its_elements_as_they_are() {
+        let mut document = InternalDocument::new("ocr");
+        document.tables = vec![crate::types::Table::default()];
+        document.push_element(element("Prose"));
+        add_table_elements(&mut document, 2);
+        assert_eq!(document.elements.len(), 1);
+    }
+
+    #[test]
+    fn a_line_beside_a_relationship_goes_to_its_place_and_the_relationship_follows_its_elements() {
+        let mut document = InternalDocument::new("ocr");
+        for text in ["above", "figure", "caption"] {
+            document.push_element(element(text));
+        }
+        document.push_relationship(Relationship {
+            source: 2,
+            target: RelationshipTarget::Index(1),
+            kind: RelationshipKind::Caption,
+        });
+        insert_lines(&mut document, "above\nfigure\ncaption", &[(1, "Typed line")]);
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["above", "Typed line", "figure", "caption"]);
+        assert_eq!(document.relationships[0].source, 3);
+        assert_eq!(document.relationships[0].target, RelationshipTarget::Index(2));
+    }
+
+    #[test]
+    fn a_line_inside_an_element_follows_that_element() {
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element("one\ntwo\nthree"));
+        document.push_element(element("last"));
+        insert_lines(
+            &mut document,
+            "one\ntwo\nthree\nlast",
+            &[(1, "Typed line"), (3, "Second typed line")],
+        );
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["one\ntwo\nthree", "Typed line", "Second typed line", "last"]);
+    }
+}

@@ -29,6 +29,15 @@ use crate::types::Table;
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 #[derive(Default)]
 pub(crate) struct OutlinedPages {
+    /// The pages that only the measure of uncovered marks adds.
+    pub(crate) uncovered: Vec<u32>,
+    /// The added pages that paint a part of their text: OCR reads them without their native glyphs. A page
+    /// that paints none has no ink to leave out, and its hidden layer is judged by its words. ~keep
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    pub(crate) textless: Vec<u32>,
+    /// The number of pages that the measure of uncovered marks left out because of the time limit.
+    #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(dead_code))]
+    pub(crate) unchecked: usize,
     /// A little real text sits on the page; the OCR read must keep every native line.
     pub(crate) sparse_body: Vec<u32>,
     /// Only margin text sits on the page; OCR reads it like any failing page.
@@ -42,6 +51,9 @@ pub(crate) struct OutlinedPages {
     /// probe judges each of them before the band rule.
     #[cfg_attr(not(ocr_native), allow(dead_code))]
     pub(crate) hidden_layer: Vec<u32>,
+    /// The added pages that the read left out, because they need more render work than the limit allows.
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+    pub(crate) stopped: Vec<u32>,
     /// Pages whose text layer is longer than the thin-layer limit, paints nothing over a picture of prose, and
     /// holds text: only the hidden-layer probe judges them, never the band rule.
     #[cfg_attr(not(ocr_native), allow(dead_code))]
@@ -61,6 +73,22 @@ impl OutlinedPages {
             && self.margin_only.is_empty()
             && self.long_hidden_layer.is_empty()
             && self.covered_layer.is_empty())
+    }
+
+    /// Takes `pages` out of every list, so that each later step sees them as pages never added.
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    pub(crate) fn leave_out(&mut self, pages: &[u32]) {
+        for list in [
+            &mut self.uncovered,
+            &mut self.textless,
+            &mut self.sparse_body,
+            &mut self.margin_only,
+            &mut self.band_kept,
+            &mut self.hidden_layer,
+        ] {
+            list.retain(|page| !pages.contains(page));
+        }
+        self.stopped.extend(pages);
     }
 }
 
@@ -1064,8 +1092,13 @@ pub(crate) fn extract_all_from_native_document(
         }
         OutlinedPages::default()
     } else {
-        let mut pages =
-            super::outline_ocr::candidates(&doc.doc, config, &native_text, boundaries.as_deref().unwrap_or(&[]));
+        let mut pages = super::outline_ocr::candidates(
+            &doc.doc,
+            config,
+            &native_text,
+            boundaries.as_deref().unwrap_or(&[]),
+            &tables,
+        );
         if !tables.is_empty() {
             super::outline_ocr::mark_covered_table_pages(&mut pages, &doc.doc, config, &tables);
         }
@@ -1073,6 +1106,18 @@ pub(crate) fn extract_all_from_native_document(
     };
     #[cfg(not(ocr_native))]
     let outlined_ocr_pages = OutlinedPages::default();
+
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    if outlined_ocr_pages.unchecked > 0 {
+        extraction_warnings.push(crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("pdf_time_limit"),
+            message: std::borrow::Cow::Owned(format!(
+                "The check for text in pictures reached its share of extraction_timeout_secs, so {} pages were \
+                 not checked for text in pictures.",
+                outlined_ocr_pages.unchecked
+            )),
+        });
+    }
 
     let NativePageMetadata {
         form_fields,
@@ -1336,7 +1381,9 @@ fn extract_native_images(input: NativeImageInput<'_>) -> Result<NativeImageExtra
                 &extracted,
                 &config.security_limits.clone().unwrap_or_default(),
             );
-            gap.layer_words = crate::extraction::image_ocr::layer_words::words_under_pictures(&doc.doc, &extracted);
+            gap.matrices = crate::extraction::image_ocr::layer_words::picture_matrices(&doc.doc, &extracted);
+            gap.layer_words =
+                crate::extraction::image_ocr::layer_words::words_under_pictures(&doc.doc, &extracted, &gap.matrices);
         }
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if crate::extraction::image_ocr::pdf_gap::eligible(config)

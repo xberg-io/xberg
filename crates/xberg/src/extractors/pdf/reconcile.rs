@@ -44,6 +44,8 @@ mod table_read_repair;
 #[cfg(feature = "ocr-pipeline")]
 mod table_replacement;
 
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+use representation::attach_tables_of_unread_pages;
 use representation::inject_unrepresented_form_field_elements;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 pub(super) use representation::take_if_represented;
@@ -125,6 +127,12 @@ struct DocumentAssets<'a> {
     extraction_method: ExtractionMethod,
     #[cfg(feature = "ocr-pipeline")]
     ocr_text_pages: &'a [u32],
+    /// The pages that print a read beside pictures that keep their own.
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    read_beside_pictures: &'a [u32],
+    /// The pages that OCR reads without their native glyphs, so without the text placed on them.
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    textless: &'a [u32],
     #[cfg(not(feature = "ocr-pipeline"))]
     lifetime: std::marker::PhantomData<&'a ()>,
 }
@@ -143,6 +151,13 @@ struct DocumentTail<'a> {
     ocr_text_pages: &'a [u32],
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     image_gap: crate::extraction::image_ocr::pdf_gap::Published,
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    read_beside_pictures: &'a [u32],
 }
 
 /// Runs the merge steps, in order, on the native read and on what the OCR routes produced.
@@ -184,7 +199,10 @@ pub(super) async fn build_document(
         warnings: mut extraction_warnings,
         page_labels,
         coordinate_frames,
-        outlined_ocr_pages: _,
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+        outlined_ocr_pages,
+        #[cfg(not(all(feature = "ocr", feature = "tokio-runtime")))]
+            outlined_ocr_pages: _,
         hidden_form_fields,
     } = native;
     let mut state = PageContentState {
@@ -230,6 +248,13 @@ pub(super) async fn build_document(
             hidden_form_fields,
         },
     );
+    // The pages that only the measure of uncovered marks sends and whose read the page prints. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let read_beside_pictures: Vec<u32> = {
+        let read = state.routing.results_map.as_ref();
+        let is_read = |page: &u32| read.is_some_and(|read| read.contains_key(page));
+        outlined_ocr_pages.uncovered.iter().copied().filter(is_read).collect()
+    };
     // Before the pages copy their tables from the document. ~keep
     table_continuation::link_continued_tables(
         &mut doc,
@@ -256,6 +281,10 @@ pub(super) async fn build_document(
             extraction_method: state.extraction_method,
             #[cfg(feature = "ocr-pipeline")]
             ocr_text_pages: &ocr_text_pages,
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+            read_beside_pictures: &read_beside_pictures,
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+            textless: &outlined_ocr_pages.textless,
             #[cfg(not(feature = "ocr-pipeline"))]
             lifetime: std::marker::PhantomData,
         },
@@ -276,6 +305,13 @@ pub(super) async fn build_document(
             ocr_text_pages: &ocr_text_pages,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             image_gap,
+            #[cfg(all(
+                feature = "pdf",
+                feature = "ocr",
+                feature = "tokio-runtime",
+                not(target_arch = "wasm32")
+            ))]
+            read_beside_pictures: &read_beside_pictures,
         },
     )
     .await
@@ -432,10 +468,21 @@ async fn finish_document(
     {
         // A page of a mixed document that OCR did not read still prints its layer beside its
         // pictures, so the layer words go out for that document too. ~keep
+        // A page that prints a read beside its pictures has that read as the layer of the pictures. ~keep
+        let mut layer_words = tail.image_gap.layer_words;
+        layer_words.extend(crate::extraction::image_ocr::layer_words::printed_words_under_pictures(
+            &doc,
+            tail.read_beside_pictures,
+            state.routing.structured_pages.as_ref(),
+            &tail.image_gap.matrices,
+        ));
         let published = match state.extraction_method {
-            ExtractionMethod::Native => tail.image_gap,
+            ExtractionMethod::Native => crate::extraction::image_ocr::pdf_gap::Published {
+                layer_words,
+                ..tail.image_gap
+            },
             _ => crate::extraction::image_ocr::pdf_gap::Published {
-                layer_words: tail.image_gap.layer_words,
+                layer_words,
                 ..Default::default()
             },
         };
@@ -712,6 +759,11 @@ fn select_document(
     #[cfg_attr(not(feature = "ocr-pipeline"), allow(unused_variables))]
     frames: &[crate::types::PdfPageCoordinateFrame],
 ) -> SelectedDocument {
+    // Before the pictures put their text into the structure: every read then goes into the flat text. ~keep
+    #[cfg(feature = "ocr-pipeline")]
+    if state.routing.structure_omits_native_text {
+        state.native_document = None;
+    }
     #[cfg(feature = "ocr-pipeline")]
     let selector_replacements = state.routing.results_map.as_ref();
     #[cfg(ocr_native)]
@@ -751,6 +803,9 @@ fn select_document(
         state.selector_boundaries.as_deref(),
         &config.output_format,
     );
+    // The flat text holds no table, so the tables of the pages that keep their layer are put in. ~keep
+    #[cfg(feature = "ocr-pipeline")]
+    let document_is_structured = document_is_structured && !state.routing.structure_omits_native_text;
     #[cfg(feature = "ocr-pipeline")]
     move_ocr_boxes_to_user_space(&mut doc, frames);
     #[cfg(feature = "ocr-pipeline")]
@@ -765,6 +820,16 @@ fn select_document(
     {
         state.routing.elements = accepted_mixed_ocr_elements(accepted_pages);
         state.routing.coordinate_frames = accepted_mixed_ocr_coordinate_frames(accepted_pages);
+    }
+    // The words of these reads are compared with the pictures of the page, which are in user space. ~keep
+    #[cfg(feature = "ocr-pipeline")]
+    for read in state
+        .routing
+        .structured_pages
+        .iter_mut()
+        .flat_map(|reads| reads.values_mut())
+    {
+        move_ocr_boxes_to_user_space(read, frames);
     }
     #[cfg(not(feature = "ocr-pipeline"))]
     let (mut doc, document_is_structured) = select_native_pdf_document(
@@ -852,6 +917,14 @@ fn attach_unrepresented_content(
     #[cfg(not(feature = "ocr-pipeline"))]
     let allow_table_injection =
         document_is_structured || config.output_format != crate::core::config::OutputFormat::Plain;
+    // The read of an added page brings only its own tables into the flat text. ~keep
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if routing.structure_omits_native_text {
+        attach_tables_of_unread_pages(doc, tables);
+    } else {
+        attach_unrepresented_tables(doc, tables);
+    }
+    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
     attach_unrepresented_tables(doc, tables);
     #[cfg(feature = "ocr-pipeline")]
     let table_source = |table: &crate::types::Table| ocr_tables.source_of(table.page_number);
@@ -928,6 +1001,8 @@ async fn attach_assets(
             assets.extraction_method,
             #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
             routing.results_map.as_ref(),
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+            assets.read_beside_pictures,
         );
     }
 
@@ -958,9 +1033,14 @@ async fn attach_assets(
     native_finalize::attach_embedded_files(doc, assets.attachments, config).await;
 
     // The added placed text goes in last, so that no step before reads it. A page whose text is an
-    // OCR read takes none: the map and the list name every such page. A page whose blank OCR read gave way to the native text takes it. ~keep
+    // OCR read takes none: the map and the list name every such page. A page whose blank OCR read gave way to the
+    // native text takes it, and so does a page read without its native glyphs. ~keep
     #[cfg(feature = "ocr-pipeline")]
     let read_by_ocr = |page: u32| {
+        #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+        if assets.textless.contains(&page) {
+            return false;
+        }
         routing.results_map.as_ref().is_some_and(|map| map.contains_key(&page)) || assets.ocr_text_pages.contains(&page)
     };
     #[cfg(not(feature = "ocr-pipeline"))]

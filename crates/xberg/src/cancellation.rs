@@ -37,6 +37,7 @@
 //! Xberg also uses the same token internally for extraction timeouts and the
 //! REST async-job cancellation path (`DELETE /v2/jobs/{job_id}`).
 
+use crate::core::clock::now;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -396,7 +397,7 @@ impl CancellationToken {
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        let _ = self.stop.armed.set(Instant::now());
+        let _ = self.stop.armed.set(now());
     }
 
     /// Whether the extraction time limit has been reached: a stop was requested or the deadline
@@ -405,12 +406,47 @@ impl CancellationToken {
         self.stop_requested() || self.deadline_elapsed()
     }
 
+    /// Whether half of the time limit or more is used. An optional check stops there.
+    #[cfg(all(
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn past_half_of_time_limit(&self) -> bool {
+        self.nearest_limit()
+            .is_some_and(|(end, start)| now().saturating_duration_since(start) >= end.saturating_duration_since(now()))
+    }
+
+    /// The end and the start of the time limit that ends first: the token's own or that of its server job.
+    #[cfg(all(
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    fn nearest_limit(&self) -> Option<(Instant, Instant)> {
+        let own = self.stop.deadline.get().copied().zip(self.stop.armed.get().copied());
+        own.into_iter().chain(self.pacing.job.get().copied()).min()
+    }
+
+    /// A time limit that started `used` ago and ends `left` from now.
+    #[cfg(all(
+        test,
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn set_used_deadline(&self, used: std::time::Duration, left: std::time::Duration) {
+        let now = now();
+        let _ = self.stop.deadline.set(now + left);
+        let _ = self.stop.armed.set(now.checked_sub(used).expect("an earlier instant"));
+    }
+
     /// Whether the recorded deadline has passed, independently of the cooperative stop flag.
     pub(crate) fn deadline_elapsed(&self) -> bool {
-        self.stop
-            .deadline
-            .get()
-            .is_some_and(|deadline| Instant::now() >= *deadline)
+        self.stop.deadline.get().is_some_and(|deadline| now() >= *deadline)
     }
 
     /// Pace the page reads that follow so that the extraction ends inside its time limit. The time used
@@ -424,7 +460,7 @@ impl CancellationToken {
     pub(crate) fn pace_page_reads(&self) {
         let job_start = || self.pacing.job.get().map(|(_, start)| start);
         if let Some(armed) = self.stop.armed.get().or_else(job_start) {
-            let _ = self.stop.end_work.set(armed.elapsed());
+            let _ = self.stop.end_work.set(now().saturating_duration_since(*armed));
             let mut pacing = Some(&self.pacing);
             while let Some(timer) = pacing {
                 timer.paced.store(true, Ordering::Relaxed);
@@ -483,7 +519,7 @@ impl CancellationToken {
             not(target_arch = "wasm32")
         ))]
         {
-            let now = Instant::now();
+            let now = now();
             let _ = self.pacing.job.set((now + limit, now));
         }
         let _ = limit;
@@ -1143,6 +1179,32 @@ mod tests {
         let stopped = CancellationToken::new();
         stopped.request_stop();
         assert!(stopped.time_limit_reached());
+    }
+
+    /// A server job has no deadline of its own on the token, so an optional check must see the job's end.
+    #[cfg(all(
+        feature = "api",
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[test]
+    fn the_limit_of_a_server_job_bounds_an_optional_check() {
+        use std::time::Duration;
+
+        let token = CancellationToken::new();
+        assert!(!token.past_half_of_time_limit());
+
+        token.set_job_limit(Duration::from_secs(600));
+        assert!(!token.past_half_of_time_limit());
+
+        token.set_used_deadline(Duration::from_secs(20), Duration::from_secs(20));
+        assert!(token.past_half_of_time_limit());
+
+        let late = CancellationToken::new();
+        late.set_job_limit(Duration::ZERO);
+        assert!(late.past_half_of_time_limit(), "the job has no time left");
     }
 
     #[test]
