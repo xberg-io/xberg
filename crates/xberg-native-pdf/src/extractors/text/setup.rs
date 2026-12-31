@@ -76,6 +76,7 @@ impl<'doc> TextExtractor<'doc> {
             word_spaced_spans: Default::default(),
             stretched_spans: Default::default(),
             pen_seam: None,
+            tex_negation: Default::default(),
             pen_continuations: AHashSet::new(),
             ocr_layer_spans: AHashSet::new(),
             nonpainting_form_spans: AHashSet::new(),
