@@ -1,59 +1,68 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  tex-product-glyphs-red:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5994-tex-product-glyphs' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact signed RED source
+        run: |
+          set -euo pipefail
+          red=9c774a2dff7ac3ea8b099decc41f4daad6642607
+          test "$(git rev-parse HEAD^)" = "$red"
+          test "$(git rev-parse "$red^{tree}")" = 921726f264e39a80cc83a477c35bb7f14d2a2bd3
+          test "$(git diff --name-only "$red" HEAD)" = .github/workflows/ci-rust.yaml
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: native-tex-product-red
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Require the first product alias failure after the positive controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=fonts::font_dict::tests::nonstandard_symbol_fonts::tex_product_glyph_names_keep_the_operator_without_tounicode
+          log="$RUNNER_TEMP/tex-product-red.txt"
+          status=0
+          cargo test --locked -p xberg-native-pdf --lib -- --exact "$name" > "$log" 2>&1 || status=$?
+          matched() {
+            if grep "$@" "$log" >/dev/null; then printf 1; else printf 0; fi
+          }
+          collected="$(matched -Fx 'running 1 test')"
+          selected="$(matched -Fx "test $name ... FAILED")"
+          alias="$(matched -Ex '(ABCDEF\+)?CMEX10 code 0x41')"
+          missing="$(matched -E '^  left: (None|Some\("�"\))$')"
+          product="$(matched -Fx ' right: Some("∏")')"
+          summary="$(matched -E '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;')"
+          printf 'exit=%s collected=%s named_failure=%s alias_slot=%s missing=%s expected_product=%s summary=%s\n' \
+            "$status" "$collected" "$selected" "$alias" "$missing" "$product" "$summary"
+          for code in E0061 E0277 E0308 E0425 E0432 E0433 E0599; do
+            if [ "$(matched -F "error[$code]")" -eq 1 ]; then
+              printf 'compiler_code=%s\n' "$code"
+            fi
+          done
+          test "$status" -eq 101
+          test "$collected$selected$alias$missing$product$summary" = 111111
+          echo 'tex_product_alias_red=1'
