@@ -1303,6 +1303,12 @@ file_safety = { exclude = [
   # shows them missing, or `poly lint .` goes red across ~133 files. ~keep
   "crates/xberg-ffi/include/**",
   "crates/xberg-ffi/src/lib.rs",
+  # ~keep alef emits every Node type declaration as one 540 KiB file with no split option, so
+  # it trips the 500 KiB large-file check; a generator output, not editable.
+  "crates/xberg-node/index.d.ts",
+  # ~keep alef puts every type on one page, so both pages are above 1 MiB; also generator output.
+  "docs-site/src/content/docs/reference/configuration.md",
+  "docs-site/src/content/docs/reference/types.md",
   "crates/xberg-node/src/lib.rs",
   "crates/xberg-php/src/lib.rs",
   "crates/xberg-php/stubs/**",

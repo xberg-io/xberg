@@ -65,14 +65,16 @@ pub(super) fn read_pages(store: &Store<'_>, max_pages: Option<usize>, budget: &m
     for (index, id) in order.into_iter().enumerate() {
         let page = store
             .space(id, budget)
-            .and_then(|space| read_page(&space, index + 1, &mut section.warnings, budget));
+            .and_then(|space| read_page(&space, section.pages.len() + 1, &mut section.warnings, budget));
         match page {
             Ok(Some(page)) => section.pages.push(page),
             Ok(None) => {}
             Err(OneNoteError::Limit(error)) => return Err(error.into()),
             Err(error) => {
                 encrypted |= matches!(error, OneNoteError::Encrypted);
-                section.warnings.push(format!("Skipped page {}: {error}", index + 1));
+                section
+                    .warnings
+                    .push(format!("Skipped page {} of the section list: {error}", index + 1));
             }
         }
     }
@@ -82,7 +84,8 @@ pub(super) fn read_pages(store: &Store<'_>, max_pages: Option<usize>, budget: &m
     Ok(section)
 }
 
-/// Read a page, or `None` when it is deleted or a conflict copy.
+/// Read a page, or `None` when it is deleted or a conflict copy. `number` is its number among the
+/// returned pages.
 fn read_page(
     space: &Space<'_>,
     number: usize,

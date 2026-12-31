@@ -30,8 +30,11 @@ pub(super) fn decode_text(
         budget,
     };
     if unicode {
-        let units = bytes.as_chunks().0.iter().map(|unit| u16::from_le_bytes(*unit));
-        decoder.read(char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)))?;
+        let (units, rest) = bytes.as_chunks();
+        let units = units.iter().map(|unit| u16::from_le_bytes(*unit));
+        let cut_off = (!rest.is_empty()).then_some(char::REPLACEMENT_CHARACTER);
+        let chars = char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER));
+        decoder.read(chars.chain(cut_off))?;
     } else {
         for chunk in bytes
             .split(|byte| *byte == 0)
@@ -87,24 +90,34 @@ impl Decoder<'_> {
 
     /// Text after a field start that is not a hyperlink instruction is visible.
     fn end_instruction(&mut self) -> Result<()> {
-        for c in self.instruction.take().unwrap_or_default().chars() {
-            self.push_visible(c)?;
+        let instruction = self.instruction.take().unwrap_or_default();
+        for (index, c) in instruction.char_indices() {
+            if index < HYPERLINK_INSTRUCTION.len() {
+                self.push_visible(c)?;
+            } else {
+                // The target was charged when it was read.
+                self.text.extend(visible(c));
+            }
         }
         Ok(())
     }
 
-    /// Append a character, unless it is a control character, an object placeholder or a noncharacter
-    /// that delimits fields.
     fn push_visible(&mut self, c: char) -> Result<()> {
-        let c = match c {
-            LINE_BREAK => '\n',
-            '\n' | '\t' => c,
-            '\u{FFFC}' | '\u{FDD0}'..='\u{FDEF}' => return Ok(()),
-            c if c.is_control() => return Ok(()),
-            c => c,
-        };
-        self.budget.account_text(c.len_utf8())?;
-        self.text.push(c);
+        if let Some(c) = visible(c) {
+            self.budget.account_text(c.len_utf8())?;
+            self.text.push(c);
+        }
         Ok(())
+    }
+}
+
+/// The character to show, or `None` for a control character, an object placeholder or a
+/// noncharacter that delimits fields.
+fn visible(c: char) -> Option<char> {
+    match c {
+        LINE_BREAK => Some('\n'),
+        '\n' | '\t' => Some(c),
+        '\u{FFFC}' | '\u{FDD0}'..='\u{FDEF}' => None,
+        c => (!c.is_control()).then_some(c),
     }
 }

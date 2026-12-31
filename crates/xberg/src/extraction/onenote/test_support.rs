@@ -21,6 +21,8 @@ pub(crate) enum Item {
     Bullet(&'static str, Vec<Item>),
     Number(&'static str, Vec<Item>),
     Table(Vec<Vec<&'static str>>),
+    /// A reference to an object that is not in the file.
+    Missing,
 }
 
 #[derive(Clone, Default)]
@@ -320,6 +322,7 @@ impl PageObjects {
                     .push(object(text, 0x0006_000E, &[(0x1C22, Value::Bytes(utf16(new)))]));
                 self.element(text, Vec::new(), None)
             }
+            Item::Missing => 0xFF,
             Item::Bullet(text, children) => self.list_item(text, children, "\u{1}•"),
             Item::Number(text, children) => self.list_item(text, children, "\u{3}\u{FFFD}\u{0}."),
             Item::Table(rows) => {

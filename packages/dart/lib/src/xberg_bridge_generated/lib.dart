@@ -19692,14 +19692,16 @@ class SecurityLimits {
   /// PPTX (`extraction::pptx`, slide count from the archive's slide parts),
   /// Keynote (`extractors::iwork::keynote`, slide count from `Index/Slide-*.iwa`
   /// entry names), ODP (`extractors::odp`, `draw:page` count in `content.xml`),
-  /// and multi-frame TIFF images built with the `ocr` feature
-  /// (`extractors::image`, frame count via the `tiff` crate). Not enforced for
-  /// any other format, including DOCX, ODT, XLSX, legacy PPT/DOC, Pages/Numbers,
-  /// and TIFF images when the `ocr` feature is disabled: those formats either
-  /// have no fixed "page" the crate can count without doing the expensive work
-  /// itself (DOCX/ODT page count is a layout outcome, not a stored value), or
-  /// have no per-page pipeline to gate at all. Setting `max_pages` on a
-  /// document of an unenforced format is silently a no-op, not a guarantee.
+  /// OneNote sections (`extractors::onenote`, every page the section lists,
+  /// including deleted pages and conflict copies), and multi-frame TIFF images
+  /// built with the `ocr` feature (`extractors::image`, frame count via the
+  /// `tiff` crate). Not enforced for any other format, including DOCX, ODT, XLSX,
+  /// legacy PPT/DOC, Pages/Numbers, and TIFF images when the `ocr` feature is
+  /// disabled: those formats either have no fixed "page" the crate can count
+  /// without doing the expensive work itself (DOCX/ODT page count is a layout
+  /// outcome, not a stored value), or have no per-page pipeline to gate at all.
+  /// Setting `max_pages` on a document of an unenforced format is silently a
+  /// no-op, not a guarantee.
   final PlatformInt64? maxPages;
 
   /// Maximum approximate count of markup tags in HTML input (1,000,000).

@@ -183,7 +183,10 @@ fn lists_that_disagree_with_the_transaction_log_skip_their_page() {
         let section = read(&damaged).unwrap();
         assert_eq!(section.pages.len(), 1);
         assert_eq!(section.pages[0].title.as_deref(), Some("Good"));
-        assert_eq!(section.warnings, [format!("Skipped page 1: {reason}")]);
+        assert_eq!(
+            section.warnings,
+            [format!("Skipped page 1 of the section list: {reason}")]
+        );
     }
 }
 
@@ -209,6 +212,24 @@ fn deleted_pages_are_left_out() {
     let titles: Vec<_> = section.pages.iter().map(|page| page.title.as_deref()).collect();
     assert_eq!(titles, [Some("Kept")]);
     assert_eq!(section.warnings, Vec::<String>::new());
+}
+
+#[test]
+fn partial_pages_are_reported_by_their_returned_number() {
+    let mut deleted = page("Gone", vec![]);
+    deleted.deleted = true;
+    let mut encrypted = page("Secret", vec![]);
+    encrypted.encrypted = true;
+    let damaged = page("Kept", vec![Item::Missing]);
+    let section = read(&section(&[deleted, encrypted, damaged])).unwrap();
+    assert_eq!(section.pages.len(), 1);
+    assert_eq!(
+        section.warnings,
+        [
+            "Skipped page 2 of the section list: the section is password protected",
+            "Skipped part of page 1: a referenced object is missing",
+        ]
+    );
 }
 
 #[test]
@@ -277,6 +298,30 @@ fn text_after_other_field_starts_stays_visible() {
 }
 
 #[test]
+fn unfinished_link_targets_are_charged_once() {
+    let text = utf16("a\u{FDDF}HYPERLINK \"open");
+    let visible = "aHYPERLINK \"open";
+    let decode = |max_content_size| {
+        let mut budget = SecurityBudget::from_limits(&SecurityLimits {
+            max_content_size,
+            ..SecurityLimits::default()
+        });
+        super::text::decode_text(&text, true, &mut Vec::new(), &mut budget)
+    };
+    assert_eq!(decode(visible.len()).unwrap(), visible);
+    assert!(matches!(decode(visible.len() - 1), Err(OneNoteError::Limit(_))));
+}
+
+#[test]
+fn a_cut_off_text_ends_in_a_replacement_character() {
+    let decode = |bytes: &[u8]| {
+        super::text::decode_text(bytes, true, &mut Vec::new(), &mut SecurityBudget::with_defaults()).unwrap()
+    };
+    assert_eq!(decode(&[0x41, 0, 0x42]), "A\u{FFFD}");
+    assert_eq!(decode(&[0x41, 0, 0, 0, 0x42]), "A");
+}
+
+#[test]
 fn single_byte_text_is_read_as_windows_1252() {
     let content = page_with(vec![object(
         6,
@@ -300,7 +345,10 @@ fn password_protected_pages_are_reported() {
 
     let section = read(&section(&[protected, page("Open", vec![])])).unwrap();
     assert_eq!(section.pages.len(), 1);
-    assert_eq!(section.warnings, ["Skipped page 1: the section is password protected"]);
+    assert_eq!(
+        section.warnings,
+        ["Skipped page 1 of the section list: the section is password protected"]
+    );
 }
 
 #[test]
@@ -309,7 +357,10 @@ fn a_loop_of_revisions_skips_only_its_page() {
     looped.revision_loop = true;
     let section = read(&section(&[looped, page("Good", vec![])])).unwrap();
     assert_eq!(section.pages.len(), 1);
-    assert_eq!(section.warnings, ["Skipped page 1: the revisions depend on each other"]);
+    assert_eq!(
+        section.warnings,
+        ["Skipped page 1 of the section list: the revisions depend on each other"]
+    );
 }
 
 #[test]
