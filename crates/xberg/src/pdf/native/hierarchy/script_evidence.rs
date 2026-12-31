@@ -806,8 +806,11 @@ fn extract_page(
         doc,
         page,
         geometry,
-        Some(&mut prime_witnesses),
-        capture,
+        super::NativeSpanWitnesses {
+            primes: Some(&mut prime_witnesses),
+            cmsy: capture,
+            table_source: None,
+        },
         Some(super::super::math_latex::Delimiters::Sentinels),
     )?;
     #[cfg(feature = "formula-recognition")]

@@ -66,7 +66,7 @@ const NATIVE_WORD_CONFIDENCE: f64 = 95.0;
 const MAX_WORD_COORD: u32 = u32::MAX / 4;
 
 /// Round a page measurement to a word coordinate within `0..=MAX_WORD_COORD`.
-fn word_coord(value: f32) -> u32 {
+pub(super) fn word_coord(value: f32) -> u32 {
     (value.round().max(0.0) as u32).min(MAX_WORD_COORD)
 }
 
