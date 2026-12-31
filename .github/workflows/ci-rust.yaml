@@ -1,59 +1,129 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  native-text-recovery:
+    name: Native Latin row and minority Khmer OCR recovery
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5790-native-text-recovery' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      FEATURES: pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Verify the exact product and checked-in public fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=e75a9b7616fbd81002a70690e44b744053833d47
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 381a910ccd6280d2a0588427a636081eb68b7b4e
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
+          test -s test_documents/corpus.lock.json
+          sha256sum --check <<'PINNED'
+          d18692f5e6c61660521ea7ac1c2644dcc04c58803e04097e070f2aee1c46b3b0  crates/xberg/tests/fixtures/pdf/khmer-minority-2826/clean.pdf
+          615656c46f9fac675f38e7a8bbad23728618dfecb162ffcc6bb9b7028cb13ec3  crates/xberg/tests/fixtures/pdf/khmer-minority-2826/fragmented.pdf
+          68d2ce6ddae3d7bc0a833f21653b6aa9f9978bc32b2a108d63999ee8c4decb44  crates/xberg/tests/fixtures/pdf/khmer-minority-2826/hidden.pdf
+          74587828c84a1f5ca14093d47e8fe753519b5c920e354e545ea4e81bc8f8ec67  crates/xberg/tests/fixtures/pdf/khmer-minority-2826/khmer-in-english-page.pdf
+          e8b5729f8073459180e011e412482ebf6590bbc541b2901bbd9b792915016819  crates/xberg/tests/fixtures/pdf/khmer-minority-2826/mixed-map.pdf
+          ece417e17ad939920603a3b4d64b3e9cddd33c09facf2e58b26e04a68ef82333  crates/xberg/tests/fixtures/pdf/khmer-minority-2826/ordered.pdf
+          5f29632d73ab69d4dcc64b3c9128e6434f342bd6439bf2c19406526bd755a710  crates/xberg/tests/fixtures/pdf/khmer-minority-2826/overlap.pdf
+          42c0e94db075b6631b31c35ed76c382f481fde0235cbe8215926427c53dade4e  crates/xberg/tests/fixtures/pdf/khmer-minority-2826/wrong-map.pdf
+          PINNED
+          printf 'CARGO_TARGET_DIR=%s/xberg-5790-native-text-recovery\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: |
+            images/**
+            pdf/ocr_test*.pdf
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-native-text-recovery
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Stage and verify the focused CI English traineddata
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/xberg-focused-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Check minimal PDF and PDF OCR library feature closures
+        shell: bash
+        run: |
+          set -euo pipefail
+          for features in pdf pdf,ocr; do
+            cargo check --locked -p xberg --no-default-features --features "$features" --lib
+            printf 'library_checked=%s\n' "$features"
+          done
+
+      - name: Run exact Latin row and public Khmer regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          check_selected() {
+            local label=$1 count=$2 features=$3 target=$4 work
+            shift 4
+            local command=(cargo test --locked -p xberg --no-default-features --features "$features")
+            if [[ "$target" == lib ]]; then
+              command+=(--lib)
+            else
+              command+=(--test "$target")
+            fi
+            work="$RUNNER_TEMP/$label"
+            mkdir -p "$work"
+            "${command[@]}" -- --list "$@" > "$work/list.txt"
+            sed -nE 's/^([^ ]+): test$/\1/p' "$work/list.txt" | sort > "$work/collected.txt"
+            test "$(wc -l < "$work/collected.txt")" -eq "$count"
+            "${command[@]}" -- --test-threads=1 "$@" | tee "$work/results.txt"
+            sed -nE 's/^test ([^ ]+) \.\.\. ok$/\1/p' "$work/results.txt" | sort > "$work/passed.txt"
+            diff -u "$work/collected.txt" "$work/passed.txt"
+            printf '%s collected_and_passed=%s\n' "$label" "$count"
+          }
+          check_selected latin-row-recovery 6 "$FEATURES" lib \
+            'extractors::pdf::ocr::layer_token_recovery::latin_rows::tests::'
+          check_selected public-khmer 5 "$FEATURES" pdf_khmer_minority_2826 --exact \
+            automatic_english_ocr_keeps_visible_minority_khmer_on_a_fragmented_page \
+            automatic_english_ocr_keeps_clean_khmer_and_rejects_hidden_and_wrong_mapped_khmer \
+            mixed_ocr_recovers_ordered_khmer_with_explicit_zero_margins \
+            mixed_ocr_keeps_khmer_between_english_and_rejects_unrelated_ink \
+            reporter_page_keeps_khmer_and_garden_club_under_automatic_english_ocr
+          tract="$FEATURES,paddle-ocr-tract"
+          check_selected detached-classical-selection 1 "$tract" lib --exact \
+            'extractors::pdf::ocr::tests::tests::per_page_pipeline_routes::implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes'
+          check_selected detached-public-khmer 1 "$tract" pdf_khmer_minority_2826 --exact \
+            paddle_enabled_pdf_keeps_khmer_from_its_detached_tesseract_read
