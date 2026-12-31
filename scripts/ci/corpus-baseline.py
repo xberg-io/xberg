@@ -2555,7 +2555,10 @@ def join_structure(folders: list[Path], out: Path) -> None:
 
 
 def read_structure(folder: Path, rel: str) -> Record:
-    """Read an optional bounded sidecar. A missing, unsupported or damaged one has no evidence, so it is empty."""
+    """Read an optional bounded sidecar. A missing, unsupported or damaged one has no evidence, so it is empty.
+
+    A sidecar that lacks a list holds none for it, so that list is unavailable and the others compare.
+    """
     try:
         with (folder / STRUCTURE_DIR / (rel + ".json")).open("rb") as source:
             raw = source.read(STRUCTURE_BYTES + 1)
@@ -2577,7 +2580,7 @@ def read_structure(folder: Path, rel: str) -> Record:
         and (headings is None or (isinstance(headings, list) and all(isinstance(h, list) for h in headings)))
         and all(len(h) == 2 and is_count(h[0]) and isinstance(h[1], str) for h in headings or [])
     )
-    return held if sound else {}
+    return {"tables": tables, "row_words": words, "headings": headings} if sound else {}
 
 
 def moved_words(old: dict[str, int], new: dict[str, int]) -> tuple[int, int, int]:

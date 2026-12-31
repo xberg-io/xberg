@@ -287,6 +287,24 @@ class AvailabilityTests(StructureCase):
             "TABLES compared=2 changed=1 unavailable=0 row-words-unavailable=1",
         ]
 
+    def test_should_finish_the_check_with_a_reference_that_lacks_a_list(self) -> None:
+        reference = self.reference()
+        held = self.tmp / "reference/structure/a.html.json"
+        whole = json.loads(held.read_text())
+        self.reads("a.html", result_of(CONTROLS["tables"][:1], CONTROLS["content"].replace("### Shifts", "## Shifts")))
+        tables = "TABLES-CHANGED a.html count=2->1 lost=[3x2]"
+        headings = 'HEADINGS-CHANGED a.html level=["Shifts" 3->2]'
+        ends = {
+            "row_words": [tables, headings, "TABLES compared=2 changed=1 unavailable=0 row-words-unavailable=1"],
+            "tables": [headings, "TABLES compared=1 changed=0 unavailable=1"],
+            "headings": [tables, "TABLES compared=2 changed=1 unavailable=0"],
+        }
+        for missing, lines in ends.items():
+            held.write_text(json.dumps({key: value for key, value in whole.items() if key != missing}))
+            assert self.compare(reference)[:-1] == lines, missing
+        held.write_text(json.dumps({"format": whole["format"]}))
+        assert self.compare(reference)[0] == "TABLES compared=1 changed=0 unavailable=1"
+
     def test_should_merge_the_required_lists_when_the_place_of_the_sidecars_is_taken(self) -> None:
         self.reference()
         part, plain = self.tmp / "part", self.tmp / "reference"
