@@ -986,10 +986,14 @@ class NotebookFormTests(GRADING.Grading):
         shown = [{"output_type": "display_data", "data": data} for data in outputs]
         return {"nbformat": 4, "cells": [{"cell_type": "code", "source": [source], "outputs": shown}]}
 
-    def lose_every_word(self, outputs: list[dict], held: list[str]) -> list[str]:
+    def lose_every_word(
+        self, outputs: list[dict], held: list[str], *, reference_commit: str | None = None
+    ) -> list[str]:
         words = vocab("latin", 14)
         self.notebook(self.book(outputs), " ".join([*words, *held]), " ".join(words))
-        _, _, data = self.night()
+        if reference_commit is not None:
+            self.merge_reference(reference_commit)
+        _, _, data = self.night(reference_commit=reference_commit)
         return sorted(w for w, _ in self.rows(data)["p/book.ipynb"]["real_words"])
 
     def test_should_read_only_the_plain_text_form_of_an_output_when_the_run_is_plain(self) -> None:
@@ -1021,7 +1025,7 @@ class NotebookFormTests(GRADING.Grading):
         ]
         held = ["latexone", "htmltwo", "mdthree", "plainfour", *[f"decoy{c * 2}" for c in "abcdef"]]
         shown = ["latexone", "htmltwo", "titletwo", "mdthree", "plainfour"]
-        assert self.lose_every_word(outputs, [*held, "titletwo"]) == sorted(shown)
+        assert self.lose_every_word(outputs, [*held, "titletwo"], reference_commit=GRADING.FLOW.REF) == sorted(shown)
 
     def read_output(self, output: dict) -> dict:
         path = self.tmp / "one.ipynb"
