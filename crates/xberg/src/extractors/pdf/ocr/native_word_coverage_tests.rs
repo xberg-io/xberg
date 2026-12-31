@@ -532,41 +532,40 @@ mod ink_ownership {
                 || false,
             )
         };
-        let black = pdf_between("0 g", "");
-        let black_mask = render_mask(&black, TIGHT_BYTES)
-            .expect("compact visible black must fit")
-            .expect("uninterrupted render");
-        assert!(black_mask.changed.contains(&1));
-        drop(black_mask);
-
         let yellow = pdf_between("1 1 0 rg", "");
         assert!(matches!(
             render_mask(&yellow, TIGHT_BYTES),
             Err(xberg_native_pdf::Error::InvalidOperation(message))
                 if message.contains("exceeds security_limits.max_content_size")
         ));
-        let yellow_mask = render_mask(&yellow, WORKING_BYTES)
-            .expect("visible yellow must fit with room for both renders")
-            .expect("uninterrupted render");
-        assert!(yellow_mask.changed.contains(&1));
-        drop(yellow_mask);
 
-        for (paint, cover, expected) in [
-            ("0 g", "1 g 0 0 612 792 re f", true),
-            ("1 1 0 rg", "1 g 0 0 612 792 re f", true),
-            ("0 g", "", false),
-            ("1 1 0 rg", "", false),
-        ] {
-            let page = pdf_between(paint, cover);
+        for (paint, visible) in [("0 g", pdf_between("0 g", "")), ("1 1 0 rg", yellow)] {
+            // The final raster determines whether the compact path applies, regardless of paint.
+            let visible_mask = render_mask(&visible, WORKING_BYTES)
+                .expect("visible ink must fit with room for both renders")
+                .expect("uninterrupted render");
+            assert!(visible_mask.changed.contains(&1), "{paint}");
+            drop(visible_mask);
+            assert!(!native_page_layer_covered(&visible, 0, WORKING_BYTES, &|| false));
             assert_eq!(
-                native_page_layer_covered(&page, 0, TIGHT_BYTES, &|| false),
-                expected,
-                "{paint}, {cover}"
+                native_regions_covered(&visible, 0, WORKING_BYTES, &|| false, &[body]),
+                [false]
+            );
+
+            let covered = pdf_between(paint, "1 g 0 0 612 792 re f");
+            let covered_mask = render_mask(&covered, TIGHT_BYTES)
+                .expect("the achromatic covered page must fit")
+                .expect("uninterrupted render");
+            assert!(!covered_mask.changed.contains(&1), "{paint}");
+            drop(covered_mask);
+            assert!(
+                native_page_layer_covered(&covered, 0, TIGHT_BYTES, &|| false),
+                "{paint}"
             );
             assert_eq!(
-                native_regions_covered(&page, 0, TIGHT_BYTES, &|| false, &[body]),
-                [expected],
-                "{paint}, {cover}"
+                native_regions_covered(&covered, 0, TIGHT_BYTES, &|| false, &[body]),
+                [true],
+                "{paint}"
             );
         }
     }
