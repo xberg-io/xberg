@@ -318,6 +318,11 @@ pub(crate) const LEGACY_EXCEL_MIME_TYPE: &str = "application/vnd.ms-excel";
 
 pub(crate) const PST_MIME_TYPE: &str = "application/vnd.ms-outlook-pst";
 pub(crate) const WPD_MIME_TYPE: &str = "application/vnd.wordperfect";
+pub(crate) const ONENOTE_MIME_TYPE: &str = "application/onenote";
+/// `guidFileType` of a OneNote section, in file byte order. A `.onetoc2` table of contents has another one.
+pub(crate) const ONENOTE_SECTION_MAGIC: [u8; 16] = [
+    0xE4, 0x52, 0x5C, 0x7B, 0x8C, 0xD8, 0xA7, 0x4D, 0xAE, 0xB1, 0x53, 0x78, 0xD0, 0x29, 0x96, 0xD3,
+];
 pub(crate) const JSON_MIME_TYPE: &str = "application/json";
 pub(crate) const GEOJSON_MIME_TYPE: &str = "application/geo+json";
 pub(crate) const SQLITE_MIME_TYPE: &str = "application/vnd.sqlite3";
@@ -675,6 +680,11 @@ static FORMATS: &[FormatEntry] = &[
         extensions: &["wpd", "wp", "wp5", "wp6"],
         mime_type: WPD_MIME_TYPE,
         aliases: &["application/wordperfect"],
+    },
+    FormatEntry {
+        extensions: &["one"],
+        mime_type: ONENOTE_MIME_TYPE,
+        aliases: &["application/msonenote"],
     },
     FormatEntry {
         extensions: &["bmp"],
@@ -2629,6 +2639,9 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
     if content.starts_with(J2C_CODESTREAM_MAGIC) {
         return Ok("image/j2c".to_string());
+    }
+    if content.starts_with(&ONENOTE_SECTION_MAGIC) {
+        return Ok(ONENOTE_MIME_TYPE.to_string());
     }
 
     // Before `infer`: the free-text first record of an IGES file may start with a magic such as `BM`.
