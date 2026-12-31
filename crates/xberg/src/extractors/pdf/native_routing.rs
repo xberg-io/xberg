@@ -398,8 +398,7 @@ async fn route_force_ocr(
     }
 }
 
-/// Adopts a forced whole-document OCR run: its warnings, the native pages whose OCR text is empty,
-/// and the document it produced.
+/// Adopts a forced whole-document OCR run, restoring genuinely blank reads but not noise discards.
 fn adopt_forced_ocr_run(
     route: &OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
@@ -420,7 +419,7 @@ fn adopt_forced_ocr_run(
         layout_gate_audit: gate_audit,
         layout_warning,
         layout_render_warnings: layout_glyph_drop_warnings,
-        discarded_visible_native_page: _,
+        discard,
     } = run;
     if let Some(warning) = layout_warning {
         crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
@@ -430,7 +429,7 @@ fn adopt_forced_ocr_run(
     }
     restore_discarded_pages(
         route.page_sources(),
-        &[],
+        &discard.pages,
         routing,
         native_text,
         &mut ocr_text,
@@ -451,10 +450,10 @@ fn adopt_forced_ocr_run(
 }
 
 /// Restores the native read of pages the run left with empty OCR text and warns about the glyphs
-/// the restore could not recover. The native text of a page in `untrusted_pages` stays out.
+/// the restore could not recover. The native text of a page in `excluded_pages` stays out.
 pub(super) fn restore_discarded_pages(
     sources: NativePageSources<'_>,
-    untrusted_pages: &[u32],
+    excluded_pages: &[u32],
     routing: &mut OcrRoutingState,
     native_text: &str,
     ocr_text: &mut String,
@@ -466,7 +465,7 @@ pub(super) fn restore_discarded_pages(
     }
     let mut native_pages = native_page_texts_for_restore(sources.page_contents, native_text, sources.boundaries);
     for (page, native) in (1u32..).zip(&mut native_pages) {
-        if untrusted_pages.contains(&page) {
+        if excluded_pages.contains(&page) {
             native.clear();
         }
     }

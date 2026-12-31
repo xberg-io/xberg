@@ -37,6 +37,7 @@ fn discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure() 
         });
         assert_eq!(forced.extraction_method, Some(ExtractionMethod::Ocr));
         assert!(forced.content.trim().is_empty());
+        assert!(forced.pages[0].content.trim().is_empty());
         let auto = extract(&config);
         assert!(
             auto.processing_warnings
@@ -77,6 +78,7 @@ fn a_same_colour_native_title_does_not_replace_discarded_ocr() {
     }));
     assert_eq!(auto.extraction_method, Some(ExtractionMethod::Ocr));
     assert!(auto.content.trim().is_empty());
+    assert!(auto.pages[0].content.trim().is_empty());
 }
 
 fn bundled_model() -> tempfile::TempDir {

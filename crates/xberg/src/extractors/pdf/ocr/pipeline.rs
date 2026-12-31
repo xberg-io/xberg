@@ -85,6 +85,8 @@ use super::document::{detection_for_mixed_route_page, single_stage_pipeline_for_
 // the blocks' nested `` margin-filter scopes. ~keep
 #[cfg(pdf_ocr)]
 use super::super::page_model::MixedOcrPages;
+#[cfg(feature = "ocr-pipeline")]
+use super::super::page_model::WholeReadDiscard;
 #[cfg(pdf_ocr)]
 use super::super::{pdf_page_limit, pdf_reopen};
 #[cfg(all(
@@ -6888,14 +6890,14 @@ pub(crate) async fn accepted_single_page_first_pass(
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
     thresholds: &crate::core::config::OcrQualityThresholds,
-) -> Option<(WholeDirectOcrOutput, bool)> {
+) -> Option<(WholeDirectOcrOutput, WholeReadDiscard)> {
     let Ok((document, 1, _)) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config)) else {
         return None;
     };
     if !render_budget_bounds_first_page(&document, config) {
         return None;
     }
-    let (output, discarded_visible_native_page, unpruned_text) = Box::pin(extract_with_ocr_with_unpruned_text(
+    let (output, discard, unpruned_text) = Box::pin(extract_with_ocr_with_unpruned_text(
         Some(content),
         None,
         #[cfg(feature = "layout-detection")]
@@ -6906,7 +6908,7 @@ pub(crate) async fn accepted_single_page_first_pass(
     ))
     .await
     .ok()?;
-    let output = (output, discarded_visible_native_page);
+    let output = (output, discard);
     let budget_bounded = output
         .0
         .9
@@ -7225,7 +7227,7 @@ pub(crate) async fn extract_with_ocr_with_page_hints_and_evidence(
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
-) -> OcrRunResult<(WholeDirectOcrOutput, bool)> {
+) -> OcrRunResult<(WholeDirectOcrOutput, WholeReadDiscard)> {
     extract_with_ocr_with_unpruned_text(
         content,
         images,
@@ -7236,7 +7238,7 @@ pub(crate) async fn extract_with_ocr_with_page_hints_and_evidence(
         page_ocr_hints,
     )
     .await
-    .map(|(output, discarded_visible_native_page, _)| (output, discarded_visible_native_page))
+    .map(|(output, discard, _)| (output, discard))
 }
 
 /// One read of a raster the caller rendered, through the page route with `config`: the page text
@@ -7276,7 +7278,7 @@ async fn extract_with_ocr_with_unpruned_text(
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
-) -> OcrRunResult<(WholeDirectOcrOutput, bool, Option<String>)> {
+) -> OcrRunResult<(WholeDirectOcrOutput, WholeReadDiscard, Option<String>)> {
     let run_layers = page_ocr_hints
         .as_ref()
         .and_then(|hints| hints.native_page_layers.clone());
@@ -7304,7 +7306,7 @@ async fn extract_with_ocr_with_unpruned_text(
         && let Err(failed) = &run
         && let Some(output) = try_gray_jpeg_render_recovery(content, config, failed).await?
     {
-        return Ok((output, false, None));
+        return Ok((output, WholeReadDiscard::default(), None));
     }
     #[cfg(all(
         feature = "ocr",
@@ -7316,7 +7318,7 @@ async fn extract_with_ocr_with_unpruned_text(
         && let Err(failed) = &run
         && let Some(output) = direct_rgb_budget_recovery::try_recovery(content, config, path, failed).await?
     {
-        return Ok((output, false, None));
+        return Ok((output, WholeReadDiscard::default(), None));
     }
     let (
         text,
@@ -7366,7 +7368,14 @@ async fn extract_with_ocr_with_unpruned_text(
             preprocessing,
             ocr_confidence,
         ),
-        read_evidence.discarded_visible_native_page,
+        WholeReadDiscard {
+            pages: recognition_noise_verdicts
+                .iter()
+                .filter(|verdict| verdict.discarded)
+                .map(|verdict| (verdict.page_index + 1) as u32)
+                .collect(),
+            visible_native_page: read_evidence.discarded_visible_native_page,
+        },
         read_evidence.unpruned_text,
     ))
 }

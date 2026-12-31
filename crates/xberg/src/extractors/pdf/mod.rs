@@ -82,9 +82,9 @@ use automatic_fallback::{automatic_page_acceptance_supported, with_native_page_a
 use extraction::extract_all_from_native_document;
 #[cfg(feature = "ocr-pipeline")]
 use mixed_tables::merge_mixed_ocr_tables;
-#[cfg(feature = "ocr-pipeline")]
-use page_model::WholePageOcr;
 use page_model::{MarkdownLayout, NativeExtraction};
+#[cfg(feature = "ocr-pipeline")]
+use page_model::{WholePageOcr, WholeReadDiscard};
 use policy::OCR_MERGE_POLICY;
 #[cfg(all(test, feature = "liter-llm", feature = "layout-detection"))]
 use reconcile::token_multiset;
@@ -1903,7 +1903,7 @@ async fn run_whole_document_ocr_pipeline(
             layout_gate_audit: ocr_layout_gate_decisions,
             layout_warning,
             layout_render_warnings: layout_glyph_drop_warnings,
-            discarded_visible_native_page: false,
+            discard: WholeReadDiscard::default(),
         });
     }
 
@@ -1974,7 +1974,7 @@ async fn run_whole_document_ocr_pipeline(
         layout_gate_audit: ocr_layout_gate_decisions,
         layout_warning,
         layout_render_warnings: layout_glyph_drop_warnings,
-        discarded_visible_native_page: false,
+        discard: WholeReadDiscard::default(),
     })
 }
 
@@ -2150,7 +2150,7 @@ async fn run_ocr_with_layout_pages(
             preprocessing,
             ocr_confidence,
         ),
-        discarded_visible_native_page,
+        discard,
     ) = {
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         let first_pass = accepted_first_pass;
@@ -2217,7 +2217,7 @@ async fn run_ocr_with_layout_pages(
         layout_gate_audit: ocr_layout_gate_decisions,
         layout_warning,
         layout_render_warnings: layout_glyph_drop_warnings,
-        discarded_visible_native_page,
+        discard,
     })
 }
 
