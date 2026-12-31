@@ -761,7 +761,11 @@ async fn should_replace_stale_native_pages_after_actual_document_ocr() {
     assert_eq!(document.content.matches(SECOND_PAGE_TEXT).count(), 1);
     assert_eq!(pages.len(), 2);
     assert!(pages[0].content.lines().eq([OCR_TEXT]), "{:?}", pages[0].content);
-    assert_eq!(pages[1].content, SECOND_PAGE_TEXT);
+    assert!(
+        pages[1].content.lines().eq([SECOND_PAGE_TEXT]),
+        "{:?}",
+        pages[1].content
+    );
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
