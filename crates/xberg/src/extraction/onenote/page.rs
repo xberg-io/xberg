@@ -286,9 +286,12 @@ impl PageReader<'_, '_> {
         let mut rows = Vec::new();
         for row in object.properties(budget)?.objects(property::ELEMENT_CHILDREN) {
             let mut cells = Vec::new();
-            for cell in self.table_part(*row, kind::TABLE_ROW, budget)? {
+            let row = self.table_part(*row, kind::TABLE_ROW, budget);
+            for cell in self.readable(row)?.unwrap_or_default() {
                 budget.add_cells(1)?;
-                let content = self.table_part(cell, kind::TABLE_CELL, budget)?;
+                // A damaged cell stays empty, so the next cells keep their columns.
+                let content = self.table_part(cell, kind::TABLE_CELL, budget);
+                let content = self.readable(content)?.unwrap_or_default();
                 let mut nested = Vec::new();
                 self.objects(&content, depth + 1, &mut nested, budget)?;
                 let mut text = String::new();

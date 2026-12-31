@@ -311,6 +311,30 @@ fn list_items_with_a_damaged_format_keep_their_text() {
 }
 
 #[test]
+fn damaged_table_parts_leave_the_rest_of_the_table() {
+    let parent = |id, kind, children| object(id, kind, &[(0x1C20, Value::Objects(children))]);
+    let content = page_with(vec![
+        parent(6, 0x0006_0022, vec![8, 98]),
+        parent(8, 0x0006_0023, vec![99, 9]),
+        parent(9, 0x0006_0024, vec![10]),
+        object(10, 0x0006_000E, &[(0x1C22, Value::Bytes(utf16("second")))]),
+    ]);
+    let section = read(&content).unwrap();
+    let row = |cells: [&str; 2]| cells.map(str::to_string).to_vec();
+    assert_eq!(
+        section.pages[0].blocks,
+        [
+            Block::Table(vec![row(["", "second"]), row(["", ""])]),
+            paragraph("kept")
+        ]
+    );
+    assert_eq!(
+        section.warnings,
+        ["Skipped part of page 1: a referenced object is missing"]
+    );
+}
+
+#[test]
 fn separators_in_table_cells_are_charged() {
     let text = |id, text| object(id, 0x0006_000E, &[(0x1C22, Value::Bytes(utf16(text)))]);
     let parent = |id, kind, children| object(id, kind, &[(0x1C20, Value::Objects(children))]);
