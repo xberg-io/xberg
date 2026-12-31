@@ -11,7 +11,7 @@ jobs:
     name: Reporter ONNX Runtime OCR discard
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5989-stock-mobile-models' &&
+          github.ref == 'refs/heads/proof/5989-selected-title-provenance' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           submodules: true
 
@@ -34,8 +34,11 @@ jobs:
         run: |
           set -euo pipefail
           product=ee1954f661318fdfb736fff4da2bad968b4f3ef5
-          test "$(git rev-parse HEAD^)" = a3fab0f81800f41c8c22da7ad53f4731e18b92f9
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD^)" = b74905fd9973b63c1151f6f6170a5aca2d643570
+          diff -u <(printf '%s\n' \
+            .github/workflows/ci-rust.yaml \
+            crates/xberg/src/extractors/pdf/ocr/pipeline.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/stages.rs) <(git diff --name-only HEAD^ HEAD)
           git merge-base --is-ancestor "$product" HEAD
           test "$(git rev-parse "$product^")" = 799dc935191c10792aff3933c32286c283e1dd7e
           git diff --name-only "$product" HEAD > "$RUNNER_TEMP/proof-paths.txt"
@@ -157,11 +160,14 @@ jobs:
           receipt = re.compile(
               r"proof5989 (?:stage backend=(?:paddle|tesseract|other) phase=[a-z_]+"
               r" empty=(?:true|false) discarded=\d+ failures=\d+|assembled accepted=\d+"
-              r" accepted_nonempty=\d+ discarded=\d+ failures=\d+ visible=(?:true|false))"
+              r" accepted_nonempty=\d+ discarded=\d+ failures=\d+ visible=(?:true|false)|paddle_title before=(?:true|false) after=(?:true|false)"
+              r" offered_native_rows=\d+ introduced_title_rows=\d+|page_source accepted=(?:true|false)"
+              r" replacement_title=(?:true|false) native_title=(?:true|false) assembled_title=(?:true|false))"
           )
           cases = [(mode, discard) for mode in ("auto", "force") for discard in (True, False)]
           cases.append(("disabled", True))
           rows = {}
+          complete_provenance = set()
           attempted = 0
           stage_receipts = 0
           successful_paddle_cases = set()
@@ -200,7 +206,10 @@ jobs:
                           continue
                       events = [line for line in result.stderr.decode(errors="replace").splitlines()
                                 if receipt.fullmatch(line)]
-                      stage_receipts += len(events)
+                      if (sum(event.startswith("proof5989 paddle_title ") for event in events) == 1
+                              and sum(event.startswith("proof5989 page_source ") for event in events) == 1):
+                          complete_provenance.add(case)
+                      stage_receipts += sum(event.startswith(("proof5989 stage ", "proof5989 assembled ")) for event in events)
                       selected = "none"
                       for event in events:
                           print(f"{label} {event}")
@@ -279,6 +288,8 @@ jobs:
           missing_paddle = expected_paddle_cases - successful_paddle_cases
           print(f"proof5989 paddle_reads={len(successful_paddle_cases)} expected_discard_reads=4"
                 f" missing_discard_reads={len(missing_paddle)} failed_cases={len(failed_paddle_cases)}")
-          if missing_paddle or failed_paddle_cases or not all(checks.values()):
+          provenance_count = len(expected_paddle_cases & complete_provenance)
+          print(f"proof5989 provenance_complete={provenance_count} expected_provenance=4")
+          if provenance_count != 4 or missing_paddle or failed_paddle_cases or not all(checks.values()):
               raise SystemExit("Paddle attribution or reporter policy expectations did not all hold")
           PYCODE

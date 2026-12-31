@@ -352,6 +352,19 @@ fn select_pipeline_stage<'a>(
     if (score >= pipeline.quality_thresholds.pipeline_min_quality && !defer_standalone_read)
         || (skip_automatic_paddle && !sparse_trial)
     {
+        let title_probe = (std::env::var_os("XBERG_PROOF_5989_STOCK").is_some()
+            && crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::PADDLE_OCR))
+        .then(|| {
+            let offered_rows = run_layers.as_ref().map_or(0, |layers| {
+                layers
+                    .values()
+                    .flat_map(|layer| layer.lines())
+                    .filter(|line| !line.trim().is_empty())
+                    .count()
+            });
+            let title_rows = text.lines().filter(|line| line.trim() == "SECTION TITLE").count();
+            (text.trim() == "SECTION TITLE", title_rows, offered_rows)
+        });
         let (text, stage_page_texts, stage_doc) = with_run_layers_first(
             run_layers.take(),
             RunLayerSources {
@@ -367,6 +380,14 @@ fn select_pipeline_stage<'a>(
             stage_doc,
             config,
         )?;
+        if let Some((before, title_rows_before, offered_rows)) = title_probe {
+            let after = text.trim() == "SECTION TITLE";
+            let title_rows_after = text.lines().filter(|line| line.trim() == "SECTION TITLE").count();
+            let introduced_title_rows = title_rows_after.saturating_sub(title_rows_before);
+            eprintln!(
+                "proof5989 paddle_title before={before} after={after} offered_native_rows={offered_rows} introduced_title_rows={introduced_title_rows}"
+            );
+        }
         super::super::super::ensure_pdf_not_cancelled(config)?;
         if let Some(read) = selected_read_evidence.retained_hocr_read.as_ref() {
             tracing::trace!(

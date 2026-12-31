@@ -6698,6 +6698,16 @@ impl MixedOcrContext<'_> {
 
     fn assemble_run(&mut self, accepted_replacements: ahash::AHashMap<u32, String>) -> MixedOcrRun {
         let result = apply_ocr_page_replacements(self.native_text, self.boundaries, &accepted_replacements);
+        if self.page_count == 1 && std::env::var_os("XBERG_PROOF_5989_STOCK").is_some() {
+            let replacement = accepted_replacements.get(&1);
+            let accepted = replacement.is_some();
+            let replacement_title = replacement.is_some_and(|text| text.trim() == "SECTION TITLE");
+            let native_title = self.native_text.trim() == "SECTION TITLE";
+            let assembled_title = result.trim() == "SECTION TITLE";
+            eprintln!(
+                "proof5989 page_source accepted={accepted} replacement_title={replacement_title} native_title={native_title} assembled_title={assembled_title}"
+            );
+        }
         self.page_failures.sort_by_key(|failure| failure.page);
         #[cfg(feature = "formula-recognition")]
         let formula_layout_inputs = if self.pages.hidden_layer_backend.is_some() {
