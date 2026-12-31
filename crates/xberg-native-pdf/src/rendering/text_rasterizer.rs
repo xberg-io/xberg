@@ -3333,7 +3333,7 @@ mod tests {
                     &mut target,
                     UnicodeGlyphRun {
                         text: " ",
-                        bytes: bytes,
+                        bytes,
                         font_info: Some(&font),
                         pdf_font_name: "synthetic",
                         allow_fallback: false,
