@@ -1,59 +1,152 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  layout-table-qualification:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5790-layout-table-qualification' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact layout-table product and isolated workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=31c108457b1e3e7fba3b0de8c516dba8f569d137
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git show -s --format=%P "$product")" = 288b7248b73cb14dc5d9d0f963e0d2d63b63fb63
+          test "$(git rev-parse "$product^{tree}")" = d8b12a03ce0a2dbc0e6b87a4031a95261dc03ae6
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          printf 'layout_table_product=%s\n' "$product"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-display-math-green
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - name: Verify layout tables, grid ownership and mixed placement
+        id: layout
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/5790-layout.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          status=0
+          cargo test --locked -p xberg --no-default-features \
+            --features pdf,ocr,tokio-runtime,layout-detection,bundle-tessdata-eng --lib -- \
+            --test-threads=1 \
+            'pipeline::recognized_table_grid_tests::' \
+            'pipeline::recognized_table_ownership_tests::' \
+            'page_ocr::table_words::tests::' \
+            'pages::layout_tables::tests::unmapped_word_geometry_warns_once_and_leaves_the_read_as_text' \
+            'mixed_table_page_number::mixed_ocr_writes_a_table_on_every_page_once' \
+            'mixed_cell_only_tables::mixed_ocr_retains_cell_only_sidecar_tables_in_page_output' \
+            'layout_page_frame::images_driven_ocr_uses_the_certified_page_frame_and_keeps_the_rotation_hint' \
+            > "$log" 2>&1 || status=$?
+          python3 - "$log" "$status" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          families = {
+              "grid": ("pipeline::recognized_table_grid_tests::", 8),
+              "ownership": ("pipeline::recognized_table_ownership_tests::", 22),
+              "dedup": ("page_ocr::table_words::tests::", 33),
+              "unmapped_geometry": ("pages::layout_tables::tests::unmapped_word_geometry_warns_once_and_leaves_the_read_as_text", 1),
+              "mixed_page_table_placement": ("mixed_table_page_number::mixed_ocr_writes_a_table_on_every_page_once", 1),
+              "mixed_sidecar_placement": ("mixed_cell_only_tables::mixed_ocr_retains_cell_only_sidecar_tables_in_page_output", 1),
+              "certified_frame": ("layout_page_frame::images_driven_ocr_uses_the_certified_page_frame_and_keeps_the_rotation_hint", 1),
+          }
+          status = int(sys.argv[2])
+          log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          passed = re.findall(r"^test ([a-zA-Z0-9_:]+) \.\.\. ok$", log, re.M)
+          total = sum(expected for _, expected in families.values())
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          summaries = re.findall(r"^test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored;", log, re.M)
+          codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+          print(f"layout_exit={status} collected={','.join(collected) or 'none'} passed={len(passed)} expected={total}")
+          print(f"layout_compiler_codes={','.join(codes) or 'none'}")
+          exact = len(passed) == len(set(passed)) == total
+          for label, (selector, expected) in families.items():
+              actual = sum(selector in name for name in passed)
+              print(f"layout_family={label} passed={actual} expected={expected}")
+              exact &= actual == expected
+          if status or not exact or collected != [str(total)] or summaries != [str(total)]:
+              raise SystemExit("Layout qualification did not pass the exact selected tests")
+          PYCODE
+
+      - name: Check PDF and OCR pipeline without native OCR or layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/5790-reduced.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          status=0
+          cargo check --locked -p xberg --no-default-features --features pdf,ocr-pipeline,tokio-runtime \
+            --lib --message-format=json > "$log" 2>&1 || status=$?
+          python3 - "$log" "$status" <<'PYCODE'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          status = int(sys.argv[2])
+          targets = []
+          finished = []
+          errors = set()
+          source = str(Path.cwd() / "crates/xberg/src/lib.rs")
+          for line in Path(sys.argv[1]).open(encoding="utf-8", errors="replace"):
+              try:
+                  event = json.loads(line)
+              except ValueError:
+                  continue
+              reason = event.get("reason")
+              if reason == "build-finished":
+                  finished.append(event.get("success") is True)
+              elif reason == "compiler-message" and event["message"]["level"] == "error":
+                  code = (event["message"].get("code") or {}).get("code", "")
+                  errors.add(code if re.fullmatch(r"E[0-9]{4}", code) else "unclassified")
+              elif reason == "compiler-artifact":
+                  target = event["target"]
+                  if target["name"] == "xberg" and target["src_path"] == source and "rlib" in target["crate_types"]:
+                      targets.append(set(event["features"]))
+          print(f"reduced_exit={status} library_targets={len(targets)} compiler_codes={','.join(sorted(errors)) or 'none'}")
+          required = {"pdf", "ocr-pipeline", "tokio-runtime"}
+          disabled = {"default", "ocr", "layout-detection"}
+          if status or finished != [True] or len(targets) != 1 or not required <= targets[0] or disabled & targets[0]:
+              raise SystemExit("Reduced qualification did not check the exact feature surface")
+          PYCODE
+
+      - name: Require the layout qualification
+        if: ${{ !cancelled() }}
+        env:
+          LAYOUT_OUTCOME: ${{ steps.layout.outcome }}
+        run: test "$LAYOUT_OUTCOME" = success
