@@ -97,6 +97,63 @@ impl TableRegion {
             .collect();
     }
 
+    /// Recognize prose above a two-track header whose body has no second-column words.
+    /// Without a complete body row, the region cannot establish ownership of that prose.
+    #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+    pub(super) fn has_prose_before_an_unproven_grid(&self, row_threshold_ratio: f64) -> bool {
+        if self.read_boxes.len() > 512 {
+            return false;
+        }
+        let positions = detect_rows(&self.read_boxes, row_threshold_ratio);
+        let mut rows = vec![Vec::new(); positions.len()];
+        for word in &self.read_boxes {
+            let Some(row) = find_row_index(&positions, word) else {
+                return false;
+            };
+            rows[row].push(word);
+        }
+        let labels = rows
+            .iter()
+            .rev()
+            .take_while(|row| matches!(row.as_slice(), [word] if word.text.chars().all(char::is_alphabetic)))
+            .count();
+        if labels < 3 || rows.len() < labels + 3 {
+            return false;
+        }
+
+        for row in &mut rows {
+            row.sort_unstable_by_key(|word| word.left);
+        }
+        let header_index = rows.len() - labels - 1;
+        let [first, second] = rows[header_index].as_slice() else {
+            return false;
+        };
+        let height = median_word_height(&self.read_boxes).max(1);
+        let separated_header = second.left.saturating_sub(first.right()) >= height
+            && [first, second]
+                .iter()
+                .all(|word| word.text.chars().all(char::is_alphabetic));
+        let aligned_labels = rows[header_index + 1..]
+            .iter()
+            .all(|row| row[0].left.abs_diff(first.left) <= height / 2);
+        separated_header
+            && aligned_labels
+            && rows[..header_index].iter().any(|row| {
+                row.iter()
+                    .filter(|word| word.text.chars().any(char::is_alphabetic))
+                    .take(5)
+                    .count()
+                    == 5
+                    && row[0].left.saturating_add(height / 2) <= first.left
+                    && row
+                        .last()
+                        .is_some_and(|word| word.right() > second.right().saturating_add(height))
+                    && row
+                        .windows(2)
+                        .all(|pair| pair[1].left.saturating_sub(pair[0].right()) < height)
+            })
+    }
+
     /// Drop the top row of words after its caption cells left the grid, so the table's box no
     /// longer covers the caption line above it. ~keep
     pub(super) fn drop_leading_row(&mut self, row_threshold_ratio: f64) {
