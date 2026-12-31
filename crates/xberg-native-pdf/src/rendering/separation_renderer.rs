@@ -156,7 +156,7 @@ use super::resolution::{
     InkName, PaintBackend, PaintIntent, PaintKind, PaintSide, ResolutionContext, ResolutionPipeline, SeparationBackend,
     SeparationSurface,
 };
-use super::text_rasterizer::TextRasterizer;
+use super::text_rasterizer::{TextPaintContext, TextRasterizer, TextRun};
 use super::{device_bounds_rasterizable, guarded_fill_path, guarded_stroke_path};
 use crate::rendering::resolution::{DeviceColor, LogicalColor};
 use smallvec::SmallVec;
@@ -2451,19 +2451,18 @@ fn render_text_to_plate(
         faux.fill_alpha = 1.0;
         faux.blend_mode = "Normal".to_string();
 
-        let advance = ctx.text_rasterizer.render_text(
+        let advance = ctx.text_rasterizer.render_text_run(
             &mut pixmaps[i],
-            text,
-            transform,
-            &faux,
-            // The separation backend bakes its own faux grayscale into
-            // `faux.fill_color_rgb`; the composite-side resolution pipeline
-            // is not in play here, so no colour override is needed. ~keep
-            None,
-            color_space.resources,
-            color_space.doc,
-            clip,
-            &ctx.fonts,
+            TextRun::String(text),
+            TextPaintContext {
+                transform,
+                gs: &faux,
+                // The separation backend already baked its plate tint into faux.fill_color_rgb. ~keep
+                color_override: None,
+                doc: color_space.doc,
+                clip,
+                fonts: &ctx.fonts,
+            },
         )?;
         painted_advance = Some(advance);
     }

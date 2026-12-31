@@ -23,21 +23,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Verify the exact baseline and candidate projections
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^1)" = 121b3487cb59a4b3c645ad7a015c43b0768335ba
-          test "$(git rev-parse HEAD^2)" = 79caf80c428a7877624ee52da4ecedc78103ca67
-          baseline="$(git ls-tree -r HEAD^1 | sha256sum | cut -d ' ' -f 1)"
-          test "$baseline" = '96488af972787dc0b4bd839b4d21e1d6969547a53aaefe22267559fa03510e6b'
+          test "$(git rev-parse HEAD^2)" = 010cff100ce89ee7d123aa617c080ab32267fa27
+          test "$(git rev-parse HEAD^1^2)" = 79caf80c428a7877624ee52da4ecedc78103ca67
+          baseline="$(git ls-tree -r HEAD^2 | sha256sum | cut -d ' ' -f 1)"
+          test "$baseline" = '4e2b23e672040f4dfb2955faa4e4c411ab72991fd6b1ea6588ee5da1fb595003'
           candidate="$(git ls-tree -r HEAD |
             awk -F '\t' '$2 != ".github/workflows/ci-rust.yaml" && $2 != "scripts/ci/rust/prove-ocr-cell-association.py"' |
             sha256sum | cut -d ' ' -f 1)"
-          test "$candidate" = '4e902fa13fed6cdcd157fb55abd6bec878836ee070fe57e2cb2bee017acd5627'
+          test "$candidate" = 'c1a9ad98f13be6ea59809ebec585258e56124bf7df0d825f9b0da7b435e26eb8'
           printf 'CARGO_TARGET_DIR=%s/xberg-ocr-cell-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - uses: xberg-io/actions/setup-rust@v1
@@ -75,7 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           candidate="$(git rev-parse HEAD)"
-          git switch --detach 121b3487cb59a4b3c645ad7a015c43b0768335ba
+          git switch --detach 010cff100ce89ee7d123aa617c080ab32267fa27
           cargo build --locked -p xberg-cli --no-default-features --features "$OCR_FEATURES" --bin xberg
           cp "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/5749-baseline"
           git switch --detach "$candidate"

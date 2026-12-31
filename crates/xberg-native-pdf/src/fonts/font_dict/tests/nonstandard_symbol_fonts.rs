@@ -208,6 +208,20 @@ fn tex_math_glyphs_follow_their_names_and_explicit_unicode() {
 }
 
 #[test]
+fn tex_tall_radical_uses_the_named_glyph_when_tounicode_omits_its_slot() {
+    let program = type1_program(&[
+        (0x41, "radicalbigg"),
+        (0x70, "radicalbig"),
+        (0x72, "radicalbigg"),
+        (0x73, "zzUnknown"),
+    ]);
+    let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    font.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+    assert_codes(&font, &[(0x41, "Z"), (0x70, "√"), (0x73, "�")]);
+    assert_codes(&font, &[(0x72, "√")]);
+}
+
+#[test]
 fn tex_text_summation_uses_the_glyph_name_unless_tounicode_maps_the_code() {
     let program = type1_program(&[(0x41, "summationtext"), (0x50, "summationtext")]);
     let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);

@@ -16,6 +16,7 @@ mod filled_cells;
 mod grid_projection;
 mod header_bands;
 mod horizontal_rules;
+mod nested_rule_grids;
 mod painted_double_rule_grid;
 mod source_headers;
 mod source_spanned_rows;
@@ -5647,6 +5648,9 @@ fn detect_with_unmodified_paths(
         return Vec::new();
     }
     if line_only {
+        if let Some(tables) = nested_rule_grids::detect(spans, lines, config) {
+            return tables;
+        }
         let mut tables = detect_intersections(spans, lines, config, shared, recovery);
         // A grid of header rows alone is no table (`is_real_grid`), yet it would shadow the line
         // cluster that reads the body under it: closing the open columns of a ruled header band
