@@ -1610,6 +1610,145 @@ mod outlined_pages_tests {
     use super::super::extraction::OutlinedPages;
     use super::*;
 
+    #[cfg(all(ocr_native, async_native))]
+    #[tokio::test]
+    async fn a_stopped_hidden_scan_is_not_reprobed_beside_a_completed_scan() {
+        use crate::core::config::OutputFormat;
+        use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
+        use crate::pdf::native::added_page_work::{AddedPageWork, MAX_PAGE_WORK, testing};
+        use crate::types::PageBoundary;
+        use xberg_native_pdf::limits::RenderWork;
+
+        let (pdf, layer, witness) = super::super::added_page_work_tests::hidden_scan_pair();
+        let content = bytes::Bytes::from(pdf);
+        let native_pages = ["A native page", layer.as_str(), layer.as_str()];
+        let text = native_pages.join("\n\n");
+        let mut start = 0;
+        let boundaries: Vec<_> = native_pages
+            .iter()
+            .enumerate()
+            .map(|(index, page)| {
+                let end = start + page.len();
+                let boundary = PageBoundary {
+                    page_number: index as u32 + 1,
+                    byte_start: start,
+                    byte_end: end,
+                };
+                start = end + 2;
+                boundary
+            })
+            .collect();
+        let metadata = PdfExtractionMetadata {
+            title: None,
+            subject: None,
+            authors: None,
+            keywords: None,
+            created_at: None,
+            modified_at: None,
+            pdf_specific: PdfMetadata {
+                page_count: Some(3),
+                scanned_pages: Some(vec![2, 3]),
+                ..Default::default()
+            },
+            page_structure: None,
+        };
+
+        for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+            testing::limit_next(MAX_PAGE_WORK, MAX_PAGE_WORK);
+            let work = AddedPageWork::of_document();
+            work.open(3);
+            assert!(work.check(2, || true));
+            let reading = work.read(&[3]);
+            assert_eq!(work.start_batch(&[2]), [2]);
+            work.spend(2, MAX_PAGE_WORK);
+            work.settle_batch(&[2]);
+            let stopped = reading.stopped();
+            assert_eq!(stopped, [3]);
+            let recorded = work.events().len();
+
+            let mut outlined = OutlinedPages::default();
+            outlined.leave_out(&stopped);
+            let mut config = ExtractionConfig {
+                output_format: format,
+                use_cache: false,
+                ..Default::default()
+            };
+            config.runtime.added_page_work = Some(std::sync::Arc::clone(&work));
+            #[cfg(feature = "layout-detection")]
+            let (mut images, mut detections, mut acceleration, mut rendered_pages) = (None, None, None, Vec::new());
+            #[cfg(all(
+                feature = "layout-detection",
+                any(feature = "formula-recognition", feature = "liter-llm")
+            ))]
+            let mut native_only = None;
+            let route = OcrRouteInputs {
+                content: &content,
+                config: &config,
+                path: None,
+                layout_pages: None,
+                pdf_metadata: &metadata,
+                tables: &[],
+                boundaries: Some(&boundaries),
+                page_contents: None,
+                has_pre_rendered_doc: false,
+                outlined_ocr_pages: &mut outlined,
+                #[cfg(feature = "layout-detection")]
+                layout: super::super::native_routing::MarkdownLayoutInputs {
+                    images: &mut images,
+                    detections: &mut detections,
+                    acceleration_override: &mut acceleration,
+                    rendered_pages: &mut rendered_pages,
+                    degraded_pages: &[],
+                    #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+                    native_only: &mut native_only,
+                },
+                #[cfg(feature = "layout-detection")]
+                probe_layout_inputs: None,
+            };
+            let reads = probe_hidden_layers(&route, &text, &[], &[]).await.unwrap();
+            assert!(
+                reads.pages.get(&2).is_some_and(|read| read.contains(witness)),
+                "the completed sibling must have an accepted stock hidden-layer read"
+            );
+            let events = work.events();
+            assert!(
+                events[recorded..]
+                    .iter()
+                    .any(|event| matches!(event, testing::Event::Render(1, _)))
+            );
+            assert!(
+                events[recorded..]
+                    .iter()
+                    .all(|event| !matches!(event, testing::Event::Render(2, _))),
+                "a stopped page must have no later hidden-layer render"
+            );
+            let mut routing = OcrRoutingState::default();
+            let (text, method) = put_hidden_layer_reads(
+                route.boundaries,
+                &mut routing,
+                (text.clone(), ExtractionMethod::Native),
+                reads,
+            );
+            assert_eq!(method, ExtractionMethod::Mixed);
+            assert_eq!(text.matches(witness).count(), 1);
+            assert!(text.ends_with(&layer));
+            assert!(
+                routing
+                    .results_map
+                    .as_ref()
+                    .is_some_and(|pages| pages.len() == 1 && pages.contains_key(&2))
+            );
+            assert!(
+                routing
+                    .structured_pages
+                    .as_ref()
+                    .is_none_or(|pages| !pages.contains_key(&3))
+            );
+            assert!(!routing.preprocessing_by_page.contains_key(&3));
+            assert!(!routing.confidence_by_page.contains_key(&3));
+        }
+    }
+
     fn decision(failing_pages: Vec<u32>, whole_doc_failure: bool) -> ocr::OcrFallbackDecision {
         ocr::OcrFallbackDecision {
             stats: Default::default(),
