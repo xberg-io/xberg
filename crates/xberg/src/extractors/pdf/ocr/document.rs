@@ -1899,7 +1899,7 @@ pub(crate) struct PageLineBoxes {
 /// lower coordinate on the vertical axis: both sides of a merge give their boxes in the same
 /// bottom-left frame, so the overlap test does not depend on which way the axis runs. ~keep
 #[cfg(feature = "ocr-pipeline")]
-fn segments_line_at(segments: &[crate::pdf::hierarchy::SegmentData], strip_markers: bool) -> Option<LineAt> {
+pub(super) fn segments_line_at(segments: &[crate::pdf::hierarchy::SegmentData], strip_markers: bool) -> Option<LineAt> {
     let mut bbox: Option<LineBox> = None;
     for segment in segments {
         let next = LineBox {
@@ -1937,6 +1937,15 @@ fn segments_line_at(segments: &[crate::pdf::hierarchy::SegmentData], strip_marke
 /// line. ~keep
 #[cfg(feature = "ocr-pipeline")]
 const SAME_LINE_BASELINE_SHARE: f32 = 0.5;
+
+#[cfg(feature = "ocr-pipeline")]
+pub(super) fn native_line_runs(
+    segments: &[crate::pdf::hierarchy::SegmentData],
+) -> impl Iterator<Item = &[crate::pdf::hierarchy::SegmentData]> {
+    segments.chunk_by(|previous, next| {
+        (previous.baseline_y - next.baseline_y).abs() <= SAME_LINE_BASELINE_SHARE * previous.height.max(1.0)
+    })
+}
 /// The line boxes of a page's merge: one per native line, from the segments of the text layer
 /// grouped by baseline in their order, and one per OCR paragraph line. The native side comes in
 /// PDF points. The OCR side comes in the frame its route left it in: `ocr_scale` is the factor
@@ -1958,19 +1967,9 @@ pub(super) fn known_line_boxes(
     ocr: &[crate::pdf::structure::types::PdfParagraph],
     ocr_scale: (f32, f32),
 ) -> PageLineBoxes {
-    let mut layer = Vec::new();
-    let mut run: Vec<crate::pdf::hierarchy::SegmentData> = Vec::new();
-    for segment in native {
-        let same_line = run.last().is_some_and(|last| {
-            (last.baseline_y - segment.baseline_y).abs() <= SAME_LINE_BASELINE_SHARE * last.height.max(1.0)
-        });
-        if !same_line && !run.is_empty() {
-            layer.extend(segments_line_at(&run, true));
-            run.clear();
-        }
-        run.push(segment.clone());
-    }
-    layer.extend(segments_line_at(&run, true));
+    let layer = native_line_runs(native)
+        .filter_map(|line| segments_line_at(line, true))
+        .collect();
     let (scale_x, scale_y) = ocr_scale;
     let ocr: Vec<LineAt> = ocr
         .iter()
