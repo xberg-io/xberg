@@ -230,18 +230,6 @@ fn accepted_mixed_ocr_elements(
         .collect()
 }
 
-#[cfg(feature = "ocr-pipeline")]
-fn accepted_mixed_ocr_tables(structured_pages: &ahash::AHashMap<u32, InternalDocument>) -> Vec<crate::types::Table> {
-    let mut page_numbers = structured_pages.keys().copied().collect::<Vec<_>>();
-    page_numbers.sort_unstable();
-    page_numbers
-        .into_iter()
-        .filter_map(|page_number| structured_pages.get(&page_number))
-        .flat_map(|page| page.tables.iter())
-        .cloned()
-        .collect()
-}
-
 /// One coordinate frame per OCR page that has both a captured frame (GH#1645) and public
 /// elements -- a page whose elements were all filtered out (margins, quality gate) has
 /// nothing for a consumer to join the frame to, so it is omitted rather than emitted with an
