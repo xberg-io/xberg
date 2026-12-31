@@ -332,6 +332,24 @@ folder, also those that it does not need, so the next run has them too.
   version. `pages` is 0 for a PDF that poppler cannot open, and the tries to count its pages stand under `0`.
 - With `--scan-limit 0` the run reads no scan itself and uses the stored readings alone.
 
+#### Measure and grade Markdown separately
+
+Use the same pinned corpus, CLI build profile, model versions, shard settings and read budgets for Plain and
+Markdown. Record extraction elapsed time and the `READ` counts for each format, including retries, errors and
+timeouts. A shard that does not reach the read step is skipped, rather than a passing comparison.
+
+To bootstrap Markdown, use a known-good signed CLI build and run with `--output-format markdown` in a separate
+output directory without `--reference`. Require every intended shard to finish and inspect the read receipts before
+using `merge --commit <full-build-commit>` to assemble its lists. The first run writes lists without grading them.
+Keep the merged reference outside the rolling Plain artifact and record the corpus revision and artifact digest
+alongside the build revision.
+
+For a comparison, use `run --output-format markdown --reference <markdown-lists>
+--reference-commit <full-build-commit>` with a fresh `--out` directory. The pin is required whenever the effective
+format is Markdown, including when the config selects it. The checker uses the same word rules and refuses to grade
+a mismatched output format. Pass `--ledger` only for intentional losses reviewed against that Markdown reference.
+The scheduled job still runs the Plain check. Keep these Markdown receipts separate from the Plain issue reporter.
+
 `corpus-baseline.py readings --root <corpus> --out <folder>` reads every scan, and the pictures of every
 Word, PowerPoint or OpenDocument file, that have no other reading.
 It takes a PDF or an image for a scan by its extension (`SCAN_EXT`), because it runs no extraction. A second call

@@ -93,6 +93,16 @@ empty = os.environ.get("XBERG_FAKE_EMPTY")
 if empty and any(path.endswith(s) for s in empty.split("|")):
     text = ""
 plant = os.environ.get("XBERG_PLANT_LOSS")
+if "--content-format" in args:
+    output_format = args[args.index("--content-format") + 1]
+elif "--config" in args:
+    with open(args[args.index("--config") + 1], encoding="utf-8") as config:
+        output_format = json.load(config).get("output_format", "plain")
+else:
+    output_format = "plain"
+if output_format == "markdown":
+    text = "## " + text
+    plant = os.environ.get("XBERG_PLANT_MARKDOWN_LOSS", plant)
 if plant and path.endswith(plant):
     text = re.sub(r"(?:\\s*\\w+){%d}\\s*$" % int(os.environ.get("XBERG_PLANT_LOSS_WORDS", "1")), "", text)
 counter = os.environ.get("FAKE_COUNTER")
@@ -208,6 +218,12 @@ class CheckCase(unittest.TestCase):
         args += ["--config", str(self.config), "--ledger", str(self.ledger_path), "--out", str(out)]
         return run_full("run", *args, *extra, env=self.with_tools(env), cwd=cwd)
 
+    def merge_reference(self, revision: str) -> None:
+        merged = self.tmp / "merged-reference"
+        done = run_full("merge", "--out", str(merged), "--commit", revision, str(self.ref))
+        assert done.returncode == 0, done.stderr
+        self.ref = merged
+
     def put(self, rel: str, text: str) -> None:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -235,6 +251,111 @@ class CheckCase(unittest.TestCase):
         out = self.tmp / f"out-{self.runs}"
         code, text = self.cli(out, "--reference", str(self.ref), "--noise-passes", "1", *extra, env=env)
         return code, [ln for ln in text.splitlines() if not ln.startswith(("CHECKED", "READ ", NOISE))]
+
+
+class MarkdownReferenceTests(CheckCase):
+    def markdown_reference(self) -> tuple[Path, str]:
+        part = self.tmp / "markdown-part"
+        code, output = self.cli(part, "--output-format", "markdown", "--noise-passes", "1")
+        assert code == 0 and "NOREFERENCE" in output
+        receipt = json.loads((part / "findings.json").read_text())
+        assert not receipt["words_graded"], "writing a reference is not grading"
+        reference = self.tmp / "markdown-reference"
+        revision = "b" * 40
+        merged = run_full("merge", "--out", str(reference), "--commit", revision, str(part))
+        assert merged.returncode == 0, merged.stderr
+        assert "# output-format markdown\n" in (reference / "manifest.tsv").read_text()
+        assert "# output-format plain\n" in (self.ref / "manifest.tsv").read_text()
+        return reference, revision
+
+    def test_detects_only_markdown_loss_against_its_pinned_reference(self) -> None:
+        reference, revision = self.markdown_reference()
+        args = (
+            "--output-format",
+            "markdown",
+            "--reference",
+            str(reference),
+            "--reference-commit",
+            revision,
+            "--noise-passes",
+            "1",
+        )
+        clean = self.tmp / "markdown-clean"
+        done = self.cli_full(clean, *args)
+        assert done.returncode == 0, done.stdout + done.stderr
+        report = json.loads((clean / "findings.json").read_text())
+        assert report["words_graded"] and "a.txt" in report["ok"] and not report["rows"]
+
+        loss = {"XBERG_PLANT_MARKDOWN_LOSS": "a.txt"}
+        broken = self.tmp / "markdown-broken"
+        done = self.cli_full(broken, *args, env=loss)
+        assert done.returncode == 1 and "LOST a.txt possible x1" in done.stdout
+        report = json.loads((broken / "findings.json").read_text())
+        assert report["words_graded"] and [row["path"] for row in report["rows"]] == ["a.txt"]
+        assert report["reference"]["commit"] == revision
+
+        code, lines = self.check(env=loss)
+        assert code == 0 and all(not line.startswith("LOST") for line in lines)
+
+    def test_markdown_preserves_read_failures_and_requires_its_reference_pin(self) -> None:
+        reference, revision = self.markdown_reference()
+        args = ("--output-format", "markdown", "--reference", str(reference), "--noise-passes", "1")
+        calls = self.tmp / "calls"
+        done = self.cli_full(self.tmp / "no-pin", *args, env={"FAKE_CALLS": str(calls)})
+        assert done.returncode != 0 and "requires --reference-commit" in done.stderr
+        done = self.cli_full(
+            self.tmp / "wrong-pin", *args, "--reference-commit", "a" * 40, env={"FAKE_CALLS": str(calls)}
+        )
+        assert done.returncode != 0 and "does not record the pinned commit" in done.stderr
+        assert not calls.exists(), "an unpinned reference must stop before extraction"
+
+        failed = self.tmp / "markdown-read-failure"
+        done = self.cli_full(failed, *args, "--reference-commit", revision, env={"XBERG_FAKE_FAIL": "a.txt"})
+        assert done.returncode == 1 and "STATUS a.txt baseline=ok now=error" in done.stdout
+        report = json.loads((failed / "findings.json").read_text())
+        assert "a.txt" not in report["ok"]
+        assert [row["path"] for row in report["rows"]] == ["a.txt"]
+
+    def test_markdown_config_requires_pin_and_cli_plain_overrides_it(self) -> None:
+        reference, revision = self.markdown_reference()
+        self.config.write_text(json.dumps({"output_format": "markdown"}))
+        args = ("--reference", str(reference), "--noise-passes", "1")
+        calls = self.tmp / "calls"
+        done = self.cli_full(self.tmp / "config-no-pin", *args, env={"FAKE_CALLS": str(calls)})
+        assert done.returncode != 0 and "requires --reference-commit" in done.stderr
+        assert not calls.exists()
+
+        output = self.tmp / "config-pinned"
+        done = self.cli_full(output, *args, "--reference-commit", revision, env={"XBERG_PLANT_MARKDOWN_LOSS": "a.txt"})
+        assert done.returncode == 1 and "LOST a.txt possible x1" in done.stdout
+        assert json.loads((output / "findings.json").read_text())["words_graded"]
+
+        code, lines = self.check("--output-format", "plain", env={"XBERG_PLANT_MARKDOWN_LOSS": "a.txt"})
+        assert code == 0, lines
+
+    def test_outdated_markdown_lists_cannot_pass_without_grading(self) -> None:
+        reference, revision = self.markdown_reference()
+        manifest = reference / "manifest.tsv"
+        manifest.write_text(manifest.read_text().replace("# words-format 2\n", "# words-format 1\n"))
+        for selection in ("cli", "config"):
+            with self.subTest(selection=selection):
+                override = ("--output-format", "markdown") if selection == "cli" else ()
+                self.config.write_text(json.dumps({"output_format": "plain" if override else "markdown"}))
+                output = self.tmp / f"markdown-outdated-{selection}"
+                done = self.cli_full(
+                    output,
+                    *override,
+                    "--reference",
+                    str(reference),
+                    "--reference-commit",
+                    revision,
+                    "--noise-passes",
+                    "1",
+                )
+                assert done.returncode == 1 and "FORMAT the Markdown reference needs word-list format" in done.stdout
+                report = json.loads((output / "findings.json").read_text())
+                assert not report["words_graded"]
+                assert [row["kind"] for row in report["run"]] == ["FORMAT"]
 
 
 class CheckTests(CheckCase):
@@ -496,10 +617,12 @@ class ReadingOrderTests(CheckCase):
     def test_should_skip_order_across_formats_and_keep_the_existing_format_failure(self) -> None:
         self.read_as("a.txt", "possible beta gamma beta alpha")
         self.config.write_text(json.dumps({"output_format": "markdown"}))
+        revision = "b" * 40
+        self.merge_reference(revision)
         only = self.tmp / "only"
         only.write_text("a.txt\n")
         out = self.tmp / "cross-format"
-        done = self.cli_full(out, "--reference", str(self.ref), "--only", str(only))
+        done = self.cli_full(out, "--reference", str(self.ref), "--reference-commit", revision, "--only", str(only))
         assert done.returncode == 1, (done.stdout, done.stderr)
         assert "FORMAT the reference names the output format plain, this run reads markdown" in done.stdout
         assert "ORDER" not in done.stdout
