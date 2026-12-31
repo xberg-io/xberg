@@ -1,59 +1,99 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  revised-decimal-points:
+    name: Revised decimal points and placed text
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5307-revised-decimal-points' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+          submodules: true
+
+      - name: Verify the exact reviewed projection
+        id: projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=982178cfb3b9d2c7687d55931f031b789f4a01c8
+          main=5ebfebeb900d092536c04a5bc99bdcb0813a7614
+          contributor=61b423fdc9b216361d518bf5f4fd41de61c0b1d9
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^1")" = "$main"
+          test "$(git rev-parse "$product^2")" = "$contributor"
+          test "$(git rev-parse "$product^{tree}")" = b30f60a8005cea900746670a2d05b02497f322d1
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test -s test_documents/corpus.lock.json
+          printf 'CARGO_TARGET_DIR=%s/xberg-5307-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: revised-decimal-points
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Check native span-gap, placed-visibility and decimal-point suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_group() {
+            local label=$1 expected=$2 filter=$3 work
+            shift 3
+            work="$RUNNER_TEMP/5307-$label"
+            mkdir -p "$work"
+            cargo test --locked -p xberg-native-pdf "$@" -- "$filter" --list > "$work/list.txt"
+            sed -nE 's/^([^ ]+): test$/\1/p' "$work/list.txt" | sort > "$work/collected.txt"
+            test "$(wc -l < "$work/collected.txt")" -eq "$expected"
+            cargo test --locked -p xberg-native-pdf "$@" -- "$filter" --test-threads=1 | tee "$work/results.txt"
+            sed -nE 's/^test ([^ ]+) \.\.\. ok$/\1/p' "$work/results.txt" | sort > "$work/passed.txt"
+            diff -u "$work/collected.txt" "$work/passed.txt"
+            printf '%s collected_and_passed=%s\n' "$label" "$expected"
+          }
+          run_group span-gaps 47 'extractors::text::span_gaps::tests::' --lib
+          run_group placed-visibility 107 'document::tests::placed_visibility::' --lib
+          run_group late-decimal 33 'decimal_points_drawn_late_5105::' --test extraction
+
+      - name: Fetch the single pinned public exponent witness
+        if: ${{ !cancelled() && steps.projection.outcome == 'success' }}
+        id: exponent-fixture
+        uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/regression_pages/ntrs-20040081236-p13.pdf
+
+      - name: Check exact public layer exponent output
+        if: ${{ !cancelled() && steps.exponent-fixture.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XBERG_SCRIPT_RETENTION_FIXTURE_ROOT="$GITHUB_WORKSPACE/test_documents"
+          printf '%s  %s\n' 71cd7420f93701108312f7b8bd1ba0b1c55665386e1e4051ae2a05782e639308 \
+            "$XBERG_SCRIPT_RETENTION_FIXTURE_ROOT/pdf/regression_pages/ntrs-20040081236-p13.pdf" |
+            sha256sum --check
+          name=should_not_omit_a_decimal_point_from_a_new_exponent_annotation
+          command=(cargo test --locked -p xberg --no-default-features --features pdf,tokio-runtime --test pdf_native_script_ambiguity_2275)
+          "${command[@]}" -- --exact "$name" --list > "$RUNNER_TEMP/5307-exponent-list.txt"
+          test "$(grep -Fxc "$name: test" "$RUNNER_TEMP/5307-exponent-list.txt")" -eq 1
+          test "$(grep -Ec '^[^ ]+: test$' "$RUNNER_TEMP/5307-exponent-list.txt")" -eq 1
+          "${command[@]}" -- --exact "$name" | tee "$RUNNER_TEMP/5307-exponent.txt"
+          test "$(grep -Fxc "test $name ... ok" "$RUNNER_TEMP/5307-exponent.txt")" -eq 1
+          grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/5307-exponent.txt"
+          echo 'public_exponent_collected_and_passed=1'
