@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           submodules: true
 
@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           product=a1cc8984cb9325a3496c6dba66d1e21df7cf2fe5
-          test "$(git rev-parse HEAD^)" = "$product"
+          git merge-base --is-ancestor "$product" HEAD
           test "$(git rev-parse "$product^")" = d108bd267596a3475df5f4c1a33d40d893f095ad
           test "$(git rev-parse "$product^{tree}")" = bcebc3b816e043c22f4110b04551e4a190d9e9d6
           test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
@@ -74,7 +74,13 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked -p xberg-native-pdf --lib --             rendering::text_rasterizer::tz_route_tests::             rendering::text_rasterizer::tests::shaped_text_             rendering::text_rasterizer::tests::render_cid_direct_             rendering::text_rasterizer::tests::should_preserve_wide_shaped_glyph_ids_without_aliasing             | tee "$RUNNER_TEMP/glyph-paint.txt"
-          grep -qE '^test result: ok\. 22 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/glyph-paint.txt"
+          log="$RUNNER_TEMP/glyph-paint.txt"
+          # The default build has 13 Tz tests. The three CJK-specific routes require cjk-render-fallback.
+          test "$(grep -cE '^test rendering::text_rasterizer::tz_route_tests::[^ ]+ \.\.\. ok$' "$log")" -eq 13
+          test "$(grep -cE '^test rendering::text_rasterizer::tests::shaped_text_[^ ]+ \.\.\. ok$' "$log")" -eq 4
+          test "$(grep -cE '^test rendering::text_rasterizer::tests::render_cid_direct_[^ ]+ \.\.\. ok$' "$log")" -eq 3
+          grep -Fxq 'test rendering::text_rasterizer::tests::should_preserve_wide_shaped_glyph_ids_without_aliasing ... ok' "$log"
+          grep -qE '^test result: ok\. 21 passed; 0 failed; 0 ignored;' "$log"
 
       - name: Require all-target Clippy coverage and the eight removed warnings
         shell: bash
