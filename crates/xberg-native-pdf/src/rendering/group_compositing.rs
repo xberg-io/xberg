@@ -1,5 +1,5 @@
 use super::region_snapshot::{PixelRect, RegionSnapshot, RgbaSnapshot};
-use super::{FormEntry, PageRenderer};
+use super::{FormEntry, OpEnv, PageRenderer};
 use crate::content::GraphicsState;
 use crate::content::operators::Operator;
 use crate::document::PdfDocument;
@@ -686,11 +686,13 @@ impl PageRenderer {
         let rendered = if replay.knockout {
             self.execute_knockout_group(
                 alpha,
-                replay.transform,
                 replay.operators,
-                replay.doc,
-                replay.page_num,
-                replay.resources,
+                OpEnv {
+                    base_transform: replay.transform,
+                    doc: replay.doc,
+                    page_num: replay.page_num,
+                    resources: replay.resources,
+                },
                 None,
             )
         } else {

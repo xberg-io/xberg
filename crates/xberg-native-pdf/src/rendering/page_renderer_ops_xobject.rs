@@ -119,7 +119,16 @@ impl PageRenderer {
             (Some(ImageInk::Spot), _) => {
                 if let Some((image, image_ref)) = self.resolve_image_xobject(name, resources, doc) {
                     self.mirror_spot_image_into_sidecar(
-                        &image, image_ref, transform, gs, resources, doc, clip, geometry,
+                        &image,
+                        image_ref,
+                        resources,
+                        ImagePaint {
+                            transform,
+                            gs,
+                            doc,
+                            clip,
+                        },
+                        geometry,
                     );
                 }
             }
@@ -223,7 +232,18 @@ impl PageRenderer {
             self.mirror_own_colour_paint_into_sidecar(&paint, backdrop_alpha.as_deref(), gs_clone, doc);
         }
         if spot_image {
-            self.mirror_spot_image_into_sidecar(synthetic, None, transform, gs_clone, resources, doc, clip, None);
+            self.mirror_spot_image_into_sidecar(
+                synthetic,
+                None,
+                resources,
+                ImagePaint {
+                    transform,
+                    gs: gs_clone,
+                    doc,
+                    clip,
+                },
+                None,
+            );
         }
         let Some(smask) = smask else {
             return Ok(());
