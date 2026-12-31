@@ -2327,6 +2327,33 @@ fn in_deletion(deletion_depth: usize, table_stack: &[TableContext]) -> bool {
     deletion_depth > 0 || table_stack.iter().any(TableContext::in_deleted_content)
 }
 
+#[derive(Clone, Copy)]
+enum ParsedStory {
+    Body,
+    HeaderFooter,
+    NoteOrComment,
+}
+
+impl ParsedStory {
+    fn keep_text_box_in_run(self, drawing: &super::drawing::Drawing, run: Option<&mut Run>) {
+        if matches!(self, Self::Body) {
+            return;
+        }
+        let Some((run, text)) = run.zip(
+            drawing
+                .text_box_content
+                .as_deref()
+                .filter(|text| !text.trim().is_empty()),
+        ) else {
+            return;
+        };
+        // Non-body consumers emit the runs, while their drawings are retained for image collection.
+        run.text.push('\n');
+        run.text.push_str(text);
+        run.text.push('\n');
+    }
+}
+
 /// Output of [`DocxParser::parse_body_elements`], the element-dispatch loop shared by
 /// the main document body, headers/footers, and footnotes/endnotes (#85).
 ///
@@ -3904,7 +3931,7 @@ impl<R: Read + Seek> DocxParser<R> {
     ) -> Result<(DocumentReferences, Vec<String>, BodyHyperlinks), DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
-        let mut out = self.parse_body_elements(&mut reader, None, budget, &mut document.warnings, true, true)?;
+        let mut out = self.parse_body_elements(&mut reader, None, budget, &mut document.warnings, ParsedStory::Body)?;
         insert_missing_inline_drawing_page_breaks(
             &mut out.elements,
             &out.drawings,
@@ -3950,9 +3977,10 @@ impl<R: Read + Seek> DocxParser<R> {
         stop_tag: Option<String>,
         budget: &mut SecurityBudget,
         warnings: &mut Vec<crate::types::ProcessingWarning>,
-        track_hyperlinks: bool,
-        retains_tables: bool,
+        story: ParsedStory,
     ) -> Result<BodyParseOutputs, DocxParseError> {
+        let track_hyperlinks = matches!(story, ParsedStory::Body);
+        let retains_tables = !matches!(story, ParsedStory::NoteOrComment);
         use crate::types::revisions::{
             DiffLine, DocumentRevision, PropertyChange, RevisionAnchor, RevisionDelta, RevisionKind,
         };
@@ -4192,6 +4220,9 @@ impl<R: Read + Seek> DocxParser<R> {
                                 && let Some(drawing) = parsed
                                 && drawing.text_box_content.is_some()
                             {
+                                if !in_deletion(deletion_depth, &table_stack) {
+                                    story.keep_text_box_in_run(&drawing, current_run.as_mut());
+                                }
                                 let idx = out.drawings.len();
                                 out.drawings.push(drawing);
                                 out.elements.push(DocumentElement::Drawing(idx));
@@ -4414,6 +4445,9 @@ impl<R: Read + Seek> DocxParser<R> {
                             );
                             content_read += 1;
                             if is_kept {
+                                if !in_deletion(deletion_depth, &table_stack) {
+                                    story.keep_text_box_in_run(&drawing, current_run.as_mut());
+                                }
                                 let idx = out.drawings.len();
                                 out.drawings.push(drawing);
                                 out.elements.push(DocumentElement::Drawing(idx));
@@ -5328,7 +5362,7 @@ impl<R: Read + Seek> DocxParser<R> {
     ) -> Result<Vec<super::drawing::Drawing>, DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
-        let out = self.parse_body_elements(&mut reader, None, budget, warnings, false, true)?;
+        let out = self.parse_body_elements(&mut reader, None, budget, warnings, ParsedStory::HeaderFooter)?;
         references.add(out.references);
         header_footer.paragraphs = out.paragraphs;
         header_footer.tables = out.tables;
@@ -5375,7 +5409,13 @@ impl<R: Read + Seek> DocxParser<R> {
                         .flatten()
                         .any(|attr| attr.key.as_ref() == "w:type" && attr.value.as_ref() != "normal");
                     let stop_tag = e.name().as_ref().to_string();
-                    let out = self.parse_body_elements(&mut reader, Some(stop_tag), budget, warnings, false, false)?;
+                    let out = self.parse_body_elements(
+                        &mut reader,
+                        Some(stop_tag),
+                        budget,
+                        warnings,
+                        ParsedStory::NoteOrComment,
+                    )?;
 
                     if !is_separator && id != "-1" && id != "0" {
                         references.add_note(note_type, &id, out.references);
@@ -5436,8 +5476,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         Some("w:comment".to_string()),
                         budget,
                         warnings,
-                        false,
-                        false,
+                        ParsedStory::NoteOrComment,
                     )?;
                     let mut paragraphs = out.paragraphs;
                     for table in out.tables {
