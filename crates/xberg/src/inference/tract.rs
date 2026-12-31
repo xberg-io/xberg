@@ -454,11 +454,10 @@ mod tests {
             );
         }
 
+        if parity_required() {
+            assert_eq!(ran, cases.len(), "all required classifier models must be compared");
+        }
         if ran == 0 {
-            assert!(
-                !parity_required(),
-                "XBERG_REQUIRE_TRACT_PARITY is set but no parity models were compared"
-            );
             eprintln!("tract_matches_ort_on_cnn_classifiers: no models cached, nothing compared");
         }
     }

@@ -4,7 +4,7 @@
 #![allow(unused_mut, unused_imports, unused_variables)]
 
 use super::super::*;
-use super::document::{page_read_dimensions, processed_ocr_layout_dimensions};
+use super::document::page_read_dimensions;
 use super::*;
 use std::sync::Arc;
 
@@ -12,6 +12,9 @@ use std::sync::Arc;
 mod backend_failure;
 #[path = "pages/embedded_image_recovery.rs"]
 mod embedded_image_recovery;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+#[path = "pages/layout_read_frame.rs"]
+mod layout_read_frame;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 #[path = "pages/layout_tables.rs"]
 mod layout_tables;
@@ -763,21 +766,24 @@ impl PageOcrContext<'_> {
 
             let ocr_render_width = encoded_batch[offset].2;
             let ocr_render_height = encoded_batch[offset].3;
-            let render_scaled_detection =
-                detection.map(|det| scale_detection_to_dimensions(det, ocr_render_width, ocr_render_height));
-            let (ocr_layout_width, ocr_layout_height) =
-                page_read_dimensions(&ocr_result).unwrap_or((ocr_render_width, ocr_render_height));
-            ocr_page_heights[page_idx] = ocr_layout_height as f32;
-            let layout_paragraph_scale = layout_page_points
-                .filter(|_| ocr_layout_width > 0 && ocr_layout_height > 0)
-                .map(|(width, height)| (width / ocr_layout_width as f32, height / ocr_layout_height as f32));
-            let points_per_pixel = layout_paragraph_scale
-                .or(detached_paragraph_scale)
-                .map(|(_, sy)| sy)
-                .or(points_per_pixel_override)
-                .unwrap_or_else(|| ocr_points_per_pixel(lazy_pdf_render_state.as_ref(), page_idx, ocr_layout_height));
-            let ocr_scaled_detection = detection
-                .map(|det| scale_detection_to_ocr_coordinates(det, &ocr_result, ocr_render_width, ocr_render_height));
+            let layout_read_frame::Frame {
+                read_raster: (ocr_layout_width, ocr_layout_height),
+                paragraph_scale: layout_paragraph_scale,
+                points_per_pixel,
+                render_detection: render_scaled_detection,
+                read_detection: ocr_scaled_detection,
+            } = layout_read_frame::prepare(
+                &ocr_result,
+                detection,
+                (ocr_render_width, ocr_render_height),
+                layout_read_frame::ParagraphScale {
+                    page_points: layout_page_points,
+                    detached: detached_paragraph_scale,
+                    points_per_pixel_override,
+                },
+                &mut ocr_page_heights[page_idx],
+                |height| ocr_points_per_pixel(lazy_pdf_render_state.as_ref(), page_idx, height),
+            );
             let recognized_tables = layout_tables::recognize(
                 &ocr_result,
                 render_scaled_detection,
@@ -813,22 +819,14 @@ impl PageOcrContext<'_> {
             );
 
             if let Some(ref ocr_doc) = ocr_result.ocr_internal_document {
-                // Same lookup as the per-page `page_rotation_degrees` computed above for
-                // the backend call (#760) -- that one is scoped to the join_set/backend
-                // loop and does not survive to here, so it is recomputed identically:
-                // an explicit override wins, otherwise the PDF's own known `/Rotate` for
-                // this page (falling back to the image-derived rotation when the render
-                // state was never opened), defaulting to `0` when nothing is known.
-                let page_rotation_degrees = if page_rotation_override != 0 {
-                    page_rotation_override
-                } else {
+                let page_rotation_degrees = layout_read_frame::page_rotation(
+                    page_idx,
+                    page_rotation_override,
                     lazy_pdf_render_state
                         .as_ref()
-                        .and_then(|(_, _, rotations)| rotations.get(page_idx))
-                        .or_else(|| external_image_page_rotations.as_ref().and_then(|r| r.get(page_idx)))
-                        .copied()
-                        .unwrap_or(0)
-                };
+                        .map(|(_, _, rotations)| rotations.as_slice()),
+                    external_image_page_rotations,
+                );
                 #[cfg(all(
                     feature = "ocr",
                     feature = "layout-detection",
@@ -935,22 +933,17 @@ impl PageOcrContext<'_> {
                     }
                     column_order = None;
                 }
-                // Claims refer to the untransformed word receipt and a paragraph that is still printed.
-                let fallback_evidence = (turned_frame.is_none()
-                    && page_margins.top == 0.0
-                    && page_margins.bottom == 0.0
-                    && config.content_filter.is_none()
-                    && processed_ocr_layout_dimensions(&ocr_result.metadata)
-                        == Some((ocr_layout_width, ocr_layout_height)))
-                .then_some(RejectedTableEvidence {
-                    elements: &ocr_result.ocr_elements,
-                    word_lines: &ocr_doc.ocr_word_lines,
-                    raster: (ocr_layout_width, ocr_layout_height),
-                });
-                append_unrecognized_table_fallback_paragraphs(
+                layout_tables::restore_rejected_text(
                     &mut paragraphs,
-                    &recognized_tables.unrecognized_table_text,
-                    fallback_evidence,
+                    &recognized_tables,
+                    &ocr_result,
+                    &ocr_doc.ocr_word_lines,
+                    layout_tables::RejectedTextFrame {
+                        raster: (ocr_layout_width, ocr_layout_height),
+                        turned: turned_frame.is_some(),
+                        margins: page_margins,
+                    },
+                    config,
                 );
                 (margin_filter_complete, margin_filtered_content) =
                     paragraph_filtering::filter(&mut paragraphs, config, ocr_layout_height as f32, page_margins);

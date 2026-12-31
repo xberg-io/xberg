@@ -1,7 +1,6 @@
 //! A page whose text is drawn as paths or is a scan, under a few typed words, is read by OCR, and the typed
 //! words stay in their place. A figure without lettering and a small picture change nothing (#4790).
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
-#![allow(clippy::print_stderr)] // ~keep: test binaries print by design; org logging policy exempts tests
 
 use xberg::{
     ExtractInput, ExtractionConfig, OcrConfig,
@@ -183,13 +182,12 @@ async fn drawn_text_beside_more_opposite_polarity_decoration_is_read() {
             .collect();
         let word_count = words.len();
         let ordered = words == expected;
-        eprintln!("polarity public {name}: {method:?}, tables={tables}, words={word_count}, ordered={ordered}");
-        receipts.push((name, method, word_count, ordered));
+        receipts.push((name, method, tables, word_count, ordered));
     }
-    for (name, method, word_count, ordered) in receipts {
+    for (name, method, tables, word_count, ordered) in receipts {
         assert!(
             method.is_some_and(ExtractionMethod::used_ocr),
-            "{name} must enter Auto OCR, got {method:?}"
+            "{name} must enter Auto OCR, got {method:?} with {tables} tables and {word_count} words"
         );
         assert!(
             ordered,
@@ -211,12 +209,6 @@ async fn decoration_and_two_text_rows_per_polarity_stay_native() {
         ),
     ] {
         let document = read_document_with(pdf, None).await;
-        eprintln!(
-            "polarity public {name}: {:?}, tables={}, words={}",
-            document.extraction_method,
-            document.tables.len(),
-            document.content.split_whitespace().count()
-        );
         assert_eq!(document.extraction_method, Some(ExtractionMethod::Native), "{name}");
         assert_eq!(document.content.trim(), POLARITY_TEXT[0], "{name}");
         assert!(document.tables.is_empty(), "{name}");
