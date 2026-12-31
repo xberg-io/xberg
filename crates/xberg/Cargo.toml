@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from 136 file formats, with tree-sitter code intelligence and async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from 137 file formats, with tree-sitter code intelligence and async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -1418,6 +1418,7 @@ strum = { version = "0.28", features = ["derive"], optional = true }
 symphonia = { version = "0.6", optional = true, default-features = false, features = [
     "aac",
     "adpcm",
+    "flac",
     "isomp4",
     "mkv",
     "mp1",

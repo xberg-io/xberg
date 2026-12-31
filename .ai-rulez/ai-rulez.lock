@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.21.0'
 scope = 'all'
-tree = 'sha256:b474a67bf3c96906cd062dcc752331ebd93c899012cb438d790adec020c315a1'
+tree = 'sha256:083f55ebc2e4b7d88a9bc98e0d3aa9f58084ffe28c467873561ffd3e8e345352'
 
 [[include]]
 name = 'xberg-bindings'
@@ -263,7 +263,7 @@ digest = 'sha256:5cb87728d1449fadda6d8557501fcc0823509c60a37058ce4d2dda123296f67
 name = 'mime-detection-routing'
 source = '.ai-rulez/skills/mime-detection-routing/SKILL.md'
 commit = ''
-digest = 'sha256:8fb79ff2fee1687d5fb67adbbc2fb5808c64d31a92c28d3c15350957cb6226d7'
+digest = 'sha256:ab13033399f4d3b79e5b627ad177536d3fd562f832c66baa87542ad564b6a8b2'
 
 [[served]]
 name = 'mise-tasks'
@@ -311,169 +311,169 @@ digest = 'sha256:ded8f85166c16359cd958e5e190c86e1404ba919bdb6a33a50e177431cd4f0c
 name = 'plugin.hermes.package.src.xberg_hermes_plugin.skills.xberg'
 source = 'plugin/.hermes/package/src/xberg_hermes_plugin/skills/xberg'
 commit = ''
-digest = 'sha256:d05475b1d3bda976c94e50db0088f82a1dbe30170886920ab6dbd614368fb36c'
+digest = 'sha256:1309ad9b0b9a7baf43e60e5e3bfb8638b5c7c788dce8115d6c077d4990d2bc9e'
 
 [[served]]
 name = 'plugin.hermes.package.src.xberg_hermes_plugin.skills.xberg-batch-extraction'
 source = 'plugin/.hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction'
 commit = ''
-digest = 'sha256:dddf8d2f092f8acbce7eea5c0defdb38f463e30af1e56a5bd7f17a3f2ecb8be2'
+digest = 'sha256:7a36e14575f39bc8d543a05849cbb0afa0be6463fcf6f429ef3777a2f29d33d4'
 
 [[served]]
 name = 'plugin.hermes.package.src.xberg_hermes_plugin.skills.xberg-chunking'
 source = 'plugin/.hermes/package/src/xberg_hermes_plugin/skills/xberg-chunking'
 commit = ''
-digest = 'sha256:8cc80518d7b55417544c0d78db5d8febaa327d5ae5634b99ef70f1cd61896218'
+digest = 'sha256:0dffc14d3bece3b5c9e814d387de134541fad6e858128bc13fdbce9e8e8765a1'
 
 [[served]]
 name = 'plugin.hermes.package.src.xberg_hermes_plugin.skills.xberg-extracting-keywords'
 source = 'plugin/.hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-keywords'
 commit = ''
-digest = 'sha256:3f80a9b058ff77c94a608adbf3668e99c9d2fd3a58f3f947c1b518d5088fbf9a'
+digest = 'sha256:f52fc74ec959f776cffa2e310a51375fbb5af28f94ac4c5372567dfcdf4a81a0'
 
 [[served]]
 name = 'plugin.hermes.package.src.xberg_hermes_plugin.skills.xberg-extracting-tables'
 source = 'plugin/.hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-tables'
 commit = ''
-digest = 'sha256:4aca8c05c795551706d39e316bbe3dbcaf6b60deb95556669ae4b8f6a12b4606'
+digest = 'sha256:0e3569701ad5ad77758f846e2209a795e7a7fbb23f7684a05202c6d173cf7f68'
 
 [[served]]
 name = 'plugin.hermes.package.src.xberg_hermes_plugin.skills.xberg-extracting-with-ocr'
 source = 'plugin/.hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-with-ocr'
 commit = ''
-digest = 'sha256:0fc0f0d643d39b3d52794fe402206f51bee50aa321d5ceb6663cf22927272d46'
+digest = 'sha256:88077604f5829478ba29ea9a440f80666978d33d10b12a61485a1c7e89a03a4d'
 
 [[served]]
 name = 'plugin.hermes.package.src.xberg_hermes_plugin.skills.xberg-picking-a-format'
 source = 'plugin/.hermes/package/src/xberg_hermes_plugin/skills/xberg-picking-a-format'
 commit = ''
-digest = 'sha256:ff75baec119f12c281b2661d60c9964309b6559279780b3ac10975d8deed38e8'
+digest = 'sha256:9a7bceece389d453467273c5bff29bc9e723c4057dfde566826b0b625bbe6135'
 
 [[served]]
 name = 'plugin.hermes.plugins.xberg.skills.xberg'
 source = 'plugin/.hermes/plugins/xberg/skills/xberg'
 commit = ''
-digest = 'sha256:025597f7a9c83338b975ddd9f7d203d2ecdc1b1954ac0a361b325a3a51fca21f'
+digest = 'sha256:1e7b896af1b1b29c51ed4c53bfa89f5162127efeb3db402925ed4e947d8ab0c4'
 
 [[served]]
 name = 'plugin.hermes.plugins.xberg.skills.xberg-batch-extraction'
 source = 'plugin/.hermes/plugins/xberg/skills/xberg-batch-extraction'
 commit = ''
-digest = 'sha256:093bdbd97e687acefef88d9d01ba30275e3ff5920164f499024f8f70080094c2'
+digest = 'sha256:18259d76ba7cc67dce4c42d41d2e7901f6652c71d7923da0268c32ec51ce3c42'
 
 [[served]]
 name = 'plugin.hermes.plugins.xberg.skills.xberg-chunking'
 source = 'plugin/.hermes/plugins/xberg/skills/xberg-chunking'
 commit = ''
-digest = 'sha256:7f80d2a797116e7f65a3885d3f37452809f3fc2c2adf60bc545f0865a5ce6fdc'
+digest = 'sha256:bd888eaa4687688a4da8dec96bdd23466c69484798c496a1268a9e1ce107452d'
 
 [[served]]
 name = 'plugin.hermes.plugins.xberg.skills.xberg-extracting-keywords'
 source = 'plugin/.hermes/plugins/xberg/skills/xberg-extracting-keywords'
 commit = ''
-digest = 'sha256:d64682ee8ae9b54941b2306d35cf68c99e69348fb3ba081f0f63c039ff137859'
+digest = 'sha256:8732f4b41a18af5e27fff92cf03d1ad97231989ac85484338983b63fa849fa2f'
 
 [[served]]
 name = 'plugin.hermes.plugins.xberg.skills.xberg-extracting-tables'
 source = 'plugin/.hermes/plugins/xberg/skills/xberg-extracting-tables'
 commit = ''
-digest = 'sha256:3d443f85e01a96d0e7d0054b08b62bb0f58d97c497a1271d85cd6cb8a22ee9ed'
+digest = 'sha256:d2b5d6578953dbf17d6537214b4cf2348b78ece5c6ae8001baa9e203a1d9f8a7'
 
 [[served]]
 name = 'plugin.hermes.plugins.xberg.skills.xberg-extracting-with-ocr'
 source = 'plugin/.hermes/plugins/xberg/skills/xberg-extracting-with-ocr'
 commit = ''
-digest = 'sha256:255bd37a35aba5350e8a3be8f18165913e17573e68ced42caedb44ed8ac80304'
+digest = 'sha256:1028892e435731602b7697183567557c17fecd1c394bac456667898c8874689c'
 
 [[served]]
 name = 'plugin.hermes.plugins.xberg.skills.xberg-picking-a-format'
 source = 'plugin/.hermes/plugins/xberg/skills/xberg-picking-a-format'
 commit = ''
-digest = 'sha256:8da13b8d5616f323ec0825af169fd7764db7f5322e00c3108669ffca72afd521'
+digest = 'sha256:75825e2440594fe587b3f18f26602659194cff12450ccb2a5248c47dd13c5d38'
 
 [[served]]
 name = 'plugin.opencode.skills.xberg'
 source = 'plugin/.opencode/skills/xberg'
 commit = ''
-digest = 'sha256:311f6d0a53948a6013ed6540f0af10c7d6d46aa7a0da60db02d6c2e91d59888a'
+digest = 'sha256:4d03ef9be6eaa75de2ff8c3ea486ec496a6eac5cd956e4be446bf9e67e9c34a7'
 
 [[served]]
 name = 'plugin.opencode.skills.xberg-batch-extraction'
 source = 'plugin/.opencode/skills/xberg-batch-extraction'
 commit = ''
-digest = 'sha256:cf9da40a35c7050dd4c807a270048603f31c9a5b201e4178e234a55c37b702b4'
+digest = 'sha256:06bfc471b76d2788ada217811f03126d081ef38e554c6c7507051a39fab438f1'
 
 [[served]]
 name = 'plugin.opencode.skills.xberg-chunking'
 source = 'plugin/.opencode/skills/xberg-chunking'
 commit = ''
-digest = 'sha256:8c4c18c9f5f72553e4a3d1929b980ec8bb3d13bce4e05656e687353ac3233fd8'
+digest = 'sha256:6096ccf4919a7f5aa047d58cd228ca43f707d1384a36d506a447ee0bf4cb31ef'
 
 [[served]]
 name = 'plugin.opencode.skills.xberg-extracting-keywords'
 source = 'plugin/.opencode/skills/xberg-extracting-keywords'
 commit = ''
-digest = 'sha256:ccb417b5c879910f1db70edb6e149d3a8d71e9a3658c152218cefb872906a1b8'
+digest = 'sha256:256692e51683d0ea68bd066b06fcecb1fde300489be27d98f8caa660e92e7652'
 
 [[served]]
 name = 'plugin.opencode.skills.xberg-extracting-tables'
 source = 'plugin/.opencode/skills/xberg-extracting-tables'
 commit = ''
-digest = 'sha256:ba7110b3ee7eaff75b33fa13cbe82b19087c50c72bdb8e5b61dad1fa02386201'
+digest = 'sha256:da139a464db8391ebc26f0e2f7011b87491f0316a5729e7493e3b14f96de9da6'
 
 [[served]]
 name = 'plugin.opencode.skills.xberg-extracting-with-ocr'
 source = 'plugin/.opencode/skills/xberg-extracting-with-ocr'
 commit = ''
-digest = 'sha256:959347b5ddc84c17c69a8fa0b0eb80c57837781a32ce2e7071c9eb88ab58b1c2'
+digest = 'sha256:f99b514bf4e8f1f742d6b29684ffab1edcfb58b9ab430a0e46d1c296fedba91d'
 
 [[served]]
 name = 'plugin.opencode.skills.xberg-picking-a-format'
 source = 'plugin/.opencode/skills/xberg-picking-a-format'
 commit = ''
-digest = 'sha256:35784cd74660baff5e5f16734b84a9a29f96215ec650e00ff1d63401625a11b6'
+digest = 'sha256:d25ddce86bcd1d7a2b8e19e85e0b229ea972a23ff367c54bcad4fdcc4ef34eb7'
 
 [[served]]
 name = 'plugin.skills.xberg'
 source = 'plugin/skills/xberg'
 commit = ''
-digest = 'sha256:0e8df87cc1a33f939463c12ffdf7cb23f77d6ec3648d1f406963fc981fa3d6d7'
+digest = 'sha256:2af5a65f00c57c7d6e7ee82fe089818a82f2a0b8e780cde153e5504dc60c8873'
 
 [[served]]
 name = 'plugin.skills.xberg-batch-extraction'
 source = 'plugin/skills/xberg-batch-extraction'
 commit = ''
-digest = 'sha256:a0d703c2c7689625ca8d42974dff568ba59f4e158a5c95b2137f23346d23a133'
+digest = 'sha256:232346227e9f91e57162e49b160411a194f361c26a187dff5401af68a8e4788f'
 
 [[served]]
 name = 'plugin.skills.xberg-chunking'
 source = 'plugin/skills/xberg-chunking'
 commit = ''
-digest = 'sha256:4752b8f2105026638e869f4e33e52aed75f7edbda939294ae9013053289d75eb'
+digest = 'sha256:2aa4c07701701d885784b7ddd5b44867c6b206fa92d271d529d5fb508db47ec9'
 
 [[served]]
 name = 'plugin.skills.xberg-extracting-keywords'
 source = 'plugin/skills/xberg-extracting-keywords'
 commit = ''
-digest = 'sha256:7b474ab584c6c8d77863126c441fc3037c0b1bc49ad14f61efc203fec49af38b'
+digest = 'sha256:f53fffd73830f569c600f35f3529e002f765782870551f6707e4ec2bedf59cb7'
 
 [[served]]
 name = 'plugin.skills.xberg-extracting-tables'
 source = 'plugin/skills/xberg-extracting-tables'
 commit = ''
-digest = 'sha256:3f473ac73a0223233df7bc1499ad08ca4ae41c1a413c804b90d44b28f22321c7'
+digest = 'sha256:d90c983087cb32da72630c39f17555a8dce64971d2d6539dc7945dfcb0bb308b'
 
 [[served]]
 name = 'plugin.skills.xberg-extracting-with-ocr'
 source = 'plugin/skills/xberg-extracting-with-ocr'
 commit = ''
-digest = 'sha256:9c071086a1f5cc3ca2e337d33cfae29927810297d9f19c6bab979b1fd206d1af'
+digest = 'sha256:e588cef810ea9327b8839cf77a76da3a4676ae6245a22447ca2760c32b41c0d1'
 
 [[served]]
 name = 'plugin.skills.xberg-picking-a-format'
 source = 'plugin/skills/xberg-picking-a-format'
 commit = ''
-digest = 'sha256:195f6b00585b98f50988848c400e11c97f602f3d9aa8d1dc2b29212ac95c709b'
+digest = 'sha256:39f7820d5e0f3a8dbd38fc54ae2c2f950677064d68a93c6b8927e6eb9d02c937'
 
 [[served]]
 name = 'poly-lint-format'
@@ -551,13 +551,13 @@ digest = 'sha256:21bcc4e051f7f55ddf3b59993ee65620a38116315c1238a6c707f025c9c8431
 name = 'xberg'
 source = 'skills/xberg'
 commit = ''
-digest = 'sha256:baac12fead26c2563537c8b01f00f5138c598bed5a79566fa48590a264632752'
+digest = 'sha256:20ea3131d29ad54bffb15cb99d33e5341555aecbde95bd254b8f26bf9430c107'
 
 [[served]]
 name = 'xberg-batch-extraction'
 source = 'skills/xberg-batch-extraction'
 commit = ''
-digest = 'sha256:2eab6cbb5135d1898155f4a6cb04ec56bfea5912ac78bd5e73908525b823594f'
+digest = 'sha256:1856d4bf8010b01ce32b36dbe8947a7e5aeb5a78cb73ba532a8dd2ecd569cfa1'
 
 [[served]]
 name = 'xberg-brand-and-docs'
@@ -569,31 +569,31 @@ digest = 'sha256:b99fcd1870fe270128f34f83483c3912438eb242f7c8792077b72415c67ce5f
 name = 'xberg-chunking'
 source = 'skills/xberg-chunking'
 commit = ''
-digest = 'sha256:f8ef81112e5e01e50a7109af48a66c00ce7ae95987ba561a580e96d607ab101d'
+digest = 'sha256:7098dbf2cddf8d2f19751fa51ea15e04df8fefc16d84c99ce51b6383e47976be'
 
 [[served]]
 name = 'xberg-extracting-keywords'
 source = 'skills/xberg-extracting-keywords'
 commit = ''
-digest = 'sha256:4a7286937e6e04f0ff7ea712dbd8b90fdcacbada65b8b16ad5f5d18aa8c74921'
+digest = 'sha256:65b4d99beb898c199a91921b9483a1f0823a3bfc0a8938edcc1126d3a1c3a3e3'
 
 [[served]]
 name = 'xberg-extracting-tables'
 source = 'skills/xberg-extracting-tables'
 commit = ''
-digest = 'sha256:c7b465435539600fddc205a1ccf38c4d2ae36dddba7939c223d5dd88f2e9f0e8'
+digest = 'sha256:7b564f4da34780eb7986e4d5905dec72d2a33fc555c3e6d6f492ab14054d828f'
 
 [[served]]
 name = 'xberg-extracting-with-ocr'
 source = 'skills/xberg-extracting-with-ocr'
 commit = ''
-digest = 'sha256:82b6468336e97969b98d6494e1227122f6e542e97d5ce75a1e914e8d6b89b02b'
+digest = 'sha256:491355f8c134bb61f51604e3dab21fe27d5444035acf5fc674a57e772a08eee8'
 
 [[served]]
 name = 'xberg-picking-a-format'
 source = 'skills/xberg-picking-a-format'
 commit = ''
-digest = 'sha256:3ff39e361e81e6512920106bed1a58a02a0e99203d3fbd30d7cf6299204ce877'
+digest = 'sha256:25e97f68188e4838a9a1344b849e34eb917d47268dfc2aa2c4343fe5927c7bb5'
 
 [[served]]
 name = 'xberg-release'
@@ -730,7 +730,7 @@ digest = 'sha256:d8d17f45fa1517a6d961d331aeda492b67a220090da0e1427834eb0da74dc6d
 kind = 'skill'
 id = 'mime-detection-routing'
 path = 'skills/mime-detection-routing'
-digest = 'sha256:a3fd50b03eb177c5fb0c494c156e5174e6d73d2023dfa7299b5c88e3e1812238'
+digest = 'sha256:2c765ca508d7889d77bf2f3a9b6d0ebeb1b769c0626365d2962af8965a1581a5'
 
 [[item]]
 kind = 'skill'
