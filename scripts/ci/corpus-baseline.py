@@ -23,6 +23,11 @@ Optional `order/<path>.tsv` sidecars retain up to 512 ordered digests of singlet
 can also move words: this is a diagnostic on stderr, and never enters findings or changes the verdict. The `ORDER` summary
 counts comparisons and unavailable documents. A reference with no order files still grades words normally, and the
 next complete reference carries the new samples. The checker never derives order from sorted word counts or scan text.
+Optional `structure/<path>.json` sidecars retain the tables and the headings of each stable read. `TABLES-CHANGED` names
+the tables that a document gained or lost by shape, and the words that left or joined the words of their row.
+`HEADINGS-CHANGED` names the headings that a document gained, lost or holds at another level; only Markdown shows headings.
+Both are diagnostics on stderr like the order: they never enter findings or change the verdict. The `TABLES` and
+`HEADINGS` summaries count the comparisons and the documents with nothing to compare.
 The config file names the `output_format` at which the extractor writes the content, and `run` stops when it names none.
 The manifest records that format. A reference of another format grades no word and fails the run with `FORMAT`.
 Use `run --output-format markdown` to build separate Markdown lists. When comparing in this mode, supply the
@@ -98,7 +103,7 @@ import unicodedata
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -257,6 +262,21 @@ ORDER_DIR = "order"
 ORDER_HEADER = "# order-format 1"
 ORDER_LIMIT = 512
 ORDER_ANCHOR = re.compile(r"[0-9a-f]{32}")
+# The tables and headings of each document, for the report that fails no run. Reading stops at a limit, and the list that
+# reached it is left out whole: a cut list shows a difference at its end that the document does not have. ~keep
+STRUCTURE_DIR = "structure"
+STRUCTURE_FORMAT = 1
+STRUCTURE_LIMIT = 4096  # tables, row widths of all tables, and headings
+ROW_WORD_LIMIT = 32_768  # different words in the tables of one document
+HEADING_TEXT_LIMIT = 2**20  # characters, of all headings of one document
+STRUCTURE_BYTES = 8 * 2**20
+STRUCTURE_DETAILS = 5  # the changes that one line of the report names, of each kind
+HEADING_CHARS = 200  # of one heading in a line of the report; the comparison takes the whole text
+ATX_MARKS = re.compile(r"#{1,6}(?= |$)")
+FENCE = re.compile(r"(?P<marks>`{3,}|~{3,})(?P<info>.*)")
+LIST_MARKER = re.compile(r"(?:[-+*]|\d{1,9}[.)]) {1,4}(?! )")
+# A character behind a backslash, or a run of one mark. ~keep
+INLINE_MARK = re.compile(r"\\(?P<text>[!-/:-@\[-`{-~])|`+|\*+|_+|~+")
 GRADING = 2
 GRADING_LINE = re.compile(r"# grading (\d+)")
 # The folder of a reference that holds the lists of a later run, for the rules that the reference does not serve. ~keep
@@ -2047,6 +2067,7 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
     rec: Record = {"path": rel, "status": status, "cost": round(time.time() - t0), "ocr": 0, "words": Counter()}
     rec["other"] = Counter()
     rec["numbers"] = Counter()
+    rec["structure"] = None
     rec["mime"] = NO_MIME
     if status == "ok":
         try:
@@ -2057,6 +2078,7 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
                 rec["words"] = words_of(text)
                 rec["other"] = other_readings(text)
                 rec["numbers"] = numbers_of(text)
+                rec["structure"] = structure_of(result.get("tables"), text if a.markdown else None)
                 rec["mime"] = str(result.get("mime_type") or NO_MIME)
             else:
                 rec["status"], detail = "error", "no text content in the output"
@@ -2378,6 +2400,354 @@ def report_order(reference: Path | None, out: Path, files: list[str]) -> None:
     print(f"ORDER compared={compared} changed={changed} unavailable={len(files) - compared}", file=sys.stderr)
 
 
+def headings_of(text: str) -> list[list[Any]] | None:
+    """The level and the text of each ATX heading, the form that the extractor writes; none past a limit.
+
+    Code holds no heading: neither fenced code, also inside a list item, nor code that four blanks set off from the text
+    around it. `items` holds the columns where the text of the open list items starts.
+    """
+    found: list[list[Any]] = []
+    size = 0
+    fence, fence_column = "", 0
+    items: list[int] = []
+    for raw in text.split("\n"):
+        line = raw.rstrip().expandtabs(4)
+        if not line:
+            continue
+        at = indent = len(line) - len(line.lstrip(" "))
+        if fence and indent >= fence_column:
+            mark = FENCE.fullmatch(line, at)
+            if mark and indent < fence_column + 4 and mark["marks"].startswith(fence) and not mark["info"]:
+                fence = ""
+            continue
+        fence = ""  # a line left of the list item that holds the code ends the item and the code
+        while items and indent < items[-1]:
+            items.pop()
+        if indent >= (items[-1] if items else 0) + 4:
+            continue
+        while marker := LIST_MARKER.match(line, at):
+            at = marker.end()
+            items.append(at)
+        mark = FENCE.fullmatch(line, at)
+        if mark and not (mark["marks"][0] == "`" and "`" in mark["info"]):
+            fence, fence_column = mark["marks"], items[-1] if items else 0
+        elif at == indent < 4 and (marks := ATX_MARKS.match(line, at)):
+            title = line[marks.end() :].strip()
+            bare = title.rstrip("#")
+            if not bare or bare.endswith(" "):  # a closing run of signs is no text
+                title = bare
+            title = " ".join(title.split())
+            size += len(title)
+            if len(found) == STRUCTURE_LIMIT or size > HEADING_TEXT_LIMIT:
+                return None
+            found.append([len(marks[0]), title])
+    return found
+
+
+def table_rows(tables: Any) -> Iterator[list[list[Any]]]:
+    """The rows of each table of the output. What has another form is left out: a diagnostic must not fail a read."""
+    for table in tables if isinstance(tables, list) else []:
+        cells = table.get("cells") if isinstance(table, dict) else None
+        if isinstance(table, dict):
+            yield [row for row in cells if isinstance(row, list)] if isinstance(cells, list) else []
+
+
+def table_shapes(tables: Any) -> list[list[list[int]]] | None:
+    """A shape is a list of `[cells, rows]`: how many rows of the table have so many cells. None past the limit."""
+    shapes: list[list[list[int]]] = []
+    widths = 0
+    for rows in table_rows(tables):
+        counts: Counter[int] = Counter()
+        for row in rows:
+            counts[len(row)] += 1
+            if widths + len(counts) > STRUCTURE_LIMIT:
+                return None
+        widths += len(counts)
+        if len(shapes) == STRUCTURE_LIMIT:
+            return None
+        shapes.append([list(pair) for pair in sorted(counts.items())])
+    return shapes
+
+
+def row_words(tables: Any) -> dict[str, int] | None:
+    """The row of each word that stands in one table row only, by the digest of the word; none past the limit."""
+    row_of: dict[str, int] = {}
+    row_id = 0
+    for rows in table_rows(tables):
+        for row in rows:
+            row_id += 1
+            for cell in row:
+                text = (
+                    LINE_END_HYPHEN.sub(join_split, unicodedata.normalize("NFC", cell)) if isinstance(cell, str) else ""
+                )
+                for word in WORD.finditer(text):
+                    digest = hashlib.blake2b(word[0].encode("utf-8", "replace"), digest_size=8).hexdigest()
+                    if row_of.setdefault(digest, row_id) != row_id:
+                        row_of[digest] = 0  # a word of two rows cannot tell which of them it left
+                    if len(row_of) > ROW_WORD_LIMIT:
+                        return None
+    return {digest: row for digest, row in row_of.items() if row}
+
+
+def structure_of(tables: Any, markdown: str | None) -> Record:
+    """The shape of each table, the row of each word, and the headings, each none when it is not known.
+
+    `headings` is none when the output format shows no heading.
+    """
+    return {
+        "format": STRUCTURE_FORMAT,
+        "tables": table_shapes(tables),
+        "row_words": row_words(tables),
+        "headings": None if markdown is None else headings_of(markdown),
+    }
+
+
+def stable_structure(runs: list[dict[str, Record]], f: str) -> Record:
+    """The structure that every pass read alike, else an empty one: an unstable one is no evidence of a change."""
+    held = runs[0][f]["structure"]
+    return held if held and all(r[f]["status"] == "ok" and r[f]["structure"] == held for r in runs) else {}
+
+
+def without_disk_faults(path: Path, act: Callable[[], object]) -> None:
+    """Do one step for one sidecar. The report is optional, so a fault of the disk is a note and stops nothing."""
+    try:
+        act()
+    except (OSError, UnicodeError) as error:
+        print(f"STRUCTURE-UNWRITTEN {path} {type(error).__name__}", file=sys.stderr)
+
+
+def write_structure(path: Path, held: Record) -> None:
+    """Write the sidecar, or remove an older one."""
+
+    def write() -> None:
+        path.unlink(missing_ok=True)
+        if held:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(held, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+
+    without_disk_faults(path, write)
+
+
+def join_structure(folders: list[Path], out: Path, *, owners: dict[str, Path] | None = None) -> None:
+    """Copy the sidecars of `folders` to `out`, and remove those that an earlier join left there."""
+    target = out / STRUCTURE_DIR
+    sources: dict[Path, Path] = {}
+
+    def look() -> None:
+        for folder in folders:
+            held = folder / STRUCTURE_DIR
+            for path in held.rglob("*.json"):
+                rel = path.relative_to(held)
+                if (owners is None or owners.get(rel.as_posix().removesuffix(".json")) == folder) and path.is_file():
+                    sources[rel] = path
+
+    def copy(rel: Path) -> None:
+        (target / rel).unlink(missing_ok=True)
+        (target / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(sources[rel], target / rel)
+
+    def clean() -> None:
+        for path in list(target.rglob("*.json")):
+            if path.is_file() and path.relative_to(target) not in sources:
+                without_disk_faults(path, path.unlink)
+
+    without_disk_faults(target, look)
+    without_disk_faults(target, clean)
+    for rel in sources:
+        without_disk_faults(target / rel, functools.partial(copy, rel))
+
+
+def read_structure(folder: Path, rel: str) -> Record:
+    """Read an optional bounded sidecar. A missing, unsupported or damaged one has no evidence, so it is empty.
+
+    A sidecar that lacks a list holds none for it, so that list is unavailable and the others compare.
+    """
+    try:
+        with (folder / STRUCTURE_DIR / (rel + ".json")).open("rb") as source:
+            raw = source.read(STRUCTURE_BYTES + 1)
+        held = json.loads(raw) if len(raw) <= STRUCTURE_BYTES else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+    def is_count(value: Any) -> bool:
+        return type(value) is int and value >= 0
+
+    if not isinstance(held, dict) or held.get("format") != STRUCTURE_FORMAT:
+        return {}
+    tables, words, headings = (held.get(key) for key in ("tables", "row_words", "headings"))
+    sound = (
+        (tables is None or (isinstance(tables, list) and all(isinstance(t, list) for t in tables)))
+        and all(isinstance(pair, list) and len(pair) == 2 for t in tables or [] for pair in t)
+        and all(is_count(n) for t in tables or [] for pair in t for n in pair)
+        and (words is None or (isinstance(words, dict) and all(is_count(row) for row in words.values())))
+        and (headings is None or (isinstance(headings, list) and all(isinstance(h, list) for h in headings)))
+        and all(len(h) == 2 and is_count(h[0]) and isinstance(h[1], str) for h in headings or [])
+    )
+    return {"tables": tables, "row_words": words, "headings": headings} if sound else {}
+
+
+def moved_words(old: dict[str, int], new: dict[str, int]) -> tuple[int, int, int]:
+    """The shared words that left the other words of their row, those that joined words of another row, and all shared."""
+    shared = old.keys() & new.keys()
+
+    def parted(rows: dict[str, int], other: dict[str, int]) -> int:
+        groups: dict[int, Counter[int]] = {}
+        for word in shared:
+            groups.setdefault(rows[word], Counter())[other[word]] += 1
+        return sum(group.total() - max(group.values()) for group in groups.values())
+
+    return parted(old, new), parted(new, old), len(shared)
+
+
+def shown(items: list[str]) -> str:
+    more = [f"and {len(items) - STRUCTURE_DETAILS} more"] if len(items) > STRUCTURE_DETAILS else []
+    return ", ".join([*items[:STRUCTURE_DETAILS], *more])
+
+
+def shape_label(shape: tuple[tuple[int, int], ...]) -> str:
+    """`4x3` for four rows of three cells, `1x2+3x3` when one more row has two."""
+    parts = [f"{rows}x{cells}" for cells, rows in shape]
+    more = [f"{len(parts) - STRUCTURE_DETAILS} more"] if len(parts) > STRUCTURE_DETAILS else []
+    return "+".join([*parts[:STRUCTURE_DETAILS], *more]) or "0x0"
+
+
+def table_changes(old: Record, new: Record) -> list[str]:
+    def shapes(held: Record) -> Counter[tuple[tuple[int, int], ...]]:
+        return Counter(tuple((cells, rows) for cells, rows in shape) for shape in held["tables"])
+
+    parts = []
+    if old.get("tables") is not None and new.get("tables") is not None:
+        was, now = shapes(old), shapes(new)
+        if was.total() != now.total():
+            parts.append(f"count={was.total()}->{now.total()}")
+        for name, differ in (("lost", was - now), ("gained", now - was)):
+            if differ:
+                parts.append(f"{name}=[{shown(sorted(map(shape_label, differ.elements())))}]")
+    if old["row_words"] is None or new["row_words"] is None:
+        return parts
+    split, joined, shared = moved_words(old["row_words"], new["row_words"])
+    if split or joined:
+        parts.append(f"row-words split={split} joined={joined} shared={shared}")
+    return parts
+
+
+def heading_key(text: str) -> str:
+    """What a heading says: its text with every sign, without the pairs of marks that set emphasis, a strike or code.
+
+    A mark that has no partner is text, as in `C*`. Each mark is looked at once, so a long run costs no more than text.
+    """
+    text = unicodedata.normalize("NFC", text)
+    marks = list(INLINE_MARK.finditer(text))
+    ticks: dict[int, list[int]] = {}  # the runs of backticks by length, the last one first
+    for index in range(len(marks) - 1, -1, -1):
+        if marks[index][0][0] == "`":
+            ticks.setdefault(len(marks[index][0]), []).append(index)
+    parts: list[str] = []
+    opened: dict[str, list[list[int]]] = {}  # for each mark, the parts that can open a pair: [part, marks left]
+    openers: list[tuple[str, list[int]]] = []  # every such part, to write what is left of it once, at the end
+    end = 0
+    for index, mark in enumerate(marks):
+        if mark.start() < end:
+            continue  # inside code
+        parts.append(text[end : mark.start()])
+        end = mark.end()
+        run, sign = mark[0], mark[0][0]
+        if mark["text"]:
+            parts.append(mark["text"])
+        elif sign == "`":
+            same = ticks[len(run)]
+            while same and same[-1] <= index:
+                same.pop()
+            if same:
+                close = marks[same.pop()]
+                parts.append(text[end : close.start()])
+                end = close.end()
+            else:
+                parts.append(run)
+        elif sign == "~" and len(run) != 2:
+            parts.append(run)
+        else:
+            before, after = text[mark.start() - 1 : mark.start()] or " ", text[end : end + 1] or " "
+            inside = sign == "_"  # an underscore inside a word is text
+            left = len(run)
+            stack = opened.setdefault(sign, [])
+            if not before.isspace() and not (inside and after.isalnum()):
+                while left and stack:
+                    paired = min(left, stack[-1][1])
+                    left -= paired
+                    stack[-1][1] -= paired
+                    if not stack[-1][1]:
+                        stack.pop()
+            parts.append(sign * left)
+            if left and not after.isspace() and not (inside and before.isalnum()):
+                stack.append([len(parts) - 1, left])
+                openers.append((sign, stack[-1]))
+    for sign, (part, left) in openers:
+        parts[part] = sign * left
+    return " ".join("".join([*parts, text[end:]]).split()) or text
+
+
+def heading_detail(text: str) -> str:
+    cut = text if len(text) <= HEADING_CHARS else text[:HEADING_CHARS] + "..."
+    return json.dumps(cut, ensure_ascii=False)
+
+
+def heading_changes(old: Record, new: Record) -> list[str]:
+    """The headings that only one of the runs holds, and those that both hold at another level."""
+    levels: tuple[dict[str, Counter[int]], dict[str, Counter[int]]] = ({}, {})
+    text_of: dict[str, str] = {}
+    for held, found in zip((old, new), levels, strict=True):
+        for level, text in held["headings"]:
+            key = heading_key(text)
+            text_of.setdefault(key, heading_detail(text))
+            found.setdefault(key, Counter())[level] += 1
+    lost, gained, relevelled = [], [], []
+    for key, text in text_of.items():
+        was, now = (found.get(key, Counter()) for found in levels)
+        gone, come = sorted((was - now).elements()), sorted((now - was).elements())
+        same = min(len(gone), len(come))
+        relevelled += [f"{text} {a}->{b}" for a, b in zip(gone[:same], come[:same], strict=True)]
+        lost += [f"{text} level {level}" for level in gone[same:]]
+        gained += [f"{text} level {level}" for level in come[same:]]
+    before, after = len(old["headings"]), len(new["headings"])
+    parts = [f"count={before}->{after}"] if before != after else []
+    named = (("level", relevelled), ("lost", lost), ("gained", gained))
+    return parts + [f"{name}=[{shown(items)}]" for name, items in named if items]
+
+
+def report_structure(reference: Path | None, runs: list[dict[str, Record]], files: list[str]) -> None:
+    """Print the changed tables and headings of each document on stderr. No finding comes from here."""
+    counts = {"tables": [0, 0], "headings": [0, 0]}
+    wordless = shapeless = 0
+    for rel in files if reference is not None else []:
+        old, new = read_structure(reference, rel), stable_structure(runs, rel)
+        shapes_available = old.get("tables") is not None and new.get("tables") is not None
+        words_available = old.get("row_words") is not None and new.get("row_words") is not None
+        table_available = shapes_available or words_available
+        heading_available = old.get("headings") is not None and new.get("headings") is not None
+        wordless += shapes_available and not words_available
+        shapeless += words_available and not shapes_available
+        for name, available, changes_of in (
+            ("tables", table_available, table_changes),
+            ("headings", heading_available, heading_changes),
+        ):
+            if not available:
+                continue
+            counts[name][0] += 1
+            if changes := changes_of(old, new):
+                counts[name][1] += 1
+                print(f"{name.upper()}-CHANGED {rel} {' '.join(changes)}", file=sys.stderr)
+    for name, (compared, changed) in counts.items():
+        unavailable = len(files) - compared
+        extra = ""
+        if name == "tables":
+            if wordless:
+                extra += f" row-words-unavailable={wordless}"
+            if shapeless:
+                extra += f" shapes-unavailable={shapeless}"
+        print(f"{name.upper()} compared={compared} changed={changed} unavailable={unavailable}{extra}", file=sys.stderr)
+
+
 def write_lists(
     out: Path, files: list[str], runs: list[dict[str, Record]], pin: str, universe_size: int, *, output_format: str
 ) -> int:
@@ -2393,6 +2763,7 @@ def write_lists(
     for f in files:
         first, core, same = stable_core(runs, f)
         write_order(out / ORDER_DIR / (f + ".tsv"), runs, f, first)
+        write_structure(out / STRUCTURE_DIR / (f + ".json"), stable_structure(runs, f))
         noisy += not same
         if first["status"] == "ok":
             dst = out / "words" / (f + ".tsv")
@@ -2972,6 +3343,7 @@ def run_reference(a: argparse.Namespace, output_format: str) -> dict[str, Record
 
 def cmd_run(a: argparse.Namespace) -> int:
     output_format = run_output_format(a.config, a.output_format)
+    a.markdown = output_format == "markdown"
     default_ledger = DEFAULT_LEDGER if output_format == PLAIN_FORMAT else None
     ledger = read_ledger(a.ledger if a.ledger is not None else default_ledger)
     ref = run_reference(a, output_format)
@@ -2994,8 +3366,9 @@ def cmd_run(a: argparse.Namespace) -> int:
     begun = time.monotonic()
     runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone), output_format=output_format)
-    orders = a.reference if ref is not None and reference_output_format(a.reference) == output_format else None
-    report_order(orders, a.out, mine)
+    same_format = a.reference if ref is not None and reference_output_format(a.reference) == output_format else None
+    report_order(same_format, a.out, mine)
+    report_structure(same_format, runs, mine)
     rows: list[Record] = []
     found = [f"MISSING {f}" for f in gone]
     if scope is not None:
@@ -3083,6 +3456,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     parts hold at least 90% of the documents of the corpus, so a cut-short shard never becomes the reference.
     """
     rows: list[str] = []
+    owners: dict[str, Path] = {}
     pin = "unknown"
     sizes: set[int] = set()
     formats = {reference_output_format(part) for part in a.parts}
@@ -3094,8 +3468,9 @@ def cmd_merge(a: argparse.Namespace) -> int:
         header: dict[str, int] = {}
         part_rows = []
         for line in (part / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
-            if manifest_cells(line) is not None:
+            if (cells := manifest_cells(line)) is not None:
                 part_rows.append(line)
+                owners[cells[0]] = part
             elif line.startswith("# test_documents"):
                 pin = line.split(" ", 2)[2]
             elif m := re.fullmatch(r"# (documents|universe) (\d+)", line):
@@ -3106,7 +3481,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
         sizes.add(header["universe"])
     if len(sizes) != 1:
         sys.exit(f"the parts disagree on the number of documents of the corpus: {sorted(sizes)}")
-    if len({r.split("\t", 1)[0] for r in rows}) != len(rows):
+    if len(owners) != len(rows):
         sys.exit("a document is listed by more than one part")
     total = sizes.pop()
     if not rows or len(rows) * 100 < total * MIN_PERCENT:
@@ -3131,6 +3506,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     ]
     (a.out / "manifest.tsv").write_text("\n".join([*head, *sorted(rows)]) + "\n", encoding="utf-8")
     (a.out / "commit.txt").write_text(a.commit + "\n")
+    join_structure(a.parts, a.out, owners=owners)
     print(f"MERGED {len(rows)} documents from {len(a.parts)} parts, commit {a.commit}")
     return 0
 
@@ -3155,7 +3531,13 @@ def cmd_since(a: argparse.Namespace) -> int:
         print(f"SKIP the run is not whole, or it compared with another reference than {commit}")
         return 0
     cmd_merge(argparse.Namespace(out=a.out / SINCE_DIR, commit=a.commit, parts=a.parts))
-    shutil.copytree(a.reference, a.out, dirs_exist_ok=True)
+    top = os.fspath(a.reference)
+
+    def optional(folder: str, names: list[str]) -> set[str]:
+        return {STRUCTURE_DIR} & set(names) if os.fspath(folder) == top else set()
+
+    shutil.copytree(a.reference, a.out, dirs_exist_ok=True, ignore=optional)
+    join_structure([a.reference], a.out)
     print(f"KEPT the reference of {commit}, with the lists of {a.commit} in {SINCE_DIR}/")
     return 0
 
