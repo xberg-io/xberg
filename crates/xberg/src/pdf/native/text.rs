@@ -862,7 +862,8 @@ fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bo
     }
 
     let mut result = String::new();
-    for (gi, group) in groups.iter_mut().enumerate() {
+    let mut first_line = true;
+    for group in &mut groups {
         xberg_native_pdf::layout::column_tail::sort_row_reading_order(
             group,
             |span| span.reading_order_y(),
@@ -870,32 +871,37 @@ fn rebuild_lines(spans: &[xberg_native_pdf::layout::TextSpan], between_words: bo
             |span| span.wmode != 0,
             |span| !span.text.trim().is_empty(),
         );
-        if gi > 0 {
-            result.push('\n');
-        }
-        let font_size = group.iter().map(|s| s.font_size).fold(0.0_f32, f32::max);
-        let line_space_threshold = font_size * 0.5;
-        let mut prev_end_x = f32::NEG_INFINITY;
-        let mut previous: Option<&TextSpan> = None;
-        for (index, span) in group.iter().enumerate() {
-            if let Some(prev) = previous {
-                let gap = span.bbox.x - prev_end_x;
-                let script_boundary = needs_numeric_script_boundary(prev, span, &notes, group.get(index + 1).copied());
-                let seam = Seam {
-                    gap,
-                    line_space_threshold,
-                    script_boundary,
-                    between_words,
-                };
-                push_rebuild_seam(&mut result, prev, span, &seam);
+        let recovered = between_words.then(|| scan_grid_rows::repair_word_rows(group)).flatten();
+        let lines = recovered.as_deref().unwrap_or_else(|| std::slice::from_ref(group));
+        for line in lines {
+            if !first_line {
+                result.push('\n');
             }
-            result.push_str(&span.text);
-            prev_end_x = span.bbox.x + span.bbox.width;
-            previous = Some(*span);
+            first_line = false;
+            append_rebuilt_line(&mut result, line, between_words, &notes);
         }
     }
     append_turned_lines(&mut result, turned, between_words);
     result
+}
+
+fn append_rebuilt_line(result: &mut String, line: &[&TextSpan], between_words: bool, notes: &HashMap<&str, &TextSpan>) {
+    let font_size = line.iter().map(|span| span.font_size).fold(0.0_f32, f32::max);
+    let line_space_threshold = font_size * 0.5;
+    let mut previous: Option<&TextSpan> = None;
+    for (index, &span) in line.iter().enumerate() {
+        if let Some(prev) = previous {
+            let seam = Seam {
+                gap: span.bbox.x - (prev.bbox.x + prev.bbox.width),
+                line_space_threshold,
+                script_boundary: needs_numeric_script_boundary(prev, span, notes, line.get(index + 1).copied()),
+                between_words,
+            };
+            push_rebuild_seam(result, prev, span, &seam);
+        }
+        result.push_str(&span.text);
+        previous = Some(span);
+    }
 }
 
 /// Writes the turned strings of a rebuilt page. Strings share a line only when they have one
@@ -1003,20 +1009,21 @@ fn continues_a_word(prev: &TextSpan, span: &TextSpan) -> bool {
 
 /// Neighbouring columns can link distinct physical baselines into one reconstructed OCR row.
 fn stacked_scan_decimal_words(left: &TextSpan, right: &TextSpan, gap: f32) -> bool {
-    let decimal = |text: &str| {
-        text.split_once(['.', ',']).is_some_and(|(whole, fraction)| {
-            !whole.is_empty()
-                && !fraction.is_empty()
-                && whole.bytes().chain(fraction.bytes()).all(|byte| byte.is_ascii_digit())
-        })
-    };
     let line_tolerance = COALESCE_THRESHOLD.max(left.reading_order_height().max(right.reading_order_height()) * 0.5);
     gap < 0.0
         && is_horizontal_ltr(left)
         && is_horizontal_ltr(right)
         && (left.reading_order_y() - right.reading_order_y()).abs() > line_tolerance
-        && decimal(&left.text)
-        && decimal(&right.text)
+        && scan_decimal_literal(&left.text)
+        && scan_decimal_literal(&right.text)
+}
+
+fn scan_decimal_literal(text: &str) -> bool {
+    text.split_once(['.', ',']).is_some_and(|(whole, fraction)| {
+        !whole.is_empty()
+            && !fraction.is_empty()
+            && whole.bytes().chain(fraction.bytes()).all(|byte| byte.is_ascii_digit())
+    })
 }
 
 /// Whether a seam can stand inside a number that a text layer holds as two strings. Both sides of the
@@ -4749,6 +4756,9 @@ pub(crate) mod line_wrap_hyphens;
 #[path = "text/margin_notes.rs"]
 mod margin_notes;
 
+#[path = "text/scan_grid_rows.rs"]
+mod scan_grid_rows;
+
 #[path = "text/widget_values.rs"]
 mod widget_values;
 
@@ -4802,6 +4812,56 @@ mod tests {
 
     fn span(text: &str, x: f32, y: f32, height: f32, font_size: f32) -> TextSpan {
         span_with_width(text, x, y, font_size * 0.6, height, font_size)
+    }
+
+    fn slanted_scan_grid_spans() -> Vec<TextSpan> {
+        [
+            ["Upper", "Valve", "11.5", "21.5", "31.5", "41.5"],
+            ["Middle", "Valve", "12.5", "22.5", "32.5", "42.5"],
+            ["Lower", "Valve", "13.5", "23.5", "33.5", "43.5"],
+        ]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(row, cells)| {
+            cells
+                .into_iter()
+                .zip([50.0, 90.0, 200.0, 270.0, 340.0, 410.0])
+                .map(move |(text, x)| {
+                    let y = 690.0 - row as f32 * 12.0 - (x - 50.0) * 0.045;
+                    span_with_width(text, x, y, 22.0, 10.0, 10.0)
+                })
+        })
+        .collect()
+    }
+
+    #[test]
+    fn scan_word_rebuild_keeps_slanted_grid_headings_with_their_values() {
+        let spans = slanted_scan_grid_spans();
+        assert_eq!(
+            scan_layer_text(&spans),
+            "Upper Valve 11.5 21.5 31.5 41.5\nMiddle Valve 12.5 22.5 32.5 42.5\nLower Valve 13.5 23.5 33.5 43.5"
+        );
+    }
+
+    #[test]
+    fn scan_grid_repair_requires_complete_rows_and_located_headings() {
+        let repairs = |spans: &[TextSpan]| {
+            let mut in_x_order: Vec<_> = spans.iter().collect();
+            in_x_order.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
+            scan_grid_rows::repair_word_rows(&in_x_order).is_some()
+        };
+        let full = slanted_scan_grid_spans();
+        assert!(repairs(&full));
+
+        let mut missing_cell = full.clone();
+        let _ = missing_cell.pop();
+        assert!(!repairs(&missing_cell));
+        let mut between_rows = full.clone();
+        between_rows[1].bbox.y -= 6.0;
+        assert!(!repairs(&between_rows));
+        let mut overlapping_headings = full;
+        overlapping_headings[0].bbox.width = 42.0;
+        assert!(!repairs(&overlapping_headings));
     }
 
     #[test]
