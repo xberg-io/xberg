@@ -67,6 +67,7 @@ jobs:
     timeout-minutes: 120
     env:
       BASELINE: f9b5a887ba78aa9008d7fdd57b79f6cb913d659d
+      PROJECTION: 51a5363536eb994b84f585f4bfbd0a3bcd6a699a
       PRODUCT: 55103e0648dacdfa8ef5583309ccad9c38b93899
       PRODUCT_TREE: 72fcc75d054e7bfdd25cf07b006097112fb9f7a7
       CLI_FEATURES: ocr,heic,xberg/bundle-tessdata-eng
@@ -80,15 +81,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 8
+          fetch-depth: 9
           persist-credentials: false
 
       - name: Verify the exact baseline, product, and proof paths
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$PRODUCT"
-          test "$(git rev-parse 'HEAD^2^{tree}')" = "$PRODUCT_TREE"
+          test "$(git rev-parse HEAD^)" = "$PROJECTION"
+          test "$(git rev-parse "$PROJECTION^2")" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
           test "$(git rev-parse "$PRODUCT~6")" = "$BASELINE"
           diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml \
             scripts/ci/rust/check-6070-short-cell-scans.py scripts/ci/rust/make-6070-short-cell-scans.py) \
@@ -122,11 +124,11 @@ jobs:
           cp "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/6070-baseline"
           git switch --detach "$proof"
 
-      - name: Build the exact candidate CLI and stage the pinned English pack
+      - name: Build the exact candidate CLI
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "$PRODUCT"
+          test "$(git rev-parse HEAD^^2)" = "$PRODUCT"
           cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
           cp "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/6070-candidate"
           if cmp -s "$RUNNER_TEMP/6070-baseline" "$RUNNER_TEMP/6070-candidate"; then
@@ -134,11 +136,16 @@ jobs:
             exit 1
           fi
           sha256sum "$RUNNER_TEMP/6070-baseline" "$RUNNER_TEMP/6070-candidate"
-          mapfile -t packs < <(find "$CARGO_TARGET_DIR/debug/build" -path '*/xberg-tesseract-*/out/eng.traineddata' -type f | sort)
-          test "${#packs[@]}" -ge 1
+
+      - name: Stage the pinned English pack for both CLIs
+        shell: bash
+        run: |
+          set -euo pipefail
           tessdata="$RUNNER_TEMP/6070-tessdata"
           mkdir "$tessdata"
-          cp "${packs[0]}" "$tessdata/eng.traineddata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
           printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
             "$tessdata/eng.traineddata" | sha256sum --check
           printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
