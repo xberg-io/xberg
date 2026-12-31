@@ -1,5 +1,5 @@
 ---
-description: Extract text, tables, metadata, and images from 138 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
+description: Extract text, tables, metadata, and images from 139 document formats (PDF, Office, images, HTML, email, archives, academic) using Xberg. Use when writing code that calls Xberg APIs in Python, Node.js/TypeScript, Rust, or CLI. Covers installation, extraction (sync/async), configuration (OCR, chunking, output format), batch processing, error handling, and plugins.
 license: MIT
 metadata:
     author: xberg-io
@@ -10,14 +10,14 @@ name: xberg
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:c5100c70f623e642379a2c6bbad66849d6b2804f672b2a667be4899dd548ea00
-Source-Hash: blake3:11a2d82378207b1dd79ff11f818beeaae1449ef8344928946dee04bbe8d9b546
+Content-Hash: blake3:177591782040fe2fcdf4716f96cfbc1f61f35c06639bff96fd920dde05428025
+Source-Hash: blake3:7f86c36ee90f39ed8818e317b5e591cfde4a07a5a1d10a3caf9a9de0612af290
 Schema-Version: v1
 -->
 
 # Xberg Document Extraction
 
-Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 138 formats across 169 unique file extensions and accepts 71 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
+Xberg is a document intelligence library with a Rust core and bindings for Python, TypeScript/Node.js, Ruby, PHP, Go, Java, C#, Elixir, WebAssembly, Dart, Kotlin Android, Swift, Zig, and C. It extracts text, tables, metadata, and images from 139 formats across 170 unique file extensions and accepts 72 compatibility MIME aliases, including PDF, Office documents, images, HTML, email, archives, and academic formats.
 
 Use this skill when writing code that:
 
@@ -379,6 +379,7 @@ match extract(ExtractInput::from_uri("file.pdf"), &config).await {
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **PDF**           | `.pdf`                                                                                                                                                                                                                               |
 | **Word**          | `.docx`, `.docm`, `.doc`, `.dotx`, `.dotm`, `.dot`, `.odt`, `.fodt`, `.ott`, `.pages`, `.wpd`, `.wp`, `.wp5`, `.wp6`, `.hwp`, `.hwpx`                                                                                                |
+| **Notes**         | `.one`                                                                                                                                                                                                                               |
 | **Spreadsheets**  | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.xla`, `.xlam`, `.xltm`, `.xltx`, `.xlt`, `.ods`, `.fods`, `.numbers`                                                                                                                            |
 | **Presentations** | `.pptx`, `.pptm`, `.ppt`, `.pps`, `.ppsx`, `.potx`, `.potm`, `.pot`, `.odp`, `.key`                                                                                                                                                  |
 | **Drawings**      | `.odg`, `.fodg`                                                                                                                                                                                                                      |

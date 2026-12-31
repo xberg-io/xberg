@@ -1,6 +1,6 @@
 # Supported Formats Reference
 
-The Xberg engine registry lists 138 formats across 169 unique file extensions and accepts 71 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+The Xberg engine registry lists 139 formats across 170 unique file extensions and accepts 72 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -16,6 +16,7 @@ The Xberg engine registry lists 138 formats across 169 unique file extensions an
 | OpenDocument Flat XML Text | `.fodt`                       | `application/vnd.oasis.opendocument.text-flat-xml` | Full text extraction, tables, metadata                          |
 | Apple Pages                | `.pages`                      | `application/x-iwork-pages-sffpages`               | Text, tables, images, and metadata                              |
 | WordPerfect                | `.wpd`, `.wp`, `.wp5`, `.wp6` | `application/vnd.wordperfect`                      | WordPerfect 4.2 through X-series documents                      |
+| OneNote Section            | `.one`                        | `application/onenote`                              | Current text of each page, lists, tables, and link targets      |
 
 ### Spreadsheets
 
