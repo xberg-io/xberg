@@ -439,6 +439,76 @@ class CheckTests(CheckCase):
         assert findings(13) == (1, [shrunk.replace("17", "7")])
 
 
+class ReadingOrderTests(CheckCase):
+    def test_should_report_wrong_prose_order_and_alternate_caption_order_without_failing(self) -> None:
+        # A question should precede its answer. A caption can be read before or after a figure.
+        self.read_as("a.txt", "Question asks where? Answer replies here.")
+        self.read_as("dir/b.txt", "Caption shows regions. Diagram maps locations.")
+        code, log = self.cli(self.ref)
+        assert code == 0, log
+        self.read_as("a.txt", "Answer replies here. Question asks where?")
+        self.read_as("dir/b.txt", "Diagram maps locations. Caption shows regions.")
+
+        out = self.tmp / "ordered"
+        done = self.cli_full(out, "--reference", str(self.ref))
+        assert done.returncode == 0, done.stdout
+        assert "ORDER" not in done.stdout
+        assert [line for line in done.stderr.splitlines() if line.startswith("ORDER-CHANGED")] == [
+            "ORDER-CHANGED a.txt moved=3 shared=6",
+            "ORDER-CHANGED dir/b.txt moved=3 shared=6",
+        ]
+        findings = json.loads((out / "findings.json").read_text())
+        assert not findings["rows"] and not findings["run"]
+        for rel in ("a.txt", "dir/b.txt"):
+            assert (out / "words" / (rel + ".tsv")).read_bytes() == (self.ref / "words" / (rel + ".tsv")).read_bytes()
+
+    def test_should_skip_order_with_a_legacy_reference_and_keep_stable_samples(self) -> None:
+        old_order = self.ref / "order/a.txt.tsv"
+        old_order.unlink()
+        self.read_as("a.txt", "possible beta gamma beta alpha")
+        only = self.tmp / "only"
+        only.write_text("a.txt\n")
+        out = self.tmp / "legacy"
+        done = self.cli_full(out, "--reference", str(self.ref), "--only", str(only))
+        assert done.returncode == 0, done.stdout
+        assert "ORDER" not in done.stdout
+        assert "ORDER compared=0 changed=0 unavailable=1" in done.stderr
+        assert "ORDER-CHANGED" not in done.stderr
+        assert not old_order.exists()
+        assert (out / "order/a.txt.tsv").is_file()
+
+    def test_should_skip_unstable_order_when_counts_match(self) -> None:
+        mod = load_script()
+        first = {"status": "ok", "words": mod.words_of("alpha beta gamma")}
+        reordered = {"status": "ok", "words": mod.words_of("gamma beta alpha")}
+        sidecar = self.tmp / "order.tsv"
+        mod.write_order(sidecar, [{"a.txt": first}, {"a.txt": first}], "a.txt", first)
+        assert sidecar.is_file()
+        assert first["words"] == reordered["words"]
+        mod.write_order(sidecar, [{"a.txt": first}, {"a.txt": reordered}], "a.txt", first)
+        assert not sidecar.exists()
+
+        runs = [{"a.txt": first}, {"a.txt": {**first, "status": "timeout"}}]
+        selected, _, _ = mod.stable_core(runs, "a.txt")
+        mod.write_order(sidecar, runs, "a.txt", selected)
+        assert not sidecar.exists()
+
+    def test_should_skip_order_across_formats_and_keep_the_existing_format_failure(self) -> None:
+        self.read_as("a.txt", "possible beta gamma beta alpha")
+        self.config.write_text(json.dumps({"output_format": "markdown"}))
+        only = self.tmp / "only"
+        only.write_text("a.txt\n")
+        out = self.tmp / "cross-format"
+        done = self.cli_full(out, "--reference", str(self.ref), "--only", str(only))
+        assert done.returncode == 1, (done.stdout, done.stderr)
+        assert "FORMAT the reference names the output format plain, this run reads markdown" in done.stdout
+        assert "ORDER" not in done.stdout
+        assert "ORDER compared=0 changed=0 unavailable=1" in done.stderr
+        assert "ORDER-CHANGED" not in done.stderr
+        findings = json.loads((out / "findings.json").read_text())
+        assert [finding["kind"] for finding in findings["run"]] == ["FORMAT"]
+
+
 class ReferenceTests(CheckCase):
     def test_should_not_let_new_documents_stand_in_for_reference_documents_that_a_shard_dropped(self) -> None:
         # three reference documents leave with a ledger line each, and four new documents arrive: the run reads 21
@@ -980,12 +1050,16 @@ class MergeTests(unittest.TestCase):
     def test_should_merge_the_manifest_rows_sorted_and_keep_the_commit(self) -> None:
         tmp = self.tmp
         p0, p1 = self.part("p0", ["m.txt", "z.txt"]), self.part("p1", ["a.txt"])
+        order = p1 / "order/a.txt.tsv"
+        order.parent.mkdir()
+        order.write_text("# order-format 1\n" + "0" * 32 + "\n" + "1" * 32 + "\n")
         code = self.merge(p0, p1).returncode
         rows = (tmp / "m" / "manifest.tsv").read_text().splitlines()
         assert code == 0
         assert [r.split("\t")[0] for r in rows if not r.startswith("#")] == ["a.txt", "m.txt", "z.txt"]
         assert len(list((tmp / "m" / "words").glob("*.tsv"))) == 3
         assert rows[:3] == ["# commit c0ffee", "# tokenizer 2", "# test_documents pin1"]
+        assert (tmp / "m/order/a.txt.tsv").read_bytes() == order.read_bytes()
 
     def test_should_keep_the_seventh_cell_of_a_row_when_it_merges_the_parts(self) -> None:
         part = self.part("p0", ["a.txt", "b.txt"], universe=2)
