@@ -138,6 +138,9 @@ tasks.register("copyHostJni", Copy::class) {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    System.getenv("XBERG_E2E_TEST_REPORT_DIR")?.let { reportDir ->
+        reports.junitXml.outputLocation.set(file("$reportDir/$name"))
+    }
     environment("CRAWLBERG_ALLOW_PRIVATE_NETWORK", "true")
 
     // Resolve the native library location (e.g., ../../target/release)
