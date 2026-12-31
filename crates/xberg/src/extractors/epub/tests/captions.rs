@@ -138,6 +138,93 @@ async fn should_keep_text_after_a_table_in_the_same_list_item() {
     assert!(!content.contains("- after"), "{content}");
 }
 
+// Cells with no `<tr>` (invalid XHTML, but read): the caption must not hide them from the plain-text
+// fallback that used to recover them.
+#[tokio::test]
+async fn should_keep_the_cells_of_a_captioned_table_without_rows() {
+    let content = rendered(
+        "<table><caption>Stock</caption><td>Bolt</td></table>",
+        OutputFormat::Markdown,
+    )
+    .await;
+
+    let places = ["*Stock*", "Bolt"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+}
+
+// A stray cell after an explicit row is not a row of its own.
+#[tokio::test]
+async fn should_not_make_a_row_of_a_stray_cell_after_a_row() {
+    let content = rendered(
+        &format!("<table><caption>Stock</caption>{ROW}<td>Stray</td></table>"),
+        OutputFormat::Markdown,
+    )
+    .await;
+
+    assert!(content.contains("| Bolt"), "{content}");
+    assert!(!content.contains("Stray"), "{content}");
+}
+
+// The item opens with its table: the text after it is the item's first text and takes the marker
+// the item would have had, not the marker of a later item.
+#[tokio::test]
+async fn should_give_the_text_after_a_leading_table_the_marker_of_its_item() {
+    let body = format!("<ol><li><table>{ROW}</table>First</li><li>Second</li></ol>");
+
+    let content = rendered(&body, OutputFormat::Markdown).await;
+
+    // One marker for the item that holds the table and its text, and the next item is second.
+    let places = ["1. ", "| Bolt", "First", "2. Second"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+    assert!(!content.contains("2. First") && !content.contains("3. "), "{content}");
+}
+
+// The checkbox stands before the table, which writes no item: the item written after the table
+// keeps the state.
+#[tokio::test]
+async fn should_keep_the_checked_state_of_an_item_that_opens_with_a_table() {
+    let body = format!(
+        "<ul><li><input type=\"checkbox\" checked=\"checked\"/><table>{ROW}</table>Parts</li>\
+         <li><input type=\"checkbox\"/>Next</li></ul>"
+    );
+
+    let content = rendered(&body, OutputFormat::Markdown).await;
+
+    let places = ["[x]", "| Bolt", "Parts", "[ ] Next"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+    assert!(!content.contains("[ ] Parts"), "{content}");
+}
+
+// The checkbox stands before the text of an item that a table then continues.
+#[tokio::test]
+async fn should_keep_the_checked_state_of_an_item_with_a_table_after_its_text() {
+    let body = format!(
+        "<ul><li><input type=\"checkbox\" checked=\"checked\"/>Parts<table>{ROW}</table>after</li><li>Next</li></ul>"
+    );
+
+    let content = rendered(&body, OutputFormat::Markdown).await;
+
+    assert!(content.contains("[x] Parts"), "{content}");
+    assert!(
+        !content.contains("- after") && !content.contains("[ ] after"),
+        "{content}"
+    );
+}
+
+// A table in a sublist continues the sublist item only: text that resumes in the outer item after
+// the sublist starts the item it belongs to, as it did before tables continued items.
+#[tokio::test]
+async fn should_not_let_a_table_in_a_sublist_continue_the_outer_item() {
+    let body = format!("<ul><li>Outer<ul><li>Inner<table>{ROW}</table>tail</li></ul>Resumed</li><li>Next</li></ul>");
+
+    let content = rendered(&body, OutputFormat::Markdown).await;
+
+    let places = ["Outer", "Inner", "| Bolt", "tail", "Resumed", "Next"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+    assert!(content.contains("- Resumed"), "{content}");
+    assert!(!content.contains("- tail"), "{content}");
+}
+
 #[tokio::test]
 async fn should_not_number_the_text_after_a_table_in_an_ordered_list_item() {
     let body = format!("<ol><li>Parts<table>{ROW}</table>after</li><li>Next</li></ol>");

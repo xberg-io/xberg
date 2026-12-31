@@ -186,6 +186,7 @@ impl HtmlWalker<'_, '_> {
             node_idx: idx,
             item_open: false,
             last_item_idx: None,
+            continued: false,
         });
     }
 
@@ -202,18 +203,19 @@ impl HtmlWalker<'_, '_> {
             node_idx: idx,
             item_open: false,
             last_item_idx: None,
+            continued: false,
         });
     }
 
     fn handle_open_li(&mut self) {
         self.flush_list_item();
         self.in_list_item = true;
-        self.item_continued = false;
         self.task = None;
         self.list_item_text.clear();
         if let Some(ctx) = self.list_stack.last_mut() {
             ctx.item_open = true;
             ctx.last_item_idx = None;
+            ctx.continued = false;
         }
     }
 
@@ -226,6 +228,7 @@ impl HtmlWalker<'_, '_> {
             // its text would land after the table.
             self.flush_list_item();
             self.flush_paragraph();
+            self.write_leading_table_item();
             self.table = Some(TableAccumulator::new());
         }
     }
@@ -257,7 +260,8 @@ impl HtmlWalker<'_, '_> {
         }
         annotations.retain(|annotation| !matches!(annotation.kind, AnnotationKind::Italic));
         annotations.push(builder::italic(0, text.len() as u32));
-        self.builder.push_paragraph(&text, annotations, None, None);
+        let caption = self.builder.push_paragraph(&text, annotations, None, None);
+        self.keep_in_open_item(caption);
     }
 
     fn handle_open_row_group(&mut self, tag: &str) {
@@ -703,8 +707,14 @@ impl HtmlWalker<'_, '_> {
         if let Some(mut table) = self.table.take() {
             table.close_cell();
             table.close_row();
+            // Cells with no `<tr>` are one row. Only a table with no row of its own takes them:
+            // a stray cell after `</tr>` is not made a row of a table that has them.
+            if table.rows.is_empty() && !table.current_row.is_empty() {
+                table.rows.push(std::mem::take(&mut table.current_row));
+            }
             if !table.rows.is_empty() {
                 let index = self.emit_table_with_spans(&table.rows);
+                self.keep_in_open_item(index);
                 if table.rows.iter().flatten().any(|cell| !cell.annotations.is_empty()) {
                     let marks = table
                         .rows
@@ -717,7 +727,12 @@ impl HtmlWalker<'_, '_> {
             }
             // Text after the table still belongs to the enclosing item, without a marker of its own.
             self.in_list_item = self.list_stack.last().is_some_and(|ctx| ctx.item_open);
-            self.item_continued |= self.in_list_item;
+            // A first block of the item (`<li><table>…</table>after</li>`) has no node to continue.
+            if self.in_list_item
+                && let Some(ctx) = self.list_stack.last_mut()
+            {
+                ctx.continued |= ctx.last_item_idx.is_some();
+            }
         }
     }
 

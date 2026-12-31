@@ -451,9 +451,11 @@ fn process_node(
     if let Some(node) = doc.nodes.get(node_idx) {
         match &node.content {
             crate::types::NodeContent::Paragraph { text } => {
-                let trimmed = text.trim();
+                // The walker keeps a no-break space, which `trim` removes: the marks move with it.
+                let (trimmed, annotations) =
+                    crate::types::builder::trim_text_and_annotations(text, node.annotations.clone());
                 if !trimmed.is_empty() {
-                    builder.push_paragraph(trimmed, node.annotations.clone(), None, None);
+                    builder.push_paragraph(trimmed, annotations, None, None);
                 }
             }
             crate::types::NodeContent::Heading { level, text } => {

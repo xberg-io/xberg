@@ -339,6 +339,14 @@ impl DocumentStructureBuilder {
         }
     }
 
+    /// Move a node, already pushed, under `parent` as its last child.
+    pub(crate) fn reparent(&mut self, child: NodeIndex, parent: NodeIndex) {
+        if let Some(old) = self.doc.nodes[child.0 as usize].parent {
+            self.doc.nodes[old.0 as usize].children.retain(|&c| c != child);
+        }
+        self.doc.add_child(parent, child);
+    }
+
     /// Push a raw `NodeContent` with full control over content layer and annotations.
     /// Nests under current section unless the content type is a root-level type.
     #[cfg(test)]

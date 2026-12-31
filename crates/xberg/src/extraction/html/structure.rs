@@ -329,6 +329,10 @@ struct ListContext {
     /// Reset when an `<li>` opens, so it never names a previous sibling's item. A sublist
     /// opening while `item_open` is set is parented under this node (task #728).
     last_item_idx: Option<NodeIndex>,
+    /// A table closed inside the open `<li>` after the item was written. Text that resumes
+    /// after it continues that item, so it is written as a paragraph and not as a second item
+    /// with its own marker. Kept per level: a table in a sublist leaves the outer item alone.
+    continued: bool,
 }
 
 /// Definition list context.
@@ -370,9 +374,6 @@ struct HtmlWalker<'a, 'b> {
     nested_table_depth: usize,
     list_stack: Vec<ListContext>,
     in_list_item: bool,
-    /// Text of the open `<li>` resumed after a table inside it. It continues that item, so it is
-    /// written as a paragraph and not as a second item with its own marker.
-    item_continued: bool,
     list_item_text: String,
     /// The list stack that each open `<blockquote>` set aside, innermost last. A list inside a
     /// quote is the quote's own, not a sublist of the list around it.
@@ -450,7 +451,6 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             nested_table_depth: 0,
             list_stack: Vec::new(),
             in_list_item: false,
-            item_continued: false,
             list_item_text: String::new(),
             suspended_lists: Vec::new(),
             def_list: None,
@@ -951,6 +951,55 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         }
     }
 
+    /// The `ListItem` node of the innermost open `<li>`, once it has been written.
+    fn open_item_node(&self) -> Option<NodeIndex> {
+        self.list_stack
+            .last()
+            .filter(|ctx| ctx.item_open)
+            .and_then(|ctx| ctx.last_item_idx)
+    }
+
+    /// Move a block written inside an open `<li>` under that item, so a consumer that walks
+    /// the tree reads it before the next item and not after the whole list.
+    pub(super) fn keep_in_open_item(&mut self, block: NodeIndex) {
+        if let Some(item) = self.open_item_node() {
+            self.builder.reparent(block, item);
+        }
+    }
+
+    /// Write a `ListItem` under `list_idx` and make it the item the open `<li>` has produced.
+    ///
+    /// The checkbox state belongs to the item that is written, so a flush that wrote none (a
+    /// table opening right after the checkbox) leaves it for the item written next.
+    fn write_list_item(&mut self, list_idx: NodeIndex, text: &str, annotations: Vec<TextAnnotation>) -> NodeIndex {
+        let item_idx = self.builder.push_list_item(list_idx, text, annotations, None);
+        if let Some(checked) = self.task.take() {
+            let state = if checked { "checked" } else { "unchecked" };
+            let attributes = AHashMap::from_iter([(
+                crate::types::internal::TASK_STATE_ATTRIBUTE.to_string(),
+                state.to_string(),
+            )]);
+            self.builder.set_attributes(item_idx, attributes);
+        }
+        if let Some(ctx) = self.list_stack.last_mut() {
+            ctx.last_item_idx = Some(item_idx);
+        }
+        item_idx
+    }
+
+    /// Write the item whose first block is a table (`<li><table>…</table>after</li>`) with no
+    /// text yet, so the table and the text after it stay inside it and the item keeps its
+    /// marker and checkbox state.
+    pub(super) fn write_leading_table_item(&mut self) {
+        let Some(ctx) = self.list_stack.last() else {
+            return;
+        };
+        if ctx.item_open && ctx.last_item_idx.is_none() {
+            let list_idx = ctx.node_idx;
+            self.write_list_item(list_idx, "", Vec::new());
+        }
+    }
+
     /// Emit the buffered `<li>` text as a `ListItem` and reset the inline state that
     /// belonged to it.
     ///
@@ -965,10 +1014,9 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             return;
         }
         self.in_list_item = false;
-        let continued = self.item_continued;
+        let continued = self.list_stack.last().is_some_and(|ctx| ctx.continued);
         let mut annotations = std::mem::take(&mut self.annotations);
         let text = normalize_annotated_whitespace(&self.list_item_text, &mut annotations);
-        let task = self.task.take();
         let images = std::mem::take(&mut self.item_images);
         let line = lines::Line::read(text, annotations, images);
         let mut element = None;
@@ -976,24 +1024,13 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             && (!line.text.is_empty() || !line.images.is_empty())
             && let Some(list_idx) = self.list_stack.last().map(|ctx| ctx.node_idx)
         {
-            let item_idx = self
-                .builder
-                .push_list_item(list_idx, &line.text, line.annotations, None);
+            let item_idx = self.write_list_item(list_idx, &line.text, line.annotations);
             element = Some(item_idx);
-            if let Some(checked) = task {
-                let state = if checked { "checked" } else { "unchecked" };
-                let attributes = AHashMap::from_iter([(
-                    crate::types::internal::TASK_STATE_ATTRIBUTE.to_string(),
-                    state.to_string(),
-                )]);
-                self.builder.set_attributes(item_idx, attributes);
-            }
-            if let Some(ctx) = self.list_stack.last_mut() {
-                ctx.last_item_idx = Some(item_idx);
-            }
         } else if (self.inline_images || continued) && !line.text.is_empty() {
             // An item outside a list, such as one `data-as` names, keeps its text. ~keep
-            element = Some(self.builder.push_paragraph(&line.text, line.annotations, None, None));
+            let paragraph = self.builder.push_paragraph(&line.text, line.annotations, None, None);
+            self.keep_in_open_item(paragraph);
+            element = Some(paragraph);
         }
         self.push_line_images(element, line.marked, line.images);
         self.list_item_text.clear();
