@@ -57,3 +57,82 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  native-pdf-proof:
+    name: Combined native PDF layout proof
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6028-6058-combined-native-layout' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      BASELINE: 010cff100ce89ee7d123aa617c080ab32267fa27
+      CLI_FEATURES: ocr,heic,xberg/bundle-tessdata-eng
+      RUST_MIN_STACK: "16777216"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact baseline and product projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD~2)" = "$BASELINE"
+          test "$(git rev-parse HEAD^1^2)" = db78d8607ba34821959b312c32e01e2817747fab
+          test "$(git rev-parse HEAD^1^3)" = 2b7602b7fdd6b7256216c4031e389ac9a81cde3e
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 1ad04ed1d5af6bc4ec45a0a95679df688c6a4297
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/rust/prove-native-table-columns.py) \
+            <(git diff --name-only HEAD^ HEAD)
+          printf 'CARGO_TARGET_DIR=%s/xberg-native-pdf-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'Checked combined product tree %s plus two proof files\n' 1ad04ed1d5af6bc4ec45a0a95679df688c6a4297
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: native-pdf-proof
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Build the native control CLI from signed main
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$(git rev-parse HEAD)"
+          git switch --detach "$BASELINE"
+          cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
+          cp "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/5995-baseline"
+          git switch --detach "$candidate"
+
+      - name: Build the candidate native library test harness and CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifacts="$RUNNER_TEMP/native-pdf-test-artifacts.jsonl"
+          cargo test --locked -p xberg --no-default-features --features tokio-runtime,pdf \
+            --lib --test pdf_repeated_halves_order --no-run --message-format json > "$artifacts" || {
+            status=$?
+            jq -er 'select(.reason == "compiler-message" and .message.level == "error") | .message.rendered | strings' "$artifacts" >&2 ||
+              printf 'No rendered compiler errors were available.\n' >&2
+            exit "$status"
+          }
+          cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
+          if cmp -s "$RUNNER_TEMP/5995-baseline" "$CARGO_TARGET_DIR/debug/xberg"; then
+            printf 'Baseline and candidate executables must differ.\n' >&2
+            exit 1
+          fi
+
+      - name: Verify exact unit, portable PDF, and public corpus checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/rust/prove-native-table-columns.py \
+            "$RUNNER_TEMP/native-pdf-test-artifacts.jsonl" "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/5995-baseline"
