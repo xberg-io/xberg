@@ -1808,11 +1808,13 @@ fn extract_image(
             xobject,
             obj_ref,
             doc,
-            &color_space,
-            jpx_color_space_is_placeholder,
-            (width, height),
-            indexed_resolution.as_ref(),
-            target,
+            JpxDecodeOptions {
+                color_space: &color_space,
+                color_space_is_placeholder: jpx_color_space_is_placeholder,
+                declared_size: (width, height),
+                indexed: indexed_resolution.as_ref(),
+                target,
+            },
         )?;
         // The codestream's size is authoritative for a /JPXDecode image (ISO 32000-1 §7.4.9,
         // GH#1900); decode_jpx_image already warned if it disagreed with the dictionary's
@@ -2981,11 +2983,13 @@ pub(crate) fn decode_indexed_image_in_base_space(
             xobject,
             obj_ref,
             doc,
-            &color_space,
-            jpx_color_space_is_placeholder,
-            (width, height),
-            Some(&ir),
-            None,
+            JpxDecodeOptions {
+                color_space: &color_space,
+                color_space_is_placeholder: jpx_color_space_is_placeholder,
+                declared_size: (width, height),
+                indexed: Some(&ir),
+                target: None,
+            },
         )?;
         let ImageData::Raw { pixels: indices, .. } = data else {
             return Ok(None);
@@ -3696,6 +3700,14 @@ fn pack_image_mask_rows(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8
     Ok(packed)
 }
 
+struct JpxDecodeOptions<'a> {
+    color_space: &'a ColorSpace,
+    color_space_is_placeholder: bool,
+    declared_size: (u32, u32),
+    indexed: Option<&'a IndexedResolution>,
+    target: Option<(u32, u32)>,
+}
+
 /// Decode a JPEG 2000 (`/JPXDecode`) image stream into raw interleaved samples.
 ///
 /// `JpxDecoder` is a pass-through, so `decode_stream_*` yields the raw JPEG 2000
@@ -3710,12 +3722,15 @@ fn decode_jpx_image(
     xobject: &crate::object::Object,
     obj_ref: Option<ObjectRef>,
     doc: Option<&crate::document::PdfDocument>,
-    color_space: &ColorSpace,
-    color_space_is_placeholder: bool,
-    declared_size: (u32, u32),
-    indexed: Option<&IndexedResolution>,
-    target: Option<(u32, u32)>,
+    options: JpxDecodeOptions<'_>,
 ) -> Result<JpxDecoded> {
+    let JpxDecodeOptions {
+        color_space,
+        color_space_is_placeholder,
+        declared_size,
+        indexed,
+        target,
+    } = options;
     let codestream: Vec<u8> = if let (Some(d), Some(ref_id)) = (doc.as_ref(), obj_ref) {
         d.decode_stream_with_encryption(xobject, ref_id)?
     } else {

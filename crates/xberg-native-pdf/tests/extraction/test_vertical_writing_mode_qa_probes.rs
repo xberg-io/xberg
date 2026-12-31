@@ -26,56 +26,30 @@ use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
 use xberg_native_pdf::pipeline::{ReadingOrderContext, TextPipeline};
 
-/// Generic synthetic-PDF builder. Mirrors the helper in
-/// test_vertical_writing_mode_fixes.rs but is reproduced locally so the two
-/// test files don't couple.
-///
-/// CIDs 0001..0008 map to ASCII 'A'..'H' via the ToUnicode CMap, giving each
-/// glyph an identifiable extracted text. `dw` is the horizontal default width
-/// (1000 = one full em). `dw2 = (v_y, w1y)` is the spec /DW2 array.
-/// `w2` is the optional /W2 array clause; `extra_resources` lets the test
-/// inject additional resource dictionary entries (e.g. /Font << /F2 ... >>).
-#[allow(clippy::too_many_arguments)]
-fn build_pdf_full(
-    encoding_name: &str,
-    content: &[u8],
-    dw: i32,
-    dw2: (i32, i32),
-    w2: Option<&str>,
-    cmap_extra: Option<&str>,
-    extra_fonts: Option<&str>,
-    extra_objs: Option<&[(usize, Vec<u8>)]>,
-) -> Vec<u8> {
-    build_pdf_full_named(
-        "TestFont",
-        encoding_name,
-        content,
-        dw,
-        dw2,
-        w2,
-        cmap_extra,
-        extra_fonts,
-        extra_objs,
-    )
+/// PDF default metrics `/DW`, `/DW2` and optionally the per-glyph `/W2` clause.
+struct VerticalFontMetrics<'a> {
+    horizontal_default: i32,
+    vertical_default: (i32, i32),
+    vertical_widths: Option<&'a str>,
 }
 
-/// Like `build_pdf_full` but lets the caller supply a unique BaseFont name
-/// so that the cross-document font cache (Layer 6) won't serve a
-/// previously parsed FontInfo. Required by probes that rely on /W2 or /DW2
-/// values, because the cheap identity hash does NOT include /W2 or /DW2
-/// — see probe_cache_poison_*.
-#[allow(clippy::too_many_arguments)]
+/// Build a synthetic PDF whose CIDs 0001..0008 map to ASCII `A`..`H`.
+/// A unique BaseFont prevents the cross-document font cache from reusing
+/// an entry whose identity omits `/W2` and `/DW2` (see `probe_cache_poison_*`).
 fn build_pdf_full_named(
     base_font: &str,
     encoding_name: &str,
     content: &[u8],
-    dw: i32,
-    dw2: (i32, i32),
-    w2: Option<&str>,
+    metrics: VerticalFontMetrics<'_>,
     cmap_extra: Option<&str>,
     extra_fonts: Option<&str>,
     extra_objs: Option<&[(usize, Vec<u8>)]>,
 ) -> Vec<u8> {
+    let VerticalFontMetrics {
+        horizontal_default: dw,
+        vertical_default: dw2,
+        vertical_widths: w2,
+    } = metrics;
     let extra = cmap_extra.unwrap_or("");
     let cmap_src = format!(
         "/CIDInit /ProcSet findresource begin
@@ -186,7 +160,19 @@ fn build_pdf(
     w2: Option<&str>,
     cmap_extra: Option<&str>,
 ) -> Vec<u8> {
-    build_pdf_full(encoding_name, content, dw, dw2, w2, cmap_extra, None, None)
+    build_pdf_full_named(
+        "TestFont",
+        encoding_name,
+        content,
+        VerticalFontMetrics {
+            horizontal_default: dw,
+            vertical_default: dw2,
+            vertical_widths: w2,
+        },
+        cmap_extra,
+        None,
+        None,
+    )
 }
 
 fn span_with_wmode(text: &str, x: f32, y: f32, wmode: u8) -> TextSpan {
@@ -505,9 +491,11 @@ fn probe15_w2_interleaved_form_a_and_form_b() {
         "Probe15Font",
         "Identity-V",
         content,
-        1000,
-        (880, -1000),
-        Some("[1 [-500 250 600 -700 250 600] 3 4 -400 250 600]"),
+        VerticalFontMetrics {
+            horizontal_default: 1000,
+            vertical_default: (880, -1000),
+            vertical_widths: Some("[1 [-500 250 600 -700 250 600] 3 4 -400 250 600]"),
+        },
         None,
         None,
         None,
@@ -626,9 +614,11 @@ fn probe19_w2_with_real_numbers() {
         "Probe19Font",
         "Identity-V",
         content,
-        1000,
-        (880, -1000),
-        Some("[1 [-456.5 250.3 600.7]]"),
+        VerticalFontMetrics {
+            horizontal_default: 1000,
+            vertical_default: (880, -1000),
+            vertical_widths: Some("[1 [-456.5 250.3 600.7]]"),
+        },
         None,
         None,
         None,
@@ -664,9 +654,11 @@ fn probe20_w2_indirect_reference_resolves() {
         "Probe20Font",
         "Identity-V",
         content,
-        1000,
-        (880, -1000),
-        Some("8 0 R"),
+        VerticalFontMetrics {
+            horizontal_default: 1000,
+            vertical_default: (880, -1000),
+            vertical_widths: Some("8 0 R"),
+        },
         None,
         None,
         Some(&extra_objs),
@@ -796,9 +788,11 @@ fn probe25_identity_v_with_absent_w2_uses_dw2_default() {
         "Probe25Font",
         "Identity-V",
         content,
-        1000,
-        (900, -800),
-        None,
+        VerticalFontMetrics {
+            horizontal_default: 1000,
+            vertical_default: (900, -800),
+            vertical_widths: None,
+        },
         None,
         None,
         None,

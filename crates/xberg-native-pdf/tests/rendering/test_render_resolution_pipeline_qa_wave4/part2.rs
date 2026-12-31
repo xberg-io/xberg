@@ -102,10 +102,8 @@ fn qa_shading_under_triangular_clip_corner_remains_background() {
     let content = "q\n10 10 m\n90 10 l\n50 90 l\nh\nW n\n/Sh1 sh\nQ\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[0 50 100 50]",
-        "[1 0 0]",
-        "[0 0 1]",
         "",
         "",
         "",
@@ -133,10 +131,8 @@ fn qa_shading_under_multiply_blend_mode_paints_inside_axis() {
     let content = "1 1 0 rg\n0 0 100 100 re f\n/GS1 gs\n/Sh1 sh\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[0 50 100 50]",
-        "[1 0 0]",
-        "[0 0 1]",
         "",
         "",
         extra_resources,
@@ -409,10 +405,8 @@ fn qa_shading_thousand_invocations_paint_their_stripes() {
     }
     let bytes = build_pdf_axial_shading(
         &content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[0 0 1 0]",
-        "[1 0 0]",
-        "[0 0 1]",
         "",
         "",
         "",
