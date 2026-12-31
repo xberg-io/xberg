@@ -1,59 +1,76 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  layout-detector-type:
+    name: Exact layout detector Clippy and public render permits
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/layout-detection-clippy-type' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      HF_HUB_OFFLINE: "1"
+      RUST_MIN_STACK: "16777216"
+      XBERG_PROOF_FEATURES: pdf,layout-detection,tokio-runtime
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact product and one workflow change
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=0cbb0df3b3c90182db134f4548e4ebfd5b623749
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^")" = 46e706599a44b75f25a9b8bb666de7b202088d3d
+          test "$(git rev-parse "$product^{tree}")" = b5de8d241fc63986acb4b6a63773164cf66653a8
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          printf 'CARGO_TARGET_DIR=%s/xberg-layout-clippy-target\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'product=%s features=%s\n' "$product" "$XBERG_PROOF_FEATURES"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: layout-detector-clippy
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          verify-linux-archive: "true"
+
+      - name: Run Clippy on the xberg layout library
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/layout-detector-clippy.log"
+          cargo clippy --locked -p xberg --no-default-features --features "$XBERG_PROOF_FEATURES" --lib \
+            -- -D clippy::type_complexity 2>&1 | tee "$log"
+          grep -Eq '^ *Checking xberg v[0-9]' "$log"
+          echo 'layout_detector_clippy=passed crate=xberg lint=clippy::type_complexity'
+
+      - name: Verify concurrent public PDF layout uses the shared render ceiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          selector=extractors::pdf::layout_runner::layout_render_permits_tests::concurrent_public_pdf_layout_extractions_share_the_render_ceiling
+          log="$RUNNER_TEMP/layout-detector-public-permits.log"
+          cargo test --locked -p xberg --no-default-features --features "$XBERG_PROOF_FEATURES" \
+            --lib "$selector" -- --exact 2>&1 | tee "$log"
+          grep -Fx 'running 1 test' "$log"
+          grep -Fx "test $selector ... ok" "$log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
