@@ -1,13 +1,13 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:1aa360f065d54cefc2c0721e0781896f9e49cf5673506465b2bdb32a3e9cebed
-Source-Hash: blake3:8e4375040801988f73298d8b2c6caea8bd4308967981abe8dc17314b822418a9
+Content-Hash: blake3:105b313e7ff722798ea4c2c87314ffccd62c1778ff67b125a497ef9fae0f0df8
+Source-Hash: blake3:86fd45b29856beeac5a96eb1ecf9b67a4260d673f842625c7cbb25eb6452a05c
 Schema-Version: v1
 -->
 
 # Supported Formats Reference
 
-The Xberg engine registry lists 137 formats across 168 unique file extensions and accepts 69 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+The Xberg engine registry lists 138 formats across 170 unique file extensions and accepts 72 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -60,10 +60,11 @@ The Xberg engine registry lists 137 formats across 168 unique file extensions an
 
 ### eBooks
 
-| Format      | Extensions | MIME Type                       | Capabilities                                           |
-| ----------- | ---------- | ------------------------------- | ------------------------------------------------------ |
-| EPUB        | `.epub`    | `application/epub+zip`          | Chapter text, metadata, embedded resources, navigation |
-| FictionBook | `.fb2`     | `application/x-fictionbook+xml` | Book content, metadata, chapter structure              |
+| Format      | Extensions      | MIME Type                       | Capabilities                                           |
+| ----------- | --------------- | ------------------------------- | ------------------------------------------------------ |
+| EPUB        | `.epub`         | `application/epub+zip`          | Chapter text, metadata, embedded resources, navigation |
+| FictionBook | `.fb2`          | `application/x-fictionbook+xml` | Book content, metadata, chapter structure              |
+| DjVu        | `.djvu`, `.djv` | `image/vnd.djvu`                | Stored text layer in page order, page count            |
 
 ### Database
 
