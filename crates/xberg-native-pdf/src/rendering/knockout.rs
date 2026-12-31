@@ -1,5 +1,5 @@
 use super::region_snapshot::{PixelRect, RegionSnapshot, RgbaSnapshot, mask_coverage_bounds};
-use super::{PageRenderer, is_paint_operator};
+use super::{ImagePaint, PageRenderer, is_paint_operator};
 use crate::content::GraphicsState;
 use crate::content::operators::Operator;
 use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
@@ -509,19 +509,22 @@ impl PageRenderer {
         let mut scratch =
             Pixmap::new(width, height).ok_or_else(|| Error::InvalidPdf("knockout image shape alloc failed".into()))?;
         let state = Self::coverage_only_gs(gs);
+        let paint = ImagePaint {
+            transform,
+            gs: &state,
+            doc,
+            clip,
+        };
         let result = if is_mask {
             self.render_image_mask(
                 &mut scratch,
                 image,
                 None,
-                transform,
-                doc,
-                clip,
-                &state,
+                paint,
                 (Transform::identity(), &Object::Dictionary(HashMap::new())),
             )
         } else {
-            self.render_image(&mut scratch, image, None, transform, doc, clip, None, None, &state)
+            self.render_image(&mut scratch, image, None, paint, None, None)
         };
         if result.is_err() {
             return Ok(());

@@ -48,17 +48,7 @@ impl PageRenderer {
             let image_geometry = (self.knockout_shape.is_some() && !is_form)
                 .then(|| self.rasterise_image_xobject_coverage(name, transform, &gs_clone, env, clip, true))
                 .flatten();
-            self.render_xobject(
-                pixmap,
-                name,
-                transform,
-                &gs_clone,
-                resources,
-                doc,
-                page_num,
-                clip,
-                base_transform,
-            )?;
+            self.render_xobject(pixmap, name, transform, &gs_clone, env, clip)?;
             let paint = (
                 image_paint.as_ref(),
                 backdrop_alpha.as_deref(),
@@ -174,7 +164,7 @@ impl PageRenderer {
             if self.knockout_shape.is_some() {
                 self.collect_inline_image_shape(&synthetic, transform, &gs_clone, doc, clip, is_image_mask)?;
             }
-            let replay = ImagePaintReplay {
+            let replay = ImagePaint {
                 transform,
                 gs: &gs_clone,
                 doc,
@@ -195,10 +185,10 @@ impl PageRenderer {
         &mut self,
         pixmap: &mut Pixmap,
         synthetic: &Object,
-        replay: ImagePaintReplay<'_>,
+        replay: ImagePaint<'_>,
         env: OpEnv<'_>,
     ) -> Result<()> {
-        let ImagePaintReplay {
+        let ImagePaint {
             transform,
             gs: gs_clone,
             doc,
@@ -221,7 +211,7 @@ impl PageRenderer {
             .then(|| self.rasterise_image_object_paint(synthetic, (None, None), replay, false))
             .flatten();
         let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, gs_clone, own_colour);
-        if let Err(error) = self.render_image(pixmap, synthetic, None, transform, doc, clip, None, None, gs_clone) {
+        if let Err(error) = self.render_image(pixmap, synthetic, None, replay, None, None) {
             crate::diagnostics::diag_warn!(
                 operation = "render_image",
                 error_code = error.telemetry_code(),
@@ -256,14 +246,14 @@ impl PageRenderer {
         &mut self,
         pixmap: &mut Pixmap,
         synthetic: &Object,
-        replay: ImagePaintReplay<'_>,
+        replay: ImagePaint<'_>,
         env: OpEnv<'_>,
     ) -> Result<()> {
-        let ImagePaintReplay {
+        let ImagePaint {
             transform,
             gs: gs_clone,
             doc,
-            clip,
+            ..
         } = replay;
         let OpEnv {
             base_transform,
@@ -299,10 +289,10 @@ impl PageRenderer {
             pixmap,
             synthetic,
             None,
-            transform,
-            doc,
-            clip,
-            spliced.as_ref().unwrap_or(gs_clone),
+            ImagePaint {
+                gs: spliced.as_ref().unwrap_or(gs_clone),
+                ..replay
+            },
             (base_transform, resources),
         ) {
             crate::diagnostics::diag_warn!(

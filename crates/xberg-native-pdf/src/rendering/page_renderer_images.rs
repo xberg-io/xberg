@@ -44,12 +44,15 @@ impl PageRenderer {
         name: &str,
         transform: Transform,
         gs: &GraphicsState,
-        resources: &Object,
-        doc: &PdfDocument,
-        page_num: usize,
+        env: OpEnv<'_>,
         clip_mask: Option<&tiny_skia::Mask>,
-        mask_transform: Transform,
     ) -> Result<()> {
+        let OpEnv {
+            base_transform: mask_transform,
+            doc,
+            page_num,
+            resources,
+        } = env;
         if !matches!(resources, Object::Dictionary(_)) {
             return Ok(());
         }
@@ -95,10 +98,12 @@ impl PageRenderer {
                                 pixmap,
                                 xobj,
                                 xobj_ref,
-                                transform,
-                                doc,
-                                clip_mask,
-                                render_gs,
+                                ImagePaint {
+                                    transform,
+                                    gs: render_gs,
+                                    doc,
+                                    clip: clip_mask,
+                                },
                                 (mask_transform, resources),
                             ) {
                                 crate::diagnostics::diag_warn!(
@@ -111,9 +116,19 @@ impl PageRenderer {
                         } else {
                             let smask = dict.get("SMask").cloned();
                             let mask = dict.get("Mask").cloned();
-                            if let Err(error) =
-                                self.render_image(pixmap, xobj, xobj_ref, transform, doc, clip_mask, smask, mask, gs)
-                            {
+                            if let Err(error) = self.render_image(
+                                pixmap,
+                                xobj,
+                                xobj_ref,
+                                ImagePaint {
+                                    transform,
+                                    gs,
+                                    doc,
+                                    clip: clip_mask,
+                                },
+                                smask,
+                                mask,
+                            ) {
                                 crate::diagnostics::diag_warn!(
                                     operation = "render_image",
                                     error_code = error.telemetry_code(),
@@ -195,15 +210,18 @@ impl PageRenderer {
         pixmap: &mut Pixmap,
         xobject: &Object,
         obj_ref: Option<ObjectRef>,
-        transform: Transform,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
+        paint: ImagePaint<'_>,
         smask_obj: Option<Object>,
         mask_obj: Option<Object>,
-        gs: &GraphicsState,
     ) -> Result<()> {
         use crate::extractors::images::{ImageData, extract_image_from_xobject, extract_image_from_xobject_at};
 
+        let ImagePaint {
+            transform,
+            gs,
+            doc,
+            clip: clip_mask,
+        } = paint;
         if self.skip_image(obj_ref)
             || !self.charge_picture(
                 pixmap,
@@ -739,18 +757,20 @@ impl PageRenderer {
     /// and inverted `/Decode` polarities, and bilinear/bicubic resampling
     /// chosen by the image-space-to-user-space scale (matches
     /// `render_image`).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_image_mask(
         &mut self,
         pixmap: &mut Pixmap,
         xobject: &Object,
         obj_ref: Option<ObjectRef>,
-        transform: Transform,
-        doc: &PdfDocument,
-        clip_mask: Option<&tiny_skia::Mask>,
-        gs: &GraphicsState,
+        paint: ImagePaint<'_>,
         pattern_frame: (Transform, &Object),
     ) -> Result<()> {
+        let ImagePaint {
+            transform,
+            gs,
+            doc,
+            clip: clip_mask,
+        } = paint;
         if self.skip_image(obj_ref) || !self.charge_picture(pixmap, transform, doc, [Some(xobject), None, None]) {
             return Ok(());
         }

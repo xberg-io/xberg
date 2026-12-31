@@ -576,8 +576,9 @@ struct PaintModulatorContext<'a> {
     knockout_coverage: Option<&'a [u8]>,
 }
 
+/// Device placement and paint state for a live image or its coverage replay.
 #[derive(Clone, Copy)]
-struct ImagePaintReplay<'a> {
+struct ImagePaint<'a> {
     transform: Transform,
     gs: &'a GraphicsState,
     doc: &'a PdfDocument,
@@ -1823,7 +1824,7 @@ impl PageRenderer {
             return;
         };
         let budgeted = self.source_image_budget.is_some();
-        let replay = ImagePaintReplay {
+        let replay = ImagePaint {
             transform,
             gs,
             doc,
