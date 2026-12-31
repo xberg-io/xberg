@@ -3797,7 +3797,8 @@ fn detect_intersection_tables(
             "vertical": v_edges.iter().map(|edge| [edge.coord, edge.start, edge.end]).collect::<Vec<_>>(),
         })
     });
-    let (stacked_row_cuts, restart_members) = merge_vertically_adjacent_tables(&mut tables, h_edges, v_edges);
+    let (stacked_row_cuts, restart_members) =
+        merge_vertically_adjacent_grids(&mut tables, h_edges, v_edges, cells_are_intersections);
     for table in &mut tables {
         source_headers::infer_complete_leading_header(table, lines);
     }
@@ -5177,14 +5178,41 @@ const ADJACENT_TABLE_MERGE_GAP: f32 = 20.0;
 /// Tables whose column counts differ by more than this are not merged.
 const MERGE_COL_DIFF_TOLERANCE: usize = 2;
 
+struct GridFragmentFace {
+    bounds: Rect,
+    columns: usize,
+    row_index: usize,
+    cell_count: usize,
+}
+
+impl GridFragmentFace {
+    fn has_unsupported_bridge(
+        &self,
+        merged: &Table,
+        incoming: &Table,
+        incoming_bounds: Rect,
+        vertical: &[Edge],
+    ) -> bool {
+        self.columns != incoming.col_count
+            && merged
+                .rows
+                .get(self.row_index)
+                .and_then(|row| row.cells.get(..self.cell_count))
+                .is_some_and(|cells| {
+                    unsupported_cross_grid_bridge(cells, incoming, (self.bounds, incoming_bounds), vertical)
+                })
+    }
+}
+
 /// Merge tables that are vertically adjacent (small gap between bottom of one
 /// and top of another) and have similar column counts (difference <= `MERGE_COL_DIFF_TOLERANCE`).
 /// When column counts differ, the narrower table's rows are padded with empty cells.
 /// Independently outlined grids with an open seam stay separate unless they stack as one schema.
-fn merge_vertically_adjacent_tables(
+fn merge_vertically_adjacent_grids(
     tables: &mut Vec<Table>,
     h_edges: &[Edge],
     v_edges: &[Edge],
+    physical_intersections: bool,
 ) -> (Vec<Option<Vec<usize>>>, Vec<bool>) {
     if tables.len() < 2 {
         return (vec![None; tables.len()], vec![false; tables.len()]);
@@ -5202,6 +5230,7 @@ fn merge_vertically_adjacent_tables(
     let mut restart_chain = None;
     let mut fragment_cuts = Vec::new();
     let mut restart_members = Vec::new();
+    let mut previous_face: Option<GridFragmentFace> = None;
     for table in tables.drain(..) {
         let mut separated_restart = false;
         let should_merge = merged.last().is_some_and(|prev: &Table| {
@@ -5219,7 +5248,10 @@ fn merge_vertically_adjacent_tables(
                         separated_restart = true;
                         return false;
                     }
-                    true
+                    !(physical_intersections
+                        && previous_face
+                            .as_ref()
+                            .is_some_and(|face| face.has_unsupported_bridge(prev, &table, tb, v_edges)))
                 }
                 _ => false,
             }
@@ -5237,6 +5269,20 @@ fn merge_vertically_adjacent_tables(
             );
         }
 
+        // Preserve the newest fragment's original face before padding cells or expanding the bbox.
+        previous_face = table
+            .bbox
+            .zip(table.rows.first())
+            .map(|(bounds, row)| GridFragmentFace {
+                bounds,
+                columns: table.col_count,
+                row_index: if should_merge {
+                    merged.last().unwrap().rows.len()
+                } else {
+                    0
+                },
+                cell_count: row.cells.len(),
+            });
         if should_merge {
             let prev = merged.last_mut().unwrap();
             record_stacked_join(stacked_row_cuts.last_mut().unwrap(), prev, &table, h_edges, v_edges);
@@ -5307,6 +5353,15 @@ fn merge_vertically_adjacent_tables(
     }
     *tables = merged;
     (stacked_row_cuts, restart_members)
+}
+
+#[cfg(test)]
+fn merge_vertically_adjacent_tables(
+    tables: &mut Vec<Table>,
+    h_edges: &[Edge],
+    v_edges: &[Edge],
+) -> (Vec<Option<Vec<usize>>>, Vec<bool>) {
+    merge_vertically_adjacent_grids(tables, h_edges, v_edges, true)
 }
 
 fn finish_restart_chain(
@@ -5396,12 +5451,117 @@ fn has_open_seam(lower: Rect, upper: Rect, vertical: &[Edge]) -> bool {
 /// Kept far below a deliberate blank gap; `JOIN_TOL` would bridge a narrow seam outright.
 const SEAM_CONNECTOR_JOIN_TOL: f32 = 0.1;
 
+/// An outer rail can bridge different grids without continuing either grid's column sides.
+fn unsupported_cross_grid_bridge(
+    lower_facing_cells: &[TableCell],
+    upper: &Table,
+    (lower_box, upper_box): (Rect, Rect),
+    vertical: &[Edge],
+) -> bool {
+    let tol = BAND_RULE_SPAN_TOL;
+    let valid_bounds = |bounds: Rect| {
+        [bounds.left(), bounds.right(), bounds.top(), bounds.bottom()]
+            .into_iter()
+            .all(f32::is_finite)
+            && bounds.left() < bounds.right()
+            && bounds.top() < bounds.bottom()
+    };
+    if !valid_bounds(lower_box) || !valid_bounds(upper_box) {
+        return false;
+    }
+    let left = lower_box.left().max(upper_box.left());
+    let right = lower_box.right().min(upper_box.right());
+    let bottom = lower_box.bottom() + tol;
+    let top = upper_box.top() - tol;
+    if left >= right || bottom >= top {
+        return false;
+    }
+
+    let Some(upper_row) = upper.rows.last() else {
+        return false;
+    };
+    let (Some(lower_cells), Some(upper_cells)) = (
+        facing_grid_cells(lower_facing_cells, lower_box, |cell| cell.bottom(), lower_box.bottom()),
+        facing_grid_cells(&upper_row.cells, upper_box, |cell| cell.top(), upper_box.top()),
+    ) else {
+        return false;
+    };
+
+    let mut bridged = false;
+    let supported = any_connected_vertical_segment(
+        vertical
+            .iter()
+            .copied()
+            .filter(|edge| {
+                edge.coord >= left - tol
+                    && edge.coord <= right + tol
+                    && edge.end >= lower_box.top()
+                    && edge.start <= upper_box.bottom()
+            })
+            .collect(),
+        |rail| {
+            if rail.start > bottom || rail.end < top {
+                return false;
+            }
+            bridged = true;
+            (rail.coord >= left + tol && rail.coord <= right - tol)
+                || bridge_continues_facing_sides(rail, &lower_cells, &upper_cells)
+        },
+    );
+    // Only a bridge inside the shared horizontal span is evidence for this special case.
+    bridged && !supported
+}
+
+fn facing_grid_cells(
+    cells: &[TableCell],
+    bounds: Rect,
+    facing_edge: impl Fn(Rect) -> f32,
+    seam_edge: f32,
+) -> Option<Vec<Rect>> {
+    let tol = SEAM_CONNECTOR_JOIN_TOL;
+    let boxes = cells.iter().map(|cell| cell.bbox).collect::<Option<Vec<_>>>()?;
+    let mut previous_right = bounds.left();
+    for &cell in &boxes {
+        if ![cell.left(), cell.right(), cell.top(), cell.bottom()]
+            .into_iter()
+            .all(f32::is_finite)
+            || cell.left() >= cell.right()
+            || cell.top() >= cell.bottom()
+            || cell.left() < previous_right - tol
+            || cell.right() > bounds.right() + tol
+            || (facing_edge(cell) - seam_edge).abs() > BAND_RULE_SPAN_TOL
+        {
+            return None;
+        }
+        previous_right = cell.right();
+    }
+    (boxes.len() >= 2).then_some(boxes)
+}
+
+fn bridge_continues_facing_sides(rail: Edge, lower: &[Rect], upper: &[Rect]) -> bool {
+    let tol = SEAM_CONNECTOR_JOIN_TOL;
+    lower.iter().filter(|cell| rail.start <= cell.top()).any(|lower| {
+        [lower.left(), lower.right()].into_iter().any(|x| {
+            (x - rail.coord).abs() <= tol
+                && upper.iter().filter(|cell| rail.end >= cell.bottom()).any(|upper| {
+                    [upper.left(), upper.right()]
+                        .into_iter()
+                        .any(|other_x| (x - other_x).abs() <= tol && (other_x - rail.coord).abs() <= tol)
+                })
+        })
+    })
+}
+
 fn has_vertical_seam_connector(vertical: &[Edge], left: f32, right: f32, bottom: f32, top: f32) -> bool {
-    let mut segments: Vec<_> = vertical
+    let segments = vertical
         .iter()
         .copied()
         .filter(|edge| edge.coord >= left && edge.coord <= right && edge.end >= bottom && edge.start <= top)
         .collect();
+    any_connected_vertical_segment(segments, |span| span.start <= bottom && span.end >= top)
+}
+
+fn any_connected_vertical_segment(mut segments: Vec<Edge>, mut matches: impl FnMut(Edge) -> bool) -> bool {
     segments.sort_unstable_by(|a, b| a.coord.total_cmp(&b.coord).then_with(|| a.start.total_cmp(&b.start)));
 
     // Coordinates are already snapped. A real gap between two segments must stay open. ~keep
@@ -5414,7 +5574,7 @@ fn has_vertical_seam_connector(vertical: &[Edge], left: f32, right: f32, bottom:
             }
             _ => *coverage.insert(edge),
         };
-        if span.start <= bottom && span.end >= top {
+        if matches(span) {
             return true;
         }
     }
