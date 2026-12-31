@@ -564,6 +564,30 @@ async fn a_missing_file_is_reported_when_the_package_holds_no_files() {
 }
 
 #[tokio::test]
+async fn a_package_without_a_list_of_files_leaves_a_warning_when_it_places_one() {
+    let placed = document(&[(3005, data_ref(11, 1))]);
+    let empty = document(&[]);
+    for (document, max_archive_depth, is_reported) in [(&placed, 1, true), (&placed, 0, false), (&empty, 1, false)] {
+        let content = package(&[("Index/Document.iwa", document), ("Data/one.txt", b"A placed file")]);
+        let config = ExtractionConfig {
+            max_archive_depth,
+            ..Default::default()
+        };
+        let doc = attach(&content, IworkApp::Pages, &config).await.unwrap();
+        assert!(doc.children.is_none());
+        let warnings = warnings(&doc);
+        assert_eq!(warnings.len(), usize::from(is_reported), "{warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .all(|message| message.starts_with("Skipped all embedded files: ")
+                    && message.ends_with("the package holds no list of its files")),
+            "{warnings:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_malformed_media_or_template_reference_leaves_no_children() {
     let image = archive(&(11, 3005, Vec::new(), data_ref(11, 1)), None);
     let root = archive(&(1, 1, vec![11, 5], Vec::new()), None);

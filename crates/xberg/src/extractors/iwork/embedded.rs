@@ -29,6 +29,7 @@ use crate::types::internal::InternalDocument;
 use crate::types::{ArchiveEntry, ProcessingWarning};
 
 const METADATA_MEMBER: &str = "Index/Metadata.iwa";
+const DOCUMENT_MEMBER: &str = "Index/Document.iwa";
 const PACKAGE_METADATA_TYPE: u32 = 11006;
 /// The object that holds the whole document has this identifier in every app.
 const DOCUMENT_IDENTIFIER: u64 = 1;
@@ -186,7 +187,9 @@ fn referenced_files(
         .file_names()
         .filter_map(|name| name.ok().map(|name| name.into_owned()))
         .collect();
-    let Some(root) = names.iter().find_map(|name| name.strip_suffix(METADATA_MEMBER)) else {
+    let root_of = |member: &str| names.iter().find_map(|name| name.strip_suffix(member));
+    let listed = root_of(METADATA_MEMBER);
+    let Some(root) = listed.or_else(|| root_of(DOCUMENT_MEMBER)) else {
         return Ok(Vec::new());
     };
     let data_folder = format!("{root}Data/");
@@ -194,8 +197,12 @@ fn referenced_files(
     // This is a second pass over members the text was read from, so it has budgets of its own. ~keep
     let mut budget = SecurityBudget::for_iwork(limits).with_cancel(config.runtime.cancel_token.as_ref());
     let mut expansion = IwaExpansionBudget::from_limits(limits);
-    let metadata = read_iwa_file(archive, &format!("{root}{METADATA_MEMBER}"), &mut expansion)?;
-    let files = package_files(&metadata, &data_folder, archive, &mut budget)?;
+    let files = if listed.is_some() {
+        let metadata = read_iwa_file(archive, &format!("{root}{METADATA_MEMBER}"), &mut expansion)?;
+        package_files(&metadata, &data_folder, archive, &mut budget)?
+    } else {
+        HashMap::new()
+    };
 
     let index = format!("{root}Index/");
     let mut members: Vec<&String> = names
@@ -230,6 +237,9 @@ fn referenced_files(
     let placed = objects.placed(false, &mut budget)?;
     let maybe_placed = objects.placed(true, &mut budget)?;
     let found = objects.placed_files(&files, &placed, &maybe_placed);
+    if found.absent > 0 && listed.is_none() {
+        return Err(XbergError::parsing("the package holds no list of its files"));
+    }
     if found.absent > 0 {
         push_warning(
             warnings,
