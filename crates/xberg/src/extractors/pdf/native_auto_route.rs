@@ -1754,6 +1754,7 @@ mod outlined_pages_tests {
             keywords: None,
             created_at: None,
             modified_at: None,
+            created_by: None,
             pdf_specific: PdfMetadata {
                 page_count: Some(3),
                 scanned_pages: Some(vec![2, 3]),
