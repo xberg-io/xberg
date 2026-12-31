@@ -115,7 +115,7 @@
           ["Evening", "Lin"]
         ]
       ],
-      "expect": ["TABLES-CHANGED lost=[4x3] gained=[4x2-3]"]
+      "expect": ["TABLES-CHANGED lost=[4x3] gained=[1x2+3x3]"]
     },
     {
       "name": "table-becomes-prose",

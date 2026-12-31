@@ -412,7 +412,7 @@ report fails no run, writes nothing to `findings.json` and files no issue. The n
 | Line                                                      | Meaning                                                                                                 |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `TABLES-CHANGED <path> count=2->1`                        | The document has another number of tables.                                                              |
-| `lost=[4x3] gained=[4x2]`                                 | Tables by shape, rows x cells of a row. `4x2-3` has rows of two and of three cells.                     |
+| `lost=[4x3] gained=[4x2]`                                 | Tables by shape, rows x cells of a row. `1x2+3x3` has one row of two cells too.                         |
 | `row-words split=3 joined=3 shared=18`                    | Of 18 words that both runs hold, 3 left the words of their row and 3 stand beside words of another row. |
 | `HEADINGS-CHANGED <path> level=["Shifts" 3->2]`           | The heading has the same words and another level.                                                       |
 | `lost=["Cargo" level 2] gained=["Cargo by port" level 2]` | Headings that only one of the runs holds. A new text gives both.                                        |

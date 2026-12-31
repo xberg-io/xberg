@@ -269,8 +269,10 @@ STRUCTURE_FORMAT = 1
 STRUCTURE_LIMIT = 4096
 STRUCTURE_BYTES = 8 * 2**20
 STRUCTURE_DETAILS = 5  # the changes that one line of the report names, of each kind
-HEADING_CHARS = 200
+HEADING_CHARS = 200  # of one heading in a line of the report; the comparison takes the whole text
 ATX_HEADING = re.compile(r" {0,3}(?P<marks>#{1,6})(?:[ \t]+(?P<text>.*?))??(?:[ \t]+#+)?[ \t]*")
+# Marks that change how a heading looks and not what it says. A mark behind a backslash is text. ~keep
+EMPHASIS = re.compile(r"\\([^\w\s]|_)|[*`]|~~|(?<!\w)_+|_+(?!\w)")
 FENCE = re.compile(r"[ \t]*(?P<marks>`{3,}|~{3,})(?P<info>.*)")
 GRADING = 2
 GRADING_LINE = re.compile(r"# grading (\d+)")
@@ -2407,24 +2409,23 @@ def headings_of(text: str) -> list[list[Any]]:
         elif mark and not (mark["marks"][0] == "`" and "`" in mark["info"]):
             fence = mark["marks"]
         elif heading := ATX_HEADING.fullmatch(line):
-            found.append([len(heading["marks"]), " ".join((heading["text"] or "").split())[:HEADING_CHARS]])
+            found.append([len(heading["marks"]), " ".join((heading["text"] or "").split())])
     return found
 
 
 def structure_of(tables: Any, markdown: str | None) -> Record:
     """The shape of each table, the row of each word that stands in one table row only, and the headings.
 
-    A shape is the number of rows and the fewest and the most cells of a row. `headings` is none when the output format
+    A shape is a list of `[cells, rows]`: how many rows of the table have so many cells. `headings` is none when the output format
     shows no heading. Nothing here raises for an output of another form: a diagnostic must not fail a read.
     """
     grids = [t.get("cells") for t in tables if isinstance(t, dict)] if isinstance(tables, list) else []
-    shapes: list[list[int]] = []
+    shapes: list[list[list[int]]] = []
     rows_of: dict[str, set[int]] = {}
     row_id = 0
     for grid in grids:
         rows = [row for row in grid if isinstance(row, list)] if isinstance(grid, list) else []
-        widths = [len(row) for row in rows] or [0]
-        shapes.append([len(rows), min(widths), max(widths)])
+        shapes.append([list(pair) for pair in sorted(Counter(len(row) for row in rows).items())])
         for row in rows:
             row_id += 1
             for word in {word for cell in row if isinstance(cell, str) for word in words_of(cell)}:
@@ -2447,14 +2448,21 @@ def structure_of(tables: Any, markdown: str | None) -> Record:
     }
 
 
-def write_structure(path: Path, runs: list[dict[str, Record]], f: str, first: Record) -> None:
-    """Keep the structure that every pass read alike; an unstable one is no evidence of a change."""
-    held = first["structure"]
-    if first["status"] == "ok" and held and all(run[f]["structure"] == held for run in runs):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(held, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
-    else:
+def stable_structure(runs: list[dict[str, Record]], f: str) -> Record:
+    """The structure that every pass read alike, else an empty one: an unstable one is no evidence of a change."""
+    held = runs[0][f]["structure"]
+    return held if held and all(r[f]["status"] == "ok" and r[f]["structure"] == held for r in runs) else {}
+
+
+def write_structure(path: Path, held: Record) -> None:
+    """Write the sidecar, or remove an older one. A fault of the disk here must not stop the word check."""
+    try:
         path.unlink(missing_ok=True)
+        if held:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(held, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        print(f"STRUCTURE-UNWRITTEN {path} {type(error).__name__}", file=sys.stderr)
 
 
 def read_structure(folder: Path, rel: str) -> Record:
@@ -2473,8 +2481,9 @@ def read_structure(folder: Path, rel: str) -> Record:
         return {}
     tables, words, headings = (held.get(key) for key in ("tables", "row_words", "headings"))
     sound = (
-        (tables is None or (isinstance(tables, list) and all(isinstance(t, list) and len(t) == 3 for t in tables)))
-        and all(is_count(n) for t in tables or [] for n in t)
+        (tables is None or (isinstance(tables, list) and all(isinstance(t, list) for t in tables)))
+        and all(isinstance(pair, list) and len(pair) == 2 for t in tables or [] for pair in t)
+        and all(is_count(n) for t in tables or [] for pair in t for n in pair)
         and isinstance(words, dict)
         and all(is_count(row) for row in words.values())
         and (headings is None or (isinstance(headings, list) and all(isinstance(h, list) for h in headings)))
@@ -2501,29 +2510,47 @@ def shown(items: list[str]) -> str:
     return ", ".join([*items[:STRUCTURE_DETAILS], *more])
 
 
+def shape_label(shape: tuple[tuple[int, int], ...]) -> str:
+    """`4x3` for four rows of three cells, `1x2+3x3` when one more row has two."""
+    parts = [f"{rows}x{cells}" for cells, rows in shape]
+    more = [f"{len(parts) - STRUCTURE_DETAILS} more"] if len(parts) > STRUCTURE_DETAILS else []
+    return "+".join([*parts[:STRUCTURE_DETAILS], *more]) or "0x0"
+
+
 def table_changes(old: Record, new: Record) -> list[str]:
-    def shapes(held: Record) -> Counter[str]:
-        return Counter(f"{rows}x{low}" if low == high else f"{rows}x{low}-{high}" for rows, low, high in held["tables"])
+    def shapes(held: Record) -> Counter[tuple[tuple[int, int], ...]]:
+        return Counter(tuple((cells, rows) for cells, rows in shape) for shape in held["tables"])
 
     was, now = shapes(old), shapes(new)
     parts = [f"count={was.total()}->{now.total()}"] if was.total() != now.total() else []
     for name, differ in (("lost", was - now), ("gained", now - was)):
         if differ:
-            parts.append(f"{name}=[{shown(sorted(differ.elements()))}]")
+            parts.append(f"{name}=[{shown(sorted(map(shape_label, differ.elements())))}]")
     split, joined, shared = moved_words(old["row_words"], new["row_words"])
     if split or joined:
         parts.append(f"row-words split={split} joined={joined} shared={shared}")
     return parts
 
 
+def heading_key(text: str) -> str:
+    """What a heading says: its text with every sign, and without the marks of emphasis and code."""
+    bare = EMPHASIS.sub(lambda mark: mark[1] or "", unicodedata.normalize("NFC", text))
+    return " ".join(bare.split()) or text
+
+
+def heading_detail(text: str) -> str:
+    cut = text if len(text) <= HEADING_CHARS else text[:HEADING_CHARS] + "..."
+    return json.dumps(cut, ensure_ascii=False)
+
+
 def heading_changes(old: Record, new: Record) -> list[str]:
-    """The headings by their words, so that a change of emphasis or of blanks alone is no change of the text."""
+    """The headings that only one of the runs holds, and those that both hold at another level."""
     levels: tuple[dict[str, Counter[int]], dict[str, Counter[int]]] = ({}, {})
     text_of: dict[str, str] = {}
     for held, found in zip((old, new), levels, strict=True):
         for level, text in held["headings"]:
-            key = " ".join(WORD.findall(unicodedata.normalize("NFC", text))) or text
-            text_of.setdefault(key, json.dumps(text, ensure_ascii=False))
+            key = heading_key(text)
+            text_of.setdefault(key, heading_detail(text))
             found.setdefault(key, Counter())[level] += 1
     lost, gained, relevelled = [], [], []
     for key, text in text_of.items():
@@ -2539,11 +2566,11 @@ def heading_changes(old: Record, new: Record) -> list[str]:
     return parts + [f"{name}=[{shown(items)}]" for name, items in named if items]
 
 
-def report_structure(reference: Path | None, out: Path, files: list[str]) -> None:
+def report_structure(reference: Path | None, runs: list[dict[str, Record]], files: list[str]) -> None:
     """Print the changed tables and headings of each document on stderr. No finding comes from here."""
     counts = {"tables": [0, 0], "headings": [0, 0]}
     for rel in files if reference is not None else []:
-        old, new = read_structure(reference, rel), read_structure(out, rel)
+        old, new = read_structure(reference, rel), stable_structure(runs, rel)
         for name, changes_of in (("tables", table_changes), ("headings", heading_changes)):
             if old.get(name) is None or new.get(name) is None:
                 continue
@@ -2571,7 +2598,7 @@ def write_lists(
     for f in files:
         first, core, same = stable_core(runs, f)
         write_order(out / ORDER_DIR / (f + ".tsv"), runs, f, first)
-        write_structure(out / STRUCTURE_DIR / (f + ".json"), runs, f, first)
+        write_structure(out / STRUCTURE_DIR / (f + ".json"), stable_structure(runs, f))
         noisy += not same
         if first["status"] == "ok":
             dst = out / "words" / (f + ".tsv")
@@ -3176,7 +3203,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone), output_format=output_format)
     same_format = a.reference if ref is not None and reference_output_format(a.reference) == output_format else None
     report_order(same_format, a.out, mine)
-    report_structure(same_format, a.out, mine)
+    report_structure(same_format, runs, mine)
     rows: list[Record] = []
     found = [f"MISSING {f}" for f in gone]
     if scope is not None:

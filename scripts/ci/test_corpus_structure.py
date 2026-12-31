@@ -222,7 +222,8 @@ class AvailabilityTests(StructureCase):
             "[]",
             json.dumps({**sound, "format": 2}),
             json.dumps({**sound, "tables": [[1, 2]]}),
-            json.dumps({**sound, "tables": [["1", 2, 3]]}),
+            json.dumps({**sound, "tables": [[["1", 2]]]}),
+            json.dumps({**sound, "tables": [[[1, 2, 3]]]}),
             json.dumps({**sound, "tables": {"1": 1}}),
             json.dumps({**sound, "row_words": []}),
             json.dumps({**sound, "row_words": {"x": None}}),
@@ -246,6 +247,19 @@ class AvailabilityTests(StructureCase):
         self.reads("a.html", {**self.whole, "tables": {"cells": 1}})
         done = self.run_check(self.tmp / "odd")
         assert done.returncode == 0 and "READ ok=2 error=0" in done.stdout, done.stdout
+
+    def test_should_keep_the_word_check_when_a_sidecar_cannot_be_written(self) -> None:
+        reference = self.reference()
+        self.reads("a.html", self.broken)
+        out = self.tmp / "now"
+        out.mkdir()
+        (out / "structure").write_text("a file where the folder should be")
+        assert self.compare(reference)[0] == "TABLES-CHANGED a.html count=2->1 lost=[3x2]"
+
+    def test_should_report_a_row_whose_cells_change_between_the_widest_and_the_narrowest(self) -> None:
+        old = BASELINE.structure_of([{"cells": [["a", "b"], ["c", "d"], ["e", "f", "g"]]}], None)
+        new = BASELINE.structure_of([{"cells": [["a", "b"], ["c", "d", ""], ["e", "f", "g"]]}], None)
+        assert BASELINE.table_changes(old, new) == ["lost=[2x2+1x3]", "gained=[1x2+2x3]"]
 
     def test_should_leave_out_a_list_over_the_limit(self) -> None:
         limit = BASELINE.STRUCTURE_LIMIT
@@ -288,6 +302,17 @@ class HeadingTests(unittest.TestCase):
             'level=["Notes" 2->4]',
             'lost=["Notes" level 3]',
         ]
+
+    def test_should_compare_every_sign_and_the_whole_text_of_a_heading(self) -> None:
+        def changes(old: str, new: str) -> list[str]:
+            return BASELINE.heading_changes({"headings": [[1, old]]}, {"headings": [[1, new]]})
+
+        long = "word " * 60
+        for old, new in (("C++", "C#"), ("Cost $5", "Cost €5"), ("a \\* b", "a b"), (f"{long}one", f"{long}two")):
+            assert len(changes(old, new)) == 2, (old, new)
+        assert len(changes(f"{long}one", "x")[0]) < 250
+        for old, new in (("**Crew** list", "Crew _list_"), ("`run` it", "run it"), ("C\\#", "C#"), ("a_b", "a\\_b")):
+            assert not changes(old, new), (old, new)
 
     def test_should_name_a_few_changes_and_count_the_others(self) -> None:
         old = {"headings": [[1, f"Part {n}"] for n in range(7)]}
