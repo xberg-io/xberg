@@ -250,6 +250,24 @@ fn tex_angle_bracket_glyph_names_keep_their_unicode_without_tounicode() {
     assert_codes(&font, &[(65, "⟨"), (66, "⟩")]);
 }
 
+#[test]
+fn tex_product_glyph_names_keep_the_operator_without_tounicode() {
+    let program = type1_program(&[
+        (65, "producttext"),
+        (66, "productdisplay"),
+        (67, "product"),
+        (68, "zzUnknown"),
+    ]);
+    let font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    assert_codes(&font, &[(67, "∏"), (68, "�")]);
+
+    let mut explicit_map = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    explicit_map.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+    assert_codes(&explicit_map, &[(65, "Z")]);
+
+    assert_codes(&font, &[(65, "∏"), (66, "∏")]);
+}
+
 /// The glyphs are `A` on code 65 and `H` on code 1.
 #[test]
 fn the_glyph_names_of_a_type1c_program_come_before_the_chart() {
