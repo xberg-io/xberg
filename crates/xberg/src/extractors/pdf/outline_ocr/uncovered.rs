@@ -164,7 +164,9 @@ pub(super) fn visible_short_cell_image_marks(
         let source_delta = i32::from(source[at]) - means[(at / columns / cell) * cell_columns + at % columns / cell];
         let paint_delta = i32::from(with_image[at]) - i32::from(without_image[at]);
         if light {
-            source_delta >= INK_STEP && paint_delta >= INK_STEP
+            source_delta >= INK_STEP
+                && (paint_delta >= INK_STEP
+                    || image_supplies_light_contrast(at, columns, &source, &with_image, &without_image))
         } else {
             source_delta <= -INK_STEP && paint_delta <= -INK_STEP
         }
@@ -175,6 +177,39 @@ pub(super) fn visible_short_cell_image_marks(
         true,
         owned_ink,
     )))
+}
+
+/// A light glyph can match unpainted paper. Require the image to darken an
+/// adjoining source-backed surround and increase the final contrast across
+/// the same pair of pixels.
+fn image_supplies_light_contrast(
+    at: usize,
+    width: usize,
+    source: &[u8],
+    with_image: &[u8],
+    without_image: &[u8],
+) -> bool {
+    const NEAR_INK_PX: usize = 2;
+    let (x, y) = (at % width, at / width);
+    let height = source.len() / width;
+    for ny in y.saturating_sub(NEAR_INK_PX)..=(y + NEAR_INK_PX).min(height - 1) {
+        for nx in x.saturating_sub(NEAR_INK_PX)..=(x + NEAR_INK_PX).min(width - 1) {
+            let neighbor = ny * width + nx;
+            let source_contrast = i32::from(source[at]) - i32::from(source[neighbor]);
+            let darkest_with = i32::from(with_image[neighbor]);
+            let darkest_without = i32::from(without_image[neighbor]);
+            let with_contrast = i32::from(with_image[at]) - darkest_with;
+            let without_contrast = i32::from(without_image[at]) - darkest_without;
+            if source_contrast >= INK_STEP
+                && darkest_without - darkest_with >= INK_STEP
+                && with_contrast >= INK_STEP
+                && with_contrast - without_contrast >= INK_STEP
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub(super) fn max_short_cell_marks([dark, light]: [Uncovered; 2]) -> usize {

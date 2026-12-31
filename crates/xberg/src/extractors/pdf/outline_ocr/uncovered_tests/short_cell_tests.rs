@@ -8,6 +8,10 @@ fn short_cells_image(rows: usize, stagger: usize, pitch: usize) -> String {
 }
 
 fn short_cells_image_with_columns(columns: &[u8], stagger: usize, pitch: usize) -> String {
+    short_cells_image_with_polarity(columns, stagger, pitch, false)
+}
+
+fn short_cells_image_with_polarity(columns: &[u8], stagger: usize, pitch: usize, light: bool) -> String {
     let (width, height) = (612usize, 792usize);
     let is_ink = |x: usize, y: usize| {
         let y = y.wrapping_sub(167);
@@ -25,7 +29,9 @@ fn short_cells_image_with_columns(columns: &[u8], stagger: usize, pitch: usize) 
     let mut hex = String::new();
     for y in 0..height {
         for byte in 0..width.div_ceil(8) {
-            let ink = (0..8).fold(0u8, |bits, bit| bits << 1 | u8::from(!is_ink(byte * 8 + bit, y)));
+            let ink = (0..8).fold(0u8, |bits, bit| {
+                bits << 1 | u8::from(is_ink(byte * 8 + bit, y) == light)
+            });
             write!(hex, "{ink:02x}").unwrap();
         }
     }
@@ -232,4 +238,52 @@ fn three_visible_scan_rows_cannot_borrow_qualifying_vector_rows() {
         Some(0)
     );
     assert!(listed(&pages_of(&doc, LABEL)).is_empty());
+}
+
+#[test]
+fn reverse_polarity_short_cells_get_contrast_from_the_scan_background() {
+    // The white glyph pixels match the paper in the omitted-image view.
+    let image = short_cells_image_with_polarity(&[0b1111; 8], 0, 36, true);
+    let doc = page_with_short_cells(image, 750);
+    let polarities = uncovered::measure(&doc, 0, usize::MAX, true).expect("measure the light scan");
+    assert_eq!(polarities[1].short_cell_marks, 8 * 4 * 3);
+    assert!(!sends(polarities, 0), "the fixture must exercise short-cell evidence");
+    let handles = doc.page_image_handles(0).expect("list the scan paint");
+    let image = handles[0]
+        .painted_object_reference()
+        .expect("the scan is a painted XObject");
+    assert_eq!(
+        uncovered::visible_short_cell_image_marks(&doc, 0, usize::MAX, image),
+        Some(8 * 4 * 3)
+    );
+    assert_eq!(pages_of(&doc, LABEL).uncovered, [1]);
+}
+
+#[test]
+fn reverse_polarity_vector_groups_do_not_borrow_image_ownership() {
+    let artwork = "0 g 0 0 612 792 re f 1 g
+"
+    .to_string()
+        + &short_vector_groups(600);
+    let vectors = page_with_content(&artwork);
+    let polarities = uncovered::measure(&vectors, 0, usize::MAX, true).expect("measure the light vector groups");
+    assert_eq!(polarities[1].short_cell_marks, 8 * 4 * 3);
+    assert!(!sends(polarities, 0));
+    assert!(listed(&pages_of(&vectors, LABEL)).is_empty());
+
+    let image = short_cells_image_with_polarity(&[0b1111; 8], 0, 36, true);
+    let cover = "q 612 0 0 792 0 0 cm /Im0 Do Q
+"
+    .to_string()
+        + &artwork;
+    let covered = page_with_xobjects("0 0 612 792", &cover, &[("Im0", image)]);
+    let handles = covered.page_image_handles(0).expect("list the covered scan");
+    let image = handles[0]
+        .painted_object_reference()
+        .expect("the scan is a painted XObject");
+    assert_eq!(
+        uncovered::visible_short_cell_image_marks(&covered, 0, usize::MAX, image),
+        Some(0)
+    );
+    assert!(listed(&pages_of(&covered, LABEL)).is_empty());
 }
