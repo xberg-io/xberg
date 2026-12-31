@@ -55,30 +55,37 @@ pub(super) fn join(
     Some(joined)
 }
 
+type RowControlBreaks = Option<Vec<usize>>;
+
 /// Only collapse a separator within a positioned row after accounting for every native row in
 /// source order. A break between two positioned rows is kept, and a partial inventory cannot
 /// join even an otherwise matching pair of fragments. ~keep
-fn fold_positioned_whitespace(native: &str, layer: &[LineAt], inline_controls: &[bool]) -> Option<String> {
-    if layer.len() != inline_controls.len() || !inline_controls.contains(&true) {
+fn fold_positioned_whitespace(native: &str, layer: &[LineAt], inline_controls: &[RowControlBreaks]) -> Option<String> {
+    if layer.len() != inline_controls.len() || inline_controls.iter().all(Option::is_none) {
         return None;
     }
     let mut native = native.lines().filter(|line| !line.trim().is_empty());
     let mut projected = Vec::with_capacity(layer.len());
-    for (row, &has_controls) in layer.iter().zip(inline_controls) {
+    for (row, controls) in layer.iter().zip(inline_controls) {
         let first = native.next()?;
         let key = line_key(first);
-        if !has_controls {
+        let Some(breaks) = controls else {
             if key != row.key {
                 return None;
             }
             projected.push(first.to_owned());
             continue;
-        }
+        };
         let mut physical_line = first.to_owned();
         let mut unmatched = row.key.as_str();
         let mut fragment = key;
         while unmatched != fragment.as_str() {
-            unmatched = unmatched.strip_prefix(fragment.as_str())?.strip_prefix(' ')?;
+            let rest = unmatched.strip_prefix(fragment.as_str())?;
+            let boundary = row.key.len() - rest.len();
+            if breaks.binary_search(&boundary).is_err() {
+                return None;
+            }
+            unmatched = rest.strip_prefix(' ')?;
             let continuation = native.next()?;
             physical_line.push('\n');
             physical_line.push_str(continuation);
@@ -113,7 +120,10 @@ fn fold_control_runs(line: &str) -> String {
 
 /// The line boxes of the page as it is shown, for the comparison and the order alone. Both sides come from the
 /// page before its `/Rotate` turns it: a read is turned back to that page, and the native lines stand on it.
-fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -> Option<(PageLineBoxes, Vec<bool>)> {
+fn shown_boxes(
+    page: &PlacedPage<'_>,
+    geometry: &mut MergeGeometrySession<'_>,
+) -> Option<(PageLineBoxes, Vec<RowControlBreaks>)> {
     let segments = geometry.native_segments(page.number).ok().flatten()?;
     let paragraphs = page.paragraphs.get(&page.number).map_or(&[][..], Vec::as_slice);
     let (doc, index) = native_page(page.number, geometry)?;
@@ -163,7 +173,7 @@ fn with_a_place(paragraphs: &[PdfParagraph]) -> Vec<PdfParagraph> {
 
 /// The native lines with their boxes in the user space of the page. The width of a turned segment runs along its
 /// text, so its lines are made where the text is upright.
-fn native_lines(segments: &[SegmentData]) -> (Vec<LineAt>, Vec<bool>) {
+fn native_lines(segments: &[SegmentData]) -> (Vec<LineAt>, Vec<RowControlBreaks>) {
     let mut lines = Vec::new();
     let mut inline_controls = Vec::new();
     for run in segments.chunk_by(SegmentData::has_same_rotation) {
@@ -183,15 +193,37 @@ fn native_lines(segments: &[SegmentData]) -> (Vec<LineAt>, Vec<bool>) {
         let rotation = run[0].rotation_degrees;
         for row in native_line_runs(&upright) {
             if let Some(line) = segments_line_at(row, true) {
+                inline_controls.push(control_breaks(row));
                 lines.push(LineAt {
                     bbox: on_the_page(line.bbox, rotation),
                     ..line
                 });
-                inline_controls.push(row.iter().any(|segment| segment.text.contains(['\n', '\r', '\t'])));
             }
         }
     }
     (lines, inline_controls)
+}
+
+/// Byte offsets in the normalized row key where a line break is actually inside a positioned
+/// segment. A separator between independent segments never supplies evidence for folding. ~keep
+fn control_breaks(row: &[SegmentData]) -> RowControlBreaks {
+    if !row.iter().any(|segment| segment.text.contains(['\n', '\r', '\t'])) {
+        return None;
+    }
+    let mut breaks = Vec::new();
+    let mut key_len = 0;
+    for segment in row {
+        let text = crate::extractors::pdf::unmapped_glyphs::readable_text(&segment.text);
+        let mut chunks = text.split('\n').map(line_key).filter(|key| !key.is_empty());
+        if let Some(first) = chunks.next() {
+            key_len += usize::from(key_len > 0) + first.len();
+            for chunk in chunks {
+                breaks.push(key_len);
+                key_len += 1 + chunk.len();
+            }
+        }
+    }
+    Some(breaks)
 }
 
 /// The box on the page of a box in the frame where text turned by `rotation` degrees is upright.
@@ -434,7 +466,10 @@ mod tests {
                 .expect("read native segments")
                 .expect("first page");
             let (tops, inline_controls) = native_lines(&segments);
-            assert_eq!(inline_controls, [mapped, mapped]);
+            assert_eq!(
+                inline_controls.iter().map(Option::is_some).collect::<Vec<_>>(),
+                [mapped, mapped]
+            );
             assert_eq!(tops.len(), 2, "the PDF paints exactly two positioned lines");
             assert!(tops[0].bbox.bottom > 500.0 && tops[1].bbox.top < 200.0);
             let native = PdfDocument::from_bytes(bytes.clone())
@@ -527,6 +562,14 @@ mod tests {
             fold_positioned_whitespace("Harbor\tlantern Next item", &rows, &controls).as_deref(),
             Some("Harbor lantern Next item")
         );
+
+        let segments = [field("Harbor\t\nlantern", 30.0), field("Next item", 300.0)];
+        let (rows, controls) = native_lines(&segments);
+        assert!(fold_positioned_whitespace("Harbor\t\nlantern\nNext item", &rows, &controls).is_none());
+        assert_eq!(
+            fold_positioned_whitespace("Harbor\t\nlantern Next item", &rows, &controls).as_deref(),
+            Some("Harbor lantern Next item")
+        );
     }
 
     #[test]
@@ -545,11 +588,11 @@ mod tests {
         let rows = [row("Harbor lantern check"), row("Harbor"), row("lantern")];
         let native = "Harbor  lantern\t\n check\nHarbor\nlantern";
         assert_eq!(
-            fold_positioned_whitespace(native, &rows, &[true, false, false]).as_deref(),
+            fold_positioned_whitespace(native, &rows, &[Some(vec!["Harbor lantern".len()]), None, None]).as_deref(),
             Some("Harbor  lantern check\nHarbor\nlantern")
         );
-        assert!(fold_positioned_whitespace(native, &rows[..2], &[true, false]).is_none());
-        assert!(fold_positioned_whitespace(native, &rows, &[false, false, false]).is_none());
+        assert!(fold_positioned_whitespace(native, &rows[..2], &[Some(vec!["Harbor lantern".len()]), None]).is_none());
+        assert!(fold_positioned_whitespace(native, &rows, &[None, None, None]).is_none());
     }
 
     #[test]
