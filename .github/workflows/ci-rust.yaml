@@ -84,16 +84,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           submodules: recursive
 
       - name: Verify the exact current and historical proof sources
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = af108e3b61dd34b98fe9cc09d86021ece1c4fb6e
-          test "$(git rev-parse HEAD^^)" = "$BASELINE"
-          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml "$CAPTION_TEST_FILE" scripts/ci/rust/compare-docling-caption-prefixes.py) \
+          test "$(git rev-parse HEAD^)" = 1ed45126a498e2085215dde2cf64f0aa430d8fb9
+          test "$(git rev-parse HEAD^^)" = af108e3b61dd34b98fe9cc09d86021ece1c4fb6e
+          test "$(git rev-parse HEAD^^^)" = "$BASELINE"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml "$CAPTION_TEST_FILE") \
             <(git diff --name-only HEAD^ HEAD)
           git fetch --no-tags --depth=1 origin "$HISTORICAL"
           test "$(git rev-parse FETCH_HEAD)" = "$HISTORICAL"
@@ -167,13 +168,27 @@ jobs:
               /^running [0-9]+ tests?$/ ||
               /^test result: (ok|FAILED)\./ ||
               /^caption route=(page_nine|cache_parity) / ||
-              /^caption cache_probe mode=(off|cold|warm) / ||
+              /^caption cache_(result|doc|probe) mode=(off|cold|warm) / ||
               /^thread .* panicked at / ||
               /^error(\[E[0-9]+\])?:/
             ' "$log"
+            local route_collected=0
+            case "$route" in
+              '') route_collected=1 ;;
+              cache_parity)
+                if [[ "$(grep -c '^caption cache_probe mode=off ' "$log")" == 1 &&
+                      "$(grep -c '^caption cache_probe mode=cold ' "$log")" == 1 &&
+                      "$(grep -c '^caption cache_probe mode=warm ' "$log")" == 1 ]]; then
+                  route_collected=1
+                fi
+                if ! grep -q '^caption route=cache_parity ' "$log"; then
+                  failed=1
+                fi ;;
+              *) if grep -q "^caption route=$route " "$log"; then route_collected=1; fi ;;
+            esac
             if [[ "$(grep -Fxc 'running 1 test' "$log")" == 1 &&
                   "$(grep -Fc "test $selector ..." "$log")" == 1 ]] &&
-              { [[ -z "$route" ]] || grep -q "^caption route=$route " "$log"; }; then
+              [[ "$route_collected" == 1 ]]; then
               collected=$((collected + 1))
             else
               failed=1

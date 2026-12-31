@@ -174,6 +174,52 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     assert_eq!(original_pages[8].content, page.content);
 }
 
+type CachePublicationCounts = std::collections::BTreeMap<&'static str, usize>;
+
+#[derive(Clone, Default)]
+struct CachePublicationTrace(std::sync::Arc<std::sync::Mutex<CachePublicationCounts>>);
+
+impl CachePublicationTrace {
+    fn take(&self) -> CachePublicationCounts {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CachePublicationTrace {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let mut category = CachePublicationCategory::default();
+        event.record(&mut category);
+        if let Some(category) = category.0 {
+            *self.0.lock().unwrap().entry(category).or_default() += 1;
+        }
+    }
+}
+
+#[derive(Default)]
+struct CachePublicationCategory(Option<&'static str>);
+
+impl tracing::field::Visit for CachePublicationCategory {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() != "message" {
+            return;
+        }
+        self.0 = Some(match format!("{value:?}").as_str() {
+            "OCR cache write" => "write_published",
+            "Failed to cache the OCR result; the next identical request will re-run OCR" => "write_failed",
+            "Discarding an undecodable OCR cache entry and re-running OCR" => "read_undecodable",
+            "OCR cache entry lacks typed read evidence; re-running OCR" => "read_missing_evidence",
+            "OCR cache writes over the per-request bound were not queued; those pages are not cached" => "queue_bound",
+            "Tesseract model changed during extraction"
+            | "Could not validate Tesseract model at extraction boundary"
+            | "Tesseract model files changed during use; skipping cache reuse and discarding native state"
+            | "Could not finish OCR model validation" => "model_validation",
+            "script retry skipped or changed; bypassing result cache" => "script_retry",
+            "Source quantity reader unavailable; skipping OCR result cache publication" => "quantity_retry",
+            _ => return,
+        });
+    }
+}
+
 #[tokio::test]
 async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
     const CASE: &str = "caption_prose_is_identical_with_the_caches_cold_warm_and_off";
@@ -181,7 +227,15 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
         helpers::run_with_private_cache(CASE);
         return;
     }
-    let trace = helpers::OcrCacheTrace::install();
+    use tracing_subscriber::layer::SubscriberExt as _;
+    let trace = helpers::OcrCacheTrace::default();
+    let publication = CachePublicationTrace::default();
+    tracing::subscriber::set_global_default(
+        tracing_subscriber::registry()
+            .with(trace.clone())
+            .with(publication.clone()),
+    )
+    .expect("the child process installs one subscriber");
     let path = helpers::get_test_file_path("pdf_scanned/docling_scanned.pdf");
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("required scan {}: {error}", path.display()));
     assert_eq!(hex::encode(Sha256::digest(&bytes)), SCAN_SHA256);
@@ -194,7 +248,7 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
         .with_cache_backend(std::sync::Arc::new(xberg::engine::seams::NoopCache))
         .build();
     let verdicts = std::cell::RefCell::new(Vec::new());
-    let read = async |use_cache: bool| {
+    let read = async |mode: &str, use_cache: bool| {
         let config = ExtractionConfig {
             use_cache,
             include_document_structure: true,
@@ -223,6 +277,11 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
             )
             .await
             .expect("extract the pinned scan");
+        eprintln!(
+            "\ncaption cache_result mode={mode} results={} errors={}",
+            output.results.len(),
+            output.errors.len()
+        );
         assert!(output.errors.is_empty(), "{:?}", output.errors);
         let [document] = <[_; 1]>::try_from(output.results).unwrap();
         let page_matches = document.pages.get(8).is_some_and(|page| {
@@ -241,6 +300,12 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
                     && matches!(&node.content, NodeContent::Paragraph { text } if caption_matches(text))
             });
         let caption_matches = document.content.matches(CAPTION_START).count() == 1;
+        eprintln!(
+            "\ncaption cache_doc mode={mode} method={:?} pages={} tables={} page_caption={page_matches} structure_caption={structure_matches} document_caption={caption_matches}",
+            document.extraction_method,
+            document.pages.len(),
+            document.tables.len()
+        );
         verdicts.borrow_mut().push((
             use_cache,
             page_matches && structure_matches && caption_matches && document.tables.is_empty(),
@@ -252,7 +317,7 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
     let mut baseline = None;
     let mut observations = Vec::new();
     for (mode, use_cache) in [("off", false), ("cold", true), ("warm", true)] {
-        let output = read(use_cache).await;
+        let output = read(mode, use_cache).await;
         let control = baseline.get_or_insert_with(|| output.clone());
         let snapshot = output.as_array().expect("four output fields");
         let control = control.as_array().expect("four baseline fields");
@@ -266,8 +331,9 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
         let misses = lookups.len() - hits;
         let cache_entries = count_ocr_cache_entries(&cache_dir);
         eprintln!(
-            "\ncaption cache_probe mode={mode} hits={hits} misses={misses} entries={cache_entries} captures={} fields_match={field_matches:?}",
+            "\ncaption cache_probe mode={mode} hits={hits} misses={misses} entries={cache_entries} captures={} fields_match={field_matches:?} publication={:?}",
             trace.take_region_captures(),
+            publication.take(),
         );
         observations.push((hits, misses, field_matches));
     }
