@@ -1,3 +1,4 @@
+use super::super::OpEnv;
 use super::*;
 use crate::document::PdfDocument;
 use crate::rendering::{PageRenderer, RenderOptions};
@@ -1261,10 +1262,12 @@ fn soft_mask_runtime_charges_the_canvas_and_alpha_plane() {
             None,
             None,
             &alpha_mask(),
-            &doc,
-            0,
-            &resources,
-            tiny_skia::Transform::identity(),
+            OpEnv {
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+                base_transform: tiny_skia::Transform::identity(),
+            },
         );
         if limit == 32 {
             assert!(result.expect("two four-byte planes fit"));
@@ -1311,10 +1314,12 @@ fn soft_mask_runtime_keeps_the_canvas_reserved_while_rendering_the_form() {
             None,
             None,
             &alpha_mask(),
-            &doc,
-            0,
-            &resources,
-            tiny_skia::Transform::identity(),
+            OpEnv {
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+                base_transform: tiny_skia::Transform::identity(),
+            },
         );
         if limit == 48 {
             assert!(result.expect("mask and two group canvases fit"));
@@ -1702,10 +1707,12 @@ fn soft_mask_cache_redraws_for_a_canvas_of_another_size() {
                 None,
                 None,
                 &mask,
-                &doc,
-                0,
-                &resources,
-                tiny_skia::Transform::identity(),
+                OpEnv {
+                    doc: &doc,
+                    page_num: 0,
+                    resources: &resources,
+                    base_transform: tiny_skia::Transform::identity(),
+                },
             )
             .expect("mask applies");
         assert!(applied);
