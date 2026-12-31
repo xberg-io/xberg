@@ -89,7 +89,7 @@ impl AvcPicture<'_> {
     }
 
     /// Bound direct extents before asking the parser to borrow or concatenate them.
-    fn payload(&self, config_len: usize, limits: &SecurityLimits) -> Result<std::borrow::Cow<'_, [u8]>> {
+    fn encoded_charge(&self, config_len: usize) -> Result<u64> {
         let file_size = self.file.file_size();
         let loc = self
             .file
@@ -118,34 +118,52 @@ impl AvcPicture<'_> {
             .ok_or_else(|| invalid("invalid AVC image data extents"))?;
         let concat_bytes = if loc.extents.len() > 1 { payload_size } else { 0 };
         let extent_bytes = if loc.extents.len() > 1 {
-            (loc.extents.len() as u64).saturating_mul(std::mem::size_of::<&[u8]>() as u64)
+            (loc.extents.len() as u64)
+                .checked_mul(std::mem::size_of::<&[u8]>() as u64)
+                .ok_or_else(|| invalid("AVC extent size overflow"))?
         } else {
             0
         };
         // Input, retained avcC property, parameter sets, and one sample NAL at a time.
+        let config_bytes = (config_len as u64)
+            .checked_mul(2)
+            .ok_or_else(|| invalid("AVC configuration size overflow"))?;
         let nal_index_bytes = (31 + 255 + 4) * std::mem::size_of::<NalUnit<'_>>() as u64;
-        let encoded_bytes = file_size
-            .saturating_add((config_len as u64).saturating_mul(2))
-            .saturating_add(nal_index_bytes)
-            .saturating_add(concat_bytes)
-            .saturating_add(payload_size.max(extent_bytes));
+        [
+            config_bytes,
+            nal_index_bytes,
+            concat_bytes,
+            payload_size.max(extent_bytes),
+        ]
+        .into_iter()
+        .try_fold(file_size, u64::checked_add)
+        .ok_or_else(|| invalid("AVC encoded size overflow"))
+    }
+
+    fn payload(&self, encoded_bytes: u64, limits: &SecurityLimits) -> Result<std::borrow::Cow<'_, [u8]>> {
         ImageDecodeBudget::from_security_limits(limits).validate(self.size.0, self.size.1, encoded_bytes)?;
         self.file.item_data(self.file.primary_id).map_err(container_error)
     }
 
-    /// Decode to opaque RGBA8 pixels. Encoded material and coded image size are checked separately.
+    /// Decode to opaque RGBA8 pixels after bounding known encoded and pixel buffers.
     pub(crate) fn decode_rgba8(&self, limits: &SecurityLimits) -> Result<RgbaImage> {
+        if let Some(coding) = self.coding {
+            ycbcr_matrix(Some(coding))?;
+        }
         let config_bytes = self.config()?;
-        let payload = self.payload(config_bytes.len(), limits)?;
+        let encoded_bytes = self.encoded_charge(config_bytes.len())?;
+        let payload = self.payload(encoded_bytes, limits)?;
         let config = parse_avcc_config(config_bytes).map_err(invalid)?;
-        let mut coding = self.coding;
+        let mut bitstream_color = None;
         let mut decoder = Decoder::new();
         let mut frame = None;
         let mut feed = |unit: &NalUnit<'_>| {
             if unit.nal_unit_type == NalUnitType::Sps {
                 let info = parse_sps_info(unit).map_err(invalid)?;
-                validate_coded_size(&info, limits)?;
-                coding.get_or_insert_with(|| bitstream_coding(&info));
+                validate_coded_size(&info, encoded_bytes, limits)?;
+                if self.coding.is_none() {
+                    retain_consistent_bitstream_coding(&mut bitstream_color, &info)?;
+                }
             }
             retain_primary_frame(&mut frame, decoder.decode_nal(unit).map_err(invalid)?)
         };
@@ -162,7 +180,7 @@ impl AvcPicture<'_> {
         }
         retain_primary_frame(&mut frame, decoder.flush())?;
         let frame = frame.ok_or_else(|| invalid("the item holds no picture"))?;
-        let mut image = frame_to_rgba(&frame, self.size, ycbcr_matrix(coding)?)?;
+        let mut image = frame_to_rgba(&frame, self.size, ycbcr_matrix(self.coding.or(bitstream_color))?)?;
         for transform in &self.transforms {
             image = match *transform {
                 Transform::Crop { x, y, width, height } => imageops::crop_imm(&image, x, y, width, height).to_image(),
@@ -302,11 +320,12 @@ fn next_avcc_unit(data: &[u8], length_size: usize) -> Result<(&[u8], &[u8])> {
 }
 
 /// Check the coded size, before the bitstream's own crop, that the decoder allocates.
-fn validate_coded_size(sps: &SpsInfo, limits: &SecurityLimits) -> Result<()> {
+fn validate_coded_size(sps: &SpsInfo, encoded_bytes: u64, limits: &SecurityLimits) -> Result<()> {
     let (width, height) = (sps.coded_width, sps.coded_height);
     let bytes = decoded_byte_count(width, height, u64::from(image::ColorType::Rgba8.bytes_per_pixel()))?
         .checked_mul(AVC_DECODE_BUFFER_COUNT)
-        .ok_or_else(|| image_dimension_error(width, height, u64::MAX, u64::MAX))?;
+        .and_then(|pixel_bytes| pixel_bytes.checked_add(encoded_bytes))
+        .ok_or_else(|| image_dimension_error(width, height, u64::MAX, limits.max_content_size as u64))?;
     ImageDecodeBudget::from_security_limits(limits).validate(width, height, bytes)
 }
 
@@ -317,6 +336,17 @@ fn bitstream_coding(sps: &SpsInfo) -> Coding {
         matrix: u16::from(sps.matrix),
         full_range: sps.full_range,
     }
+}
+
+/// The decoder does not expose a frame's active SPS, so all candidates need to agree.
+fn retain_consistent_bitstream_coding(current: &mut Option<Coding>, sps: &SpsInfo) -> Result<()> {
+    let candidate = bitstream_coding(sps);
+    ycbcr_matrix(Some(candidate))?;
+    if current.is_some_and(|existing| existing != candidate) {
+        return Err(invalid("the primary picture has ambiguous AVC colour descriptions"));
+    }
+    *current = Some(candidate);
+    Ok(())
 }
 
 /// The matrix of a colour description, or the MIAF default (full-range BT.601) without one.

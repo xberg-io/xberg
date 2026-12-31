@@ -87,12 +87,18 @@ fn the_coded_size_is_read_from_the_bitstream_and_budgeted() {
         max_content_size,
         ..Default::default()
     };
-    let bytes = 912 * 304 * 4 * AVC_DECODE_BUFFER_COUNT as usize;
-    picture.decode_rgba8(&budget(bytes)).expect("the picture fits");
-    let error = picture
-        .decode_rgba8(&budget(bytes - 1))
-        .expect_err("the coded size exceeds the budget");
-    assert!(matches!(error, XbergError::Validation { .. }), "{error:?}");
+    let encoded_bytes = picture
+        .encoded_charge(picture.config().expect("avcC property").len())
+        .expect("encoded charge") as usize;
+    let pixel_bytes = 912 * 304 * 4 * AVC_DECODE_BUFFER_COUNT as usize;
+    let total_bytes = encoded_bytes + pixel_bytes;
+    picture.decode_rgba8(&budget(total_bytes)).expect("the picture fits");
+    for limit in [encoded_bytes.max(pixel_bytes), total_bytes - 1] {
+        let error = picture
+            .decode_rgba8(&budget(limit))
+            .expect_err("the combined live buffers exceed the budget");
+        assert!(matches!(error, XbergError::Validation { .. }), "{error:?}");
+    }
 }
 
 #[test]
@@ -227,15 +233,40 @@ fn avc_metadata_stays_available_when_the_payload_exceeds_the_decode_budget() {
             ..Default::default()
         };
         let config_len = descriptor.config().expect("AVC configuration").len();
+        let charge = descriptor.encoded_charge(config_len).expect("encoded charge");
         let error = descriptor
-            .payload(config_len, &limits)
+            .payload(charge, &limits)
             .expect_err("encoded material budget");
         assert!(matches!(error, XbergError::Validation { .. }), "{error:?}");
         assert!(
             !descriptor
-                .payload(config_len, &SecurityLimits::default())
+                .payload(charge, &SecurityLimits::default())
                 .expect("payload")
                 .is_empty()
         );
     }
+}
+
+#[test]
+fn avc_color_candidates_must_agree_without_a_container_description() {
+    let picture = picture();
+    let config = parse_avcc_config(picture.config().expect("avcC property")).expect("avcC");
+    let mut info = parse_sps_info(&config.sps_nals[0]).expect("SPS");
+    info.transfer = 1;
+    info.matrix = 6;
+    info.full_range = false;
+    let mut coding = None;
+    retain_consistent_bitstream_coding(&mut coding, &info).expect("initial colour description");
+    retain_consistent_bitstream_coding(&mut coding, &info).expect("identical colour description");
+
+    for (matrix, transfer, full_range) in [(1, 1, false), (6, 13, false), (6, 1, true)] {
+        let mut alternative = info;
+        alternative.matrix = matrix;
+        alternative.transfer = transfer;
+        alternative.full_range = full_range;
+        let error = retain_consistent_bitstream_coding(&mut coding, &alternative)
+            .expect_err("conflicting descriptions do not identify the active colour");
+        assert!(matches!(error, XbergError::Parsing { .. }), "{error:?}");
+    }
+    assert_eq!(coding, Some(bitstream_coding(&info)));
 }
