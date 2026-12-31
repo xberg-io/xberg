@@ -6,7 +6,7 @@ name: xberg-picking-a-format
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:c60311232d730e8ab2a6b25659547b6dbc6132c6ee0fb2347e983867b8f7ae73
-Source-Hash: blake3:ca7834c0ccbe32edbfa8522ae330b72bb72177cf0ab4c6d7516a56771a85b442
+Source-Hash: blake3:701a8a033fa1cf4986ee857678510cebc6208a9f31bebfd6b808bf612393033e
 Schema-Version: v1
 -->
 

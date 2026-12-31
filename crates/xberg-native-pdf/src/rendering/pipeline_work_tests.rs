@@ -2,7 +2,7 @@
 //! side per path paint, image mask or text show, and once per sampled stop of a shading ramp.
 //! A resolution per glyph, or a cost that grows with the paints before it, overruns the bounds.
 
-use super::{PIPELINE_GS_CLONES, PIPELINE_RESOLUTIONS};
+use super::{PIPELINE_GS_CLONES, PIPELINE_RESOLUTIONS, PngRenderBudget, RenderedImage};
 use crate::document::PdfDocument;
 use crate::rendering::{PageRenderer, RenderOptions};
 
@@ -20,10 +20,24 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
 }
 
 fn document(resources: &str, content: &str, extra: &[Vec<u8>]) -> PdfDocument {
+    document_with_page_entries("", resources, content, extra)
+}
+
+fn document_with_page_entries(page_entries: &str, resources: &str, content: &str, extra: &[Vec<u8>]) -> PdfDocument {
+    document_with_page_size([100, 100], page_entries, resources, content, extra)
+}
+
+fn document_with_page_size(
+    [width, height]: [u32; 2],
+    page_entries: &str,
+    resources: &str,
+    content: &str,
+    extra: &[Vec<u8>],
+) -> PdfDocument {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << {resources} >> /Contents 4 0 R >>")
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Resources << {resources} >> /Contents 4 0 R {page_entries} >>")
             .into_bytes(),
         stream("", content.as_bytes()),
     ];
@@ -139,11 +153,10 @@ fn shadings_resolve_at_most_their_sampled_stops() {
 /// the render ran, and whether it needed more work.
 fn work_run(doc: &PdfDocument, limit: u64) -> (u64, usize, bool) {
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw()).without_text_ink();
-    renderer.work_left = Some(limit);
-    let refused = renderer.render_page(doc, 0).is_err();
+    let (render, spent) = measured_render(&mut renderer, doc, limit);
+    let refused = render.is_err();
     assert_eq!(refused, renderer.over_work_limit, "only the limit refuses the page");
-    let left = renderer.work_left.expect("the limit stays");
-    (limit - left, renderer.paint_operator_calls, renderer.over_work_limit)
+    (spent, renderer.paint_operator_calls, renderer.over_work_limit)
 }
 
 /// The work that the renders of page 0 may do, and what each of them used.
@@ -162,6 +175,173 @@ impl crate::limits::RenderWork for Shared {
         assert_eq!(page, 0);
         self.used.lock().unwrap().push(units);
     }
+}
+
+fn with_work_limit(doc: &PdfDocument, limit: u64) -> (PdfDocument, std::sync::Arc<Shared>) {
+    let shared = std::sync::Arc::new(Shared {
+        limit,
+        used: Default::default(),
+    });
+    let limits = crate::ResourceLimits::default().with_render_work(shared.clone());
+    let limited = PdfDocument::from_bytes_with_limits(doc.source_bytes().to_vec(), limits).expect("the PDF opens");
+    (limited, shared)
+}
+
+pub(super) fn measured_render(
+    renderer: &mut PageRenderer,
+    doc: &PdfDocument,
+    limit: u64,
+) -> (crate::Result<RenderedImage>, u64) {
+    let (result, spent) = measured_render_with_budget(renderer, doc, limit, None);
+    (result.map(|(image, _)| image), spent)
+}
+
+pub(super) fn measured_render_with_budget(
+    renderer: &mut PageRenderer,
+    doc: &PdfDocument,
+    limit: u64,
+    budget: Option<PngRenderBudget>,
+) -> (crate::Result<(RenderedImage, u32)>, u64) {
+    let (limited, work) = with_work_limit(doc, limit);
+    let result = renderer.render_page_with_budget(0, &limited, budget);
+    let charges = work.used.lock().unwrap();
+    let [spent] = charges.as_slice() else {
+        panic!("the render must report work exactly once");
+    };
+    (result, *spent)
+}
+
+fn assert_work_limit(result: crate::Result<RenderedImage>, expected: u64) {
+    assert!(matches!(result, Err(crate::Error::LimitExceeded { limit: "render_work", max, .. }) if max == expected));
+}
+
+fn assert_painted(image: &RenderedImage) {
+    assert_eq!((image.width, image.height), (100, 100));
+    let (pixels, _) = image.data.as_chunks::<4>();
+    assert!(pixels.iter().any(|pixel| pixel[..3] != [255; 3]));
+}
+
+#[test]
+fn exhausted_document_work_does_not_limit_the_next_unlimited_render() {
+    let doc = document("", "1 0 0 rg 10 10 35 25 re f", &[]);
+    let options = RenderOptions::with_dpi(72).as_raw();
+    let mut renderer = PageRenderer::new(options.clone());
+    let (refused, spent) = measured_render(&mut renderer, &doc, 1);
+    assert_work_limit(refused, 1);
+    assert_eq!(spent, 1);
+
+    let fresh = PageRenderer::new(options).render_page(&doc, 0).expect("fresh render");
+    assert_painted(&fresh);
+    let reused = renderer
+        .render_page(&doc, 0)
+        .expect("unlimited render on the same renderer");
+    assert_eq!(reused.data, fresh.data);
+}
+
+#[test]
+fn stroked_outline_glyphs_keep_their_pixels_at_the_work_limit() {
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec();
+    let doc = document(
+        "/Font << /F 5 0 R >>",
+        "BT /F 24 Tf 1 Tr 1 w 10 20 Td (H) Tj ET",
+        &[font],
+    );
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let ordinary = renderer.render_page(&doc, 0).expect("ordinary stroked glyph");
+    assert_painted(&ordinary);
+    let (render, spent) = measured_render(&mut renderer, &doc, u64::MAX);
+    assert_eq!(render.expect("measured stroked glyph").data, ordinary.data);
+    let (exact, charged) = measured_render(&mut renderer, &doc, spent);
+    assert_eq!(charged, spent);
+    assert_eq!(exact.expect("the measured limit fits").data, ordinary.data);
+    let (refused, charged) = measured_render(&mut renderer, &doc, spent - 1);
+    assert_work_limit(refused, spent - 1);
+    assert_eq!(charged, spent - 1);
+}
+
+#[test]
+fn equivalent_cmyk_images_spend_the_same_work() {
+    let image = |space| {
+        stream(
+            &format!("/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace {space}"),
+            &[0, 255, 255, 0].repeat(4),
+        )
+    };
+    let draw = "q 24 0 0 24 10 10 cm /Picture Do Q";
+    let resources = "/XObject << /Picture 5 0 R >> /ColorSpace << /Ink /DeviceCMYK /InkArray [/DeviceCMYK] >>";
+    let direct = document(resources, draw, &[image("/DeviceCMYK")]);
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let (ordinary, spent) = measured_render(&mut renderer, &direct, u64::MAX);
+    let ordinary = ordinary.expect("direct CMYK image");
+    assert_painted(&ordinary);
+    for space in ["/Ink", "[/DeviceCMYK]", "/InkArray"] {
+        let equivalent = document(resources, draw, &[image(space)]);
+        let (render, equivalent_spent) = measured_render(&mut renderer, &equivalent, u64::MAX);
+        assert_eq!(render.expect("equivalent CMYK image").data, ordinary.data, "{space}");
+        assert_eq!(
+            equivalent_spent, spent,
+            "equal CMYK rasters must charge equal sample work: {space}"
+        );
+        let (exact, charged) = measured_render(&mut renderer, &equivalent, spent);
+        assert_eq!(charged, spent);
+        assert_eq!(exact.expect("the measured limit fits").data, ordinary.data);
+        let (refused, charged) = measured_render(&mut renderer, &equivalent, spent - 1);
+        assert_work_limit(refused, spent - 1);
+        assert_eq!(charged, spent - 1);
+    }
+}
+
+#[test]
+fn a_final_knockout_paint_charges_its_surface_without_a_next_operator() {
+    let group = "/Group << /S /Transparency /I true /K true >>";
+    let ending_with_paint = document_with_page_entries(group, "", "0 1 0 rg 0 0 100 100 re f", &[]);
+    let with_no_op = document_with_page_entries(group, "", "0 1 0 rg 0 0 100 100 re f n", &[]);
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let (paint, spent) = measured_render(&mut renderer, &ending_with_paint, u64::MAX);
+    let paint = paint.expect("final knockout fill");
+    assert_painted(&paint);
+    let (control, with_extra_operator) = measured_render(&mut renderer, &with_no_op, u64::MAX);
+    assert_eq!(control.expect("same knockout fill with a no-op").data, paint.data);
+    assert_eq!(with_extra_operator - spent, 400, "only the extra operator adds work");
+    let (exact, charged) = measured_render(&mut renderer, &ending_with_paint, spent);
+    assert_eq!(charged, spent);
+    assert_eq!(exact.expect("the measured limit fits").data, paint.data);
+    let (refused, charged) = measured_render(&mut renderer, &ending_with_paint, spent - 1);
+    assert_work_limit(refused, spent - 1);
+    assert_eq!(charged, spent - 1);
+}
+
+#[test]
+fn a_refused_pattern_charge_prevents_the_tile_blits() {
+    let cell = b"1 0 0 rg 0 0 4 4 re f";
+    let cell_work = 4_096 + cell.len() as u64;
+    let pattern = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5 /Resources << >>",
+        cell,
+    );
+    let doc = document(
+        "/Pattern << /P 5 0 R >>",
+        "/Pattern cs /P scn 10 10 30 30 re f",
+        &[pattern],
+    );
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let ordinary = renderer.render_page(&doc, 0).expect("ordinary tiling pattern");
+    assert_painted(&ordinary);
+    let (render, spent) = measured_render(&mut renderer, &doc, u64::MAX);
+    assert_eq!(render.expect("measured tiling pattern").data, ordinary.data);
+    let completed_work = renderer.tiling_work;
+    assert!(completed_work > cell_work, "the fixture must run the tile blits");
+    let (exact, charged) = measured_render(&mut renderer, &doc, spent);
+    assert_eq!(charged, spent);
+    assert_eq!(exact.expect("the measured limit fits").data, ordinary.data);
+    assert_eq!(renderer.tiling_work, completed_work);
+    let (refused, charged) = measured_render(&mut renderer, &doc, spent - 1);
+    assert_work_limit(refused, spent - 1);
+    assert_eq!(charged, spent - 1);
+    assert_eq!(
+        renderer.tiling_work, cell_work,
+        "the cell was prepared before the tile charge failed, and no tiles were blitted"
+    );
 }
 
 /// Two renders of a page take their work from one limit. The one that needs more than the rest fails with no
@@ -363,13 +543,6 @@ fn a_kind_of_paint_adds_work_for_each_pixel_or_sample() {
             25_000_000,
         ),
         (
-            "200 letters of 50 pixels",
-            "/Font << /F 5 0 R >>",
-            &letters,
-            font.clone(),
-            7_000_000,
-        ),
-        (
             "200 letters under a pattern that holds a letter",
             "/Font << /F 5 0 R >> /Pattern << /T 6 0 R >>",
             &patterned,
@@ -459,6 +632,25 @@ fn a_kind_of_paint_adds_work_for_each_pixel_or_sample() {
     })
     .collect();
     assert!(short.is_empty(), "{short:?}");
+}
+
+#[test]
+fn visible_large_glyphs_add_work_for_their_outlines() {
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec();
+    let row = format!("({}) Tj 0 -60 Td ", "H".repeat(20));
+    let letters = format!("BT /F 60 Tf 12 552 Td {}ET ", row.repeat(10));
+    let work = |draws| {
+        let doc = document_with_page_size(
+            [920, 620],
+            "",
+            "/Font << /F 5 0 R >>",
+            &letters.repeat(draws),
+            std::slice::from_ref(&font),
+        );
+        work_run(&doc, u64::MAX).0
+    };
+    let each = work(2) - work(1);
+    assert!(each >= 7_000_000, "200 visible 60-point letters added {each} work");
 }
 
 /// The page draws one form 1,000 times.

@@ -102,9 +102,9 @@ fn px(points: f32) -> f32 {
     points * DPI as f32 / 72.0
 }
 
-/// The uncovered marks of page `index`, with those of its pictures when `pictures` is set. `None` when
-/// the page does not render within `max_bytes` and the work that the document leaves it.
-pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, pictures: bool) -> Option<Uncovered> {
+/// The dark and light uncovered marks of page `index`, in that order. Includes marks from pictures
+/// when requested. `None` when the page does not render within the memory and work limits.
+pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, pictures: bool) -> Option<[Uncovered; 2]> {
     let render = if pictures {
         xberg_native_pdf::rendering::render_page_without_glyphs
     } else {
@@ -115,8 +115,8 @@ pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, picture
     (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width))
 }
 
-/// Darker and lighter ink are separate passes; the pass with more marks in rows is the text.
-fn measure_raster(luminance: &[u8], width: usize) -> Uncovered {
+/// Keep the row and mark evidence from each pass together for the admission decision.
+fn measure_raster(luminance: &[u8], width: usize) -> [Uncovered; 2] {
     let height = luminance.len() / width;
     let (cell, means) = cell_means(luminance, width, height);
     let columns = width.div_ceil(cell);
@@ -129,9 +129,7 @@ fn measure_raster(luminance: &[u8], width: usize) -> Uncovered {
         }
         rows_of(glyph_sized_marks(mask, width))
     };
-    let dark = pass(&mut mask, false);
-    let light = pass(&mut mask, true);
-    if light.marks > dark.marks { light } else { dark }
+    [pass(&mut mask, false), pass(&mut mask, true)]
 }
 
 /// The mean of each cell, so that ink on a tinted panel or a scan of grey paper counts.

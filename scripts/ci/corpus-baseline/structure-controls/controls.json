@@ -1,0 +1,249 @@
+{
+  "source": "harbour.html",
+  "headings": [
+    [1, "Harbour report"],
+    [2, "Cargo"],
+    [2, "Crew"],
+    [3, "Shifts"],
+    [2, "Commands"]
+  ],
+  "content": "---\nmeta-language: en\n---\n\n# Harbour report\n\nThe harbour office wrote this page.\n\n## Cargo\n\n| Port   | Tonnes | Crane |\n| ------ | ------ | ----- |\n| Bergen | 120    | north |\n| Turku  | 340    | south |\n| Gdansk | 560    | east  |\n\n## Crew\n\n### Shifts\n\n| Shift   | Lead |\n| ------- | ---- |\n| Morning | Ada  |\n| Evening | Lin  |\n\n## Commands\n\n```\n# count the ships\nships --count\n```\n",
+  "tables": [
+    [
+      ["Port", "Tonnes", "Crane"],
+      ["Bergen", "120", "north"],
+      ["Turku", "340", "south"],
+      ["Gdansk", "560", "east"]
+    ],
+    [
+      ["Shift", "Lead"],
+      ["Morning", "Ada"],
+      ["Evening", "Lin"]
+    ]
+  ],
+  "controls": [
+    {
+      "name": "column-slips-one-row",
+      "changed": true,
+      "why": "Each tonnage stands beside the wrong port. The shapes are the same.",
+      "tables": [
+        [
+          ["Port", "Tonnes", "Crane"],
+          ["Bergen", "560", "north"],
+          ["Turku", "120", "south"],
+          ["Gdansk", "340", "east"]
+        ],
+        [
+          ["Shift", "Lead"],
+          ["Morning", "Ada"],
+          ["Evening", "Lin"]
+        ]
+      ],
+      "expect": ["TABLES-CHANGED row-words split=3 joined=3 shared=18"]
+    },
+    {
+      "name": "two-rows-become-one",
+      "changed": true,
+      "why": "The rows of Turku and Gdansk are one row.",
+      "tables": [
+        [
+          ["Port", "Tonnes", "Crane"],
+          ["Bergen", "120", "north"],
+          ["Turku Gdansk", "340 560", "south east"]
+        ],
+        [
+          ["Shift", "Lead"],
+          ["Morning", "Ada"],
+          ["Evening", "Lin"]
+        ]
+      ],
+      "expect": ["TABLES-CHANGED lost=[4x3] gained=[3x3] row-words split=0 joined=3 shared=18"]
+    },
+    {
+      "name": "one-row-becomes-two",
+      "changed": true,
+      "why": "The crane of Bergen stands in a row of its own.",
+      "tables": [
+        [
+          ["Port", "Tonnes", "Crane"],
+          ["Bergen", "120", ""],
+          ["", "", "north"],
+          ["Turku", "340", "south"],
+          ["Gdansk", "560", "east"]
+        ],
+        [
+          ["Shift", "Lead"],
+          ["Morning", "Ada"],
+          ["Evening", "Lin"]
+        ]
+      ],
+      "expect": ["TABLES-CHANGED lost=[4x3] gained=[5x3] row-words split=1 joined=0 shared=18"]
+    },
+    {
+      "name": "two-columns-become-one",
+      "changed": true,
+      "why": "The tonnage and the crane share a cell. Every row keeps its words.",
+      "tables": [
+        [
+          ["Port", "Tonnes Crane"],
+          ["Bergen", "120 north"],
+          ["Turku", "340 south"],
+          ["Gdansk", "560 east"]
+        ],
+        [
+          ["Shift", "Lead"],
+          ["Morning", "Ada"],
+          ["Evening", "Lin"]
+        ]
+      ],
+      "expect": ["TABLES-CHANGED lost=[4x3] gained=[4x2]"]
+    },
+    {
+      "name": "one-short-row",
+      "changed": true,
+      "why": "The last row of the cargo table has two cells.",
+      "tables": [
+        [
+          ["Port", "Tonnes", "Crane"],
+          ["Bergen", "120", "north"],
+          ["Turku", "340", "south"],
+          ["Gdansk", "560 east"]
+        ],
+        [
+          ["Shift", "Lead"],
+          ["Morning", "Ada"],
+          ["Evening", "Lin"]
+        ]
+      ],
+      "expect": ["TABLES-CHANGED lost=[4x3] gained=[1x2+3x3]"]
+    },
+    {
+      "name": "table-becomes-prose",
+      "changed": true,
+      "why": "The crew table is no table any more.",
+      "tables": [
+        [
+          ["Port", "Tonnes", "Crane"],
+          ["Bergen", "120", "north"],
+          ["Turku", "340", "south"],
+          ["Gdansk", "560", "east"]
+        ]
+      ],
+      "expect": ["TABLES-CHANGED count=2->1 lost=[3x2]"]
+    },
+    {
+      "name": "table-splits",
+      "changed": true,
+      "why": "The cargo table is two tables. Every row is whole.",
+      "tables": [
+        [
+          ["Port", "Tonnes", "Crane"],
+          ["Bergen", "120", "north"]
+        ],
+        [
+          ["Turku", "340", "south"],
+          ["Gdansk", "560", "east"]
+        ],
+        [
+          ["Shift", "Lead"],
+          ["Morning", "Ada"],
+          ["Evening", "Lin"]
+        ]
+      ],
+      "expect": ["TABLES-CHANGED count=2->3 lost=[4x3] gained=[2x3, 2x3]"]
+    },
+    {
+      "name": "heading-level",
+      "changed": true,
+      "why": "The heading of the shifts is no longer below the one of the crew.",
+      "replace": [["### Shifts", "## Shifts"]],
+      "expect": ["HEADINGS-CHANGED level=[\"Shifts\" 3->2]"]
+    },
+    {
+      "name": "heading-becomes-prose",
+      "changed": true,
+      "why": "The heading of the crew is a paragraph.",
+      "replace": [["## Crew", "Crew"]],
+      "expect": ["HEADINGS-CHANGED count=5->4 lost=[\"Crew\" level 2]"]
+    },
+    {
+      "name": "prose-becomes-heading",
+      "changed": true,
+      "why": "The first paragraph is a heading.",
+      "replace": [["The harbour office wrote", "## The harbour office wrote"]],
+      "expect": ["HEADINGS-CHANGED count=5->6 gained=[\"The harbour office wrote this page.\" level 2]"]
+    },
+    {
+      "name": "heading-text",
+      "changed": true,
+      "why": "The heading of the cargo takes in more text.",
+      "replace": [["## Cargo", "## Cargo by port"]],
+      "expect": ["HEADINGS-CHANGED lost=[\"Cargo\" level 2] gained=[\"Cargo by port\" level 2]"]
+    },
+    {
+      "name": "same",
+      "changed": false,
+      "why": "Nothing changed.",
+      "expect": []
+    },
+    {
+      "name": "prose-changes",
+      "changed": false,
+      "why": "Only a paragraph gained words.",
+      "replace": [["wrote this page.", "wrote this page in May."]],
+      "expect": []
+    },
+    {
+      "name": "emphasis",
+      "changed": false,
+      "why": "The words of the heading and its level are the same.",
+      "replace": [["## Crew", "## **Crew**"]],
+      "expect": []
+    },
+    {
+      "name": "comment-in-code",
+      "changed": false,
+      "why": "A hash sign in fenced code opens a comment, not a heading.",
+      "replace": [["# count the ships", "## count the ships"]],
+      "expect": []
+    },
+    {
+      "name": "tables-change-places",
+      "changed": false,
+      "why": "Both tables are whole. The order report covers their place.",
+      "tables": [
+        [
+          ["Shift", "Lead"],
+          ["Morning", "Ada"],
+          ["Evening", "Lin"]
+        ],
+        [
+          ["Port", "Tonnes", "Crane"],
+          ["Bergen", "120", "north"],
+          ["Turku", "340", "south"],
+          ["Gdansk", "560", "east"]
+        ]
+      ],
+      "expect": []
+    },
+    {
+      "name": "columns-change-places",
+      "changed": false,
+      "why": "The words of each row are the same, and so is the shape. A known limit of the report.",
+      "tables": [
+        [
+          ["Port", "Crane", "Tonnes"],
+          ["Bergen", "north", "120"],
+          ["Turku", "south", "340"],
+          ["Gdansk", "east", "560"]
+        ],
+        [
+          ["Shift", "Lead"],
+          ["Morning", "Ada"],
+          ["Evening", "Lin"]
+        ]
+      ],
+      "expect": []
+    }
+  ]
+}

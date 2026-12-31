@@ -529,6 +529,102 @@ fn assert_real_cjk_glyph(actual: &RenderedImage) {
     );
 }
 
+/// A `Symbol` font without an embedded program, coded as the page of #5998: A, B and C are the
+/// three pieces of a tall left parenthesis, D is a letter, E is a combining
+/// macron, and every code is 600 units wide.
+fn symbol_bracket_font(base_font: &str) -> String {
+    let widths = "600 ".repeat(256);
+    format!(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /{base_font} /FirstChar 0 /LastChar 255 /Widths [{widths}] \
+         /Encoding << /Type /Encoding /Differences [65 /parenlefttp /parenleftex /parenleftbt /D /uni0304] >> >>"
+    )
+}
+
+/// A machine whose serif font maps letters but none of the bracket pieces.
+fn database_without_bracket_pieces() -> Arc<fontdb::Database> {
+    use skrifa::MetadataProvider;
+
+    const STANDARD_SYMBOLS: &[u8] = include_bytes!("../../tests/fixtures/fonts/StandardSymbolsPS.otf");
+    let charmap = skrifa::FontRef::new(STANDARD_SYMBOLS)
+        .expect("parse Standard Symbols PS")
+        .charmap();
+    for piece in ['\u{239B}', '\u{239C}', '\u{239D}'] {
+        assert!(charmap.map(piece).is_none(), "the substitute must lack {piece:?}");
+    }
+    let mut db = fontdb::Database::new();
+    db.load_font_data(STANDARD_SYMBOLS.to_vec());
+    db.set_serif_family("Standard Symbols PS");
+    Arc::new(db)
+}
+
+/// #5998: a machine without a `Symbol` font gives a substitute that has no bracket pieces. Each
+/// piece draws in its own cell with the bundled face, regular or bold, and not as a blank.
+#[test]
+fn characters_missing_from_a_substitute_font_draw_with_the_bundled_face() {
+    let db = database_without_bracket_pieces();
+    let renders = ["FDXEPR+Symbol", "FDXEPR+Symbol,Bold"].map(|base_font| {
+        let doc = run_pdf(&symbol_bracket_font(base_font), b"ABC");
+        let actual = render_with_database(&doc, db.clone());
+        for cell in 0..3 {
+            let left = 10.0 + cell as f32 * 14.4;
+            let columns = left as usize..(left + 14.4) as usize;
+            let ink = actual
+                .data
+                .as_chunks::<{ 400 * 4 }>()
+                .0
+                .iter()
+                .flat_map(|row| &row.as_chunks::<4>().0[columns.clone()])
+                .filter(|pixel| has_ink(pixel))
+                .count();
+            assert!(ink > 0, "{base_font}: bracket piece {cell} is blank");
+        }
+        assert!(
+            actual.data == render_without_system_fonts(&doc).data,
+            "{base_font}: the pieces have the outlines and positions of the bundled face"
+        );
+        actual
+    });
+    assert!(renders[0].data != renders[1].data, "a bold font takes the bold face");
+}
+
+/// The bundled face draws only the character the substitute lacks: the text around it keeps the
+/// substitute's glyphs and positions.
+#[test]
+fn a_bundled_fallback_character_leaves_the_rest_of_its_run_in_the_substitute() {
+    let db = database_without_bracket_pieces();
+    let font = symbol_bracket_font("Symbol");
+    let with_piece = render_with_database(&run_pdf(&font, b"DADD"), db.clone());
+    let with_space = render_with_database(&run_pdf(&font, b"D DD"), db);
+    let changed = differing_columns(&with_piece, &with_space);
+    let (first, last) = (changed.first().expect("the piece draws"), changed.last().unwrap());
+    assert!(
+        *first >= 24 && *last < 39,
+        "only the cell of the piece changes: {changed:?}"
+    );
+    let bundled = render_without_system_fonts(&run_pdf(&font, b"D DD"));
+    assert!(with_space.data != bundled.data, "the letters come from the substitute");
+}
+
+/// A combining mark shares the shaping cluster of its letter. When the substitute has the letter
+/// but not the mark, the letter is not drawn a second time in place of the mark.
+#[test]
+fn a_missing_combining_mark_does_not_repeat_its_letter() {
+    let db = database_without_bracket_pieces();
+    let font = symbol_bracket_font("Symbol");
+    let marked = run_pdf(&font, b"DE");
+    let text: String = marked
+        .extract_chars(0)
+        .unwrap()
+        .iter()
+        .map(|glyph| glyph.char)
+        .collect();
+    assert_eq!(text, "D\u{304}");
+    let marked = render_with_database(&marked, db.clone());
+    let letter = render_with_database(&run_pdf(&font, b"D"), db);
+    assert!(ink_count(&letter) > 0, "the letter draws");
+    assert_eq!(differing_columns(&marked, &letter), Vec::<usize>::new());
+}
+
 const MIXED_FALLBACK_CASE: &str = "XBERG_LATIN_CJK_FALLBACK_CHILD_2510";
 const PROVIDED_FONT_CASE: &str = "XBERG_PROVIDED_LATIN_FONT_CHILD_2510";
 

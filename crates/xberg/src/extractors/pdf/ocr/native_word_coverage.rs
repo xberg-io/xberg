@@ -10,7 +10,7 @@ use crate::ocr_metadata_keys::{
 use crate::types::internal::InternalDocument;
 use crate::types::metadata_keys::PSM;
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel};
-use xberg_native_pdf::{PdfDocument, geometry::Rect};
+use xberg_native_pdf::{PdfDocument, geometry::Rect, rendering::MarginTextInkMask};
 
 /// Compare the source's glyph-derived words against the actual Tesseract result iterator before
 /// the backend's dictionary filtering. Neither reflowed lines nor approximate block subdivisions
@@ -68,33 +68,14 @@ struct NativeWordInk {
     line_index: usize,
 }
 
-enum WordInkRasters {
-    Weighted(xberg_native_pdf::rendering::TextInkRasters),
-    Margin(xberg_native_pdf::rendering::MarginTextInkMask),
-}
-
-impl WordInkRasters {
-    fn dimensions(&self) -> (u32, u32) {
-        match self {
-            Self::Weighted(rasters) => (rasters.width, rasters.height),
-            Self::Margin(mask) => (mask.width, mask.height),
-        }
-    }
-
-    fn visible(&self, placed: &LineBox, media: Rect, scale: f32) -> bool {
-        match self {
-            Self::Weighted(rasters) => glyph_ink_in(rasters, placed, media, scale),
-            Self::Margin(mask) => {
-                let width = mask.width as usize;
-                let (columns, mut rows) = pixel_window(mask.width, mask.height, placed, media, scale);
-                !columns.is_empty()
-                    && rows.any(|row| {
-                        let at = row * width;
-                        mask.changed[at + columns.start..at + columns.end].contains(&1)
-                    })
-            }
-        }
-    }
+fn color_mask_has_glyph_ink(mask: &MarginTextInkMask, placed: &LineBox, media: Rect, scale: f32) -> bool {
+    let width = mask.width as usize;
+    let (columns, mut rows) = pixel_window(mask.width, mask.height, placed, media, scale);
+    !columns.is_empty()
+        && rows.any(|row| {
+            let at = row * width;
+            mask.changed[at + columns.start..at + columns.end].contains(&1)
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -167,31 +148,27 @@ fn native_word_ink(
     if words.is_empty() || cancelled() {
         return None;
     }
-    let rasters = if margin_proof {
-        WordInkRasters::Margin(
-            xberg_native_pdf::rendering::render_margin_text_ink_rasters(
-                pdf,
-                page_index,
-                INK_PROOF_DPI,
-                max_working_bytes,
-                cancelled,
-            )
-            .ok()??,
+    let mask = if margin_proof {
+        xberg_native_pdf::rendering::render_margin_text_ink_rasters(
+            pdf,
+            page_index,
+            INK_PROOF_DPI,
+            max_working_bytes,
+            cancelled,
         )
     } else {
-        WordInkRasters::Weighted(
-            xberg_native_pdf::rendering::render_text_ink_rasters(
-                pdf,
-                page_index,
-                INK_PROOF_DPI,
-                max_working_bytes,
-                cancelled,
-            )
-            .ok()??,
+        xberg_native_pdf::rendering::render_covered_layer_text_ink_mask(
+            pdf,
+            page_index,
+            INK_PROOF_DPI,
+            max_working_bytes,
+            MIN_VISIBLE_CONTRAST,
+            cancelled,
         )
-    };
+    }
+    .ok()??;
     let scale = INK_PROOF_DPI as f32 / 72.0;
-    let (width, height) = rasters.dimensions();
+    let (width, height) = (mask.width, mask.height);
     if margin_proof
         && words.iter().any(|(_, _, placed, _)| {
             let (columns, rows) = pixel_window(width, height, placed, media, scale);
@@ -206,7 +183,7 @@ fn native_word_ink(
         .map(|(line_index, text, placed, white)| {
             let weight = text.chars().filter(|c| c.is_alphanumeric()).count()
                 + text.matches(super::super::unmapped_glyphs::is_lost_glyph).count();
-            let visible = rasters.visible(&placed, media, scale);
+            let visible = color_mask_has_glyph_ink(&mask, &placed, media, scale);
             let white_candidate = white && !visible;
             needs_alternate |= white_candidate;
             NativeWordInk {
@@ -219,7 +196,7 @@ fn native_word_ink(
         })
         .collect();
     // The alternate pair gets the same workspace cap after dropping the ordinary masks.
-    drop(rasters);
+    drop(mask);
     if needs_alternate {
         use xberg_native_pdf::rendering::render_margin_text_ink_rasters_on_background;
         let alternate = render_margin_text_ink_rasters_on_background(
@@ -231,17 +208,16 @@ fn native_word_ink(
             cancelled,
         )
         .ok()
-        .flatten()
-        .map(WordInkRasters::Margin);
+        .flatten();
         if cancelled() {
             return None;
         }
-        let alternate = alternate.filter(|alternate| alternate.dimensions() == (width, height));
+        let alternate = alternate.filter(|alternate| (alternate.width, alternate.height) == (width, height));
         for word in &mut words {
             word.kept_white = word.kept_white
                 && alternate
                     .as_ref()
-                    .is_some_and(|alternate| alternate.visible(&word.placed, media, scale));
+                    .is_some_and(|alternate| color_mask_has_glyph_ink(alternate, &word.placed, media, scale));
             word.visible |= word.kept_white;
         }
     }
@@ -375,7 +351,7 @@ pub(super) struct InkProofLimits<'a> {
     pub(super) cancelled: &'a dyn Fn() -> bool,
 }
 
-/// Luminance difference, on a 0-255 scale, that makes a pixel visibly differ from its surround.
+/// Minimum contrast on a 0-255 scale: RGB channels for covered-layer evidence, luminance for read ownership.
 const MIN_VISIBLE_CONTRAST: u8 = 51;
 /// The share of native words the read must show at their own place. The read judges the native
 /// layer only where it is reliable: Tesseract misreads a few percent of the words of a clean
