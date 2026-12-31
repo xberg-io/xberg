@@ -4,10 +4,11 @@
 //! renditions the app made for itself. `Index/Metadata.iwa` maps a data identifier to each file,
 //! and media objects refer to those identifiers. Only a file named by a media object that the
 //! document places becomes a child: each object's archive header lists the objects it holds, and
-//! those lists lead from the document object to everything placed in it. A later record of an
-//! object replaces an earlier one. A merge patch changes only some fields and cannot be applied
-//! without the full schema, so a placement that depends on a patched object is left out with a
-//! warning. ~keep
+//! those lists lead from the document object to everything placed in it, except through a theme or
+//! a template slide. A later record of an object replaces an earlier one of the same type. A merge
+//! patch changes only some fields and cannot be applied without the full schema, and a later record
+//! of another type leaves open whether the earlier one still counts, so a placement that depends on
+//! either is left out with a warning. ~keep
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +18,7 @@ use crate::core::diagnostics::push_warning;
 use crate::error::XbergError;
 use crate::extractors::iwork::keynote::natural_path_order;
 use crate::extractors::iwork::numbers::{
-    IwaMessageInfo, checked_end, field_bytes, field_varint, parse_iwa_segment_header, parse_proto_fields,
+    checked_end, field_bytes, field_varint, iwa_message_references, parse_iwa_segment_header, parse_proto_fields,
     reference_identifier,
 };
 use crate::extractors::iwork::{
@@ -63,6 +64,19 @@ fn file_fields(app: IworkApp, object_type: u32) -> &'static [u32] {
     }
 }
 
+/// The fields of an object that lead to its theme or template, which are no part of the document.
+fn template_fields(app: IworkApp, identifier: u64, object_type: u32) -> &'static [u32] {
+    match (app, object_type) {
+        // KN.ShowArchive: theme. ~keep
+        (IworkApp::Keynote, 2) => &[2],
+        // KN.SlideArchive: templateSlide. ~keep
+        (IworkApp::Keynote, 5 | 6) => &[17],
+        // TP.DocumentArchive and TN.DocumentArchive: theme. ~keep
+        (IworkApp::Pages | IworkApp::Numbers, _) if identifier == DOCUMENT_IDENTIFIER => &[6],
+        _ => &[],
+    }
+}
+
 /// Where a data identifier leads.
 enum DataFile {
     /// A member of the package.
@@ -91,9 +105,12 @@ pub(super) async fn attach_children(
     }
     let limits = config.security_limits.clone().unwrap_or_default();
     let warnings = &mut doc.processing_warnings;
-    let mut archive = open_iwork_zip(content, &limits)?;
-    let mut paths = match referenced_files(&mut archive, app, &limits, config, warnings) {
-        Ok(paths) => paths,
+    let found = open_iwork_zip(content, &limits).and_then(|mut archive| {
+        let paths = referenced_files(&mut archive, app, &limits, config, warnings)?;
+        Ok((archive, paths))
+    });
+    let (mut archive, mut paths) = match found {
+        Ok(found) => found,
         Err(XbergError::Cancelled) => return Err(XbergError::Cancelled),
         Err(error) => {
             push_warning(
@@ -126,7 +143,7 @@ pub(super) async fn attach_children(
         let Some((bytes, mime_type)) = read_file(&mut archive, &path, &limits, &child_config, warnings) else {
             continue;
         };
-        match crate::core::extractor::extract_bytes(&bytes, &mime_type, &child_config).await {
+        match Box::pin(crate::core::extractor::extract_bytes(&bytes, &mime_type, &child_config)).await {
             Err(XbergError::Cancelled) => return Err(XbergError::Cancelled),
             Err(error) => push_warning(
                 warnings,
@@ -244,7 +261,20 @@ struct Record<'a> {
     identifier: u64,
     /// Whether messages of type 0 are merge patches to the others.
     should_merge: bool,
-    messages: Vec<(IwaMessageInfo, &'a [u8])>,
+    messages: Vec<RecordMessage<'a>>,
+}
+
+struct RecordMessage<'a> {
+    object_type: u32,
+    /// The objects this one holds, from the archive header.
+    held: Vec<u64>,
+    payload: &'a [u8],
+}
+
+impl Record<'_> {
+    fn is_patch(&self, message: &RecordMessage<'_>) -> bool {
+        self.should_merge && message.object_type == 0
+    }
 }
 
 /// The objects of a document by identifier, as far as they matter for finding placed files.
@@ -258,13 +288,17 @@ struct Object {
     position: usize,
     /// The last complete message of each type.
     messages: Vec<Message>,
-    /// The objects that merge patches to this one refer to, if it has any patch.
-    patched: Option<Vec<u64>>,
+    /// The objects that merge patches to this one refer to.
+    patched: Vec<u64>,
+    /// Whether a merge patch or a change of type leaves open what the object is now.
+    uncertain: bool,
 }
 
 struct Message {
     object_type: u32,
     held: Vec<u64>,
+    /// The theme or template slide of the object.
+    templates: Vec<u64>,
     /// For a media object, the data identifiers in each of its file fields.
     media: Option<Vec<Vec<u64>>>,
 }
@@ -281,7 +315,7 @@ struct Found {
     paths: Vec<String>,
     /// How many files the package does not hold.
     absent: usize,
-    /// How many media objects may be placed or not, depending on a merge patch.
+    /// How many media objects may be placed or not, depending on edits.
     unresolved: usize,
 }
 
@@ -292,49 +326,61 @@ impl Objects {
             position,
             ..Default::default()
         });
-        let is_patch = |message: &IwaMessageInfo| record.should_merge && message.object_type == 0;
-        if record.messages.iter().any(|(message, _)| !is_patch(message)) {
-            object.messages.clear();
-            object.patched = None;
+        let is_complete = |message: &&RecordMessage<'_>| !record.is_patch(message);
+        let types: Vec<u32> = record
+            .messages
+            .iter()
+            .filter(is_complete)
+            .map(|message| message.object_type)
+            .collect();
+        if !types.is_empty() {
+            object.messages.retain(|earlier| !types.contains(&earlier.object_type));
+            object.patched.clear();
+            object.uncertain = !object.messages.is_empty();
         }
-        for (message, payload) in record.messages {
-            if is_patch(&message) {
-                object.patched.get_or_insert_default().extend(message.object_references);
+        for message in &record.messages {
+            if record.is_patch(message) {
+                object.patched.extend(&message.held);
+                object.uncertain = true;
                 continue;
             }
             let alternatives = file_fields(app, message.object_type);
-            let media = if alternatives.is_empty() {
-                None
+            let template_fields = template_fields(app, record.identifier, message.object_type);
+            let fields = if alternatives.is_empty() && template_fields.is_empty() {
+                Vec::new()
             } else {
-                let fields = parse_proto_fields(payload, budget)?;
-                let named = |number: &u32| field_bytes(&fields, *number).filter_map(reference_identifier).collect();
-                Some(alternatives.iter().map(named).collect())
+                parse_proto_fields(message.payload, budget)?
             };
+            let named =
+                |number: &u32| -> Vec<u64> { field_bytes(&fields, *number).filter_map(reference_identifier).collect() };
             object
                 .messages
                 .retain(|earlier| earlier.object_type != message.object_type);
             object.messages.push(Message {
                 object_type: message.object_type,
-                held: message.object_references,
-                media,
+                held: message.held.clone(),
+                templates: template_fields.iter().flat_map(named).collect(),
+                media: (!alternatives.is_empty()).then(|| alternatives.iter().map(named).collect()),
             });
         }
         Ok(())
     }
 
     /// The identifiers of every object the document holds, directly or through other objects.
-    /// What a patched object holds is not certain, so it counts only when `with_patched` is set.
-    fn placed(&self, with_patched: bool, budget: &mut SecurityBudget) -> Result<HashSet<u64>> {
+    /// What an uncertain object holds counts only when `with_uncertain` is set.
+    fn placed(&self, with_uncertain: bool, budget: &mut SecurityBudget) -> Result<HashSet<u64>> {
+        let messages = self.0.values().flat_map(|object| &object.messages);
+        let templates: HashSet<u64> = messages.flat_map(|message| &message.templates).copied().collect();
         let mut placed = HashSet::from([DOCUMENT_IDENTIFIER]);
         let mut pending = vec![DOCUMENT_IDENTIFIER];
         while let Some(object) = pending.pop().map(|identifier| self.0.get(&identifier)) {
-            let Some(object) = object.filter(|object| with_patched || object.patched.is_none()) else {
+            let Some(object) = object.filter(|object| with_uncertain || !object.uncertain) else {
                 continue;
             };
             let held = object.messages.iter().flat_map(|message| &message.held);
-            for identifier in held.chain(object.patched.iter().flatten()) {
+            for identifier in held.chain(&object.patched) {
                 budget.step()?;
-                if placed.insert(*identifier) {
+                if !templates.contains(identifier) && placed.insert(*identifier) {
                     pending.push(*identifier);
                 }
             }
@@ -357,7 +403,7 @@ impl Objects {
         media.sort_by_key(|(_, object)| object.position);
         let (certain, unresolved): (Vec<_>, Vec<_>) = media
             .into_iter()
-            .partition(|(identifier, object)| object.patched.is_none() && placed.contains(identifier));
+            .partition(|(identifier, object)| !object.uncertain && placed.contains(identifier));
         let mut found = Found {
             unresolved: unresolved.len(),
             ..Default::default()
@@ -412,13 +458,19 @@ fn package_files(
 ) -> Result<HashMap<u64, DataFile>> {
     let mut files = HashMap::new();
     for_each_record(metadata, budget, |record, budget| {
-        let mut entries = Vec::new();
-        for (message, payload) in &record.messages {
-            if message.object_type == PACKAGE_METADATA_TYPE {
-                let package = parse_proto_fields(payload, budget)?;
-                entries.extend(field_bytes(&package, field::PACKAGE_DATA));
-            }
+        if record.messages.iter().any(|message| record.is_patch(message)) {
+            return Err(XbergError::parsing(
+                "the list of files holds edits that Xberg cannot apply",
+            ));
         }
+        let is_list = |message: &&RecordMessage<'_>| message.object_type == PACKAGE_METADATA_TYPE;
+        let Some(list) = record.messages.iter().rfind(is_list) else {
+            return Ok(());
+        };
+        // A later list replaces an earlier one, so a file it leaves out is gone. ~keep
+        files.clear();
+        let package = parse_proto_fields(list.payload, budget)?;
+        let entries = field_bytes(&package, field::PACKAGE_DATA);
         for data in entries {
             let info = parse_proto_fields(data, budget)?;
             let Some(identifier) = field_varint(&info, field::DATA_IDENTIFIER) else {
@@ -457,11 +509,16 @@ fn for_each_record(
     let mut position = 0usize;
     while position < data.len() {
         budget.step()?;
+        let references = iwa_message_references(data, position, budget)?;
         let (identifier, should_merge, infos) = parse_iwa_segment_header(data, &mut position, budget)?;
         let mut messages = Vec::with_capacity(infos.len());
-        for info in infos {
+        for (info, held) in infos.into_iter().zip(references) {
             let end = checked_end(position, info.payload_length, data.len(), "IWA object payload")?;
-            messages.push((info, &data[position..end]));
+            messages.push(RecordMessage {
+                object_type: info.object_type,
+                held,
+                payload: &data[position..end],
+            });
             position = end;
         }
         let record = Record {

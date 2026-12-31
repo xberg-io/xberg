@@ -248,6 +248,155 @@ async fn only_the_last_record_of_an_edited_object_counts() {
 }
 
 #[tokio::test]
+async fn a_later_record_of_another_type_leaves_a_placement_open() {
+    let root = archive(&(1, 1, vec![11, 10], Vec::new()), None);
+    let group = |object_type, held| archive(&(10, object_type, held, Vec::new()), None);
+
+    // Nothing tells whether the group still holds the second image. ~keep
+    let doc = edited(&[root.clone(), group(3008, vec![12]), group(3009, vec![13])]).await;
+    assert_eq!(paths(&doc), ["Data/one.txt"]);
+    assert_eq!(
+        warnings(&doc),
+        ["Skipped 2 media object(s): the document holds edits to their placement that Xberg cannot apply"]
+    );
+
+    // One record may hold an object as several types, and each of them counts. ~keep
+    let as_both = |held: [u64; 2]| {
+        let message =
+            |object_type: u64, held: u64| bytes(2, &[number(1, object_type), number(3, 0), number(5, held)].concat());
+        let header = [number(1, 10), message(3008, held[0]), message(3009, held[1])].concat();
+        [varint(header.len() as u64), header].concat()
+    };
+    let doc = edited(&[root, group(3008, vec![11]), as_both([12, 13])]).await;
+    assert_eq!(paths(&doc), ["Data/one.txt", "Data/two.txt", "Data/three.txt"]);
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+}
+
+#[tokio::test]
+async fn a_theme_or_template_slide_in_an_ordinary_member_places_nothing() {
+    let reference = |field, identifier| data_ref(field, identifier);
+    let doc = edited(&[
+        archive(&(1, 1, vec![2], reference(2, 2)), None),
+        archive(&(2, 2, vec![3, 5], reference(2, 3)), None),
+        // The theme holds an image, and so does the template of the slide. ~keep
+        archive(&(3, 10, vec![12], Vec::new()), None),
+        archive(&(5, 5, vec![11, 6], reference(17, 6)), None),
+        archive(&(6, 5, vec![13], Vec::new()), None),
+    ])
+    .await;
+    assert_eq!(paths(&doc), ["Data/one.txt"]);
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+
+    for app in [IworkApp::Pages, IworkApp::Numbers] {
+        let content = package(&[
+            (
+                "Index/Document.iwa",
+                &iwa(&[
+                    (1, 1, vec![3, 11], reference(6, 3)),
+                    (3, 7, vec![12], Vec::new()),
+                    (11, 3005, Vec::new(), data_ref(11, 1)),
+                    (12, 3005, Vec::new(), data_ref(11, 2)),
+                ]),
+            ),
+            ("Index/Metadata.iwa", &metadata(&["placed.txt", "theme.txt"])),
+            ("Data/placed.txt", b"A placed file"),
+            ("Data/theme.txt", b"A file of the theme"),
+        ]);
+        let doc = attach(&content, app, &ExtractionConfig::default()).await.unwrap();
+        assert_eq!(paths(&doc), ["Data/placed.txt"]);
+        assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+    }
+}
+
+#[tokio::test]
+async fn the_last_list_of_files_replaces_earlier_ones() {
+    let list = |files: &[(u64, &str)]| -> Object {
+        let entries = files
+            .iter()
+            .flat_map(|(identifier, name)| bytes(4, &[number(1, *identifier), bytes(4, name.as_bytes())].concat()))
+            .collect();
+        (9, PACKAGE_METADATA_TYPE, Vec::new(), entries)
+    };
+    let first = list(&[(1, "old.txt"), (2, "gone.txt")]);
+    let content = |lists: &[u8]| {
+        package(&[
+            (
+                "Index/Document.iwa",
+                &document(&[(3005, data_ref(11, 1)), (3005, data_ref(11, 2))]),
+            ),
+            ("Index/Metadata.iwa", &block(lists)),
+            ("Data/old.txt", b"Replaced"),
+            ("Data/new.txt", b"Current"),
+            ("Data/gone.txt", b"No longer listed"),
+        ])
+    };
+
+    let replaced = [archive(&first, None), archive(&list(&[(1, "new.txt")]), None)].concat();
+    let doc = attach(&content(&replaced), IworkApp::Pages, &ExtractionConfig::default())
+        .await
+        .unwrap();
+    assert_eq!(paths(&doc), ["Data/new.txt"]);
+    assert_eq!(
+        warnings(&doc),
+        ["Skipped 1 embedded file reference(s): the package does not hold the file"]
+    );
+
+    let patched = archive(&first, Some((&[], &list(&[(1, "new.txt")]).3)));
+    let doc = attach(&content(&patched), IworkApp::Pages, &ExtractionConfig::default())
+        .await
+        .unwrap();
+    assert!(doc.children.is_none());
+    assert!(
+        matches!(warnings(&doc)[..], [message] if message.starts_with("Skipped all embedded files: ")),
+        "{:?}",
+        warnings(&doc)
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_reference_does_not_change_the_parent_text() {
+    // A reference that breaks off, in the header of the body text. ~keep
+    let text = bytes(3, b"The body text");
+    let info = [number(1, 2001), number(3, text.len() as u64), bytes(5, &[0x80])].concat();
+    let header = [number(1, 1), bytes(2, &info)].concat();
+    let broken = package(&[
+        (
+            "Index/Document.iwa",
+            &block(&[varint(header.len() as u64), header, text].concat()),
+        ),
+        ("Index/Metadata.iwa", &metadata(&["one.txt"])),
+        ("Data/one.txt", b"A file"),
+    ]);
+    let mut results = Vec::new();
+    for max_archive_depth in [ExtractionConfig::default().max_archive_depth, 0] {
+        let config = ExtractionConfig {
+            max_archive_depth,
+            use_cache: false,
+            ..Default::default()
+        };
+        let mime_type = "application/x-iwork-pages-sffpages";
+        let document = crate::core::extractor::extract_bytes(&broken, mime_type, &config)
+            .await
+            .unwrap();
+        let warnings = document
+            .processing_warnings
+            .iter()
+            .map(|warning| warning.message.to_string());
+        results.push((document.content, warnings.collect::<Vec<_>>()));
+    }
+    let [(with, warned), (without, silent)] = results.try_into().unwrap();
+    assert!(without.contains("The body text"), "{without}");
+    assert_eq!(with, without);
+    assert!(silent.is_empty(), "{silent:?}");
+    assert!(
+        warned
+            .iter()
+            .any(|message| message.starts_with("Skipped all embedded files: ")),
+        "{warned:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_placement_that_depends_on_a_merge_patch_is_skipped_with_a_warning() {
     let skipped = |count| {
         format!("Skipped {count} media object(s): the document holds edits to their placement that Xberg cannot apply")

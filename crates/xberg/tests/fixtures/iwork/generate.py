@@ -18,7 +18,7 @@ import struct
 import zipfile
 import zlib
 
-PAGES_DOCUMENT, DOCUMENT, SHEET, SHOW, SLIDE_NODE, SLIDE, TEMPLATE_SLIDE = 10000, 1, 2, 2, 4, 5, 6
+PAGES_DOCUMENT, DOCUMENT, SHEET, SHOW, SLIDE_NODE, SLIDE, TEMPLATE_SLIDE, THEME = 10000, 1, 2, 2, 4, 5, 6, 10
 STORAGE, ATTACHMENT, IMAGE = 2001, 2003, 3005
 CALCULATION_ENGINE = 4000
 TABLE_INFO, TABLE_MODEL, TILE, DATA_LIST = 6000, 6001, 6002, 6005
@@ -200,13 +200,19 @@ def numbers():
     )
 
 
+def template_slide(identifier):
+    return [(identifier, TEMPLATE_SLIDE, b"", identifier + 1), (identifier + 1, IMAGE, image(TEMPLATE))]
+
+
 def keynote():
     # The slide text comes first and has two references. The Keynote reader looks for strings
     # without decoding the archive headers, and that is a header it finds its way past.
-    tree = field(3, refs(2, (20, 30)))
+    # The first slide uses a template slide kept beside it. The theme holds another one.
+    show = field(2, ref(3)) + field(3, refs(2, (20, 30)))
     document = iwa(
         (1, DOCUMENT, field(2, ref(2)), 2),
-        (2, SHOW, tree, 20, 30),
+        (2, SHOW, show, 3, 20, 30),
+        (3, THEME, field(2, ref(40)), 40),
         (20, SLIDE_NODE, field(2, ref(21)), 21),
         (30, SLIDE_NODE, field(2, ref(11)), 11),
     )
@@ -215,9 +221,9 @@ def keynote():
         "Keynote",
         [
             ("Index/Document.iwa", document),
-            ("Index/Slide-1.iwa", iwa(text, (21, SLIDE, b"", 22, 40))),
+            ("Index/Slide-1.iwa", iwa(text, (21, SLIDE, field(17, ref(45)), 22, 45), *template_slide(45))),
             ("Index/Slide-2.iwa", iwa((11, SLIDE, refs(7, PLACED_IMAGES), *PLACED_IMAGES), *images())),
-            ("Index/TemplateSlide-3.iwa", iwa((40, TEMPLATE_SLIDE, b"", 41), (41, IMAGE, image(TEMPLATE)))),
+            ("Index/TemplateSlide-3.iwa", iwa(*template_slide(40))),
         ],
         template=True,
     )

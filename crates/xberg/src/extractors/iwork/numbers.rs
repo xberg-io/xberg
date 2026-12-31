@@ -215,12 +215,10 @@ pub(super) struct ProtoField<'a> {
     value: ProtoValue<'a>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct IwaMessageInfo {
     pub(super) object_type: u32,
     pub(super) payload_length: u64,
-    /// The objects this one owns or places. References back to a parent are not listed.
-    pub(super) object_references: Vec<u64>,
     base_index: Option<usize>,
 }
 
@@ -501,6 +499,26 @@ pub(super) fn parse_iwa_segment_header(
     Ok((identifier, should_merge, message_infos))
 }
 
+/// The objects that each message of the archive at `position` owns or places. References back to a
+/// parent are not listed. Reading text does not need them, so they are not a part of the header
+/// that [`parse_iwa_segment_header`] returns, and cannot make that fail.
+pub(super) fn iwa_message_references(
+    data: &[u8],
+    position: usize,
+    budget: &mut SecurityBudget,
+) -> Result<Vec<Vec<u64>>> {
+    let (header_length, prefix_length) = read_varint_at(data, position)?;
+    let start = position + prefix_length;
+    let end = checked_end(start, header_length, data.len(), "IWA archive header")?;
+    let header_fields = parse_proto_fields(&data[start..end], budget)?;
+    field_bytes(&header_fields, field::ARCHIVE_MESSAGE_INFO)
+        .map(|message| {
+            let message_fields = parse_proto_fields(message, budget)?;
+            field_varints(&message_fields, field::MESSAGE_OBJECT_REFERENCE, budget)
+        })
+        .collect()
+}
+
 fn parse_iwa_message_infos(fields: &[ProtoField<'_>], budget: &mut SecurityBudget) -> Result<Vec<IwaMessageInfo>> {
     field_bytes(fields, field::ARCHIVE_MESSAGE_INFO)
         .map(|message| {
@@ -514,7 +532,6 @@ fn parse_iwa_message_infos(fields: &[ProtoField<'_>], budget: &mut SecurityBudge
             Ok(IwaMessageInfo {
                 object_type,
                 payload_length,
-                object_references: field_varints(&message_fields, field::MESSAGE_OBJECT_REFERENCE, budget)?,
                 base_index,
             })
         })
