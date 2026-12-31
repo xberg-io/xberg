@@ -1,59 +1,248 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  display-math-green:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6067-formula-reexport-full' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact signed regression and corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=48ef19df0df51799049b18bb4ecce26f63176aa9
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = ce486a40ec6e2029afc3e3c7f503fc48666b0dfb
+          test "$(git rev-parse "$product:crates/xberg/tests/pdf_ocr_display_math_6067.rs")" = b8f5c75429b788f0f69b2dbe85be0010db473629
+          test "$(git rev-parse "HEAD:crates/xberg/tests/pdf_ocr_display_math_6067.rs")" = a65ad72e9920d23d3637d14416ba9878f3517671
+          diff -u <(git diff --name-only "$product" HEAD) - <<'EXPECTED'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/tests/pdf_ocr_display_math_6067.rs
+          EXPECTED
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-display-math-green
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/regression_pages/gutenberg-38769-p74.pdf
+
+      - name: Verify the fixture and stage pinned model data
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 8843c419ae6e36aa019af4b6a1155bf798fd589463df572b188f88bc402f6b77 \
+            test_documents/pdf/regression_pages/gutenberg-38769-p74.pdf | sha256sum --check
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          tessdata="$RUNNER_TEMP/xberg-focused-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Compile the two test targets and report safe diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          diagnostic_dir="$(mktemp -d "$RUNNER_TEMP/6067-compile.XXXXXX")"
+          trap 'rm -rf -- "$diagnostic_dir"' EXIT
+          export PROOF_COMPILE_DIR="$diagnostic_dir"
+          status=0
+          cargo test --locked -p xberg --features pdf,ocr,layout-detection,bundle-tessdata-eng \
+            --lib --test pdf_ocr_display_math_6067 --no-run --message-format=json \
+            > "$diagnostic_dir/cargo.jsonl" 2> "$diagnostic_dir/cargo.stderr" || status=$?
+          PROOF_COMPILE_STATUS="$status" python3 - <<'PYCODE'
+          import collections
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          directory = Path(os.environ["PROOF_COMPILE_DIR"])
+          status = int(os.environ["PROOF_COMPILE_STATUS"])
+          root = Path.cwd()
+          target_counts = collections.Counter()
+          errors = collections.Counter()
+          build_results = []
+          ignored_events = 0
+
+          def target_kind(event):
+              target = event.get("target", {})
+              name = target.get("name")
+              kinds = target.get("kind", [])
+              source = target.get("src_path", "")
+              if name == "xberg" and "lib" in kinds and source == str(root / "crates/xberg/src/lib.rs"):
+                  return "xberg_lib"
+              if (
+                  name == "pdf_ocr_display_math_6067"
+                  and "test" in kinds
+                  and source == str(root / "crates/xberg/tests/pdf_ocr_display_math_6067.rs")
+              ):
+                  return "display_math_test"
+              return "other"
+
+          def location(message):
+              for span in message.get("spans", []):
+                  if not span.get("is_primary"):
+                      continue
+                  try:
+                      relative = Path(span["file_name"]).resolve().relative_to(root).as_posix()
+                  except (KeyError, OSError, ValueError):
+                      continue
+                  line = span.get("line_start")
+                  if re.fullmatch(r"crates/[a-zA-Z0-9_./-]+\.rs", relative) and type(line) is int and line > 0:
+                      return f"{relative}:{line}"
+              return "unavailable"
+
+          for row in (directory / "cargo.jsonl").open(encoding="utf-8"):
+              try:
+                  event = json.loads(row)
+              except ValueError:
+                  ignored_events += 1
+                  continue
+              reason = event.get("reason")
+              if reason == "compiler-message":
+                  message = event["message"]
+                  if message["level"] not in {"error", "failure-note"}:
+                      continue
+                  code = (message.get("code") or {}).get("code") or ""
+                  if not re.fullmatch(r"E[0-9]{4}|[a-z][a-z0-9_]*(?:::[a-z][a-z0-9_]*)*", code):
+                      code = "unclassified"
+                  errors[(target_kind(event), code, location(message))] += 1
+              elif reason == "compiler-artifact" and event.get("profile", {}).get("test") is True:
+                  target = target_kind(event)
+                  executable = event.get("executable")
+                  if target != "other" and executable and Path(executable).is_file():
+                      target_counts[target] += 1
+              elif reason == "build-finished":
+                  build_results.append(event.get("success") is True)
+
+          stderr = (directory / "cargo.stderr").read_text(encoding="utf-8", errors="replace")
+          categories = {
+              "linker": r"(?m)error: linking with|undefined reference|linker command failed",
+              "build_script": r"(?m)error: failed to run custom build command",
+              "signal": r"(?i)signal: [0-9]+|sigkill|sigsegv",
+              "disk": r"(?i)no space left on device",
+              "memory": r"(?i)out of memory|memory allocation of [0-9]+ bytes failed",
+              "dependency_setup": r"(?m)error: (?:failed to get |failed to download |unable to update |the lock file )",
+              "cargo_compile": r"(?m)^error: could not compile ",
+          }
+          for (target, code, span), count in sorted(errors.items()):
+              print(f"compiler target={target} code={code} location={span} count={count}")
+          print("compile_categories " + " ".join(
+              f"{kind}={int(re.search(pattern, stderr) is not None)}"
+              for kind, pattern in categories.items()
+          ))
+          print(
+              f"compile_exit={status} library_targets={target_counts['xberg_lib']}"
+              f" integration_targets={target_counts['display_math_test']}"
+              f" compiler_diagnostics={sum(errors.values())} non_json_rows={ignored_events}"
+          )
+          if status != 0:
+              raise SystemExit(status)
+          if build_results != [True] or any(target_counts[k] != 1 for k in ("xberg_lib", "display_math_test")):
+              raise SystemExit("Compile-only proof is missing an exact named test binary")
+          PYCODE
+
+      - name: Verify the OCR reconstruction and formula assembly controls
+        id: library
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/display-math-library.txt"
+          status=0
+          cargo test --locked -p xberg --features pdf,ocr,layout-detection,bundle-tessdata-eng --lib -- \
+            heuristically_restructured_ocr_pages \
+            retained_formula_page_rebases_deferred_table_owners_without_plain_text \
+            a_layout_formula_with_a_native_exponent_keeps_its_text \
+            native_display_formula_renders_as_a_block_and_no_sentinel_survives > "$log" 2>&1 || status=$?
+          awk '/^running [0-9]+ tests?$/ || /^test [a-zA-Z0-9_:]+ \.\.\. (ok|FAILED)$/ || /^test result:/ {print}' "$log"
+          printf 'library_exit=%s\n' "$status"
+          for code in E0061 E0277 E0308 E0425 E0432 E0433 E0599 E0603; do
+            if grep -Fq "error[$code]" "$log"; then printf 'compiler_code=%s\n' "$code"; fi
+          done
+          test "$status" -eq 0
+          grep -qE '^test result: ok\. 14 passed; 0 failed; 0 ignored;' "$log"
+          grep -qE '^test [a-zA-Z0-9_:]+::heuristically_restructured_ocr_pages_keep_layout_owned_display_math \.\.\. ok$' "$log"
+          grep -qE '^test [a-zA-Z0-9_:]+::heuristically_restructured_ocr_pages_keep_formulas_and_other_page_headings \.\.\. ok$' "$log"
+          grep -qE '^test [a-zA-Z0-9_:]+::retained_formula_page_rebases_deferred_table_owners_without_plain_text \.\.\. ok$' "$log"
+
+      - name: Verify five real display blocks on the exact public fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=forced_ocr_markdown_preserves_five_display_equations_from_layout
+          log="$RUNNER_TEMP/display-math-green.txt"
+          status=0
+          cargo test --locked -p xberg --features pdf,ocr,layout-detection,bundle-tessdata-eng \
+            --test pdf_ocr_display_math_6067 -- --exact "$name" --show-output > "$log" 2>&1 || status=$?
+          matched() {
+            if grep "$@" "$log" >/dev/null; then printf 1; else printf 0; fi
+          }
+          collected="$(matched -Fx 'running 1 test')"
+          passed="$(matched -Fx "test $name ... ok")"
+          reason="$(matched -F 'the five detected display formulas must be Markdown math blocks')"
+          empty_block="$(matched -F 'a display math block must contain recognized text')"
+          unclosed="$(matched -F 'unclosed display math block')"
+          compile_failed="$(matched -E '^error: could not compile ')"
+          receipt='^display_math_receipt blocks=[0-9]+ empty_blocks=[0-9]+ unclosed=[01] headings=[0-9]+ math_like_headings=[0-9]+ unwrapped_math_like_lines=[0-9]+ prose_present=[01] method=(ocr|mixed|native|unknown)$'
+          receipt_rows="$(grep -Ec "$receipt" "$log" || true)"
+          grep -E "$receipt" "$log" || true
+          printf 'display_math_receipt_rows=%s\n' "$receipt_rows"
+          printf 'integration_exit=%s collected=%s passed=%s math_assertion=%s empty_block=%s unclosed=%s compile_failed=%s\n' \
+            "$status" "$collected" "$passed" "$reason" "$empty_block" "$unclosed" "$compile_failed"
+          for code in E0061 E0277 E0308 E0425 E0432 E0433 E0599 E0603; do
+            if [ "$(matched -F "error[$code]")" -eq 1 ]; then
+              printf 'compiler_code=%s\n' "$code"
+            fi
+          done
+          test "$status" -eq 0
+          test "$collected$passed" = 11
+          test "$receipt_rows" -eq 1
+          grep -qE '^display_math_receipt blocks=5 empty_blocks=0 unclosed=0 headings=[0-9]+ math_like_headings=0 unwrapped_math_like_lines=[0-9]+ prose_present=1 method=(ocr|mixed)$' "$log"
+          grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          echo 'display_math_product_green=1'
+
+      - name: Require successful library controls
+        if: ${{ !cancelled() }}
+        env:
+          LIBRARY_OUTCOME: ${{ steps.library.outcome }}
+        run: test "$LIBRARY_OUTCOME" = success
