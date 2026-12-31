@@ -11,17 +11,19 @@ use std::io::{Cursor, Read, Seek};
 use ahash::AHashMap;
 use async_trait::async_trait;
 use bytes::Bytes;
+use quick_xml::events::Event;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::package::{Package, optional};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
-use crate::security::{SecurityLimits, TableValidator};
+use crate::security::{DepthValidator, SecurityBudget, SecurityLimits, TableValidator};
 use crate::types::ExtractedImage;
 use crate::types::builder::trim_text_and_annotations;
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
+use crate::utils::xml_utils::EntityReader;
 
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const HWPX_WARNING_SOURCE: &str = "hwpx";
@@ -100,10 +102,10 @@ fn mime_to_format(mime: &str) -> Cow<'static, str> {
 /// A paragraph inside a table is not counted: `unhwp` keeps those in the cell
 /// rather than in the section's block list, so counting them would shift every
 /// later ordinal.
-fn collect_section_formulas<R: Read + Seek>(package: &mut Package<R>) -> Result<AHashMap<usize, Vec<(usize, String)>>> {
-    use crate::utils::xml_utils::EntityReader;
-    use quick_xml::events::Event;
-
+fn collect_section_formulas<R: Read + Seek>(
+    package: &mut Package<R>,
+    budget: &mut SecurityBudget,
+) -> Result<AHashMap<usize, Vec<(usize, String)>>> {
     let mut per_section: AHashMap<usize, Vec<(usize, String)>> = AHashMap::new();
     for (section_index, name) in section_parts(package) {
         let Some(xml) = read_section_xml(package, &name)? else {
@@ -115,25 +117,28 @@ fn collect_section_formulas<R: Read + Seek>(package: &mut Package<R>) -> Result<
         // bare reader emits them as separate events, and an equation script uses
         // `&` as its matrix column separator.
         let mut reader = EntityReader::from_str(&xml);
+        let mut depth = budget.depth.clone();
         let mut paragraph_ordinal = 0usize;
         let mut paragraph_depth = 0usize;
         let mut table_depth = 0usize;
         let mut in_equation = false;
         let mut in_script = false;
         let mut script = String::new();
-        loop {
-            match reader.read_event() {
-                Ok(Event::Start(e)) => match local_name(e.name().as_ref()) {
+        while let Some(event) = read_section_event(&mut reader, budget, &mut depth)? {
+            match event {
+                Event::Start(e) => match local_name(e.name().as_ref()) {
                     "tbl" => table_depth += 1,
                     "p" if table_depth == 0 => paragraph_depth += 1,
                     "equation" | "eqEdit" => in_equation = true,
                     "script" if in_equation => in_script = true,
                     _ => {}
                 },
-                Ok(Event::Text(t)) if in_script => {
-                    script.push_str(&std::borrow::Cow::Borrowed(t.as_ref()));
+                Event::Text(t) if in_script => {
+                    let text: &str = t.as_ref();
+                    budget.account_text(text.len())?;
+                    script.push_str(text);
                 }
-                Ok(Event::End(e)) => match local_name(e.name().as_ref()) {
+                Event::End(e) => match local_name(e.name().as_ref()) {
                     "tbl" => table_depth = table_depth.saturating_sub(1),
                     "p" if table_depth == 0 => {
                         paragraph_depth = paragraph_depth.saturating_sub(1);
@@ -144,14 +149,15 @@ fn collect_section_formulas<R: Read + Seek>(package: &mut Package<R>) -> Result<
                     "script" => in_script = false,
                     "equation" | "eqEdit" => {
                         let latex = unhwp::equation::to_latex(std::mem::take(&mut script).trim());
-                        if !latex.trim().is_empty() {
-                            formulas.push((paragraph_ordinal, latex.trim().to_string()));
+                        let latex = latex.trim();
+                        if !latex.is_empty() {
+                            budget.account_text(latex.len())?;
+                            formulas.push((paragraph_ordinal, latex.to_string()));
                         }
                         in_equation = false;
                     }
                     _ => {}
                 },
-                Ok(Event::Eof) | Err(_) => break,
                 _ => {}
             }
         }
@@ -189,30 +195,53 @@ fn read_section_xml<R: Read + Seek>(package: &mut Package<R>, name: &str) -> Res
     Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
 }
 
+fn read_section_event<'a>(
+    reader: &mut EntityReader<'a>,
+    budget: &mut SecurityBudget,
+    depth: &mut DepthValidator,
+) -> Result<Option<Event<'a>>> {
+    budget.step()?;
+    let Ok(event) = reader.read_event() else {
+        return Ok(None);
+    };
+    match event {
+        Event::Start(_) => depth.push()?,
+        Event::Empty(_) => {
+            depth.push()?;
+            depth.pop();
+        }
+        Event::End(_) => depth.pop(),
+        Event::Eof => return Ok(None),
+        _ => {}
+    }
+    Ok(Some(event))
+}
+
 /// The paragraphs of every `<hp:header>` and `<hp:footer>`, one entry each, in document order.
 ///
 /// `unhwp` reads a header or footer only into `Section::header`/`footer`, which its
 /// HWPX reader never fills: the `<hp:ctrl>` that holds them is skipped. The text is
 /// read from the section XML here instead.
-fn collect_section_furniture<R: Read + Seek>(package: &mut Package<R>) -> Result<Vec<(ContentLayer, Vec<String>)>> {
-    use crate::utils::xml_utils::EntityReader;
-    use quick_xml::events::Event;
-
+fn collect_section_furniture<R: Read + Seek>(
+    package: &mut Package<R>,
+    budget: &mut SecurityBudget,
+) -> Result<Vec<(ContentLayer, Vec<String>)>> {
     let mut found = Vec::new();
     for (_, name) in section_parts(package) {
         let Some(xml) = read_section_xml(package, &name)? else {
             continue;
         };
         let mut reader = EntityReader::from_str(&xml);
+        let mut depth = budget.depth.clone();
         let mut layer: Option<ContentLayer> = None;
         let mut in_text = false;
         // One buffer per open paragraph, so a paragraph nested in a table cell does not run
         // into the text around it.
         let mut open_paragraphs: Vec<String> = Vec::new();
         let mut paragraphs: Vec<String> = Vec::new();
-        loop {
-            match reader.read_event() {
-                Ok(Event::Start(e)) => match local_name(e.name().as_ref()) {
+        while let Some(event) = read_section_event(&mut reader, budget, &mut depth)? {
+            match event {
+                Event::Start(e) => match local_name(e.name().as_ref()) {
                     "header" => layer = Some(ContentLayer::Header),
                     "footer" => layer = Some(ContentLayer::Footer),
                     "p" if layer.is_some() => {
@@ -226,18 +255,14 @@ fn collect_section_furniture<R: Read + Seek>(package: &mut Package<R>) -> Result
                         open_paragraphs.push(String::new());
                     }
                     "t" if layer.is_some() => in_text = true,
-                    "tab" if in_text => open_paragraphs.last_mut().into_iter().for_each(|p| p.push(' ')),
+                    "tab" if in_text => append_furniture_text(&mut open_paragraphs, " ", budget)?,
                     _ => {}
                 },
-                Ok(Event::Empty(e)) if in_text && local_name(e.name().as_ref()) == "tab" => {
-                    open_paragraphs.last_mut().into_iter().for_each(|p| p.push(' '));
+                Event::Empty(e) if in_text && local_name(e.name().as_ref()) == "tab" => {
+                    append_furniture_text(&mut open_paragraphs, " ", budget)?;
                 }
-                Ok(Event::Text(t)) if in_text => {
-                    if let Some(paragraph) = open_paragraphs.last_mut() {
-                        paragraph.push_str(&std::borrow::Cow::Borrowed(t.as_ref()));
-                    }
-                }
-                Ok(Event::End(e)) => match local_name(e.name().as_ref()) {
+                Event::Text(t) if in_text => append_furniture_text(&mut open_paragraphs, t.as_ref(), budget)?,
+                Event::End(e) => match local_name(e.name().as_ref()) {
                     "t" => in_text = false,
                     "p" if layer.is_some() => {
                         let text = open_paragraphs.pop().unwrap_or_default();
@@ -257,12 +282,19 @@ fn collect_section_furniture<R: Read + Seek>(package: &mut Package<R>) -> Result
                     }
                     _ => {}
                 },
-                Ok(Event::Eof) | Err(_) => break,
                 _ => {}
             }
         }
     }
     Ok(found)
+}
+
+fn append_furniture_text(open_paragraphs: &mut [String], text: &str, budget: &mut SecurityBudget) -> Result<()> {
+    if let Some(paragraph) = open_paragraphs.last_mut() {
+        budget.account_text(text.len())?;
+        paragraph.push_str(text);
+    }
+    Ok(())
 }
 
 /// Return the number in a section part's name, so `Contents/section3.xml`
@@ -838,8 +870,9 @@ fn prepare_hwpx(
         zip::ZipArchive::new(cursor).map_err(|e| crate::XbergError::parsing(format!("invalid HWPX zip: {e}")))?;
     let mut package = Package::new(archive, &limits)?;
 
-    let section_formulas = collect_section_formulas(&mut package)?;
-    let furniture = collect_section_furniture(&mut package)?;
+    let mut budget = SecurityBudget::from_config(config);
+    let section_formulas = collect_section_formulas(&mut package, &mut budget)?;
+    let furniture = collect_section_furniture(&mut package, &mut budget)?;
 
     let doc =
         unhwp::parse_bytes(content).map_err(|e| crate::XbergError::parsing(format!("Failed to parse HWPX: {e}")))?;
@@ -942,7 +975,11 @@ mod tests {
     }
 
     fn scan(package: &[u8]) -> AHashMap<usize, Vec<(usize, String)>> {
-        collect_section_formulas(&mut open_package(package)).unwrap()
+        collect_section_formulas(
+            &mut open_package(package),
+            &mut SecurityBudget::from_limits(&Default::default()),
+        )
+        .unwrap()
     }
 
     /// Hangul writes the equation into the run, which `unhwp` skips, so the scan
@@ -1032,7 +1069,7 @@ mod tests {
         };
         let mut package = Package::open(Cursor::new(bytes.as_slice()), &limits).unwrap();
 
-        let error = collect_section_formulas(&mut package).unwrap_err();
+        let error = collect_section_formulas(&mut package, &mut SecurityBudget::from_limits(&limits)).unwrap_err();
 
         assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
     }
@@ -1189,6 +1226,77 @@ mod tests {
         )
     }
 
+    #[test]
+    fn hwpx_budgets_section_scans_before_building_the_document() {
+        use crate::core::config::ContentFilterConfig;
+        use crate::security::SecurityError;
+
+        let section = r#"<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section">
+  <hp:p><hp:run><hp:t>Body</hp:t><hp:equation><hp:script>a OVER b</hp:script></hp:equation></hp:run></hp:p>
+  <hp:p><hp:run><hp:ctrl><hp:header id="1"><hp:subList><hp:p><hp:run><hp:t>Header</hp:t></hp:run></hp:p></hp:subList></hp:header></hp:ctrl></hp:run></hp:p>
+</hs:sec>"#;
+        let manifest = hwpx_manifest(1);
+        let package = hwpx_package(&[("Contents/content.hpf", &manifest), ("Contents/section0.xml", section)]);
+        let config = ExtractionConfig {
+            max_archive_depth: 0,
+            content_filter: Some(ContentFilterConfig {
+                include_headers: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let prepare = |config: &ExtractionConfig| {
+            prepare_hwpx(
+                &package,
+                "application/haansofthwpx",
+                config,
+                &config.child_for_container(),
+            )
+            .map(|(document, _)| document)
+        };
+        let normal = prepare(&config).expect("a normal section should retain body, formula and header");
+        assert!(normal.elements.iter().any(|e| e.text == "Body"));
+        assert!(normal.elements.iter().any(|e| matches!(e.kind, ElementKind::Formula)));
+        assert!(
+            normal
+                .elements
+                .iter()
+                .any(|e| e.layer == ContentLayer::Header && e.text == "Header")
+        );
+
+        for (limits, expected) in [
+            (
+                SecurityLimits {
+                    max_iterations: 1,
+                    ..Default::default()
+                },
+                SecurityError::TooManyIterations { count: 2, max: 1 },
+            ),
+            (
+                SecurityLimits {
+                    max_xml_depth: 2,
+                    ..Default::default()
+                },
+                SecurityError::NestingTooDeep { depth: 3, max: 2 },
+            ),
+        ] {
+            let error = prepare(&ExtractionConfig {
+                security_limits: Some(limits),
+                ..config.clone()
+            })
+            .expect_err("the section scan should honor the configured XML budget");
+            let crate::XbergError::Security {
+                source: Some(source), ..
+            } = error
+            else {
+                panic!("expected section scan to return a typed security error");
+            };
+            let source = source.downcast_ref::<SecurityError>().expect("security budget error");
+            assert_eq!(source.to_string(), expected.to_string());
+        }
+    }
+
     async fn extract_hwpx_text(sections: &[&str], headers: bool, footers: bool, filter: bool) -> String {
         use crate::core::config::{ContentFilterConfig, OutputFormat};
         let parts: Vec<String> = sections.iter().map(|body| hwpx_section(body)).collect();
@@ -1283,7 +1391,11 @@ mod tests {
   </hp:subList></hp:header></hp:ctrl></hp:run></hp:p>
 </hs:sec>"#;
         let package = hwpx_package(&[("Contents/section0.xml", xml)]);
-        let found = collect_section_furniture(&mut open_package(&package)).unwrap();
+        let found = collect_section_furniture(
+            &mut open_package(&package),
+            &mut SecurityBudget::from_limits(&Default::default()),
+        )
+        .unwrap();
         assert_eq!(
             found,
             vec![(

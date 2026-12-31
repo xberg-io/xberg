@@ -1030,7 +1030,6 @@ fn should_isolate_operator_browser_state_for_remote_crawls() {
         username: None,
         password: None,
     });
-    crawl.browser.endpoint = Some("ws://browser.example.invalid/devtools".to_string());
     crawl.browser.chrome_args = vec![
         "--lang=en-US".to_string(),
         "--profile-directory=Office".to_string(),
@@ -1039,6 +1038,7 @@ fn should_isolate_operator_browser_state_for_remote_crawls() {
     ];
     #[cfg(feature = "url-ingestion-browser")]
     {
+        crawl.browser.endpoint = Some("ws://browser.example.invalid/devtools".to_string());
         crawl.browser_pool = Some(crawlberg::BrowserPool::new(crawlberg::BrowserPoolConfig {
             browser_endpoint: crawl.browser.endpoint.clone(),
             ..Default::default()

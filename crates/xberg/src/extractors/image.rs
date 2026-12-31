@@ -2861,6 +2861,23 @@ fn rtl_identifier_recovery_config(fallback_config: &crate::core::config::OcrConf
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
+fn rtl_identifier_recovery_frame(selected: &crate::types::ExtractedDocument) -> Option<(Option<u32>, Option<u32>)> {
+    match selected.ocr_read_receipt {
+        Some(receipt) => {
+            let (width, height) = receipt.processed_size?;
+            (width > 0 && height > 0).then_some((Some(width), Some(height)))
+        }
+        None => {
+            let (width, height) = crate::ocr_receipt::processed_sides(&selected.metadata);
+            Some((width.filter(|&value| value > 0), height.filter(|&value| value > 0)))
+        }
+    }
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
 async fn recover_selected_rtl_identifiers(
     backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
     image_bytes: bytes::Bytes,
@@ -2875,9 +2892,9 @@ async fn recover_selected_rtl_identifiers(
     if suspects.is_empty() {
         return Ok(());
     }
-    let (processed_width, processed_height) = crate::ocr_receipt::processed_sides(&selected.metadata);
-    let processed_width = processed_width.filter(|value| *value > 0);
-    let processed_height = processed_height.filter(|value| *value > 0);
+    let Some((processed_width, processed_height)) = rtl_identifier_recovery_frame(selected) else {
+        return Ok(());
+    };
     let config = rtl_identifier_recovery_config(fallback_config);
     let security_limits = fallback_config.security_limits.clone().unwrap_or_default();
     let crops = build_rtl_recovery_crops(
@@ -8580,6 +8597,30 @@ mod tests {
                 .await,
                 Err(crate::XbergError::Cancelled)
             ));
+        }
+
+        #[test]
+        fn rtl_identifier_crops_use_the_selected_retry_frame() {
+            let mut selected = crate::types::ExtractedDocument::default();
+            crate::ocr_receipt::set_processed_size(&mut selected.metadata.additional, 400, 600);
+            selected.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+                processed_size: Some((800, 1200)),
+                ..Default::default()
+            });
+
+            assert_eq!(rtl_identifier_recovery_frame(&selected), Some((Some(800), Some(1200))));
+            selected.ocr_read_receipt = Some(Default::default());
+            assert_eq!(rtl_identifier_recovery_frame(&selected), None);
+        }
+
+        #[test]
+        fn rtl_identifier_crops_adapt_legacy_metadata_one_axis_at_a_time() {
+            let mut legacy = crate::types::ExtractedDocument::default();
+            crate::ocr_receipt::set_processed_size(&mut legacy.metadata.additional, 400, 600);
+            assert_eq!(rtl_identifier_recovery_frame(&legacy), Some((Some(400), Some(600))));
+
+            crate::ocr_receipt::set_processed_size(&mut legacy.metadata.additional, 400, 0);
+            assert_eq!(rtl_identifier_recovery_frame(&legacy), Some((Some(400), None)));
         }
 
         #[tokio::test]

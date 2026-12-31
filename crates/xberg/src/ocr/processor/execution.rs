@@ -1888,6 +1888,24 @@ impl OcrRequest<'_> {
         if self.config.known_full_page_scan {
             region.detach_leading_prose(self.config.table_row_threshold_ratio);
         }
+        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+        if self.policy == ImageOcrPolicy::ImplicitStandaloneSparseRows
+            && !self.config.known_full_page_scan
+            && full_scan_table::uses_default_table_thresholds(self.config)
+            && region.has_prose_before_an_unproven_grid(self.config.table_row_threshold_ratio)
+        {
+            tracing::debug!(
+                target: "xberg::ocr::tables",
+                region_index,
+                "Preserving prose above an incomplete standalone table as text"
+            );
+            if (detection.dictionary_filtered_line_count > 0 && detection.hocr_for_tables.is_some())
+                || detection.merged_first_filtered
+            {
+                outcome.rejected_boxes = Some(region.read_boxes);
+            }
+            return outcome;
+        }
         let small_candidate = region.words.len() < MIN_TABLE_CANDIDATE_WORDS;
         let Some(mark_words) = self.keep_region_candidate(region_index, &mut region) else {
             return outcome;
@@ -2814,7 +2832,7 @@ fn process_source_resolved(
         #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
         ImageOcrPolicy::StandaloneSparseRows => ":standalone-sparse-rows",
         #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
-        ImageOcrPolicy::ImplicitStandaloneSparseRows => ":implicit-standalone-sparse-rows",
+        ImageOcrPolicy::ImplicitStandaloneSparseRows => ":implicit-standalone-sparse-rows-prose-guard",
     });
     #[cfg(auto_rotate)]
     config_str.push_str(&orientation_key_suffix(config));

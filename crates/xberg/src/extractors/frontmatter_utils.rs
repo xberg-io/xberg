@@ -284,26 +284,24 @@ fn apply_title_field(yaml: &YamlValue, metadata: &mut Metadata) {
     }
 }
 
-/// `author` may be a scalar ("Jane Doe") or a sequence (["Jane Doe", "John Roe"]);
+/// `author` may be one author ("Jane Doe") or a sequence (["Jane Doe", "John Roe"]);
 /// the plural Hugo/Jekyll `authors` key is the same shape. `Metadata::authors` is the
 /// typed home for all three. Decision: if both `author` and `authors` are present,
 /// `authors` wins for `Metadata::authors` (it is the more specific, list-oriented key),
-/// while `Metadata::created_by` is still populated from a scalar `author` regardless,
+/// while `Metadata::created_by` is still populated from a single `author` regardless,
 /// preserving the pre-existing single-author behavior. ~keep
 fn apply_author_fields(yaml: &YamlValue, metadata: &mut Metadata) {
     if let Some(author_value) = yaml.get("author") {
-        if let Some(author) = author_value.as_str()
-            && metadata.created_by.is_none()
-        {
-            metadata.created_by = Some(author.to_string());
+        if metadata.created_by.is_none() {
+            metadata.created_by = author_name(author_value);
         }
         if metadata.authors.is_none() {
-            metadata.authors = yaml_scalar_or_sequence_to_strings(author_value);
+            metadata.authors = author_names(author_value);
         }
     }
 
     if let Some(authors_value) = yaml.get("authors")
-        && let Some(authors) = yaml_scalar_or_sequence_to_strings(authors_value)
+        && let Some(authors) = author_names(authors_value)
     {
         metadata.authors = Some(authors);
     }
@@ -400,19 +398,24 @@ fn preserve_unknown_frontmatter_keys(yaml: &YamlValue, metadata: &mut Metadata) 
     }
 }
 
-/// Convert a YAML scalar string or a sequence of strings into a `Vec<String>`.
-///
-/// Used for frontmatter fields that may appear either as a single value
-/// (`author: Jane Doe`) or as a list (`author: [Jane Doe, John Roe]`,
-/// `authors: [...]`). Returns `None` for an empty sequence or any other shape.
-fn yaml_scalar_or_sequence_to_strings(value: &YamlValue) -> Option<Vec<String>> {
+/// The name of one author: a string (`Jane Doe`), or the `name` of a mapping that also holds
+/// details such as an affiliation, as Quarto, R Markdown, MyST and Docusaurus write it.
+/// A blank `name` in a mapping is no name.
+fn author_name(author: &YamlValue) -> Option<String> {
+    let name_in_mapping = || author.get("name")?.as_str().filter(|name| !name.trim().is_empty());
+    let name = author.as_str().or_else(name_in_mapping)?;
+    Some(name.to_string())
+}
+
+/// The names in an `author` or `authors` value, one author or a sequence of them.
+/// Returns `None` when there is no name.
+fn author_names(value: &YamlValue) -> Option<Vec<String>> {
     match value {
-        YamlValue::String(s) => Some(vec![s.clone()]),
         YamlValue::Sequence(seq) => {
-            let values: Vec<String> = seq.iter().filter_map(|v| v.as_str()).map(str::to_string).collect();
-            if values.is_empty() { None } else { Some(values) }
+            let names: Vec<String> = seq.iter().filter_map(author_name).collect();
+            if names.is_empty() { None } else { Some(names) }
         }
-        _ => None,
+        author => author_name(author).map(|name| vec![name]),
     }
 }
 
@@ -724,6 +727,55 @@ tags: "tag1, tag2"
             Some(vec!["Jane Doe".to_string(), "John Roe".to_string()])
         );
         assert_eq!(metadata.created_by.as_deref(), Some("Jane Doe"));
+    }
+
+    #[test]
+    fn should_read_the_name_of_an_author_with_details() {
+        let list = "---\nauthor:\n  - name: Jane Doe\n    orcid: 0000-0002-1825-0097\n  - name: John Roe\n---\n";
+        let mixed = "---\nauthors:\n  - Jane Doe\n  - name: John Roe\n    title: Editor\n---\n";
+        let toml = "+++\n[[authors]]\nname = \"Jane Doe\"\n[[authors]]\nname = \"John Roe\"\n+++\n";
+        for content in [list, mixed, toml] {
+            let metadata = extract_metadata_from_yaml(&extract_frontmatter(content).0.unwrap());
+            let authors = metadata.authors.unwrap_or_default();
+            assert_eq!(authors, ["Jane Doe", "John Roe"], "{content}");
+        }
+    }
+
+    #[test]
+    fn should_read_one_author_with_details_like_a_plain_author() {
+        for yaml_str in [
+            "author: Jane Doe\n",
+            "author:\n  name: Jane Doe\n  email: jane@example.com\n",
+        ] {
+            let metadata = extract_metadata_from_yaml(&yaml_serde::from_str(yaml_str).unwrap());
+            assert_eq!(metadata.authors.unwrap_or_default(), ["Jane Doe"], "{yaml_str}");
+            assert_eq!(metadata.created_by.as_deref(), Some("Jane Doe"), "{yaml_str}");
+        }
+    }
+
+    #[test]
+    fn should_leave_out_an_author_without_a_name() {
+        for yaml_str in [
+            "author:\n  email: jane@example.com\n",
+            "author:\n  - email: jane@example.com\n",
+            "author:\n  name: \"\"\n",
+            "author:\n  - name: \"  \"\n",
+        ] {
+            let metadata = extract_metadata_from_yaml(&yaml_serde::from_str(yaml_str).unwrap());
+            assert_eq!(metadata.authors, None, "{yaml_str}");
+            assert_eq!(metadata.created_by, None, "{yaml_str}");
+        }
+    }
+
+    #[test]
+    fn should_keep_author_when_authors_has_no_usable_name() {
+        for yaml_str in [
+            "author: Jane Doe\nauthors:\n  - name: \"\"\n  - name: \"  \"\n",
+            "author:\n  name: Jane Doe\nauthors:\n  - email: jane@example.com\n",
+        ] {
+            let metadata = extract_metadata_from_yaml(&yaml_serde::from_str(yaml_str).unwrap());
+            assert_eq!(metadata.authors.unwrap_or_default(), ["Jane Doe"], "{yaml_str}");
+        }
     }
 
     #[test]

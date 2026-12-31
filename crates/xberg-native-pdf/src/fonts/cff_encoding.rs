@@ -303,6 +303,37 @@ pub(crate) fn parse_cff_cid_to_gid(font_data: &[u8]) -> Option<HashMap<u16, u16>
     Some(map)
 }
 
+pub(crate) fn width_only_cid_glyph_advance(font_data: &[u8], cid: u16, gid: u16) -> Option<f32> {
+    use skrifa::raw::TableProvider;
+    use skrifa::raw::ps::cff::CffFontRef;
+    use skrifa::raw::ps::charstring::ControlBoundsSink;
+    use skrifa::{FontRef, GlyphId};
+
+    let font = FontRef::new(font_data).ok()?;
+    let units_per_em = font.head().ok()?.units_per_em();
+    let table = font.cff().ok()?;
+    let outline = CffFontRef::new_cff(table.offset_data().as_bytes(), 0, Some(i32::from(units_per_em))).ok()?;
+    let glyph = GlyphId::from(gid);
+    if !outline.is_cid() || outline.charset()?.string_id(glyph)?.to_u16() != cid {
+        return None;
+    }
+
+    // The tolerant interpreter can accept a missing endchar or ignore reserved
+    // operators. Require an authored endchar, optionally preceded by its width. ~keep
+    let program = outline.charstrings().get(usize::from(gid))?;
+    if !matches!(
+        program,
+        [14] | [32..=246, 14] | [247..=254, _, 14] | [28, _, _, 14] | [255, _, _, _, _, 14]
+    ) {
+        return None;
+    }
+    let subfont = outline.subfont(outline.subfont_index(glyph)?, &[]).ok()?;
+    let mut bounds = ControlBoundsSink::new();
+    let width = outline.evaluate_charstring(&subfont, glyph, &[], &mut bounds).ok()??;
+    let advance = outline.transform(&subfont, None).transform_h_metric(width).to_f32();
+    bounds.bounding_box().is_none().then_some(advance)
+}
+
 /// Whether a Top DICT carries the ROS operator (12 30), which marks the font
 /// CID-keyed per Adobe Technical Note #5176.
 fn top_dict_has_ros(dict: &[u8]) -> bool {

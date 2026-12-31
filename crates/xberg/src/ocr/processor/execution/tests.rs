@@ -1602,6 +1602,138 @@ fn table_detection_keeps_a_small_second_value_table() {
     }
 }
 
+#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+fn standalone_prose_and_table_tsv() -> String {
+    // Word boxes from the synthetic PNG in #6006, in the processed 2x frame.
+    // The first read has no numbers in the Count column. ~keep
+    [
+        TSV_HEADER,
+        concat!(
+            "5\t1\t1\t1\t1\t1\t124\t96\t340\t86\t95.544861\tgallery\n",
+            "5\t1\t1\t1\t1\t2\t503\t96\t389\t86\t96.117645\thanging\n",
+            "5\t1\t1\t1\t1\t3\t937\t100\t305\t80\t96.182457\treport\n",
+            "5\t1\t2\t1\t2\t1\t120\t252\t116\t48\t95.916924\tThe\n",
+            "5\t1\t2\t1\t2\t2\t262\t252\t145\t48\t96.730766\tvivid\n",
+            "5\t1\t2\t1\t2\t3\t436\t264\t148\t36\t95.601929\tcrew\n",
+            "5\t1\t2\t1\t2\t4\t612\t252\t311\t48\t95.601929\tmeasured\n",
+            "5\t1\t2\t1\t2\t5\t955\t254\t128\t46\t95.448128\t15.5\n",
+            "5\t1\t2\t1\t2\t6\t1110\t252\t218\t48\t96.104805\tframes\n",
+            "5\t1\t2\t1\t2\t7\t1356\t254\t60\t46\t96.623047\tat\n",
+            "5\t1\t2\t1\t2\t8\t1440\t252\t100\t48\t96.404068\tthe\n",
+            "5\t1\t2\t1\t2\t9\t1568\t252\t214\t62\t96.135445\tgallery\n",
+            "5\t1\t3\t1\t3\t1\t126\t340\t198\t48\t96.591103\tbefore\n",
+            "5\t1\t3\t1\t3\t2\t352\t340\t242\t48\t95.926842\tsunrise.\n",
+            "5\t1\t4\t1\t4\t1\t136\t476\t26\t26\t90.439369\te\n",
+            "5\t1\t4\t1\t4\t2\t204\t460\t192\t48\t96.565163\tCheck\n",
+            "5\t1\t4\t1\t4\t3\t420\t460\t100\t48\t96.350082\tthe\n",
+            "5\t1\t4\t1\t4\t4\t550\t460\t182\t48\t96.407623\thooks\n",
+            "5\t1\t5\t1\t5\t1\t136\t572\t26\t26\t91.627960\te\n",
+            "5\t1\t5\t1\t5\t2\t206\t556\t162\t48\t96.626678\tLabel\n",
+            "5\t1\t5\t1\t5\t3\t396\t556\t100\t48\t96.331039\tthe\n",
+            "5\t1\t5\t1\t5\t4\t524\t556\t198\t48\t96.436111\teasels\n",
+            "5\t1\t6\t1\t6\t1\t136\t668\t26\t26\t92.344185\te\n",
+            "5\t1\t6\t1\t6\t2\t204\t654\t164\t46\t95.164917\tStore\n",
+            "5\t1\t6\t1\t6\t3\t394\t652\t100\t48\t95.164917\tthe\n",
+            "5\t1\t6\t1\t6\t4\t522\t652\t156\t62\t96.523933\tspirit\n",
+            "5\t1\t7\t1\t7\t1\t158\t814\t135\t46\t84.180588\tItem\n",
+            "5\t1\t8\t1\t8\t1\t876\t814\t184\t46\t96.599266\tCount\n",
+            "5\t1\t9\t1\t9\t1\t158\t916\t182\t48\t96.791840\thooks\n",
+            "5\t1\t10\t1\t10\t1\t156\t1020\t198\t48\t96.619469\teasels\n",
+            "5\t1\t11\t1\t11\t1\t156\t1124\t156\t62\t89.095383\tspirit\n",
+        ),
+    ]
+    .concat()
+}
+
+#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+#[test]
+fn should_keep_standalone_image_prose_and_list_outside_the_table() {
+    let tsv = standalone_prose_and_table_tsv();
+    let config = TesseractConfig {
+        psm: 11,
+        output_format: "markdown".to_string(),
+        ..TesseractConfig::default()
+    };
+    let api = TesseractAPI::new().expect("Tesseract API must initialize without models");
+    let pool = Arc::new(TesseractApiPool::new());
+    let models = ModelContext::for_path(String::new(), 6).expect("model context");
+    let detect = |config: &TesseractConfig, tsv: &str| {
+        let request = OcrRequest {
+            policy: ImageOcrPolicy::ImplicitStandaloneSparseRows,
+            ..test_ocr_request(&pool, &models, config)
+        };
+        request
+            .detect_tables(
+                TableDetection {
+                    api: &api,
+                    tsv_data: tsv,
+                    table_mark_symbols: &[],
+                    dimensions: (2000, 1520),
+                    apply_pix_preprocessing: false,
+                    content: "",
+                    hocr_for_tables: None,
+                    hocr_document: None,
+                    dictionary_filtered_line_count: 0,
+                    merged_first_filtered: false,
+                    leader_raster: None,
+                },
+                &mut HashMap::new(),
+            )
+            .expect("replay of standalone image table detection")
+    };
+    let complete = detect(&config, &two_separated_table_tsv());
+    assert_eq!(complete.tables.len(), 2);
+    assert_eq!(complete.tables[0].cells[1], ["Apple", "1", "10"]);
+
+    let tuned = TesseractConfig {
+        // This change admits all of the recorded words and isolates the policy gate. ~keep
+        table_min_confidence: config.table_min_confidence + 1.0,
+        ..config.clone()
+    };
+    let custom = detect(&tuned, &tsv);
+    assert_eq!(custom.tables.len(), 1);
+    assert_eq!(
+        custom.tables[0].bounding_box.as_ref().map(|bounds| bounds.top),
+        Some(96)
+    );
+
+    let detected = detect(&config, &tsv);
+
+    assert!(
+        detected
+            .tables
+            .iter()
+            .all(|table| table.bounding_box.as_ref().is_some_and(|bounds| bounds.top > 714)),
+        "only the table rows can be claimed, got {:?}",
+        detected
+            .tables
+            .iter()
+            .map(|table| &table.bounding_box)
+            .collect::<Vec<_>>(),
+    );
+    let rendered = build_content_with_inline_tables(&tsv, &detected.tables, config.table_min_confidence);
+    let non_table_lines: Vec<_> = rendered
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('|'))
+        .collect();
+    for phrase in [
+        "gallery hanging report",
+        "The vivid crew measured 15.5 frames at the gallery",
+        "before sunrise.",
+        "Check the hooks",
+        "Label the easels",
+        "Store the spirit",
+    ] {
+        assert!(
+            non_table_lines.iter().any(|line| line.contains(phrase)),
+            "{phrase:?} should remain outside the table: {rendered:?}",
+        );
+    }
+    for (word, occurrences) in [("Item", 1), ("Count", 1), ("hooks", 2), ("easels", 2), ("spirit", 2)] {
+        assert_eq!(rendered.matches(word).count(), occurrences, "{word} in {rendered:?}");
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
 async fn stopped_table_detection_skips_the_words_and_records_the_partial_page() {

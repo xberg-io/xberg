@@ -519,6 +519,8 @@ const FIELDS: &[(&str, FieldClass)] = &[
     #[cfg(feature = "html")]
     ("/html_options/link_style", CallerAllowed),
     #[cfg(feature = "html")]
+    ("/html_options/preserve_links_in_pre", CallerAllowed),
+    #[cfg(feature = "html")]
     ("/html_options/output_format", CallerAllowed),
     #[cfg(feature = "html")]
     ("/html_options/include_document_structure", CallerAllowed),
