@@ -1,59 +1,246 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  separate-page-receipts:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5818-separate-page-receipts' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ALGEBRA_FIXTURE: test_documents/pdf/algebra_topology_differential_calculus_and_optimization_theory_for_computer_science_and_machine_learning_2019_math_deep.pdf
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact publication parent and isolated workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=51207cd0c2bf5b161ec4da77054b54a66d5351a7
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 73dca5392c9ac0611c61c4c666b91c94fc477044
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git hash-object crates/xberg/tests/pdf_nested_script_stack.rs)" = d707fa367725c30528042e5bdf95a753e30ed339
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5818-separate-page-receipts
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/algebra_topology_differential_calculus_and_optimization_theory_for_computer_science_and_machine_learning_2019_math_deep.pdf
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: python uv
+
+      - name: Verify the exact public fixture
+        id: fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' fd3dd2ab72ab39969442736f778ffc89e279016a29ced1f9692d449aeb834877 "$ALGEBRA_FIXTURE" | sha256sum --check
+          test -s "$ALGEBRA_FIXTURE"
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5818.XXXXXX")"
+          printf 'ALGEBRA_PROOF_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+
+      - name: Record the original regression result
+        if: steps.fixture.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          selector=should_restore_the_script_markup_on_algebra_page_1555
+          status=0
+          env -u XBERG_REGRESSION_PAGES_SKIP             cargo test --locked -p xberg --no-default-features --features pdf,tokio-runtime               --test pdf_nested_script_stack -- --exact "$selector"               > "$ALGEBRA_PROOF_DIR/original.log" 2>&1 || status=$?
+          python3 - "$ALGEBRA_PROOF_DIR/original.log" "$status" "$selector" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          selector = sys.argv[3]
+          tested = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          passed = (
+              status == 0 and tested == ["1"] and log.count(f"test {selector} ... ok") == 1
+              and "test result: ok. 1 passed; 0 failed; 0 ignored;" in log
+          )
+          pages = {
+              254: "extract_fixture", 255: "extract_fixture", 263: "page_markers",
+              268: "1555_script_markup", 269: "1555_fused_scripts", 277: "1555_formula",
+              286: "1524_index_product", 290: "1524_ell_index", 294: "1522_opener",
+              300: "1514_basis_expression", 303: "1521_basis_index", 304: "1523_pivot",
+          }
+          panic_lines = re.findall(
+              r"^thread '" + re.escape(selector) + r"'(?: \([0-9]+\))? panicked at "
+              r"crates/xberg/tests/pdf_nested_script_stack\.rs:(\d+):[0-9]+:",
+              log,
+              re.M,
+          )
+          failed = (
+              status == 101 and tested == ["1"] and log.count(f"test {selector} ... FAILED") == 1
+              and "test result: FAILED. 0 passed; 1 failed; 0 ignored;" in log
+          )
+          failure = pages.get(int(panic_lines[0]), "unclassified") if failed and len(panic_lines) == 1 else "unclassified"
+          if failure == "1522_opener" and "page 1522 does not open on the ℓ-indexed γ" not in log:
+              failure = "unclassified"
+          codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+          outcome = "pass" if passed else failure
+          print(f"original_exit={status} collected={','.join(tested) or '-'} outcome={outcome}")
+          print(f"compiler_codes={','.join(codes) or '-'}")
+          if not passed:
+              raise SystemExit(1)
+          PYCODE
+
+      - name: Build the native CLI independently of the original verdict
+        id: cli
+        if: always() && steps.fixture.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          cargo build --locked -p xberg-cli --no-default-features --features cli-base --bin xberg             > "$ALGEBRA_PROOF_DIR/cli-build.log" 2>&1 || status=$?
+          printf 'cli_build_exit=%s\n' "$status"
+          awk 'match($0, /^error\[E[0-9]+\]:/) {print "compiler_code=" substr($0, 7, RLENGTH - 8)}'             "$ALGEBRA_PROOF_DIR/cli-build.log"
+          test "$status" -eq 0
+          test -x target/debug/xberg
+
+      - name: Run whole-book and isolated-page receipts independently
+        if: always() && steps.cli.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$ALGEBRA_PROOF_DIR"
+          config='{"ocr_mode":{"mode":"disabled"},"enable_quality_processing":false,"pages":{"extract_pages":true,"insert_page_markers":true}}'
+
+          run_cli() {
+            local route="$1" file="$2" status=0
+            target/debug/xberg extract "$file" --no-config-discovery --no-cache --content-format markdown               --format json --config-json "$config" > "$dir/$route.json" 2> "$dir/$route.log" || status=$?
+            printf '%s\n' "$status" > "$dir/$route.exit"
+          }
+          run_cli whole "$ALGEBRA_FIXTURE"
+
+          # Prefer the reporter's splitter. Use the existing frozen fixture tooling if unavailable. ~keep
+          split_status=0
+          if command -v pdfseparate >/dev/null; then
+            echo 'isolation_tool=pdfseparate'
+            pdfseparate -f 1522 -l 1522 "$ALGEBRA_FIXTURE" "$dir/page-%d.pdf" > "$dir/split.log" 2>&1 || split_status=$?
+          else
+            echo 'isolation_tool=pikepdf'
+            uv run --project tools/generate_test_fixtures --frozen --no-dev python -               "$ALGEBRA_FIXTURE" "$dir/page-1522.pdf" > "$dir/split.log" 2>&1 <<'PYCODE' || split_status=$?
+          import sys
+
+          import pikepdf
+
+          with pikepdf.Pdf.open(sys.argv[1]) as source, pikepdf.Pdf.new() as target:
+              target.pages.append(source.pages[1521])
+              if len(target.pages) != 1:
+                  raise SystemExit(1)
+              target.save(sys.argv[2])
+          PYCODE
+          fi
+          printf 'isolation_exit=%s\n' "$split_status"
+          if [[ "$split_status" == 0 && -s "$dir/page-1522.pdf" ]]; then
+            run_cli isolated "$dir/page-1522.pdf"
+          fi
+
+          python3 - "$dir" <<'PYCODE'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          executed = 0
+          complete = 0
+          strict = 0
+          for route, number in (("whole", 1522), ("isolated", 1)):
+              exit_file = directory / f"{route}.exit"
+              if not exit_file.is_file():
+                  print(f"route={route} result=not_executed")
+                  continue
+              executed += 1
+              status = int(exit_file.read_text())
+              if status:
+                  print(f"route={route} cli_exit={status}")
+                  continue
+              try:
+                  document = json.loads((directory / f"{route}.json").read_bytes())["result"]
+                  text = document["content"]
+                  pages = document["pages"]
+                  native = document["extraction_method"] == "native"
+              except (OSError, KeyError, TypeError, ValueError):
+                  print(f"route={route} result=invalid_envelope")
+                  continue
+              marker = f"<!-- PAGE {number} -->"
+              marker_count = text.count(marker)
+              next_marker = "<!-- PAGE 1523 -->"
+              next_marker_count = text.count(next_marker) if route == "whole" else 0
+              correct_pages = (
+                  len(pages) >= 1523 and pages[number - 1]["page_number"] == number
+                  if route == "whole" else len(pages) == 1 and pages[0]["page_number"] == number
+              )
+              markers_valid = (
+                  marker_count == next_marker_count == 1 if route == "whole" else marker_count <= 1
+              )
+              if not (native and correct_pages and markers_valid):
+                  print(f"route={route} native={int(native)} page_shape={int(correct_pages)} "
+                        f"marker_count={marker_count} next_marker_count={next_marker_count}")
+                  continue
+              if marker_count:
+                  text = text.partition(marker)[2]
+              if route == "whole":
+                  text, found, _ = text.partition(next_marker)
+                  if not found:
+                      print(f"route={route} result=next_marker_precedes_page")
+                      continue
+              text = text.strip()
+              anchors = ("Since", "invertible", "given by", "Consequently")
+              positions = [text.find(anchor) for anchor in anchors]
+              present = sum(position >= 0 for position in positions)
+              ordered = present == len(anchors) and positions == sorted(set(positions))
+              opener = text.startswith(r"1522" + "\n\n" + r"Since $\gamma_{\ell}=\gamma_{k^{-}}^{j^{+}}>$")
+              separated_number = bool(re.match(r"^1522[ \t]*\r?\n[ \t]*\r?\n", text))
+              fused = text.startswith(("1522Since", "1522 Since"))
+              print(
+                  f"route={route} native=1 pages={len(pages)} page_marker={marker_count} "
+                  f"anchor_count={present}/{len(anchors)} ordered={int(ordered)} opener={int(opener)} "
+                  f"separated_number={int(separated_number)} fused={int(fused)}"
+              )
+              complete += present == len(anchors)
+              strict += ordered and separated_number and not fused
+          print(f"cli_reads={executed}/2 complete_receipts={complete}/2 ordered_separated={strict}/2")
+          if (executed, complete, strict) != (2, 2, 2):
+              raise SystemExit(1)
+          PYCODE
+
+      - name: Remove runner-local document output
+        if: always() && steps.fixture.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$ALGEBRA_PROOF_DIR" in
+            "$RUNNER_TEMP"/5818.*) rm -rf -- "$ALGEBRA_PROOF_DIR" ;;
+            *) exit 1 ;;
+          esac
