@@ -17,16 +17,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify the exact authored product projection
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 3654a18510ae6be1aa1b3933316227a41560fd64
+          test "$(git rev-parse HEAD^)" = b191a2554db9f74751b6f26c51834fc24a3907c3
+          baseline=3654a18510ae6be1aa1b3933316227a41560fd64
+          test "$(git rev-parse HEAD^^)" = "$baseline"
           export GIT_INDEX_FILE="$RUNNER_TEMP/5808-product-index"
           git read-tree HEAD
-          git reset -q HEAD^ -- .github/workflows/ci-lint.yaml
+          git reset -q "$baseline" -- .github/workflows/ci-lint.yaml
           test "$(git write-tree)" = f7514019b8b7c76af2a23c16bbab3230d14a7a04
       - name: Install Python and Poly
         uses: xberg-io/actions/setup-mise@v1
@@ -51,7 +53,7 @@ jobs:
           )
           poly lint "${paths[@]}" 2>&1 | tee "$RUNNER_TEMP/5808-poly.log"
           grep -Eq '^[[:space:]]*6 files linted[[:space:]]*$' "$RUNNER_TEMP/5808-poly.log"
-          mapfile -t snippets < <(git diff --name-only HEAD^ HEAD -- docs-site/src/snippets/c)
+          mapfile -t snippets < <(git diff --name-only HEAD^^ HEAD -- docs-site/src/snippets/c)
           test "${#snippets[@]}" = 7
           poly lint --include-excluded "${snippets[@]}" 2>&1 | tee "$RUNNER_TEMP/5808-poly-c.log"
           grep -Eq '^[[:space:]]*7 files linted[[:space:]]*$' "$RUNNER_TEMP/5808-poly-c.log"
@@ -74,7 +76,9 @@ jobs:
           command -v cc
           alef --version | tee "$RUNNER_TEMP/5808-alef-version.log"
           grep -Eq "^alef 1\.2\.0([[:space:]]|$)" "$RUNNER_TEMP/5808-alef-version.log"
+          mkdir -p .alef
           alef snippets check --strict --lang c --cache off 2>&1 | tee "$RUNNER_TEMP/5808-c.log"
+          test -s .alef/snippet-validation-report.json
           mise exec -- python - "$RUNNER_TEMP/5808-c.log" <<'PY'
           from collections import Counter
           from pathlib import Path
