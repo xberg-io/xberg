@@ -4,11 +4,15 @@ use std::fmt::Write as _;
 const LABEL: &str = "Zephyr bulletin";
 
 fn short_cells_image(rows: usize, stagger: usize, pitch: usize) -> String {
+    short_cells_image_with_columns(&vec![0b1111; rows], stagger, pitch)
+}
+
+fn short_cells_image_with_columns(columns: &[u8], stagger: usize, pitch: usize) -> String {
     let (width, height) = (612usize, 792usize);
     let is_ink = |x: usize, y: usize| {
         let y = y.wrapping_sub(167);
         let x = x.wrapping_sub(105 + (y / pitch % 2) * stagger);
-        if x >= 400 || y >= rows * pitch {
+        if x >= 400 || y >= columns.len() * pitch || columns[y / pitch] & (1 << (x / 100)) == 0 {
             return false;
         }
         let (x, y) = (x % 100, y % pitch);
@@ -59,6 +63,35 @@ fn repeated_short_cell_rows_add_the_scanned_page_beside_native_text() {
             assert!(pages.margin_only.is_empty());
         }
     }
+}
+
+#[test]
+fn alternating_missing_cells_keep_the_scan_with_repeated_full_rows() {
+    let columns = [0b1111, 0b1110, 0b1111, 0b1011, 0b1111, 0b1110, 0b1111, 0b1111];
+    let doc = page_with_short_cells(short_cells_image_with_columns(&columns, 0, 36), 255);
+    let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the mixed-width scan");
+    assert_eq!(ink.marks, 29 * 3);
+    assert_eq!(ink.text_rows, 0);
+    assert_eq!(
+        ink.short_cell_marks, ink.marks,
+        "full rows establish the fixed cell edges"
+    );
+
+    let pages = pages_of(&doc, LABEL);
+    assert_eq!(pages.uncovered, [1]);
+    assert_eq!(pages.sparse_body, [1]);
+    assert!(pages.margin_only.is_empty());
+}
+
+#[test]
+fn two_full_rows_cannot_certify_alternating_missing_cells() {
+    let columns = [0b1111, 0b1110, 0b1011, 0b1110, 0b1111, 0b1110, 0b1011, 0b1110];
+    let doc = page_with_short_cells(short_cells_image_with_columns(&columns, 0, 36), 255);
+    let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the insufficient-anchor control");
+    assert_eq!(ink.marks, 26 * 3);
+    assert_eq!(ink.text_rows, 0);
+    assert_eq!(ink.short_cell_marks, 0);
+    assert!(listed(&pages_of(&doc, LABEL)).is_empty());
 }
 
 #[test]
