@@ -25,18 +25,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
+          submodules: true
 
       - name: Verify the exact synthesized product and test correction
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^^)" = cb452b4b3bf2549893b4d1d7a62f78636070a4d5
-          test "$(git rev-parse HEAD^)" = 799dc935191c10792aff3933c32286c283e1dd7e
-          git diff --name-only HEAD^ HEAD > "$RUNNER_TEMP/proof-paths.txt"
+          product=799dc935191c10792aff3933c32286c283e1dd7e
+          git merge-base --is-ancestor "$product" HEAD
+          test "$(git rev-parse "$product^")" = cb452b4b3bf2549893b4d1d7a62f78636070a4d5
+          git diff --name-only "$product" HEAD > "$RUNNER_TEMP/proof-paths.txt"
           diff -u "$RUNNER_TEMP/proof-paths.txt" <(printf '%s\n' \
             .github/workflows/ci-rust.yaml crates/xberg/tests/proof_5989_synthesized_discard.rs)
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
+          test -s test_documents/corpus.lock.json
           sha256sum --check <<'PINNED'
           d9c21380343a4c9d512eb590f67958e3ff16098edf18b9d9b9f8e84a174639b0  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/photo-title.pdf
           3ff8d471039963ace93f29358ca95f5ed289e944a3336e6c13a9102bb685b5f9  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/same-colour-title.pdf
