@@ -997,7 +997,8 @@ fn source_row_evidence_abstains_for_normal_columns_and_unsafe_runs() {
     assert!(source_stepped_prose_lines(&level, &indices).is_none());
     let valid = stepped_prose_spans(0.022);
     assert!(source_stepped_prose_lines(&valid, &indices).is_some());
-    let changes: [(&str, fn(&mut TextSpan)); 10] = [
+    type RejectedSpanChange = (&'static str, fn(&mut TextSpan));
+    let changes: [RejectedSpanChange; 10] = [
         ("math", |span| span.text.push_str(" + x")),
         ("RTL", |span| span.rtl_draw_logical = true),
         ("tagged", |span| span.mcid = Some(7)),

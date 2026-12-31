@@ -2320,7 +2320,7 @@ fn should_honor_header_and_footer_flags_independently_for_geometric_page_numbers
             })
             .collect();
         let heights = letter_page_heights(pages.len());
-        mark_validated_page_numbers(&mut pages, &heights, include_headers, include_footers);
+        mark_validated_page_numbers(&mut pages, &heights, include_headers, include_footers, |_, _| {});
         assert_eq!(pages.len(), 8);
         for page in pages {
             assert!(!page[0].is_page_furniture);

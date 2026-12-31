@@ -824,6 +824,82 @@ async fn column_retry_uses_the_native_receipt_and_keeps_legacy_float_dimensions(
 }
 
 #[tokio::test]
+async fn column_retry_uses_the_native_baseline_receipt_before_public_mode_and_size() {
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
+    use std::cell::Cell;
+
+    let words = source_page();
+    let candidate = turned(structured_read(3, &column_major(&words), None));
+    let native = OcrReadReceipt {
+        psm: Some(11),
+        processed_size: Some(FRAME),
+        backend_rotation: OcrBackendRotation::Clockwise270,
+        ..Default::default()
+    };
+    let no_psm = OcrReadReceipt { psm: None, ..native };
+    let no_frame = OcrReadReceipt {
+        processed_size: None,
+        ..native
+    };
+    let width = f64::from(FRAME.0);
+    let mut observed = Vec::new();
+    for (name, receipt, public_mode, public_width) in [
+        ("native overrides public", Some(native), 3, 0.0),
+        ("native omitted mode", Some(no_psm), 11, width),
+        ("native omitted frame", Some(no_frame), 11, width),
+        ("legacy integral float", None, 11, width),
+        ("legacy fractional float", None, 11, width + 0.5),
+    ] {
+        let mut baseline = turned(structured_read(public_mode, &words, None));
+        baseline.ocr_read_receipt = receipt;
+        baseline.metadata.additional.extend([
+            (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), public_width.into()),
+            (
+                OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(),
+                f64::from(FRAME.1).into(),
+            ),
+        ]);
+        assert_ne!(baseline.content, candidate.content);
+        let expected_metadata = serde_json::to_value(&baseline.metadata).unwrap();
+        let calls = Cell::new(0);
+        let (output, order) = super::retry_order_read(
+            crate::plugins::set::default_plugin_set(),
+            baseline.clone(),
+            "tesseract",
+            None,
+            || async {
+                calls.set(calls.get() + 1);
+                Ok(legacy_column_candidate(candidate.clone()))
+            },
+        )
+        .await
+        .unwrap();
+        assert!(order.is_none(), "{name}");
+        assert_eq!(
+            serde_json::to_value(&output.metadata).unwrap(),
+            expected_metadata,
+            "{name}"
+        );
+        assert!(
+            output.content == baseline.content || output.content == candidate.content,
+            "{name}"
+        );
+        observed.push((name, calls.get(), output.content == candidate.content));
+    }
+    assert_eq!(
+        observed,
+        [
+            ("native overrides public", 1, true),
+            ("native omitted mode", 0, false),
+            ("native omitted frame", 0, false),
+            ("legacy integral float", 1, true),
+            ("legacy fractional float", 0, false),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_page_without_column_interleaving_never_pays_for_the_automatic_read() {
     let single_column: Vec<Word<'static>> = source_page().into_iter().filter(|word| word.bounds[0] < 674).collect();
     let baseline = page_read(11, "single column", &single_column);
@@ -907,6 +983,25 @@ fn the_automatic_read_turns_the_raster_only_for_a_turned_baseline() {
     assert_eq!(config.tesseract_config.unwrap().psm, Some(3));
     let config = super::automatic_read_config(&OcrConfig::default(), &turned(upright));
     assert_eq!(config.auto_rotate, Some(true));
+}
+
+#[test]
+fn the_automatic_column_read_uses_the_native_baseline_rotation() {
+    use crate::core::config::OcrConfig;
+    use crate::ocr_receipt::{OcrBackendRotation, OcrReadReceipt};
+
+    let mut native_turned = page_read(11, "", &source_page());
+    native_turned.ocr_read_receipt = Some(OcrReadReceipt {
+        backend_rotation: OcrBackendRotation::HalfTurn,
+        ..Default::default()
+    });
+    let config = super::automatic_read_config(&OcrConfig::default(), &native_turned);
+    assert_eq!(config.auto_rotate, Some(true));
+
+    let mut native_upright = turned(native_turned);
+    native_upright.ocr_read_receipt = Some(OcrReadReceipt::default());
+    let config = super::automatic_read_config(&OcrConfig::default(), &native_upright);
+    assert_eq!(config.auto_rotate, None);
 }
 
 #[test]

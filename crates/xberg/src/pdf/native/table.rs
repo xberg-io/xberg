@@ -32,9 +32,11 @@ pub(crate) mod closed_box;
 mod definition_grid;
 pub(super) mod fractions;
 mod leading_titles;
+mod nested_candidates;
 mod open_columns;
 mod pass_bounds;
 mod repair_index;
+pub(super) mod repeated_numeric_halves;
 pub(crate) mod repeated_schema_header;
 pub(crate) mod scripts;
 mod source_columns;
@@ -53,6 +55,7 @@ pub(crate) struct NativeTable {
     pub scripts: Option<scripts::TableScripts>,
     pub complete_leading_header: bool,
     pub source_members: Option<source_members::TableSources>,
+    cell_positions: Option<nested_candidates::CellPositions>,
     /// A closed box formed a cell of the table. ~keep
     pub closed_box: bool,
 }
@@ -83,11 +86,12 @@ pub(crate) fn append_bordered_tables(strict: &mut Vec<NativeTable>, bordered: Ve
         .iter()
         .filter_map(|entry| table_region_key(&entry.table))
         .collect();
-    strict.extend(
-        bordered
-            .into_iter()
-            .filter(|entry| table_region_key(&entry.table).is_none_or(|region| !strict_regions.contains(&region))),
-    );
+    let bordered: Vec<_> = bordered
+        .into_iter()
+        .filter(|entry| table_region_key(&entry.table).is_none_or(|region| !strict_regions.contains(&region)))
+        .collect();
+    nested_candidates::remove_covered_strict_tables(strict, &bordered);
+    strict.extend(bordered);
 }
 
 /// Cap on candidate vertical bands per page, and on corridor splits per page. Real tables fit
@@ -533,6 +537,7 @@ fn append_tagged_tables(
             grid,
             scripts: None,
             source_members: None,
+            cell_positions: None,
             closed_box: false,
         });
     }
@@ -562,6 +567,7 @@ fn append_page_tables(
         source_spans: sources.spans,
         owned_regions,
         capture_members: extracted.len() <= source_members::MAX_CAPTURE_TABLES,
+        first_page_table: tables.len(),
         repairs: std::cell::OnceCell::new(),
     };
     for extracted_table in extracted {
@@ -592,6 +598,7 @@ struct PageTableContext<'a> {
     /// Regions whose tables a later pass discards, so converting them is wasted.
     owned_regions: &'a HashSet<TableRegionKey>,
     capture_members: bool,
+    first_page_table: usize,
     repairs: std::cell::OnceCell<RepairIndex<'a>>,
 }
 
@@ -642,10 +649,15 @@ fn append_extracted_table(
         bounding_box,
         ..Default::default()
     };
+    let capture_positions =
+        context.capture_members && tables.len() - context.first_page_table < source_members::MAX_CAPTURE_TABLES;
     tables.push(NativeTable {
         closed_box: extracted_table.closed_box,
         scripts: scripts::capture(&extracted_table, &table.cells, context.source_spans),
         complete_leading_header: complete_leading_header(&extracted_table),
+        cell_positions: capture_positions
+            .then(|| nested_candidates::cell_positions(&extracted_table, &table.cells))
+            .flatten(),
         source_members: context
             .capture_members
             .then(|| {
@@ -1217,7 +1229,7 @@ pub(crate) fn extract_tables_heuristic(
         return Ok(nothing_returned(Vec::new()));
     }
 
-    let (per_page_segments, used_structure_tree) = crate::pdf::native::hierarchy::extract_all_segments_for_tables(
+    let (mut per_page_segments, used_structure_tree) = crate::pdf::native::hierarchy::extract_all_segments_for_tables(
         doc,
         artifacts,
         |page_idx| skip_pages.contains(&((page_idx + 1) as u32)),
@@ -1246,9 +1258,10 @@ pub(crate) fn extract_tables_heuristic(
         }
         let _page_span = tracing::debug_span!("xberg.pdf.heuristic_tables_page", page_index = page_idx).entered();
 
-        let Some(segments) = per_page_segments.get(page_idx) else {
+        let Some(page) = per_page_segments.get_mut(page_idx) else {
             continue;
         };
+        let segments = &page.segments;
         if segments.is_empty() {
             continue;
         }
@@ -1335,6 +1348,28 @@ pub(crate) fn extract_tables_heuristic(
                 .map(|(table, (grid, complete_table))| (table, grid, complete_table))
                 .collect();
         }
+        let mut source_capture = page.source_order.take();
+        let source_order = std::cell::OnceCell::new();
+        let page_tables = page_tables.into_iter().flat_map(|(table, grid, complete)| {
+            if source_frame
+                && !used_structure_tree
+                && !lifted_frame
+                && !turned_page
+                && !complete
+                && grid.is_none()
+                && let Some([left, right]) = repeated_numeric_halves::split(&table, &words, page_height, || {
+                    source_order
+                        .get_or_init(|| source_capture.take().map(|capture| capture.in_table_frame(page_height)))
+                        .as_ref()
+                })
+            {
+                [Some((left, None, false)), Some((right, None, false))]
+            } else {
+                [Some((table, grid, complete)), None]
+            }
+            .into_iter()
+            .flatten()
+        });
         for (mut table, grid, complete_table) in page_tables {
             // A box computed from turned words is in their upright frame: map it back to the
             // page. A lifted frame's box that cannot be mapped names no page area, and
@@ -1361,7 +1396,7 @@ pub(crate) fn extract_tables_heuristic(
         completed,
         scripts: table_scripts,
         hierarchy_segments: ExtractedHierarchySegments {
-            pages: per_page_segments,
+            pages: per_page_segments.into_iter().map(|page| page.segments).collect(),
             used_structure_tree,
         },
     })
@@ -10048,11 +10083,12 @@ mod tests {
         )
         .unwrap();
         let page_height = segments[0]
+            .segments
             .iter()
             .map(|s| s.y + s.height)
             .fold(0.0_f32, f32::max)
             .max(792.0);
-        let words = crate::pdf::table_reconstruct::project_segment_words(&segments[0], page_height, None);
+        let words = crate::pdf::table_reconstruct::project_segment_words(&segments[0].segments, page_height, None);
         let regions = cluster_words_into_vertical_regions(&words);
         let paths = doc.doc.extract_paths(0).unwrap();
         let counts = horizontal_rules_for_regions(&paths, &regions, page_height);

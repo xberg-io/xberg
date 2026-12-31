@@ -87,17 +87,39 @@ struct Unclosed<'a> {
     braces: Vec<usize>,
     /// Byte offsets of the `]`, in order.
     brackets: Vec<usize>,
+    /// Start and end of each closed `\(...\)`, in order. An opener before another one is stray, and a
+    /// delimiter in a literal argument, such as `\lstinline|\(|`, is only printed.
+    inline_math: Vec<(usize, usize)>,
+    /// Start and end of each closed `\[...\]`, in order.
+    display_math: Vec<(usize, usize)>,
 }
 
 impl<'a> Unclosed<'a> {
     fn new(text: &'a str) -> Self {
         let mut braces = Vec::new();
+        let mut inline_math = Vec::new();
+        let mut display_math = Vec::new();
+        let mut inline_start = None;
+        let mut display_start = None;
+        let mut literal_end = 0;
+        let mut literals_close = true;
         let mut chars = text.char_indices();
         while let Some((index, ch)) = chars.next() {
             match ch {
-                '\\' => {
-                    chars.next();
-                }
+                '\\' => match chars.next() {
+                    _ if index < literal_end => {}
+                    Some((_, next)) if next.is_ascii_alphabetic() => {
+                        let in_group = !braces.is_empty();
+                        if let Some(len) = utilities::literal_span_len(&text[index..], in_group, &mut literals_close) {
+                            literal_end = index + len;
+                        }
+                    }
+                    Some((_, '(')) => inline_start = Some(index),
+                    Some((_, '[')) => display_start = Some(index),
+                    Some((_, ')')) => inline_math.extend(inline_start.take().map(|start| (start, index + 2))),
+                    Some((_, ']')) => display_math.extend(display_start.take().map(|start| (start, index + 2))),
+                    _ => {}
+                },
                 '{' => braces.push(index),
                 '}' => {
                     braces.pop();
@@ -109,6 +131,8 @@ impl<'a> Unclosed<'a> {
             text,
             braces,
             brackets: text.match_indices(']').map(|(index, _)| index).collect(),
+            inline_math,
+            display_math,
         }
     }
 
@@ -126,6 +150,20 @@ impl<'a> Unclosed<'a> {
         let start = self.text.len() - rest.len();
         let next = self.brackets.partition_point(|bracket| *bracket < start);
         self.brackets.get(next).map(|bracket| bracket - start)
+    }
+
+    /// The length of the closed `\(...\)` or `\[...\]` that starts `rest`, a suffix of the text.
+    fn math_len(&self, rest: &str) -> Option<usize> {
+        let spans = if rest.starts_with("\\(") {
+            &self.inline_math
+        } else if rest.starts_with("\\[") {
+            &self.display_math
+        } else {
+            return None;
+        };
+        let start = self.text.len() - rest.len();
+        let span = spans.binary_search_by_key(&start, |(open, _)| *open).ok()?;
+        Some(spans[span].1 - start)
     }
 }
 
@@ -197,6 +235,13 @@ impl LatexExtractor {
 
         while pos < len {
             if bytes[pos] == b'\\' {
+                // Commands inside math belong to the formula; they are not text markup. ~keep
+                if let Some(math_len) = unclosed.math_len(&input[pos..]) {
+                    output.push_str(&input[pos..pos + math_len]);
+                    pos += math_len;
+                    continue;
+                }
+
                 if let Some((kind, content, new_pos)) = Self::try_parse_inline_command(&input[pos..], &unclosed) {
                     let start = output.len() as u32;
                     // `\verb` contents are literal; the other commands hold more markup. ~keep
@@ -2323,6 +2368,72 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
             r#"$\text{caf\'e}$"#,
         ] {
             assert_eq!(utilities::resolve_text_symbols(input), input);
+        }
+    }
+
+    #[test]
+    fn should_keep_commands_inside_bracketed_math() {
+        for math in [
+            r"\(a \le b\)",
+            r"\(\frac{1}{2} + x_{\text{max}}\)",
+            r"\[a \le b\]",
+            r"\[\]",
+        ] {
+            let (text, annotations) = LatexExtractor::strip_inline_commands(&format!(r"if {math} then \textbf{{x}}"));
+            assert_eq!(text, format!("if {math} then x"));
+            assert_eq!(
+                annotations.len(),
+                1,
+                "only the bold text after the math is markup: {math}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_keep_math_commands_in_headings_paragraphs_and_lists() {
+        let source = r"\begin{document}
+\section{When \(a \le b\)}
+Also \[ p \to q \] holds.
+\begin{itemize}
+\item \(k \geq 0\)
+\end{itemize}
+\end{document}";
+
+        let texts = element_texts(source, false);
+
+        for math in [r"When \(a \le b\)", r"Also \[ p \to q \] holds", r"\(k \geq 0\)"] {
+            assert!(
+                texts.iter().any(|text| text.contains(math)),
+                "{math} is missing from {texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_still_read_text_markup_around_bracketed_math() {
+        for (source, expected) in [
+            (r"Open \(a and \emph{more} caf\'e", r"Open \(a and more caf\’e"),
+            (r"\] \emph{after} \)", r"\] after \)"),
+            (r"\(a\) \emph{b} \(c", r"\(a\) b \(c"),
+            (r"Mean\\(SD) \emph{x} \(n \le 2\)", "Mean\n(SD) x \\(n \\le 2\\)"),
+            (r"$$ a $$ where \emph{u} $$ b $$", r"$$ a $$ where u $$ b $$"),
+        ] {
+            assert_eq!(LatexExtractor::strip_inline_commands(source).0, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn should_not_pair_math_delimiters_in_literal_arguments() {
+        for (open, close) in [
+            (r"\lstinline|\(|", r"\lstinline|\)|"),
+            (r"\lstinline{\(}", r"\lstinline{\)}"),
+            (r"\path|\[|", r"\path|\]|"),
+        ] {
+            let source = format!(r"Use {open} then \textbf{{bold}} then {close} and \(a \le b\).");
+            let (text, annotations) = LatexExtractor::strip_inline_commands(&source);
+            assert!(text.contains(" then bold then "), "{source}: {text}");
+            assert!(text.ends_with(r" and \(a \le b\)."), "{source}: {text}");
+            assert_eq!(annotations.len(), 1, "{source}");
         }
     }
 

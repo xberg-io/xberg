@@ -1,3 +1,4 @@
+use super::super::OpEnv;
 use super::*;
 use crate::document::PdfDocument;
 use crate::rendering::{PageRenderer, RenderOptions};
@@ -159,11 +160,13 @@ fn runtime_work_exhaustion_restarts_the_group_from_its_initial_backdrop() {
     renderer
         .execute_knockout_group(
             &mut pixmap,
-            tiny_skia::Transform::identity(),
             &operators,
-            &doc,
-            0,
-            &resources,
+            OpEnv {
+                base_transform: tiny_skia::Transform::identity(),
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+            },
             Some(0),
         )
         .expect("runtime work exhaustion degrades transactionally");
@@ -194,11 +197,13 @@ fn ordinary_group_after_work_fallback_can_still_render() {
         renderer
             .execute_knockout_group(
                 &mut pixmap,
-                tiny_skia::Transform::identity(),
                 &operators,
-                &doc,
-                0,
-                &resources,
+                OpEnv {
+                    base_transform: tiny_skia::Transform::identity(),
+                    doc: &doc,
+                    page_num: 0,
+                    resources: &resources,
+                },
                 Some(0),
             )
             .expect("first group degrades"),
@@ -961,11 +966,13 @@ fn native_with_room_for_floor(content: &str, shows: usize, initial: Option<u8>) 
     let fallback = renderer
         .execute_knockout_group(
             &mut pixmap,
-            tiny_skia::Transform::identity(),
             &operators,
-            &doc,
-            0,
-            &resources,
+            OpEnv {
+                base_transform: tiny_skia::Transform::identity(),
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+            },
             initial,
         )
         .expect("group renders");
@@ -1156,11 +1163,13 @@ fn run_with_room_for(content: &str, surfaces: usize, hidden_layer: bool) -> (boo
     let fallback = renderer
         .execute_knockout_group(
             &mut pixmap,
-            tiny_skia::Transform::identity(),
             &operators,
-            &doc,
-            0,
-            &resources,
+            OpEnv {
+                base_transform: tiny_skia::Transform::identity(),
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+            },
             None,
         )
         .expect("group renders");
@@ -1261,10 +1270,12 @@ fn soft_mask_runtime_charges_the_canvas_and_alpha_plane() {
             None,
             None,
             &alpha_mask(),
-            &doc,
-            0,
-            &resources,
-            tiny_skia::Transform::identity(),
+            OpEnv {
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+                base_transform: tiny_skia::Transform::identity(),
+            },
         );
         if limit == 32 {
             assert!(result.expect("two four-byte planes fit"));
@@ -1311,10 +1322,12 @@ fn soft_mask_runtime_keeps_the_canvas_reserved_while_rendering_the_form() {
             None,
             None,
             &alpha_mask(),
-            &doc,
-            0,
-            &resources,
-            tiny_skia::Transform::identity(),
+            OpEnv {
+                doc: &doc,
+                page_num: 0,
+                resources: &resources,
+                base_transform: tiny_skia::Transform::identity(),
+            },
         );
         if limit == 48 {
             assert!(result.expect("mask and two group canvases fit"));
@@ -1702,10 +1715,12 @@ fn soft_mask_cache_redraws_for_a_canvas_of_another_size() {
                 None,
                 None,
                 &mask,
-                &doc,
-                0,
-                &resources,
-                tiny_skia::Transform::identity(),
+                OpEnv {
+                    doc: &doc,
+                    page_num: 0,
+                    resources: &resources,
+                    base_transform: tiny_skia::Transform::identity(),
+                },
             )
             .expect("mask applies");
         assert!(applied);

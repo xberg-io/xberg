@@ -1,5 +1,5 @@
 use super::region_snapshot::{PixelRect, RegionSnapshot, RgbaSnapshot, mask_coverage_bounds};
-use super::{PageRenderer, is_paint_operator};
+use super::{ImagePaint, OpEnv, PageRenderer, is_paint_operator};
 use crate::content::GraphicsState;
 use crate::content::operators::Operator;
 use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
@@ -509,19 +509,22 @@ impl PageRenderer {
         let mut scratch =
             Pixmap::new(width, height).ok_or_else(|| Error::InvalidPdf("knockout image shape alloc failed".into()))?;
         let state = Self::coverage_only_gs(gs);
+        let paint = ImagePaint {
+            transform,
+            gs: &state,
+            doc,
+            clip,
+        };
         let result = if is_mask {
             self.render_image_mask(
                 &mut scratch,
                 image,
                 None,
-                transform,
-                doc,
-                clip,
-                &state,
+                paint,
                 (Transform::identity(), &Object::Dictionary(HashMap::new())),
             )
         } else {
-            self.render_image(&mut scratch, image, None, transform, doc, clip, None, None, &state)
+            self.render_image(&mut scratch, image, None, paint, None, None)
         };
         if result.is_err() {
             return Ok(());
@@ -748,13 +751,11 @@ impl PageRenderer {
     pub(super) fn execute_knockout_group(
         &mut self,
         pixmap: &mut Pixmap,
-        base_transform: Transform,
         operators: &[Operator],
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
+        env: OpEnv<'_>,
         initial_text_mode: Option<u8>,
     ) -> Result<Option<super::knockout_resources::WorkFallback>> {
+        let OpEnv { doc, resources, .. } = env;
         let entry = self.form_entry.take();
         let pixels = pixmap.width() as usize * pixmap.height() as usize;
         let (sidecar_bytes, spot_count) = self.cmyk_sidecar.as_ref().map_or((0, 0), |sidecar| {
@@ -781,28 +782,20 @@ impl PageRenderer {
         )?;
         let Some(workspace) = workspace else {
             self.form_entry = entry;
-            return self.execute_without_knockout(pixmap, base_transform, operators, doc, page_num, resources);
+            return self.execute_without_knockout(pixmap, operators, env);
         };
         let parent_shape = self.knockout_shape.take();
         let clip = entry.as_ref().and_then(|entry| entry.clip.as_deref());
         let mut group = KnockoutGroup::new(self, pixmap, clip);
         self.form_entry = entry.clone();
-        let result = self.execute_operators_with_backdrop(
-            pixmap,
-            base_transform,
-            operators,
-            doc,
-            page_num,
-            resources,
-            Some(&mut group),
-        );
+        let result = self.execute_operators_with_backdrop(pixmap, operators, env, Some(&mut group));
         self.knockout_shape = parent_shape;
         if self.knockout_resources.work_exhausted() {
             group.backdrop.restore(self, pixmap);
             drop(group);
             drop(workspace);
             self.form_entry = entry;
-            return self.execute_without_knockout(pixmap, base_transform, operators, doc, page_num, resources);
+            return self.execute_without_knockout(pixmap, operators, env);
         }
         if let Some(parent) = self.knockout_shape.as_mut() {
             parent.include_shape(&group.shape);
@@ -814,12 +807,10 @@ impl PageRenderer {
     fn execute_without_knockout(
         &mut self,
         pixmap: &mut Pixmap,
-        transform: Transform,
         operators: &[Operator],
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
+        env: OpEnv<'_>,
     ) -> Result<Option<super::knockout_resources::WorkFallback>> {
+        let OpEnv { page_num, .. } = env;
         let before = self.knockout_resources.degradations();
         let fallback = self.knockout_resources.fallback()?;
         if self.knockout_resources.degradations() != before {
@@ -828,7 +819,7 @@ impl PageRenderer {
                 "knockout surface work limit reached; using non-knockout compositing"
             );
         }
-        self.execute_operators(pixmap, transform, operators, doc, page_num, resources)?;
+        self.execute_operators_with_backdrop(pixmap, operators, env, None)?;
         Ok(Some(fallback))
     }
 }

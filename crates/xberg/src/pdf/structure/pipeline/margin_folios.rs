@@ -133,7 +133,7 @@ pub(super) fn split_margin_folios(
     all_pages: &mut [Vec<PdfParagraph>],
     page_frames: &[PageBandFrame],
     outline_entries: &[PdfOutlineEntry],
-    mark_running_lines: impl Fn(&mut [Vec<PdfParagraph>]),
+    mut mark_running_lines: impl FnMut(&mut [Vec<PdfParagraph>]),
     remove_furniture: impl Fn(&mut [Vec<PdfParagraph>], &mut TrialRemovals),
 ) -> bool {
     let mut splits = collect_splits(all_pages, page_frames, outline_entries);
@@ -152,7 +152,7 @@ pub(super) fn split_margin_folios(
     }
 
     let initial_marks = snapshot_marks(all_pages);
-    mark_without_numbers(all_pages, &mut splits, &initial_marks, &mark_running_lines);
+    mark_without_numbers(all_pages, &mut splits, &initial_marks, &mut mark_running_lines);
     // A line that is joined again changes what the removal counts, so each round judges the pages
     // as they would come out, until the running part of every split line is removed. ~keep
     let mut stays: Vec<Vec<bool>> = splits.iter().map(|page| vec![false; page.len()]).collect();
@@ -393,7 +393,7 @@ fn mark_without_numbers(
     pages: &mut [Vec<PdfParagraph>],
     splits: &mut [Vec<FolioSplit>],
     initial_marks: &[Vec<ParagraphMarks>],
-    mark_running_lines: &impl Fn(&mut [Vec<PdfParagraph>]),
+    mark_running_lines: &mut impl FnMut(&mut [Vec<PdfParagraph>]),
 ) {
     for (page, page_splits) in pages.iter_mut().zip(splits.iter_mut()) {
         for split in page_splits.iter().rev() {

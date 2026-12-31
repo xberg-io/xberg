@@ -397,10 +397,20 @@ fn first_difference(expected: &str, actual: &str) -> String {
     }
 }
 
+#[derive(Debug)]
+struct SnapshotFailure {
+    summary: String,
+    detail: String,
+}
+
 /// One failure per page whose output is an error or equals neither its snapshot nor one of its
 /// recorded variants. Results that do not cover exactly the listed names in order fail by name,
 /// before any snapshot is read.
-fn compare_outputs(results: &[(String, Result<String, String>)], list: &PageList, snapshots: &Path) -> Vec<String> {
+fn compare_outputs(
+    results: &[(String, Result<String, String>)],
+    list: &PageList,
+    snapshots: &Path,
+) -> Vec<SnapshotFailure> {
     let listed: Vec<&str> = list.iter().map(|(name, _)| name.as_str()).collect();
     let produced: Vec<&str> = results.iter().map(|(name, _)| name.as_str()).collect();
     if produced != listed {
@@ -410,42 +420,73 @@ fn compare_outputs(results: &[(String, Result<String, String>)], list: &PageList
         let extra = produced
             .difference(&listed)
             .map(|name| format!("{name}: output of no listed page"));
-        let problems: Vec<String> = missing.chain(extra).collect();
-        return if problems.is_empty() {
-            vec!["outputs do not follow the list's names in order".to_string()]
-        } else {
-            problems
-        };
+        let mut problems: Vec<String> = missing.chain(extra).collect();
+        if problems.is_empty() {
+            problems.push("outputs do not follow the list's names in order".to_string());
+        }
+        return problems
+            .into_iter()
+            .map(|detail| SnapshotFailure {
+                summary: detail.clone(),
+                detail,
+            })
+            .collect();
     }
     results
         .iter()
-        .filter_map(|(name, output)| {
+        .zip(list)
+        .filter_map(|((name, output), (_, pdf_sha256))| {
             let path = snapshots.join(snapshot_name(name));
-            let failure = match output {
-                Err(error) => Some(error.clone()),
+            let (summary, detail) = match output {
+                Err(error) => ("extraction failed".to_string(), error.clone()),
                 Ok(actual) => match std::fs::read_to_string(&path) {
-                    Err(e) => Some(format!("read {}: {e}", path.display())),
-                    Ok(expected) if &expected == actual || matches_a_variant(snapshots, name, actual) => None,
-                    Ok(expected) => Some(format!(
-                        "{}; it equals no recorded variant. Whole output:\n{actual}\n<end of output>",
-                        first_difference(&expected, actual)
-                    )),
+                    Err(e) => (
+                        format!(
+                            "snapshot unreadable; actual_sha256={}",
+                            hex::encode(Sha256::digest(actual.as_bytes()))
+                        ),
+                        format!("read {}: {e}", path.display()),
+                    ),
+                    Ok(expected) if &expected == actual || matches_a_variant(snapshots, name, actual) => return None,
+                    Ok(expected) => (
+                        format!(
+                            "snapshot mismatch; expected_sha256={}; actual_sha256={}",
+                            hex::encode(Sha256::digest(expected.as_bytes())),
+                            hex::encode(Sha256::digest(actual.as_bytes()))
+                        ),
+                        format!(
+                            "{}; it equals no recorded variant. Whole output:\n{actual}\n<end of output>",
+                            first_difference(&expected, actual)
+                        ),
+                    ),
                 },
             };
-            failure.map(|failure| format!("{}: {failure}", stem(name)))
+            Some(SnapshotFailure {
+                summary: format!("{name}: {summary}; pdf_sha256={pdf_sha256}"),
+                detail: format!("{}: {detail}", stem(name)),
+            })
         })
         .collect()
 }
 
-fn report(header: &str, failures: &[String], hint: &str) -> String {
+fn report(header: &str, failures: &[impl AsRef<str>], hint: &str) -> String {
     let mut message = format!("{header}\n");
     for failure in failures.iter().take(MAX_REPORTED) {
-        writeln!(message, "  {failure}").unwrap();
+        writeln!(message, "  {}", failure.as_ref()).unwrap();
     }
     if failures.len() > MAX_REPORTED {
         writeln!(message, "  ... and {} more", failures.len() - MAX_REPORTED).unwrap();
     }
     message + hint
+}
+
+fn report_snapshot_failures(header: &str, failures: &[SnapshotFailure], hint: &str) -> String {
+    let mut message = format!("{header}\nSnapshot failure inventory:\n");
+    for failure in failures {
+        writeln!(message, "  {}", failure.summary).unwrap();
+    }
+    let details: Vec<&str> = failures.iter().map(|failure| failure.detail.as_str()).collect();
+    message + &report("Snapshot failure details:", &details, hint)
 }
 
 /// Refreshes the snapshots of exactly the listed pages, and for the native route their hashes.
@@ -602,7 +643,11 @@ fn check_route(route: Route) {
 
     let failures = compare_outputs(&extract_all_with(&pages, route), &list, &snapshots);
     let header = format!("{} of {} regression pages failed:", failures.len(), list.len());
-    assert!(failures.is_empty(), "{}", report(&header, &failures, &regenerate));
+    assert!(
+        failures.is_empty(),
+        "{}",
+        report_snapshot_failures(&header, &failures, &regenerate)
+    );
 }
 
 #[test]
@@ -1080,13 +1125,56 @@ mod input_checks {
 
     #[test]
     fn a_differing_output_fails_with_its_first_differing_line() {
-        let dir = corpus(&[("a.md", "same"), ("b.md", "x\ny")]);
-        let results = [output("a.pdf", "same"), output("b.pdf", "x\nz")];
-        let failures = compare_outputs(&results, &list(&[("a.pdf", HASH_A), ("b.pdf", HASH_B)]), dir.path());
-        assert_eq!(failures.len(), 1, "{failures:?}");
-        assert!(
-            failures[0].starts_with(r#"b: line 2: expected "y", actual "z""#),
-            "{failures:?}"
+        let dir = corpus(&[("a.md", "same")]);
+        let mut expected = list(&[("a.pdf", HASH_A)]);
+        let mut results = vec![output("a.pdf", "same")];
+        let failure_count = MAX_REPORTED + 3;
+        for page in 0..failure_count {
+            let name = format!("b-{page:02}.pdf");
+            std::fs::write(dir.path().join(snapshot_name(&name)), "x\ny").unwrap();
+            results.push(output(&name, "x\nz"));
+            expected.push((name, HASH_B.to_string()));
+        }
+
+        let failures = compare_outputs(&results, &expected, dir.path());
+        assert_eq!(failures.len(), failure_count);
+        let message = report_snapshot_failures("failed", &failures, "regenerate hint");
+        let (inventory, details) = message.split_once("Snapshot failure details:\n").unwrap();
+        let entries: Vec<_> = inventory.lines().skip(2).collect();
+        assert_eq!(entries.len(), failure_count);
+        for (page, entry) in entries.into_iter().enumerate() {
+            assert_eq!(
+                entry,
+                format!(
+                    "  b-{page:02}.pdf: snapshot mismatch; \
+                     expected_sha256=9ab9de25768ac172235e119b76362ecddad33878fe9a7792cdddbe47236f9a87; \
+                     actual_sha256=8d3286062e9e31701fb6a2d28e04565e842e78f1c4efdefbb3813f442ceae4ba; \
+                     pdf_sha256={HASH_B}"
+                )
+            );
+        }
+        assert_eq!(details.matches("<end of output>").count(), MAX_REPORTED);
+        assert!(details.contains(r#"b-00: line 2: expected "y", actual "z""#));
+        assert!(details.contains("... and 3 more"));
+        assert!(details.ends_with("regenerate hint"));
+    }
+
+    #[test]
+    fn an_invalid_utf8_snapshot_reports_the_actual_output_digest() {
+        let dir = corpus(&[]);
+        std::fs::write(dir.path().join("a.md"), [0xff]).unwrap();
+        let failures = compare_outputs(&[output("a.pdf", "x\nz")], &list(&[("a.pdf", HASH_A)]), dir.path());
+
+        assert_eq!(failures.len(), 1);
+        let message = report_snapshot_failures("failed", &failures, "regenerate hint");
+        let (inventory, _) = message.split_once("Snapshot failure details:\n").unwrap();
+        assert_eq!(
+            inventory.lines().nth(2).unwrap(),
+            format!(
+                "  a.pdf: snapshot unreadable; \
+                 actual_sha256=8d3286062e9e31701fb6a2d28e04565e842e78f1c4efdefbb3813f442ceae4ba; \
+                 pdf_sha256={HASH_A}"
+            )
         );
     }
 
@@ -1098,7 +1186,9 @@ mod input_checks {
             &list(&[("a.pdf", HASH_A), ("b.pdf", HASH_B)]),
             dir.path(),
         );
-        assert_eq!(failures, vec!["b.pdf: no output"]);
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].summary, "b.pdf: no output");
+        assert_eq!(failures[0].detail, "b.pdf: no output");
     }
 
     /// The recorded variants of a page. Only the OCR route records any, so these tests build with its
@@ -1147,11 +1237,11 @@ mod input_checks {
             );
             assert_eq!(failures.len(), 1, "{failures:?}");
             assert!(
-                failures[0].starts_with(r#"a: line 2: expected "y", actual "z""#),
+                failures[0].detail.starts_with(r#"a: line 2: expected "y", actual "z""#),
                 "{failures:?}"
             );
             assert!(
-                failures[0].contains("\nx\nz\ntail\n"),
+                failures[0].detail.contains("\nx\nz\ntail\n"),
                 "the failure must hold the whole output: {failures:?}"
             );
         }
@@ -1182,7 +1272,7 @@ mod input_checks {
         }
 
         /// The output of one page compared with its golden and one variant, as the failures it yields.
-        fn failures_against_a_variant(variant: &str, actual: &str) -> Vec<String> {
+        fn failures_against_a_variant(variant: &str, actual: &str) -> Vec<SnapshotFailure> {
             let dir = corpus(&[("a.md", "golden")]);
             record_variant(dir.path(), "a", "variant-b.md", variant);
             compare_outputs(&[output("a.pdf", actual)], &list(&[("a.pdf", HASH_A)]), dir.path())

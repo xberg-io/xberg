@@ -414,3 +414,79 @@ fn should_reject_missing_invalid_or_unrelated_processed_metadata_for_table_mappi
         );
     }
 }
+
+/// A read whose one table has a record of one word, and whose document has one line of word boxes.
+fn read_with_a_table_record(processed: (u32, u32)) -> ExtractedDocument {
+    let mut read = fixture(Some(processed));
+    std::sync::Arc::make_mut(&mut read.tables[0]).ocr_read =
+        crate::types::TableOcrRead(Some(std::sync::Arc::new(crate::types::OcrTableRead {
+            cell_words: vec![crate::types::OcrCellWord {
+                text: "17".to_owned(),
+                bounds: [6553, 13107, 16383, 19660],
+            }],
+            cell_words_complete: true,
+            ..Default::default()
+        })));
+    let document = read.ocr_internal_document.as_mut().unwrap();
+    document.ocr_word_lines.push(vec![crate::types::internal::OcrWordBox {
+        text: "17".into(),
+        bounds: [0.1, 0.2, 0.25, 0.3],
+    }]);
+    read
+}
+
+/// Whether the table of `read` has no word in its record any more, and the document no word box.
+fn has_forgotten_the_places_of_its_words(read: &ExtractedDocument) -> bool {
+    let record = read.tables[0].ocr_read.0.as_deref().expect("the record stays");
+    let lines = &read.ocr_internal_document.as_ref().unwrap().ocr_word_lines;
+    record.cell_words.is_empty() && !record.cell_words_complete && lines.is_empty()
+}
+
+#[test]
+fn a_read_that_is_turned_back_forgets_the_places_of_the_words_of_its_tables() {
+    // The words of a table record and the word boxes are parts of the raster as it was read. Each
+    // turn moves the elements and the table boxes, and would leave these at the places of other words.
+    for (degrees, processed, input) in [
+        (90, SCALED_QUARTER_TURN, QUARTER_TURN_INPUT),
+        (180, (200, 400), RENDER_DIMENSIONS),
+        (270, SCALED_QUARTER_TURN, QUARTER_TURN_INPUT),
+    ] {
+        let mut read = read_with_a_table_record(processed);
+        assert!(undo_upright_raster_correction(&mut read, degrees, input.0, input.1));
+        assert!(has_forgotten_the_places_of_its_words(&read), "a turn of {degrees}");
+    }
+
+    // A turn that the backend made itself.
+    let mut read = read_with_a_table_record(SCALED_QUARTER_TURN);
+    read.ocr_read_receipt = Some(OcrReadReceipt {
+        processed_size: Some(SCALED_QUARTER_TURN),
+        backend_rotation: OcrBackendRotation::Clockwise90,
+        ..Default::default()
+    });
+    assert!(super::undo_backend_raster_correction(
+        &mut read,
+        RENDER_DIMENSIONS.0,
+        RENDER_DIMENSIONS.1
+    ));
+    assert!(has_forgotten_the_places_of_its_words(&read));
+
+    // A turned read whose frame is not known loses its places with its geometry.
+    let mut read = read_with_a_table_record(SCALED_QUARTER_TURN);
+    super::discard_unplaced_ocr_geometry(&mut read);
+    assert!(has_forgotten_the_places_of_its_words(&read));
+}
+
+#[test]
+fn a_read_that_is_not_turned_keeps_the_places_of_the_words_of_its_tables() {
+    let mut read = read_with_a_table_record((200, 400));
+    assert!(undo_upright_raster_correction(
+        &mut read,
+        0,
+        RENDER_DIMENSIONS.0,
+        RENDER_DIMENSIONS.1
+    ));
+    let record = read.tables[0].ocr_read.0.as_deref().unwrap();
+    assert_eq!(record.cell_words.len(), 1);
+    assert!(record.cell_words_complete);
+    assert_eq!(read.ocr_internal_document.unwrap().ocr_word_lines.len(), 1);
+}

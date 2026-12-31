@@ -57,6 +57,7 @@ exceptions = [
   { allow = ["MPL-2.0"], crate = "symphonia" },
   { allow = ["MPL-2.0"], crate = "symphonia-core" },
   { allow = ["MPL-2.0"], crate = "symphonia-common" },
+  { allow = ["MPL-2.0"], crate = "symphonia-bundle-flac" },
   { allow = ["MPL-2.0"], crate = "symphonia-bundle-mp3" },
   { allow = ["MPL-2.0"], crate = "symphonia-format-isomp4" },
   { allow = ["MPL-2.0"], crate = "symphonia-format-mkv" },

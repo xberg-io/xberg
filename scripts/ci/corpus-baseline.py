@@ -18,8 +18,15 @@ document. `mime` is the MIME type the CLI detected, `-` when the document did no
 that cell existed has six cells and still loads. `--only F` reads and compares the documents that the lines of the
 file F name and no others: the floors count those documents, and a lost word of any other document is not read.
 A name in F that neither the corpus nor the reference holds fails the run.
+Optional `order/<path>.tsv` sidecars retain up to 512 ordered digests of singleton words from each stable read.
+`ORDER-CHANGED` counts the minimum sampled words that moved relative to other shared words. Alternate reading orders
+can also move words: this is a diagnostic on stderr, and never enters findings or changes the verdict. The `ORDER` summary
+counts comparisons and unavailable documents. A reference with no order files still grades words normally, and the
+next complete reference carries the new samples. The checker never derives order from sorted word counts or scan text.
 The config file names the `output_format` at which the extractor writes the content, and `run` stops when it names none.
 The manifest records that format. A reference of another format grades no word and fails the run with `FORMAT`.
+Use `run --output-format markdown` to build separate Markdown lists. When comparing in this mode, supply the
+merged Markdown reference and its full `--reference-commit`. The nightly Plain reference is separate.
 After each pass over the documents, every document that did not read `ok` is read again, alone, with `--retry-timeout`
 (default twice `--timeout`) and within `--retry-budget` seconds (default 1800) for that pass. A document that the
 reference lists as failed is not read again. The second read waives no lost word and no changed read status.
@@ -74,6 +81,7 @@ import concurrent.futures as cf
 import fnmatch
 import functools
 import hashlib
+import heapq
 import html
 import importlib.util
 import json
@@ -245,6 +253,10 @@ OTHER_DIR = "other"
 # `# grading N` line: from 2 on it serves the numbers, the scans that only Tesseract reads and the repeats. Lists from
 # before the line serve none of them. ~keep
 NUMBERS_DIR = "numbers"
+ORDER_DIR = "order"
+ORDER_HEADER = "# order-format 1"
+ORDER_LIMIT = 512
+ORDER_ANCHOR = re.compile(r"[0-9a-f]{32}")
 GRADING = 2
 GRADING_LINE = re.compile(r"# grading (\d+)")
 # The folder of a reference that holds the lists of a later run, for the rules that the reference does not serve. ~keep
@@ -1032,6 +1044,7 @@ def terminal_text(value: Any) -> str:
 
 
 PLAIN_FORMAT = "plain"
+OUTPUT_FORMAT_ALIASES = {"md": "markdown", "text": PLAIN_FORMAT}
 OUTPUT_FORMS = ("text/latex", "text/html", "text/markdown", "text/plain")
 
 
@@ -2019,6 +2032,8 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
     env = dict(os.environ, RUST_BACKTRACE="0", OMP_THREAD_LIMIT="1", XBERG_CACHE_DIR=a.cache)
     cmd = [a.exe, "extract", str(a.root / rel), "--config", str(a.config), "--format", "json"]
     cmd += ["--no-cache", "--ocr-no-cache"]
+    if a.output_format is not None:
+        cmd += ["--content-format", a.output_format]
     t0 = time.time()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
     try:
@@ -2195,22 +2210,24 @@ def missing_tool(reference: Path, scan_limit: float | None = None) -> str | None
     return TESSERACT_HELP if reads_scans and shutil.which("tesseract") is None else None
 
 
-def run_output_format(config: Path) -> str:
-    """The output format that the config file of a run names; a config that names none stops the run."""
+def run_output_format(config: Path, override: str | None = None) -> str:
+    """The explicit output override or configured format used by the extractor and the manifest."""
     try:
         named = json.loads(config.read_text(encoding="utf-8")).get("output_format")
     except (OSError, ValueError, AttributeError):
         sys.exit(f"the config file {config} is not a JSON object")
+    if override is not None:
+        named = override
     if not isinstance(named, str) or not named:
         sys.exit(f"the config file {config} sets no output_format; the words of two runs compare only at one format")
-    return named
+    return OUTPUT_FORMAT_ALIASES.get(named, named)
 
 
 def reference_output_format(folder: Path) -> str | None:
     """The output format that the manifest of a reference names; none when it names no format."""
     for line in (folder / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
         if m := OUTPUT_FORMAT_LINE.fullmatch(line):
-            return m[1]
+            return OUTPUT_FORMAT_ALIASES.get(m[1], m[1])
     return None
 
 
@@ -2292,6 +2309,75 @@ def stable_counts(runs: list[dict[str, Record]], f: str, key: str) -> Counter[st
     return common
 
 
+def order_anchors(words: Counter[str]) -> tuple[str, ...]:
+    """Keep up to ORDER_LIMIT singleton words in their original order, sampled by digest, not by position."""
+    # Counter retains the tokenizer's first occurrence order. Repeated words cannot identify a position. ~keep
+    sampled = heapq.nsmallest(
+        ORDER_LIMIT,
+        (
+            (hashlib.blake2b(word.encode("utf-8"), digest_size=16).hexdigest(), index)
+            for index, (word, count) in enumerate(words.items())
+            if count == 1
+        ),
+    )
+    return tuple(anchor for anchor, _ in sorted(sampled, key=lambda entry: entry[1]))
+
+
+def write_order(path: Path, runs: list[dict[str, Record]], f: str, first: Record) -> None:
+    if first["status"] == "ok":
+        anchors = order_anchors(first["words"])
+        if len(anchors) >= 2 and all(order_anchors(run[f]["words"]) == anchors for run in runs[1:]):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join((ORDER_HEADER, *anchors)) + "\n", encoding="ascii")
+            return
+    path.unlink(missing_ok=True)
+
+
+def read_order(folder: Path, rel: str) -> list[str]:
+    """Read an optional bounded sidecar. A missing, unsupported or damaged sample has no order evidence."""
+    bound = len(ORDER_HEADER) + 1 + ORDER_LIMIT * 33
+    try:
+        with (folder / ORDER_DIR / (rel + ".tsv")).open(encoding="ascii") as source:
+            data = source.read(bound + 1)
+    except (OSError, UnicodeError):
+        return []
+    header, *anchors = data.splitlines() or [""]
+    if (
+        len(data) > bound
+        or header != ORDER_HEADER
+        or len(anchors) > ORDER_LIMIT
+        or len(set(anchors)) != len(anchors)
+        or not all(ORDER_ANCHOR.fullmatch(anchor) for anchor in anchors)
+    ):
+        return []
+    return anchors
+
+
+def report_order(reference: Path | None, out: Path, files: list[str]) -> None:
+    if reference is None:
+        print(f"ORDER compared=0 changed=0 unavailable={len(files)}", file=sys.stderr)
+        return
+    compared = changed = 0
+    for rel in files:
+        previous = {anchor: rank for rank, anchor in enumerate(read_order(reference, rel))}
+        ranks = [previous[anchor] for anchor in read_order(out, rel) if anchor in previous]
+        if len(ranks) < 2:
+            continue
+        compared += 1
+        # A longest increasing subsequence counts the shared anchors that keep their relative order. ~keep
+        tails: list[int] = []
+        for rank in ranks:
+            end = bisect.bisect_left(tails, rank)
+            if end == len(tails):
+                tails.append(rank)
+            else:
+                tails[end] = rank
+        if moved := len(ranks) - len(tails):
+            changed += 1
+            print(f"ORDER-CHANGED {rel} moved={moved} shared={len(ranks)}", file=sys.stderr)
+    print(f"ORDER compared={compared} changed={changed} unavailable={len(files) - compared}", file=sys.stderr)
+
+
 def write_lists(
     out: Path, files: list[str], runs: list[dict[str, Record]], pin: str, universe_size: int, *, output_format: str
 ) -> int:
@@ -2306,6 +2392,7 @@ def write_lists(
     noisy = 0
     for f in files:
         first, core, same = stable_core(runs, f)
+        write_order(out / ORDER_DIR / (f + ".tsv"), runs, f, first)
         noisy += not same
         if first["status"] == "ok":
             dst = out / "words" / (f + ".tsv")
@@ -2673,8 +2760,10 @@ def word_comparability(a: argparse.Namespace) -> tuple[bool, list[str], list[str
     or none, gives a finding, `FORMAT`, which fails the run.
     """
     counted = words_format(a.reference) >= WORDS_FORMAT
-    named, now = reference_output_format(a.reference), run_output_format(a.config)
+    named, now = reference_output_format(a.reference), run_output_format(a.config, a.output_format)
     if not counted:
+        if now == "markdown":
+            return False, [f"FORMAT the Markdown reference needs word-list format {WORDS_FORMAT}; rebuild it"], []
         note = (
             f"NOTCOMPARED the word lists of the reference are of format {words_format(a.reference)}, not "
             f"{WORDS_FORMAT}: their words are not comparable with this run, so no word is graded and no word fails"
@@ -2727,7 +2816,7 @@ def judge(
             "Tesseract reads: this run compares the words alone, and its lists serve the next run"
         )
     twins = twins_of(everyone)
-    plain = run_output_format(a.config) == PLAIN_FORMAT
+    plain = run_output_format(a.config, a.output_format) == PLAIN_FORMAT
     accepted: list[str] = []
     for f in files:
         if f not in ref:
@@ -2849,18 +2938,43 @@ def write_findings(
     (a.out / FINDINGS).write_text(json.dumps(data), encoding="utf-8")
 
 
-def cmd_run(a: argparse.Namespace) -> int:
-    ledger = read_ledger(a.ledger)  # a malformed line ends the run before any document is read
-    output_format = run_output_format(a.config)
+def require_reference_commit(folder: Path, expected: str) -> None:
+    """Check both provenance records of a merged reference against its requested revision."""
+    if not re.fullmatch(r"[a-f0-9]{40}", expected):
+        sys.exit("--reference-commit requires a full 40-character lowercase Git commit")
+    commit = folder / "commit.txt"
+    manifest = (folder / "manifest.tsv").read_text(encoding="utf-8").splitlines()
+    declared = [line for line in manifest if line.startswith("# commit ")]
+    if (
+        not commit.is_file()
+        or commit.read_text(encoding="utf-8").strip() != expected
+        or declared != [f"# commit {expected}"]
+    ):
+        sys.exit(f"the reference {folder} does not record the pinned commit {expected}")
+
+
+def run_reference(a: argparse.Namespace, output_format: str) -> dict[str, Record] | None:
+    if output_format == "markdown" and a.reference is not None and a.reference_commit is None:
+        sys.exit("comparing Markdown with --reference requires --reference-commit")
     if a.reference and a.reference.resolve() == a.out.resolve():
         sys.exit(
             f"--out and --reference are the same folder ({a.out}); the run would overwrite the reference it compares"
         )
     ref = load_reference(a.reference)
-    if ref is None and a.require_reference:
+    if ref is None and (a.require_reference or a.reference_commit is not None):
         sys.exit(f"no reference lists in {a.reference}; run the write task first, or restore the folder")
+    if a.reference_commit is not None:
+        require_reference_commit(a.reference, a.reference_commit)
     if ref is not None and (needed := missing_tool(a.reference, a.scan_limit)):
         sys.exit(needed)
+    return ref
+
+
+def cmd_run(a: argparse.Namespace) -> int:
+    output_format = run_output_format(a.config, a.output_format)
+    default_ledger = DEFAULT_LEDGER if output_format == PLAIN_FORMAT else None
+    ledger = read_ledger(a.ledger if a.ledger is not None else default_ledger)
+    ref = run_reference(a, output_format)
     everyone = universe(a.root, tooling_rules(a.tooling))
     scope = {ln for ln in a.only.read_text(encoding="utf-8").split("\n") if ln} if a.only else None
     costs = {f: r["cost"] for f, r in (ref or {}).items()}
@@ -2880,6 +2994,8 @@ def cmd_run(a: argparse.Namespace) -> int:
     begun = time.monotonic()
     runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone), output_format=output_format)
+    orders = a.reference if ref is not None and reference_output_format(a.reference) == output_format else None
+    report_order(orders, a.out, mine)
     rows: list[Record] = []
     found = [f"MISSING {f}" for f in gone]
     if scope is not None:
@@ -2995,7 +3111,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     total = sizes.pop()
     if not rows or len(rows) * 100 < total * MIN_PERCENT:
         sys.exit(f"the parts hold {len(rows)} of the {total} documents of the corpus; at least {MIN_PERCENT}% must")
-    for lists in ("words", OTHER_DIR, NUMBERS_DIR):
+    for lists in ("words", OTHER_DIR, NUMBERS_DIR, ORDER_DIR):
         for part in a.parts:
             if (part / lists).is_dir():
                 shutil.copytree(part / lists, a.out / lists, dirs_exist_ok=True)
@@ -4461,8 +4577,10 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--out", required=True, type=Path, help="the folder that receives the new lists")
     s.add_argument("--reference", type=Path, help="the lists of the last good run; none: write only")
     s.add_argument("--require-reference", action="store_true", help="end the run at once when no reference lists exist")
-    s.add_argument("--ledger", default=DEFAULT_LEDGER, help="intended losses, see README")
+    s.add_argument("--reference-commit", help="full Git commit recorded in a merged reference")
+    s.add_argument("--ledger", help="intended losses (the shipped ledger applies to Plain only)")
     s.add_argument("--config", type=Path, default=HERE / "corpus-baseline" / "config.json")
+    s.add_argument("--output-format", choices=("plain", "markdown"), help="override the config's output format")
     s.add_argument("--tooling", type=Path, default=HERE / "corpus-baseline" / "tooling.json")
     s.add_argument("--jobs", type=int, default=4)
     s.add_argument("--timeout", type=float, default=900)

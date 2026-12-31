@@ -97,10 +97,14 @@ fn assert_same_tables(actual: &ExtractedDocument, forced: &ExtractedDocument) {
     let actual_pages = &actual.pages;
     let forced_pages = &forced.pages;
     assert_eq!(actual_pages.len(), 2);
-    for (actual_page, forced_page) in actual_pages.iter().zip(forced_pages) {
+    assert_eq!(forced_pages.len(), 2);
+    for (index, (actual_page, forced_page)) in actual_pages.iter().zip(forced_pages).enumerate() {
+        let expected_id = Some(["table-1", "table-2"][index]);
         assert_eq!(actual_page.page_number, forced_page.page_number);
         assert_eq!(actual_page.tables.len(), 1, "the OCR table belongs to its page");
         assert_eq!(forced_page.tables.len(), 1, "the control has one table per page");
+        assert_eq!(actual_page.tables[0].table_id.as_deref(), expected_id);
+        assert_eq!(actual.tables[index].table_id.as_deref(), expected_id);
         assert_eq!(
             serde_json::to_value(actual_page.tables[0].as_ref()).unwrap(),
             serde_json::to_value(forced_page.tables[0].as_ref()).unwrap()

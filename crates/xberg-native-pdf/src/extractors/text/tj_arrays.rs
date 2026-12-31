@@ -148,6 +148,7 @@ impl<'doc> TextExtractor<'doc> {
             style,
         };
         span.set_ink_and_glyph_widths(buffer.user_ink_range(), glyph_widths);
+        span.set_ink_rooms(buffer.user_ink_rooms());
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
         self.span_sequence_counter += 1;
 
@@ -213,7 +214,12 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// `continues_pen` marks the array's first span as starting where the previous array left the
     /// pen (see [`PenSeam`]). Returns whether the array flushed a span at a word-boundary offset.
-    pub(super) fn process_tj_array(&mut self, array: &[TextElement], continues_pen: bool) -> Result<bool> {
+    pub(super) fn process_tj_array(
+        &mut self,
+        array: &[TextElement],
+        continues_pen: bool,
+        negates_equals: bool,
+    ) -> Result<bool> {
         // A bare `Tj` immediately before this array leaves `self.tj_span_buffer` open: `Tj`
         // buffers into that field, while `TJ` runs through its own local buffer below and never
         // reads or clears it. Every other run-closing boundary -- Td, TD, T*, a non-continuing
@@ -237,9 +243,11 @@ impl<'doc> TextExtractor<'doc> {
         self.prepare_tj_lead(array);
         self.flush_tj_span_buffer()?;
         match self.word_boundary_mode {
-            WordBoundaryMode::Tiebreaker => self.process_tj_array_tiebreaker(array, carried, continues_pen),
+            WordBoundaryMode::Tiebreaker => {
+                self.process_tj_array_tiebreaker(array, carried, continues_pen, negates_equals)
+            }
             WordBoundaryMode::Primary => {
-                self.process_tj_array_tiebreaker(array, None, false)?;
+                self.process_tj_array_tiebreaker(array, None, false, negates_equals)?;
                 Ok(false)
             }
         }
@@ -291,6 +299,7 @@ impl<'doc> TextExtractor<'doc> {
         array: &[TextElement],
         carried: Option<TjBuffer>,
         continues_pen: bool,
+        negates_equals: bool,
     ) -> Result<bool> {
         // Character-level tracking for word boundary detection
         // Collect detailed character information during TJ array processing
@@ -352,6 +361,9 @@ impl<'doc> TextExtractor<'doc> {
             }
         }
 
+        if negates_equals {
+            buffer.finish_tex_negation();
+        }
         if !buffer.is_empty() {
             self.flush_tj_buffer(buffer)?;
         }

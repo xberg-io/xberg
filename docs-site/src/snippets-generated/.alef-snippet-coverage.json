@@ -1467,6 +1467,7 @@
     "rust/format_specific/format_ass.md",
     "rust/format_specific/format_docx_equations.md",
     "rust/format_specific/format_docx_standalone.md",
+    "rust/format_specific/format_flac.md",
     "rust/format_specific/format_fods.md",
     "rust/format_specific/format_fodt.md",
     "rust/format_specific/format_hwpx_standalone.md",
@@ -1474,6 +1475,7 @@
     "rust/format_specific/format_mbox.md",
     "rust/format_specific/format_mhtml.md",
     "rust/format_specific/format_odg.md",
+    "rust/format_specific/format_ogg.md",
     "rust/format_specific/format_ott.md",
     "rust/format_specific/format_pdf_text.md",
     "rust/format_specific/format_pptx.md",
@@ -19892,6 +19894,21 @@
     },
     {
       "key": {
+        "fixture_id": "format_flac",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_flac.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
         "fixture_id": "format_fods",
         "language": "rust"
       },
@@ -19986,6 +20003,21 @@
         "language": "rust"
       },
       "path": "rust/format_specific/format_odg.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_ogg",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_ogg.md",
       "language": "rust",
       "target": "rust",
       "session": "rust",
@@ -31601,6 +31633,10 @@
       "language": "zig"
     },
     {
+      "fixture_id": "format_flac",
+      "language": "rust"
+    },
+    {
       "fixture_id": "format_fods",
       "language": "c"
     },
@@ -32019,6 +32055,10 @@
     {
       "fixture_id": "format_odg",
       "language": "zig"
+    },
+    {
+      "fixture_id": "format_ogg",
+      "language": "rust"
     },
     {
       "fixture_id": "format_ott",
@@ -39971,6 +40011,10 @@
       "language": "zig"
     },
     {
+      "fixture_id": "format_flac",
+      "language": "rust"
+    },
+    {
       "fixture_id": "format_fods",
       "language": "c"
     },
@@ -40389,6 +40433,10 @@
     {
       "fixture_id": "format_odg",
       "language": "zig"
+    },
+    {
+      "fixture_id": "format_ogg",
+      "language": "rust"
     },
     {
       "fixture_id": "format_ott",

@@ -92,7 +92,14 @@ fn automatic_read_config(config: &OcrConfig, baseline: &ExtractedDocument) -> Oc
 
 /// The turn the backend applied to the raster before reading it, which its boxes are still in.
 fn correction(read: &ExtractedDocument) -> u16 {
-    document::resolved_ocr_correction_degrees(&read.metadata).unwrap_or(0)
+    document::selected_backend_correction_degrees(read).unwrap_or(0)
+}
+
+fn selected_read_psm(read: &ExtractedDocument) -> Option<i32> {
+    match read.ocr_read_receipt {
+        Some(receipt) => receipt.psm,
+        None => pipeline::recorded_psm(&read.metadata),
+    }
 }
 
 async fn retry_order_read(
@@ -194,10 +201,13 @@ fn eligible_frame(
     baseline: &ExtractedDocument,
     backend: &str,
 ) -> Option<(u32, u32)> {
-    if pipeline::effective_tesseract_psm(plugins, &baseline.metadata, backend) != Some(11) || !supported(baseline) {
+    if !crate::plugins::registry::uses_stock_tesseract_profile(plugins, backend)
+        || selected_read_psm(baseline) != Some(11)
+        || !supported(baseline)
+    {
         return None;
     }
-    let frame = document::processed_ocr_layout_dimensions(&baseline.metadata)?;
+    let frame = document::page_read_dimensions(baseline)?;
     let old = inventory(baseline)?;
     (interleaving(&old.words, frame) >= MIN_GUTTER_JUMPS).then_some(frame)
 }

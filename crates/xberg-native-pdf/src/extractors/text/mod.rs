@@ -1198,21 +1198,35 @@ pub(crate) fn strip_prime_decimal_boundary_spaces(text: &str) -> String {
     out
 }
 
-fn should_insert_space(
-    preceding_text: &str,
-    following_text: &str,
+struct SpaceBoundary<'a> {
     gap_pt: f32,
     font_size: f32,
-    font_name: &str,
-    fonts: &std::collections::HashMap<String, std::sync::Arc<crate::fonts::FontInfo>>,
     tj_offset_triggered: bool,
-    config: &SpanMergingConfig,
-    prev_bbox: Option<&crate::geometry::Rect>,
-    next_bbox: Option<&crate::geometry::Rect>,
+    prev_bbox: Option<&'a crate::geometry::Rect>,
+    next_bbox: Option<&'a crate::geometry::Rect>,
     prev_font_size: f32,
     next_font_size: f32,
     ligature_edge: bool,
+}
+
+fn should_insert_space(
+    preceding_text: &str,
+    following_text: &str,
+    font_name: &str,
+    fonts: &std::collections::HashMap<String, std::sync::Arc<crate::fonts::FontInfo>>,
+    config: &SpanMergingConfig,
+    boundary: SpaceBoundary<'_>,
 ) -> SpaceDecision {
+    let SpaceBoundary {
+        gap_pt,
+        font_size,
+        tj_offset_triggered,
+        prev_bbox,
+        next_bbox,
+        prev_font_size,
+        next_font_size,
+        ligature_edge,
+    } = boundary;
     if has_boundary_space(preceding_text, following_text) {
         return SpaceDecision::no_space(SpaceSource::AlreadyPresent, 1.0);
     }
@@ -1895,6 +1909,19 @@ struct TjBuffer {
     /// How far, in text-space units, the pen sits left of the right edge of the last glyph
     /// because a `TJ` offset pulled it back. A glyph that starts here has no room of its own.
     pullback: f32,
+    /// The pen and the end of the own width of the last visible glyph, in the text-space units of
+    /// `accumulated_width`. Read by `note_ink` to see the room before the next glyph.
+    last_ink: Option<(f32, f32)>,
+    /// The rooms the pen left free between visible glyphs of a run with `Tc` spacing: the pen of the
+    /// glyph before, the end of its own width and the pen of the glyph after, in the same units.
+    /// Read by `user_ink_rooms`.
+    rooms: Vec<(f32, f32, f32)>,
+    /// Set by a `Tm` after which a place in the widths can name another pair of glyphs than the one
+    /// the pen drew: it set the pen back, or it restated the run under a stretched matrix. `note_ink`
+    /// notes no room from then on.
+    rooms_closed: bool,
+    /// The width before the first continuing `Tm` since the last visible glyph.
+    width_before_tms: Option<f32>,
     /// Whether the last glyph stood for more than one letter (a ligature). Only such a glyph has a
     /// box that a space can start inside of.
     ligature_tail: bool,
@@ -2012,6 +2039,10 @@ fn edge_rounding_error(coordinate: f32) -> f32 {
 /// back by the whole space, and a pull-back of half the space leaves a word gap. Tests pin 60% (kept)
 /// and 96% (dropped). ~keep
 const ROOMLESS_SPACE_OVERLAP: f32 = 0.9;
+
+/// The share of the last glyph's width that a continuing `Tm` may set the pen back without ending
+/// the room notes of the run. ~keep
+const SET_BACK_SLACK: f32 = 0.05;
 
 /// Narrowest positive `Tc`, in em, that a word gap between two simple-font glyphs can be (#4004). ~keep
 const TRACKING_WORD_GAP_EM: f32 = 0.25;
@@ -2177,6 +2208,10 @@ impl TjBuffer {
             render_mode: state.render_mode,
             invisible: paints_invisible_text(state),
             pullback: 0.0,
+            last_ink: None,
+            rooms: Vec::new(),
+            rooms_closed: false,
+            width_before_tms: None,
             ligature_tail: false,
             pen_continuation: false,
             ligature_len: 0,
@@ -2249,8 +2284,21 @@ impl TjBuffer {
     }
 
     /// Notes a visible glyph drawn at pen `pen` with its own width `glyph_width`, both in text space.
+    /// In a run with `Tc` spacing it also notes the room between the glyph before and this one. Here
+    /// the pen and the width are the drawn ones, whatever moved the pen in between; a glyph with no
+    /// width of its own bounds no room. ~keep
     fn note_ink(&mut self, pen: f32, glyph_width: f32) {
         let end = pen + glyph_width.max(0.0);
+        if self.char_space > 0.0
+            && !self.rooms_closed
+            && let Some((before, from)) = self.last_ink
+            && from > before
+            && pen > from
+        {
+            self.rooms.push((before, from, pen));
+        }
+        self.last_ink = Some((pen, end));
+        self.width_before_tms = None;
         self.ink = match self.ink {
             PenInk::Blank => PenInk::Spans(pen, end),
             PenInk::Spans(start, last) => PenInk::Spans(start.min(pen), last.max(end)),
@@ -2274,6 +2322,20 @@ impl TjBuffer {
             )),
             PenInk::Blank | PenInk::Unknown => None,
         }
+    }
+
+    /// The rooms the pen left free, in the frame of `user_ink_range`.
+    fn user_ink_rooms(&mut self) -> Vec<crate::layout::InkRoom> {
+        let (origin, scale) = (self.user_pos_x, self.user_h_scale);
+        let user = |pen: f32| origin + pen * scale;
+        std::mem::take(&mut self.rooms)
+            .into_iter()
+            .map(|(before, from, to)| crate::layout::InkRoom {
+                before: user(before),
+                from: user(from),
+                to: user(to),
+            })
+            .collect()
     }
 
     /// Decide whether a space glyph of advance `width` takes no room on the line: it follows a
@@ -2402,6 +2464,11 @@ impl TjBuffer {
     fn extend_to_continuing_tm(&mut self, advance: f32, text_len: usize) {
         let before = self.ends_at_continuing_tm().unwrap_or(self.accumulated_width);
         self.accumulated_width = advance;
+        // A step back far under a glyph's width cannot bring a glyph onto an earlier one. ~keep
+        let slack = self.last_ink.map_or(0.0, |(pen, end)| SET_BACK_SLACK * (end - pen));
+        // Measured from before the first `Tm` of a row, so that small steps back add up. ~keep
+        let from = *self.width_before_tms.get_or_insert(before);
+        self.rooms_closed |= from - advance > slack;
         self.tm_extension = (advance > before).then_some(TmExtension {
             text_len,
             width_before: before,
@@ -2441,6 +2508,9 @@ impl TjBuffer {
             *start *= ratio;
             *end *= ratio;
         }
+        // The rooms noted so far are in the old unit. The run keeps none of them and notes no more. ~keep
+        self.rooms.clear();
+        self.rooms_closed = true;
         if let Some(mark) = &mut self.tm_extension {
             mark.width_before *= ratio;
         }
@@ -2718,6 +2788,9 @@ struct MarkedContentContext {
 #[derive(Debug)]
 pub struct TextExtractor<'doc> {
     pub(crate) cmsy_witnesses: Option<Vec<TextSpan>>,
+    /// Starting sequences of folded spans whose contributors cannot prove contiguous source order.
+    /// None means the optional receipt is disabled or has exhausted its budget.
+    pub(crate) unordered_fold_sequences: Option<Vec<usize>>,
     /// `(origin x, font size, snapped baseline, raw baseline)` of each script span a flattened-geometry read
     /// snapped onto its base's baseline.
     pub(crate) raw_script_baselines: Vec<(f32, f32, f32, f32)>,
@@ -2899,6 +2972,7 @@ pub struct TextExtractor<'doc> {
     stretched_spans: std::collections::HashMap<usize, f32>,
     /// The seam the last operator left, if it was a `TJ` array or a `Td` right after one.
     pen_seam: Option<PenSeam>,
+    tex_negation: tex_operators::TexNegation,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap
     /// raw, without the fallback-width correction. Reset with `span_sequence_counter`. ~keep
     pen_continuations: AHashSet<SpanKey>,
@@ -3217,6 +3291,7 @@ mod span_ordering;
 pub use ordering_snap::script_stacks;
 pub(crate) use ordering_snap::{OrderingSpan, ordering_script_bases};
 pub use script_stack::{MAX_STACK_MEMBERS, StackSpan, script_stack, stack_parents, stack_reading_order};
+mod tex_operators;
 mod tj_arrays;
 mod turned_runs;
 mod xobjects;

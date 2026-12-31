@@ -6229,6 +6229,7 @@ fn build_document_structure(
         #[cfg(feature = "layout-detection")]
         loaders,
     )
+    .map(|(document, _)| document)
 }
 
 pub(crate) fn extract_document_structure_from_native_pages(
@@ -6238,7 +6239,7 @@ pub(crate) fn extract_document_structure_from_native_pages(
     table_plan: NativeTablePlan<'_>,
     schemas: &[crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
     config: SegmentStructureConfig<'_>,
-) -> Result<crate::types::internal::InternalDocument> {
+) -> Result<(crate::types::internal::InternalDocument, Vec<NativeFooterFolio>)> {
     let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.structure_pipeline", pages = native_pages.len())
         .entered();
     // The pages keep only their script owners, prose rows and math glyphs from here on: every
@@ -6396,7 +6397,44 @@ struct NativeParagraphFinalization<'a> {
     bold_heading_body_font_size: Option<f32>,
 }
 
-fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativeParagraphFinalization<'_>) {
+/// A classifier-confirmed final footer removed from the native paragraph stream.
+pub(crate) struct NativeFooterFolio {
+    pub(crate) page: u32,
+    pub(crate) text: String,
+    pub(crate) bbox: crate::types::BoundingBox,
+}
+
+impl NativeFooterFolio {
+    fn from_paragraph(page: u32, paragraph: &PdfParagraph) -> Option<Self> {
+        let (left, bottom, right, top) = finite_paragraph_bbox(paragraph)?;
+        Some(Self {
+            page,
+            text: paragraph_text_raw(paragraph).trim().to_owned(),
+            bbox: crate::types::BoundingBox {
+                x0: left.into(),
+                y0: bottom.into(),
+                x1: right.into(),
+                y1: top.into(),
+            },
+        })
+    }
+
+    fn matches_paragraph(&self, paragraph: &PdfParagraph) -> bool {
+        finite_paragraph_bbox(paragraph).is_some_and(|(left, bottom, right, top)| {
+            [left, bottom, right, top].map(f64::from) == [self.bbox.x0, self.bbox.y0, self.bbox.x1, self.bbox.y1]
+                && paragraph_text_raw(paragraph).trim() == self.text
+        })
+    }
+}
+
+fn is_marked_running_footer(paragraph: &PdfParagraph) -> bool {
+    paragraph.is_page_furniture && paragraph.layout_class == Some(LayoutHintClass::PageFooter)
+}
+
+fn finalize_native_paragraphs(
+    pages: &mut [Vec<PdfParagraph>],
+    policy: NativeParagraphFinalization<'_>,
+) -> Vec<NativeFooterFolio> {
     let NativeParagraphFinalization {
         used_structure_tree,
         outline_entries,
@@ -6427,24 +6465,45 @@ fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativePar
     demote_heading_runs(pages);
     split_colon_semicolon_run_in_lists(pages);
 
-    let mark_running_lines = |pages: &mut [Vec<PdfParagraph>]| {
+    let mark_running_lines = |pages: &mut [Vec<PdfParagraph>], running_footers: &mut Vec<NativeFooterFolio>| {
         if !used_structure_tree {
+            let eligible_terminals: Vec<_> = if !ocr_text && !include_footers {
+                pages
+                    .iter()
+                    .map(|page| {
+                        page.last().is_some_and(|paragraph| {
+                            !paragraph.is_page_furniture
+                                && paragraph.layout_class.is_none()
+                                && paragraph.heading_level.is_none()
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             classify_running_margin_regions(pages, page_band_frames, include_headers, include_footers, layout_hints);
+            for (page_index, (page, eligible)) in pages.iter().zip(eligible_terminals).enumerate() {
+                if eligible && let Some(paragraph) = page.last().filter(|paragraph| is_marked_running_footer(paragraph))
+                {
+                    running_footers.extend(NativeFooterFolio::from_paragraph((page_index + 1) as u32, paragraph));
+                }
+            }
         }
         if strip_repeating_text {
             mark_cross_page_repeating_text(pages, page_band_frames, include_headers, include_footers);
             mark_cross_page_repeating_short_text(pages);
         }
     };
+    let mut running_footers = Vec::new();
     // OCR text keeps its page numbers, so it has no number to separate. ~keep
     let marked_on_split_lines = !ocr_text
         && margin_folios::split_margin_folios(
             pages,
             page_band_frames,
             outline_entries,
-            mark_running_lines,
+            |pages| mark_running_lines(pages, &mut running_footers),
             |pages, removals| {
-                mark_validated_page_numbers(pages, page_heights, include_headers, include_footers);
+                mark_validated_page_numbers(pages, page_heights, include_headers, include_footers, |_, _| {});
                 for (page_index, page) in pages.iter_mut().enumerate() {
                     retain_page_furniture_safely_with(page, |page, keep| removals.retain(page_index, page, keep));
                     // A header or footer layer that the caller did not ask for is not printed. ~keep
@@ -6457,12 +6516,39 @@ fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativePar
             },
         );
     if !marked_on_split_lines {
-        mark_running_lines(pages);
+        running_footers.clear();
+        mark_running_lines(pages, &mut running_footers);
     }
     if !include_watermarks {
         mark_arxiv_noise(pages);
     }
     recover_headings_from_outline(pages, outline_entries);
+    let mut folios = Vec::new();
+    let mut running_footer_pages = vec![false; pages.len()];
+    // A provisional split may have been joined again. Match the exact terminal
+    // occurrence in the committed page before using it as sequence evidence. ~keep
+    for folio in running_footers {
+        let page_index = folio.page as usize - 1;
+        running_footer_pages[page_index] |= pages[page_index]
+            .last()
+            .is_some_and(|paragraph| is_marked_running_footer(paragraph) && folio.matches_paragraph(paragraph));
+    }
+    if running_footer_pages.contains(&true) {
+        use super::page_number::MarginBand;
+        for (page_index, paragraph_index, band) in
+            confirmed_page_numbers(pages, page_heights, true, false, &running_footer_pages)
+        {
+            if running_footer_pages[page_index]
+                && band == MarginBand::Bottom
+                && paragraph_index + 1 == pages[page_index].len()
+            {
+                folios.extend(NativeFooterFolio::from_paragraph(
+                    (page_index + 1) as u32,
+                    &pages[page_index][paragraph_index],
+                ));
+            }
+        }
+    }
     // Runs after heading recovery (so recovered headings are excluded) and
     // immediately before the deletion pass it feeds. It needs every page in
     // hand, which is why it cannot live in `process_single_page`. OCR text keeps its page
@@ -6470,11 +6556,23 @@ fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativePar
     // character of its input survives, so deleting "Page 3 of 5" here threw away all of
     // nougat_005's headings. ~keep
     if !ocr_text {
-        mark_validated_page_numbers(pages, page_heights, include_headers, include_footers);
+        mark_validated_page_numbers(
+            pages,
+            page_heights,
+            include_headers,
+            include_footers,
+            |page, paragraph| folios.extend(NativeFooterFolio::from_paragraph(page, paragraph)),
+        );
     }
     for page in pages.iter_mut() {
         retain_page_furniture_safely(page);
     }
+    // A page whose safety valve retained the folio already has its original text.
+    folios.retain(|folio| {
+        pages[folio.page as usize - 1]
+            .iter()
+            .all(|paragraph| !folio.matches_paragraph(paragraph))
+    });
     if strip_repeating_text {
         deduplicate_paragraphs(pages);
     }
@@ -6490,6 +6588,7 @@ fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativePar
         level_numbered_headings_by_depth(pages);
         level_outline_enumerated_headings(pages, bold_heading_body_font_size);
     }
+    folios
 }
 
 struct TablePageData {
@@ -7395,7 +7494,7 @@ fn build_document_structure_with_native(
     native_tables: NativeTableInputs<'_>,
     config: SegmentStructureConfig<'_>,
     #[cfg(feature = "layout-detection")] loaders: TableModelLoaders,
-) -> Result<crate::types::internal::InternalDocument> {
+) -> Result<(crate::types::internal::InternalDocument, Vec<NativeFooterFolio>)> {
     let NativeTableInputs {
         sources: table_sources,
         ruled_count: ruled_table_count,
@@ -7583,7 +7682,7 @@ fn build_document_structure_with_native(
         },
     )?;
 
-    finalize_native_paragraphs(
+    let folios = finalize_native_paragraphs(
         &mut all_page_paragraphs,
         NativeParagraphFinalization {
             used_structure_tree,
@@ -7641,6 +7740,7 @@ fn build_document_structure_with_native(
         #[cfg(feature = "layout-detection")]
         table_model_warning,
     })
+    .map(|document| (document, folios))
 }
 
 /// `offset` into a paragraph's assembled source `text`, moved onto `element_text`: the same
@@ -8059,7 +8159,35 @@ fn mark_validated_page_numbers(
     page_heights: &[f32],
     include_headers: bool,
     include_footers: bool,
+    mut record_footer: impl FnMut(u32, &PdfParagraph),
 ) {
+    use super::page_number::MarginBand;
+
+    let confirmed = confirmed_page_numbers(all_pages, page_heights, include_headers, include_footers, &[]);
+    for &(page_index, paragraph_index, band) in &confirmed {
+        let page = &mut all_pages[page_index];
+        let terminal_footer = band == MarginBand::Bottom && paragraph_index + 1 == page.len();
+        let paragraph = &mut page[paragraph_index];
+        paragraph.is_page_furniture = true;
+        if terminal_footer {
+            record_footer((page_index + 1) as u32, paragraph);
+        }
+    }
+
+    tracing::debug!(
+        pages = all_pages.len(),
+        confirmed = confirmed.len(),
+        "page-number furniture confirmed by position and cross-page sequence"
+    );
+}
+
+fn confirmed_page_numbers(
+    all_pages: &[Vec<PdfParagraph>],
+    page_heights: &[f32],
+    include_headers: bool,
+    include_footers: bool,
+    running_footer_pages: &[bool],
+) -> Vec<(usize, usize, super::page_number::MarginBand)> {
     use super::page_number::{MarginBand, PageNumberSequence, margin_band};
 
     let page_width = document_content_width(all_pages);
@@ -8075,7 +8203,10 @@ fn mark_validated_page_numbers(
             .copied()
             .unwrap_or(FALLBACK_PAGE_HEIGHT_PTS);
         for (paragraph_index, paragraph) in page.iter().enumerate() {
-            let Some((y_ratio, x_ratio, candidate)) = page_number_observation(paragraph, page_height, page_width)
+            let running_footer =
+                paragraph_index + 1 == page.len() && running_footer_pages.get(page_index) == Some(&true);
+            let Some((y_ratio, x_ratio, candidate)) =
+                page_number_observation(paragraph, page_height, page_width, running_footer)
             else {
                 continue;
             };
@@ -8085,35 +8216,21 @@ fn mark_validated_page_numbers(
     }
 
     // Pass 2: confirm. Every page has now been observed.
-    let mut confirmed = 0_usize;
-    for (page_index, paragraph_index, y_ratio, x_ratio) in observations {
-        let band = margin_band(y_ratio);
-        // ~keep Geometric page numbers have a known region, unlike unpositioned tagged PageNumber artifacts.
-        let preserve_region = match band {
-            MarginBand::Top => include_headers,
-            MarginBand::Bottom => include_footers,
-            MarginBand::Body => true,
-        };
-        if preserve_region {
-            continue;
-        }
-        if sequence.confidence_at(page_index, band, x_ratio) < PageNumberSequence::DELETION_THRESHOLD {
-            continue;
-        }
-        if let Some(paragraph) = all_pages
-            .get_mut(page_index)
-            .and_then(|page| page.get_mut(paragraph_index))
-        {
-            paragraph.is_page_furniture = true;
-            confirmed += 1;
-        }
-    }
-
-    tracing::debug!(
-        pages = all_pages.len(),
-        confirmed,
-        "page-number furniture confirmed by position and cross-page sequence"
-    );
+    observations
+        .into_iter()
+        .filter_map(|(page_index, paragraph_index, y_ratio, x_ratio)| {
+            let band = margin_band(y_ratio);
+            // ~keep Geometric page numbers have a known region, unlike unpositioned tagged PageNumber artifacts.
+            let preserve_region = match band {
+                MarginBand::Top => include_headers,
+                MarginBand::Bottom => include_footers,
+                MarginBand::Body => true,
+            };
+            (!preserve_region
+                && sequence.confidence_at(page_index, band, x_ratio) >= PageNumberSequence::DELETION_THRESHOLD)
+                .then_some((page_index, paragraph_index, band))
+        })
+        .collect()
 }
 
 /// Whether the layout model's opinion permits the page-number heuristic to act.
@@ -8135,17 +8252,18 @@ fn page_number_observation(
     paragraph: &PdfParagraph,
     page_height: f32,
     page_width: f32,
+    running_footer: bool,
 ) -> Option<(f32, f32, super::page_number::PageNumberCandidate)> {
     if paragraph.heading_level.is_some()
         || paragraph.is_list_item
         || paragraph.is_code_block
-        || paragraph.is_page_furniture
+        || (paragraph.is_page_furniture && !running_footer)
         || reads_vertically(paragraph)
         || paragraph.word_count > MAX_PAGE_NUMBER_WORD_COUNT
     {
         return None;
     }
-    if !layout_class_permits_page_number_deletion(paragraph) {
+    if !running_footer && !layout_class_permits_page_number_deletion(paragraph) {
         return None;
     }
     let text = paragraph_text_raw(paragraph);

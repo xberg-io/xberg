@@ -33,7 +33,9 @@ pub struct SupportedFormat {
 
 pub(crate) const OCTET_STREAM_MIME_TYPE: &str = "application/octet-stream";
 pub(crate) const HTML_MIME_TYPE: &str = "text/html";
+const DBF_MIME_TYPE: &str = "application/vnd.dbf";
 const MIME_SNIFF_LENGTH: usize = 4096;
+const NAMED_MIME_SNIFF_LENGTH: usize = 8192;
 const SQLITE_APPLICATION_ID_OFFSET: usize = 68;
 const SQLITE_APPLICATION_ID_LENGTH: usize = 4;
 const GEOPACKAGE_APPLICATION_ID: &[u8; SQLITE_APPLICATION_ID_LENGTH] = b"GPKG";
@@ -349,6 +351,7 @@ pub(crate) const ODG_MIME_TYPE: &str = "application/vnd.oasis.opendocument.graph
 pub(crate) const OTT_MIME_TYPE: &str = "application/vnd.oasis.opendocument.text-template";
 pub(crate) const FODT_MIME_TYPE: &str = "application/vnd.oasis.opendocument.text-flat-xml";
 pub(crate) const FODS_MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet-flat-xml";
+pub(crate) const TAR_MIME_TYPE: &str = "application/x-tar";
 pub(crate) const TAR_BZIP2_MIME_TYPE: &str = "application/x-bzip-compressed-tar";
 pub(crate) const TAR_XZ_MIME_TYPE: &str = "application/x-xz-compressed-tar";
 pub(crate) const TAR_ZSTD_MIME_TYPE: &str = "application/x-zstd-compressed-tar";
@@ -645,7 +648,7 @@ static FORMATS: &[FormatEntry] = &[
     },
     FormatEntry {
         extensions: &["dbf"],
-        mime_type: "application/vnd.dbf",
+        mime_type: DBF_MIME_TYPE,
         aliases: &["application/x-dbf", "application/dbase"],
     },
     FormatEntry {
@@ -900,7 +903,7 @@ static FORMATS: &[FormatEntry] = &[
     },
     FormatEntry {
         extensions: &["tar"],
-        mime_type: "application/x-tar",
+        mime_type: TAR_MIME_TYPE,
         aliases: &["application/tar", "application/x-gtar", "application/x-ustar"],
     },
     FormatEntry {
@@ -1032,6 +1035,11 @@ static FORMATS: &[FormatEntry] = &[
         extensions: &["wav"],
         mime_type: "audio/wav",
         aliases: &["audio/x-wav"],
+    },
+    FormatEntry {
+        extensions: &["flac"],
+        mime_type: "audio/flac",
+        aliases: &["audio/x-flac"],
     },
     FormatEntry {
         extensions: &["ogg", "oga", "opus"],
@@ -1438,6 +1446,12 @@ pub(crate) fn detect_or_validate_bytes(
                     {
                         return validate_mime_type(&extension);
                     }
+                    if needs_named_content_probe(&extension, &content_mime) {
+                        let head = &content[..content.len().min(named_mime_sniff_length(&extension))];
+                        if let Some(detected) = sniff_named_content(&extension, head, content.len() as u64) {
+                            return validate_mime_type(detected);
+                        }
+                    }
                     prefer_content_mime(&extension, &content_mime, filename.map(Path::new))
                 }
                 (Some(extension), Err(_)) => validate_mime_type(&extension),
@@ -1523,14 +1537,7 @@ fn prefer_content_mime(extension_mime: &str, content_mime: &str, _path: Option<&
     if is_plain_graphviz_dot(_path, content_mime) {
         return Ok(SOURCE_CODE_MIME_TYPE.to_string());
     }
-    let extension_supported = SUPPORTED_MIME_TYPES.contains(extension_mime);
-    if extension_supported
-        && (content_mime == PLAIN_TEXT_MIME_TYPE
-            || is_markup_in_text_format(extension_mime, content_mime)
-            || (is_generic_xml_mime(content_mime) && is_specific_xml_mime(extension_mime))
-            || (content_mime == JSON_MIME_TYPE && is_specific_json_mime(extension_mime))
-            || is_compatible_ooxml_mime(extension_mime, content_mime))
-    {
+    if keep_named_mime(extension_mime, content_mime) {
         return validate_mime_type(extension_mime);
     }
     validate_mime_type(content_mime).or_else(|_| validate_mime_type(extension_mime))
@@ -1586,25 +1593,12 @@ fn magic_override(
     if is_plain_graphviz_dot(Some(_path), &from_magic) {
         return Some(SOURCE_CODE_MIME_TYPE.to_string());
     }
-    if from_magic == PLAIN_TEXT_MIME_TYPE && SUPPORTED_MIME_TYPES.contains(extension_mime) {
-        return None;
-    }
-    if is_markup_in_text_format(extension_mime, &from_magic) && SUPPORTED_MIME_TYPES.contains(extension_mime) {
-        return None;
-    }
-    if is_generic_xml_mime(&from_magic)
-        && is_specific_xml_mime(extension_mime)
-        && SUPPORTED_MIME_TYPES.contains(extension_mime)
+    if needs_named_content_probe(extension_mime, &from_magic)
+        && let Some(detected) = probe_named_file_content(file, extension_mime)
     {
-        return None;
+        return (detected != extension_mime).then(|| detected.to_string());
     }
-    if from_magic == JSON_MIME_TYPE
-        && is_specific_json_mime(extension_mime)
-        && SUPPORTED_MIME_TYPES.contains(extension_mime)
-    {
-        return None;
-    }
-    if is_compatible_ooxml_mime(extension_mime, &from_magic) {
+    if keep_named_mime(extension_mime, &from_magic) {
         return None;
     }
     if from_magic != extension_mime && validate_mime_type(&from_magic).is_ok() {
@@ -1612,6 +1606,207 @@ fn magic_override(
     } else {
         None
     }
+}
+
+fn needs_named_content_probe(extension_mime: &str, content_mime: &str) -> bool {
+    (content_mime == PLAIN_TEXT_MIME_TYPE
+        && (matches!(extension_mime, PDF_MIME_TYPE | DBF_MIME_TYPE)
+            || (cfg!(feature = "archives") && extension_mime == TAR_MIME_TYPE)))
+        || (cfg!(feature = "image-encode")
+            && matches!(content_mime, PLAIN_TEXT_MIME_TYPE | OCTET_STREAM_MIME_TYPE)
+            && matches!(
+                extension_mime,
+                "image/x-portable-anymap"
+                    | "image/x-portable-bitmap"
+                    | "image/x-portable-graymap"
+                    | "image/x-portable-pixmap"
+            ))
+}
+
+fn named_mime_sniff_length(extension_mime: &str) -> usize {
+    if extension_mime == DBF_MIME_TYPE {
+        // The format stores the first record offset in a 16-bit field.
+        usize::from(u16::MAX)
+    } else {
+        NAMED_MIME_SNIFF_LENGTH
+    }
+}
+
+fn probe_named_file_content(file: &mut std::fs::File, extension_mime: &str) -> Option<&'static str> {
+    let source_len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut head = Vec::new();
+    file.take(named_mime_sniff_length(extension_mime) as u64)
+        .read_to_end(&mut head)
+        .ok()?;
+    sniff_named_content(extension_mime, &head, source_len)
+}
+
+fn sniff_named_content(extension_mime: &str, head: &[u8], source_len: u64) -> Option<&'static str> {
+    if extension_mime == PDF_MIME_TYPE {
+        return sniff_late_pdf_header(head).then_some(PDF_MIME_TYPE);
+    }
+    if extension_mime == DBF_MIME_TYPE {
+        return sniff_named_dbf_header(head, source_len).then_some(DBF_MIME_TYPE);
+    }
+    #[cfg(feature = "archives")]
+    if extension_mime == TAR_MIME_TYPE {
+        return sniff_named_tar_header(head, source_len).then_some(TAR_MIME_TYPE);
+    }
+    #[cfg(feature = "image-encode")]
+    if let Some(short) = head.get(..MIME_SNIFF_LENGTH).filter(|short| short.len() < head.len())
+        && matches!(short, [b'P', b'1'..=b'7', space, ..] if netpbm_space(*space))
+    {
+        // A later frame can start in the first window without its full header.
+        // Revalidate the longer continuation instead of guessing from a partial signature.
+        return sniff_netpbm_mime(head, source_len);
+    }
+    None
+}
+
+#[cfg(feature = "archives")]
+fn sniff_named_tar_header(head: &[u8], source_len: u64) -> bool {
+    const HEADER_BYTES: usize = 512;
+    let Some(block) = head.get(..HEADER_BYTES) else {
+        return false;
+    };
+    let header = tar::Header::from_byte_slice(block);
+    let (Ok(checksum), Ok(size)) = (header.cksum(), header.entry_size()) else {
+        return false;
+    };
+    if header.path_bytes().is_empty() || size > source_len.saturating_sub(HEADER_BYTES as u64) {
+        return false;
+    }
+    // Old tar has no magic. Match tar's unsigned and historic signed-byte checksums.
+    let bytes = || block[..148].iter().chain(&block[156..]);
+    let unsigned = bytes().map(|&byte| u32::from(byte)).sum::<u32>() + 8 * 32;
+    unsigned == checksum || bytes().map(|&byte| i64::from(byte as i8)).sum::<i64>() + 8 * 32 == i64::from(checksum)
+}
+
+fn sniff_named_dbf_header(head: &[u8], source_len: u64) -> bool {
+    let [
+        version,
+        _,
+        _,
+        _,
+        count0,
+        count1,
+        count2,
+        count3,
+        offset0,
+        offset1,
+        width0,
+        width1,
+        ..,
+    ] = head
+    else {
+        return false;
+    };
+    let backlink_bytes = match version {
+        0x30..=0x32 => 263,
+        0x02 | 0x03 | 0x04 | 0x43 | 0x63 | 0x83 | 0x8b | 0xcb | 0xf5 | 0xfb => 0,
+        _ => return false,
+    };
+    let first_record = u16::from_le_bytes([*offset0, *offset1]);
+    let record_width = u16::from_le_bytes([*width0, *width1]);
+    let record_count = u32::from_le_bytes([*count0, *count1, *count2, *count3]);
+    // The 32-byte fixed header is followed by 32-byte field descriptors and a terminator.
+    // Visual FoxPro leaves a backlink area between the terminator and the first record.
+    let Some(last_field_byte) = first_record.checked_sub(1 + backlink_bytes) else {
+        return false;
+    };
+    // Match the reader's whole-descriptor count when the record offset includes padding.
+    let terminator = last_field_byte / 32 * 32;
+    terminator >= 32
+        && head.get(usize::from(terminator)) == Some(&0x0d)
+        && record_width > 0
+        && u64::from(first_record) + u64::from(record_width) * u64::from(record_count) <= source_len
+}
+
+fn sniff_late_pdf_header(head: &[u8]) -> bool {
+    let mut lines = head.split(|byte| matches!(byte, b'\r' | b'\n'));
+    let Some(header) = lines.find(|line| line.starts_with(b"%PDF-")) else {
+        return false;
+    };
+    if !matches!(
+        header.trim_ascii_end(),
+        [b'%', b'P', b'D', b'F', b'-', b'1' | b'2', b'.', b'0'..=b'9']
+    ) {
+        return false;
+    }
+
+    // A quoted version marker in prose does not supply a PDF body.
+    let Some(first_object) = lines
+        .map(<[u8]>::trim_ascii)
+        .find(|line| !line.is_empty() && line[0] != b'%')
+    else {
+        return false;
+    };
+    let mut tokens = first_object
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter(|token| !token.is_empty());
+    let is_number = |token: &[u8]| token.iter().all(u8::is_ascii_digit);
+    tokens.next().is_some_and(is_number)
+        && tokens.next().is_some_and(is_number)
+        && tokens
+            .next()
+            .and_then(|token| token.strip_prefix(b"obj"))
+            .is_some_and(|suffix| {
+                suffix.first().is_none_or(|byte| {
+                    matches!(
+                        byte,
+                        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+                    )
+                })
+            })
+}
+
+fn keep_named_mime(extension_mime: &str, content_mime: &str) -> bool {
+    SUPPORTED_MIME_TYPES.contains(extension_mime)
+        && ((content_mime == PLAIN_TEXT_MIME_TYPE && is_text_based_mime(extension_mime))
+            || is_markup_in_text_format(extension_mime, content_mime)
+            || (is_generic_xml_mime(content_mime) && is_specific_xml_mime(extension_mime))
+            || (content_mime == JSON_MIME_TYPE && is_specific_json_mime(extension_mime))
+            || is_compatible_ooxml_mime(extension_mime, content_mime))
+}
+
+/// The filename supplies the syntax when content looks like plain text.
+fn is_text_based_mime(mime_type: &str) -> bool {
+    if mime_type.starts_with("text/")
+        || is_generic_xml_mime(mime_type)
+        || is_specific_xml_mime(mime_type)
+        || is_specific_json_mime(mime_type)
+        || (!cfg!(feature = "image-encode")
+            && matches!(
+                mime_type,
+                "image/x-portable-anymap"
+                    | "image/x-portable-bitmap"
+                    | "image/x-portable-graymap"
+                    | "image/x-portable-pixmap"
+            ))
+    {
+        return true;
+    }
+
+    matches!(
+        mime_type,
+        JSON_MIME_TYPE
+            | DXF_MIME_TYPE
+            | IGES_MIME_TYPE
+            | IFC_MIME_TYPE
+            | STEP_MIME_TYPE
+            | "application/mbox"
+            | "application/rtf"
+            | "application/toml"
+            | "application/x-bibtex"
+            | "application/x-latex"
+            | "application/x-pubmed"
+            | "application/x-research-info-systems"
+            | "application/x-subrip"
+            | "application/yaml"
+            | "message/rfc822"
+            | "multipart/related"
+    )
 }
 
 fn detect_mime_type_from_file_content(
@@ -1627,11 +1822,8 @@ fn detect_mime_type_from_file_content(
     }
 
     let header = &header[..bytes_read];
-    let content_continues = bytes_read == MIME_SNIFF_LENGTH
-        && file
-            .metadata()
-            .ok()
-            .is_some_and(|metadata| metadata.len() > bytes_read as u64);
+    let source_len = file.metadata().map_or(bytes_read as u64, |metadata| metadata.len());
+    let content_continues = bytes_read == MIME_SNIFF_LENGTH && source_len > bytes_read as u64;
     let json_candidate = bounded_content_may_be_json(file, header, content_continues);
     let iges_head = content_continues && looks_like_iges_head(header);
     let text_head = if content_continues {
@@ -1639,24 +1831,25 @@ fn detect_mime_type_from_file_content(
     } else {
         header
     };
-    let mut from_magic = match detect_mime_type_from_bytes_with_inspection(text_head, package_inspection, limits) {
-        _ if iges_head => IGES_MIME_TYPE.to_string(),
-        Ok(detected) => detected,
-        Err(_) if json_candidate => JSON_MIME_TYPE.to_string(),
-        Err(_) => {
-            // An MS-CFB compound document (.doc/.xls/.ppt) cannot be typed from a
-            // fixed-size prefix: identifying it means following the FAT sector
-            // chain to the root directory entry, and a truncated buffer references
-            // sectors that are not present in `header` (#1590). Escape to a
-            // structure-aware read over the file the same way the ZIP branch below
-            // escapes to `detect_zip_package` for an inconclusive archive header. ~keep
-            #[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
-            if package_inspection == PackageInspection::FullArchive && header.starts_with(&OLE2_MAGIC[..]) {
-                return detect_ole2_package(&mut *file, limits);
+    let mut from_magic =
+        match detect_mime_type_from_bytes_with_inspection(text_head, source_len, package_inspection, limits) {
+            _ if iges_head => IGES_MIME_TYPE.to_string(),
+            Ok(detected) => detected,
+            Err(_) if json_candidate => JSON_MIME_TYPE.to_string(),
+            Err(_) => {
+                // An MS-CFB compound document (.doc/.xls/.ppt) cannot be typed from a
+                // fixed-size prefix: identifying it means following the FAT sector
+                // chain to the root directory entry, and a truncated buffer references
+                // sectors that are not present in `header` (#1590). Escape to a
+                // structure-aware read over the file the same way the ZIP branch below
+                // escapes to `detect_zip_package` for an inconclusive archive header. ~keep
+                #[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
+                if package_inspection == PackageInspection::FullArchive && header.starts_with(&OLE2_MAGIC[..]) {
+                    return detect_ole2_package(&mut *file, limits);
+                }
+                return None;
             }
-            return None;
-        }
-    };
+        };
     if matches!(from_magic.as_str(), PLAIN_TEXT_MIME_TYPE | OCTET_STREAM_MIME_TYPE) && json_candidate {
         from_magic = JSON_MIME_TYPE.to_string();
     }
@@ -1803,7 +1996,12 @@ pub fn detect_mime_type_from_bytes(content: &[u8]) -> Result<String> {
 
 /// [`detect_mime_type_from_bytes`] with the caller's limits on what package inspection may open.
 pub(crate) fn detect_mime_type_from_bytes_with_limits(content: &[u8], limits: &SecurityLimits) -> Result<String> {
-    let detected = detect_mime_type_from_bytes_with_inspection(content, PackageInspection::FullArchive, limits)?;
+    let detected = detect_mime_type_from_bytes_with_inspection(
+        content,
+        content.len() as u64,
+        PackageInspection::FullArchive,
+        limits,
+    )?;
     Ok(canonical_mime_type(&detected).map_or(detected, str::to_string))
 }
 
@@ -2268,8 +2466,149 @@ fn looks_like_mbox(content: &[u8]) -> bool {
         })
 }
 
+#[cfg(feature = "image-encode")]
+fn netpbm_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
+}
+
+#[cfg(feature = "image-encode")]
+fn netpbm_ascii_raster_matches(raster: &[u8], samples: u64, max: u32, bitmap: bool, unseen: u64) -> bool {
+    if bitmap {
+        let mut count = 0;
+        for byte in raster.iter().copied().filter(|byte| !netpbm_space(*byte)) {
+            if !matches!(byte, b'0' | b'1') {
+                return false;
+            }
+            count += 1;
+        }
+        return samples.checked_sub(count).is_some_and(|missing| missing <= unseen);
+    }
+
+    let mut count = 0;
+    for sample in raster
+        .split(|byte| netpbm_space(*byte))
+        .filter(|sample| !sample.is_empty())
+    {
+        let value = sample.iter().try_fold(0_u32, |value, byte| {
+            let digit = u32::from(byte.checked_sub(b'0')?);
+            (digit <= 9).then_some(())?;
+            value.checked_mul(10)?.checked_add(digit)
+        });
+        if value.is_none_or(|value| value > max) {
+            return false;
+        }
+        count += 1;
+    }
+    let Some(missing) = samples.checked_sub(count) else {
+        return false;
+    };
+    if missing == 0 {
+        return true;
+    }
+    // A numeric sample needs at least one digit. Consecutive samples also need a separator.
+    // The first missing sample can use a separator already present at the end of the probe.
+    let separator_present = raster.last().is_none_or(|byte| netpbm_space(*byte));
+    missing
+        .checked_mul(2)
+        .is_some_and(|minimum| minimum - u64::from(separator_present) <= unseen)
+}
+
+#[cfg(feature = "image-encode")]
+fn netpbm_raw_raster_bytes(header: &image::codecs::pnm::PnmHeader, color: image::ColorType) -> Option<u64> {
+    use image::codecs::pnm::PnmSubtype;
+
+    let width = u64::from(header.width());
+    let row_bytes = if matches!(header.subtype(), PnmSubtype::Bitmap(_)) {
+        width.div_ceil(8)
+    } else {
+        width.checked_mul(u64::from(color.bytes_per_pixel()))?
+    };
+    row_bytes
+        .checked_mul(u64::from(header.height()))
+        .filter(|bytes| *bytes > 0)
+}
+
+#[cfg(feature = "image-encode")]
+fn netpbm_raw_raster_matches(mut raster: &[u8], mut raster_bytes: u64, unseen: u64) -> Option<()> {
+    use image::ImageDecoder;
+    use image::codecs::pnm::PnmDecoder;
+
+    loop {
+        if raster_bytes > (raster.len() as u64).checked_add(unseen)? {
+            return None;
+        }
+        let Ok(frame_len) = usize::try_from(raster_bytes) else {
+            return Some(());
+        };
+        let Some(tail) = raster.get(frame_len..) else {
+            return Some(());
+        };
+        let Some(next_header_offset) = tail.iter().position(|byte| !netpbm_space(*byte)) else {
+            return Some(());
+        };
+        let tail = &tail[next_header_offset..];
+
+        // Raw Netpbm streams can carry multiple frames. Each header starts after
+        // the complete preceding raster, so pixel bytes cannot masquerade as a header.
+        if !matches!(tail, [b'P', b'4'..=b'7', space, ..] if netpbm_space(*space)) {
+            return None;
+        }
+        let next = PnmDecoder::new(tail).ok()?;
+        let color = next.color_type();
+        let (next_raster, next_header) = next.into_inner();
+        raster_bytes = netpbm_raw_raster_bytes(&next_header, color)?;
+        raster = next_raster;
+    }
+}
+
+#[cfg(feature = "image-encode")]
+fn sniff_netpbm_mime(content: &[u8], source_len: u64) -> Option<&'static str> {
+    use image::ImageDecoder;
+    use image::codecs::pnm::{PnmDecoder, PnmSubtype, SampleEncoding};
+
+    if !matches!(content, [b'P', b'1'..=b'7', space, ..] if netpbm_space(*space)) {
+        return None;
+    }
+    let head = content;
+    let decoder = PnmDecoder::new(head).ok()?;
+    let color = decoder.color_type();
+    let (raster, header) = decoder.into_inner();
+    let width = u64::from(header.width());
+    let height = u64::from(header.height());
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    let subtype = header.subtype();
+    let unseen = source_len.checked_sub(head.len() as u64)?;
+    let plausible = if subtype.sample_encoding() == SampleEncoding::Ascii {
+        let samples = width
+            .checked_mul(height)?
+            .checked_mul(u64::from(color.channel_count()))?;
+        netpbm_ascii_raster_matches(
+            raster,
+            samples,
+            header.maximal_sample(),
+            matches!(subtype, PnmSubtype::Bitmap(_)),
+            unseen,
+        )
+    } else {
+        netpbm_raw_raster_matches(raster, netpbm_raw_raster_bytes(&header, color)?, unseen).is_some()
+    };
+    if !plausible {
+        return None;
+    }
+    Some(match subtype {
+        PnmSubtype::Bitmap(_) => "image/x-portable-bitmap",
+        PnmSubtype::Graymap(_) => "image/x-portable-graymap",
+        PnmSubtype::Pixmap(_) => "image/x-portable-pixmap",
+        PnmSubtype::ArbitraryMap => "image/x-portable-anymap",
+    })
+}
+
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
+    _source_len: u64,
     package_inspection: PackageInspection,
     limits: &SecurityLimits,
 ) -> Result<String> {
@@ -2367,6 +2706,11 @@ fn detect_mime_type_from_bytes_with_inspection(
         return Ok(WPD_MIME_TYPE.to_string());
     }
 
+    #[cfg(feature = "image-encode")]
+    if let Some(mime) = sniff_netpbm_mime(&content[..content.len().min(MIME_SNIFF_LENGTH)], _source_len) {
+        return Ok(mime.to_string());
+    }
+
     if let Ok(text) = std::str::from_utf8(content) {
         let trimmed = text.trim_start();
 
@@ -2409,8 +2753,8 @@ fn detect_mime_type_from_bytes_with_inspection(
         return Ok(PLAIN_TEXT_MIME_TYPE.to_string());
     }
 
-    // The bytes are not valid UTF-8, but a legacy single-byte encoding (Windows-1252,
-    // ISO-8859-1) can still be text our extractors read -- e.g. the CSV extractor's own
+    // A legacy single-byte encoding (Windows-1252, ISO-8859-1) can also represent text our
+    // extractors read, as in the CSV extractor's
     // `encoding_rs`/`chardetng` decoding (xberg-io/xberg#1625). Detecting that encoding
     // here would duplicate that decoder, so this only asks whether the raw bytes are
     // plausibly text at all, via the byte-value distribution a real single-byte-encoded
@@ -2451,8 +2795,8 @@ fn is_legacy_text_byte(byte: u8) -> bool {
     }
 }
 
-/// Heuristic check for legacy-encoded (non-UTF-8) plain text, used only after the UTF-8 fast
-/// path above has already failed. A NUL byte rules out text outright; otherwise the content is
+/// Heuristic check for legacy-encoded plain text, used only after the UTF-8 fast
+/// path above has failed. A NUL byte rules out legacy text; otherwise the content is
 /// accepted when at least [`LEGACY_TEXT_PRINTABLE_BYTE_RATIO`] of its bytes are printable
 /// (see [`is_legacy_text_byte`]).
 fn looks_like_legacy_encoded_text(content: &[u8]) -> bool {
@@ -4863,6 +5207,509 @@ mod tests {
         std::fs::write(&path, br#"{"asset":{"version":"2.0"}}"#).unwrap();
 
         assert_eq!(detect_or_validate(path.to_str(), None).unwrap(), JSON_MIME_TYPE);
+    }
+
+    #[test]
+    fn prefer_content_uses_plain_text_for_binary_filenames() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let limits = SecurityLimits::default();
+        let table = b"Name\tSeats\nNorth\t40\nSouth\t25\nEast\t12\n";
+        let prose = b"Notice\n\nThe meeting starts at nine in the north room.\n";
+        for (name, content, expected) in [
+            ("rooms.xls", table.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.doc", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.docx", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.ppt", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.pptx", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("rooms.xlsx", table.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.odt", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.pdf", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.png", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.7z", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.dbf", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("rooms.csv", table.as_slice(), "text/csv"),
+            ("rooms.tsv", table.as_slice(), "text/tab-separated-values"),
+            ("notice.md", prose.as_slice(), "text/markdown"),
+            ("marked.md", b"<p>Inline markup</p>".as_slice(), "text/markdown"),
+            (
+                "page.pdf",
+                b"<!doctype html><html><p>Notice</p></html>".as_slice(),
+                HTML_MIME_TYPE,
+            ),
+            (
+                "actual.rtf",
+                br"{\rtf1\ansi Regional notice.}".as_slice(),
+                "application/rtf",
+            ),
+            ("document.fodt", prose.as_slice(), FODT_MIME_TYPE),
+            ("drawing.pbm", b"P1\n2 1\n0 1\n".as_slice(), "image/x-portable-bitmap"),
+            #[cfg(feature = "image-encode")]
+            ("notice.ppm", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            #[cfg(feature = "image-encode")]
+            (
+                "notice.doc",
+                b"P1 2 1\nRegional notice.\n".as_slice(),
+                PLAIN_TEXT_MIME_TYPE,
+            ),
+            #[cfg(feature = "image-encode")]
+            ("picture.doc", b"P4\n2 1\n\x40".as_slice(), "image/x-portable-bitmap"),
+            ("actual.pdf", b"%PDF-1.7\n".as_slice(), PDF_MIME_TYPE),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            let mut file = File::open(&path).unwrap();
+            let by_path =
+                detect_or_validate_file(&path, &mut file, None, MimeDetectionPolicy::PreferContent, &limits).unwrap();
+            let by_bytes =
+                detect_or_validate_bytes(content, Some(name), None, MimeDetectionPolicy::PreferContent, &limits)
+                    .unwrap();
+            assert_eq!(by_path, expected, "path with filename {name}");
+            assert_eq!(by_bytes, expected, "bytes with filename {name}");
+        }
+    }
+
+    #[test]
+    fn prefer_content_keeps_a_pdf_with_a_late_header_and_object() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        use std::fmt::Write as _;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("report.pdf");
+        let limits = SecurityLimits::default();
+        for padding in [1_400, MIME_SNIFF_LENGTH + 64, NAMED_MIME_SNIFF_LENGTH + 64] {
+            let banner = format!("{:<padding$}", "Generated document preamble");
+            let mut pdf = banner.clone();
+            pdf.push_str("\n%PDF-1.7\n");
+            let mut offsets = Vec::new();
+            for object in [
+                "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+                "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+                "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>\nendobj\n",
+            ] {
+                offsets.push(pdf.len());
+                pdf.push_str(object);
+            }
+            let xref = pdf.len();
+            pdf.push_str("xref\n0 4\n0000000000 65535 f \n");
+            for offset in offsets {
+                writeln!(pdf, "{offset:010} 00000 n ").unwrap();
+            }
+            writeln!(pdf, "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF").unwrap();
+            // Replace the newline with an equal-width blank after the delimiter so xref
+            // offsets in the rest of the generated PDF stay unchanged.
+            let compact = pdf.replacen("1 0 obj\n<<", "1 0 obj<< ", 1);
+            let false_token = pdf.replacen("1 0 obj\n<<", "1 0 object<<", 1);
+            let prose = format!("{banner}\n%PDF-1.7\nThe report cites this version.");
+            let expected = if padding < NAMED_MIME_SNIFF_LENGTH {
+                PDF_MIME_TYPE
+            } else {
+                PLAIN_TEXT_MIME_TYPE
+            };
+            for (case, content, want) in [
+                ("document", pdf.as_bytes(), expected),
+                ("compact document", compact.as_bytes(), expected),
+                ("longer object token", false_token.as_bytes(), PLAIN_TEXT_MIME_TYPE),
+                ("quoted header", prose.as_bytes(), PLAIN_TEXT_MIME_TYPE),
+            ] {
+                std::fs::write(&path, content).unwrap();
+                let mut file = File::open(&path).unwrap();
+                let policy = MimeDetectionPolicy::PreferContent;
+                assert_eq!(
+                    detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                    want,
+                    "path {case} at padding {padding}"
+                );
+                assert_eq!(
+                    detect_or_validate_bytes(content, Some("report.pdf"), None, policy, &limits).unwrap(),
+                    want,
+                    "bytes {case} at padding {padding}"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "image-encode")]
+    #[test]
+    fn prefer_content_validates_a_netpbm_header_continuation() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("drawing.pbm");
+        let limits = SecurityLimits::default();
+        let preamble = [b"P1\n".as_slice(), &b"# metadata\n".repeat(500)].concat();
+        for (tail, want) in [
+            (b"2 1\n0 1\n".as_slice(), "image/x-portable-bitmap"),
+            (b"2 1\n0 X\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"Ordinary prose.\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+        ] {
+            let content = [preamble.as_slice(), tail].concat();
+            std::fs::write(&path, &content).unwrap();
+            let mut file = File::open(&path).unwrap();
+            let policy = MimeDetectionPolicy::PreferContent;
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                want
+            );
+            assert_eq!(
+                detect_or_validate_bytes(&content, Some("drawing.pbm"), None, policy, &limits).unwrap(),
+                want
+            );
+        }
+    }
+
+    #[cfg(feature = "image-encode")]
+    #[test]
+    fn prefer_content_keeps_raw_netpbm_with_a_later_header_at_the_probe_edge() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("drawing.pgm");
+        let limits = SecurityLimits::default();
+        for visible_header_bytes in [0, 1, 2, 5] {
+            let frame_end = MIME_SNIFF_LENGTH - visible_header_bytes;
+            let header = format!("P5\n{} 1\n255\n", frame_end - b"P5\n0000 1\n255\n".len());
+            let mut first_frame = header.into_bytes();
+            first_frame.resize(frame_end, b'X');
+            let next_frame = b"P5\n1 1\n255\nX";
+            let incomplete = &next_frame[..visible_header_bytes.max(1)];
+            for (tail, want) in [
+                (next_frame.as_slice(), "image/x-portable-graymap"),
+                (incomplete, PLAIN_TEXT_MIME_TYPE),
+                (b"D".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ] {
+                if visible_header_bytes == 0 && want == PLAIN_TEXT_MIME_TYPE {
+                    continue;
+                }
+                let content = [first_frame.as_slice(), tail].concat();
+                std::fs::write(&path, &content).unwrap();
+                let mut file = File::open(&path).unwrap();
+                let policy = MimeDetectionPolicy::PreferContent;
+                assert_eq!(
+                    detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                    want,
+                    "path with {visible_header_bytes} later header bytes at the probe edge"
+                );
+                assert_eq!(
+                    detect_or_validate_bytes(&content, Some("drawing.pgm"), None, policy, &limits).unwrap(),
+                    want,
+                    "bytes with {visible_header_bytes} later header bytes at the probe edge"
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "image-encode")]
+    #[test]
+    fn prefer_content_requires_bounded_netpbm_raster_evidence() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let limits = SecurityLimits::default();
+        let mut large_binary = b"P6\n40 40\n255\n".to_vec();
+        large_binary.extend(vec![b'X'; 4_800]);
+        let truncated_binary = &large_binary[..large_binary.len() - 600];
+        let mut large_ascii = b"P2\n40 40\n255\n".to_vec();
+        large_ascii.extend(b"100 ".repeat(1_600));
+        let impossible_prefixes = [
+            b"P1\n40000 1\n".as_slice(),
+            b"P2\n40000 1\n255\n",
+            b"P3\n40000 1\n255\n",
+        ]
+        .map(|header| [header, &vec![b' '; MIME_SNIFF_LENGTH], b"Regional notice.\n"].concat());
+        let mut too_few_numeric_separators = b"P2\n4 1\n255\n".to_vec();
+        too_few_numeric_separators.resize(MIME_SNIFF_LENGTH - 1, b' ');
+        too_few_numeric_separators.extend(b"1 2 3");
+        for (content, expected) in [
+            (b"P6 40 30 255\nRegional notice.\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P1 2 1\n1 Regional notice.\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P2 2 1 255\n1 256\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P3 1 1 255\n1 2\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P1\n2 1\n01\n".as_slice(), "image/x-portable-bitmap"),
+            (b"P2\n2 1\n255\n1 2".as_slice(), "image/x-portable-graymap"),
+            (b"P3\n1 1\n255\n1 2 3\n".as_slice(), "image/x-portable-pixmap"),
+            (b"P4\n2 1\n@".as_slice(), "image/x-portable-bitmap"),
+            (b"P5\n1 1\n256\n\x00\xff".as_slice(), "image/x-portable-graymap"),
+            (b"P6\n1 1\n255\nABC".as_slice(), "image/x-portable-pixmap"),
+            (
+                b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\nABCD".as_slice(),
+                "image/x-portable-anymap",
+            ),
+            (b"P6\n1 1\n255\nABCD".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P6\n1 1\n255\nABC\n".as_slice(), "image/x-portable-pixmap"),
+            (
+                b"P6\n1 1\n255\nABCP6\n1 1\n255\nDEFP6\n1 1\n255\nGHI".as_slice(),
+                "image/x-portable-pixmap",
+            ),
+            (b"P6\n1 1\n255\nABCP6\n1 1\n255\nDE".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (impossible_prefixes[0].as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (impossible_prefixes[1].as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (impossible_prefixes[2].as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (too_few_numeric_separators.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (truncated_binary, PLAIN_TEXT_MIME_TYPE),
+            (large_binary.as_slice(), "image/x-portable-pixmap"),
+            (large_ascii.as_slice(), "image/x-portable-graymap"),
+        ] {
+            for name in ["notice.doc", "notice.txt", "notice.ppm"] {
+                let path = dir.path().join(name);
+                std::fs::write(&path, content).unwrap();
+                for (declared, policy, want) in [
+                    (None, MimeDetectionPolicy::PreferContent, expected),
+                    (Some(PDF_MIME_TYPE), MimeDetectionPolicy::PreferContent, PDF_MIME_TYPE),
+                    (Some(PDF_MIME_TYPE), MimeDetectionPolicy::TrustExtension, PDF_MIME_TYPE),
+                ] {
+                    let mut file = File::open(&path).unwrap();
+                    assert_eq!(
+                        detect_or_validate_file(&path, &mut file, declared, policy, &limits).unwrap(),
+                        want,
+                        "path {name} with expected content MIME {expected}"
+                    );
+                    assert_eq!(
+                        detect_or_validate_bytes(content, Some(name), declared, policy, &limits).unwrap(),
+                        want,
+                        "bytes {name} with expected content MIME {expected}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn valid_utf8_with_a_stray_nul_remains_plain_without_a_mime_hint() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("notice.dbf");
+        let text = b"alpha\0beta\n";
+        let limits = SecurityLimits::default();
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(detect_mime_type_from_bytes(text).unwrap(), PLAIN_TEXT_MIME_TYPE);
+        for policy in [MimeDetectionPolicy::PreferContent, MimeDetectionPolicy::ContentOnly] {
+            for name in [None, Some("notice.dbf")] {
+                assert_eq!(
+                    detect_or_validate_bytes(text, name, None, policy, &limits).unwrap(),
+                    PLAIN_TEXT_MIME_TYPE
+                );
+            }
+            let mut file = File::open(&path).unwrap();
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                PLAIN_TEXT_MIME_TYPE
+            );
+        }
+    }
+
+    #[cfg(feature = "quality")]
+    #[tokio::test]
+    async fn detected_utf8_with_a_stray_nul_reaches_the_plain_text_decoder() {
+        let config = crate::ExtractionConfig {
+            mime_detection_policy: crate::core::config::MimeDetectionPolicy::ContentOnly,
+            output_format: crate::OutputFormat::Plain,
+            use_cache: false,
+            ..Default::default()
+        };
+        let input = crate::ExtractInput::from_bytes(b"alpha\0beta\n".to_vec(), OCTET_STREAM_MIME_TYPE, None);
+        let batch = crate::extract(input, &config).await.unwrap();
+        assert!(batch.errors.is_empty());
+        assert_eq!(batch.results.len(), 1);
+        assert_eq!(batch.results[0].mime_type, PLAIN_TEXT_MIME_TYPE);
+        assert_eq!(batch.results[0].content, "alphabeta");
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn prefer_content_keeps_a_dbf_with_a_utf8_compatible_binary_header() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("table.dbf");
+        let binary = empty_dbf();
+        assert!(std::str::from_utf8(&binary).is_ok());
+        std::fs::write(&path, &binary).unwrap();
+        let mut file = File::open(&path).unwrap();
+        let limits = SecurityLimits::default();
+        let policy = MimeDetectionPolicy::PreferContent;
+
+        assert_eq!(
+            detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+            "application/vnd.dbf"
+        );
+        assert_eq!(
+            detect_or_validate_bytes(&binary, Some("table.dbf"), None, policy, &limits).unwrap(),
+            "application/vnd.dbf"
+        );
+    }
+
+    #[cfg(feature = "archives")]
+    #[test]
+    fn prefer_content_keeps_a_legacy_tar_with_a_valid_checksum() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_old();
+        let data = b"legacy archive text";
+        header.set_mode(0o644);
+        header.set_size(data.len() as u64);
+        header.set_entry_type(tar::EntryType::Regular);
+        builder.append_data(&mut header, "entry.txt", data.as_slice()).unwrap();
+        let mut archive = builder.into_inner().unwrap();
+        let checksum = tar::Header::from_byte_slice(&archive[..512]).cksum().unwrap();
+        archive[148..156].copy_from_slice(format!("{checksum:>6o}\0 ").as_bytes());
+        assert_eq!(&archive[257..263], &[0; 6]);
+
+        let mut backend = tar::Archive::new(archive.as_slice());
+        let mut entries = backend.entries().unwrap();
+        let mut entry = entries.next().unwrap().unwrap();
+        let mut extracted = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut extracted).unwrap();
+        assert_eq!(extracted, data);
+
+        let mut bad_checksum = archive.clone();
+        bad_checksum[148..156].copy_from_slice(b"000000\0 ");
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("old.tar");
+        let limits = SecurityLimits::default();
+        for (case, input, expected) in [
+            ("old header", archive.as_slice(), "application/x-tar"),
+            ("bad checksum", bad_checksum.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("short first member", &archive[..512], PLAIN_TEXT_MIME_TYPE),
+            (
+                "ordinary prose",
+                b"Archive delivery notice.\n".as_slice(),
+                PLAIN_TEXT_MIME_TYPE,
+            ),
+        ] {
+            std::fs::write(&path, input).unwrap();
+            let mut file = File::open(&path).unwrap();
+            let policy = MimeDetectionPolicy::PreferContent;
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                expected,
+                "path: {case}"
+            );
+            assert_eq!(
+                detect_or_validate_bytes(input, Some("old.tar"), None, policy, &limits).unwrap(),
+                expected,
+                "bytes: {case}"
+            );
+        }
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn prefer_content_keeps_parser_compatible_dbf_versions_and_padding() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("row.dbf");
+        let limits = SecurityLimits::default();
+        let policy = MimeDetectionPolicy::PreferContent;
+        for (version, padding) in [(0x04, 0), (0x03, 3), (0x04, 3)] {
+            let first_record: u16 = 65 + padding;
+            let mut dbf = vec![0u8; usize::from(first_record)];
+            dbf[0] = version;
+            dbf[1..4].copy_from_slice(&[126, 1, 1]);
+            dbf[4..8].copy_from_slice(&1u32.to_le_bytes());
+            dbf[8..10].copy_from_slice(&first_record.to_le_bytes());
+            dbf[10..12].copy_from_slice(&4u16.to_le_bytes());
+            dbf[32..36].copy_from_slice(b"Name");
+            dbf[43] = b'C';
+            dbf[48] = 3;
+            dbf[64] = 0x0d;
+            dbf.extend_from_slice(b" Ada");
+            assert!(std::str::from_utf8(&dbf).is_ok());
+            let mut reader = dbase::Reader::new(std::io::Cursor::new(dbf.as_slice())).unwrap();
+            let records = reader.read().unwrap();
+            assert_eq!(records.len(), 1);
+            assert_eq!(
+                records[0].get("Name"),
+                Some(&dbase::FieldValue::Character(Some("Ada".into())))
+            );
+
+            let mut missing_terminator = dbf.clone();
+            missing_terminator[64] = 0;
+            for (input, expected) in [
+                (dbf.as_slice(), DBF_MIME_TYPE),
+                (missing_terminator.as_slice(), PLAIN_TEXT_MIME_TYPE),
+                (&dbf[..dbf.len() - 1], PLAIN_TEXT_MIME_TYPE),
+            ] {
+                std::fs::write(&path, input).unwrap();
+                let mut file = File::open(&path).unwrap();
+                assert_eq!(
+                    detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                    expected,
+                    "path: version {version:#04x}, padding {padding}"
+                );
+                assert_eq!(
+                    detect_or_validate_bytes(input, Some("row.dbf"), None, policy, &limits).unwrap(),
+                    expected,
+                    "bytes: version {version:#04x}, padding {padding}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn plain_text_keeps_an_explicit_binary_mime_or_trusted_extension() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let limits = SecurityLimits::default();
+        let path = dir.path().join("notice.pdf");
+        let text = b"The meeting starts at nine.\n";
+        std::fs::write(&path, text).unwrap();
+        let mut file = File::open(&path).unwrap();
+
+        for (declared, policy) in [
+            (None, MimeDetectionPolicy::TrustExtension),
+            (Some(PDF_MIME_TYPE), MimeDetectionPolicy::PreferContent),
+        ] {
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, declared, policy, &limits).unwrap(),
+                PDF_MIME_TYPE
+            );
+            assert_eq!(
+                detect_or_validate_bytes(text, Some("notice.pdf"), declared, policy, &limits).unwrap(),
+                PDF_MIME_TYPE
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn extract_plain_text_with_a_binary_filename() {
+        let dir = tempdir().unwrap();
+        let config = crate::ExtractionConfig {
+            output_format: crate::OutputFormat::Plain,
+            use_cache: false,
+            ..Default::default()
+        };
+        for (name, content) in [
+            (
+                "notice.doc",
+                "Notice\n\nThe meeting starts at nine in the north room.\n",
+            ),
+            ("rooms.xls", "Name\tSeats\nNorth\t40\nSouth\t25\nEast\t12\n"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            let inputs = [
+                crate::ExtractInput::from_uri(path.to_string_lossy()),
+                crate::ExtractInput::from_bytes(
+                    content.as_bytes().to_vec(),
+                    "application/octet-stream",
+                    Some(name.to_string()),
+                ),
+            ];
+            for input in inputs {
+                let result = crate::extract(input, &config).await.unwrap();
+                assert_eq!(result.results.len(), 1);
+                let result = &result.results[0];
+                assert_eq!(result.mime_type, PLAIN_TEXT_MIME_TYPE, "{name}");
+                assert_eq!(result.content, content.trim_end(), "{name}");
+            }
+        }
     }
 
     #[test]

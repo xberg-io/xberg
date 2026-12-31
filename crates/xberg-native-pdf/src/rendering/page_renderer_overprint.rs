@@ -514,7 +514,7 @@ impl PageRenderer {
             && let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name())
         {
             if subtype == "Image" {
-                let replay = ImagePaintReplay {
+                let replay = ImagePaint {
                     transform,
                     gs,
                     doc,
@@ -542,18 +542,13 @@ impl PageRenderer {
         &mut self,
         image: &Object,
         (image_ref, placement): (Option<ObjectRef>, Option<ObjectRef>),
-        replay: ImagePaintReplay<'_>,
+        replay: ImagePaint<'_>,
         shape_only: bool,
     ) -> Option<Pixmap> {
-        let ImagePaintReplay {
-            transform,
-            gs,
-            doc,
-            clip,
-        } = replay;
         let (w, h) = self.coverage_dimensions()?;
         let mut scratch = Pixmap::new(w, h)?;
-        let cov_gs = Self::coverage_only_gs(gs);
+        let cov_gs = Self::coverage_only_gs(replay.gs);
+        let paint = ImagePaint { gs: &cov_gs, ..replay };
         let dict = image.as_dict()?;
         let selection = self.image_selection.take();
         if let Some((selected, include)) = selection {
@@ -570,27 +565,14 @@ impl PageRenderer {
                 &mut scratch,
                 image,
                 image_ref,
-                transform,
-                doc,
-                clip,
-                &cov_gs,
+                paint,
                 (Transform::identity(), &Object::Dictionary(HashMap::new())),
             );
         } else {
             // Keep image opacity in the mirror replay, independent of knockout geometry. ~keep
             let smask = (!shape_only).then(|| dict.get("SMask").cloned()).flatten();
             let mask = dict.get("Mask").cloned();
-            let _ = self.render_image(
-                &mut scratch,
-                image,
-                image_ref,
-                transform,
-                doc,
-                clip,
-                smask,
-                mask,
-                &cov_gs,
-            );
+            let _ = self.render_image(&mut scratch, image, image_ref, paint, smask, mask);
         }
         if let Some(budget) = self.source_image_budget.as_mut() {
             budget.set_replaying(false);
@@ -681,7 +663,17 @@ impl PageRenderer {
         let (w, h) = self.coverage_dimensions()?;
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
-        let _ = self.render_shading(&mut scratch, name, transform, &cov_gs, resources, doc, clip_mask);
+        let _ = self.render_shading(
+            &mut scratch,
+            name,
+            resources,
+            ShadingPaint {
+                transform,
+                gs: &cov_gs,
+                doc,
+                clip: clip_mask,
+            },
+        );
         Some(scratch)
     }
 

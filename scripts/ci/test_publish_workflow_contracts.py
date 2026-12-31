@@ -12,6 +12,7 @@ import sys
 import tempfile
 import textwrap
 import tomllib
+import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -1426,6 +1427,17 @@ def test_nuget_advertises_exactly_the_built_runtime_packages() -> None:
     result = nuget_inventory(glibc_fallback)
     assert result.returncode == 1
     assert "built RIDs missing from runtime.json.template: linux-musl-x64" in result.stderr, result.stderr
+
+
+def test_csharp_project_rids_match_the_published_runtime_packages() -> None:
+    root = WORKFLOW.parents[2]
+    template = json.loads((root / "packages/csharp/Xberg/runtime.json.template").read_text())
+    project = ET.parse(root / "packages/csharp/Xberg/Xberg.csproj")  # noqa: S314 - checked-in project source
+    [identifiers] = project.findall("./PropertyGroup/RuntimeIdentifiers")
+    assert identifiers.text is not None
+    rids = identifiers.text.split(";")
+    assert len(rids) == len(set(rids)) == 6
+    assert set(rids) == set(template["runtimes"])
 
 
 def test_the_dart_package_downloads_the_natives_of_its_own_version() -> None:

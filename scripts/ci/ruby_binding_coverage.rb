@@ -9,6 +9,7 @@ if (report_path = ENV['XBERG_RUBY_COVERAGE']) && !report_path.empty?
 
   root = File.expand_path('../..', __dir__)
   library = File.join(root, 'packages/ruby/lib')
+  summary_format = 'Ruby binding line coverage: %<hit>d/%<found>d (%<percentage>.2f%%)'
   Coverage.start(lines: true)
 
   at_exit do
@@ -37,8 +38,8 @@ if (report_path = ENV['XBERG_RUBY_COVERAGE']) && !report_path.empty?
     raise 'Ruby binding coverage has no executed binding lines' if hit.zero?
 
     FileUtils.mkdir_p(File.dirname(report_path))
-    File.write(report_path, records.join("\n") + "\n")
-    summary = format('Ruby binding line coverage: %d/%d (%.2f%%)', hit, found, 100.0 * hit / found)
+    File.write(report_path, "#{records.join("\n")}\n")
+    summary = format(summary_format, hit: hit, found: found, percentage: 100.0 * hit / found)
     puts summary
     File.open(ENV['GITHUB_STEP_SUMMARY'], 'a') { |file| file.puts(summary) } if ENV['GITHUB_STEP_SUMMARY']
   end

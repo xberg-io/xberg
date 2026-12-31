@@ -508,7 +508,7 @@ fn find_child_element<'a>(node: &'a roxmltree::Node, local_name: &str) -> Option
 /// - `<w:b/>` (no val attribute) -> `true`
 /// - `<w:b w:val="1"/>` or `<w:b w:val="true"/>` -> `true`
 /// - `<w:b w:val="0"/>`, `<w:b w:val="false"/>` or `<w:b w:val="off"/>` -> `false`
-fn parse_toggle_property(node: &roxmltree::Node) -> bool {
+pub(super) fn parse_toggle_property(node: &roxmltree::Node) -> bool {
     match get_w_val(node) {
         None => true,
         Some(val) => !matches!(val, "0" | "false" | "off"),

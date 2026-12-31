@@ -156,7 +156,7 @@ use super::resolution::{
     InkName, PaintBackend, PaintIntent, PaintKind, PaintSide, ResolutionContext, ResolutionPipeline, SeparationBackend,
     SeparationSurface,
 };
-use super::text_rasterizer::TextRasterizer;
+use super::text_rasterizer::{TextPaintContext, TextRasterizer, TextRun};
 use super::{device_bounds_rasterizable, guarded_fill_path, guarded_stroke_path};
 use crate::rendering::resolution::{DeviceColor, LogicalColor};
 use smallvec::SmallVec;
@@ -310,14 +310,16 @@ fn render_plates_for_inks(
 
         execute_separation_operators(
             &mut pixmaps,
-            base_transform,
             &operators,
             &mut ctx,
-            &resources,
-            &color_spaces,
-            None,
-            None,
             &target_inks,
+            SeparationOperatorFrame {
+                base_transform,
+                resources: &resources,
+                color_spaces: &color_spaces,
+                inherited: None,
+                clip: None,
+            },
         )?;
     }
 
@@ -1250,25 +1252,30 @@ fn logical_color_for_side<'a>(
     })
 }
 
+#[derive(Clone, Copy)]
+struct SeparationPathPaint<'a> {
+    path: &'a tiny_skia::Path,
+    transform: Transform,
+    gs: &'a GraphicsState,
+    cs: &'a SeparationColorState,
+    clip: Option<&'a Mask>,
+}
+
 /// Dispatch a single paint operation through the resolution pipeline
 /// and the [`SeparationBackend`]. Used for the spot / DeviceN / ICCBased
 /// cases the inline `tint_for_ink` path can't resolve (notably Type-4
-/// tint transforms on Separation/DeviceN sources). Returns `true` on a
-/// successful pipeline dispatch; `false` if the colour can't be made
-/// into a logical colour (caller falls back to the inline path).
-#[allow(clippy::too_many_arguments)]
+/// tint transforms on Separation/DeviceN sources). A side without a
+/// logical colour leaves its plates unchanged.
 fn paint_through_pipeline(
     fill: bool,
     fill_rule: Option<FillRule>,
-    path: &tiny_skia::Path,
+    paint: SeparationPathPaint<'_>,
     surface: SeparationSurface<'_>,
-    gs: &GraphicsState,
-    cs: &SeparationColorState,
     csc: ColorSpaceCtx<'_>,
-    clip: Option<&Mask>,
     pipeline: &ResolutionPipeline,
     backend: &mut SeparationBackend,
 ) -> Result<()> {
+    let SeparationPathPaint { path, gs, cs, clip, .. } = paint;
     let Some(logical) = logical_color_for_side(fill, gs, cs, csc.color_spaces) else {
         return Ok(());
     };
@@ -1371,68 +1378,7 @@ fn side_uses_pipeline(
     )
 }
 
-/// Paint one side (fill or stroke) of the current path into every target
-/// ink plate. Routes through [`paint_through_pipeline`] when the source
-/// colour space needs it, otherwise falls back to the inline
-/// [`tint_for_ink`] / [`fill_separation`] / [`stroke_separation`] path.
-///
-/// Extracted from the fill/stroke dispatch block that used to be repeated
-/// inline in each of the plate walk's path-painting
-/// operator arms (`S`, `f`, `f*`, `B`/`b`, `B*`/`b*`): pure code motion,
-/// no branch or evaluation order changed, every captured variable is now
-/// an explicit parameter. ~keep
-#[allow(clippy::too_many_arguments)]
-fn dispatch_paint_side(
-    fill: bool,
-    fill_rule: Option<FillRule>,
-    path: &tiny_skia::Path,
-    transform: Transform,
-    pixmaps: &mut [Pixmap],
-    target_inks: &[&str],
-    target_inks_owned: &[InkName],
-    base_transform: Transform,
-    gs: &GraphicsState,
-    cs: &SeparationColorState,
-    csc: ColorSpaceCtx<'_>,
-    clip: Option<&Mask>,
-    pipeline: &ResolutionPipeline,
-    backend: &mut SeparationBackend,
-) -> Result<()> {
-    if side_uses_pipeline(fill, gs, csc.color_spaces, csc.resources, csc.doc) {
-        let surface = SeparationSurface {
-            pixmaps,
-            inks: target_inks_owned,
-            base_transform,
-        };
-        return paint_through_pipeline(fill, fill_rule, path, surface, gs, cs, csc, clip, pipeline, backend);
-    }
-    for (i, &ink) in target_inks.iter().enumerate() {
-        if let PaintAction::Paint(tint) = tint_for_ink(fill, gs, csc, ink, cs) {
-            if fill {
-                fill_separation(
-                    &mut pixmaps[i],
-                    path,
-                    transform,
-                    tint,
-                    fill_rule.unwrap_or(FillRule::Winding),
-                    clip,
-                );
-            } else {
-                stroke_separation(&mut pixmaps[i], path, transform, gs, tint, clip);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Per-render shared context (read-only) passed through the operator
-/// walk and into recursive Form XObject invocations.
-///
-/// The set of target inks is **not** stored here; instead it is passed
-/// as a separate `target_inks: &[&str]` slice alongside the `&mut [Pixmap]`
-/// to [`execute_separation_operators`]. This keeps the borrow checker
-/// happy: the pixmaps slice is the only `&mut` in play, while everything
-/// in `SeparationContext` is `&`.
+/// Page-wide context shared by the operator walk and recursive Form XObjects.
 struct SeparationContext<'a> {
     doc: &'a PdfDocument,
     text_rasterizer: &'a TextRasterizer,
@@ -1552,6 +1498,14 @@ struct InheritedState {
     overprint_mode: u8,
 }
 
+struct SeparationOperatorFrame<'a> {
+    base_transform: Transform,
+    resources: &'a Object,
+    color_spaces: &'a HashMap<String, Object>,
+    inherited: Option<&'a InheritedState>,
+    clip: Option<Arc<Mask>>,
+}
+
 /// Execute operators for separation plate rendering, dispatching paint
 /// operations to **all** target inks in parallel.
 ///
@@ -1560,18 +1514,20 @@ struct InheritedState {
 /// once; every paint site (fill, stroke, text, Form XObject) iterates the
 /// pair list and contributes to each plate whose ink the current colour
 /// touches.
-#[allow(clippy::too_many_arguments)]
 fn execute_separation_operators(
     pixmaps: &mut [Pixmap],
-    base_transform: Transform,
     operators: &[Operator],
     ctx: &mut SeparationContext<'_>,
-    resources: &Object,
-    color_spaces: &HashMap<String, Object>,
-    inherited: Option<&InheritedState>,
-    clip: Option<Arc<Mask>>,
     target_inks: &[&str],
+    frame: SeparationOperatorFrame<'_>,
 ) -> Result<()> {
+    let SeparationOperatorFrame {
+        base_transform,
+        resources,
+        color_spaces,
+        inherited,
+        clip,
+    } = frame;
     debug_assert_eq!(pixmaps.len(), target_inks.len());
     let (graphics, color) = initial_separation_state(inherited);
     let mut walk = ContentWalk::new(PlateState {
@@ -1668,6 +1624,52 @@ impl<'op> ContentVisitor<&'op Operator> for PlatePainter<'_, '_> {
 }
 
 impl PlatePainter<'_, '_> {
+    /// Paint one side of the current path into the target ink plates.
+    fn dispatch_paint_side(
+        &mut self,
+        fill: bool,
+        fill_rule: Option<FillRule>,
+        paint: SeparationPathPaint<'_>,
+    ) -> Result<()> {
+        let csc = ColorSpaceCtx {
+            resources: self.resources,
+            color_spaces: self.color_spaces,
+            doc: self.ctx.doc,
+        };
+        let SeparationPathPaint {
+            path,
+            transform,
+            gs,
+            cs,
+            clip,
+        } = paint;
+        if side_uses_pipeline(fill, gs, csc.color_spaces, csc.resources, csc.doc) {
+            let surface = SeparationSurface {
+                pixmaps: self.pixmaps,
+                inks: &self.target_inks_owned,
+                base_transform: self.base_transform,
+            };
+            return paint_through_pipeline(fill, fill_rule, paint, surface, csc, &self.pipeline, &mut self.backend);
+        }
+        for (i, &ink) in self.target_inks.iter().enumerate() {
+            if let PaintAction::Paint(tint) = tint_for_ink(fill, gs, csc, ink, cs) {
+                if fill {
+                    fill_separation(
+                        &mut self.pixmaps[i],
+                        path,
+                        transform,
+                        tint,
+                        fill_rule.unwrap_or(FillRule::Winding),
+                        clip,
+                    );
+                } else {
+                    stroke_separation(&mut self.pixmaps[i], path, transform, gs, tint, clip);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn paint(&mut self, state: &mut PlateState, op: &Operator) -> Result<()> {
         // ISO 32000-1 8.11.3: hidden content is not drawn but state operators
         // still apply, so painting operators become the path-clearing `n`.
@@ -1803,28 +1805,15 @@ impl PlatePainter<'_, '_> {
                 {
                     let gs = state.graphics.current();
                     let transform = combine_transforms(self.base_transform, &gs.ctm);
+                    let paint = SeparationPathPaint {
+                        path: &path,
+                        transform,
+                        gs,
+                        cs: &state.color,
+                        clip: state.clip.as_deref(),
+                    };
                     for &(fill, fill_rule) in sides {
-                        let csc = ColorSpaceCtx {
-                            color_spaces: self.color_spaces,
-                            resources: self.resources,
-                            doc: self.ctx.doc,
-                        };
-                        dispatch_paint_side(
-                            fill,
-                            fill_rule,
-                            &path,
-                            transform,
-                            self.pixmaps,
-                            self.target_inks,
-                            &self.target_inks_owned,
-                            self.base_transform,
-                            gs,
-                            &state.color,
-                            csc,
-                            state.clip.as_deref(),
-                            &self.pipeline,
-                            &mut self.backend,
-                        )?;
+                        self.dispatch_paint_side(fill, fill_rule, paint)?;
                     }
                 }
             }
@@ -1896,16 +1885,19 @@ impl PlatePainter<'_, '_> {
             // XObject — Form XObjects recurse into their content stream;
             // Image XObjects route per-channel samples to the matching ink
             // plates (§8.9, §11.7.4 default routing). ~keep
-            Operator::Do { name } => paint_separation_xobject(
-                name,
-                self.pixmaps,
-                self.base_transform,
-                self.ctx,
-                self.resources,
-                self.color_spaces,
-                state,
-                self.target_inks,
-            )?,
+            Operator::Do { name } => {
+                let paint = SeparationImagePaint {
+                    base_transform: self.base_transform,
+                    state,
+                    color_space: ColorSpaceCtx {
+                        resources: self.resources,
+                        color_spaces: self.color_spaces,
+                        doc: self.ctx.doc,
+                    },
+                    target_inks: self.target_inks,
+                };
+                paint_separation_xobject(name, self.pixmaps, self.ctx, paint)?;
+            }
 
             _ => {}
         }
@@ -2299,13 +2291,19 @@ fn apply_separation_ext_g_state(entry: &ParsedExtGState, gs: &mut GraphicsState,
 fn paint_separation_xobject(
     name: &str,
     pixmaps: &mut [Pixmap],
-    base_transform: Transform,
     ctx: &mut SeparationContext<'_>,
-    resources: &Object,
-    color_spaces: &HashMap<String, Object>,
-    state: &PlateState,
-    target_inks: &[&str],
+    paint: SeparationImagePaint<'_>,
 ) -> Result<()> {
+    let SeparationImagePaint {
+        base_transform,
+        state,
+        color_space: ColorSpaceCtx {
+            resources,
+            color_spaces,
+            ..
+        },
+        target_inks,
+    } = paint;
     // Shared, not copied: a copy of the /XObject dictionary per paint grew with its size (#3910). ~keep
     if let Object::Dictionary(_) = resources
         && let Ok(Some((xobj, xobj_ref))) = PageRenderer::named_xobject(name, resources, ctx.doc)
@@ -2313,20 +2311,7 @@ fn paint_separation_xobject(
         && let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name())
     {
         if subtype == "Image" {
-            paint_image_to_plates(
-                pixmaps,
-                name,
-                &xobj,
-                xobj_ref,
-                base_transform,
-                &state.graphics,
-                Some(&state.color),
-                color_spaces,
-                resources,
-                ctx,
-                state.clip.as_deref(),
-                target_inks,
-            )?;
+            paint_image_to_plates(pixmaps, name, &xobj, xobj_ref, paint)?;
         } else if subtype == "Form" && ctx.form_depth < ctx.doc.limits().max_form_depth {
             ctx.count_form()?;
             let stream_data = if let Some(r) = xobj_ref {
@@ -2381,14 +2366,16 @@ fn paint_separation_xobject(
             ctx.form_depth += 1;
             let result = execute_separation_operators(
                 pixmaps,
-                combined,
                 &form_ops,
                 ctx,
-                form_resources,
-                &merged_cs,
-                Some(&inherited),
-                form_clip,
                 target_inks,
+                SeparationOperatorFrame {
+                    base_transform: combined,
+                    resources: form_resources,
+                    color_spaces: &merged_cs,
+                    inherited: Some(&inherited),
+                    clip: form_clip,
+                },
             );
             ctx.form_depth -= 1;
             result?;
@@ -2449,19 +2436,18 @@ fn render_text_to_plate(
         faux.fill_alpha = 1.0;
         faux.blend_mode = "Normal".to_string();
 
-        let advance = ctx.text_rasterizer.render_text(
+        let advance = ctx.text_rasterizer.render_text_run(
             &mut pixmaps[i],
-            text,
-            transform,
-            &faux,
-            // The separation backend bakes its own faux grayscale into
-            // `faux.fill_color_rgb`; the composite-side resolution pipeline
-            // is not in play here, so no colour override is needed. ~keep
-            None,
-            color_space.resources,
-            color_space.doc,
-            clip,
-            &ctx.fonts,
+            TextRun::String(text),
+            TextPaintContext {
+                transform,
+                gs: &faux,
+                // The separation backend already baked its plate tint into faux.fill_color_rgb. ~keep
+                color_override: None,
+                doc: color_space.doc,
+                clip,
+                fonts: &ctx.fonts,
+            },
         )?;
         painted_advance = Some(advance);
     }
@@ -2832,6 +2818,13 @@ fn blit_image_plane_to_plate(
     dst.draw_pixmap(0, 0, src.as_ref(), &paint, image_transform, clip);
 }
 
+struct SeparationImagePaint<'a> {
+    base_transform: Transform,
+    state: &'a PlateState,
+    color_space: ColorSpaceCtx<'a>,
+    target_inks: &'a [&'a str],
+}
+
 /// Paint an image XObject into the separation plates.
 ///
 /// Per ISO 32000-1 §11.7.4 image samples are routed channel-by-channel to
@@ -2848,20 +2841,12 @@ fn blit_image_plane_to_plate(
 ///   the 1-bit stencil (delegates to `tint_for_ink` for spot/process logic)
 ///
 /// Out of scope, dropped silently for now: RGB/Gray images, inline images. See module-level Limitations.
-#[allow(clippy::too_many_arguments)]
 fn paint_image_to_plates(
     pixmaps: &mut [Pixmap],
     name: &str,
     xobject: &Object,
     obj_ref: Option<crate::object::ObjectRef>,
-    base_transform: Transform,
-    gs_stack: &GraphicsStateStack,
-    color_state: Option<&SeparationColorState>,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
-    ctx: &SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
+    paint: SeparationImagePaint<'_>,
 ) -> Result<()> {
     use crate::extractors::images::{ColorSpace as PdfCs, ImageData, PixelFormat, extract_image_samples_from_xobject};
 
@@ -2878,27 +2863,18 @@ fn paint_image_to_plates(
         .map(|o| matches!(o, Object::Boolean(true)))
         .unwrap_or(false);
     if is_image_mask {
-        return paint_image_mask_to_plates(
-            pixmaps,
-            name,
-            xobject,
-            obj_ref,
-            base_transform,
-            gs_stack,
-            color_state,
-            color_spaces,
-            resources,
-            ctx,
-            clip,
-            target_inks,
-        );
+        return paint_image_mask_to_plates(pixmaps, xobject, obj_ref, paint);
     }
 
     // Resolve the image's declared colour space, honouring DefaultCMYK etc. A JPEG 2000 image may
     // omit it and take the colour space from its decoded codestream (GH#1922). ~keep
+    let ColorSpaceCtx {
+        color_spaces,
+        resources,
+        doc,
+    } = paint.color_space;
     let (resolved_space, decoded_image) =
-        match resolve_image_color_space_with_decoded_fallback(xobject, obj_ref, dict, color_spaces, resources, ctx.doc)
-        {
+        match resolve_image_color_space_with_decoded_fallback(xobject, obj_ref, dict, color_spaces, resources, doc) {
             Ok(resolved) => resolved,
             Err(error) => {
                 crate::diagnostics::diag_warn!(
@@ -2933,12 +2909,8 @@ fn paint_image_to_plates(
     // entirely: that expansion is for on-screen display, and handing its RGB
     // to plate routing would misattribute every palette entry's ink.
     // (GH#1898) ~keep
-    match crate::extractors::images::decode_indexed_image_in_base_space(
-        Some(ctx.doc),
-        xobject,
-        obj_ref,
-        Some(color_spaces),
-    ) {
+    match crate::extractors::images::decode_indexed_image_in_base_space(Some(doc), xobject, obj_ref, Some(color_spaces))
+    {
         Ok(Some(indexed)) => {
             if indexed.width == 0 || indexed.height == 0 {
                 return Ok(());
@@ -2946,21 +2918,20 @@ fn paint_image_to_plates(
             route_image_samples_to_plates(
                 pixmaps,
                 dict,
-                &indexed.samples,
-                indexed.components,
-                indexed.width as usize,
-                indexed.height as usize,
-                // An Indexed image's own /Decode remaps its INDEX values
-                // (§8.9.5.2), not the base-space channels this buffer now
-                // holds, so it does not apply here -- treat it as already
-                // folded in to skip the base-channel /Decode read below. ~keep
-                true,
-                false,
+                PlateImageSamples {
+                    data: &indexed.samples,
+                    stride: indexed.components,
+                    width: indexed.width as usize,
+                    height: indexed.height as usize,
+                    // An Indexed image's own /Decode remaps its INDEX values
+                    // (§8.9.5.2), not the base-space channels this buffer now
+                    // holds, so it does not apply here -- treat it as already
+                    // folded in to skip the base-channel /Decode read below. ~keep
+                    decode_pre_applied: true,
+                    invert_gray_to_ink: false,
+                },
                 &resolved_space,
-                gs_stack,
-                base_transform,
-                clip,
-                target_inks,
+                paint,
             );
             return Ok(());
         }
@@ -2979,7 +2950,7 @@ fn paint_image_to_plates(
     let pdf_image = if let Some(image) = decoded_image {
         image
     } else {
-        match extract_image_samples_from_xobject(Some(ctx.doc), xobject, obj_ref, Some(color_spaces)) {
+        match extract_image_samples_from_xobject(Some(doc), xobject, obj_ref, Some(color_spaces)) {
             Ok(image) => image,
             Err(error) => {
                 crate::diagnostics::diag_warn!(
@@ -3084,24 +3055,31 @@ fn paint_image_to_plates(
         }
     };
     let (samples, stride, decode_pre_applied, invert_gray_to_ink) = decoded_route;
-    let _ = color_state;
 
     route_image_samples_to_plates(
         pixmaps,
         dict,
-        &samples,
-        stride,
-        w,
-        h,
-        decode_pre_applied,
-        invert_gray_to_ink,
+        PlateImageSamples {
+            data: &samples,
+            stride,
+            width: w,
+            height: h,
+            decode_pre_applied,
+            invert_gray_to_ink,
+        },
         &resolved_space,
-        gs_stack,
-        base_transform,
-        clip,
-        target_inks,
+        paint,
     );
     Ok(())
+}
+
+struct PlateImageSamples<'a> {
+    data: &'a [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+    decode_pre_applied: bool,
+    invert_gray_to_ink: bool,
 }
 
 /// Apply `/Decode` (unless the caller says it is already folded into
@@ -3112,22 +3090,21 @@ fn paint_image_to_plates(
 /// `/Indexed` base-space path (GH#1898), so both apply `/Decode` and blit
 /// identically once their samples are in the resolved colour space's own
 /// component order.
-#[allow(clippy::too_many_arguments)]
 fn route_image_samples_to_plates(
     pixmaps: &mut [Pixmap],
     dict: &HashMap<String, Object>,
-    samples: &[u8],
-    stride: usize,
-    w: usize,
-    h: usize,
-    decode_pre_applied: bool,
-    invert_gray_to_ink: bool,
+    samples: PlateImageSamples<'_>,
     resolved_space: &ResolvedSpace,
-    gs_stack: &GraphicsStateStack,
-    base_transform: Transform,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
+    paint: SeparationImagePaint<'_>,
 ) {
+    let PlateImageSamples {
+        data,
+        stride,
+        width: w,
+        height: h,
+        decode_pre_applied,
+        invert_gray_to_ink,
+    } = samples;
     let pixel_count = w * h;
 
     // §8.9.5.2: /Decode maps raw sample values into the colour space's range.
@@ -3141,17 +3118,18 @@ fn route_image_samples_to_plates(
         read_decode_array(dict, stride)
     };
 
-    let gs = gs_stack.current();
-    let transform = combine_transforms(base_transform, &gs.ctm);
+    let gs = paint.state.graphics.current();
+    let transform = combine_transforms(paint.base_transform, &gs.ctm);
+    let clip = paint.state.clip.as_deref();
 
-    for (i, &ink) in target_inks.iter().enumerate() {
+    for (i, &ink) in paint.target_inks.iter().enumerate() {
         let Some(channel_idx) = image_channel_for_ink(resolved_space, ink) else {
             continue;
         };
         if channel_idx >= stride {
             continue;
         }
-        let mut plane = extract_image_channel(samples, pixel_count, stride, channel_idx);
+        let mut plane = extract_image_channel(data, pixel_count, stride, channel_idx);
         if let Some(decode_pairs) = decode.as_ref()
             && let Some(&(dmin, dmax)) = decode_pairs.get(channel_idx)
         {
@@ -3234,20 +3212,11 @@ fn apply_decode_to_plane(plane: &mut [u8], dmin: f32, dmax: f32) {
 /// the current non-stroking graphics state, exactly as a vector fill would.
 /// Each plate's tint comes from `tint_for_ink` for the current fill colour;
 /// the stencil's alpha multiplies the paint into the destination.
-#[allow(clippy::too_many_arguments)]
 fn paint_image_mask_to_plates(
     pixmaps: &mut [Pixmap],
-    _name: &str,
     xobject: &Object,
     obj_ref: Option<crate::object::ObjectRef>,
-    base_transform: Transform,
-    gs_stack: &GraphicsStateStack,
-    color_state: Option<&SeparationColorState>,
-    color_spaces: &HashMap<String, Object>,
-    resources: &Object,
-    ctx: &SeparationContext<'_>,
-    clip: Option<&Mask>,
-    target_inks: &[&str],
+    paint: SeparationImagePaint<'_>,
 ) -> Result<()> {
     // §8.9.6.2 ImageMask: the dict has no /ColorSpace, so the standard
     // image-extraction path rejects it. Read width/height/bpc directly from
@@ -3260,7 +3229,8 @@ fn paint_image_mask_to_plates(
     // already rejects non-positive and unbacked dimensions before allocating,
     // and resolves /Width and /Height the same way an indirect reference is
     // resolved for the non-mask image path (ISO 32000-1 §7.3.10). ~keep
-    let layout = crate::rendering::page_renderer::PageRenderer::image_mask_layout(dict, ctx.doc);
+    let doc = paint.color_space.doc;
+    let layout = crate::rendering::page_renderer::PageRenderer::image_mask_layout(dict, doc);
     let (w32, h32, _row_bytes, packed_len, _rgba_len) = match layout {
         Ok(layout) => layout,
         Err(error) => {
@@ -3274,7 +3244,7 @@ fn paint_image_mask_to_plates(
     // same way `page_renderer::render_image_mask` does. ~keep
     let resolve_int = |obj: &Object| -> Option<i64> {
         match obj.as_reference() {
-            Some(r) => ctx.doc.load_object(r).ok().and_then(|o| o.as_integer()),
+            Some(r) => doc.load_object(r).ok().and_then(|o| o.as_integer()),
             None => obj.as_integer(),
         }
     };
@@ -3291,9 +3261,9 @@ fn paint_image_mask_to_plates(
     }
 
     let packed = if let Some(r) = obj_ref {
-        ctx.doc.decode_stream_with_encryption(xobject, r)?
+        doc.decode_stream_with_encryption(xobject, r)?
     } else {
-        ctx.doc.decode_stream(xobject)?
+        doc.decode_stream(xobject)?
     };
     // Checked before expanding, because `expand_1bpc_to_8bpc` zero-pads and
     // would size the buffer from the declaration: `/Width 2147483648 /Height
@@ -3327,18 +3297,12 @@ fn paint_image_mask_to_plates(
         *byte = 255 - *byte;
     }
 
-    let gs = gs_stack.current();
-    let transform = combine_transforms(base_transform, &gs.ctm);
-    let empty = SeparationColorState::new();
-    let cs = color_state.unwrap_or(&empty);
-    let csc = ColorSpaceCtx {
-        color_spaces,
-        resources,
-        doc: ctx.doc,
-    };
+    let gs = paint.state.graphics.current();
+    let transform = combine_transforms(paint.base_transform, &gs.ctm);
+    let clip = paint.state.clip.as_deref();
 
-    for (i, &ink) in target_inks.iter().enumerate() {
-        let PaintAction::Paint(tint) = tint_for_ink(true, gs, csc, ink, cs) else {
+    for (i, &ink) in paint.target_inks.iter().enumerate() {
+        let PaintAction::Paint(tint) = tint_for_ink(true, gs, paint.color_space, ink, &paint.state.color) else {
             continue;
         };
         let gray = (tint.clamp(0.0, 1.0) * 255.0).round() as u8;

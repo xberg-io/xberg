@@ -128,6 +128,105 @@ fn two_body_pages_do_not_establish_a_running_margin() {
     );
 }
 
+#[test]
+fn dense_running_footers_leave_confirmed_folios_after_removal() {
+    check_dense_running_footers(&[]);
+}
+
+#[test]
+fn dense_running_footers_survive_bookmarked_body_content() {
+    let outline = [crate::pdf::bookmarks::PdfOutlineEntry::test_entry("Board report", 0, 1)];
+    check_dense_running_footers(&outline);
+}
+
+fn check_dense_running_footers(outline_entries: &[crate::pdf::bookmarks::PdfOutlineEntry]) {
+    let mut pages: Vec<_> = (1..=8)
+        .map(|number| {
+            let body = positioned_para(PACKET_BODY, 50.0, 400.0);
+            let mut footer = positioned_para(&number.to_string(), 300.0, 30.0);
+            footer.block_bbox = Some((300.0, 30.0, 306.0, 42.0));
+            vec![body, footer]
+        })
+        .collect();
+    if !outline_entries.is_empty() {
+        pages[0].insert(0, positioned_para("Board report", 50.0, 600.0));
+    }
+    let frames = vec![PageBandFrame::from_height(792.0); pages.len()];
+    let mut classified = pages.clone();
+    classify_running_margin_regions(&mut classified, &frames, false, false, None);
+    assert!(classified.iter().all(|page| {
+        let footer = page.last().unwrap();
+        footer.is_page_furniture && footer.layout_class == Some(LayoutHintClass::PageFooter)
+    }));
+
+    let actual = finalize_test_folios(&mut pages, outline_entries);
+    let expected: Vec<_> = (1..=8).map(|page| (page, page.to_string())).collect();
+    assert_eq!(actual, expected);
+    if !outline_entries.is_empty() {
+        assert!(pages[0][0].heading_level.is_some());
+    }
+    assert!(pages.iter().all(|page| page.last().unwrap().text == PACKET_BODY));
+}
+
+#[test]
+fn captures_committed_split_footer_numbers_and_leaves_rejected_lines_intact() {
+    let mut pages: Vec<_> = (1..=8)
+        .map(|number| {
+            let (body, footer_label) = if number == 8 {
+                ("Short note.", "Exceptional closing note")
+            } else {
+                (PACKET_BODY, "Board report footer")
+            };
+            let mut label = seg_at(footer_label, 72.0, 30.0, 10.0, false);
+            label.width = 120.0;
+            let mut folio = seg_at(&number.to_string(), 500.0, 30.0, 10.0, false);
+            folio.width = 6.0;
+            let mut footer = para(vec![line(vec![label, folio])]);
+            footer.block_bbox = Some((72.0, 30.0, 506.0, 42.0));
+            vec![
+                positioned_para(body, 50.0, 400.0),
+                positioned_para("46", 300.0, 300.0),
+                footer,
+            ]
+        })
+        .collect();
+
+    let actual = finalize_test_folios(&mut pages, &[]);
+    let expected: Vec<_> = (1..=7).map(|page| (page, page.to_string())).collect();
+    assert_eq!(actual, expected);
+    assert!(pages.iter().all(|page| page[1].text == "46"));
+    assert!(pages[..7].iter().all(|page| page.len() == 2));
+    assert_eq!(pages[7].len(), 3);
+    assert_eq!(pages[7][2].lines[0].segments.len(), 2);
+}
+
+fn finalize_test_folios(
+    pages: &mut [Vec<PdfParagraph>],
+    outline_entries: &[crate::pdf::bookmarks::PdfOutlineEntry],
+) -> Vec<(u32, String)> {
+    let frames = vec![PageBandFrame::from_height(792.0); pages.len()];
+    let heights = vec![792.0; pages.len()];
+    finalize_native_paragraphs(
+        pages,
+        NativeParagraphFinalization {
+            used_structure_tree: false,
+            outline_entries,
+            layout_hints: None,
+            page_band_frames: &frames,
+            page_heights: &heights,
+            include_headers: false,
+            include_footers: false,
+            include_watermarks: true,
+            strip_repeating_text: false,
+            ocr_text: false,
+            bold_heading_body_font_size: Some(12.0),
+        },
+    )
+    .into_iter()
+    .map(|folio| (folio.page, folio.text))
+    .collect()
+}
+
 /// A box with no usable vertical extent is not a page: the frame falls back to the inferred
 /// page. Each input is one the box filter alone decides.
 #[test]
@@ -689,7 +788,7 @@ fn the_isolated_folio_frame_comes_from_one_page_box() {
         config.strip_repeating_text = false;
         config.k_clusters = 1;
         config.layout_results = Some(layout);
-        let document = build_document_structure_with_native(
+        let (document, _) = build_document_structure_with_native(
             vec![vec![folio, author, seg_at(body, 60.0, 745.0, 10.0, false)]],
             None,
             Some(&pdf),
@@ -740,7 +839,7 @@ fn the_isolated_folio_frame_uses_the_layout_height_when_the_page_box_is_unusable
             config.strip_repeating_text = false;
             config.k_clusters = 1;
             config.layout_results = Some(&FOLIO_LAYOUT_SHORT);
-            let document = build_document_structure_with_native(
+            let (document, _) = build_document_structure_with_native(
                 vec![vec![folio, author, seg_at(body, 60.0, 505.0, 10.0, false)]],
                 None,
                 Some(&pdf),
@@ -778,7 +877,7 @@ fn a_structure_tree_page_is_not_judged_as_an_isolated_folio() {
     config.k_clusters = 1;
     config.used_structure_tree = true;
     config.layout_results = Some(&FOLIO_LAYOUT);
-    let document = build_document_structure_with_native(
+    let (document, _) = build_document_structure_with_native(
         vec![vec![folio, author, seg_at(body, 60.0, 745.0, 10.0, false)]],
         None,
         Some(&pdf),

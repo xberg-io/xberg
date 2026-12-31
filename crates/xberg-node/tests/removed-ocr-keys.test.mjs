@@ -37,6 +37,6 @@ for (const [loader, xberg] of Object.entries({ cjs, esm })) {
       { ...input, config: { ocrMode: { mode: "auto" } } },
       { ocrMode: { mode: "disabled" }, disableOcr: undefined, useCache: false },
     );
-    assert.equal(output.results[0].content, "Hello");
+    assert.equal(output.results[0].content, "Hello\n");
   });
 }

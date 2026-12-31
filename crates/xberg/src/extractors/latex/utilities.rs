@@ -420,7 +420,7 @@ fn delimited_span_len(text: &str) -> Option<usize> {
 /// Length of the command at the start of `text` with its literal argument, such as `\url{a&b}`.
 /// `literals_close` stops the search for braced arguments once one is not closed up to the end of the body,
 /// which keeps the scan linear.
-fn literal_span_len(text: &str, in_group: bool, literals_close: &mut bool) -> Option<usize> {
+pub(super) fn literal_span_len(text: &str, in_group: bool, literals_close: &mut bool) -> Option<usize> {
     if let Some(len) = delimited_span_len(text) {
         return Some(len);
     }

@@ -22,8 +22,10 @@ fn symbolic_font(font: &str, font_file_key: &str, file_entries: &str, program: &
     FontInfo::from_dict(&font, &doc).expect("FontInfo::from_dict")
 }
 
+type TrueTypeTestSubtable<'a> = (u16, u16, &'a [(u16, u16)]);
+
 /// A TrueType font with one format 4 cmap subtable for each `(platform, encoding, code to glyph)`.
-fn truetype_font(font: &str, subtables: &[(u16, u16, &[(u16, u16)])]) -> FontInfo {
+fn truetype_font(font: &str, subtables: &[TrueTypeTestSubtable<'_>]) -> FontInfo {
     let mut records = vec![0, subtables.len() as u16];
     let mut tables = Vec::new();
     for (platform, encoding, glyphs) in subtables {
@@ -77,7 +79,7 @@ const DIVISION: u16 = 0xF7;
 /// The Mac cmap gives code 0xB8 glyph 5, which is a diamond. Glyph 0xB8 is another one.
 #[test]
 fn a_mac_cmap_and_a_unicode_cmap_come_before_the_chart() {
-    let subtables: &[(u16, u16, &[(u16, u16)])] = &[
+    let subtables: &[TrueTypeTestSubtable<'_>] = &[
         (1, 0, &[(0xB8, 5)]),
         (3, 1, &[(DIVISION, 9), (DIAMOND, 5), (0x263A, 0xB8)]),
     ];
@@ -160,7 +162,7 @@ fn a_cmap_without_characters_leaves_the_chart() {
 /// U+F8EB is private use as well, but it stands for a piece of a bracket.
 #[test]
 fn a_bracket_piece_is_known_by_its_private_use_character() {
-    let subtables: &[(u16, u16, &[(u16, u16)])] = &[(3, 0, &[(0xF0B8, 5)]), (3, 1, &[(0xF8EB, 5)])];
+    let subtables: &[TrueTypeTestSubtable<'_>] = &[(3, 0, &[(0xF0B8, 5)]), (3, 1, &[(0xF8EB, 5)])];
     let font = truetype_font("/BaseFont /Geosymbol", subtables);
     assert_codes(&font, &[(0xB8, "⎛")]);
 }
@@ -208,11 +210,62 @@ fn tex_math_glyphs_follow_their_names_and_explicit_unicode() {
 }
 
 #[test]
+fn tex_tall_radical_uses_the_named_glyph_when_tounicode_omits_its_slot() {
+    let program = type1_program(&[
+        (0x41, "radicalbigg"),
+        (0x70, "radicalbig"),
+        (0x72, "radicalbigg"),
+        (0x73, "zzUnknown"),
+    ]);
+    let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    font.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+    assert_codes(&font, &[(0x41, "Z"), (0x70, "√"), (0x73, "�")]);
+    assert_codes(&font, &[(0x72, "√")]);
+}
+
+#[test]
 fn tex_text_summation_uses_the_glyph_name_unless_tounicode_maps_the_code() {
     let program = type1_program(&[(0x41, "summationtext"), (0x50, "summationtext")]);
     let mut font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
     font.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
     assert_codes(&font, &[(0x41, "Z"), (0x50, "∑")]);
+}
+
+#[test]
+fn tex_angle_bracket_glyph_names_keep_their_unicode_without_tounicode() {
+    let program = type1_program(&[
+        (65, "angbracketleft"),
+        (66, "angbracketright"),
+        (67, "langle"),
+        (68, "rangle"),
+        (69, "zzUnknown"),
+    ]);
+    let font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    assert_codes(&font, &[(67, "⟨"), (68, "⟩"), (69, "�")]);
+
+    let mut explicit_map = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    explicit_map.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+    assert_codes(&explicit_map, &[(65, "Z")]);
+
+    assert_codes(&font, &[(65, "⟨"), (66, "⟩")]);
+}
+
+#[test]
+fn tex_product_glyph_names_keep_the_operator_without_tounicode() {
+    let program = type1_program(&[
+        (65, "producttext"),
+        (66, "productdisplay"),
+        (67, "product"),
+        (68, "zzUnknown"),
+    ]);
+    let font = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    assert_codes(&font, &[(67, "∏"), (68, "�")]);
+
+    let mut explicit_map = type1_font("/BaseFont /ABCDEF+CMEX10", &program);
+    explicit_map.to_unicode = Some(LazyCMap::new(make_tounicode_single_z()));
+    assert_codes(&explicit_map, &[(65, "Z")]);
+
+    assert_codes(&font, &[(65, "∏"), (66, "∏")]);
 }
 
 /// The glyphs are `A` on code 65 and `H` on code 1.
@@ -289,7 +342,7 @@ fn an_encoding_of_the_pdf_counts_if_the_program_has_the_glyph() {
     for (encoding, expected) in [("", "Ø"), (WIN_ANSI, "é")] {
         let base = format!("/BaseFont /ZapfHumanist601BT-Roman {encoding}");
         // The Mac cmap gives the code to glyph 7, which is `Ø`.
-        let subtables: &[(u16, u16, &[(u16, u16)])] = &[(1, 0, &[(e_acute, 7)]), (3, 1, &[(0xD8, 7), (0xE9, 8)])];
+        let subtables: &[TrueTypeTestSubtable<'_>] = &[(1, 0, &[(e_acute, 7)]), (3, 1, &[(0xD8, 7), (0xE9, 8)])];
         assert_codes(&truetype_font(&base, subtables), &[(e_acute.into(), expected)]);
         // String ID 141 is `Oslash` and 207 is `eacute`.
         let type1c = type1c_font(&base, &[(0xE9, 141), (1, 207)]);

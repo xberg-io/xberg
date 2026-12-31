@@ -5,6 +5,8 @@ use super::PdfDocumentOrigin;
 #[cfg(all(feature = "layout-detection", feature = "ocr-pipeline"))]
 use super::layout_rasters_read_after_routing;
 #[cfg(feature = "ocr-pipeline")]
+use super::mixed_tables::replaced_in_mixed_document;
+#[cfg(feature = "ocr-pipeline")]
 use super::native_routing::OcrRoutingState;
 use super::page_model::{MarkdownLayout, NativeExtraction};
 #[cfg(ocr_native)]
@@ -57,9 +59,9 @@ pub(super) use representation::take_if_represented;
 pub(super) use representation::token_multiset;
 pub(super) use representation::{attach_unrepresented_tables, inject_unrepresented_table_elements};
 #[cfg(feature = "ocr-pipeline")]
-use table_replacement::merge_structured_pages_replacing_tables;
-#[cfg(feature = "ocr-pipeline")]
 pub(super) use table_replacement::replace_tables_with_ocr_output;
+#[cfg(feature = "ocr-pipeline")]
+use table_replacement::{merge_structured_pages_replacing_tables, number_whole_document_ocr_tables};
 
 /// The page content the merge steps rewrite, from the native read to the assignment of tables to pages.
 struct PageContentState {
@@ -69,6 +71,8 @@ struct PageContentState {
     page_contents: Option<Vec<crate::types::PageContent>>,
     boundaries: Option<Vec<crate::types::PageBoundary>>,
     native_document: Option<InternalDocument>,
+    #[cfg(feature = "ocr-pipeline")]
+    footer_folios: Vec<crate::pdf::structure::pipeline::NativeFooterFolio>,
     annotation_text_fallback: Option<extraction::AnnotationTextFallback>,
     images: Option<Vec<crate::types::ExtractedImage>>,
     #[cfg_attr(not(feature = "layout-detection"), allow(dead_code))]
@@ -192,6 +196,10 @@ pub(super) async fn build_document(
         page_contents,
         boundaries,
         document,
+        #[cfg(feature = "ocr-pipeline")]
+        footer_folios,
+        #[cfg(not(feature = "ocr-pipeline"))]
+            footer_folios: _,
         annotation_text_fallback,
         annotations,
         images,
@@ -212,6 +220,8 @@ pub(super) async fn build_document(
         page_contents,
         boundaries,
         native_document: document,
+        #[cfg(feature = "ocr-pipeline")]
+        footer_folios,
         annotation_text_fallback,
         images,
         layout,
@@ -592,6 +602,17 @@ fn strip_lost_glyphs_and_select_tables(
     // time. ~keep
     {
         state.tables_from_ocr = !state.routing.tables.is_empty();
+        if state.extraction_method == ExtractionMethod::Ocr {
+            number_whole_document_ocr_tables(
+                &state.tables,
+                &mut state.routing.tables,
+                state
+                    .routing
+                    .internal_doc
+                    .as_mut()
+                    .map_or(&mut [], |doc| doc.tables.as_mut_slice()),
+            );
+        }
         replace_tables_with_ocr_output(&mut state.tables, std::mem::take(&mut state.routing.tables));
     }
 }
@@ -659,30 +680,16 @@ fn apply_annotation_fallback(
 fn assign_page_tables(state: &mut PageContentState) -> Option<Vec<crate::types::PageContent>> {
     #[cfg(feature = "ocr-pipeline")]
     if state.extraction_method == ExtractionMethod::Mixed
-        && let Some(ref accepted_pages) = state.routing.structured_pages
+        && let Some(accepted_pages) = state.routing.structured_pages.as_mut()
     {
-        merge_mixed_ocr_tables(&mut state.tables, accepted_pages);
-    }
-
-    // OCR tables are numbered from one on their own page. Restore that after the page tables
-    // have been merged and deduplicated, so a layout table and a backend table on one page do
-    // not leave the survivor with `table-2`. ~keep
-    #[cfg(feature = "ocr-pipeline")]
-    if state.extraction_method.used_ocr() {
-        let mut per_page: ahash::AHashMap<u32, usize> = ahash::AHashMap::new();
-        let ocr_pages = state.routing.structured_pages.as_ref();
-        for table in &mut state.tables {
-            if table.table_id.is_none() {
-                continue;
-            }
-            let ocr_page = state.extraction_method == ExtractionMethod::Ocr
-                || ocr_pages.is_some_and(|pages| pages.contains_key(&table.page_number));
-            if ocr_page {
-                let next = per_page.entry(table.page_number).or_default();
-                *next += 1;
-                table.table_id = Some(format!("table-{next}"));
-            }
-        }
+        let retained_document_ids = state
+            .native_document
+            .iter()
+            .flat_map(|document| &document.tables)
+            .filter(|table| !replaced_in_mixed_document(table, state.routing.results_map.as_ref(), accepted_pages))
+            .filter_map(|table| table.table_id.as_deref())
+            .collect();
+        merge_mixed_ocr_tables(&mut state.tables, accepted_pages, retained_document_ids);
     }
 
     assign_tables_and_images_to_pages(
@@ -752,6 +759,99 @@ fn remap_boundaries(
     lost_glyphs
 }
 
+/// Reinsert a footer after the content of its original native page, leaving both table assets
+/// and accepted OCR pages under the mixed selector's existing ownership.
+#[cfg(feature = "ocr-pipeline")]
+fn restore_native_footer_folios(
+    doc: &mut InternalDocument,
+    folios: Vec<crate::pdf::structure::pipeline::NativeFooterFolio>,
+    replacements: &ahash::AHashMap<u32, String>,
+    include_bbox: bool,
+) {
+    use crate::types::ContentLayer;
+    use crate::types::internal::{
+        ElementKind, InternalElement, RETAINED_FURNITURE_RENDER_ATTRIBUTE, RelationshipTarget,
+    };
+
+    let mut folios: ahash::AHashMap<_, _> = folios
+        .into_iter()
+        .filter(|folio| replacements.get(&folio.page).is_none_or(|text| text.trim().is_empty()))
+        .map(|folio| (folio.page, folio))
+        .collect();
+    if folios.is_empty() {
+        return;
+    }
+    let mut last_on_page = ahash::AHashMap::new();
+    for (index, element) in doc.elements.iter().enumerate() {
+        let Some(page) = element.page else {
+            continue;
+        };
+        if let Some(folio) = folios.get(&page) {
+            let same_location = element.bbox == Some(folio.bbox)
+                || (!include_bbox
+                    && element.layer == ContentLayer::Footer
+                    && element.source == Some(ElementSource::Native));
+            if same_location && element.text.trim() == folio.text {
+                folios.remove(&page);
+            } else if element.source == Some(ElementSource::Native) {
+                last_on_page.insert(page, index);
+            }
+        }
+    }
+    let mut insertions = ahash::AHashMap::new();
+    for (page, folio) in folios {
+        if let Some(&last) = last_on_page.get(&page) {
+            let at = doc.elements[last + 1..]
+                .iter()
+                .position(|element| {
+                    matches!(element.kind, ElementKind::PageBreak) || element.page.is_some_and(|next| next != page)
+                })
+                .map_or(doc.elements.len(), |offset| last + 1 + offset);
+            insertions.insert(at, folio);
+        }
+    }
+    if insertions.is_empty() {
+        return;
+    }
+
+    let mut remap = Vec::with_capacity(doc.elements.len());
+    let mut elements = Vec::with_capacity(doc.elements.len() + insertions.len());
+    for (index, existing) in std::mem::take(&mut doc.elements)
+        .into_iter()
+        .map(Some)
+        .chain([None])
+        .enumerate()
+    {
+        if let Some(folio) = insertions.remove(&index) {
+            let mut element = InternalElement::text(ElementKind::Paragraph, folio.text, 0);
+            element.page = Some(folio.page);
+            element.bbox = include_bbox.then_some(folio.bbox);
+            element.source = Some(ElementSource::Native);
+            element.layer = ContentLayer::Footer;
+            element.attributes = Some(ahash::AHashMap::from([(
+                RETAINED_FURNITURE_RENDER_ATTRIBUTE.to_owned(),
+                "true".to_owned(),
+            )]));
+            elements.push(element.with_index(elements.len() as u32));
+        }
+        if let Some(existing) = existing {
+            remap.push(elements.len() as u32);
+            elements.push(existing);
+        }
+    }
+    for relationship in &mut doc.relationships {
+        if let Some(&source) = remap.get(relationship.source as usize) {
+            relationship.source = source;
+        }
+        if let RelationshipTarget::Index(target) = &mut relationship.target
+            && let Some(&mapped) = remap.get(*target as usize)
+        {
+            *target = mapped;
+        }
+    }
+    doc.elements = elements;
+}
+
 fn select_document(
     state: &mut PageContentState,
     mime_type: &str,
@@ -806,6 +906,28 @@ fn select_document(
     // The flat text holds no table, so the tables of the pages that keep their layer are put in. ~keep
     #[cfg(feature = "ocr-pipeline")]
     let document_is_structured = document_is_structured && !state.routing.structure_omits_native_text;
+    #[cfg(feature = "ocr-pipeline")]
+    if state.extraction_method == ExtractionMethod::Mixed
+        && document_is_structured
+        && let Some(replacements) = selector_replacements
+        && state
+            .routing
+            .results_map
+            .as_ref()
+            .is_some_and(|reads| reads.values().any(|text| !text.trim().is_empty()))
+    {
+        let include_bbox = config
+            .pdf_options
+            .as_ref()
+            .and_then(|options| options.hierarchy.as_ref())
+            .is_none_or(|hierarchy| hierarchy.include_bbox);
+        restore_native_footer_folios(
+            &mut doc,
+            std::mem::take(&mut state.footer_folios),
+            replacements,
+            include_bbox,
+        );
+    }
     #[cfg(feature = "ocr-pipeline")]
     move_ocr_boxes_to_user_space(&mut doc, frames);
     #[cfg(feature = "ocr-pipeline")]
@@ -1265,5 +1387,105 @@ fn structured_native_output_keeps_its_build_specific_table_injection() {
         assert!(table_indices.is_empty());
     } else {
         assert_eq!(table_indices, [0]);
+    }
+}
+
+#[cfg(all(test, feature = "ocr-pipeline"))]
+#[test]
+fn restores_confirmed_folios_only_on_native_pages_after_their_tables() {
+    use crate::pdf::structure::pipeline::NativeFooterFolio;
+    use crate::types::ContentLayer;
+    use crate::types::internal::{ElementKind, InternalElement, Relationship, RelationshipKind, RelationshipTarget};
+
+    let mut doc = InternalDocument::new("pdf");
+    doc.tables.push(crate::types::Table {
+        page_number: 1,
+        cells: vec![vec!["Original cell".to_string()]],
+        ..Default::default()
+    });
+    let mut table = InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0);
+    table.page = Some(1);
+    table.source = Some(ElementSource::Native);
+    doc.push_element(table);
+    let mut picture = InternalElement::text(ElementKind::Paragraph, "Picture-only text", 0).with_page(1);
+    picture.source = Some(ElementSource::Ocr);
+    doc.push_element(picture);
+    doc.push_element(InternalElement::text(ElementKind::PageBreak, "", 0));
+    let mut ocr = InternalElement::text(ElementKind::Paragraph, "Recognized text", 0);
+    ocr.page = Some(2);
+    ocr.source = Some(ElementSource::Ocr);
+    doc.push_element(ocr);
+    doc.push_relationship(Relationship {
+        source: 3,
+        target: RelationshipTarget::Index(0),
+        kind: RelationshipKind::CrossReference,
+    });
+    doc.push_relationship(Relationship {
+        source: 0,
+        target: RelationshipTarget::Index(3),
+        kind: RelationshipKind::CrossReference,
+    });
+
+    let bbox = crate::types::BoundingBox {
+        x0: 296.0,
+        y0: 30.0,
+        x1: 304.0,
+        y1: 39.0,
+    };
+    let folio = |page, text: &str| NativeFooterFolio {
+        page,
+        text: text.to_owned(),
+        bbox,
+    };
+    for include_bbox in [true, false] {
+        let mut doc = doc.clone();
+        restore_native_footer_folios(
+            &mut doc,
+            vec![folio(1, "i"), folio(2, "ii")],
+            &ahash::AHashMap::from([(1, " ".to_string()), (2, "Recognized text".to_string())]),
+            include_bbox,
+        );
+
+        assert_eq!(doc.elements.len(), 5);
+        assert!(matches!(doc.elements[0].kind, ElementKind::Table { table_index: 0 }));
+        assert_eq!(doc.tables[0].cells, [vec!["Original cell".to_string()]]);
+        assert_eq!(doc.elements[1].text, "Picture-only text");
+        assert_eq!(doc.elements[2].page, Some(1));
+        assert_eq!(doc.elements[2].bbox, include_bbox.then_some(bbox));
+        assert_eq!(doc.elements[2].text, "i");
+        assert!(crate::rendering::common::is_body_element(&doc.elements[2]));
+        assert!(matches!(doc.elements[3].kind, ElementKind::PageBreak));
+        assert_eq!(doc.elements[4].text, "Recognized text");
+        assert_eq!(doc.relationships[0].source, 4);
+        assert_eq!(doc.relationships[0].target, RelationshipTarget::Index(0));
+        assert_eq!(doc.relationships[1].source, 0);
+        assert_eq!(doc.relationships[1].target, RelationshipTarget::Index(4));
+    }
+
+    for page in [3, 4] {
+        let mut number = InternalElement::text(ElementKind::Paragraph, "iii", 0).with_page(page);
+        number.source = Some(ElementSource::Native);
+        doc.push_element(number);
+    }
+    let mut existing_footer = InternalElement::text(ElementKind::Paragraph, "iii", 0).with_page(4);
+    existing_footer.source = Some(ElementSource::Native);
+    existing_footer.layer = ContentLayer::Footer;
+    doc.push_element(existing_footer);
+    restore_native_footer_folios(
+        &mut doc,
+        vec![folio(3, "iii"), folio(4, "iii")],
+        &ahash::AHashMap::new(),
+        false,
+    );
+    for page in [3, 4] {
+        let copies: Vec<_> = doc
+            .elements
+            .iter()
+            .filter(|element| element.page == Some(page) && element.text == "iii")
+            .collect();
+        assert_eq!(copies.len(), 2);
+        assert_ne!(copies[0].layer, ContentLayer::Footer);
+        assert_eq!(copies[1].layer, ContentLayer::Footer);
+        assert!(copies.iter().all(|element| element.bbox.is_none()));
     }
 }

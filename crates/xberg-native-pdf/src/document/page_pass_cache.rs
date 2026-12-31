@@ -167,12 +167,13 @@ impl PdfDocument {
 
 impl InterpretedPage {
     /// This interpretation's spans and effects without the geometry pairing, for a cache entry:
-    /// exact-capacity copies of the spans and witnesses, as the main cache stores.
-    fn cache_copy(&self) -> Self {
+    /// exact-capacity copies of the spans and witnesses for either cache tier.
+    pub(super) fn cache_copy(&self) -> Self {
         Self {
             spans: Arc::new(Vec::clone(&self.spans)),
             mc_actualtext: self.mc_actualtext.clone(),
             cmsy: self.cmsy.as_deref().map(|witnesses| Arc::new(witnesses.clone())),
+            unordered_fold_sequences: self.unordered_fold_sequences.clone(),
             warnings: Arc::clone(&self.warnings),
             recovered: self.recovered,
             script_baselines: self.script_baselines.clone(),

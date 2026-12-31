@@ -66,6 +66,9 @@ pub(crate) struct ReadRequest {
     pub(crate) capture_region_hocr: bool,
     /// The result counts only when the orientation classifier turns the page.
     pub(crate) turned_page_only: bool,
+    /// Optional reads of this page share the document budget.
+    #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+    pub(crate) call_allowance: Option<crate::security::OcrCallAllowance>,
     /// Told what the read observed about its raster, also when the result comes from the cache.
     #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) geometry: Option<crate::ocr::preprocessing::geometry_evidence::GeometryEvidence>,

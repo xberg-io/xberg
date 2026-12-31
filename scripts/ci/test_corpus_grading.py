@@ -110,11 +110,14 @@ class Grading(FIXTURE.CheckCase, FLOW.Reporting):
         for rel, text in texts.items():
             self.put(rel, text)
 
-    def night(self, commit: str = FLOW.H1, env: dict[str, str] | None = None) -> tuple[int, str, dict]:
+    def night(
+        self, commit: str = FLOW.H1, env: dict[str, str] | None = None, *, reference_commit: str | None = None
+    ) -> tuple[int, str, dict]:
         """Run the later build against the reference, then report its findings: (exit code, output, findings)."""
         self.runs += 1
         out = self.tmp / f"out-{self.runs}"
-        code, text = self.cli(out, "--reference", str(self.ref), "--noise-passes", "1", env=env or {})
+        pin = ("--reference-commit", reference_commit) if reference_commit else ()
+        code, text = self.cli(out, "--reference", str(self.ref), "--noise-passes", "1", *pin, env=env or {})
         data = json.loads((out / "findings.json").read_text())
         self.ok({**data, "_lists": str(out)}, commit=commit)
         return code, text, data
@@ -1394,8 +1397,9 @@ class OutputFormatTests(Grading):
     def test_should_fail_and_grade_no_word_when_the_reference_was_written_at_another_output_format(self) -> None:
         words = vocab("latin", 14)
         self.stage({"p/a.dat": (" ".join(words), " ".join(words[1:]), None)})
+        self.merge_reference(FLOW.REF)
         self.config.write_text(json.dumps({"output_format": "markdown"}))
-        code, out, data = self.night()
+        code, out, data = self.night(reference_commit=FLOW.REF)
         assert code == 1 and "FORMAT the reference names the output format plain, this run reads markdown" in out
         assert data["rows"] == [], "a difference of format is no lost word"
         assert [f["kind"] for f in data["run"]] == ["FORMAT"], "the run fails as a whole"
@@ -1405,8 +1409,9 @@ class OutputFormatTests(Grading):
         self.stage({"p/a.dat": (text, text, None)})
         self.ok(FLOW.part([], run=FLOW.UNREAD))
         (n,) = self.by_title(FLOW.RUN_TITLE)
+        self.merge_reference(FLOW.REF)
         self.config.write_text(json.dumps({"output_format": "markdown"}))
-        code, _, data = self.night(commit=FLOW.H2)
+        code, _, data = self.night(commit=FLOW.H2, reference_commit=FLOW.REF)
         assert (code, self.issue(n)["state"]) == (1, "open")
         assert "FORMAT the reference names the output format plain" in self.issue(n)["comment_list"][-1]
         shards = [{**data, "shard": f"{k}/2"} for k in range(2)]

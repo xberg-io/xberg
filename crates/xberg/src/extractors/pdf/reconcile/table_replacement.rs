@@ -1,9 +1,58 @@
 //! Which tables survive when the pages an OCR read brought are merged into a document.
 
+use crate::types::Table;
+use crate::types::internal::table_grid::{TableIdentity, identity};
 use crate::types::internal::{ElementKind, InternalDocument};
+use std::collections::VecDeque;
 
-use super::super::mixed_tables::is_read_again;
+use super::super::mixed_tables::{ocr_table_ids, replaced_in_mixed_document};
 use super::super::ocr;
+
+/// Number the two projections of a whole-document OCR read before either is copied to the output.
+pub(super) fn number_whole_document_ocr_tables(native: &[Table], read: &mut [Table], document: &mut [Table]) {
+    let reserved: ahash::AHashSet<&str> = native.iter().filter_map(|table| table.table_id.as_deref()).collect();
+    let mut matched = vec![false; read.len()];
+    let mut order = {
+        let mut by_identity = ahash::AHashMap::<TableIdentity<'_>, VecDeque<usize>>::new();
+        for (index, table) in read.iter().enumerate() {
+            by_identity.entry(identity(table)).or_default().push_back(index);
+        }
+
+        // Assembly may reorder tables on a page. Use its reading order and pair copies by their
+        // grid, consuming each occurrence once, independently of its old page-local ID.
+        document
+            .iter()
+            .enumerate()
+            .map(|(index, table)| {
+                let copy = by_identity.get_mut(&identity(table)).and_then(VecDeque::pop_front);
+                if let Some(copy) = copy {
+                    matched[copy] = true;
+                }
+                (table.page_number, Some(index), copy)
+            })
+            .collect::<Vec<_>>()
+    };
+    order.extend(
+        read.iter()
+            .enumerate()
+            .filter(|(index, _)| !matched[*index])
+            .map(|(index, table)| (table.page_number, None, Some(index))),
+    );
+    order.sort_by_key(|&(page, _, _)| page);
+
+    let mut next = ocr_table_ids(reserved);
+    for (_, document_index, read_index) in order {
+        let document_id = document_index.map(|index| &mut document[index].table_id);
+        let read_id = read_index.map(|index| &mut read[index].table_id);
+        if document_id.as_deref().is_none_or(Option::is_none) && read_id.as_deref().is_none_or(Option::is_none) {
+            continue;
+        }
+        let id = next.next().expect("an unused OCR table ID");
+        for target in document_id.into_iter().chain(read_id) {
+            *target = Some(id.clone());
+        }
+    }
+}
 
 pub(in crate::extractors::pdf) fn replace_tables_with_ocr_output(
     tables: &mut Vec<crate::types::Table>,
@@ -36,13 +85,7 @@ pub(super) fn merge_structured_pages_replacing_tables(
     let superseded: Vec<bool> = doc
         .tables
         .iter()
-        .map(|table| {
-            let page = table.page_number;
-            ocr_results.get(&page).is_some_and(|text| !text.trim().is_empty())
-                && structured_pages
-                    .get(&page)
-                    .is_some_and(|read| is_read_again(table, &read.tables))
-        })
+        .map(|table| replaced_in_mixed_document(table, Some(ocr_results), structured_pages))
         .collect();
     let is_superseded = |index: usize| superseded.get(index).copied().unwrap_or(false);
     // The merge drops the elements of a replaced page, so a superseded table's element must name

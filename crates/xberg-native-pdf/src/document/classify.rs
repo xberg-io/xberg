@@ -5,6 +5,15 @@
 use super::*;
 use crate::extractors::auto::{ImageCodecClass, PageSignals, ProducerPrior, ReasonCode};
 
+struct PageTextSignals {
+    glyphs: usize,
+    text_area_ratio: f32,
+    garbled_ratio: f32,
+    fragmented_word_ratio: f32,
+    consecutive_repeat_ratio: f32,
+    word_text: String,
+}
+
 impl PdfDocument {
     /// Axis-aligned intersection area of a [`Rect`](crate::geometry::Rect)
     /// with the page box `(x0, y0, x1, y1)`.
@@ -107,13 +116,12 @@ impl PdfDocument {
         })
     }
 
-    #[allow(clippy::type_complexity)]
     fn accumulate_text_signals(
         &self,
         page: usize,
         (px0, py0, px1, py1): (f32, f32, f32, f32),
         page_area: f32,
-    ) -> (usize, f32, f32, f32, f32, String) {
+    ) -> PageTextSignals {
         let spans = self.extract_spans_shared(page).unwrap_or_default();
         let (glyphs, text_area_ratio) = Self::text_glyphs_and_area(&spans, (px0, py0, px1, py1), page_area);
         let mut text = String::new();
@@ -156,14 +164,14 @@ impl PdfDocument {
             };
             (frag, rep)
         };
-        (
+        PageTextSignals {
             glyphs,
             text_area_ratio,
             garbled_ratio,
             fragmented_word_ratio,
             consecutive_repeat_ratio,
             word_text,
-        )
+        }
     }
 
     fn classify_page_images(
@@ -249,8 +257,14 @@ impl PdfDocument {
     fn gather_page_signals(&self, page: usize) -> Result<(PageSignals, Option<ReasonCode>)> {
         let (bbox, page_area) = self.page_signal_geometry(page)?;
 
-        let (glyphs, text_area_ratio, garbled_ratio, fragmented_word_ratio, consecutive_repeat_ratio, word_text) =
-            self.accumulate_text_signals(page, bbox, page_area);
+        let PageTextSignals {
+            glyphs,
+            text_area_ratio,
+            garbled_ratio,
+            fragmented_word_ratio,
+            consecutive_repeat_ratio,
+            word_text,
+        } = self.accumulate_text_signals(page, bbox, page_area);
         let (image_area_ratio, codec, images_len) = self.classify_page_images(page, bbox, page_area);
         let invisible_text_ratio = self.compute_invisible_text_ratio(page);
         let path_count = self.extract_paths(page).map(|p| p.len()).unwrap_or(0);

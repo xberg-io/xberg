@@ -112,3 +112,138 @@ fn glyphs_render_for_a_cid_keyed_cff_that_also_carries_a_cmap() {
          resolved through the font's cmap instead of its CFF"
     );
 }
+
+// Generated CID-keyed CFF1. The format-0 charset maps CIDs 100, 200 and
+// 201 to GIDs 1, 2 and 3. GID 1 consists of width 333 and endchar. GIDs
+// 2 and 3 each draw a rectangle. All glyphs use one private dictionary.
+const CONTROL_CFF: &str = concat!(
+    "01000401000101010d426c616e6b434944546573740001010121",
+    "1c01871c01888b0c1e1c00ca0c221c004f0f1c005b111c00890c",
+    "241c00560c2500020101060e41646f62654964656e7469747900",
+    "0000006400c800c9000000000000040101020516270ef7e10ebd",
+    "8b15f8248b8bf8ecfc248b8bfcec050ebd8b15f8248b8bf8ecfc",
+    "248b8bfcec050e00010101081c00041c0095121c01f414",
+    ">",
+);
+
+#[test]
+fn should_decode_width_only_cff_cid_with_c0_label_as_space() {
+    use skrifa::outline::OutlinePen;
+    use skrifa::raw::TableProvider;
+    use skrifa::raw::ps::cff::CffFontRef;
+    use skrifa::{FontRef, GlyphId};
+    use xberg_native_pdf::object::{Object, ObjectRef};
+
+    #[derive(Default)]
+    struct Segments(usize);
+
+    impl OutlinePen for Segments {
+        fn move_to(&mut self, _: f32, _: f32) {}
+        fn line_to(&mut self, _: f32, _: f32) {
+            self.0 += 1;
+        }
+        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {
+            self.0 += 1;
+        }
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
+            self.0 += 1;
+        }
+        fn close(&mut self) {}
+    }
+
+    let content = "BT /F1 24 Tf 20 40 Td [<00C9006400C9> <00C8>] TJ ET\n";
+    let cmap = "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+                3 beginbfchar\n<0064> <0007>\n<00C8> <0007>\n<00C9> <0041>\nendbfchar\n";
+    let stream = |dict: &str, data: &str| format!("<< /Length {} {dict} >>\nstream\n{data}\nendstream", data.len());
+    let mut objects = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".into()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into()),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R \
+                /Resources << /Font << /F1 5 0 R >> >> >>"
+                .into(),
+        ),
+        (4, stream("", content)),
+        (
+            5,
+            "<< /Type /Font /Subtype /Type0 /BaseFont /BlankCIDTest /Encoding /Identity-H \
+                /DescendantFonts [6 0 R] /ToUnicode 9 0 R >>"
+                .into(),
+        ),
+        (
+            6,
+            "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /BlankCIDTest \
+                /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+                /FontDescriptor 7 0 R /DW 500 /W [100 [333]] >>"
+                .into(),
+        ),
+        (
+            7,
+            "<< /Type /FontDescriptor /FontName /BlankCIDTest /Flags 4 /FontBBox [0 0 500 700] \
+                /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontFile3 8 0 R >>"
+                .into(),
+        ),
+        (
+            8,
+            stream("/Subtype /CIDFontType0C /Filter /ASCIIHexDecode", CONTROL_CFF),
+        ),
+        (9, stream("", cmap)),
+    ];
+    let load_font = |objects: &[(u32, String)]| {
+        let doc = PdfDocument::from_bytes(crate::common::build_pdf_from_objects(objects))
+            .expect("synthetic CID CFF PDF parses");
+        doc.get_or_load_font_for_rendering(&Object::Reference(ObjectRef::new(5, 0)))
+            .expect("font loads through the document")
+    };
+    let font = load_font(&objects);
+    assert_eq!(font.cid_font_type.as_deref(), Some("CIDFontType0"));
+    assert!(font.cid_to_gid_map.is_none());
+    let charset = font.cff_cid_to_gid.as_ref().expect("CID-keyed CFF charset");
+    assert_eq!(charset.get(&100), Some(&1));
+    assert_eq!(charset.get(&200), Some(&2));
+    assert_eq!(charset.get(&201), Some(&3));
+    assert_eq!(font.get_glyph_width(100), 333.0);
+
+    let face = FontRef::new(font.embedded_font_data.as_ref().expect("embedded font")).expect("OpenType wrapper");
+    let table = face.cff().expect("embedded CFF table");
+    let outline = CffFontRef::new_cff(table.offset_data().as_bytes(), 0, Some(1000)).expect("valid CID CFF");
+    let segments = |cid| {
+        let glyph = GlyphId::from(charset[&cid]);
+        let fd = outline.subfont_index(glyph).expect("font dictionary for GID");
+        let subfont = outline.subfont(fd, &[]).expect("load font dictionary");
+        let mut pen = Segments::default();
+        outline
+            .draw(&subfont, glyph, &[], None, &mut pen)
+            .expect("glyph program runs successfully");
+        pen.0
+    };
+    assert_eq!(segments(100), 0);
+    assert!(segments(200) > 0);
+    assert!(segments(201) > 0);
+    assert_eq!(font.char_to_unicode(200).as_deref(), Some("\u{FFFD}"));
+    assert_eq!(font.char_to_unicode(201).as_deref(), Some("A"));
+
+    for (original, replacement) in [
+        ("f7e10e", "f7e100"),     // Reserved operator replaces endchar.
+        ("1c01f414", "1cfeb315"), // Set nominalWidthX to -333, cancelling the charstring advance.
+    ] {
+        assert!(CONTROL_CFF.contains(original));
+        let program = CONTROL_CFF.replacen(original, replacement, 1);
+        objects[7].1 = stream("/Subtype /CIDFontType0C /Filter /ASCIIHexDecode", &program);
+        let invalid = load_font(&objects);
+        assert_eq!(invalid.cff_cid_to_gid.as_ref().and_then(|map| map.get(&100)), Some(&1));
+        assert_eq!(
+            invalid.char_to_unicode(100).as_deref(),
+            Some("\u{FFFD}"),
+            "{replacement}"
+        );
+    }
+
+    objects[7].1 = stream("/Subtype /CIDFontType0C /Filter /ASCIIHexDecode", CONTROL_CFF);
+    objects[5].1 = objects[5].1.replace("[100 [333]]", "[100 [0]]");
+    let zero_pdf_advance = load_font(&objects);
+    assert_eq!(zero_pdf_advance.get_glyph_width(100), 0.0);
+    assert_eq!(zero_pdf_advance.char_to_unicode(100).as_deref(), Some("\u{FFFD}"));
+    assert_eq!(font.char_to_unicode(100).as_deref(), Some(" "));
+}

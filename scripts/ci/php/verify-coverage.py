@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 report, expected = map(Path, sys.argv[1:])
-files = ET.parse(report).findall(".//file")
+files = ET.parse(report).findall(".//file")  # noqa: S314 - local PHPUnit-generated coverage report
 if len(files) != 1 or Path(files[0].attrib["name"]).resolve() != expected.resolve():
     sys.exit("PHP coverage must contain exactly the shipped Xberg.php facade")
 

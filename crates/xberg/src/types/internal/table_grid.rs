@@ -3,7 +3,7 @@ use crate::types::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, NATIVE_TABLE_GRID_ATTRIBUTE};
 use crate::types::{Table, TableGrid};
 
-type TableIdentity<'a> = (u32, Option<[u64; 4]>, &'a [Vec<String>]);
+pub(crate) type TableIdentity<'a> = (u32, Option<[u64; 4]>, &'a [Vec<String>]);
 type GridCandidates<'a> = ahash::AHashMap<TableIdentity<'a>, Option<&'a TableGridSidecar>>;
 
 #[derive(Debug, Clone)]
@@ -17,7 +17,7 @@ struct HeaderUpdate {
     columns: Option<Vec<String>>,
 }
 
-fn identity(table: &Table) -> TableIdentity<'_> {
+pub(crate) fn identity(table: &Table) -> TableIdentity<'_> {
     let bbox = table.bounding_box.map(|bbox| {
         [
             bbox.x0.to_bits(),

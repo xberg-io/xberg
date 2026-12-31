@@ -93,6 +93,16 @@ empty = os.environ.get("XBERG_FAKE_EMPTY")
 if empty and any(path.endswith(s) for s in empty.split("|")):
     text = ""
 plant = os.environ.get("XBERG_PLANT_LOSS")
+if "--content-format" in args:
+    output_format = args[args.index("--content-format") + 1]
+elif "--config" in args:
+    with open(args[args.index("--config") + 1], encoding="utf-8") as config:
+        output_format = json.load(config).get("output_format", "plain")
+else:
+    output_format = "plain"
+if output_format in ("markdown", "md"):
+    text = "## " + text
+    plant = os.environ.get("XBERG_PLANT_MARKDOWN_LOSS", plant)
 if plant and path.endswith(plant):
     text = re.sub(r"(?:\\s*\\w+){%d}\\s*$" % int(os.environ.get("XBERG_PLANT_LOSS_WORDS", "1")), "", text)
 counter = os.environ.get("FAKE_COUNTER")
@@ -208,6 +218,12 @@ class CheckCase(unittest.TestCase):
         args += ["--config", str(self.config), "--ledger", str(self.ledger_path), "--out", str(out)]
         return run_full("run", *args, *extra, env=self.with_tools(env), cwd=cwd)
 
+    def merge_reference(self, revision: str) -> None:
+        merged = self.tmp / "merged-reference"
+        done = run_full("merge", "--out", str(merged), "--commit", revision, str(self.ref))
+        assert done.returncode == 0, done.stderr
+        self.ref = merged
+
     def put(self, rel: str, text: str) -> None:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -235,6 +251,175 @@ class CheckCase(unittest.TestCase):
         out = self.tmp / f"out-{self.runs}"
         code, text = self.cli(out, "--reference", str(self.ref), "--noise-passes", "1", *extra, env=env)
         return code, [ln for ln in text.splitlines() if not ln.startswith(("CHECKED", "READ ", NOISE))]
+
+
+class MarkdownReferenceTests(CheckCase):
+    def markdown_reference(self) -> tuple[Path, str]:
+        part = self.tmp / "markdown-part"
+        code, output = self.cli(part, "--output-format", "markdown", "--noise-passes", "1")
+        assert code == 0 and "NOREFERENCE" in output
+        receipt = json.loads((part / "findings.json").read_text())
+        assert not receipt["words_graded"], "writing a reference is not grading"
+        reference = self.tmp / "markdown-reference"
+        revision = "b" * 40
+        merged = run_full("merge", "--out", str(reference), "--commit", revision, str(part))
+        assert merged.returncode == 0, merged.stderr
+        assert "# output-format markdown\n" in (reference / "manifest.tsv").read_text()
+        assert "# output-format plain\n" in (self.ref / "manifest.tsv").read_text()
+        return reference, revision
+
+    def test_detects_only_markdown_loss_against_its_pinned_reference(self) -> None:
+        reference, revision = self.markdown_reference()
+        args = (
+            "--output-format",
+            "markdown",
+            "--reference",
+            str(reference),
+            "--reference-commit",
+            revision,
+            "--noise-passes",
+            "1",
+        )
+        clean = self.tmp / "markdown-clean"
+        done = self.cli_full(clean, *args)
+        assert done.returncode == 0, done.stdout + done.stderr
+        report = json.loads((clean / "findings.json").read_text())
+        assert report["words_graded"] and "a.txt" in report["ok"] and not report["rows"]
+
+        loss = {"XBERG_PLANT_MARKDOWN_LOSS": "a.txt"}
+        broken = self.tmp / "markdown-broken"
+        done = self.cli_full(broken, *args, env=loss)
+        assert done.returncode == 1 and "LOST a.txt possible x1" in done.stdout
+        report = json.loads((broken / "findings.json").read_text())
+        assert report["words_graded"] and [row["path"] for row in report["rows"]] == ["a.txt"]
+        assert report["reference"]["commit"] == revision
+
+        code, lines = self.check(env=loss)
+        assert code == 0 and all(not line.startswith("LOST") for line in lines)
+
+    def test_markdown_preserves_read_failures_and_requires_its_reference_pin(self) -> None:
+        reference, revision = self.markdown_reference()
+        args = ("--output-format", "markdown", "--reference", str(reference), "--noise-passes", "1")
+        calls = self.tmp / "calls"
+        done = self.cli_full(self.tmp / "no-pin", *args, env={"FAKE_CALLS": str(calls)})
+        assert done.returncode != 0 and "requires --reference-commit" in done.stderr
+        done = self.cli_full(
+            self.tmp / "wrong-pin", *args, "--reference-commit", "a" * 40, env={"FAKE_CALLS": str(calls)}
+        )
+        assert done.returncode != 0 and "does not record the pinned commit" in done.stderr
+        assert not calls.exists(), "an unpinned reference must stop before extraction"
+
+        failed = self.tmp / "markdown-read-failure"
+        done = self.cli_full(failed, *args, "--reference-commit", revision, env={"XBERG_FAKE_FAIL": "a.txt"})
+        assert done.returncode == 1 and "STATUS a.txt baseline=ok now=error" in done.stdout
+        report = json.loads((failed / "findings.json").read_text())
+        assert "a.txt" not in report["ok"]
+        assert [row["path"] for row in report["rows"]] == ["a.txt"]
+
+    def test_markdown_config_requires_pin_and_cli_plain_overrides_it(self) -> None:
+        reference, revision = self.markdown_reference()
+        self.config.write_text(json.dumps({"output_format": "markdown"}))
+        args = ("--reference", str(reference), "--noise-passes", "1")
+        calls = self.tmp / "calls"
+        done = self.cli_full(self.tmp / "config-no-pin", *args, env={"FAKE_CALLS": str(calls)})
+        assert done.returncode != 0 and "requires --reference-commit" in done.stderr
+        assert not calls.exists()
+
+        output = self.tmp / "config-pinned"
+        done = self.cli_full(output, *args, "--reference-commit", revision, env={"XBERG_PLANT_MARKDOWN_LOSS": "a.txt"})
+        assert done.returncode == 1 and "LOST a.txt possible x1" in done.stdout
+        assert json.loads((output / "findings.json").read_text())["words_graded"]
+
+        code, lines = self.check("--output-format", "plain", env={"XBERG_PLANT_MARKDOWN_LOSS": "a.txt"})
+        assert code == 0, lines
+
+    def test_markdown_alias_requires_pin_and_grades_against_canonical_reference(self) -> None:
+        reference, revision = self.markdown_reference()
+        for output_format in ("markdown", "md"):
+            with self.subTest(output_format=output_format):
+                self.config.write_text(json.dumps({"output_format": output_format}))
+                args = ("--reference", str(reference), "--noise-passes", "1")
+                calls = self.tmp / f"calls-{output_format}"
+                done = self.cli_full(self.tmp / f"no-pin-{output_format}", *args, env={"FAKE_CALLS": str(calls)})
+                assert done.returncode != 0 and "requires --reference-commit" in done.stderr
+                assert not calls.exists(), "checking provenance must run before extraction"
+
+                output = self.tmp / f"pinned-{output_format}"
+                done = self.cli_full(
+                    output,
+                    *args,
+                    "--reference-commit",
+                    revision,
+                    env={"XBERG_PLANT_MARKDOWN_LOSS": "a.txt"},
+                )
+                assert done.returncode == 1 and "LOST a.txt possible x1" in done.stdout
+                assert "# output-format markdown\n" in (output / "manifest.tsv").read_text()
+                report = json.loads((output / "findings.json").read_text())
+                assert report["words_graded"] and report["reference"]["commit"] == revision
+
+    def test_plain_alias_grades_with_the_shipped_ledger_and_historical_alias(self) -> None:
+        relative = "docbook/docbook-reader.docbook"
+        prose = "each original source sentence contains many"
+        self.put(relative, prose)
+        subprocess.run(["git", "-C", str(self.root), "add", "--", relative], check=True)
+        reference = self.tmp / "plain-ledger-reference"
+        done = self.cli_full(reference, "--noise-passes", "1")
+        assert done.returncode == 0, done.stdout + done.stderr
+        self.read_as(relative, prose.removesuffix(" many"))
+        for output_format, reference_format in (("plain", "plain"), ("text", "plain"), ("plain", "text")):
+            with self.subTest(output_format=output_format, reference_format=reference_format):
+                self.config.write_text(json.dumps({"output_format": output_format}))
+                manifest = reference / "manifest.tsv"
+                manifest.write_text(
+                    manifest.read_text().replace("# output-format plain\n", f"# output-format {reference_format}\n")
+                )
+                output = self.tmp / f"plain-ledger-{output_format}-{reference_format}"
+                done = run_full(
+                    "run",
+                    "--exe",
+                    str(self.exe),
+                    "--root",
+                    str(self.root),
+                    "--tooling",
+                    str(self.tooling),
+                    "--config",
+                    str(self.config),
+                    "--out",
+                    str(output),
+                    "--reference",
+                    str(reference),
+                    "--noise-passes",
+                    "1",
+                    env=self.with_tools(None),
+                )
+                assert done.returncode == 0, done.stdout + done.stderr
+                assert f"ACCEPTED {relative} many 1->0 (ledger line)" in done.stdout
+                assert "# output-format plain\n" in (output / "manifest.tsv").read_text()
+                assert json.loads((output / "findings.json").read_text())["words_graded"]
+
+    def test_outdated_markdown_lists_cannot_pass_without_grading(self) -> None:
+        reference, revision = self.markdown_reference()
+        manifest = reference / "manifest.tsv"
+        manifest.write_text(manifest.read_text().replace("# words-format 2\n", "# words-format 1\n"))
+        for selection, output_format in (("cli", "plain"), ("config", "markdown"), ("alias", "md")):
+            with self.subTest(selection=selection):
+                override = ("--output-format", "markdown") if selection == "cli" else ()
+                self.config.write_text(json.dumps({"output_format": output_format}))
+                output = self.tmp / f"markdown-outdated-{selection}"
+                done = self.cli_full(
+                    output,
+                    *override,
+                    "--reference",
+                    str(reference),
+                    "--reference-commit",
+                    revision,
+                    "--noise-passes",
+                    "1",
+                )
+                assert done.returncode == 1 and "FORMAT the Markdown reference needs word-list format" in done.stdout
+                report = json.loads((output / "findings.json").read_text())
+                assert not report["words_graded"]
+                assert [row["kind"] for row in report["run"]] == ["FORMAT"]
 
 
 class CheckTests(CheckCase):
@@ -437,6 +622,78 @@ class CheckTests(CheckCase):
         shrunk = "SHRUNK the shard holds 17 of the 20 reference documents of its slot; at least 90%"
         assert findings(3) == (1, [shrunk])
         assert findings(13) == (1, [shrunk.replace("17", "7")])
+
+
+class ReadingOrderTests(CheckCase):
+    def test_should_report_wrong_prose_order_and_alternate_caption_order_without_failing(self) -> None:
+        # A question should precede its answer. A caption can be read before or after a figure.
+        self.read_as("a.txt", "Question asks where? Answer replies here.")
+        self.read_as("dir/b.txt", "Caption shows regions. Diagram maps locations.")
+        code, log = self.cli(self.ref)
+        assert code == 0, log
+        self.read_as("a.txt", "Answer replies here. Question asks where?")
+        self.read_as("dir/b.txt", "Diagram maps locations. Caption shows regions.")
+
+        out = self.tmp / "ordered"
+        done = self.cli_full(out, "--reference", str(self.ref))
+        assert done.returncode == 0, done.stdout
+        assert "ORDER" not in done.stdout
+        assert [line for line in done.stderr.splitlines() if line.startswith("ORDER-CHANGED")] == [
+            "ORDER-CHANGED a.txt moved=3 shared=6",
+            "ORDER-CHANGED dir/b.txt moved=3 shared=6",
+        ]
+        findings = json.loads((out / "findings.json").read_text())
+        assert not findings["rows"] and not findings["run"]
+        for rel in ("a.txt", "dir/b.txt"):
+            assert (out / "words" / (rel + ".tsv")).read_bytes() == (self.ref / "words" / (rel + ".tsv")).read_bytes()
+
+    def test_should_skip_order_with_a_legacy_reference_and_keep_stable_samples(self) -> None:
+        old_order = self.ref / "order/a.txt.tsv"
+        old_order.unlink()
+        self.read_as("a.txt", "possible beta gamma beta alpha")
+        only = self.tmp / "only"
+        only.write_text("a.txt\n")
+        out = self.tmp / "legacy"
+        done = self.cli_full(out, "--reference", str(self.ref), "--only", str(only))
+        assert done.returncode == 0, done.stdout
+        assert "ORDER" not in done.stdout
+        assert "ORDER compared=0 changed=0 unavailable=1" in done.stderr
+        assert "ORDER-CHANGED" not in done.stderr
+        assert not old_order.exists()
+        assert (out / "order/a.txt.tsv").is_file()
+
+    def test_should_skip_unstable_order_when_counts_match(self) -> None:
+        mod = load_script()
+        first = {"status": "ok", "words": mod.words_of("alpha beta gamma")}
+        reordered = {"status": "ok", "words": mod.words_of("gamma beta alpha")}
+        sidecar = self.tmp / "order.tsv"
+        mod.write_order(sidecar, [{"a.txt": first}, {"a.txt": first}], "a.txt", first)
+        assert sidecar.is_file()
+        assert first["words"] == reordered["words"]
+        mod.write_order(sidecar, [{"a.txt": first}, {"a.txt": reordered}], "a.txt", first)
+        assert not sidecar.exists()
+
+        runs = [{"a.txt": first}, {"a.txt": {**first, "status": "timeout"}}]
+        selected, _, _ = mod.stable_core(runs, "a.txt")
+        mod.write_order(sidecar, runs, "a.txt", selected)
+        assert not sidecar.exists()
+
+    def test_should_skip_order_across_formats_and_keep_the_existing_format_failure(self) -> None:
+        self.read_as("a.txt", "possible beta gamma beta alpha")
+        self.config.write_text(json.dumps({"output_format": "markdown"}))
+        revision = "b" * 40
+        self.merge_reference(revision)
+        only = self.tmp / "only"
+        only.write_text("a.txt\n")
+        out = self.tmp / "cross-format"
+        done = self.cli_full(out, "--reference", str(self.ref), "--reference-commit", revision, "--only", str(only))
+        assert done.returncode == 1, (done.stdout, done.stderr)
+        assert "FORMAT the reference names the output format plain, this run reads markdown" in done.stdout
+        assert "ORDER" not in done.stdout
+        assert "ORDER compared=0 changed=0 unavailable=1" in done.stderr
+        assert "ORDER-CHANGED" not in done.stderr
+        findings = json.loads((out / "findings.json").read_text())
+        assert [finding["kind"] for finding in findings["run"]] == ["FORMAT"]
 
 
 class ReferenceTests(CheckCase):
@@ -980,12 +1237,16 @@ class MergeTests(unittest.TestCase):
     def test_should_merge_the_manifest_rows_sorted_and_keep_the_commit(self) -> None:
         tmp = self.tmp
         p0, p1 = self.part("p0", ["m.txt", "z.txt"]), self.part("p1", ["a.txt"])
+        order = p1 / "order/a.txt.tsv"
+        order.parent.mkdir()
+        order.write_text("# order-format 1\n" + "0" * 32 + "\n" + "1" * 32 + "\n")
         code = self.merge(p0, p1).returncode
         rows = (tmp / "m" / "manifest.tsv").read_text().splitlines()
         assert code == 0
         assert [r.split("\t")[0] for r in rows if not r.startswith("#")] == ["a.txt", "m.txt", "z.txt"]
         assert len(list((tmp / "m" / "words").glob("*.tsv"))) == 3
         assert rows[:3] == ["# commit c0ffee", "# tokenizer 2", "# test_documents pin1"]
+        assert (tmp / "m/order/a.txt.tsv").read_bytes() == order.read_bytes()
 
     def test_should_keep_the_seventh_cell_of_a_row_when_it_merges_the_parts(self) -> None:
         part = self.part("p0", ["a.txt", "b.txt"], universe=2)

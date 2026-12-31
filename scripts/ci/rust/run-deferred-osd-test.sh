@@ -8,13 +8,18 @@ printf '%s  %s\n' \
   8bd2f7f94402a1429bf04d53de13ed93a2983da2e4183288bd59097cdbd4c0e2 "$XBERG_OSD_FIXTURE" |
   shasum -a 256 -c -
 
-name=ocr::processor::api_pool::retry::tests::warm_retry_loads_deferred_osd_from_its_private_models
+names=(
+  ocr::processor::api_pool::retry::tests::warm_retry_loads_deferred_osd_from_its_private_models
+  ocr::processor::execution::table_text_mark_tests::a_table_of_a_turned_read_marks_the_read
+)
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-cargo test --locked -p xberg --no-default-features --features pdf,ocr,bundle-tessdata-eng \
-  --lib -- --exact "$name" --ignored --color never 2>&1 | tee "$log"
-if ! grep -qF "test $name ... ok" "$log" ||
-  ! grep -qF 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"; then
-  echo "Expected the deferred native OSD control to execute and pass exactly once" >&2
-  exit 1
-fi
+for name in "${names[@]}"; do
+  cargo test --locked -p xberg --no-default-features --features pdf,ocr,bundle-tessdata-eng \
+    --lib -- --exact "$name" --ignored --color never 2>&1 | tee "$log"
+  if ! grep -qF "test $name ... ok" "$log" ||
+    ! grep -qF 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"; then
+    echo "Expected the deferred native OSD test $name to execute and pass exactly once" >&2
+    exit 1
+  fi
+done

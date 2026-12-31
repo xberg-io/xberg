@@ -32,6 +32,14 @@ fn mac_roman_to_unicode(byte: u8) -> char {
     MAC_ROMAN_HIGH[(byte - 0x80) as usize]
 }
 
+struct Format4SegmentArrays {
+    end_codes: Vec<u16>,
+    start_codes: Vec<u16>,
+    id_deltas: Vec<i16>,
+    id_range_offsets: Vec<u16>,
+    glyph_id_array: Vec<u16>,
+}
+
 /// One format-4 cmap segment's per-char_code resolution context, bundled to
 /// keep `resolve_cmap_format4_gid`'s parameter count within the
 /// repository's guideline. ~keep
@@ -414,17 +422,9 @@ impl TrueTypeCMap {
         if seg_count > (data.len() - HEADER_BYTES) / SEGMENT_BYTES {
             return Err("Cmap format 4 segment arrays exceed subtable length".into());
         }
-        let (end_codes, start_codes, id_deltas, id_range_offsets, glyph_id_array) =
-            Self::read_cmap_format4_segments(&mut subtable, seg_count)?;
-        Self::validate_cmap_format4_segments(&start_codes, &end_codes, budget)?;
-        Ok(Self::build_cmap_format4_gid_map(
-            seg_count,
-            &end_codes,
-            &start_codes,
-            &id_deltas,
-            &id_range_offsets,
-            &glyph_id_array,
-        ))
+        let segments = Self::read_cmap_format4_segments(&mut subtable, seg_count)?;
+        Self::validate_cmap_format4_segments(&segments.start_codes, &segments.end_codes, budget)?;
+        Ok(Self::build_cmap_format4_gid_map(seg_count, &segments))
     }
 
     /// Read the format-4 subtable header and return `seg_count`
@@ -460,11 +460,10 @@ impl TrueTypeCMap {
     /// glyphIdArray. Split out of `parse_cmap_format4` purely to keep that
     /// function within the repository's line-length guideline; behavior is
     /// unchanged. ~keep
-    #[allow(clippy::type_complexity)]
     fn read_cmap_format4_segments(
         cursor: &mut Cursor<&[u8]>,
         seg_count: usize,
-    ) -> Result<(Vec<u16>, Vec<u16>, Vec<i16>, Vec<u16>, Vec<u16>), String> {
+    ) -> Result<Format4SegmentArrays, String> {
         let mut end_codes = vec![0u16; seg_count];
         for (i, entry) in end_codes.iter_mut().enumerate() {
             *entry = cursor
@@ -506,7 +505,13 @@ impl TrueTypeCMap {
             glyph_id_array.push(val);
         }
 
-        Ok((end_codes, start_codes, id_deltas, id_range_offsets, glyph_id_array))
+        Ok(Format4SegmentArrays {
+            end_codes,
+            start_codes,
+            id_deltas,
+            id_range_offsets,
+            glyph_id_array,
+        })
     }
 
     fn validate_cmap_format4_segments(starts: &[u16], ends: &[u16], mut remaining: usize) -> Result<(), String> {
@@ -532,20 +537,13 @@ impl TrueTypeCMap {
     /// segments. Split out of `parse_cmap_format4` purely to keep that
     /// function within the repository's line-length guideline; behavior is
     /// unchanged. ~keep
-    fn build_cmap_format4_gid_map(
-        seg_count: usize,
-        end_codes: &[u16],
-        start_codes: &[u16],
-        id_deltas: &[i16],
-        id_range_offsets: &[u16],
-        glyph_id_array: &[u16],
-    ) -> HashMap<u16, char> {
+    fn build_cmap_format4_gid_map(seg_count: usize, segments: &Format4SegmentArrays) -> HashMap<u16, char> {
         let mut gid_to_unicode = HashMap::new();
 
         for seg in 0..seg_count {
-            let start = start_codes[seg] as u32;
-            let end = end_codes[seg] as u32;
-            let id_delta = id_deltas[seg] as i32;
+            let start = segments.start_codes[seg] as u32;
+            let end = segments.end_codes[seg] as u32;
+            let id_delta = segments.id_deltas[seg] as i32;
 
             for char_code in start..=end {
                 if char_code == 0xFFFF {
@@ -557,9 +555,9 @@ impl TrueTypeCMap {
                     seg,
                     seg_count,
                     id_delta,
-                    id_range_offset: id_range_offsets[seg],
+                    id_range_offset: segments.id_range_offsets[seg],
                 };
-                let gid = Self::resolve_cmap_format4_gid(char_code, &segment, glyph_id_array);
+                let gid = Self::resolve_cmap_format4_gid(char_code, &segment, &segments.glyph_id_array);
 
                 if gid != 0
                     && let Some(ch) = char::from_u32(char_code)

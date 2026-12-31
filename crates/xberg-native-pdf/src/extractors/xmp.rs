@@ -475,8 +475,10 @@ mod tests {
     use tracing_subscriber::Layer;
     use tracing_subscriber::layer::SubscriberExt as _;
 
+    type CapturedEvent = (Level, String, BTreeMap<String, String>);
+
     #[derive(Clone, Default)]
-    struct EventCapture(Arc<Mutex<Vec<(Level, String, BTreeMap<String, String>)>>>);
+    struct EventCapture(Arc<Mutex<Vec<CapturedEvent>>>);
 
     impl<S> Layer<S> for EventCapture
     where

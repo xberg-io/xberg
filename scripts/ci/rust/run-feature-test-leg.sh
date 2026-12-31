@@ -115,9 +115,12 @@ prometheus)
 no-paddle-pdf)
   # pdf_direct_rgb_budget_recovery's no-Paddle tests run in the focused workflow. ~keep
   required=(
+    should_replace_stale_native_pages_after_actual_document_ocr
     discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure
     a_same_colour_native_title_does_not_replace_discarded_ocr
   )
+  xberg_test --no-default-features --features pdf,ocr,bundle-tessdata-eng --test pdf_annotation_only_fallback \
+    should_replace_stale_native_pages_after_actual_document_ocr -- --exact
   xberg_test --no-default-features --features pdf,ocr,bundle-tessdata-eng --test pdf_discarded_noise_2312
   ;;
 installed-tessdata)

@@ -15,6 +15,7 @@ mod cjk_prose_not_table;
 mod complex_script_spacing;
 mod continuing_tm_word_gap;
 mod core_parity;
+mod decimal_points_drawn_late_5105;
 mod degenerate_path_device_coords;
 mod fixed_pitch_word_gap;
 mod form_xobject_space_5187;

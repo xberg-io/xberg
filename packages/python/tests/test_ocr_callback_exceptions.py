@@ -1,6 +1,8 @@
 """Exercise Python callback error compatibility through native extraction."""
 
 import asyncio
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -53,8 +55,6 @@ async def _ocr_request(
     config = xberg.ExtractionConfig(
         use_cache=False,
         ocr_mode="force",
-        # One page per batch keeps OCR callback order aligned with PDF page order.
-        concurrency=xberg.ConcurrencyConfig(max_threads=1),
         ocr=xberg.OcrConfig(backend=backend.name(), language=["eng"]),
     )
     return document, config
@@ -85,8 +85,18 @@ class OcrCallbackExceptionTests(unittest.IsolatedAsyncioTestCase):
         """Image extraction returns the callback exception directly."""
         await self._expect_callback_exception(_FIXTURES / "images/test_hello_world.png", "image/png", 1)
 
-    async def test_pdf_keeps_the_first_exception_through_all_page_failure(self) -> None:
-        """The aggregate retains the first exception when every page fails."""
+    def test_pdf_keeps_the_first_exception_through_all_page_failure(self) -> None:
+        """The aggregate retains the first page's exception when every page fails."""
+        # The child reduces the automatic thread budget to one, so each OCR batch
+        # reads one page and callback order follows PDF page order.
+        subprocess.run(
+            [sys.executable, __file__],
+            env={**os.environ, "XBERG_WORKER_PROCESSES": str(sys.maxsize)},
+            check=True,
+            timeout=120,
+        )
+
+    async def _check_pdf_first_exception(self) -> None:
         await self._expect_callback_exception(
             _FIXTURES / "repros/label-scan-over-image-budget/label-scan-two-pages.pdf", "application/pdf", 2
         )
@@ -107,19 +117,19 @@ class OcrCallbackExceptionTests(unittest.IsolatedAsyncioTestCase):
     async def test_image_batch_reports_the_callback_failure_as_ocr(self) -> None:
         """A failed image OCR callback is an OCR batch error."""
         error = await self._batch_error(_FIXTURES / "images/test_hello_world.png", "image/png")
-        assert (error.error_type, error.code) == ("ocr", 1002)
+        assert (error.error_type, error.code) == (xberg.ExtractionErrorType.OCR, 1002)
         assert "stopped by the caller" in error.message
 
-    async def test_pdf_batch_keeps_the_plugin_code_for_all_page_failure(self) -> None:
-        """An all-page PDF OCR failure keeps the plugin batch classification."""
+    async def test_pdf_batch_reports_the_all_pages_failed_code(self) -> None:
+        """An all-page PDF OCR failure has a dedicated batch classification."""
         error = await self._batch_error(
             _FIXTURES / "repros/label-scan-over-image-budget/label-scan-two-pages.pdf", "application/pdf"
         )
-        assert (error.error_type, error.code) == ("plugin", 1008)
+        assert (error.error_type, error.code) == (xberg.ExtractionErrorType.OCR_ALL_PAGES_FAILED, 1022)
         assert "OCR failed on all 2 page(s)" in error.message
 
     async def test_native_pdf_ocr_failure_has_no_python_cause(self) -> None:
-        """Native page errors produce an OcrError without a Python exception source."""
+        """A native OCR pipeline failure has no Python exception source."""
         fixture = _FIXTURES / "repros/label-scan-over-image-budget/label-scan-two-pages.pdf"
         document = xberg.ExtractInput(
             kind="bytes", bytes=await asyncio.to_thread(fixture.read_bytes), mime_type="application/pdf"
@@ -130,10 +140,17 @@ class OcrCallbackExceptionTests(unittest.IsolatedAsyncioTestCase):
             config = xberg.ExtractionConfig(
                 use_cache=False,
                 ocr_mode="force",
-                # Registry lookup is case-insensitive. Only lowercase "tesseract" opts into implicit Paddle fallback.
-                ocr=xberg.OcrConfig(backend="TESSERACT", language=["eng"], tessdata_path=tessdata),
+                ocr=xberg.OcrConfig(
+                    backend="tesseract",
+                    language=["eng"],
+                    tessdata_path=tessdata,
+                    pipeline=xberg.OcrPipelineConfig(
+                        stages=[xberg.OcrPipelineStage(backend="tesseract")],
+                        quality_thresholds=xberg.OcrQualityThresholds(),
+                    ),
+                ),
             )
-            with pytest.raises(xberg.OcrError, match=r"OCR failed on all 2 page\(s\)") as caught:
+            with pytest.raises(xberg.ParsingError, match=r"All OCR pipeline backends failed \(tesseract:") as caught:
                 await xberg.extract(document, config)
         assert caught.value.__cause__ is None
 
@@ -201,5 +218,9 @@ class NonOcrCallbackCompatibilityTests(unittest.IsolatedAsyncioTestCase):
 
         assert len(batch.errors) == 1
         error = batch.errors[0]
-        assert (error.error_type, error.code) == ("other", 1017)
+        assert (error.error_type, error.code) == (xberg.ExtractionErrorType.OTHER, 1017)
         assert "validator failure" in error.message
+
+
+if __name__ == "__main__":
+    asyncio.run(OcrCallbackExceptionTests()._check_pdf_first_exception())

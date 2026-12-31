@@ -365,6 +365,7 @@ fn parse_graphic_frame(node: &Node) -> Result<Option<GraphicFrameContent>> {
 /// Recovers the chart title and every cached string/numeric value (`c:v`),
 /// which together cover series names, category labels, and data points.
 /// A missing or blank point in a cached series keeps its slot as an empty entry.
+/// A numeric value cache containing no points contributes no entries.
 /// Returns no text when the chart carries none that is recoverable. The flag is set when the text
 /// holds entries whose position is unknown.
 pub(super) fn parse_chart_text(xml_data: &[u8]) -> Result<(Option<String>, bool)> {

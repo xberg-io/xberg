@@ -798,10 +798,13 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **pptx:** numeric chart value caches with no point records contribute no separators to slide text. Category slots and blank positions in populated series are preserved.
 - **ocr:** Healthy scan retries attach list markers without reordering body words. Cached Tesseract reads use a new schema so earlier retries do not hide the fix. (#5740)
+- **formats:** prefer detected plain text when a binary filename extension is misleading. Keep filename hints for text formats such as CSV and Markdown. (#5731)
 - **python:** the Linux wheels carry each bundled native library once. They also shipped ONNX Runtime and the other
   bundled libraries a second time in a `xberg.libs/` directory that nothing loaded, 47 MB of the unpacked 1.5.5
   x86_64 wheel; removing it makes that wheel 18 MB smaller to download.
+- **docx:** strikethrough set by a paragraph style or a character style, directly or through `basedOn`, is detected. Only a `w:strike` on the run itself was read, so text struck through by a style came out as ordinary text in Markdown, HTML and the document structure. A run's own `w:strike w:val="0"` turns single strikethrough off. Double strikethrough (`w:dstrike`) is inherited the same way without toggling, and still strikes a run that turns only `w:strike` off.
 - **packaging:** add missing MIT declarations to the Python package and LlamaIndex integration, include missing
   `LICENSE` files in affected packages, and fill in missing project links. The Apache-2.0 `xberg-gliner` crate gains
   a link to its API documentation (refs #5664).
@@ -1181,6 +1184,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 #### OCR and layout
 
+- **ocr:** on a page read with OCR and layout detection, the OCR engine and the layout model each build a table from the words of one read. A table no longer prints twice when one table of the other builder prints each word of its cells at the same place, in more cells and with a row that is at least as wide, or in the same cells. Two tables that put the same words into as many cells in another way both stay. A value that the page prints at two places stays at both. When the places of the words do not show which words of the tables are one word of the read, the tables stay. On a page that was read turned, both tables stay. They also stay when a cell of the engine table can hold a text that is not a word of its part of the read, such as a quantity from a second read, a grid that was built again from the whole scan, or a minus sign that the cleaning of the table writes as a hyphen. A table of the layout model stays in the same way when its cells do not print exactly the texts of its words. A read without word boxes changes nothing (#4825).
 - **ocr:** a segmentation retry keeps the first read when reflow changes the order of its body words. Detached list markers may still move ahead of their items, and independent second-read lines remain eligible (#4683).
 - **ocr:** a sideways scanned page with two tables keeps both tables when the two reads together hold more words than one captured read may hold, so a scan lying on its side no longer prints only noise (#5189).
 - **ocr:** a camera photo whose Tesseract read is only one or two stray characters, even with word confidences above 0.30, is still handed to the PaddleOCR fallback, so a receipt no longer loses its text to a two-character first read (#5195).
@@ -1314,6 +1318,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **odp:** a slide's header, footer and fixed date text, the alternative text of its objects, text written on a picture and numbered paragraphs are no longer lost; the text of plain shapes, which LibreOffice makes from PPTX shapes, is read (#5137).
 - **odp:** comments placed on a slide are read under `include_comments` as ODT comments are, the target of a linked shape or frame is listed with the document's links, and the alternative text of objects in speaker notes and master pages is no longer lost. Header and footer text is on the header and footer content layers, so `include_headers` and `include_footers` set to `false` remove it; without a content filter the output keeps it.
 - **docbook:** a file with more than about 1,000 paragraphs, titles or table cells is no longer refused as nested too deep.
+- **latex:** math written as `\(...\)`, or as `\[...\]` inside a sentence, keeps its commands. Before, `\(a \le b\)` was read as `\(a  b\)` and `\(\frac{1}{2}\)` as `\(1{2}\)`.
 - **latex:** a `table` whose `tabular` holds another `tabular` in a cell keeps the rows after that cell, `\{` and `\}` in a literal argument such as `\lstinline{\{}` no longer join table rows, and the text after a `\url` whose argument starts on the next line, or after an `alltt` or `verbatim*` block ending on a line with `%`, is read correctly (#5100).
 - **wordperfect:** three Greek characters in WordPerfect 5 documents decode correctly (capital sigma, final sigma, rho symbol), and UTF-8 text or HTML with non-ASCII characters is no longer detected as WordPerfect. WordPerfect 4.2 and 1.x documents with only single-byte function codes are still read (#4863).
 - **wordperfect:** the vendored libwpd is an unreleased upstream snapshot (`95274434`, the future 0.10.4) with stricter bounds checks and limits for damaged files. The limits also apply to valid files: notes, headers, footers and text boxes past 2,000 sub-document parses in one pass are skipped, and sub-documents nested more than 64 deep are rejected (#4863).
@@ -1349,6 +1354,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **docx:** a chunk's `heading_path` follows the document's headings across page breaks. It used to restart at every `w:lastRenderedPageBreak`, the layout hint Word rewrites on each save, and at explicit page breaks, so chunks after one had no path or lacked its parent headings (#4357). With plain output, whose headings come from a separate Markdown rendering, a chunk that starts at or after a new heading can still show the previous section's path (#4452).
 - **orgmode:** a heading's priority cookie (`[#A]`, or an integer from `[#0]` to `[#64]`) is no longer kept as heading text, and tags right after it (`* [#A] :tag:`) are split off as they are after a title. The heading anchor changes with the text, so `* [#A] Task` is anchored as `task` instead of `a-task`; an Org link `[[#a-task]]` that targeted the old anchor no longer resolves; point it at `[[#task]]` (#4239).
 - **markdown:** YAML and TOML front matter in a file with Windows line endings is read as metadata, in Markdown, MDX and Djot. A YAML block stayed in the text and none of its fields reached the metadata; the end of a TOML block came back in the text. A document that opens with `---` and text on the same line is no longer taken for front matter (#5641).
+- **markdown:** an author written with details in front matter (`author:` or `authors:` with `name: Jane Doe` next to an affiliation or an ORCID, as Quarto, R Markdown, MyST and Docusaurus write it) is read by its name, in Markdown, MDX and Djot. The name was missing from `metadata.authors`. A single author written this way also fills `metadata.created_by`, as a plain `author: Jane Doe` does (#6010).
 - **orgmode:** `#+title:`, `#+author:`, `#+date:` and `#+keywords:` fill the metadata in any case, as Org allows. Only the uppercase forms did; the others ended up in `metadata.additional` as `directive_title` and so on (#5629).
 - **asciidoc:** a table row line that opens with a cell specifier (`3+|`, `h|`, `a|`, `.2+|`) starts new cells instead of being glued onto the previous cell as text, and a specifier before a `|` mid-line (`|South 2+|n/a`) belongs to the next cell instead of staying in the previous one's text. Column and row spans leave the positions they cover empty and `2*|` repeats its cell, so the cells after a span keep their columns. Before, `|Pro |8 cores |32 GB` followed by `3+|Prices include VAT` and `h|Max |64 cores |1 TB` gave one cell `32 GB 3+|Prices include VAT h|Max |64 cores |1 TB`. Table cells, spans and duplications share the document's `security_limits.max_table_cells` budget; a table stops at the limit and emits a warning when cells or span positions are dropped (#4496, #4566).
 - **asciidoc:** an escaped pipe (`\|`) inside a table cell stays a literal pipe in the cell instead of splitting it (#4233).
@@ -1444,6 +1450,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **html:** annotations stay on their words when whitespace is normalised.
 - **detection:** text formats that open with a tag or comment keep their type, a sampled prefix that ends inside a character no longer changes the detected type, and long GeoJSON files are typed like short ones.
 - **images:** renderings name images by the format they are encoded to, re-encoded images follow their EXIF orientation, and local images beside a bare file name are read.
+- **heic:** grey-scale HEIF image sequences (`.heifs`, `.heics`), whose major brand is `hevx`, are read instead of failing with "Could not determine image format". (#5850)
 - **markup:** a local image that a document references is read once and stays within `security_limits`.
 
 #### Text output, chunking and language
@@ -1719,6 +1726,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** a scanned page whose invisible junk text layer is longer than the 200-character thin-layer limit is now read from its picture under the default config when the layer paints nothing and the picture shows rows of prose, so the junk layer is replaced by the picture words (#4720).
 - **pdf:** a hyphen at the end of a line no longer joins that line to the other column of the page.
 - **chunking:** the mark or number of a list item stays in the chunk of its text, so a chunk no longer ends in a bare `-` and takes the page of the next item (#5122).
+- **pdf:** a decimal point that a page draws after the digits around it now stands between them: `0 .0044 + 0 018.Re` reads `0.0044 + 0.018 Re`. A string that spaces its points or its digits apart with character spacing is cut around the number or the point drawn in that room, and a space read from a positioning step after a number is dropped where a point drawn later fills it (#5105).
 
 ### Security
 

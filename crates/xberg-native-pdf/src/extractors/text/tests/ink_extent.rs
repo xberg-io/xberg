@@ -77,6 +77,111 @@ fn should_measure_ink_across_a_kerned_tj_array() {
     );
 }
 
+/// The count of rooms a run with character spacing `tc` notes for `glyphs`, each a pen and a width.
+fn rooms_noted(tc: f32, glyphs: &[(f32, f32)]) -> usize {
+    let mut state = crate::content::graphics_state::GraphicsStateStack::new();
+    state.current_mut().char_space = tc;
+    let mut buffer = TjBuffer::new(state.current(), None, None);
+    for &(pen, width) in glyphs {
+        buffer.note_ink(pen, width);
+    }
+    buffer.user_ink_rooms().len()
+}
+
+#[test]
+fn should_note_a_room_only_where_spaced_glyphs_leave_the_line_free() {
+    let apart = [(0.0, 0.5), (1.5, 0.5)];
+    assert_eq!(
+        rooms_noted(1.0, &apart),
+        1,
+        "character spacing, and the pen passed the glyph before"
+    );
+    assert_eq!(
+        rooms_noted(1.0, &[(0.0, 0.5), (1.5, 0.5), (3.0, 0.5)]),
+        2,
+        "one room for each pair"
+    );
+    assert_eq!(rooms_noted(0.0, &apart), 0, "no character spacing");
+    assert_eq!(
+        rooms_noted(-0.1, &apart),
+        0,
+        "character spacing that pulls the glyphs together"
+    );
+    assert_eq!(
+        rooms_noted(1.0, &[(0.0, 0.0), (1.5, 0.5)]),
+        0,
+        "the glyph before has no width of its own"
+    );
+    assert_eq!(
+        rooms_noted(1.0, &[(0.0, 0.5), (0.3, 0.5)]),
+        0,
+        "the pen stands on the glyph before"
+    );
+    assert_eq!(rooms_noted(1.0, &[(0.0, 0.5), (0.5, 0.5)]), 0, "the glyphs touch");
+}
+
+#[test]
+fn should_drop_the_rooms_of_a_run_that_a_stretched_tm_restates() {
+    let mut state = crate::content::graphics_state::GraphicsStateStack::new();
+    state.current_mut().char_space = 1.0;
+    let mut buffer = TjBuffer::new(state.current(), None, None);
+    buffer.note_ink(0.0, 0.5);
+    buffer.note_ink(1.5, 0.5);
+
+    buffer.restate_width_under_stretched_tm(2.0, 4.0);
+    buffer.note_ink(6.0, 0.5);
+    buffer.note_ink(8.0, 0.5);
+
+    assert_eq!(
+        buffer.user_ink_rooms(),
+        Vec::new(),
+        "no room in the old unit, and none after that Tm"
+    );
+}
+
+#[test]
+fn should_note_no_room_after_a_tm_sets_the_pen_back() {
+    let mut state = crate::content::graphics_state::GraphicsStateStack::new();
+    state.current_mut().char_space = 1.0;
+    let rooms_after = |pens: &[f32]| {
+        let mut buffer = TjBuffer::new(state.current(), None, None);
+        buffer.note_ink(0.0, 0.5);
+        buffer.note_ink(1.5, 0.5);
+        buffer.add_width(3.0);
+        for &pen in pens {
+            buffer.extend_to_continuing_tm(pen, 0);
+        }
+        buffer.note_ink(3.0, 0.5);
+        buffer.note_ink(4.5, 0.5);
+        buffer.user_ink_rooms().len()
+    };
+
+    assert_eq!(rooms_after(&[3.0]), 3, "the pen stays");
+    assert_eq!(rooms_after(&[2.99]), 3, "a step back far under the glyph's width");
+    assert_eq!(rooms_after(&[1.5]), 1, "one glyph back: only the room before the Tm");
+    assert_eq!(rooms_after(&[2.98, 2.96]), 1, "small steps back in a row add up");
+}
+
+#[test]
+fn should_measure_a_set_back_from_the_tm_after_the_last_glyph() {
+    let mut state = crate::content::graphics_state::GraphicsStateStack::new();
+    state.current_mut().char_space = 1.0;
+    let mut buffer = TjBuffer::new(state.current(), None, None);
+    buffer.note_ink(0.0, 0.5);
+    buffer.note_ink(1.5, 0.5);
+    buffer.add_width(3.0);
+    buffer.extend_to_continuing_tm(3.0, 0);
+    buffer.note_ink(3.0, 0.5);
+    buffer.note_ink(4.5, 0.5);
+    buffer.add_width(3.0);
+
+    buffer.extend_to_continuing_tm(4.5, 0);
+    buffer.note_ink(4.5, 0.5);
+    buffer.note_ink(6.0, 0.5);
+
+    assert_eq!(buffer.user_ink_rooms().len(), 3, "the rooms before the step back only");
+}
+
 fn measured(text: &str, x: f32, width: f32, ink: Option<(f32, f32)>) -> TextSpan {
     let mut span = TextSpan {
         text: text.to_string(),

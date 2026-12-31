@@ -142,7 +142,7 @@ impl<'doc> TextExtractor<'doc> {
     /// Folds one turned run in its own frame: each span moves to its distance along the run's
     /// baseline, upright, the fold joins them as it joins upright text, and each joined span moves
     /// back to the page origin and rotation of its first span. ~keep
-    fn fold_turned_run(&self, run: Vec<(TextSpan, FoldMarks)>) -> Vec<TextSpan> {
+    fn fold_turned_run(&mut self, run: Vec<(TextSpan, FoldMarks)>) -> Vec<TextSpan> {
         let mut anchors: Vec<RunAnchor> = Vec::with_capacity(run.len());
         let mut along = 0.0f32;
         let mut local: Vec<TextSpan> = Vec::with_capacity(run.len());
@@ -189,7 +189,7 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Joins adjacent spans of one frame, in the order given, by the word-gap judgement. `marks`
     /// holds the pen-continuation and OCR-layer marks of `spans`, index for index. ~keep
-    fn fold_line_spans(&self, spans: Vec<TextSpan>, marks: &[FoldMarks]) -> Vec<TextSpan> {
+    fn fold_line_spans(&mut self, spans: Vec<TextSpan>, marks: &[FoldMarks]) -> Vec<TextSpan> {
         let old_len = spans.len();
         // Geometry of every drawn (non-whitespace) glyph run, captured before
         // the fold consumes the list: a script or separator between two runs
@@ -212,8 +212,10 @@ impl<'doc> TextExtractor<'doc> {
         let mut tail_is_expanded_ligature = false;
         // Whether the last run folded into `current_span` is OCR-layer text (`ocr_layer_spans`). ~keep
         let mut tail_marks = FoldMarks::default();
+        let mut tail_sequence = 0usize;
 
         for (span_idx, span) in spans.into_iter().enumerate() {
+            let previous_sequence = std::mem::replace(&mut tail_sequence, span.sequence);
             let preceding_is_expanded_ligature =
                 std::mem::replace(&mut tail_is_expanded_ligature, span.is_expanded_ligature());
             let mark = marks[span_idx];
@@ -310,6 +312,18 @@ impl<'doc> TextExtractor<'doc> {
             }
 
             if should_merge || cross_font_word_glue {
+                // Geometric adjacency can join shows painted on opposite sides of another
+                // table. Preserve the display merge, but do not claim its first sequence alone. ~keep
+                if current.mcid_scope != span.mcid_scope || previous_sequence.checked_add(1) != Some(span.sequence) {
+                    const MAX_UNORDERED_FOLDS: usize = 1_024;
+                    if let Some(sequences) = &mut self.unordered_fold_sequences {
+                        if sequences.len() == MAX_UNORDERED_FOLDS {
+                            self.unordered_fold_sequences = None;
+                        } else {
+                            sequences.push(current.sequence);
+                        }
+                    }
+                }
                 Self::absorb_merged_span(&mut current, &span, &mut tally, &before, cross_font_word_glue);
 
                 tracing::trace!(target: LOG_TARGET,
@@ -702,17 +716,19 @@ impl<'doc> TextExtractor<'doc> {
         let mut space_decision = should_insert_space(
             &current.text,
             &span.text,
-            space_gap,
-            current.font_size,
             &current.font_name,
             &self.fonts,
-            tj_offset_triggered_override,
             &self.merging_config,
-            Some(&current.bbox),
-            Some(&span.bbox),
-            current.font_size,
-            span.font_size,
-            preceding_is_expanded_ligature || span.is_expanded_ligature(),
+            SpaceBoundary {
+                gap_pt: space_gap,
+                font_size: current.font_size,
+                tj_offset_triggered: tj_offset_triggered_override,
+                prev_bbox: Some(&current.bbox),
+                next_bbox: Some(&span.bbox),
+                prev_font_size: current.font_size,
+                next_font_size: span.font_size,
+                ligature_edge: preceding_is_expanded_ligature || span.is_expanded_ligature(),
+            },
         );
 
         // Narrow-word-gap rescue. The fixed intra-word
