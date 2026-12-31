@@ -1390,10 +1390,11 @@ fn scanned_pages<'a>(route: &'a OcrRouteInputs<'_>) -> impl Iterator<Item = u32>
 
 #[cfg(ocr_native)]
 fn time_unread_pages(routing: &OcrRoutingState) -> AHashSet<u32> {
+    // The unread-page diagnostic can mark the native text as recovered even though OCR never finished. ~keep
     routing
         .page_failures
         .iter()
-        .filter(|failure| !failure.recovered && failure.error == ocr::TIME_LIMIT_UNREAD_PAGE_ERROR)
+        .filter(|failure| failure.error == ocr::TIME_LIMIT_UNREAD_PAGE_ERROR)
         .map(|failure| failure.page)
         .collect()
 }
