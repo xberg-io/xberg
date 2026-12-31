@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           submodules: true
 
@@ -87,11 +87,41 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/native-clippy.jsonl"
-          cargo clippy --locked -p xberg-native-pdf --all-features --all-targets --message-format=json             -- --force-warn clippy::too_many_arguments > "$log"
-          python3 - "$log" <<'PY'
+          clippy_status=0
+          cargo clippy --locked -p xberg-native-pdf --all-features --all-targets --message-format=json \
+            -- --force-warn clippy::too_many_arguments > "$log" || clippy_status=$?
+          python3 - "$log" "$clippy_status" <<'PY'
           import json
           import re
           import sys
+
+          from pathlib import Path
+
+          status = int(sys.argv[2])
+          if status:
+              root = Path.cwd()
+              errors = 0
+              with open(sys.argv[1], encoding="utf-8") as log:
+                  for line in log:
+                      item = json.loads(line)
+                      if item.get("reason") != "compiler-message":
+                          continue
+                      message = item["message"]
+                      if message.get("level") not in {"error", "failure-note"}:
+                          continue
+                      errors += 1
+                      code = (message.get("code") or {}).get("code") or "uncoded"
+                      span = next((span for span in message["spans"] if span["is_primary"]), None)
+                      location = "unknown"
+                      if span:
+                          filename = Path(span["file_name"]).resolve()
+                          if filename.is_relative_to(root):
+                              location = f"{filename.relative_to(root)}:{span['line_start']}:{span['column_start']}"
+                      headline = message["message"].splitlines()[0]
+                      headline = headline.replace(str(root) + "/", "")
+                      print(f"compiler {code} at {location}: {headline}")
+              print(f"clippy_exit={status} compiler_errors={errors}")
+              raise SystemExit(status)
 
           targets = set()
           sites = set()
