@@ -128,6 +128,48 @@ fn two_body_pages_do_not_establish_a_running_margin() {
     );
 }
 
+#[test]
+fn dense_running_footers_leave_confirmed_folios_after_removal() {
+    let mut pages: Vec<_> = (1..=8)
+        .map(|number| {
+            let body = positioned_para(PACKET_BODY, 50.0, 400.0);
+            let mut footer = positioned_para(&number.to_string(), 300.0, 30.0);
+            footer.block_bbox = Some((300.0, 30.0, 306.0, 42.0));
+            vec![body, footer]
+        })
+        .collect();
+    let frames = vec![PageBandFrame::from_height(792.0); pages.len()];
+    let heights = vec![792.0; pages.len()];
+    let mut classified = pages.clone();
+    classify_running_margin_regions(&mut classified, &frames, false, false, None);
+    assert!(
+        classified
+            .iter()
+            .all(|page| { page[1].is_page_furniture && page[1].layout_class == Some(LayoutHintClass::PageFooter) })
+    );
+
+    let folios = finalize_native_paragraphs(
+        &mut pages,
+        NativeParagraphFinalization {
+            used_structure_tree: false,
+            outline_entries: &[],
+            layout_hints: None,
+            page_band_frames: &frames,
+            page_heights: &heights,
+            include_headers: false,
+            include_footers: false,
+            include_watermarks: true,
+            strip_repeating_text: false,
+            ocr_text: false,
+            bold_heading_body_font_size: Some(12.0),
+        },
+    );
+    assert!(pages.iter().all(|page| page.len() == 1));
+    let actual: Vec<_> = folios.into_iter().map(|folio| (folio.page, folio.text)).collect();
+    let expected: Vec<_> = (1..=8).map(|page| (page, page.to_string())).collect();
+    assert_eq!(actual, expected);
+}
+
 /// A box with no usable vertical extent is not a page: the frame falls back to the inferred
 /// page. Each input is one the box filter alone decides.
 #[test]

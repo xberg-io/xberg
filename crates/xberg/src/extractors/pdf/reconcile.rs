@@ -767,6 +767,7 @@ fn restore_native_footer_folios(
     doc: &mut InternalDocument,
     folios: Vec<crate::pdf::structure::pipeline::NativeFooterFolio>,
     replacements: &ahash::AHashMap<u32, String>,
+    include_bbox: bool,
 ) {
     use crate::types::ContentLayer;
     use crate::types::internal::{
@@ -787,7 +788,11 @@ fn restore_native_footer_folios(
             continue;
         };
         if let Some(folio) = folios.get(&page) {
-            if element.bbox == Some(folio.bbox) && element.text.trim() == folio.text {
+            let same_location = element.bbox == Some(folio.bbox)
+                || (!include_bbox
+                    && element.layer == ContentLayer::Footer
+                    && element.source == Some(ElementSource::Native));
+            if same_location && element.text.trim() == folio.text {
                 folios.remove(&page);
             } else if element.source == Some(ElementSource::Native) {
                 last_on_page.insert(page, index);
@@ -821,7 +826,7 @@ fn restore_native_footer_folios(
         if let Some(folio) = insertions.remove(&index) {
             let mut element = InternalElement::text(ElementKind::Paragraph, folio.text, 0);
             element.page = Some(folio.page);
-            element.bbox = Some(folio.bbox);
+            element.bbox = include_bbox.then_some(folio.bbox);
             element.source = Some(ElementSource::Native);
             element.layer = ContentLayer::Footer;
             element.attributes = Some(ahash::AHashMap::from([(
@@ -912,7 +917,17 @@ fn select_document(
             .as_ref()
             .is_some_and(|reads| reads.values().any(|text| !text.trim().is_empty()))
     {
-        restore_native_footer_folios(&mut doc, std::mem::take(&mut state.footer_folios), replacements);
+        let include_bbox = config
+            .pdf_options
+            .as_ref()
+            .and_then(|options| options.hierarchy.as_ref())
+            .is_none_or(|hierarchy| hierarchy.include_bbox);
+        restore_native_footer_folios(
+            &mut doc,
+            std::mem::take(&mut state.footer_folios),
+            replacements,
+            include_bbox,
+        );
     }
     #[cfg(feature = "ocr-pipeline")]
     move_ocr_boxes_to_user_space(&mut doc, frames);
@@ -1380,6 +1395,7 @@ fn structured_native_output_keeps_its_build_specific_table_injection() {
 #[test]
 fn restores_confirmed_folios_only_on_native_pages_after_their_tables() {
     use crate::pdf::structure::pipeline::NativeFooterFolio;
+    use crate::types::ContentLayer;
     use crate::types::internal::{ElementKind, InternalElement, Relationship, RelationshipKind, RelationshipTarget};
 
     let mut doc = InternalDocument::new("pdf");
@@ -1422,24 +1438,55 @@ fn restores_confirmed_folios_only_on_native_pages_after_their_tables() {
         text: text.to_owned(),
         bbox,
     };
+    for include_bbox in [true, false] {
+        let mut doc = doc.clone();
+        restore_native_footer_folios(
+            &mut doc,
+            vec![folio(1, "i"), folio(2, "ii")],
+            &ahash::AHashMap::from([(1, " ".to_string()), (2, "Recognized text".to_string())]),
+            include_bbox,
+        );
+
+        assert_eq!(doc.elements.len(), 5);
+        assert!(matches!(doc.elements[0].kind, ElementKind::Table { table_index: 0 }));
+        assert_eq!(doc.tables[0].cells, [vec!["Original cell".to_string()]]);
+        assert_eq!(doc.elements[1].text, "Picture-only text");
+        assert_eq!(doc.elements[2].page, Some(1));
+        assert_eq!(doc.elements[2].bbox, include_bbox.then_some(bbox));
+        assert_eq!(doc.elements[2].text, "i");
+        assert!(crate::rendering::common::is_body_element(&doc.elements[2]));
+        assert!(matches!(doc.elements[3].kind, ElementKind::PageBreak));
+        assert_eq!(doc.elements[4].text, "Recognized text");
+        assert_eq!(doc.relationships[0].source, 4);
+        assert_eq!(doc.relationships[0].target, RelationshipTarget::Index(0));
+        assert_eq!(doc.relationships[1].source, 0);
+        assert_eq!(doc.relationships[1].target, RelationshipTarget::Index(4));
+    }
+
+    for page in [3, 4] {
+        let mut number = InternalElement::text(ElementKind::Paragraph, "iii", 0).with_page(page);
+        number.source = Some(ElementSource::Native);
+        doc.push_element(number);
+    }
+    let mut existing_footer = InternalElement::text(ElementKind::Paragraph, "iii", 0).with_page(4);
+    existing_footer.source = Some(ElementSource::Native);
+    existing_footer.layer = ContentLayer::Footer;
+    doc.push_element(existing_footer);
     restore_native_footer_folios(
         &mut doc,
-        vec![folio(1, "i"), folio(2, "ii")],
-        &ahash::AHashMap::from([(1, " ".to_string()), (2, "Recognized text".to_string())]),
+        vec![folio(3, "iii"), folio(4, "iii")],
+        &ahash::AHashMap::new(),
+        false,
     );
-
-    assert_eq!(doc.elements.len(), 5);
-    assert!(matches!(doc.elements[0].kind, ElementKind::Table { table_index: 0 }));
-    assert_eq!(doc.tables[0].cells, [vec!["Original cell".to_string()]]);
-    assert_eq!(doc.elements[1].text, "Picture-only text");
-    assert_eq!(doc.elements[2].page, Some(1));
-    assert_eq!(doc.elements[2].bbox, Some(bbox));
-    assert_eq!(doc.elements[2].text, "i");
-    assert!(crate::rendering::common::is_body_element(&doc.elements[2]));
-    assert!(matches!(doc.elements[3].kind, ElementKind::PageBreak));
-    assert_eq!(doc.elements[4].text, "Recognized text");
-    assert_eq!(doc.relationships[0].source, 4);
-    assert_eq!(doc.relationships[0].target, RelationshipTarget::Index(0));
-    assert_eq!(doc.relationships[1].source, 0);
-    assert_eq!(doc.relationships[1].target, RelationshipTarget::Index(4));
+    for page in [3, 4] {
+        let copies: Vec<_> = doc
+            .elements
+            .iter()
+            .filter(|element| element.page == Some(page) && element.text == "iii")
+            .collect();
+        assert_eq!(copies.len(), 2);
+        assert_ne!(copies[0].layer, ContentLayer::Footer);
+        assert_eq!(copies[1].layer, ContentLayer::Footer);
+        assert!(copies.iter().all(|element| element.bbox.is_none()));
+    }
 }

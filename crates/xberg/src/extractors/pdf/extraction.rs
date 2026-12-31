@@ -1753,14 +1753,10 @@ fn build_native_structure(input: NativeStructureInput<'_>) -> Result<NativeStruc
                 split_at_formula_regions: super::formula_model_configured(config),
             },
         ) {
-            Ok((mut structured_doc, mut folios)) if !structured_doc.elements.is_empty() => {
+            Ok((mut structured_doc, folios)) if !structured_doc.elements.is_empty() => {
                 if config.content_filter.is_none()
                     && config.output_format == crate::core::config::OutputFormat::Markdown
                 {
-                    if !include_bbox {
-                        // The caller disabled structural geometry on this document.
-                        folios.clear();
-                    }
                     footer_folios = folios;
                 }
                 extraction_warnings.append(&mut structured_doc.processing_warnings);

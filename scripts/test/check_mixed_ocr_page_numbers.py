@@ -116,17 +116,19 @@ def generate_fixtures(directory):
     )
 
 
-def extract(cli, path, output_format):
+def extract(cli: Path, path: Path, output_format: str, extra_args: tuple[str, ...] = ()) -> str:
     return subprocess.run(
         [
             cli,
             "extract",
             path,
             "--no-cache",
+            "--no-config-discovery",
             "--content-format",
             output_format,
             "--format",
             "text",
+            *extra_args,
         ],
         text=True,
         encoding="utf-8",
@@ -155,6 +157,17 @@ def main():
                     failures.append(f"{output_format} {name} did not exercise the expected OCR route")
                 if actual != expected:
                     failures.append(f"{output_format} {name} expected page numbers {expected}, got {actual}")
+        without_boxes = extract(
+            args.xberg.resolve(),
+            directory / "typed-and-scan.pdf",
+            "markdown",
+            ("--config-json", '{"pdf_options":{"hierarchy":{"include_bbox":false}}}'),
+        )
+        actual = [line.strip() for line in without_boxes.splitlines() if line.strip() in expected]
+        scan_read = "council approved the minutes" in " ".join(without_boxes.casefold().split())
+        print(f"markdown typed-and-scan no_bbox typed_numbers={len(actual)} ninth_scan_read={int(scan_read)}")
+        if actual != expected or not scan_read:
+            failures.append("markdown typed-and-scan without bounding boxes did not preserve folios and OCR")
     if failures:
         print("\n".join(failures), file=sys.stderr)
         return 1
