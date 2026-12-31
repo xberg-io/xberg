@@ -183,7 +183,29 @@ impl PartialEq for TableOcrRead {
 /// step they point at other words of the page. A table without these words stays on the page and
 /// holds no word of another table. A step that only scales the frame keeps them. ~keep
 #[cfg(pdf_ocr)]
+#[track_caller]
 pub(crate) fn forget_ocr_cell_words(tables: &mut [Arc<Table>]) {
+    let trace = std::env::var_os("XBERG_PROOF_6136_TABLES").is_some();
+    let (records_before, words_before, complete_before) =
+        tables
+            .iter()
+            .fold((0_usize, 0_usize, 0_usize), |(records, words, complete), table| {
+                let Some(read) = table.ocr_read.0.as_deref() else {
+                    return (records, words, complete);
+                };
+                (
+                    records + usize::from(!read.cell_words.is_empty() || read.cell_words_complete),
+                    words + read.cell_words.len(),
+                    complete + usize::from(read.cell_words_complete),
+                )
+            });
+    if trace && records_before != 0 {
+        eprintln!(
+            "proof6136 transform=forget_ocr_cell_words caller_line={} tables={} records_before={records_before} words_before={words_before} complete_before={complete_before}",
+            std::panic::Location::caller().line(),
+            tables.len()
+        );
+    }
     for table in tables {
         let has_words = |read: &Arc<OcrTableRead>| !read.cell_words.is_empty() || read.cell_words_complete;
         if table.ocr_read.0.as_ref().is_some_and(has_words)
@@ -193,6 +215,22 @@ pub(crate) fn forget_ocr_cell_words(tables: &mut [Arc<Table>]) {
             read.cell_words.clear();
             read.cell_words_complete = false;
         }
+    }
+    if trace && records_before != 0 {
+        let records_after = tables
+            .iter()
+            .filter(|table| {
+                table
+                    .ocr_read
+                    .0
+                    .as_deref()
+                    .is_some_and(|read| !read.cell_words.is_empty() || read.cell_words_complete)
+            })
+            .count();
+        eprintln!(
+            "proof6136 transform=forget_ocr_cell_words caller_line={} records_after={records_after}",
+            std::panic::Location::caller().line()
+        );
     }
 }
 

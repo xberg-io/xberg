@@ -113,18 +113,36 @@ pub(super) fn place(
         RecognizedTableFrame::ImagePixels
     };
     let tables_before_recognition = tables.len();
+    let engine_twin_candidate = page
+        .engine_twin_candidate
+        .filter(|&index| index + 1 == tables_before_recognition);
+    if std::env::var_os("XBERG_PROOF_6136_TABLES").is_some() {
+        let backend_rotation = read.ocr_read_receipt.map(|receipt| receipt.backend_rotation);
+        eprintln!(
+            "proof6136 recognition primary_tables={} recognized_tables={} twin_candidate={} backend_rotation={backend_rotation:?}",
+            tables_before_recognition.saturating_sub(page.first_page_table),
+            recognized.tables.len(),
+            engine_twin_candidate.is_some()
+        );
+    }
     append_recognized_tables(
         recognized,
         page.document_page_number,
         frame,
-        page.engine_twin_candidate
-            .filter(|&index| index + 1 == tables_before_recognition),
+        engine_twin_candidate,
         tables,
         grids,
     );
     // A table that leaves below must not hide a table that recognition added.
     let recognition_added_no_table = tables.len() == tables_before_recognition;
+    let placed = tables.len().saturating_sub(page.first_page_table);
     drop_tables_of_an_unturned_read(read.ocr_read_receipt, tables, grids, page.first_page_table);
+    if std::env::var_os("XBERG_PROOF_6136_TABLES").is_some() {
+        eprintln!(
+            "proof6136 placement placed={placed} retained={}",
+            tables.len().saturating_sub(page.first_page_table)
+        );
+    }
     recognition_added_no_table
 }
 

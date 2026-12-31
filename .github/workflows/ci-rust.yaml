@@ -57,3 +57,153 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  backend-word-receipt-origin:
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6136-backend-word-receipt-origin' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require the exact main-based proof and pinned fixture source
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=1f0d9fe8f47721e19b43947c9350a81141dceb62
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 738cd3cc5baf8c8e2486bd1b6d690099f49fd033
+          expected_paths=$(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages/layout_tables.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages/primary_tables.rs
+          crates/xberg/src/ocr/table_reads.rs
+          crates/xberg/src/ocr/tesseract_backend.rs
+          crates/xberg/src/types/tables.rs
+          crates/xberg/tests/pdf_all_pages_native_preservation_2768/mixed_tables.rs
+          PATHS
+          )
+          actual_paths=$(git diff --name-only "$product" HEAD)
+          test "$actual_paths" = "$expected_paths"
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 6136-backend-word-receipt-origin
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the pinned scan and layout models
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' cf665df67f6da4601f2861bc418a960cd99a86e35c9db50b1c0d195be558bef0 \
+            crates/xberg/tests/fixtures/ocr/shaded_table_scan.pdf | sha256sum --check
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+
+      - name: Attribute backend word receipts and preserve the ordinary/rotated outcomes
+        shell: bash
+        env:
+          XBERG_PROOF_6136_TABLES: "1"
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6136.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          run_case() {
+            local label="$1" selector="$2" status=0
+            cargo test --locked -p xberg --no-default-features \
+              --features pdf,ocr,tokio-runtime,layout-detection,bundle-tessdata-eng \
+              --test pdf_all_pages_native_preservation_2768 -- \
+              --ignored --nocapture --test-threads=1 --exact "$selector" \
+              > "$dir/$label" 2>&1 || status=$?
+            printf '%s\n' "$status" > "$dir/$label.status"
+          }
+          run_case ordinary mixed_tables::layout_route_reports_the_backend_and_layout_tables_in_page_points
+          run_case rotated mixed_tables::layout_route_reports_the_detected_table_in_page_points_after_undoing_pdf_rotation
+          python3 - "$dir" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          qualified = True
+          receipt_pattern = re.compile(
+              r"proof6136 (?:receipt route=(?:page|image|unspecified) tables=\d+ "
+              r"lines_present=[01] line_count=\d+ dimensions_present=[01] "
+              r"dictionary_filtered=[01] text_not_of_region=[01]|"
+              r"table_receipt route=(?:page|image|unspecified) index=\d+ "
+              r"bbox_present=[01] record_present=[01] words=\d+ complete=[01] "
+              r"reason=(?:dictionary_filtered|no_lines|no_dimensions|unavailable|no_bbox|"
+              r"text_not_of_region|printed_words_complete|printed_multiplicity_mismatch))"
+          )
+          stage_pattern = re.compile(
+              r"proof6136 (?:primary tables=\d+ records=\d+ words=\d+ complete=\d+ page_boxes=[01]|"
+              r"frame page_rotation_override=\d+ pdf_rotation_known=[01] pdf_rotation=(?:None|Some\(\d+\)) "
+              r"backend_rotation=(?:None|Some\(\w+\)) render_width=\d+ render_height=\d+ "
+              r"read_width=\d+ read_height=\d+|"
+              r"recognition primary_tables=\d+ recognized_tables=\d+ twin_candidate=[01] "
+              r"backend_rotation=(?:None|Some\(\w+\))|"
+              r"placement placed=\d+ retained=\d+|"
+              r"transform=forget_ocr_cell_words caller_line=\d+ tables=\d+ "
+              r"records_before=\d+ words_before=\d+ complete_before=\d+|"
+              r"transform=forget_ocr_cell_words caller_line=\d+ records_after=\d+|"
+              r"published control=(?:ordinary|rotated) expected_tables=\d+ actual_tables=\d+)"
+          )
+          for case in ("ordinary", "rotated"):
+              status = int((directory / f"{case}.status").read_text())
+              log = (directory / case).read_text(errors="replace")
+              receipts = receipt_pattern.findall(log)
+              stages = stage_pattern.findall(log)
+              collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+              codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+              published = [row for row in stages if row.startswith("proof6136 published ")]
+              if case == "ordinary":
+                  expected_status = 0
+                  expected_count = "control=ordinary expected_tables=2 actual_tables=2"
+                  result_line = "test result: ok. 1 passed; 0 failed; 0 ignored;"
+                  outcome = "ordinary_two_table_control_pass"
+              else:
+                  expected_status = 101
+                  expected_count = "control=rotated expected_tables=1 actual_tables=2"
+                  result_line = "test result: FAILED. 0 passed; 1 failed; 0 ignored;"
+                  outcome = "rotated_extra_backend_table_red"
+              ok = bool(
+                  status == expected_status
+                  and result_line in log
+                  and collected == ["1"]
+                  and any(expected_count in row for row in published)
+                  and receipts
+                  and any("lines_present=" in row and "dimensions_present=" in row for row in receipts)
+                  and stages
+                  and not codes
+              )
+              print(f"case={case} exit={status} collected={','.join(collected) or 'none'} outcome={outcome if ok else 'unexpected'}")
+              for row in receipts + stages:
+                  print(row)
+              print(f"case={case} compiler_codes={','.join(codes) or 'none'} receipts={len(receipts)} scalar_stages={len(stages)}")
+              qualified &= ok
+          if not qualified:
+              raise SystemExit("Required typed-read and ordinary/rotated scalar receipts were missing")
+          PYCODE

@@ -810,7 +810,7 @@ impl TesseractBackend {
             source: Some(Box::new(e)),
         })?;
         normalize_vertical_cjk_result(&mut ocr_result, &tess_config.language, &tess_config.output_format);
-        let mut table_reads = super::table_reads::of(&ocr_result);
+        let mut table_reads = super::table_reads::of_with_route(&ocr_result, "image");
 
         let resolved_language = ocr_result
             .metadata
@@ -970,7 +970,7 @@ impl OcrBackend for TesseractBackend {
             source: Some(Box::new(e)),
         })?;
         normalize_vertical_cjk_result(&mut ocr_result, &tess_config.language, &tess_config.output_format);
-        let mut table_reads = super::table_reads::of(&ocr_result);
+        let mut table_reads = super::table_reads::of_with_route(&ocr_result, "page");
 
         let resolved_language = ocr_result
             .metadata

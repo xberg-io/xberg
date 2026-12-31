@@ -437,6 +437,18 @@ const TABLE_PAGES: [TablePage; 7] = [
 
 #[track_caller]
 fn assert_table_rectangles(document: &ExtractedDocument, expected: &[[f64; 4]], page: &str) {
+    if std::env::var_os("XBERG_PROOF_6136_TABLES").is_some() {
+        let control = if page.contains("after undoing /Rotate") {
+            "rotated"
+        } else {
+            "ordinary"
+        };
+        eprintln!(
+            "proof6136 published control={control} expected_tables={} actual_tables={}",
+            expected.len(),
+            document.tables.len()
+        );
+    }
     let actual: Vec<[f64; 4]> = document
         .tables
         .iter()

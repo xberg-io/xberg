@@ -89,6 +89,32 @@ pub(super) fn prepare_primary_tables(
         && frame.detached_page.is_none()
         && !frame.has_xobject_document
         && frame.native_render.is_some();
+    #[cfg(feature = "pdf")]
+    let has_page_boxes = primary_tables_have_page_boxes;
+    #[cfg(not(feature = "pdf"))]
+    let has_page_boxes = false;
+    if std::env::var_os("XBERG_PROOF_6136_TABLES").is_some() {
+        let records = backend_tables
+            .iter()
+            .filter_map(|table| table.ocr_read.0.as_deref())
+            .filter(|read| !read.cell_words.is_empty() || read.cell_words_complete)
+            .count();
+        let words = backend_tables
+            .iter()
+            .filter_map(|table| table.ocr_read.0.as_deref())
+            .map(|read| read.cell_words.len())
+            .sum::<usize>();
+        let complete = backend_tables
+            .iter()
+            .filter_map(|table| table.ocr_read.0.as_deref())
+            .filter(|read| read.cell_words_complete)
+            .count();
+        eprintln!(
+            "proof6136 primary tables={} records={} words={words} complete={complete} page_boxes={has_page_boxes}",
+            backend_tables.len(),
+            records
+        );
+    }
     collected_tables.append(&mut backend_tables);
 
     PrimaryTableSetup {

@@ -12,6 +12,10 @@ use crate::types::{OcrCellWord, OcrExtractionResult, OcrTableBoundingBox, OcrTab
 /// The boxes of the tables are pixels of the image that was read. They have to be asked before a page
 /// owner moves them to its own frame. ~keep
 pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
+    of_with_route(result, "unspecified")
+}
+
+pub(super) fn of_with_route(result: &OcrExtractionResult, route: &str) -> Vec<Option<OcrTableRead>> {
     let filtered = result
         .metadata
         .contains_key(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
@@ -29,23 +33,84 @@ pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
             let side = |key: &str| result.metadata.get(key)?.as_f64().filter(|pixels| *pixels > 0.0);
             side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY).zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY))
         });
+    let trace = std::env::var_os("XBERG_PROOF_6136_TABLES").is_some();
+    let line_count = lines.map_or(0, |lines| lines.len());
+    if trace {
+        eprintln!(
+            "proof6136 receipt route={route} tables={} lines_present={} line_count={line_count} dimensions_present={} dictionary_filtered={filtered} text_not_of_region={text_not_of_region}",
+            result.tables.len(),
+            line_count > 0,
+            raster.is_some()
+        );
+    }
     let Some((lines, raster)) = lines.filter(|lines| !filtered && !lines.is_empty()).zip(raster) else {
+        if trace {
+            let reason = if filtered {
+                "dictionary_filtered"
+            } else if lines.is_none_or(|lines| lines.is_empty()) {
+                "no_lines"
+            } else if raster.is_none() {
+                "no_dimensions"
+            } else {
+                "unavailable"
+            };
+            trace_missing_receipts(result, route, reason);
+        }
         return Vec::new();
     };
     result
         .tables
         .iter()
-        .map(|table| {
-            let place = table.bounding_box.as_ref()?;
+        .enumerate()
+        .map(|(index, table)| {
+            let Some(place) = table.bounding_box.as_ref() else {
+                if trace {
+                    trace_no_bbox_receipt(route, index);
+                }
+                return None;
+            };
             let mut read = read_at(place, raster, lines);
             // A cell with a text that is not a word of its region would take the place of another
             // word of the lines with that text. The tables of such a read record no words. ~keep
             if !text_not_of_region {
                 (read.cell_words, read.cell_words_complete) = cell_words(&table.cells, place, raster, lines);
             }
+            if trace {
+                trace_record_receipt(route, index, &read, text_not_of_region);
+            }
             Some(read)
         })
         .collect()
+}
+
+fn trace_missing_receipts(result: &OcrExtractionResult, route: &str, reason: &str) {
+    for (index, table) in result.tables.iter().enumerate() {
+        eprintln!(
+            "proof6136 table_receipt route={route} index={index} bbox_present={} record_present=0 words=0 complete=0 reason={reason}",
+            table.bounding_box.is_some()
+        );
+    }
+}
+
+fn trace_no_bbox_receipt(route: &str, index: usize) {
+    eprintln!(
+        "proof6136 table_receipt route={route} index={index} bbox_present=0 record_present=0 words=0 complete=0 reason=no_bbox"
+    );
+}
+
+fn trace_record_receipt(route: &str, index: usize, read: &OcrTableRead, text_not_of_region: bool) {
+    let reason = if text_not_of_region {
+        "text_not_of_region"
+    } else if read.cell_words_complete {
+        "printed_words_complete"
+    } else {
+        "printed_multiplicity_mismatch"
+    };
+    eprintln!(
+        "proof6136 table_receipt route={route} index={index} bbox_present=1 record_present=1 words={} complete={} reason={reason}",
+        read.cell_words.len(),
+        read.cell_words_complete
+    );
 }
 
 /// The words of `lines` with their centre in the box `table` that `cells` print, and whether these are
