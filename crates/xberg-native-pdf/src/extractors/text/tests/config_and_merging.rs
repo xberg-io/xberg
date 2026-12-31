@@ -799,6 +799,7 @@ fn snap_span(text: &str, x: f32, y: f32, w: f32, fs: f32, seq: usize) -> TextSpa
         horizontal_scaling: 100.0,
         primary_detected: false,
         char_widths: vec![],
+        glyph_geometry: None,
         char_x_offsets: Vec::new(),
         heading_level: None,
         rotation_degrees: 0.0,
@@ -920,7 +921,7 @@ fn test_script_bases_of_different_size_classes_tie_in_y_order() {
             (130.0, 704.0, 4.0, 6.0),
         ];
         assert_eq!(
-            snapped_script_bases(&snapshot, SnapReach::EXTRACTOR)[2],
+            snapped_script_bases(&snapshot, SnapReach::EXTRACTOR, None)[2],
             Some((700.0, 0))
         );
     }

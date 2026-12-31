@@ -150,6 +150,13 @@ impl PdfDocument {
     ) {
         let rel = crate::geometry::Rect::new(s.bbox.x - llx, s.bbox.y - lly, s.bbox.width, s.bbox.height);
         let m = Self::rotate_span_bbox(rel, rot, w, h);
+        if let Some(geometry) = s.glyph_geometry.as_mut() {
+            for (bbox, _) in geometry {
+                let relative = crate::geometry::Rect::new(bbox.x - llx, bbox.y - lly, bbox.width, bbox.height);
+                let mapped = Self::rotate_span_bbox(relative, rot, w, h);
+                *bbox = crate::geometry::Rect::new(llx + mapped.x, lly + mapped.y, mapped.width, mapped.height);
+            }
+        }
         s.bbox.x = llx + m.x;
         s.bbox.y = lly + m.y;
         s.bbox.width = m.width;
@@ -496,8 +503,8 @@ impl PdfDocument {
         // scramble vertical text; per-span wmode lets us route just those
         // pages through a tategaki comparator while leaving every existing
         // horizontal corpus untouched. ~keep
-        let vertical_count = spans.iter().filter(|s| s.wmode == 1).count();
-        if !spans.is_empty() && vertical_count * 2 >= spans.len() {
+        let (vertical_count, total) = crate::layout::writing_mode_counts(&spans);
+        if total > 0 && vertical_count * 2 >= total {
             // See `crate::utils::sort_vertical_tategaki` for the
             // column-clustering algorithm and the total-order rationale. ~keep
             spans = crate::utils::sort_vertical_tategaki(spans, |s| &s.bbox);

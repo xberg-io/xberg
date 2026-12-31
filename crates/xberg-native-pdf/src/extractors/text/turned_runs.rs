@@ -143,7 +143,7 @@ pub(super) fn turned_runs(spans: &[TextSpan], marks: &[FoldMarks]) -> Vec<Vec<us
     for index in order {
         let continues = chain
             .last()
-            .is_some_and(|&last| continues_pen(&spans[last], &spans[index], marks[index]));
+            .is_some_and(|&last| continues_pen(&spans[last], &spans[index], marks[index].continues_pen));
         if !continues {
             push_turned_run(&mut runs, std::mem::take(&mut chain), spans);
         }
@@ -353,13 +353,13 @@ fn push_turned_run(runs: &mut Vec<Vec<usize>>, chain: Vec<usize>, spans: &[TextS
     }
 }
 
-fn continues_pen(previous: &TextSpan, next: &TextSpan, mark: FoldMarks) -> bool {
-    if previous.wmode != 0 || next.wmode != 0 {
+pub(super) fn continues_pen(previous: &TextSpan, next: &TextSpan, marked: bool) -> bool {
+    if previous.wmode != 0 || next.wmode != 0 || previous.glyph_geometry.is_some() || next.glyph_geometry.is_some() {
         return false;
     }
     let (along, across) = RunAnchor::of(previous, 0.0).offset_to(next);
     let gap = along - previous.bbox.width;
-    across.abs() < SAME_LINE_TOLERANCE_PT && (mark.continues_pen || gap.abs() <= PEN_TOLERANCE_EM * next.font_size)
+    across.abs() < SAME_LINE_TOLERANCE_PT && (marked || gap.abs() <= PEN_TOLERANCE_EM * next.font_size)
 }
 
 /// Moves the origin of `span` to `(x, y)`, with the per-glyph offsets and the ink range that are

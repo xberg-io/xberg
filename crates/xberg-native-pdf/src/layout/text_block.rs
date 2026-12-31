@@ -94,6 +94,11 @@ pub struct TextSpan {
     /// byte-for-byte.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub char_x_offsets: Vec<f32>,
+    /// Optional per-character boxes and rotations for a span whose baseline bends.
+    /// The entries correspond to `text.chars()`, including inferred spaces.
+    /// Runtime geometry only, omitted from serialized spans. Ordinary spans leave it absent.
+    #[serde(skip)]
+    pub glyph_geometry: Option<Vec<(Rect, f32)>>,
     /// Heading level (1-6) when this span belongs to a document heading.
     /// Populated either from the source PDF's structure tree
     /// (`StructRole::Heading(n)`) or from a font-size-ratio heuristic when
@@ -458,6 +463,19 @@ fn has_terminal_token(text: &str, token: &str) -> bool {
         .is_some_and(|prefix| prefix.as_bytes().last().is_none_or(u8::is_ascii_whitespace))
 }
 
+/// Count source spans for writing-mode routing. Curved runs combine individual ASCII glyph
+/// spans and insert spaces inferred from their positions; those spaces were never source spans. ~keep
+pub(crate) fn writing_mode_counts<'a>(spans: impl IntoIterator<Item = &'a TextSpan>) -> (usize, usize) {
+    spans.into_iter().fold((0, 0), |(vertical, total), span| {
+        let weight = if span.glyph_geometry.is_some() {
+            span.text.chars().filter(|c| !c.is_whitespace()).count().max(1)
+        } else {
+            1
+        };
+        (vertical + if span.wmode == 1 { weight } else { 0 }, total + weight)
+    })
+}
+
 /// serde skip helper: omit a `false` flag (the common case) from serialized output.
 pub(crate) fn is_false(v: &bool) -> bool {
     !*v
@@ -498,6 +516,7 @@ impl Default for TextSpan {
             artifact_type: None,
             char_widths: Vec::new(),
             char_x_offsets: Vec::new(),
+            glyph_geometry: None,
             heading_level: None,
             rotation_degrees: 0.0,
             wmode: 0,
@@ -857,6 +876,19 @@ impl TextSpan {
 
         if self.wmode != 0 {
             return self.to_chars_vertical(char_count);
+        }
+
+        if let Some(geometry) = self.glyph_geometry.as_ref().filter(|g| g.len() == char_count) {
+            return self
+                .text
+                .chars()
+                .zip(geometry)
+                .map(|(c, &(bbox, rotation))| {
+                    let mut glyph = self.text_char_at_rect(c, bbox, bbox.width);
+                    glyph.rotation_degrees = rotation;
+                    glyph
+                })
+                .collect();
         }
 
         // Preferred path: accurate per-glyph x-origins captured from the

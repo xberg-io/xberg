@@ -106,9 +106,10 @@ impl TextPipeline {
                 .map(|(order, span)| OrderedTextSpan::with_info(span, order, ReadingOrderInfo::simple()))
                 .collect()
         } else if is_vertical_majority(&spans) {
+            let (vertical_count, count) = crate::layout::writing_mode_counts(&spans);
             tracing::debug!(
-                vertical_count = spans.iter().filter(|s| s.wmode == 1).count(),
-                count = spans.len(),
+                vertical_count,
+                count,
                 "vertical-majority page detected — routing through TategakiStrategy regardless of \
                  configured strategy"
             );
@@ -132,18 +133,15 @@ impl Default for TextPipeline {
     }
 }
 
-/// Vertical-majority detection: at least half the spans carry
+/// Vertical-majority detection: at least half the source spans carry
 /// `wmode == 1`. Mixed-mode pages with a horizontal majority keep their
 /// configured strategy; the rare pure-vertical mixed-page case stays
 /// governed by the dominant mode here. Per-span wmode is preserved on
 /// every span either way, so downstream consumers (export, search) can
 /// still distinguish them.
 fn is_vertical_majority(spans: &[TextSpan]) -> bool {
-    if spans.is_empty() {
-        return false;
-    }
-    let vertical_count = spans.iter().filter(|s| s.wmode == 1).count();
-    vertical_count * 2 >= spans.len()
+    let (vertical, total) = crate::layout::writing_mode_counts(spans);
+    total > 0 && vertical * 2 >= total
 }
 
 /// Right-to-left scripts read their words in the opposite direction
@@ -295,5 +293,38 @@ mod rtl_reorder_tests {
 
         let texts: Vec<&str> = spans.iter().map(|span| span.span.text.as_str()).collect();
         assert_eq!(texts, ["שלבי", "הבדיקה"]);
+    }
+}
+
+#[cfg(test)]
+mod writing_mode_tests {
+    use super::*;
+    use crate::geometry::Rect;
+
+    #[test]
+    fn recovered_curved_glyphs_keep_their_source_weight_for_vertical_routing() {
+        let bbox = Rect::new(0.0, 0.0, 10.0, 12.0);
+        let curved = TextSpan {
+            text: "abcdef ghijkl mnopqr stuvwx".into(),
+            glyph_geometry: Some(vec![(bbox, 0.0); 27]),
+            inferred_space_offsets: vec![6, 13, 20],
+            ..Default::default()
+        };
+        let vertical = TextSpan {
+            text: "vertical".into(),
+            wmode: 1,
+            ..Default::default()
+        };
+        let spans = [curved, vertical.clone(), vertical.clone()];
+        assert_eq!(crate::layout::writing_mode_counts(&spans), (2, 26));
+        assert!(!is_vertical_majority(&spans));
+
+        let horizontal = TextSpan {
+            text: "horizontal".into(),
+            ..Default::default()
+        };
+        assert!(is_vertical_majority(&[horizontal, vertical.clone()]));
+        assert!(is_vertical_majority(&[vertical]));
+        assert!(!is_vertical_majority(&[]));
     }
 }

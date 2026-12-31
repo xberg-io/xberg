@@ -2704,17 +2704,7 @@ impl PdfDocument {
     pub(super) fn page_is_vertical(spans: &[crate::layout::TextSpan]) -> bool {
         let spans = crate::layout::column_layout_spans(spans, false);
         let spans = spans.as_ref();
-        let mut vertical = 0usize;
-        let mut total = 0usize;
-        for s in spans {
-            if s.text.trim().is_empty() {
-                continue;
-            }
-            total += 1;
-            if s.wmode == 1 {
-                vertical += 1;
-            }
-        }
+        let (vertical, total) = crate::layout::writing_mode_counts(spans.iter().filter(|s| !s.text.trim().is_empty()));
         total > 0 && vertical * 2 > total
     }
 

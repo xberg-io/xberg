@@ -827,6 +827,7 @@ mod tests {
             horizontal_scaling: 100.0,
             primary_detected: false,
             char_widths,
+            glyph_geometry: None,
             char_x_offsets: Vec::new(),
             heading_level: None,
             rotation_degrees: 0.0,

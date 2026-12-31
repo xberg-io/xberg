@@ -239,7 +239,12 @@ impl<'doc> TextExtractor<'doc> {
                 }
             };
 
-            if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref()) {
+            // A curved span carries a complete per-glyph frame. Joining it to
+            // another span would discard that frame or require inventing boxes.
+            if current.glyph_geometry.is_some()
+                || span.glyph_geometry.is_some()
+                || !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref())
+            {
                 merged.push(current);
                 tally = FoldTally::of(&span);
                 current_span = Some(span);

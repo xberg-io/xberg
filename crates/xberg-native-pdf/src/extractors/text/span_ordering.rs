@@ -146,15 +146,18 @@ impl<'doc> TextExtractor<'doc> {
             .iter()
             .map(|s| (s.bbox.x, s.bbox.y, s.bbox.width, s.font_size))
             .collect();
+        // A recovered arc's mean baseline is only an ordering aid. It cannot
+        // serve as the physical baseline of a nearby script.
+        let physical_baselines: Vec<bool> = self.spans.iter().map(|span| span.glyph_geometry.is_none()).collect();
         // When the snap is kept, the spans still carry their sequence, so a pen mark follows the span
         // to its snapped y. Under `preserve_script_baselines` the caller renumbers the spans and
         // restores the original geometry, which the marks were taken at. ~keep
         let moves_marks = !self.preserve_script_baselines;
-        for (span, base_y) in self
-            .spans
-            .iter_mut()
-            .zip(snapped_script_baselines(&snapshot, SnapReach::EXTRACTOR))
-        {
+        for (span, base_y) in self.spans.iter_mut().zip(snapped_script_baselines(
+            &snapshot,
+            SnapReach::EXTRACTOR,
+            Some(&physical_baselines),
+        )) {
             if let Some(base_y) = base_y.filter(|_| span.rotation_degrees == 0.0) {
                 if moves_marks {
                     self.raw_script_baselines
@@ -188,8 +191,7 @@ impl<'doc> TextExtractor<'doc> {
         // dominant mode here. Per-span wmode is preserved on every span
         // either way, so downstream consumers (export, search) can still
         // distinguish them. ~keep
-        let vertical_count = self.spans.iter().filter(|s| s.wmode == 1).count();
-        let total = self.spans.len();
+        let (vertical_count, total) = crate::layout::writing_mode_counts(&self.spans);
         if total > 0 && vertical_count * 2 >= total {
             tracing::debug!(target: LOG_TARGET,
                 "Reading order: {}/{} spans are vertical — using tategaki sort",
@@ -868,8 +870,12 @@ thread_local! {
 /// Base-line Y each span would snap to, by `(x, y, width, font_size)` snapshot, or `None`
 /// when the span is not a raised mark. Shared by the extractor's own sort and by the
 /// script-preserving row sort, so both agree on which marks stay inside their line.
-pub(crate) fn snapped_script_baselines(snapshot: &[(f32, f32, f32, f32)], reach: SnapReach) -> Vec<Option<f32>> {
-    snapped_script_bases(snapshot, reach)
+pub(crate) fn snapped_script_baselines(
+    snapshot: &[(f32, f32, f32, f32)],
+    reach: SnapReach,
+    physical_baselines: Option<&[bool]>,
+) -> Vec<Option<f32>> {
+    snapped_script_bases(snapshot, reach, physical_baselines)
         .into_iter()
         .map(|base| base.map(|(y, _)| y))
         .collect()
@@ -879,7 +885,11 @@ pub(crate) fn snapped_script_baselines(snapshot: &[(f32, f32, f32, f32)], reach:
 ///
 /// The index lets a reader that orders on script base lines keep a mark next to the span it
 /// annotates even when the input arrived with the mark on its own row.
-pub(crate) fn snapped_script_bases(snapshot: &[(f32, f32, f32, f32)], reach: SnapReach) -> Vec<Option<(f32, usize)>> {
+pub(crate) fn snapped_script_bases(
+    snapshot: &[(f32, f32, f32, f32)],
+    reach: SnapReach,
+    physical_baselines: Option<&[bool]>,
+) -> Vec<Option<(f32, usize)>> {
     let n = snapshot.len();
     let mut snapped = vec![None; n];
     if n < 2 {
@@ -909,9 +919,10 @@ pub(crate) fn snapped_script_bases(snapshot: &[(f32, f32, f32, f32)], reach: Sna
         size_classes: &size_classes,
         max_half_em,
         reach,
+        physical_baselines,
     };
     for (i, slot) in snapped.iter_mut().enumerate() {
-        if snapshot[i].3 > 0.0 {
+        if snapshot[i].3 > 0.0 && physical_baselines.is_none_or(|physical| physical.get(i) == Some(&true)) {
             *slot = search.base_for(i);
         }
     }
@@ -1001,6 +1012,8 @@ struct SnapBaseSearch<'a> {
     size_classes: &'a [SnapSizeClass],
     max_half_em: f32,
     reach: SnapReach,
+    /// Whether each span has a physical baseline for script placement.
+    physical_baselines: Option<&'a [bool]>,
 }
 
 impl SnapBaseSearch<'_> {
@@ -1030,7 +1043,11 @@ impl SnapBaseSearch<'_> {
             let j = self.by_order[rank];
             #[cfg(test)]
             SNAP_CANDIDATES_EXAMINED.set(SNAP_CANDIDATES_EXAMINED.get() + 1);
-            if i == j {
+            if i == j
+                || self
+                    .physical_baselines
+                    .is_some_and(|physical| physical.get(j) != Some(&true))
+            {
                 continue;
             }
             let (bx, by, bw, bfs) = self.snapshot[j];
@@ -1197,6 +1214,61 @@ mod script_geometry_tests {
                 .collect::<Vec<_>>(),
             ["base", "2", "figure label", "caption"]
         );
+    }
+
+    #[test]
+    fn should_keep_a_recovered_arc_baseline_when_snapping_scripts() {
+        let base = TextSpan {
+            text: "straight".to_string(),
+            bbox: crate::geometry::Rect::new(100.0, 180.0, 70.0, 64.0),
+            font_size: 64.0,
+            ..Default::default()
+        };
+        let arc = TextSpan {
+            text: "north gate".to_string(),
+            bbox: crate::geometry::Rect::new(193.03, 211.62, 70.0, 12.0),
+            font_size: 12.0,
+            glyph_geometry: Some(vec![(crate::geometry::Rect::new(193.03, 210.0, 6.0, 12.0), 15.0)]),
+            ..Default::default()
+        };
+        let mut extractor = TextExtractor::new();
+        extractor.spans = vec![base.clone(), arc.clone()];
+        extractor.snap_superscript_baselines();
+        assert_eq!(extractor.spans[1].bbox.y, arc.bbox.y);
+        assert!(extractor.spans[1].glyph_geometry.is_some());
+
+        let mut ordinary = arc;
+        ordinary.glyph_geometry = None;
+        extractor.spans = vec![base, ordinary];
+        extractor.snap_superscript_baselines();
+        assert_eq!(extractor.spans[1].bbox.y, 180.0);
+    }
+
+    #[test]
+    fn should_not_snap_a_label_to_a_recovered_arc() {
+        let arc = TextSpan {
+            text: "curved heading".to_string(),
+            bbox: crate::geometry::Rect::new(100.0, 180.0, 70.0, 64.0),
+            font_size: 64.0,
+            glyph_geometry: Some(vec![(crate::geometry::Rect::new(100.0, 180.0, 6.0, 64.0), 15.0)]),
+            ..Default::default()
+        };
+        let label = TextSpan {
+            text: "label".to_string(),
+            bbox: crate::geometry::Rect::new(193.03, 211.62, 20.0, 12.0),
+            font_size: 12.0,
+            ..Default::default()
+        };
+        let mut extractor = TextExtractor::new();
+        extractor.spans = vec![arc.clone(), label.clone()];
+        extractor.snap_superscript_baselines();
+        assert_eq!(extractor.spans[1].bbox.y, label.bbox.y);
+
+        let mut straight = arc;
+        straight.glyph_geometry = None;
+        extractor.spans = vec![straight, label];
+        extractor.snap_superscript_baselines();
+        assert_eq!(extractor.spans[1].bbox.y, 180.0);
     }
 
     #[test]

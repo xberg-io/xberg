@@ -284,7 +284,10 @@ pub fn order_on_script_base_lines(
             )
         })
         .collect();
-    let snapped = ordering_script_bases(&snapshot);
+    // Recovered arcs have a synthetic mean baseline and cannot be physical
+    // bases for neighboring script spans.
+    let physical_baselines: Vec<bool> = spans.iter().map(|span| span.glyph_geometry.is_none()).collect();
+    let snapped = ordering_script_bases(&snapshot, Some(&physical_baselines));
     let mut raw_by_key: HashMap<Key, Vec<(String, Vec<f32>)>> = HashMap::new();
     for (span, base) in spans.iter_mut().zip(&snapped) {
         if let Some((base_y, _)) = base {

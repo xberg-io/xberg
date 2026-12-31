@@ -133,6 +133,7 @@ impl<'doc> TextExtractor<'doc> {
             primary_detected: false,
             artifact_type: self.current_artifact_type(),
             char_widths,
+            glyph_geometry: None,
             char_x_offsets: Vec::new(),
             heading_level: None,
             rotation_degrees: buffer.rotation_degrees,
