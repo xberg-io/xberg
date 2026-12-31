@@ -25,6 +25,8 @@ const MIN_MARKS_PER_SHORT_ROW: usize = 3;
 const MIN_SHORT_CELL_COLUMNS: usize = 3;
 const MIN_SHORT_CELL_ROWS: usize = 4;
 const MAX_SHORT_CELLS: usize = 256;
+/// Allow the spacing of ruled cells while keeping widely separated bands from forming a single grid.
+const MAX_SHORT_CELL_ROW_PITCH_IN_HEIGHTS: usize = 6;
 
 /// A mark whose ink spreads this little across its long axis, relative to along it, is one straight
 /// stroke.
@@ -113,6 +115,21 @@ pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, picture
     let (width, height, luminance) = render(doc, index, DPI, max_bytes).ok()?;
     let (width, height) = (width as usize, height as usize);
     (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width, pictures))
+}
+
+/// Confirm the short groups in the image paint alone. The compositor excludes vector artwork and
+/// requires exactly one placement of the selected object.
+pub(super) fn short_cell_image_marks(
+    doc: &PdfDocument,
+    index: usize,
+    max_bytes: usize,
+    image: xberg_native_pdf::object::ObjectRef,
+) -> Option<usize> {
+    let (width, height, luminance) =
+        xberg_native_pdf::rendering::render_image_paint_luminance(doc, index, DPI, max_bytes, image, Some(true))
+            .ok()?;
+    let (width, height) = (width as usize, height as usize);
+    (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width, true).short_cell_marks)
 }
 
 /// Darker and lighter ink are separate passes; the pass with more marks in rows is the text.
@@ -264,27 +281,33 @@ fn short_cell_marks(rows: &[Row]) -> usize {
     cells.sort_unstable_by_key(|cell| cell.bounds.center_y());
     let mut remaining = cells.as_mut_slice();
     let mut anchor: &[&Row] = &[];
+    let mut previous: Option<(usize, usize)> = None;
     let (mut row_count, mut marks, mut best) = (0, 0, 0);
     while let Some(first) = remaining.first() {
         let start = first.bounds.center_y();
-        let tolerance = (first.bounds.height() * 0.5) as usize;
-        let end = remaining.partition_point(|cell| cell.bounds.center_y() - start <= tolerance);
+        let height = first.bounds.height() as usize;
+        let end = remaining.partition_point(|cell| cell.bounds.center_y() - start <= height / 2);
         let (band, tail) = remaining.split_at_mut(end);
         remaining = tail;
         band.sort_unstable_by_key(|cell| cell.bounds.x0);
         if band.len() < MIN_SHORT_CELL_COLUMNS || band.windows(2).any(|pair| pair[0].bounds.x1 >= pair[1].bounds.x0) {
             anchor = &[];
+            previous = None;
             row_count = 0;
             marks = 0;
             continue;
         }
-        if !same_short_cell_columns(anchor, band) {
+        let near_previous = previous.is_some_and(|(y, other_height)| {
+            start - y <= MAX_SHORT_CELL_ROW_PITCH_IN_HEIGHTS.saturating_mul(height.min(other_height))
+        });
+        if !near_previous || !same_short_cell_columns(anchor, band) {
             anchor = band;
             row_count = 0;
             marks = 0;
         }
         row_count += 1;
         marks += band.iter().map(|cell| cell.count).sum::<usize>();
+        previous = Some((start, height));
         if row_count >= MIN_SHORT_CELL_ROWS {
             best = best.max(marks);
         }
