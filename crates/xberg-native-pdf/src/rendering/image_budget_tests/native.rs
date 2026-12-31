@@ -53,7 +53,8 @@ fn a_native_downscale_draws_the_same_pixels_as_the_rgba_pre_resize() {
     };
     // Odd widths and heights reach every SIMD remainder (16, 8, 4, 2 and 1 coefficients, four-row
     // and one-row passes); 0.1 gives windows over 16 coefficients; the 1.0 axes resize one axis only.
-    let cases: [((u32, u32), (f32, f32), (f32, f32)); 7] = [
+    type DownscaleCase = ((u32, u32), (f32, f32), (f32, f32));
+    let cases: [DownscaleCase; 7] = [
         ((257, 131), (0.5, 0.5), (3.25, 7.5)),
         ((64, 64), (0.3, 0.3), (0.0, 0.0)),
         ((1001, 37), (0.25, 0.6), (11.0, 2.75)),
