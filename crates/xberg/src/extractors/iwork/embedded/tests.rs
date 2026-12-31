@@ -260,6 +260,15 @@ async fn a_later_record_of_another_type_leaves_a_placement_open() {
         ["Skipped 2 media object(s): the document holds edits to their placement that Xberg cannot apply"]
     );
 
+    // A patch to the type that stays open may still place the second image. ~keep
+    let patched = archive(&(10, 3008, Vec::new(), Vec::new()), Some((&[12], b"")));
+    let doc = edited(&[root.clone(), patched, group(3009, Vec::new())]).await;
+    assert_eq!(paths(&doc), ["Data/one.txt"]);
+    assert_eq!(
+        warnings(&doc),
+        ["Skipped 1 media object(s): the document holds edits to their placement that Xberg cannot apply"]
+    );
+
     // One record may hold an object as several types, and each of them counts. ~keep
     let as_both = |held: [u64; 2]| {
         let message =
@@ -484,9 +493,89 @@ async fn a_picture_spends_the_shared_budget() {
         let doc = attach(&content, IworkApp::Pages, &config).await.unwrap();
 
         assert_eq!(paths(&doc), children);
-        let left = if spare == 0 { 0 } else { text.len() - spare };
-        assert_eq!(budget.remaining_decompressed(), left);
+        // The read of a text file that does not fit spends what is left as well. ~keep
+        assert_eq!(budget.remaining_decompressed(), 0);
     }
+}
+
+#[tokio::test]
+async fn a_file_over_its_limit_spends_the_shared_budget() {
+    let large = b"This file is over the limit";
+    let small = b"Small";
+    let content = package(&[
+        (
+            "Index/Document.iwa",
+            &document(&[(3005, data_ref(11, 1)), (3005, data_ref(11, 2))]),
+        ),
+        ("Index/Metadata.iwa", &metadata(&["large.txt", "small.txt"])),
+        ("Data/large.txt", large),
+        ("Data/small.txt", small),
+    ]);
+    // The read of the large file stops one byte past the limit. ~keep
+    let limit = 10;
+    let spent = limit + 1;
+
+    for (spare, children) in [(0, vec!["Data/small.txt"]), (1, vec![])] {
+        let mut config = ExtractionConfig {
+            max_embedded_file_bytes: Some(limit as u64),
+            ..Default::default()
+        };
+        let budget = std::sync::Arc::new(ArchiveBudget::new(&SecurityLimits {
+            max_archive_size: spent + small.len() - spare,
+            ..Default::default()
+        }));
+        config.runtime.archive_budget = Some(std::sync::Arc::clone(&budget));
+
+        let doc = attach(&content, IworkApp::Pages, &config).await.unwrap();
+
+        assert_eq!(paths(&doc), children);
+        assert_eq!(budget.remaining_decompressed(), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_missing_file_is_reported_when_the_package_holds_no_files() {
+    let content = package(&[
+        ("Index/Document.iwa", &document(&[(3005, data_ref(11, 1))])),
+        ("Index/Metadata.iwa", &metadata(&["gone.txt"])),
+    ]);
+
+    let doc = attach(&content, IworkApp::Pages, &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    assert!(doc.children.is_none());
+    assert_eq!(
+        warnings(&doc),
+        ["Skipped 1 embedded file reference(s): the package does not hold the file"]
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_media_or_template_reference_leaves_no_children() {
+    let image = archive(&(11, 3005, Vec::new(), data_ref(11, 1)), None);
+    let root = archive(&(1, 1, vec![11, 5], Vec::new()), None);
+    for broken in [bytes(17, &[0x80]), bytes(17, &[]), number(17, 6)] {
+        // The slide holds its template, which holds the second image. ~keep
+        let slide = archive(&(5, 5, vec![6], broken), None);
+        let template = archive(&(6, 5, vec![12], Vec::new()), None);
+        let doc = edited(&[root.clone(), image.clone(), slide, template]).await;
+        assert!(doc.children.is_none());
+        assert!(
+            matches!(warnings(&doc)[..], [_, all] if all.starts_with("Skipped all embedded files: ")),
+            "{:?}",
+            warnings(&doc)
+        );
+    }
+
+    let broken = archive(&(12, 3005, Vec::new(), bytes(11, &[0x80])), None);
+    let doc = edited(&[root, broken]).await;
+    assert!(doc.children.is_none());
+    assert!(
+        matches!(warnings(&doc)[..], [_, all] if all.starts_with("Skipped all embedded files: ")),
+        "{:?}",
+        warnings(&doc)
+    );
 }
 
 #[tokio::test]

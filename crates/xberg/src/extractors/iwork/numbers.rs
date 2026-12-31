@@ -178,6 +178,9 @@ mod field {
     pub(super) const ROW_HAS_WIDE_OFFSETS: u32 = 8;
 }
 
+/// The field of a reference that holds the identifier it refers to.
+const REFERENCE_IDENTIFIER_FIELD: u32 = 1;
+
 mod wire {
     pub(super) const VARINT: u64 = 0;
     pub(super) const FIXED64: u64 = 1;
@@ -1382,6 +1385,25 @@ pub(super) fn field_varint(fields: &[ProtoField<'_>], number: u32) -> Option<u64
     })
 }
 
+/// The object or data identifier of every reference in field `number`. A malformed one is an error.
+pub(super) fn field_references(
+    fields: &[ProtoField<'_>],
+    number: u32,
+    budget: &mut SecurityBudget,
+) -> Result<Vec<u64>> {
+    let mut identifiers = Vec::new();
+    for field in fields.iter().filter(|field| field.number == number) {
+        let ProtoValue::Bytes(reference) = field.value else {
+            return Err(numbers_parse_error("a reference is not a message"));
+        };
+        let reference = parse_proto_fields(reference, budget)?;
+        let identifier = field_varint(&reference, REFERENCE_IDENTIFIER_FIELD)
+            .ok_or_else(|| numbers_parse_error("a reference has no identifier"))?;
+        identifiers.push(identifier);
+    }
+    Ok(identifiers)
+}
+
 /// Every value of a repeated varint field, packed or not.
 fn field_varints(fields: &[ProtoField<'_>], number: u32, budget: &mut SecurityBudget) -> Result<Vec<u64>> {
     let mut values = Vec::new();
@@ -1422,7 +1444,7 @@ where
     })
 }
 
-pub(super) fn reference_identifier(data: &[u8]) -> Option<u64> {
+fn reference_identifier(data: &[u8]) -> Option<u64> {
     let (tag, tag_length) = read_varint_at(data, 0).ok()?;
     if tag != wire::REFERENCE_TAG {
         return None;

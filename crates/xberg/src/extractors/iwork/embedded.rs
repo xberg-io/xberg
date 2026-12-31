@@ -18,8 +18,8 @@ use crate::core::diagnostics::push_warning;
 use crate::error::XbergError;
 use crate::extractors::iwork::keynote::natural_path_order;
 use crate::extractors::iwork::numbers::{
-    checked_end, field_bytes, field_varint, iwa_message_references, parse_iwa_segment_header, parse_proto_fields,
-    reference_identifier,
+    checked_end, field_bytes, field_references, field_varint, iwa_message_references, parse_iwa_segment_header,
+    parse_proto_fields,
 };
 use crate::extractors::iwork::{
     IWORK_WARNING_SOURCE, IwaExpansionBudget, IworkArchive, open_iwork_zip, push_member_parse_warning, read_iwa_file,
@@ -190,9 +190,6 @@ fn referenced_files(
         return Ok(Vec::new());
     };
     let data_folder = format!("{root}Data/");
-    if !names.iter().any(|name| name.starts_with(&data_folder)) {
-        return Ok(Vec::new());
-    }
 
     // This is a second pass over members the text was read from, so it has budgets of its own. ~keep
     let mut budget = SecurityBudget::for_iwork(limits).with_cancel(config.runtime.cancel_token.as_ref());
@@ -335,8 +332,11 @@ impl Objects {
             .collect();
         if !types.is_empty() {
             object.messages.retain(|earlier| !types.contains(&earlier.object_type));
-            object.patched.clear();
             object.uncertain = !object.messages.is_empty();
+            // While an earlier type may still count, so may the patches to it. ~keep
+            if !object.uncertain {
+                object.patched.clear();
+            }
         }
         for message in &record.messages {
             if record.is_patch(message) {
@@ -351,16 +351,17 @@ impl Objects {
             } else {
                 parse_proto_fields(message.payload, budget)?
             };
-            let named =
-                |number: &u32| -> Vec<u64> { field_bytes(&fields, *number).filter_map(reference_identifier).collect() };
+            let mut named = |number: &u32| field_references(&fields, *number, budget);
+            let templates: Vec<Vec<u64>> = template_fields.iter().map(&mut named).collect::<Result<_>>()?;
+            let media: Vec<Vec<u64>> = alternatives.iter().map(&mut named).collect::<Result<_>>()?;
             object
                 .messages
                 .retain(|earlier| earlier.object_type != message.object_type);
             object.messages.push(Message {
                 object_type: message.object_type,
                 held: message.held.clone(),
-                templates: template_fields.iter().flat_map(named).collect(),
-                media: (!alternatives.is_empty()).then(|| alternatives.iter().map(named).collect()),
+                templates: templates.concat(),
+                media: (!alternatives.is_empty()).then_some(media),
             });
         }
         Ok(())
@@ -553,9 +554,16 @@ fn read_file(
         .max_embedded_file_bytes
         .unwrap_or(u64::MAX)
         .min(shared.map_or(u64::MAX, |budget| budget.remaining_decompressed() as u64));
+    let before = archive.decompressed();
     let bytes = match archive.read_member_within(path, ceiling) {
         Ok(bytes) => bytes.unwrap_or_default(),
         Err(error) => {
+            // What was decompressed before the read failed counts as well. ~keep
+            if let Some(budget) = shared {
+                let read = usize::try_from(archive.decompressed() - before).unwrap_or(usize::MAX);
+                // Capped at what is left, so the charge cannot be refused. ~keep
+                let _ = budget.charge_decompressed(read.min(budget.remaining_decompressed()));
+            }
             skip(&error);
             return None;
         }
