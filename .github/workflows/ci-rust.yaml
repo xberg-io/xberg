@@ -57,3 +57,117 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  marked-rtl-review-proof:
+    name: Compare exact marked RTL review cases
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5521-hosted-human-review'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+
+      - name: Check the exact signed inputs and identical test files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD^1)" = ab5f86f767ebf8d6fba407b4a57995dd40e57df3
+          test "$(git rev-parse HEAD^2)" = 8e5d1efc9d6ffcd54ac3b067122d14fa11850819
+          test "$(git rev-parse HEAD^1^1)" = d1cdff6adeb4982a8609eeccb764bb2cb82cfe50
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 37207223b5493efa8af300fd9f01e7e3078768a0
+          test "$(git rev-parse 'HEAD^2^{tree}')" = a00acc2c3710e057464527c2e656ba63476f59c8
+          test "$(git rev-parse 'HEAD^1^1^{tree}')" = 3c69308d4ba6aad2a452a133495839e9421caf66
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+          for revision in HEAD^1 HEAD^1^1; do
+            git diff --exit-code HEAD^2 "$revision" -- \
+              Cargo.lock rust-toolchain.toml crates/xberg-native-pdf/Cargo.toml \
+              crates/xberg-native-pdf/tests/extraction/main.rs \
+              crates/xberg-native-pdf/tests/extraction/rtl_marked_review_5127.rs
+          done
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: native-pdf-proof
+          use-sccache: "true"
+
+      - name: Record all seven cases for each exact projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          projections = {
+              "Current main plus tests": "8e5d1efc9d6ffcd54ac3b067122d14fa11850819",
+              "Submitted marked repair on current main": "d1cdff6adeb4982a8609eeccb764bb2cb82cfe50",
+              "Marked repair plus numeric components": "ab5f86f767ebf8d6fba407b4a57995dd40e57df3",
+          }
+          cases = [
+              "keeps_encoded_spaces_around_a_number",
+              "keeps_encoded_spaces_around_a_latin_word",
+              "keeps_a_marked_date_in_drawn_component_order",
+              "keeps_a_marked_phone_in_drawn_component_order",
+              "keeps_geometric_spaces_between_arabic_indic_numbers",
+              "keeps_letter_spaced_english_words_beside_marked_arabic",
+              "one_unmarked_show_preserves_plain_latin_and_numeric_words",
+          ]
+          summary = ["### Marked RTL comparison", "", "Passes and failures are observed outcomes.", ""]
+          completed = 0
+
+          for label, revision in projections.items():
+              print(f"::group::{label} ({revision})", flush=True)
+              checkout = subprocess.run(["git", "switch", "--detach", revision], check=False)
+              if checkout.returncode:
+                  print("::error::Exact projection could not be checked out")
+                  print("::endgroup::")
+                  continue
+
+              result = subprocess.run(
+                  ["cargo", "test", "--locked", "-p", "xberg-native-pdf", "--test", "extraction",
+                   "rtl_marked_review_5127", "--", "--test-threads=1"],
+                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", check=False,
+              )
+              print(result.stdout)
+              rows = re.findall(r"^test rtl_marked_review_5127::(\w+) \.\.\. (ok|FAILED)$", result.stdout, re.M)
+              outcomes = dict(rows)
+              passed = sum(outcome == "ok" for outcome in outcomes.values())
+              failed = sum(outcome == "FAILED" for outcome in outcomes.values())
+              totals = f"{passed} passed; {failed} failed; 0 ignored;"
+              if (
+                  result.stdout.count("running 7 tests\n") != 1
+                  or len(rows) != len(cases)
+                  or set(outcomes) != set(cases)
+                  or result.stdout.count(totals) != 1
+                  or result.returncode != (101 if failed else 0)
+              ):
+                  print("::error::Missing or inconsistent exact libtest results")
+                  print("::endgroup::")
+                  continue
+
+              completed += 1
+              summary.extend([f"#### {label}", f"\n`{revision}` · {passed} passed, {failed} failed", ""])
+              summary.extend(f"- `{case}` {outcomes[case]}" for case in cases)
+              summary.append("")
+              print(f"proof5521 projection={revision} collected={len(rows)} passed={passed} failed={failed}")
+              print("::endgroup::")
+
+          summary.append(f"Verified projection receipts: {completed}/3")
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as file:
+              file.write("\n".join(summary) + "\n")
+          if completed != 3:
+              raise SystemExit("Expected three exact seven-test receipts")
+          PY
