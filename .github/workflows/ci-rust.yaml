@@ -57,3 +57,169 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  mixed-ocr-table-id-proof:
+    name: Mixed PDF OCR table identity parity
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5988-mixed-ocr-id-parity' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      PRODUCT: 8331d2b33570593e9f6f34b0331c259eb789de99
+      PRODUCT_TREE: 3dd9ca58d450b75edbe92a9c55983b243824445a
+      BASE: 5ebfebeb900d092536c04a5bc99bdcb0813a7614
+      RED: 945b8ccb3fd4fec092105a69ebca3d6b0796f784
+      RED_TREE: 44170a7faf722dd0bd9ae5cdadbceafaf573ca67
+      TEST_FEATURES: quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,api
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact signed product and public fixture inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^1^{tree}')" = "$PRODUCT_TREE"
+          test "$(git rev-parse 'HEAD^1^1')" = "$BASE"
+          test "$(git rev-parse HEAD^2)" = "$RED"
+          test "$(git rev-parse 'HEAD^2^{tree}')" = "$RED_TREE"
+          test "$(git rev-parse 'HEAD^2^1')" = "$BASE"
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+          test_file=crates/xberg/src/extractors/pdf/reconcile/element_source_tests.rs
+          test "$(git diff --name-only "$BASE" "$RED")" = "$test_file"
+          git diff --exit-code "$RED" "$PRODUCT" -- "$test_file"
+          sha256sum --check <<'PINNED'
+          0007e630efa28f59639975016a8a2560729af47a696f137920557d8bed16344f  crates/xberg/tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf
+          cf665df67f6da4601f2861bc418a960cd99a86e35c9db50b1c0d195be558bef0  crates/xberg/tests/fixtures/ocr/shaded_table_scan.pdf
+          PINNED
+          printf 'CARGO_TARGET_DIR=%s/xberg-5988-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: scanned-pdf-table-id-proof
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify pinned layout files
+        id: verified-layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$HOME/.cache/xberg/layout"
+          test -f "$ORT_DYLIB_PATH"
+
+      - name: Verify the no-Paddle dependency inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          inventory="$RUNNER_TEMP/5988-test-dependencies.txt"
+          cargo tree --locked -p xberg --no-default-features --features "$TEST_FEATURES" \
+            --edges normal,build,dev --prefix none --format '{p}' > "$inventory"
+          grep -Eq '^xberg v' "$inventory"
+          grep -Eq '^xberg-tesseract v' "$inventory"
+          if grep -Eq '^xberg-paddle-ocr v' "$inventory"; then
+            printf 'Unexpected Paddle dependency in the no-Paddle graph.\n' >&2
+            exit 1
+          fi
+          printf 'test_inventory=tesseract paddle=absent features=%s\n' "$TEST_FEATURES"
+
+      - name: Reproduce the synthetic RED and verify mixed and whole OCR table IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$(git rev-parse HEAD)"
+          synthetic=extractors::pdf::reconcile::element_source_tests::mixed_ocr_tables_share_ids_across_projections_without_renaming_native_continuations
+          allocator=extractors::pdf::reconcile::element_source_tests::whole_document_ocr_table_ids_reserve_native_continuations_and_follow_reading_order
+          whole=extractors::pdf::reconcile::element_source_tests::scanned_pdf_tables_have_stable_document_ids_after_reconciliation
+          public_target=pdf_all_pages_native_preservation_2768
+          formats=structured_output::every_output_format_accepts_the_same_pages_as_plain_output
+          plain=structured_output::automatic_all_pages_keeps_the_ocr_tables_and_page_texts
+
+          build_receipts() {
+            local artifacts="$1"
+            shift
+            cargo test --locked -p xberg --no-default-features --features "$TEST_FEATURES" \
+              --no-run --message-format json "$@" > "$artifacts" || {
+                local status=$?
+                jq -r 'select(.reason == "compiler-message" and .message.level == "error") | .message.rendered' "$artifacts" >&2
+                return "$status"
+              }
+          }
+
+          receipt_binary() {
+            local artifacts="$1" name="$2" kind="$3"
+            local -a candidates
+            mapfile -t candidates < <(jq -r --arg name "$name" --arg kind "$kind" \
+              'select(.reason == "compiler-artifact" and .target.name == $name and (.target.kind | index($kind)) and .profile.test and .executable != null) | .executable' "$artifacts")
+            test "${#candidates[@]}" -eq 1 || return 1
+            printf '%s\n' "${candidates[0]}"
+          }
+
+          exact_invocation() {
+            local binary="$1" name="$2" log="$3" status=0
+            (cd crates/xberg && "$binary" --list --exact "$name") > "$log.list"
+            test "$(grep -Fxc "$name: test" "$log.list")" -eq 1
+            test "$(grep -Ec '^[^ ]+: test$' "$log.list")" -eq 1
+            (cd crates/xberg && "$binary" --exact "$name" --nocapture --test-threads=1) > "$log" 2>&1 || status=$?
+            test "$(grep -Fxc 'running 1 test' "$log")" -eq 1
+            grep -E '^test result:|^thread .* panicked at ' "$log"
+            printf 'proof5988 selector=%s exit_status=%s\n' "$name" "$status"
+            TEST_STATUS="$status"
+          }
+
+          git switch --detach "$RED"
+          red_artifacts="$RUNNER_TEMP/5988-red-artifacts.jsonl"
+          build_receipts "$red_artifacts" --lib
+          red_binary="$(receipt_binary "$red_artifacts" xberg lib)"
+          red_sha="$(sha256sum "$red_binary" | cut -d ' ' -f 1)"
+          red_log="$RUNNER_TEMP/5988-red.log"
+          exact_invocation "$red_binary" "$synthetic" "$red_log"
+          test "$TEST_STATUS" -eq 101
+          grep -Fq 'crates/xberg/src/extractors/pdf/reconcile/element_source_tests.rs:415:' "$red_log"
+          grep -Eq 'assertion .*left == right.* failed' "$red_log"
+          grep -Eq '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;' "$red_log"
+          printf 'proof5988 red_assertion=page_table_identity tests=1\n'
+
+          git switch --detach "$candidate"
+          green_artifacts="$RUNNER_TEMP/5988-green-artifacts.jsonl"
+          build_receipts "$green_artifacts" --lib --test "$public_target"
+          green_binary="$(receipt_binary "$green_artifacts" xberg lib)"
+          test "$(sha256sum "$green_binary" | cut -d ' ' -f 1)" != "$red_sha"
+          public_binary="$(receipt_binary "$green_artifacts" "$public_target" test)"
+          passed=0
+          status=0
+          for name in "$synthetic" "$allocator" "$whole" "$formats" "$plain"; do
+            log="$RUNNER_TEMP/5988-green-$passed.log"
+            binary="$green_binary"
+            if [[ "$name" == structured_output::* ]]; then
+              binary="$public_binary"
+            fi
+            exact_invocation "$binary" "$name" "$log"
+            if [[ "$TEST_STATUS" -eq 0 ]] && grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"; then
+              passed=$((passed + 1))
+            else
+              status=1
+            fi
+          done
+          printf 'proof5988 green_passed=%s expected=5 formats=Markdown,Html,Djot,Plain\n' "$passed"
+          test "$passed" -eq 5
+          exit "$status"
