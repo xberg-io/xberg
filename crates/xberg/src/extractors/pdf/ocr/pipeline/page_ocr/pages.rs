@@ -4,7 +4,7 @@
 #![allow(unused_mut, unused_imports, unused_variables)]
 
 use super::super::*;
-use super::document::{page_read_dimensions, processed_ocr_layout_dimensions};
+use super::document::page_read_dimensions;
 use super::*;
 use std::sync::Arc;
 
@@ -933,22 +933,17 @@ impl PageOcrContext<'_> {
                     }
                     column_order = None;
                 }
-                // Claims refer to the untransformed word receipt and a paragraph that is still printed.
-                let fallback_evidence = (turned_frame.is_none()
-                    && page_margins.top == 0.0
-                    && page_margins.bottom == 0.0
-                    && config.content_filter.is_none()
-                    && processed_ocr_layout_dimensions(&ocr_result.metadata)
-                        == Some((ocr_layout_width, ocr_layout_height)))
-                .then_some(RejectedTableEvidence {
-                    elements: &ocr_result.ocr_elements,
-                    word_lines: &ocr_doc.ocr_word_lines,
-                    raster: (ocr_layout_width, ocr_layout_height),
-                });
-                append_unrecognized_table_fallback_paragraphs(
+                layout_tables::restore_rejected_text(
                     &mut paragraphs,
-                    &recognized_tables.unrecognized_table_text,
-                    fallback_evidence,
+                    &recognized_tables,
+                    &ocr_result,
+                    &ocr_doc.ocr_word_lines,
+                    layout_tables::RejectedTextFrame {
+                        raster: (ocr_layout_width, ocr_layout_height),
+                        turned: turned_frame.is_some(),
+                        margins: page_margins,
+                    },
+                    config,
                 );
                 (margin_filter_complete, margin_filtered_content) =
                     paragraph_filtering::filter(&mut paragraphs, config, ocr_layout_height as f32, page_margins);
