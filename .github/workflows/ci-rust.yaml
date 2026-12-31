@@ -1,59 +1,131 @@
-name: CI Rust
+name: Parquet exact-head proof
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  PRODUCT_HEAD: fb7d29919a5986fd386a686df60e811a49e69960
+  PRODUCT_TREE: 7cda94de6ff74afa6bcdfbf185fae436dd4dbde7
+  RUST_MIN_STACK: "16777216"
+
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  exact:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/6093-parquet-head'
+    name: Parquet exact / ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [core, csharp]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: ${{ matrix.check != 'core' && 'recursive' || 'false' }}
+
+      - name: Confirm exact product and isolated workflow
+        run: |
+          test "$(git rev-parse HEAD^)" = "$PRODUCT_HEAD"
+          test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
+          test "$(git diff --name-only "$PRODUCT_HEAD" HEAD)" = '.github/workflows/ci-rust.yaml'
+          printf 'product=%s tree=%s scratch=%s\n' "$PRODUCT_HEAD" "$PRODUCT_TREE" "$(git rev-parse HEAD)"
+
+      - name: Fetch the shared mock-server corpus
+        if: matrix.check != 'core'
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: parquet-exact-${{ matrix.check }}
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Install pinned tools
+        uses: xberg-io/actions/setup-mise@v1
+        if: matrix.check == 'core'
+        with:
+          install-args: python uv
+
+      - name: Verify published supported counts
+        if: matrix.check == 'core'
+        run: |
+          log="$RUNNER_TEMP/parquet-supported-counts.log"
+          mise run supported-counts:verify 2>&1 | tee "$log"
+          grep -E '[1-9][0-9]* passed' "$log"
+          grep -Ex 'verified [1-9][0-9]* advertisements: 138 formats / 169 file extensions / 71 MIME aliases' "$log"
+
+      - name: Exercise native Parquet library tests
+        if: matrix.check == 'core'
+        run: |
+          log="$RUNNER_TEMP/parquet-lib.log"
+          cargo test --locked -p xberg --no-default-features --features parquet,tokio-runtime \
+            --lib 'extractors::parquet::' 2>&1 | tee "$log"
+          grep -Fx 'running 25 tests' "$log"
+          grep -Fx 'test extractors::parquet::tests::a_built_file_reads_back ... ok' "$log"
+          grep -Fx 'test extractors::parquet::encoding::tests::delta_decoder_follows_the_specification_example ... ok' "$log"
+          grep -Fx 'test extractors::parquet::page::tests::a_page_is_decompressed_into_exactly_the_charged_size ... ok' "$log"
+          grep -E '^test result: ok\. 25 passed; 0 failed; 0 ignored; 0 measured;' "$log"
+
+      - name: Exercise all eight Parquet extraction tests
+        if: matrix.check == 'core'
+        run: |
+          log="$RUNNER_TEMP/parquet-extraction.log"
+          cargo test --locked -p xberg --no-default-features --features parquet,tokio-runtime \
+            --test parquet_extraction 2>&1 | tee "$log"
+          grep -Fx 'running 8 tests' "$log"
+          grep -Fx 'test parquet_is_registered_and_detected ... ok' "$log"
+          grep -Fx 'test every_supported_encoding_and_codec_gives_the_same_rows ... ok' "$log"
+          grep -Fx 'test security_limits_apply_at_their_exact_boundary ... ok' "$log"
+          grep -E '^test result: ok\. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$log"
+
+      - name: Set up ONNX Runtime for native bindings
+        if: matrix.check == 'csharp'
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          strategy: system
+          verify-linux-archive: "true"
+
+      - name: Set up the Tesseract cache
+        if: matrix.check == 'csharp'
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: parquet-exact-${{ matrix.check }}
+
+      - name: Build the shared mock server
+        if: matrix.check != 'core'
+        run: bash scripts/e2e/build-mock-server.sh
+
+      - uses: actions/setup-dotnet@v6
+        if: matrix.check == 'csharp'
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Exercise C# Test_FormatDjvu
+        if: matrix.check == 'csharp'
+        run: |
+          cargo build --locked --release -p xberg-ffi
+          bash scripts/stage_csharp_native_local.sh
+          reports="$RUNNER_TEMP/parquet-csharp"
+          dotnet test e2e/csharp/Xberg.E2eTests.csproj \
+            --filter 'FullyQualifiedName=Xberg.FormatSpecificTests.Test_FormatDjvu' \
+            --logger 'trx;LogFileName=parquet.trx' --results-directory "$reports"
+          python3 - "$reports/parquet.trx" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          results = ET.parse(sys.argv[1]).findall(".//{*}UnitTestResult")
+          receipts = [(row.attrib["testName"].rsplit(".", 1)[-1], row.attrib["outcome"]) for row in results]
+          assert receipts == [("Test_FormatDjvu", "Passed")], receipts
+          print("C# Test_FormatDjvu passed (1 executed)")
+          PY
