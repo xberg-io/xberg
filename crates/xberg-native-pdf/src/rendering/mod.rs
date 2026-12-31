@@ -761,6 +761,46 @@ enum TextInkMaskMode {
     Margin { background: Option<[f32; 4]> },
 }
 
+enum DrawnInkPixels {
+    Gray { samples: Vec<u8>, minimum_contrast: u8 },
+    Rgba(Vec<u8>),
+}
+
+fn retain_drawn_ink(rgba: Vec<u8>, max_working_bytes: usize, mode: TextInkMaskMode) -> Result<(DrawnInkPixels, usize)> {
+    let pixels = rgba.as_chunks::<4>().0;
+    let pixel_count = pixels.len();
+    let memory_error = || crate::Error::InvalidOperation("text ink proof exceeds memory budget".to_string());
+    let with_mask = max_working_bytes
+        .checked_sub(rgba.capacity())
+        .and_then(|bytes| bytes.checked_sub(pixel_count))
+        .ok_or_else(memory_error)?;
+    if let TextInkMaskMode::CoveredLayer { minimum_contrast } = mode
+        && pixels.iter().all(|pixel| pixel[0] == pixel[1] && pixel[1] == pixel[2])
+    {
+        // Equal drawn RGB channels can be stored losslessly in one byte before rendering the bare page.
+        let samples: Vec<_> = pixels.iter().map(|pixel| pixel[0]).collect();
+        let remaining = max_working_bytes
+            .checked_sub(samples.capacity())
+            .ok_or_else(memory_error)?;
+        // The gray samples become the mask in place.
+        return Ok((
+            DrawnInkPixels::Gray {
+                samples,
+                minimum_contrast,
+            },
+            remaining,
+        ));
+    }
+    Ok((DrawnInkPixels::Rgba(rgba), with_mask))
+}
+
+fn rgb_has_contrast(drawn: &[u8], bare: &[u8], minimum_contrast: u8) -> bool {
+    drawn
+        .iter()
+        .zip(bare)
+        .any(|(&drawn, &bare)| drawn.abs_diff(bare) >= minimum_contrast)
+}
+
 fn render_text_ink_mask(
     doc: &crate::document::PdfDocument,
     page_num: usize,
@@ -800,39 +840,45 @@ fn render_text_ink_mask(
     if cancelled() {
         return Ok(None);
     }
-    let pixels = drawn.data.len() / 4;
-    // The second render and mask coexist with the first raw raster.
-    let remaining = max_working_bytes
-        .checked_sub(drawn.data.capacity())
-        .and_then(|bytes| bytes.checked_sub(pixels))
-        .ok_or_else(|| crate::Error::InvalidOperation("text ink proof exceeds memory budget".to_string()))?;
+    let (width, height) = (drawn.width, drawn.height);
+    let pixel_count = drawn.data.len() / 4;
+    let (retained, remaining) = retain_drawn_ink(drawn.data, max_working_bytes, mode)?;
+    if cancelled() {
+        return Ok(None);
+    }
     let bare = render(true, remaining)?;
-    if (drawn.width, drawn.height) != (bare.width, bare.height) || drawn.data.len() != bare.data.len() {
+    let (bare_pixels, remainder) = bare.data.as_chunks::<4>();
+    if (width, height) != (bare.width, bare.height) || pixel_count != bare_pixels.len() || !remainder.is_empty() {
         return Err(crate::Error::InvalidOperation(
             "glyph-free render differs in size from the drawn render".to_string(),
         ));
     }
-    let changed = drawn
-        .data
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(bare.data.as_chunks::<4>().0)
-        .map(|(drawn, bare)| {
-            u8::from(match mode {
-                TextInkMaskMode::CoveredLayer { minimum_contrast } => drawn[..3]
-                    .iter()
-                    .zip(&bare[..3])
-                    .any(|(&drawn, &bare)| drawn.abs_diff(bare) >= minimum_contrast),
-                TextInkMaskMode::Margin { .. } => drawn != bare,
+    let changed = match retained {
+        DrawnInkPixels::Gray {
+            mut samples,
+            minimum_contrast,
+        } => {
+            for (drawn, bare) in samples.iter_mut().zip(bare_pixels) {
+                *drawn = u8::from(rgb_has_contrast(&[*drawn; 3], &bare[..3], minimum_contrast));
+            }
+            samples
+        }
+        DrawnInkPixels::Rgba(rgba) => rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(bare_pixels)
+            .map(|(drawn, bare)| {
+                u8::from(match mode {
+                    TextInkMaskMode::CoveredLayer { minimum_contrast } => {
+                        rgb_has_contrast(&drawn[..3], &bare[..3], minimum_contrast)
+                    }
+                    TextInkMaskMode::Margin { .. } => drawn != bare,
+                })
             })
-        })
-        .collect();
-    Ok(Some(MarginTextInkMask {
-        width: drawn.width,
-        height: drawn.height,
-        changed,
-    }))
+            .collect(),
+    };
+    Ok(Some(MarginTextInkMask { width, height, changed }))
 }
 
 /// Compare page content with and without the selected font's outline paint, excluding annotations.
