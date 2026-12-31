@@ -85,7 +85,7 @@ pub(super) fn span_order(stage: &str, spans: &[TextSpan]) {
     );
 }
 
-pub(super) fn stacked_rows(spans: &[TextSpan], rows: &[Row], stacks: impl Fn(&Row, &Row) -> bool) {
+pub(super) fn stacked_rows(spans: &[TextSpan], rows: &[Row], stacks: impl Fn(usize, &Row, &Row) -> bool) {
     if !enabled() {
         return;
     }
@@ -100,8 +100,42 @@ pub(super) fn stacked_rows(spans: &[TextSpan], rows: &[Row], stacks: impl Fn(&Ro
     let (start, end) = (upper.min(lower), upper.max(lower));
     let joins = rows[start..=end]
         .windows(2)
-        .filter(|pair| stacks(&pair[0], &pair[1]))
+        .enumerate()
+        .filter(|(index, pair)| stacks(*index, &pair[0], &pair[1]))
         .count();
+    let (head, tail) = (&spans[*head], &spans[*tail]);
+    let overlaps = |first: &TextSpan, second: &TextSpan| {
+        first.bbox.x < second.bbox.x + second.bbox.width && second.bbox.x < first.bbox.x + first.bbox.width
+    };
+    let middle = rows[(start + 1).min(end)..end]
+        .iter()
+        .flat_map(|row| &spans[row.start..row.end]);
+    let middle_ink: Vec<_> = middle.filter(|span| super::super::text::span_has_ink(span)).collect();
+    let overlap_head = middle_ink.iter().filter(|span| overlaps(head, span)).count();
+    let overlap_tail = middle_ink.iter().filter(|span| overlaps(tail, span)).count();
+    let overlap_both = middle_ink
+        .iter()
+        .filter(|span| overlaps(head, span) && overlaps(tail, span))
+        .count();
+    let candidates = spans.iter().filter(|span| {
+        !std::ptr::eq(*span, tail) && super::super::text::span_has_ink(span) && center_owned(head, span)
+    });
+    let (mut centered_between, mut centered_same_row, mut centered_below) = (0, 0, 0);
+    for candidate in candidates {
+        let baseline = candidate.bbox.y;
+        let tolerance = tail.bbox.height.min(candidate.bbox.height) * super::rows::SAME_ROW_FRACTION;
+        if (baseline - tail.bbox.y).abs() <= tolerance {
+            centered_same_row += 1;
+        } else if baseline < tail.bbox.y {
+            centered_below += 1;
+        } else if baseline < head.bbox.y {
+            centered_between += 1;
+        }
+    }
+    eprintln!(
+        "proof5995 stage=stacked_column_ownership middle_ink={} overlap_head={overlap_head} overlap_tail={overlap_tail} overlap_both={overlap_both} centered_between={centered_between} centered_same_row={centered_same_row} centered_below={centered_below}",
+        middle_ink.len(),
+    );
     let ink_count = |row: &Row| {
         spans[row.start..row.end]
             .iter()
@@ -113,7 +147,7 @@ pub(super) fn stacked_rows(spans: &[TextSpan], rows: &[Row], stacks: impl Fn(&Ro
         ink_count(&rows[upper]),
         ink_count(&rows[lower]),
         upper.abs_diff(lower),
-        center_owned(&spans[*head], &spans[*tail]),
+        center_owned(head, tail),
     );
 }
 

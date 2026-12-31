@@ -55,14 +55,19 @@ def extract(cli: Path, path: Path, content_format: str, *extra: str) -> dict:
     require(result.returncode == 0, f"Native CLI failed for {path.name}: exit={result.returncode}")
     document = json.loads(result.stdout)["result"]
     stages = set()
+    pairs = set()
     for line in result.stderr.decode(errors="replace").splitlines():
         if match := re.fullmatch(r"proof5995 stage=([a-z_]+)(?: [a-z_]+=(?:[0-9]+|true|false))+", line):
             stages.add(match[1])
+            if match[1] == "stacked_pair_gate":
+                require(line.endswith(" agrees=true"), "Diagnostic row-gate predicates disagree with native decision")
+                pairs.add(int(line.split(" pair=", 1)[1].split(" ", 1)[0]))
             print(line)
     require(
         {"final_native_spans", "before_dehyphenation", "after_dehyphenation"} <= stages,
         "Missing native ordering or dehyphenation attribution",
     )
+    require(pairs == {0, 1} and "stacked_column_ownership" in stages, "Missing checked row-gate or ownership receipts")
     print(
         f"assembly_hook_entered={int('assembled_paragraph_entered' in stages)} "
         f"assembly_input_fragment_observed={int('assembly' in stages)} "

@@ -26,7 +26,9 @@ const TOUCHING_RUN_GAP_FRACTION: f32 = 0.15;
 /// Reorder every stacked header band in `spans` cell by cell, leaving all other spans in place.
 pub(super) fn read_stacked_header_bands(spans: &mut [TextSpan]) {
     let rows = sequence_rows(spans);
-    super::heading_probe::stacked_rows(spans, &rows, |upper, lower| rows_stack(spans, upper, lower));
+    super::heading_probe::stacked_rows(spans, &rows, |pair, upper, lower| {
+        trace_rows_stack(spans, pair, upper, lower)
+    });
     let mut first = 0;
     while first < rows.len() {
         let mut last = first;
@@ -79,6 +81,35 @@ fn rows_stack(spans: &[TextSpan], upper: &Row, lower: &Row) -> bool {
         && step < STACKED_BAND_MAX_ROW_STEP * shortest
         && !extents_overlap(upper.iter().map(extent), lower.iter().map(extent))
         && ranges_intersect(upper.iter().map(extent), lower.iter().map(extent))
+}
+
+fn trace_rows_stack(spans: &[TextSpan], pair: usize, upper: &Row, lower: &Row) -> bool {
+    let accepted = rows_stack(spans, upper, lower);
+    let (upper, lower) = (ink_spans(spans, upper), ink_spans(spans, lower));
+    let enough_ink = upper.len() >= STACKED_BAND_MIN_ROW_WORDS && lower.len() >= STACKED_BAND_MIN_ROW_WORDS;
+    let upright = upper.iter().chain(&lower).all(|span| is_upright(span));
+    let (shortest, tallest) = upper
+        .iter()
+        .chain(&lower)
+        .map(|span| glyph_height(span))
+        .fold((f32::INFINITY, 0.0_f32), |(low, high), height| {
+            (low.min(height), high.max(height))
+        });
+    let height_matches = tallest.partial_cmp(&(MAX_BAND_HEIGHT_RATIO * shortest)) != Some(std::cmp::Ordering::Greater);
+    let step = upper.first().zip(lower.first()).map(|(a, b)| a.bbox.y - b.bbox.y);
+    let downward = step.is_some_and(|step| step > 0.0);
+    let close = step.is_some_and(|step| step < STACKED_BAND_MAX_ROW_STEP * shortest);
+    let extent = |span: &&TextSpan| (span.bbox.x, span.bbox.x + span.bbox.width);
+    let ink_overlap = extents_overlap(upper.iter().map(extent), lower.iter().map(extent));
+    let shared_range = ranges_intersect(upper.iter().map(extent), lower.iter().map(extent));
+    let agrees =
+        accepted == (enough_ink && upright && height_matches && downward && close && !ink_overlap && shared_range);
+    eprintln!(
+        "proof5995 stage=stacked_pair_gate pair={pair} upper_ink={} lower_ink={} enough_ink={enough_ink} upright={upright} height={height_matches} downward={downward} close={close} ink_overlap={ink_overlap} shared_range={shared_range} accepted={accepted} agrees={agrees}",
+        upper.len(),
+        lower.len(),
+    );
+    accepted
 }
 
 /// Read `band` column by column: spans whose horizontal extents overlap share a column, the
