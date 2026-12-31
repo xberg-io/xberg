@@ -1,4 +1,4 @@
-//! Report painted Latin text lost by an accepted Gujarati-only Tesseract read.
+//! Report native Latin words omitted by an accepted read requested with Gujarati only.
 
 use super::super::{document::native_preservation_is_automatic, stage_model_inputs::StageModelInputs};
 use super::{MixedOcrContext, uses_default_ocr_pipeline};
@@ -171,8 +171,9 @@ fn coverage_warning(
                     return Some(ProcessingWarning {
                         source: "ocr".into(),
                         message: format!(
-                            "Page {page}: The Gujarati-only OCR result omitted Latin words from the native text. \
-                             Include a Latin OCR model, for example eng, to improve coverage."
+                            "Page {page}: OCR requested with Gujarati only omitted Latin words from \
+                             the native PDF transcript. If those words are visible on the page, \
+                             include an English OCR model such as eng."
                         )
                         .into(),
                     });
@@ -231,7 +232,9 @@ mod tests {
             .expect("the accepted read omits several painted native Latin words");
         assert_eq!(warning.source, "ocr");
         assert!(warning.message.contains("Page 2"));
+        assert!(warning.message.contains("requested with Gujarati only"));
         assert!(warning.message.contains("omitted Latin words"));
+        assert!(warning.message.contains("If those words are visible"));
         assert!(warning.message.contains("eng"));
         assert!(!warning.message.contains(LATIN));
     }
