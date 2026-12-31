@@ -40,6 +40,8 @@ pub(super) struct CellText {
     /// The first row whose value in an unannotated byte column was not text. From there on the
     /// whole column is binary.
     binary_from: Option<usize>,
+    /// The rows of an unannotated byte column with an empty value, whose cells look like nulls.
+    empty_rows: Vec<usize>,
     replaced_bytes: bool,
 }
 
@@ -48,6 +50,7 @@ impl CellText {
         Self {
             logical: column.logical,
             binary_from: (column.logical == Logical::Binary).then_some(0),
+            empty_rows: Vec::new(),
             replaced_bytes: false,
         }
     }
@@ -117,8 +120,10 @@ impl CellText {
             .filter(|bytes| bytes.len() <= budget.entity.max_length())
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .filter(|text| !text.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r')));
-        if text.is_none() {
-            self.binary_from = Some(row);
+        match text {
+            None => self.binary_from = Some(row),
+            Some("") => self.empty_rows.push(row),
+            Some(_) => {}
         }
         text
     }
@@ -133,6 +138,9 @@ impl CellText {
             if !cell.is_empty() {
                 *cell = blob(cell.len());
             }
+        }
+        for row in &self.empty_rows {
+            rows[*row][column] = blob(0);
         }
     }
 }
@@ -280,6 +288,7 @@ fn interval(bytes: [u8; 12]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extractors::parquet::metadata::Physical;
 
     #[test]
     fn decimals_are_exact_at_every_width() {
@@ -320,5 +329,26 @@ mod tests {
         bytes[4] = 3;
         bytes[8..].copy_from_slice(&1_500_u32.to_le_bytes());
         assert_eq!(interval(bytes), "P14M3DT1.500S");
+    }
+
+    #[test]
+    fn an_empty_value_of_a_binary_column_is_not_a_null() {
+        let mut text = CellText::new(&Column {
+            name: "value",
+            physical: Physical::ByteArray,
+            logical: Logical::None,
+            optional: true,
+        });
+        let mut budget = SecurityBudget::from_limits(&crate::security::SecurityLimits::default());
+        // The first row is a null, which is never rendered.
+        let mut rows = vec![vec![String::new()]; 4];
+        for (row, value) in [(1, &b""[..]), (2, b"\xff"), (3, b"")] {
+            rows[row][0] = text.render(Value::Bytes(value), row, &mut budget).unwrap();
+        }
+        text.finish(&mut rows, 0);
+        assert_eq!(
+            rows.concat(),
+            ["", "[BLOB: 0 bytes]", "[BLOB: 1 bytes]", "[BLOB: 0 bytes]"]
+        );
     }
 }

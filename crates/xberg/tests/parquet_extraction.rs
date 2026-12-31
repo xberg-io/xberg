@@ -158,6 +158,8 @@ async fn every_scalar_type_has_a_defined_text() {
         ("uuid", "12345678-9abc-def0-1234-56789abcdef0"),
         ("nothing", ""),
     ];
+    assert_eq!(cells.len(), 3);
+    assert!(cells.iter().all(|row| row.len() == expected.len()));
     let actual: Vec<(&str, &str)> = cells[0]
         .iter()
         .zip(&cells[1])

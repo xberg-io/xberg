@@ -156,10 +156,16 @@ fn assert_malformed(bytes: &[u8], message: &str) {
 fn a_built_file_reads_back() {
     let body = [7_i32.to_le_bytes(), (-1_i32).to_le_bytes()].concat();
     let page = data_page(2, body.len(), &body);
-    let bytes = file(INT32, UNCOMPRESSED, 4, &[2, 0, 2], &page);
-    assert_eq!(
-        extract_cells(&bytes).unwrap(),
-        [["value"], ["7"], ["-1"], ["7"], ["-1"]]
+    let bytes = file(INT32, UNCOMPRESSED, 2, &[0, 2], &page);
+    assert_eq!(extract_cells(&bytes).unwrap(), [["value"], ["7"], ["-1"]]);
+}
+
+#[test]
+fn row_groups_cannot_share_a_page() {
+    let page = data_page(1, 4, &[0; 4]);
+    assert_malformed(
+        &file(INT32, UNCOMPRESSED, 2, &[1, 1], &page),
+        "its column chunks overlap",
     );
 }
 

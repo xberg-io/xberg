@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use self::metadata::{Column, FileMetadata, RowGroup};
+use self::metadata::{Column, FileMetadata, RowGroup, quoted};
 use self::page::ColumnReader;
 use self::value::CellText;
 use crate::Result;
@@ -109,12 +109,14 @@ struct Budget {
     max_decompressed: usize,
     compressed: usize,
     decompressed: usize,
+    /// Bytes before the footer that no page has used yet.
+    unread_pages: usize,
     /// Shared with the archive or message this file was found in.
     container: Option<Arc<ArchiveBudget>>,
 }
 
 impl Budget {
-    fn new(limits: &SecurityLimits, config: &ExtractionConfig) -> Self {
+    fn new(limits: &SecurityLimits, config: &ExtractionConfig, page_bytes: usize) -> Self {
         Self {
             security: SecurityBudget::from_limits(limits).with_cancel(config.runtime.cancel_token.as_ref()),
             max_page_bytes: limits.max_content_size,
@@ -122,8 +124,21 @@ impl Budget {
             max_decompressed: limits.max_archive_size,
             compressed: 0,
             decompressed: 0,
+            unread_pages: page_bytes,
             container: config.runtime.archive_budget.clone(),
         }
+    }
+
+    /// Charge a page and its header. Call before decoding the page.
+    ///
+    /// The pages of a valid file do not overlap. Without this, many small chunks could point at one
+    /// large page and have it decoded again for each of them.
+    fn charge_page(&mut self, len: usize) -> Result<()> {
+        self.unread_pages = self
+            .unread_pages
+            .checked_sub(len)
+            .ok_or_else(|| malformed("its column chunks overlap"))?;
+        Ok(())
     }
 
     /// Charge one compressed block. Call before allocating its output.
@@ -206,8 +221,8 @@ fn extract_document(content: &[u8], config: &ExtractionConfig) -> Result<Interna
         }
         .into());
     }
-    let mut budget = Budget::new(&limits, config);
     let (data, footer) = split_footer(content)?;
+    let mut budget = Budget::new(&limits, config, data.len());
     let metadata = FileMetadata::parse(footer, &mut budget.security)?;
 
     let mut builder = InternalDocumentBuilder::new("parquet");
@@ -294,7 +309,7 @@ fn read_cells(
     for (index, text) in texts.iter().enumerate() {
         text.finish(&mut cells[1..], index);
         if text.replaced_bytes() {
-            replaced_columns.push(format!("{:?}", metadata.columns[index].name));
+            replaced_columns.push(quoted(metadata.columns[index].name));
         }
     }
     Ok((cells, replaced_columns))

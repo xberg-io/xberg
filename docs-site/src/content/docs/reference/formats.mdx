@@ -101,7 +101,7 @@ RTF can return recognized compound-file `Package` streams from embedded body obj
 | TSV    | `.tsv`          | `text/tab-separated-values`                      | Native Rust              | No          | Tab-separated data extraction               |
 | SQLite | `.sqlite`, `.sqlite3`, `.db` | `application/vnd.sqlite3`            | Native Rust (`sqlite`)   | No          | User tables; internal metadata excluded; BLOB size placeholders |
 | GeoPackage | `.gpkg`, `.gpkx` | `application/geopackage+sqlite3`             | Native Rust (`sqlite`)   | No          | Application-ID detection; user tables without GeoPackage metadata |
-| Parquet | `.parquet`     | `application/vnd.apache.parquet`                 | Native Rust (`parquet`)  | No          | Rows of the top-level scalar columns, in file order; nested columns are left out with a warning; binary size placeholders; uncompressed, Snappy, gzip and Zstandard pages (no Zstandard on WASM) |
+| Parquet | `.parquet`     | `application/vnd.apache.parquet`                 | Native Rust (`parquet`)  | No          | Rows of the top-level scalar columns, in file order; nested columns are left out with a warning, and a file with only nested columns is an error; binary size placeholders; uncompressed, Snappy, gzip and Zstandard pages (no Zstandard on WASM) |
 
 ### Email
 

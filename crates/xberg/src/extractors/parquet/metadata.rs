@@ -7,6 +7,8 @@ use crate::security::SecurityBudget;
 
 /// Omitted columns named in the warning. The rest are only counted.
 const MAX_NAMED_OMISSIONS: usize = 5;
+/// Characters of a column name shown in a message.
+const MAX_SHOWN_NAME: usize = 64;
 /// Widest precision Parquet writers use for a decimal (256 bits).
 const MAX_DECIMAL_PRECISION: usize = 76;
 
@@ -84,6 +86,14 @@ pub(super) struct Column<'a> {
     pub(super) optional: bool,
 }
 
+/// A column name for a message, cut short before it is escaped.
+pub(super) fn quoted(name: &str) -> String {
+    match name.char_indices().nth(MAX_SHOWN_NAME) {
+        Some((end, _)) => format!("{:?}...", &name[..end]),
+        None => format!("{name:?}"),
+    }
+}
+
 /// The columns that are not extracted.
 #[derive(Debug, Default)]
 pub(super) struct Omitted<'a> {
@@ -103,7 +113,7 @@ impl<'a> Omitted<'a> {
         let names = self
             .names
             .iter()
-            .map(|name| format!("{name:?}"))
+            .map(|name| quoted(name))
             .collect::<Vec<_>>()
             .join(", ");
         match self.count - self.names.len() {
@@ -469,7 +479,7 @@ impl<'a> SchemaElement<'a> {
     fn column(self) -> Result<Column<'a>> {
         let code = self
             .physical
-            .ok_or_else(|| malformed(format!("column {:?} has no type", self.name)))?;
+            .ok_or_else(|| malformed(format!("column {} has no type", quoted(self.name))))?;
         let logical = match self.logical {
             Some(logical) => logical,
             None => self.converted_type()?,
@@ -621,16 +631,21 @@ fn parse_column_chunk(reader: &mut Reader<'_>, name: &str, budget: &mut Security
     let mut last_id = 0;
     while let Some(field) = reader.field(&mut last_id, budget)? {
         match field.id {
-            1 => return Err(unsupported(format!("column {name:?} is stored in another file"))),
+            1 => {
+                return Err(unsupported(format!(
+                    "column {} is stored in another file",
+                    quoted(name)
+                )));
+            }
             3 => {
                 reader.structure(field)?;
                 chunk = Some(parse_column_metadata(reader, budget)?);
             }
-            8 | 9 => return Err(unsupported(format!("column {name:?} is encrypted"))),
+            8 | 9 => return Err(unsupported(format!("column {} is encrypted", quoted(name)))),
             _ => reader.skip(field, budget)?,
         }
     }
-    chunk.ok_or_else(|| malformed(format!("column {name:?} has no metadata")))
+    chunk.ok_or_else(|| malformed(format!("column {} has no metadata", quoted(name))))
 }
 
 fn parse_column_metadata(reader: &mut Reader<'_>, budget: &mut SecurityBudget) -> Result<ColumnChunk> {
@@ -663,6 +678,20 @@ fn parse_column_metadata(reader: &mut Reader<'_>, budget: &mut SecurityBudget) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_column_names_are_cut_in_messages() {
+        let mut omitted = Omitted::default();
+        let name = "\u{7f}".repeat(100_000);
+        omitted.push("tags");
+        omitted.push(&name);
+        let expected = format!("\"tags\", \"{}\"...", "\\u{7f}".repeat(MAX_SHOWN_NAME));
+        assert_eq!(omitted.describe(), expected);
+        assert_eq!(
+            quoted(&"\u{fc}".repeat(MAX_SHOWN_NAME)),
+            format!("{:?}", "\u{fc}".repeat(MAX_SHOWN_NAME))
+        );
+    }
 
     #[test]
     fn only_parquet_mr_before_1_2_9_has_short_chunk_sizes() {

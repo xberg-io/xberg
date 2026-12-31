@@ -223,6 +223,7 @@ impl<'c, 'a> ColumnReader<'c, 'a> {
                 .checked_add(header.compressed_size)
                 .filter(|len| *len <= self.chunk_len)
                 .ok_or_else(|| malformed("a page is longer than its column chunk"))?;
+            budget.charge_page(page_len)?;
             let (page, rest) = self.data.split_at(page_len);
             let body = &page[header_len..];
             self.data = rest;
@@ -333,7 +334,7 @@ mod tests {
     use crate::security::SecurityLimits;
 
     fn budget() -> Budget {
-        Budget::new(&SecurityLimits::default(), &ExtractionConfig::default())
+        Budget::new(&SecurityLimits::default(), &ExtractionConfig::default(), 1 << 20)
     }
 
     fn gzip(data: &[u8]) -> Vec<u8> {
