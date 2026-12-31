@@ -472,6 +472,10 @@ fn mirror_half_turn(candidate: &mut ExtractedDocument, width: u32, height: u32) 
     for element in &mut candidate.ocr_elements {
         element.geometry = geometry(&element.geometry)?;
     }
+    // The word boxes of the read and the words of its tables are parts of the turned raster. They are
+    // not mirrored, so they leave, as after a turn that the backend made. The receipt of this read
+    // says that the backend did not turn it: the retry turned the raster. ~keep
+    crate::types::tables::forget_ocr_cell_words(&mut candidate.tables);
     for table in &mut candidate.tables {
         std::sync::Arc::make_mut(table)
             .bounding_box
@@ -485,6 +489,7 @@ fn mirror_half_turn(candidate: &mut ExtractedDocument, width: u32, height: u32) 
     .into_iter()
     .flatten()
     {
+        document.ocr_word_lines.clear();
         for table in &mut document.tables {
             table.bounding_box.iter_mut().for_each(mirror_box);
         }
@@ -1392,6 +1397,35 @@ mod tests {
             points: vec![crate::types::OcrPoint { x: 0, y: 0 }; 4],
         };
         assert!(mirror_half_turn(&mut candidate, 200, 200).is_none());
+    }
+
+    #[test]
+    fn mirroring_forgets_the_word_boxes_and_the_words_of_the_tables() {
+        // The word boxes of the read and the words of its tables are parts of the turned raster. The
+        // half-turn mirrors the table boxes and the elements, and these would stay where they were.
+        let mut candidate = super::super::tests::table_candidate();
+        let word = crate::types::OcrCellWord {
+            text: "Cash".into(),
+            bounds: [6553, 13107, 19660, 16383],
+        };
+        std::sync::Arc::make_mut(&mut candidate.tables[0]).ocr_read =
+            crate::types::TableOcrRead(Some(std::sync::Arc::new(crate::types::OcrTableRead {
+                cell_words: vec![word],
+                cell_words_complete: true,
+                ..Default::default()
+            })));
+        let mut document = crate::types::internal::InternalDocument::new("ocr");
+        document.ocr_word_lines.push(vec![crate::types::internal::OcrWordBox {
+            text: "Cash".into(),
+            bounds: [0.1, 0.2, 0.3, 0.25],
+        }]);
+        candidate.ocr_internal_document = Some(document);
+
+        assert!(mirror_half_turn(&mut candidate, 200, 200).is_some());
+
+        let read = candidate.tables[0].ocr_read.0.as_deref().expect("the record stays");
+        assert!(read.cell_words.is_empty() && !read.cell_words_complete);
+        assert!(candidate.ocr_internal_document.unwrap().ocr_word_lines.is_empty());
     }
 
     #[test]

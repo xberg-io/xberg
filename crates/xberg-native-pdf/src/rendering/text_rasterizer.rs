@@ -690,6 +690,18 @@ struct CharAdvance {
     word_spaces: usize,
 }
 
+struct Type1ProgramEntry {
+    bytes: Arc<Vec<u8>>,
+    font: Option<skrifa::Font>,
+}
+
+struct RasterFont {
+    font_id: Option<fontdb::ID>,
+    font_data: Arc<Vec<u8>>,
+    index: u32,
+    use_cid_to_gid: bool,
+}
+
 /// Rasterizer for PDF text operations.
 pub struct TextRasterizer {
     /// Keeps this rasterizer's entries apart in the process-wide face caches.
@@ -720,7 +732,7 @@ pub struct TextRasterizer {
     /// one that is not), so a font is parsed once per page rather than once
     /// per text run. Holding the bytes' `Arc` keeps its address from being
     /// reused by another font while the entry lives (#505).
-    type1_programs: std::sync::Mutex<Vec<(Arc<Vec<u8>>, Option<skrifa::Font>)>>,
+    type1_programs: std::sync::Mutex<Vec<Type1ProgramEntry>>,
     /// What the glyphs of the current text run may use. `None` outside a run, and without a limit.
     glyph_work: std::sync::Mutex<Option<GlyphWork>>,
 }
@@ -912,13 +924,16 @@ impl TextRasterizer {
     /// when it is another format or does not parse.
     fn type1_program(&self, data: &Arc<Vec<u8>>) -> Option<skrifa::Font> {
         let mut programs = self.type1_programs.lock().ok()?;
-        if let Some((_, font)) = programs.iter().find(|(held, _)| Arc::ptr_eq(held, data)) {
-            return font.clone();
+        if let Some(entry) = programs.iter().find(|entry| Arc::ptr_eq(&entry.bytes, data)) {
+            return entry.font.clone();
         }
         let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::clone(data) as _;
         let font = skrifa::Font::new(bytes, 0)
             .filter(|font| matches!(font.kind(), Kind::Type1(program) if !program.is_cid_keyed()));
-        programs.push((Arc::clone(data), font.clone()));
+        programs.push(Type1ProgramEntry {
+            bytes: Arc::clone(data),
+            font: font.clone(),
+        });
         font
     }
 
@@ -1104,9 +1119,7 @@ impl TextRasterizer {
         }
 
         let pdf_font_name = gs.font_name.as_deref().unwrap_or("Helvetica");
-        let font_data_and_index: Option<(Option<fontdb::ID>, Arc<Vec<u8>>, u32, bool)> = if let Some(ref info) =
-            font_info
-        {
+        let raster_font = if let Some(ref info) = font_info {
             if let Some(ref embedded) = info.embedded_font_data {
                 // Simple (non-Type0) TrueType subsets whose sole cmap subtable
                 // is a byte-indexed table must be rendered by feeding the raw
@@ -1150,10 +1163,20 @@ impl TextRasterizer {
                 let cid_keyed_cff = cid_keyed_cff && info.resolves_codes_to_cids();
                 if has_unicode_cmap && !lost_identity_run && !cid_keyed_cff {
                     tracing::trace!("Using embedded PDF font data");
-                    Some((None, Arc::clone(embedded), 0, false))
+                    Some(RasterFont {
+                        font_id: None,
+                        font_data: Arc::clone(embedded),
+                        index: 0,
+                        use_cid_to_gid: false,
+                    })
                 } else if cid_truetype {
                     tracing::trace!("Using embedded PDF font with CIDToGIDMap (CIDFontType2)");
-                    Some((None, Arc::clone(embedded), 0, true))
+                    Some(RasterFont {
+                        font_id: None,
+                        font_data: Arc::clone(embedded),
+                        index: 0,
+                        use_cid_to_gid: true,
+                    })
                 } else if info.cff_gid_map.is_some()
                     || (info.subtype == "Type0" && info.cid_font_type.as_deref() == Some("CIDFontType0"))
                 {
@@ -1181,7 +1204,12 @@ impl TextRasterizer {
                     // CFF streams were already wrapped by
                     // `font_dict::wrap_cff_in_opentype` at load time. ~keep
                     tracing::trace!("Using embedded CFF PDF font with direct GID mapping");
-                    Some((None, Arc::clone(embedded), 0, true))
+                    Some(RasterFont {
+                        font_id: None,
+                        font_data: Arc::clone(embedded),
+                        index: 0,
+                        use_cid_to_gid: true,
+                    })
                 } else if info.subtype != "Type0"
                     && let Some(program) = self.type1_program(embedded)
                 {
@@ -1190,23 +1218,49 @@ impl TextRasterizer {
                 } else {
                     tracing::trace!("Embedded PDF font lacks usable cmap, falling back to system font");
                     self.load_font_data(&info.base_font)
-                        .map(|(id, d, i)| (Some(id), d, i, false))
+                        .map(|(id, font_data, index)| RasterFont {
+                            font_id: Some(id),
+                            font_data,
+                            index,
+                            use_cid_to_gid: false,
+                        })
                 }
             } else {
                 self.load_font_data(&info.base_font)
-                    .map(|(id, d, i)| (Some(id), d, i, false))
+                    .map(|(id, font_data, index)| RasterFont {
+                        font_id: Some(id),
+                        font_data,
+                        index,
+                        use_cid_to_gid: false,
+                    })
             }
         } else {
             self.load_font_data(pdf_font_name)
-                .map(|(id, d, i)| (Some(id), d, i, false))
+                .map(|(id, font_data, index)| RasterFont {
+                    font_id: Some(id),
+                    font_data,
+                    index,
+                    use_cid_to_gid: false,
+                })
         };
 
-        let using_bundled_latin = font_data_and_index.is_none();
-        let font_data_and_index = font_data_and_index.or_else(|| {
+        let using_bundled_latin = raster_font.is_none();
+        let raster_font = raster_font.or_else(|| {
             let bold = font_info.as_deref().is_some_and(crate::fonts::FontInfo::is_bold);
-            bundled_latin_face(&unicode_text, bold).map(|font| (None, font, 0, false))
+            bundled_latin_face(&unicode_text, bold).map(|font_data| RasterFont {
+                font_id: None,
+                font_data,
+                index: 0,
+                use_cid_to_gid: false,
+            })
         });
-        if let Some((font_id, font_data, index, use_cid_to_gid)) = font_data_and_index {
+        if let Some(RasterFont {
+            font_id,
+            font_data,
+            index,
+            use_cid_to_gid,
+        }) = raster_font
+        {
             if use_cid_to_gid {
                 // Direct CIDToGIDMap/CFF rendering — bypass harfrust, use `OutlineFace`
                 // (skrifa) for glyph outlines ~keep

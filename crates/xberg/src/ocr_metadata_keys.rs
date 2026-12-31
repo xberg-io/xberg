@@ -91,6 +91,15 @@ pub(crate) const OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY: &str = "ocr_recogniti
 /// warning and stripped from public metadata.
 pub(crate) const OCR_TABLE_DETECTION_STOPPED_METADATA_KEY: &str = "ocr_table_detection_stopped_page";
 
+/// Set when a cell of an OCR table of the read can hold a text that is not a word of its region in
+/// that read: a quantity from a second read of a crop, a grid built again from the whole scan, a
+/// table of a turned read, or a table whose cells do not print exactly the words of its region,
+/// because a cleaning step changed a text or dropped a word. The tables of such a read record no
+/// words, because the place of a word of the read could stand for a cell that does not print that
+/// word. Read by `TesseractBackend` when it makes the table records and stripped from public
+/// metadata.
+pub(crate) const OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY: &str = "ocr_table_text_not_of_region";
+
 /// Historical raster dimensions before source-strip recovery, in document page order.
 pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY: &str = "ocr_source_strip_original_frames";
 /// Compatibility object for the first entry of `ocr_source_strip_original_frames`.
