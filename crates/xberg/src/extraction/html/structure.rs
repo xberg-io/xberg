@@ -212,6 +212,8 @@ struct TableAccumulator {
     current_is_header: bool,
     in_row: bool,
     in_cell: bool,
+    /// Whether the open cell is the table's `<caption>`.
+    in_caption: bool,
     in_thead: bool,
 }
 
@@ -228,6 +230,7 @@ impl TableAccumulator {
             current_is_header: false,
             in_row: false,
             in_cell: false,
+            in_caption: false,
             in_thead: false,
         }
     }
@@ -256,14 +259,7 @@ impl TableAccumulator {
 
     fn close_cell(&mut self) {
         if self.in_cell {
-            let mut annotations = std::mem::take(&mut self.annotations);
-            let text = normalize_annotated_whitespace(&self.current_cell, &mut annotations)
-                .replace('\x02', " ")
-                .replace('\x03', "\t");
-            // A renderer refuses the whole table's records over one empty range.
-            annotations.retain(|annotation| annotation.start < annotation.end);
-            self.current_cell.clear();
-            self.inline_stack.clear();
+            let (text, annotations) = self.take_cell_text();
             self.current_row.push(CellMeta {
                 text,
                 annotations,
@@ -276,6 +272,37 @@ impl TableAccumulator {
             self.current_row_span = 1;
             self.current_is_header = false;
         }
+    }
+
+    /// The text of the open cell and its annotations.
+    fn take_cell_text(&mut self) -> (String, Vec<TextAnnotation>) {
+        let mut annotations = std::mem::take(&mut self.annotations);
+        let text = normalize_annotated_whitespace(&self.current_cell, &mut annotations)
+            .replace('\x02', " ")
+            .replace('\x03', "\t");
+        // A renderer refuses the whole table's records over one empty range.
+        annotations.retain(|annotation| annotation.start < annotation.end);
+        self.current_cell.clear();
+        self.inline_stack.clear();
+        (text, annotations)
+    }
+
+    /// Read the text that follows as the table's caption, unless a cell is open.
+    fn open_caption(&mut self) {
+        if !self.in_cell {
+            self.open_cell(1, 1, false);
+            self.in_caption = true;
+        }
+    }
+
+    /// The text of the open caption and its annotations, if one is open.
+    fn close_caption(&mut self) -> Option<(String, Vec<TextAnnotation>)> {
+        if !self.in_caption {
+            return None;
+        }
+        self.in_caption = false;
+        self.in_cell = false;
+        Some(self.take_cell_text())
     }
 
     fn push_text(&mut self, text: &str) {

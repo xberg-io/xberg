@@ -933,3 +933,17 @@ fn should_keep_the_content_of_a_quote_under_a_heading_inside_the_quote() {
         ]
     );
 }
+
+#[test]
+fn should_keep_the_caption_of_a_table_in_an_html_body() {
+    let eml = "Subject: Stock\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+        <table><caption>Stock in May</caption><tr><th>Name</th></tr><tr><td>Bolt</td></tr></table>\r\n";
+
+    let document = EmailExtractor::new()
+        .extract_sync(eml.as_bytes(), "message/rfc822", &ExtractionConfig::default())
+        .unwrap();
+
+    let content = crate::rendering::render_markdown(&document);
+    let caption = content.find("*Stock in May*");
+    assert!(caption.is_some() && caption < content.find("| Name"), "{content}");
+}

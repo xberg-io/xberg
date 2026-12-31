@@ -5,6 +5,7 @@ use super::*;
 
 impl HtmlWalker<'_, '_> {
     pub(super) fn handle_open_tag(&mut self, tag: &str, attrs_str: &str, is_self_closing: bool) {
+        self.end_caption(tag);
         self.separate_cell_blocks(tag);
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
@@ -30,6 +31,7 @@ impl HtmlWalker<'_, '_> {
             "ol" => self.handle_open_ol(attrs_str),
             "li" => self.handle_open_li(),
             "table" => self.handle_open_table(),
+            "caption" if !is_self_closing => self.handle_open_caption(),
             "tr" | "thead" | "tbody" | "tfoot" => self.handle_open_row_group(tag),
             "th" | "td" if self.nested_table_depth > 0 => self.handle_open_nested_cell(),
             "th" | "td" => self.handle_open_cell(tag, attrs_str),
@@ -222,6 +224,36 @@ impl HtmlWalker<'_, '_> {
             self.flush_paragraph();
             self.table = Some(TableAccumulator::new());
         }
+    }
+
+    /// A nested table is text of the cell it stands in, and so is its caption.
+    fn handle_open_caption(&mut self) {
+        if self.nested_table_depth == 0
+            && let Some(ref mut table) = self.table
+        {
+            table.open_caption();
+        }
+    }
+
+    /// Write the caption that `tag` ends. HTML may omit its end tag before a row or a cell.
+    fn end_caption(&mut self, tag: &str) {
+        if self.nested_table_depth == 0 && matches!(tag, "caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td") {
+            self.write_caption();
+        }
+    }
+
+    /// Write the open caption, if any, as an italic paragraph before its table, as the HTML
+    /// conversion does.
+    fn write_caption(&mut self) {
+        let Some((text, mut annotations)) = self.table.as_mut().and_then(TableAccumulator::close_caption) else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        annotations.retain(|annotation| !matches!(annotation.kind, AnnotationKind::Italic));
+        annotations.push(builder::italic(0, text.len() as u32));
+        self.builder.push_paragraph(&text, annotations, None, None);
     }
 
     fn handle_open_row_group(&mut self, tag: &str) {
@@ -540,6 +572,7 @@ impl HtmlWalker<'_, '_> {
     }
 
     pub(super) fn handle_close_tag(&mut self, tag: &str, _tag_start: usize) {
+        self.end_caption(tag);
         self.separate_cell_blocks(tag);
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => self.handle_close_heading(tag),
@@ -662,6 +695,7 @@ impl HtmlWalker<'_, '_> {
     }
 
     fn handle_close_table(&mut self) {
+        self.write_caption();
         if let Some(mut table) = self.table.take() {
             table.close_cell();
             table.close_row();

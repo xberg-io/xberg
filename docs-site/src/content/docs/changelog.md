@@ -842,6 +842,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **pdf:** a wrapped table-cell line that opens with a drawn accent stays in the table and no longer prints again below it (#5264).
 - **ci:** the nightly and pushed word checks download the tree-sitter grammars before reading files offline, so source files in the corpus read again (#5201).
 - **epub:** a self-closing `<pre/>` no longer opens a code block that swallows the rest of the chapter (#5190).
+- **epub, email:** the `<caption>` of an HTML table is written in italics before the table, as the HTML extractor writes it, instead of being dropped.
 
 #### PDF
 
