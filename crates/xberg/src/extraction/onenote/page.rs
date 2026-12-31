@@ -103,7 +103,7 @@ fn read_page(
     let node = manifest
         .objects(property::CONTENT_CHILDREN)
         .iter()
-        .filter_map(|id| space.objects.get(id))
+        .filter_map(|id| space.object(*id).ok())
         .find(|object| object.kind == kind::PAGE)
         .ok_or(OneNoteError::Malformed("the page has no content"))?;
     let node = node.properties(budget)?;
@@ -119,11 +119,8 @@ fn read_page(
         malformed: None,
     };
     let mut blocks = Vec::new();
-    // A child without a known type can be the title, so its visit reports it.
-    let is_title = |id: &ObjectId| {
-        let child = space.objects.get(id);
-        child.is_none_or(|object| matches!(object.kind, kind::TITLE | 0))
-    };
+    // A child that cannot be read can be the title, so its visit reports it.
+    let is_title = |id: &ObjectId| space.object(*id).map_or(true, |object| object.kind == kind::TITLE);
     let structure = node.objects(property::STRUCTURE_CHILDREN).iter();
     let titles: Vec<ObjectId> = structure.copied().filter(is_title).collect();
     reader.objects(&titles, 0, &mut blocks, budget)?;
@@ -246,10 +243,7 @@ impl PageReader<'_, '_> {
         for _ in bytes.chunks(TEXT_BYTES_PER_STEP) {
             budget.step()?;
         }
-        let known = self.page.links.len();
-        let text = decode_text(bytes, unicode, &mut self.page.links);
-        budget.account_text(self.page.links[known..].iter().map(String::len).sum())?;
-        budget.account_text(text.len())?;
+        let text = decode_text(bytes, unicode, &mut self.page.links, budget)?;
         let text = text.trim();
         if text.is_empty() {
             return Ok(());

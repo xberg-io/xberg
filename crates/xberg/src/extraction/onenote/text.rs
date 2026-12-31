@@ -1,50 +1,110 @@
 //! Rich text payloads ([MS-ONE] 2.2.23 and 2.3.5).
 
+use super::Result;
+use crate::security::SecurityBudget;
+
 /// Marks the number in a list format string. Bullet formats do not have it.
 const NUMBER_PLACEHOLDER: [u8; 2] = 0xFFFD_u16.to_le_bytes();
 const LINE_BREAK: char = '\u{B}';
 /// Starts a field in the text. The field instruction follows, then the visible result.
 const FIELD_START: char = '\u{FDDF}';
+const SINGLE_BYTE_CHUNK: usize = 1024;
 const HYPERLINK_INSTRUCTION: &str = "HYPERLINK \"";
 
 pub(super) fn is_numbered(format: &[u8]) -> bool {
     format.as_chunks().0.contains(&NUMBER_PLACEHOLDER)
 }
 
-/// Decode a paragraph, keep the visible text and append the hyperlink targets to `links`.
-pub(super) fn decode_text(bytes: &[u8], unicode: bool, links: &mut Vec<String>) -> String {
-    let encoding = if unicode {
-        encoding_rs::UTF_16LE
-    } else {
-        encoding_rs::WINDOWS_1252
+/// Decode a paragraph, keep the visible text and append the hyperlink targets to `links`. Text and
+/// targets are charged before they are stored.
+pub(super) fn decode_text(
+    bytes: &[u8],
+    unicode: bool,
+    links: &mut Vec<String>,
+    budget: &mut SecurityBudget,
+) -> Result<String> {
+    let mut decoder = Decoder {
+        text: String::new(),
+        instruction: None,
+        links,
+        budget,
     };
-    let (raw, _) = encoding.decode_without_bom_handling(bytes);
-    let mut rest = raw.split('\0').next().unwrap_or_default();
-    let mut text = String::with_capacity(rest.len());
-    while let Some(at) = rest.find(FIELD_START) {
-        push_visible(&mut text, &rest[..at]);
-        rest = &rest[at + FIELD_START.len_utf8()..];
-        if let Some((url, result)) = rest
-            .strip_prefix(HYPERLINK_INSTRUCTION)
-            .and_then(|instruction| instruction.split_once('"'))
+    if unicode {
+        let units = bytes.as_chunks().0.iter().map(|unit| u16::from_le_bytes(*unit));
+        decoder.read(char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)))?;
+    } else {
+        for chunk in bytes
+            .split(|byte| *byte == 0)
+            .next()
+            .unwrap_or_default()
+            .chunks(SINGLE_BYTE_CHUNK)
         {
-            if !url.is_empty() {
-                links.push(url.to_string());
-            }
-            rest = result;
+            let (chunk, _) = encoding_rs::WINDOWS_1252.decode_without_bom_handling(chunk);
+            decoder.read(chunk.chars())?;
         }
     }
-    push_visible(&mut text, rest);
-    text
+    decoder.end_instruction()?;
+    Ok(decoder.text)
 }
 
-/// Append text without control characters, object placeholders and the noncharacters that delimit fields.
-fn push_visible(text: &mut String, raw: &str) {
-    text.extend(raw.chars().filter_map(|c| match c {
-        LINE_BREAK | '\n' => Some('\n'),
-        '\t' => Some('\t'),
-        '\u{FFFC}' | '\u{FDD0}'..='\u{FDEF}' => None,
-        c if c.is_control() => None,
-        c => Some(c),
-    }));
+struct Decoder<'a> {
+    text: String,
+    /// The field instruction read so far.
+    instruction: Option<String>,
+    links: &'a mut Vec<String>,
+    budget: &'a mut SecurityBudget,
+}
+
+impl Decoder<'_> {
+    fn read(&mut self, chars: impl Iterator<Item = char>) -> Result<()> {
+        for c in chars.take_while(|c| *c != '\0') {
+            match &mut self.instruction {
+                Some(instruction) if instruction.len() >= HYPERLINK_INSTRUCTION.len() => {
+                    if c == '"' {
+                        let url = instruction.split_off(HYPERLINK_INSTRUCTION.len());
+                        if !url.is_empty() {
+                            self.links.push(url);
+                        }
+                        self.instruction = None;
+                    } else {
+                        self.budget.account_text(c.len_utf8())?;
+                        instruction.push(c);
+                    }
+                }
+                Some(instruction) if HYPERLINK_INSTRUCTION[instruction.len()..].starts_with(c) => instruction.push(c),
+                _ => {
+                    self.end_instruction()?;
+                    if c == FIELD_START {
+                        self.instruction = Some(String::new());
+                    } else {
+                        self.push_visible(c)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Text after a field start that is not a hyperlink instruction is visible.
+    fn end_instruction(&mut self) -> Result<()> {
+        for c in self.instruction.take().unwrap_or_default().chars() {
+            self.push_visible(c)?;
+        }
+        Ok(())
+    }
+
+    /// Append a character, unless it is a control character, an object placeholder or a noncharacter
+    /// that delimits fields.
+    fn push_visible(&mut self, c: char) -> Result<()> {
+        let c = match c {
+            LINE_BREAK => '\n',
+            '\n' | '\t' => c,
+            '\u{FFFC}' | '\u{FDD0}'..='\u{FDEF}' => return Ok(()),
+            c if c.is_control() => return Ok(()),
+            c => c,
+        };
+        self.budget.account_text(c.len_utf8())?;
+        self.text.push(c);
+        Ok(())
+    }
 }

@@ -128,15 +128,77 @@ fn nodes_after_the_committed_transactions_are_ignored() {
     )]);
     // The page's revision list is the second to last list before the page's manifest list. It holds
     // the list start, five nodes for the first revision and four for the edit.
+    let (entry, _) = revision_list(&content);
+    content[entry + 4..entry + 8].copy_from_slice(&6_u32.to_le_bytes());
+
+    let section = read(&content).unwrap();
+    assert_eq!(section.pages[0].blocks, [paragraph("Committed")]);
+}
+
+/// The offsets of the log entry and of the list for the only list with ten nodes: the page's revisions.
+fn revision_list(content: &[u8]) -> (usize, usize) {
     let log = u64::from_le_bytes(content[0xA0..0xA8].try_into().unwrap()) as usize;
     let entry = (0..)
         .map(|index| log + index * 8)
         .find(|at| content[at + 4..at + 8] == 10_u32.to_le_bytes())
         .unwrap();
-    content[entry + 4..entry + 8].copy_from_slice(&6_u32.to_le_bytes());
+    let header = [&0xA456_7AB1_F5F7_F4C4_u64.to_le_bytes()[..], &content[entry..entry + 4]].concat();
+    let list = content.windows(12).position(|window| window == header).unwrap();
+    (entry, list)
+}
 
-    let section = read(&content).unwrap();
-    assert_eq!(section.pages[0].blocks, [paragraph("Committed")]);
+#[test]
+fn incomplete_transaction_logs_are_rejected() {
+    let content = section(&[page("Plan", vec![])]);
+    for transactions in [0_u32, 2] {
+        let mut content = content.clone();
+        content[0x60..0x64].copy_from_slice(&transactions.to_le_bytes());
+        assert!(matches!(
+            read(&content),
+            Err(OneNoteError::Malformed("the transaction log is incomplete"))
+        ));
+    }
+}
+
+#[test]
+fn lists_that_disagree_with_the_transaction_log_skip_their_page() {
+    let edited = Item::Edited {
+        old: "Committed",
+        new: "Never committed",
+    };
+    let content = section(&[page("Plan", vec![edited]), page("Good", vec![])]);
+    let (entry, list) = revision_list(&content);
+    let footer = list
+        + content[list..]
+            .windows(8)
+            .position(|window| window == 0x8BC2_15C3_8233_BA4B_u64.to_le_bytes())
+            .unwrap();
+    for (at, value, reason) in [
+        (entry, 0xFFFF_u32, "the transaction log does not list a file node list"),
+        (entry + 4, 11, "a file node list holds fewer nodes than were committed"),
+        (footer, 0, "a file node list fragment has a wrong footer"),
+    ] {
+        let mut damaged = content.clone();
+        damaged[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        let section = read(&damaged).unwrap();
+        assert_eq!(section.pages.len(), 1);
+        assert_eq!(section.pages[0].title.as_deref(), Some("Good"));
+        assert_eq!(section.warnings, [format!("Skipped page 1: {reason}")]);
+    }
+}
+
+#[test]
+fn an_unreadable_title_is_reported() {
+    for title in [0x7FFF_FF01, 99, 5] {
+        let content = section_with_objects(vec![
+            object(1, 0x0006_0037, &[(0x1C1F, Value::Objects(vec![3]))]),
+            object(3, 0x0006_000B, &[(0x1D5F, Value::Objects(vec![title]))]),
+            ObjectSpec::without_data(5, 0),
+        ]);
+        let section = read(&content).unwrap();
+        assert_eq!(section.pages[0].title, None);
+        assert_eq!(section.warnings.len(), 1, "{title}");
+    }
 }
 
 #[test]
@@ -200,6 +262,18 @@ fn hyperlink_fields_keep_the_visible_text_and_the_target() {
     let page = &read(&content).unwrap().pages[0];
     assert_eq!(page.blocks, [paragraph("See the guide\nnow")]);
     assert_eq!(page.links, ["https://example.org/a"]);
+}
+
+#[test]
+fn text_after_other_field_starts_stays_visible() {
+    for (text, visible) in [
+        ("a\u{FDDF}HYPER b", "aHYPER b"),
+        ("a\u{FDDF}HYPERLINK \"open", "aHYPERLINK \"open"),
+        ("a\u{FDDF}\u{FDDF}HYPERLINK \"u\"b", "ab"),
+    ] {
+        let content = section(&[page("Links", vec![Item::Text(text)])]);
+        assert_eq!(read(&content).unwrap().pages[0].blocks, [paragraph(visible)]);
+    }
 }
 
 #[test]

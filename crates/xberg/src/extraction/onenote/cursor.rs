@@ -15,7 +15,8 @@ impl ObjectId {
         value: 0,
     };
 
-    /// Stands for a reference the file does not define, so that a lookup reports it.
+    /// Stands for a reference the file does not define. A file can hold the same bytes, so lookups
+    /// refuse it before they search.
     pub(super) const UNRESOLVED: Self = Self {
         guid: [0xFF; 16],
         value: u32::MAX,

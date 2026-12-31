@@ -16,6 +16,7 @@ use std::rc::Rc;
 const TRANSACTION_COUNT_OFFSET: usize = 0x60;
 const TRANSACTION_LOG_OFFSET: usize = 0xA0;
 const FRAGMENT_MAGIC: u64 = 0xA456_7AB1_F5F7_F4C4;
+const FRAGMENT_FOOTER: u64 = 0x8BC2_15C3_8233_BA4B;
 /// `nextFragment` and `nFooter`.
 const FRAGMENT_TRAILER_LEN: usize = 20;
 const CHUNK_REFERENCE_LEN: usize = 12;
@@ -288,7 +289,7 @@ impl<'a> DesktopStore<'a> {
         let mut next = Some(list);
         let mut sequence = 0;
         let mut identity = None;
-        let mut left = u32::MAX;
+        let mut left = 0;
         while let Some(chunk) = next {
             budget.step()?;
             let bytes = self.bytes(chunk)?;
@@ -303,6 +304,11 @@ impl<'a> DesktopStore<'a> {
                     "a file node list fragment has a wrong signature",
                 ));
             }
+            let mut trailer = Cursor::new(trailer);
+            let following = read_file_chunk(&mut trailer)?;
+            if trailer.u64()? != FRAGMENT_FOOTER {
+                return Err(OneNoteError::Malformed("a file node list fragment has a wrong footer"));
+            }
             let list_id = body.u32()?;
             // The sequence number rises along the chain, so a chain that loops ends here.
             if *identity.get_or_insert(list_id) != list_id || body.u32()? != sequence {
@@ -311,7 +317,9 @@ impl<'a> DesktopStore<'a> {
                 ));
             }
             if sequence == 0 {
-                left = self.committed.get(&list_id).copied().unwrap_or(u32::MAX);
+                left = *self.committed.get(&list_id).ok_or(OneNoteError::Malformed(
+                    "the transaction log does not list a file node list",
+                ))?;
             }
             while left > 0 && body.remaining() >= 4 {
                 budget.step()?;
@@ -319,12 +327,13 @@ impl<'a> DesktopStore<'a> {
                 nodes.push(node);
                 left -= 1;
             }
-            next = if left == 0 {
-                None
-            } else {
-                read_file_chunk(&mut Cursor::new(trailer))?
-            };
+            next = following.filter(|_| left > 0);
             sequence += 1;
+        }
+        if left > 0 {
+            return Err(OneNoteError::Malformed(
+                "a file node list holds fewer nodes than were committed",
+            ));
         }
         Ok(nodes)
     }
@@ -360,6 +369,9 @@ impl<'a> DesktopStore<'a> {
                 }
             }
             next = read_file_chunk(&mut Cursor::new(reference))?;
+        }
+        if transactions == 0 || left > 0 {
+            return Err(OneNoteError::Malformed("the transaction log is incomplete"));
         }
         Ok(())
     }

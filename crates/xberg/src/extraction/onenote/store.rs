@@ -83,12 +83,13 @@ impl<'a> Object<'a> {
 pub(super) struct Space<'a> {
     content_root: Option<ObjectId>,
     pub(super) metadata_root: Option<ObjectId>,
+    /// Read through [`Space::object`], which reports references that lead nowhere.
     pub(super) objects: AHashMap<ObjectId, Object<'a>>,
 }
 
 impl<'a> Space<'a> {
     pub(super) fn object(&self, id: ObjectId) -> Result<&Object<'a>> {
-        match self.objects.get(&id) {
+        match self.objects.get(&id).filter(|_| id != ObjectId::UNRESOLVED) {
             Some(object) if object.kind == 0 => Err(INCOMPLETE),
             Some(object) => Ok(object),
             None => Err(OneNoteError::Malformed("a referenced object is missing")),
@@ -141,6 +142,9 @@ impl<'a> Store<'a> {
     }
 
     pub(super) fn space(&self, id: SpaceId, budget: &mut SecurityBudget) -> Result<Space<'a>> {
+        if id.space == ObjectId::UNRESOLVED {
+            return Err(OneNoteError::Malformed("a referenced object space is missing"));
+        }
         match self {
             Self::Desktop(store) => store.space(id, budget),
             Self::Package(store) => store.space(id, budget),
