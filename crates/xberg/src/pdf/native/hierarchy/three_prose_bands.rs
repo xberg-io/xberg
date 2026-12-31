@@ -102,9 +102,7 @@ fn prose_band(rows: &[Vec<&TextSpan>]) -> Option<Band> {
     };
     let starts = [opening[0], opening[middle], opening[right]];
     for part in [&opening[..middle], &opening[middle..right], &opening[right..]] {
-        if prose_line(part).is_none() {
-            return None;
-        }
+        prose_line(part)?;
     }
     let low = |row: &[&TextSpan]| {
         row.iter()

@@ -360,6 +360,73 @@ async fn scanned_pdf_tables_have_stable_document_ids_after_reconciliation() {
 }
 
 #[test]
+fn mixed_ocr_tables_share_ids_across_projections_without_renaming_native_continuations() {
+    use crate::types::{BoundingBox, Table};
+
+    let table = |page_number, cell: &str, id: &str, y0, y1| Table {
+        cells: vec![vec![cell.into()]],
+        page_number,
+        table_id: Some(id.into()),
+        bounding_box: Some(BoundingBox {
+            x0: 0.0,
+            y0,
+            x1: 50.0,
+            y1,
+        }),
+        ..Default::default()
+    };
+    let first = table(1, "Repeated scan", "table-1", 10.0, 20.0);
+    let second = table(2, "Repeated scan", "table-1", 10.0, 20.0);
+    let head = table(2, "Native head", "table-2", 40.0, 50.0);
+    let tail = table(3, "Native tail", "table-2", 40.0, 50.0);
+    let superseded = table(1, "Native shadow", "table-1", 10.0, 20.0);
+    let represented = |tables: &[Table]| {
+        let mut doc = InternalDocument::new("application/pdf");
+        for table in tables {
+            let table_index = doc.push_table(table.clone());
+            doc.push_element(
+                InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(table.page_number),
+            );
+        }
+        doc
+    };
+
+    let mut state = state(ExtractionMethod::Mixed);
+    state.tables = vec![superseded, head.clone(), tail.clone()];
+    state.native_document = Some(represented(&state.tables));
+    let texts = vec!["First scan".into(), "Second scan".into(), "Native tail".into()];
+    state.page_contents = Some(native_finalize::page_contents_from_texts(&texts));
+    state.routing.results_map = Some(ahash::AHashMap::from([(1, texts[0].clone()), (2, texts[1].clone())]));
+    state.routing.structured_pages = Some(ahash::AHashMap::from([
+        (2, represented(std::slice::from_ref(&second))),
+        (1, represented(std::slice::from_ref(&first))),
+    ]));
+
+    let pages = assign_page_tables(&mut state).expect("all three pages were requested");
+    let selection = select_document(&mut state, "application/pdf", &ExtractionConfig::default(), &[]);
+    let mut numbered = second;
+    numbered.table_id = Some("table-3".into());
+    let expected = vec![first, head, numbered, tail];
+    let actual = pages
+        .iter()
+        .flat_map(|page| page.tables.iter().map(|table| table.as_ref()))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+    assert_eq!(selection.doc.tables, expected);
+
+    let owned_tables = selection.doc.elements.iter().filter_map(|element| match element.kind {
+        ElementKind::Table { table_index } => selection.doc.tables.get(table_index as usize),
+        _ => None,
+    });
+    let ocr_ids = owned_tables
+        .filter(|table| table.cells[0][0] == "Repeated scan")
+        .map(|table| table.table_id.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(ocr_ids, [Some("table-1"), Some("table-3")]);
+}
+
+#[test]
 fn whole_document_ocr_table_ids_reserve_native_continuations_and_follow_reading_order() {
     use crate::types::Table;
 

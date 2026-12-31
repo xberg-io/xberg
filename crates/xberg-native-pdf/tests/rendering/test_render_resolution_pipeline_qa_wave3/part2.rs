@@ -363,19 +363,16 @@ fn qa_image_mask_multiply_blend_mode_paints_against_white() {
 /// indirect Type 4 function (object 6) whose `Domain` accommodates a
 /// variable number of inputs (used for DeviceN). The Separation /
 /// DeviceN colour space is set via `resources_extra`.
-// test helper: every parameter is a distinct, independently varied piece of the
-// hand-built PDF; grouping them would only rename the same positional list. ~keep
-#[allow(clippy::too_many_arguments)]
 fn build_pdf_image_mask_with_devicen_type4(
     content_ops: &str,
     resources_extra: &str,
-    width: u32,
-    height: u32,
+    dimensions: (u32, u32),
     mask_data: &[u8],
     type4_program: &str,
     range_array: &str,
     domain_pairs: &[i32],
 ) -> Vec<u8> {
+    let (width, height) = dimensions;
     let mut buf: Vec<u8> = Vec::new();
     buf.extend_from_slice(b"%PDF-1.4\n");
     let cat_off = buf.len();
@@ -517,8 +514,7 @@ fn qa_image_mask_devicen_multi_colorant_type4_capability() {
     let bytes = build_pdf_image_mask_with_devicen_type4(
         content,
         resources,
-        8,
-        8,
+        (8, 8),
         &mask,
         type4,
         "[0 1 0 1 0 1 0 1]",
@@ -546,7 +542,7 @@ fn qa_image_mask_separation_all_colorant_pipeline_paints_type4_output() {
     let resources = "/ColorSpace << /All_CS [/Separation /All /DeviceCMYK 6 0 R] >>";
 
     let bytes =
-        build_pdf_image_mask_with_devicen_type4(content, resources, 8, 8, &mask, type4, "[0 1 0 1 0 1 0 1]", &[0, 1]);
+        build_pdf_image_mask_with_devicen_type4(content, resources, (8, 8), &mask, type4, "[0 1 0 1 0 1 0 1]", &[0, 1]);
     let doc = PdfDocument::from_bytes(bytes).expect("PDF parses");
     let on = render_with_pipeline(&doc, true);
     let (r_on, g_on, b_on, _a) = center_pixel(&on);
@@ -571,7 +567,7 @@ fn qa_image_mask_separation_none_colorant_paints_zero_ink() {
     let resources = "/ColorSpace << /None_CS [/Separation /None /DeviceCMYK 6 0 R] >>";
 
     let bytes =
-        build_pdf_image_mask_with_devicen_type4(content, resources, 8, 8, &mask, type4, "[0 1 0 1 0 1 0 1]", &[0, 1]);
+        build_pdf_image_mask_with_devicen_type4(content, resources, (8, 8), &mask, type4, "[0 1 0 1 0 1 0 1]", &[0, 1]);
     let doc = PdfDocument::from_bytes(bytes).expect("PDF parses");
     let on = render_with_pipeline(&doc, true);
     let on_ink = count_ink_pixels(&on, 0, 0, 100, 100);

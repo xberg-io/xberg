@@ -82,17 +82,21 @@ fn unicode_route(text: &str, paint_missing_glyphs: bool) -> impl Fn(&mut Pixmap,
                     paint: &glyph_paint(gs),
                     clip: None,
                 },
-                &text,
-                text.as_bytes(),
-                None,
+                UnicodeGlyphRun {
+                    text: &text,
+                    bytes: text.as_bytes(),
+                    font_info: None,
+                    pdf_font_name: "synthetic",
+                    allow_fallback: false,
+                    paint_missing_glyphs,
+                },
                 None,
                 dejavu(),
                 0,
-                base(),
-                gs,
-                "synthetic",
-                false,
-                paint_missing_glyphs,
+                GlyphPlacement {
+                    base_transform: base(),
+                    gs,
+                },
             )
             .unwrap()
     }
@@ -136,8 +140,10 @@ fn cid_direct_route_applies_horizontal_scaling() {
                 &font,
                 &font_bytes,
                 0,
-                base(),
-                gs,
+                GlyphPlacement {
+                    base_transform: base(),
+                    gs,
+                },
             )
             .unwrap()
     });

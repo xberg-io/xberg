@@ -15,7 +15,7 @@
 
 Point Xberg at anything — a PDF, a scanned image, a spreadsheet, an audio file, a URL, a whole archive, or a source tree — and get back clean text, tables, metadata, and structured data. One engine handles format detection, reading, OCR, and extraction, so you never stitch a pipeline together from a dozen libraries.
 
-**136 formats · 167 file extensions** · **461 upstream tree-sitter grammars** · **15 language bindings** · **6 output formats** · OCR · transcription · embeddings
+**137 formats · 168 file extensions** · **587 upstream tree-sitter grammars** · **15 language bindings** · **6 output formats** · OCR · transcription · embeddings
 
 The fastest, most precise open-source document and PDF-to-Markdown engine — [see the benchmarks](https://xberg.io/benchmarks).
 
@@ -55,9 +55,9 @@ Point Xberg at anything — a PDF, a spreadsheet, a scanned image, an audio file
 
 | Capability | What you get |
 |---|---|
-| **136 document formats** | PDFs, Office, images, HTML, email, e-books, scientific publications, and structured data across 167 file extensions, with intelligent MIME detection and bounded extraction controls. |
+| **137 document formats** | PDFs, Office, images, HTML, email, e-books, scientific publications, and structured data across 168 file extensions, with intelligent MIME detection and bounded extraction controls. |
 | **URLs & the web** | Point Xberg at an `http(s)` URL — it fetches and extracts a single document, or crawls and follows links (Auto / Document / Crawl modes via the [crawlberg](https://github.com/xberg-io/crawlberg) engine). *Requires the `url-ingestion` feature.* |
-| **Audio & video transcription** | Speech-to-text from MP3, M4A, WAV, Ogg, WebM, MPEG, and MP4 tracks via Whisper ONNX (tiny → large-v3). *Requires the `transcription` feature.* |
+| **Audio & video transcription** | Speech-to-text from MP3, M4A, WAV, FLAC, Ogg, WebM, MPEG, and MP4 tracks via Whisper ONNX (tiny → large-v3). *Requires the `transcription` feature.* |
 | **Archives, traversed** | List and **recursively** extract nested `.zip`, `.tar`, `.gz`, `.7z` — documents inside documents — guarded by zip-bomb, compression-ratio, and nesting-depth limits. |
 | **OCR on demand** | Tesseract, PaddleOCR, Candle, or VLM backends — fallback chains, confidence scores, language auto-detection, extensible via plugins. |
 | **Layout & tables** | ML layout models (PP-DocLayout-V3, RT-DETR) and table structure (TATR, SLANet) reconstruct reading order and cell grids for clean Markdown. |
@@ -450,9 +450,9 @@ Common use cases — see [Quick start guide](https://docs.xberg.io/getting-start
 <details>
 <summary><strong>Full feature list</strong></summary>
 
-### Supported File Formats (136 formats · 167 file extensions · 68 MIME aliases)
+### Supported File Formats (137 formats · 168 file extensions · 69 MIME aliases)
 
-136 formats across 167 unique file extensions, with 68 compatibility MIME aliases, intelligent format detection, and comprehensive metadata extraction.
+The Xberg engine registry lists 137 formats across 168 unique file extensions with 69 compatibility MIME aliases. Extractor availability depends on the target and enabled Cargo features.
 
 #### Office Documents
 
@@ -480,7 +480,7 @@ Common use cases — see [Quick start guide](https://docs.xberg.io/getting-start
 
 | Category | Formats | Features |
 |----------|---------|----------|
-| **Audio** | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription |
+| **Audio** | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription |
 | **MP4 audio track** | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | Audio-track transcription only |
 | **MPEG audio track** | `.mpeg`, `.mpg`, `.mpe` | Audio-track transcription only |
 | **WebM audio track** | `.webm` | Audio-track transcription only |
@@ -511,7 +511,7 @@ Common use cases — see [Quick start guide](https://docs.xberg.io/getting-start
 
 ### Code Intelligence
 
-Extract source-code structure via tree-sitter-language-pack, which provides 461 grammars for programming languages, markup, and data formats:
+Extract source-code structure via tree-sitter-language-pack, which provides 587 grammars for programming languages, markup, and data formats:
 
 | Feature | Description |
 |---------|-------------|
@@ -675,7 +675,7 @@ Join our [Discord community](https://discord.gg/xt9WY3GnKR) for questions and di
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 136 formats (167 file extensions), with OCR, transcription, and code intelligence. MIT.
+- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 137 formats (168 file extensions), with OCR, transcription, and code intelligence. MIT.
 - [Xberg Pro](https://pro.xberg.io) — a complete self-hosted content-intelligence backend in a single container. Commercial.
 - [Xberg Enterprise](https://pro.xberg.io) — the distributed, governed content-intelligence platform, scaled on Kubernetes with team governance and support. Commercial.
 - [crawlberg](https://github.com/xberg-io/crawlberg) — web crawling and scraping with HTML→Markdown and headless-Chrome fallback.

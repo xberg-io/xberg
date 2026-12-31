@@ -1712,6 +1712,22 @@ crate-root re-exports and the modules `content`, `diagnostics`, `document`, `ele
 - the internal `recovery_tally` module and its re-export from `extractors`.
 - `PdfDocument::open_with_config`.
 
+**Image placement.** Pass the old bounding box, rotation in degrees, and matrix together as a `PdfImagePlacement`.
+Import it from `xberg_native_pdf::extractors::images`:
+
+```rust
+// Before
+let image = PdfImage::with_spatial(width, height, color_space, bits_per_component, data, bbox, rotation, matrix);
+
+// After
+use xberg_native_pdf::extractors::images::PdfImagePlacement;
+
+let placement = PdfImagePlacement { bbox, rotation_degrees: rotation, matrix };
+let image = PdfImage::with_spatial(width, height, color_space, bits_per_component, data, placement);
+```
+
+`PdfImage::with_bbox` still accepts the bounding box alone and uses zero rotation and the identity matrix.
+
 **Resource limits.** The `parser_config` module and `set_max_ops_per_stream` are replaced by `ResourceLimits`, which
 you set for each document when you open it:
 

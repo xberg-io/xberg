@@ -404,6 +404,17 @@ fn a_page_with_body_text_beside_outlines_is_a_sparse_body_page() {
 }
 
 #[test]
+fn row_matching_of_rendered_outlines_beside_native_body_checks_fewer_rows() {
+    let body = "Body line";
+    let content = text_at(600, body) + &outlined_rows_ops();
+    let ink = uncovered::with_page_work_comparison(|| ink_of(&content));
+    assert!(
+        sends(ink, nonspace_count(body)),
+        "the rendered raster contains uncovered text rows"
+    );
+}
+
+#[test]
 fn a_page_of_body_text_alone_is_not_sent() {
     let body = "Sheet title of the drawing set number twelve";
     assert!(!is_sent(&text_at(600, body), body));

@@ -5,6 +5,8 @@ use super::PdfDocumentOrigin;
 #[cfg(all(feature = "layout-detection", feature = "ocr-pipeline"))]
 use super::layout_rasters_read_after_routing;
 #[cfg(feature = "ocr-pipeline")]
+use super::mixed_tables::replaced_in_mixed_document;
+#[cfg(feature = "ocr-pipeline")]
 use super::native_routing::OcrRoutingState;
 use super::page_model::{MarkdownLayout, NativeExtraction};
 #[cfg(ocr_native)]
@@ -678,28 +680,16 @@ fn apply_annotation_fallback(
 fn assign_page_tables(state: &mut PageContentState) -> Option<Vec<crate::types::PageContent>> {
     #[cfg(feature = "ocr-pipeline")]
     if state.extraction_method == ExtractionMethod::Mixed
-        && let Some(ref accepted_pages) = state.routing.structured_pages
+        && let Some(accepted_pages) = state.routing.structured_pages.as_mut()
     {
-        merge_mixed_ocr_tables(&mut state.tables, accepted_pages);
-    }
-
-    // Mixed OCR tables are numbered from one on their own page. Restore that after the page tables
-    // have been merged and deduplicated, so a layout table and a backend table on one page do
-    // not leave the survivor with `table-2`. ~keep
-    #[cfg(feature = "ocr-pipeline")]
-    if state.extraction_method == ExtractionMethod::Mixed {
-        let mut per_page: ahash::AHashMap<u32, usize> = ahash::AHashMap::new();
-        let ocr_pages = state.routing.structured_pages.as_ref();
-        for table in &mut state.tables {
-            if table.table_id.is_none() {
-                continue;
-            }
-            if ocr_pages.is_some_and(|pages| pages.contains_key(&table.page_number)) {
-                let next = per_page.entry(table.page_number).or_default();
-                *next += 1;
-                table.table_id = Some(format!("table-{next}"));
-            }
-        }
+        let retained_document_ids = state
+            .native_document
+            .iter()
+            .flat_map(|document| &document.tables)
+            .filter(|table| !replaced_in_mixed_document(table, state.routing.results_map.as_ref(), accepted_pages))
+            .filter_map(|table| table.table_id.as_deref())
+            .collect();
+        merge_mixed_ocr_tables(&mut state.tables, accepted_pages, retained_document_ids);
     }
 
     assign_tables_and_images_to_pages(

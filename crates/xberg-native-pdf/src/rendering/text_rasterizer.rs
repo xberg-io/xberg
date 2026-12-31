@@ -830,6 +830,21 @@ pub(super) struct TextPaintContext<'a> {
     pub(super) fonts: &'a HashMap<String, Arc<crate::fonts::FontInfo>>,
 }
 
+#[derive(Clone, Copy)]
+struct GlyphPlacement<'a> {
+    base_transform: Transform,
+    gs: &'a GraphicsState,
+}
+
+struct UnicodeGlyphRun<'a> {
+    text: &'a str,
+    bytes: &'a [u8],
+    font_info: Option<&'a crate::fonts::FontInfo>,
+    pdf_font_name: &'a str,
+    allow_fallback: bool,
+    paint_missing_glyphs: bool,
+}
+
 type GlyphVisitor<'a> = dyn FnMut(&tiny_skia::Path, Transform, Transform) + 'a;
 
 enum GlyphTarget<'a> {
@@ -1089,6 +1104,8 @@ impl TextRasterizer {
             None
         };
 
+        let placement = GlyphPlacement { base_transform, gs };
+
         // Convert raw PDF bytes to Unicode string using font encoding.
         // `decode_drops` is reported at the shaping call sites below, never
         // here: routing hasn't happened yet, and the CID-direct / CJK-
@@ -1149,7 +1166,7 @@ impl TextRasterizer {
                 let (is_byte_indexed, has_unicode_cmap) = classify_embedded_font(embedded);
                 if info.subtype != "Type0" && is_byte_indexed {
                     tracing::trace!("Using embedded PDF font with byte-indexed cmap (simple TrueType subset)");
-                    return self.render_cid_direct(target, text, info, embedded, 0, base_transform, gs);
+                    return self.render_cid_direct(target, text, info, embedded, 0, placement);
                 }
 
                 let cid_truetype = info.subtype == "Type0"
@@ -1270,6 +1287,14 @@ impl TextRasterizer {
             use_cid_to_gid,
         }) = raster_font
         {
+            let unicode_run = UnicodeGlyphRun {
+                text: &unicode_text,
+                bytes: text,
+                font_info: font_info.as_deref(),
+                pdf_font_name,
+                allow_fallback: true,
+                paint_missing_glyphs: using_bundled_latin,
+            };
             if use_cid_to_gid {
                 // Direct CIDToGIDMap/CFF rendering — bypass harfrust, use `OutlineFace`
                 // (skrifa) for glyph outlines ~keep
@@ -1279,8 +1304,7 @@ impl TextRasterizer {
                     font_info.as_deref().unwrap(),
                     &font_data,
                     index,
-                    base_transform,
-                    gs,
+                    placement,
                 ) {
                     Ok(advance) => return Ok(advance),
                     Err(error) => {
@@ -1295,17 +1319,15 @@ impl TextRasterizer {
                             }
                             return self.render_unicode_text(
                                 target,
-                                &unicode_text,
-                                text,
-                                font_info.as_deref(),
+                                UnicodeGlyphRun {
+                                    allow_fallback: false,
+                                    paint_missing_glyphs: false,
+                                    ..unicode_run
+                                },
                                 Some(fb_id),
                                 fallback_data,
                                 fallback_idx,
-                                base_transform,
-                                gs,
-                                pdf_font_name,
-                                false,
-                                false,
+                                placement,
                             );
                         }
                     }
@@ -1314,20 +1336,7 @@ impl TextRasterizer {
             if let Some(ref info) = font_info {
                 self.report_omitted_drops(&decode_drops, info, gs);
             }
-            Ok(self.render_unicode_text(
-                target,
-                &unicode_text,
-                text,
-                font_info.as_deref(),
-                font_id,
-                font_data,
-                index,
-                base_transform,
-                gs,
-                pdf_font_name,
-                true,
-                using_bundled_latin,
-            )?)
+            Ok(self.render_unicode_text(target, unicode_run, font_id, font_data, index, placement)?)
         } else {
             let font_name = font_info.as_ref().map(|i| i.base_font.as_str()).unwrap_or("unknown");
             Self::warn_font_not_found(font_name);
@@ -1634,18 +1643,21 @@ impl TextRasterizer {
     fn render_unicode_text(
         &self,
         target: &mut GlyphTarget<'_>,
-        text: &str,
-        bytes: &[u8],
-        font_info: Option<&crate::fonts::FontInfo>,
+        run: UnicodeGlyphRun<'_>,
         font_id: Option<fontdb::ID>,
         font_data: Arc<Vec<u8>>,
         index: u32,
-        base_transform: Transform,
-        gs: &GraphicsState,
-        pdf_font_name: &str,
-        allow_fallback: bool,
-        paint_missing_glyphs: bool,
+        placement: GlyphPlacement<'_>,
     ) -> Result<f32> {
+        let UnicodeGlyphRun {
+            text,
+            bytes,
+            font_info,
+            pdf_font_name,
+            allow_fallback,
+            paint_missing_glyphs,
+        } = run;
+        let GlyphPlacement { base_transform, gs } = placement;
         let font_size = gs.font_size;
         let h_scale = gs.horizontal_scaling / 100.0;
 
@@ -1682,17 +1694,15 @@ impl TextRasterizer {
                     if let Some((fb_id, fallback_data, fallback_index)) = self.load_font_data(pdf_font_name) {
                         return self.render_unicode_text(
                             target,
-                            text,
-                            bytes,
-                            font_info,
+                            UnicodeGlyphRun {
+                                allow_fallback: false,
+                                paint_missing_glyphs: false,
+                                ..run
+                            },
                             Some(fb_id),
                             fallback_data,
                             fallback_index,
-                            base_transform,
-                            gs,
-                            pdf_font_name,
-                            false,
-                            false,
+                            placement,
                         );
                     }
                 }
@@ -2077,9 +2087,9 @@ impl TextRasterizer {
         font_info: &crate::fonts::FontInfo,
         font_data: &[u8],
         index: u32,
-        base_transform: Transform,
-        gs: &GraphicsState,
+        placement: GlyphPlacement<'_>,
     ) -> Result<f32> {
+        let GlyphPlacement { base_transform, gs } = placement;
         let font_bytes = outlineable_font_bytes(font_data, index);
         let face = OutlineFace::new(&font_bytes, index)
             .ok_or_else(|| Error::InvalidPdf("Failed to parse embedded font".to_string()))?;
@@ -2711,17 +2721,21 @@ mod tests {
             rasterizer
                 .render_unicode_text(
                     &mut target,
-                    text,
-                    text.as_bytes(),
-                    None,
+                    UnicodeGlyphRun {
+                        text,
+                        bytes: text.as_bytes(),
+                        font_info: None,
+                        pdf_font_name: "synthetic",
+                        allow_fallback: false,
+                        paint_missing_glyphs: false,
+                    },
                     None,
                     Arc::new(font),
                     0,
-                    Transform::from_scale(1.0, -1.0).post_translate(8.0, 64.0),
-                    &gs,
-                    "synthetic",
-                    false,
-                    false,
+                    GlyphPlacement {
+                        base_transform: Transform::from_scale(1.0, -1.0).post_translate(8.0, 64.0),
+                        gs: &gs,
+                    },
                 )
                 .unwrap();
         });
@@ -3317,17 +3331,21 @@ mod tests {
             let advance = rasterizer
                 .render_unicode_text(
                     &mut target,
-                    " ",
-                    bytes,
-                    Some(&font),
+                    UnicodeGlyphRun {
+                        text: " ",
+                        bytes,
+                        font_info: Some(&font),
+                        pdf_font_name: "synthetic",
+                        allow_fallback: false,
+                        paint_missing_glyphs: false,
+                    },
                     None,
                     Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
                     0,
-                    Transform::identity(),
-                    &gs,
-                    "synthetic",
-                    false,
-                    false,
+                    GlyphPlacement {
+                        base_transform: Transform::identity(),
+                        gs: &gs,
+                    },
                 )
                 .unwrap();
             assert!((advance - expected).abs() < 0.01, "{bytes:02X?}: {advance}");
@@ -3360,17 +3378,21 @@ mod tests {
         let advance = rasterizer
             .render_unicode_text(
                 &mut target,
-                "AB ",
-                &[0x41, 0x20],
-                Some(&font),
+                UnicodeGlyphRun {
+                    text: "AB ",
+                    bytes: &[0x41, 0x20],
+                    font_info: Some(&font),
+                    pdf_font_name: "synthetic",
+                    allow_fallback: false,
+                    paint_missing_glyphs: false,
+                },
                 None,
                 Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
                 0,
-                Transform::identity(),
-                &gs,
-                "synthetic",
-                false,
-                false,
+                GlyphPlacement {
+                    base_transform: Transform::identity(),
+                    gs: &gs,
+                },
             )
             .unwrap();
         assert!((advance - 58.0).abs() < 0.01, "{advance}");
@@ -3401,17 +3423,21 @@ mod tests {
         let advance = rasterizer
             .render_unicode_text(
                 &mut target,
-                "A  ",
-                &[0x41, 0x20],
-                Some(&font),
+                UnicodeGlyphRun {
+                    text: "A  ",
+                    bytes: &[0x41, 0x20],
+                    font_info: Some(&font),
+                    pdf_font_name: "synthetic",
+                    allow_fallback: false,
+                    paint_missing_glyphs: false,
+                },
                 None,
                 Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
                 0,
-                Transform::identity(),
-                &gs,
-                "synthetic",
-                false,
-                false,
+                GlyphPlacement {
+                    base_transform: Transform::identity(),
+                    gs: &gs,
+                },
             )
             .unwrap();
         assert!((advance - 58.0).abs() < 0.01, "{advance}");
@@ -3441,17 +3467,21 @@ mod tests {
         let advance = rasterizer
             .render_unicode_text(
                 &mut target,
-                "A",
-                &[0x20],
-                Some(&font),
+                UnicodeGlyphRun {
+                    text: "A",
+                    bytes: &[0x20],
+                    font_info: Some(&font),
+                    pdf_font_name: "synthetic",
+                    allow_fallback: false,
+                    paint_missing_glyphs: false,
+                },
                 None,
                 Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec()),
                 0,
-                Transform::identity(),
-                &gs,
-                "synthetic",
-                false,
-                false,
+                GlyphPlacement {
+                    base_transform: Transform::identity(),
+                    gs: &gs,
+                },
             )
             .unwrap();
         assert!((advance - 34.0).abs() < 0.01, "{advance}");
@@ -3534,7 +3564,17 @@ mod tests {
         };
         let mut target = GlyphTarget::Visit(&mut visit);
         rasterizer
-            .render_cid_direct(&mut target, bytes, font, DEJAVU_SANS, 0, Transform::identity(), &gs)
+            .render_cid_direct(
+                &mut target,
+                bytes,
+                font,
+                DEJAVU_SANS,
+                0,
+                GlyphPlacement {
+                    base_transform: Transform::identity(),
+                    gs: &gs,
+                },
+            )
             .expect("render");
         bounds
     }
