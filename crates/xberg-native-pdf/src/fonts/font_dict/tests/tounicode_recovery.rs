@@ -364,6 +364,69 @@ fn test_fix_b_control_char_filter_returns_fffd() {
     );
 }
 
+#[test]
+fn should_decode_a_c0_label_for_an_embedded_blank_glyph_as_space() {
+    use crate::fonts::bundled::DEJAVU_SANS;
+
+    let face = FontRef::new(DEJAVU_SANS).expect("bundled DejaVu Sans is a TrueType font");
+    let charmap = face.charmap();
+    let blank = charmap.map('\u{2002}').expect("en-space glyph");
+    let visible = charmap.map('A').expect("visible glyph");
+    let metrics = face.glyph_metrics(Size::unscaled(), LocationRef::default());
+    let blank_bounds = metrics.bounds(blank).expect("valid en-space glyph");
+    assert_eq!(blank_bounds.x_min, blank_bounds.x_max);
+    assert_eq!(blank_bounds.y_min, blank_bounds.y_max);
+    assert!(metrics.advance_width(blank).is_some_and(|width| width > 0.0));
+    let visible_bounds = metrics.bounds(visible).expect("valid visible glyph");
+    assert!(visible_bounds.x_max > visible_bounds.x_min && visible_bounds.y_max > visible_bounds.y_min);
+
+    // CID 1 and CID 2 use the same en-space GID, with different ToUnicode labels.
+    // CID 3 uses a visible GID with the same C0 label as CID 1. ~keep
+    let blank = u16::try_from(blank.to_u32()).expect("en-space GID fits CIDToGIDMap");
+    let visible = u16::try_from(visible.to_u32()).expect("visible GID fits CIDToGIDMap");
+    assert!(blank > 3, "the en-space GID lies outside the explicit CID map");
+    let cmap = format!(
+        "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n4 beginbfchar\n\
+        <0001> <0007>\n<0002> <0020>\n<0003> <0007>\n<{blank:04X}> <0007>\nendbfchar"
+    );
+    let csi = CIDSystemInfo {
+        registry: "Adobe".to_string(),
+        ordering: "Identity".to_string(),
+        supplement: 0,
+    };
+    let mut font = make_type0_font(Some(cmap.into_bytes()), "Identity-H", Some(csi));
+    font.base_font = "DejaVuSans".to_string();
+    font.cid_font_type = Some("CIDFontType2".to_string());
+    font.embedded_font_data = Some(Arc::new(DEJAVU_SANS.to_vec()));
+    font.is_truetype_font = true;
+    font.cid_to_gid_map = Some(CIDToGIDMap::Explicit(vec![0, blank, blank, visible]));
+
+    assert_eq!(font.char_to_unicode(2).as_deref(), Some(" "));
+    assert_eq!(font.char_to_unicode(3).as_deref(), Some("\u{FFFD}"));
+    assert_eq!(font.char_to_unicode(u32::from(blank)).as_deref(), Some("\u{FFFD}"));
+    let decoded_blank = font.char_to_unicode(1);
+    assert!(
+        matches!(decoded_blank.as_deref(), Some(" " | "\u{2002}")),
+        "the en-space glyph supplies a word boundary, got {decoded_blank:?}",
+    );
+
+    // A cached map from another font cannot prove an embedded space here. Its GID is different
+    // from the glyph this program maps to U+0020. ~keep
+    assert_ne!(charmap.map(' '), Some(GlyphId::from(blank)));
+    let mut synthetic = truetype_program_with_cmap(0x20, blank);
+    let unrelated = TrueTypeCMap::from_font_data(&synthetic).expect("Unicode cmap from another font");
+    font.set_truetype_cmap(Some(unrelated));
+    assert_eq!(font.char_to_unicode(1).as_deref(), Some("\u{FFFD}"));
+
+    // Relabel the synthetic cmap's first encoding record as Macintosh Roman. ~keep
+    synthetic[32..36].copy_from_slice(&[0, 1, 0, 0]);
+    let legacy = TrueTypeCMap::from_font_data(&synthetic).expect("legacy-only cmap");
+    assert!(!legacy.is_unicode());
+    assert_eq!(legacy.get_unicode(blank), Some(' '));
+    font.set_truetype_cmap(Some(legacy));
+    assert_eq!(font.char_to_unicode(1).as_deref(), Some("\u{FFFD}"));
+}
+
 /// With a present-but-incomplete `/ToUnicode` on an Identity-H Type0 font, a
 /// drawn CID absent from it has no Unicode anywhere in the file, so it must
 /// decode to U+FFFD rather than a numeric *guess* — the CID read as a code
