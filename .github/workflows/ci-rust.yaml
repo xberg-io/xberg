@@ -57,3 +57,88 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  pdf-reconciliation-red:
+    name: Exact RED receipts for native OCR evidence and scanned table IDs
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5856-5988-exact-red'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-pdf-reconciliation-red-linux
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Setup mise
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - name: Require two positive controls and three exact assertion failures
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          features=pdf,ocr,layout-detection,tokio-runtime,bundle-tessdata-eng
+          args=(test --locked -p xberg --no-default-features --features "$features" --lib)
+          column=extractors::pdf::ocr::column_retry::tests
+          tables=extractors::pdf::reconcile::element_source_tests
+          passed=0
+          reproduced=0
+
+          control() {
+            local selector="$1" log="$RUNNER_TEMP/${1##*::}.log"
+            cargo "${args[@]}" "$selector" -- --exact 2>&1 | tee "$log"
+            grep -Fx 'running 1 test' "$log"
+            grep -Fx "test $selector ... ok" "$log"
+            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+            passed=$((passed + 1))
+          }
+
+          red() {
+            local selector="$1" left="$2" right="$3" log="$RUNNER_TEMP/${1##*::}.log"
+            local status=0
+            cargo "${args[@]}" "$selector" -- --exact >"$log" 2>&1 || status=$?
+            cat "$log"
+            test "$status" -eq 101
+            grep -Fx 'running 1 test' "$log"
+            grep -Fx "test $selector ... FAILED" "$log"
+            grep -F 'test result: FAILED. 0 passed; 1 failed; 0 ignored;' "$log"
+            grep -F "assertion \`left == right\` failed" "$log"
+            grep -F "left: $left" "$log"
+            grep -F "right: $right" "$log"
+            reproduced=$((reproduced + 1))
+          }
+
+          control "$column::column_retry_uses_the_native_receipt_and_keeps_legacy_float_dimensions"
+          control "$column::the_automatic_read_turns_the_raster_only_for_a_turned_baseline"
+
+          red "$column::column_retry_uses_the_native_baseline_receipt_before_public_mode_and_size" \
+            '[("native overrides public", 0, false), ("native omitted mode", 1, true), ("native omitted frame", 1, true)' \
+            '[("native overrides public", 1, true), ("native omitted mode", 0, false), ("native omitted frame", 0, false)'
+          red "$column::the_automatic_column_read_uses_the_native_baseline_rotation" 'None' 'Some(true)'
+
+          duplicate='[(1, Some("table-1"), [["Item", "Count"], ["Stand", "4"]]), (2, Some("table-1"), [["City", "Year", "Rate"], ["Cork", "2025", "30"]])]'
+          distinct='[(1, Some("table-1"), [["Item", "Count"], ["Stand", "4"]]), (2, Some("table-2"), [["City", "Year", "Rate"], ["Cork", "2025", "30"]])]'
+          red "$tables::scanned_pdf_tables_have_stable_document_ids_after_reconciliation" \
+            "($duplicate, $duplicate)" "($distinct, $distinct)"
+
+          test "$passed" -eq 2
+          test "$reproduced" -eq 3
+          echo "::notice::Controls passed: $passed. Intended assertion failures reproduced: $reproduced."
