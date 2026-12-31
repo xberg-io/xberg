@@ -1,59 +1,281 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  RUST_BACKTRACE: short
+  RUST_MIN_STACK: 16777216
+  MACOSX_DEPLOYMENT_TARGET: "15.0"
+  BUILD_PROFILE: "ci"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
-  execute:
+  chunking-scaling:
+    name: Chunking scaling guard
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6105-exact-receipts' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Verify the exact product, workflow-only delta and corpus checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=fc48b6c97c78309f7978559e3d1ba5d24d2fac26
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse 'HEAD^^{tree}')" = dd7ee77227067585924d747fbd38276c1a213ae6
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
+          echo "exact_product_parent=1 workflow_only_delta=1 corpus_gitlink_verified=1"
+
+      - name: Fetch test_documents fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-chunking-scaling
+          use-sccache: "true"
+
+      - name: Chunking pipeline tests (release)
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p xberg --no-default-features --features chunking \
+            --test chunking_pipeline --color never 2>&1 | tee "$RUNNER_TEMP/chunking-pipeline.log"
+          grep -qxF 'test optimality::real_documents_never_cut_inside_a_fitting_word ... ok' "$RUNNER_TEMP/chunking-pipeline.log"
+          grep -qxF 'test fixtures::required_real_corpus_refuses_a_missing_directory_after_reading_another - should panic ... ok' "$RUNNER_TEMP/chunking-pipeline.log"
+          grep -qxF 'test fixtures::required_real_corpus_refuses_an_unreadable_selected_document - should panic ... ok' "$RUNNER_TEMP/chunking-pipeline.log"
+          echo "chunking_corpus_witnesses=1 chunking_missing_input_controls=2"
+        shell: bash
+        env:
+          XBERG_REQUIRE_TEST_FIXTURES: "1"
+
+      - name: Chunking scaling bench smoke
+        run: cargo bench --locked -p xberg --no-default-features --features chunking --bench chunking_scaling -- --test
+        shell: bash
+
+  live-hf:
+    name: Live HF preset tests
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6105-exact-receipts' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Verify the exact product, workflow-only delta and corpus checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=fc48b6c97c78309f7978559e3d1ba5d24d2fac26
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse 'HEAD^^{tree}')" = dd7ee77227067585924d747fbd38276c1a213ae6
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
+          echo "exact_product_parent=1 workflow_only_delta=1 corpus_gitlink_verified=1"
+
+      - name: Free disk space
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      # The library test harness embeds fixtures with include_bytes!. ~keep
+      - name: Fetch test_documents fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-live-hf
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Cache HuggingFace fastembed models
+        uses: ./.github/actions/cache-hf-fastembed
+        with:
+          cache-key-suffix: retrieval-presets
+
+      - name: Run live HF retrieval preset tests
+        run: |
+          set -euo pipefail
+          unset XBERG_SKIP_LIVE_HF
+          required=(
+            bge_reranker_base_english_top_ranks_first
+            jina_reranker_v1_turbo_en_english_top_ranks_first
+            ettin_reranker_150m_english_top_ranks_first
+            bge_reranker_v2_m3_loads_via_additional_files
+            preset_and_custom_are_equivalent_for_same_repo
+            qwen3_reranker_generative_head_top_ranks_first
+            top_k_returns_only_top_scoring
+            fast_preset_embeds_384_dim
+            gte_modernbert_base_preset_embeds_768_dim
+            arctic_embed_m_v2_preset_embeds_768_dim_with_external_data
+            qwen3_embedding_0_6b_preset_embeds_1024_dim_last_token
+            opensearch_v3_distill_sparse_embeds
+            colbert_small_v1_preset_metadata_is_pinned
+            colbert_small_v1_multi_vector_embeds
+            colbert_small_v1_query_augmentation_pads_query_not_document
+            gte_moderncolbert_multi_vector_embeds
+            evicting_one_model_drops_it_and_a_fresh_call_loads_it_again
+            a_bound_of_one_keeps_only_the_most_recently_used_model
+            evicting_each_preset_drops_its_engine_and_reports_the_resident_set_size
+            evicting_a_static_model_drops_it_and_a_fresh_call_loads_it_again
+            evicting_a_reranker_drops_it_and_a_fresh_call_loads_it_again
+          )
+          # Live tests download real ONNX models from HuggingFace. HF can be slow or briefly
+          # unreachable, tripping the model-download watchdog. Give the watchdog generous headroom
+          # (well within the 45-min job budget) and retry the whole run so a transient HF hiccup
+          # self-heals -- models already fetched persist in the runner's HF cache across attempts,
+          # so a retry only re-downloads whatever failed and re-runs the (fast) test logic.
+          # Same 3-attempt / exponential-backoff shape as the setup-*-models download actions.
+          for attempt in 1 2 3; do
+            if [ $attempt -gt 1 ]; then
+              backoff=$((15 * 3 ** (attempt - 2)))
+              echo "::warning::live HF preset tests failed; retry attempt $attempt/3 after ${backoff}s backoff..."
+              sleep $backoff
+            fi
+
+            if cargo test --locked \
+              -p xberg \
+              --features "reranker,reranker-presets,embeddings,static-embeddings,sparse-embeddings,late-interaction,tokio-runtime" \
+              --test reranker_live \
+              --test embedding_preset_live \
+              --test sparse_embedding_preset_live \
+              --test late_interaction_preset_live \
+              --test engine_cache_live \
+              --color never -- --show-output 2>&1 | tee "$RUNNER_TEMP/live-retrieval.log"; then
+              missing=0
+              for name in "${required[@]}"; do
+                if ! grep -qxF "test $name ... ok" "$RUNNER_TEMP/live-retrieval.log"; then
+                  echo "::error::required live HF test did not pass: $name" >&2
+                  missing=1
+                fi
+              done
+              if [ "$missing" -eq 0 ]; then
+                echo "${#required[@]} required live HF tests passed"
+                exit 0
+              fi
+            fi
+          done
+
+          echo "::error::live HF preset tests failed after 3 attempts"
+          exit 1
+        shell: bash
+        env:
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          DYLD_FALLBACK_LIBRARY_PATH: ${{ env.DYLD_FALLBACK_LIBRARY_PATH || '' }}
+          RUST_LOG: warn
+          # Cold downloads of large ONNX models on a slow HF day exceed the 300s production default;
+          # raise the watchdog for CI only (still bounded well under the 45-min job timeout). ~keep
+          XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS: "900"
+
+      - name: Run the tests the unit legs skip
+        run: |
+          for attempt in 1 2 3; do
+            if [ $attempt -gt 1 ]; then
+              backoff=$((15 * 3 ** (attempt - 2)))
+              echo "::warning::skipped-test run failed; retry attempt $attempt/3 after ${backoff}s backoff..."
+              sleep $backoff
+            fi
+
+            if bash scripts/ci/rust/run-live-hf-skipped-tests.sh; then
+              exit 0
+            fi
+          done
+
+          echo "::error::the tests the unit legs skip failed after 3 attempts"
+          exit 1
+        shell: bash
+        env:
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          DYLD_FALLBACK_LIBRARY_PATH: ${{ env.DYLD_FALLBACK_LIBRARY_PATH || '' }}
+          RUST_LOG: warn
+          XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS: "900"
+
+      - name: Run tract/ORT parity tests
+        run: |
+          set -euo pipefail
+          # The tract backend's whole point is bit-close parity with ONNX Runtime. These tests
+          # download the PP-LCNet classifiers and the RT-DETR layout detector and run them
+          # through BOTH engines, asserting each output matches within a tight tolerance.
+          # XBERG_REQUIRE_TRACT_PARITY=1 turns a missing model into a hard
+          # failure so the suite can never pass by comparing nothing (locally, absent the env
+          # var and weights, it self-skips). The `tract` feature is only compiled here — the
+          # main unit-test job builds `full`, which does not include it — so this is the sole
+          # CI enforcement of the branch's core correctness claim. Same 3-attempt retry as above.
+          # inference::ort::optimized runs here too: its saved-graph bit-identity test needs the
+          # same layout models and the same hard failure when they are missing (ADR 0018).
+          for attempt in 1 2 3; do
+            if [ $attempt -gt 1 ]; then
+              backoff=$((15 * 3 ** (attempt - 2)))
+              echo "::warning::tract parity tests failed; retry attempt $attempt/3 after ${backoff}s backoff..."
+              sleep $backoff
+            fi
+
+            if cargo test --locked \
+              -p xberg \
+              --features "layout-detection,auto-rotate,tract" \
+              --lib \
+              --color never -- inference::tract inference::ort::optimized --show-output 2>&1 | tee "/tmp/tract-backend-attempt-${attempt}.log" \
+              && grep -qxF 'test inference::tract::tests::tract_matches_ort_on_cnn_classifiers ... ok' "/tmp/tract-backend-attempt-${attempt}.log" \
+              && grep -qxF 'test inference::tract::tests::tract_matches_ort_on_rtdetr_layout ... ok' "/tmp/tract-backend-attempt-${attempt}.log" \
+              && grep -qxF 'test inference::ort::optimized::tests::saved_layout_graphs_reproduce_online_outputs_bit_for_bit ... ok' "/tmp/tract-backend-attempt-${attempt}.log"; then
+              echo "3 required tract/ORT tests passed"
+              exit 0
+            fi
+          done
+
+          echo "::error::required classifier, RT-DETR or saved-graph parity test did not pass after 3 attempts"
+          exit 1
+        shell: bash
+        env:
+          XBERG_REQUIRE_TRACT_PARITY: "1"
+          LD_LIBRARY_PATH: ${{ env.LD_LIBRARY_PATH || '' }}
+          DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
+          DYLD_FALLBACK_LIBRARY_PATH: ${{ env.DYLD_FALLBACK_LIBRARY_PATH || '' }}
+          RUST_LOG: warn
+          XBERG_MODEL_DOWNLOAD_TIMEOUT_SECS: "900"
+
+  qualify-exact-receipts:
+    name: Require both execution jobs
+    if: ${{ always() }}
+    needs: [chunking-scaling, live-hf]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify both jobs completed
+        shell: bash
+        env:
+          CHUNKING_RESULT: ${{ needs.chunking-scaling.result }}
+          LIVE_HF_RESULT: ${{ needs.live-hf.result }}
+        run: |
+          set -euo pipefail
+          printf 'chunking_result=%s live_hf_including_tract_result=%s\n' "$CHUNKING_RESULT" "$LIVE_HF_RESULT"
+          test "$CHUNKING_RESULT" = success
+          test "$LIVE_HF_RESULT" = success
