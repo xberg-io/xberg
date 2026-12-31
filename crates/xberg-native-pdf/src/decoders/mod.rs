@@ -192,7 +192,8 @@ pub(crate) fn normalize_filter_name(name: &str) -> Result<&'static str> {
 struct CryptDecoder;
 
 impl StreamDecoder for CryptDecoder {
-    fn decode(&self, input: &[u8], _max_output_bytes: usize) -> Result<Vec<u8>> {
+    fn decode(&self, input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
+        check_output_cap(self.name(), input.len(), max_output_bytes)?;
         Ok(input.to_vec())
     }
 
@@ -307,6 +308,7 @@ pub fn decode_stream_with_options(
         limits,
         None,
         None,
+        None,
     )
 }
 
@@ -324,6 +326,7 @@ pub(crate) fn decode_complete_form_stream(
         Some(limits),
         None,
         Some(lzw_early_changes),
+        None,
     )
 }
 
@@ -345,9 +348,59 @@ fn decode_complete_form_filter(filter: &str, input: &[u8], limit: usize, lzw_ear
             create_decoder(canonical)?.decode(payload, limit)
         }
         "BrotliDecode" => brotli::decode(input, limit, true),
-        "Crypt" => Ok(input.to_vec()),
+        "Crypt" => create_decoder(canonical)?.decode(input, limit),
         _ => Err(Error::UnsupportedFilter(format!("{canonical} in Form content"))),
     }
+}
+
+/// The size limit of one output under the limit `max_size` (`0` = unbounded) and the work that is left. Fails when no
+/// work is left: the decoders read a limit of `0` as none.
+fn size_within_work(max_size: usize, work_left: usize) -> Result<usize> {
+    match (max_size, work_left) {
+        (_, 0) => Err(Error::LimitExceeded {
+            limit: "decode_work",
+            value: 1,
+            max: 0,
+            filter: None,
+        }),
+        (0, left) => Ok(left),
+        (size, left) => Ok(size.min(left)),
+    }
+}
+
+/// Takes `bytes` from the work that is left. When less is left, takes all of it and fails.
+pub(crate) fn spend_work(work_left: &mut usize, bytes: usize) -> Result<()> {
+    let before = *work_left;
+    *work_left = before.saturating_sub(bytes);
+    if bytes > before {
+        return Err(Error::LimitExceeded {
+            limit: "decode_work",
+            value: bytes as u64,
+            max: before as u64,
+            filter: None,
+        });
+    }
+    Ok(())
+}
+
+/// [`decode_stream_with_options`] that also takes the output of each filter from `work_left`, and stops when a filter
+/// would write more than is left.
+pub(crate) fn decode_stream_within_work(
+    data: &[u8],
+    filters: &[String],
+    params: Option<&DecodeParams>,
+    limits: &ResourceLimits,
+    work_left: &mut usize,
+) -> Result<Vec<u8>> {
+    decode_stream_with_options_and_expected_size(
+        data,
+        filters,
+        PredictorPlacement::AfterFilters(params),
+        Some(limits),
+        None,
+        None,
+        Some(work_left),
+    )
 }
 
 /// Largest output a filter may produce before the ratio or size check would reject it (`0` = unbounded).
@@ -422,6 +475,24 @@ fn decode_filter(
     }
 }
 
+/// [`decode_filter`] that takes what the filter writes from `work_left`. The caller keeps `output_limit` within it.
+fn decode_filter_within_work(
+    filter_name: &str,
+    input: &[u8],
+    output_limit: usize,
+    work_left: &mut usize,
+) -> Result<Vec<u8>> {
+    // LZW may read a stream more than once, so it counts each attempt itself. ~keep
+    let declares_late_change = filter_name == LZW_LATE_CHANGE_FILTER;
+    if declares_late_change || is_lzw_filter(filter_name) {
+        return lzw::decode_within_work(input, output_limit, declares_late_change, work_left);
+    }
+    let decoded = decode_filter(filter_name, input, output_limit, None);
+    // Another filter that fails does not say what it wrote, so it costs the most that it may have written. ~keep
+    spend_work(work_left, decoded.as_ref().map_or(output_limit, Vec::len))?;
+    decoded
+}
+
 fn decode_stream_with_options_and_expected_size(
     data: &[u8],
     filters: &[String],
@@ -429,11 +500,12 @@ fn decode_stream_with_options_and_expected_size(
     limits: Option<&ResourceLimits>,
     expected_filter_output_size: Option<usize>,
     form_lzw_early_changes: Option<&[bool]>,
+    mut work_left: Option<&mut usize>,
 ) -> Result<Vec<u8>> {
     let max_ratio = limits
         .map(|l| l.max_decompression_ratio)
         .unwrap_or(DEFAULT_MAX_DECOMPRESSION_RATIO);
-    let max_size = limits
+    let max_stream_size = limits
         .map(|l| l.max_decompressed_size)
         .unwrap_or_else(default_max_decompressed_size);
 
@@ -441,6 +513,9 @@ fn decode_stream_with_options_and_expected_size(
     let mut current = Cow::Borrowed(data);
 
     for (filter_index, filter_name) in filters.iter().enumerate() {
+        let max_size = work_left
+            .as_deref()
+            .map_or(Ok(max_stream_size), |&left| size_within_work(max_stream_size, left))?;
         // Hand the decoder the ratio bound too so a bomb aborts at ratio * len instead of after full inflation. ~keep
         let exempt_size = if filter_index + 1 == filters.len() {
             expected_filter_output_size
@@ -451,6 +526,8 @@ fn decode_stream_with_options_and_expected_size(
         let decoded = if let Some(early_changes) = form_lzw_early_changes {
             let early_change = early_changes.get(filter_index).copied().unwrap_or(true);
             decode_complete_form_filter(filter_name, &current, output_limit, early_change)
+        } else if let Some(left) = work_left.as_deref_mut() {
+            decode_filter_within_work(filter_name, &current, output_limit, left)
         } else {
             decode_filter(filter_name, &current, output_limit, exempt_size)
         };
@@ -577,6 +654,7 @@ pub(crate) fn decode_stream_with_params_and_expected_size(
         Some(limits),
         Some(expected_filter_output_size),
         None,
+        None,
     )
 }
 
@@ -593,6 +671,7 @@ pub(crate) fn decode_stream_with_filter_predictors(
         PredictorPlacement::PerFilter(predictors),
         Some(limits),
         expected_filter_output_size,
+        None,
         None,
     )
 }
@@ -971,5 +1050,79 @@ mod tests {
         let decoded = decode_stream_with_options(&compressed, &filters, None, None)
             .expect("a large, low-ratio stream inside the flate ceiling must not be read as a bomb");
         assert_eq!(decoded.len(), DECOMPRESSED_LEN);
+    }
+
+    /// 1,000 bytes as 8 run-length codes of two bytes, written as hexadecimal digits.
+    fn hexadecimal_runs(end: &str) -> Vec<u8> {
+        // 7 runs of 128 bytes and one of 104. ~keep
+        format!("{}9920{end}", "8120".repeat(7)).into_bytes()
+    }
+
+    #[test]
+    fn work_counts_the_output_of_each_filter() {
+        let filters = ["ASCIIHexDecode", "RunLengthDecode"].map(String::from);
+        let data = hexadecimal_runs(">");
+        let decode = |max_size, mut left| {
+            let limits = ResourceLimits::default().with_max_decompressed_size(max_size);
+            let decoded = decode_stream_within_work(&data, &filters, None, &limits, &mut left);
+            (decoded.map(|decoded| decoded.len()).ok(), left)
+        };
+        assert_eq!(decode(0, 2_000), (Some(1_000), 984), "16 bytes and 1,000 bytes");
+        assert_eq!(decode(1_000, 2_000), (Some(1_000), 984));
+        assert_eq!(decode(999, 2_000), (None, 985));
+        assert_eq!(decode(0, 1_016), (Some(1_000), 0));
+        assert_eq!(decode(0, 1_015), (None, 0));
+        assert_eq!(decode(0, 0), (None, 0));
+    }
+
+    #[test]
+    fn the_crypt_filter_checks_the_limit_before_it_copies() {
+        for (limit, fits) in [(0, true), (4, true), (3, false)] {
+            assert_eq!(CryptDecoder.decode(b"q Q ", limit).is_ok(), fits, "{limit}");
+            let complete = decode_complete_form_filter("Crypt", b"q Q ", limit, true);
+            assert_eq!(complete.is_ok(), fits, "{limit}");
+        }
+        let form = |limit| {
+            let limits = ResourceLimits::default().with_max_decompressed_size(limit);
+            decode_complete_form_stream(b"q Q ", &["Crypt".to_string()], None, &limits, &[true])
+        };
+        assert_eq!(form(4).unwrap(), b"q Q ");
+        assert!(matches!(form(3), Err(Error::LimitExceeded { max: 3, .. })));
+    }
+
+    /// Each last filter here writes nothing, so a decode that runs it succeeds.
+    #[test]
+    fn no_filter_runs_when_no_work_is_left() {
+        let limits = ResourceLimits::default();
+        for (filters, data, enough) in [
+            (&["ASCIIHexDecode"][..], ">", 0),
+            (&["ASCIIHexDecode", "RunLengthDecode"], "80>", 1),
+        ] {
+            let filters: Vec<String> = filters.iter().map(ToString::to_string).collect();
+            let decode = |mut left| decode_stream_within_work(data.as_bytes(), &filters, None, &limits, &mut left);
+            let refused = decode(enough);
+            assert!(
+                matches!(
+                    refused,
+                    Err(Error::LimitExceeded {
+                        limit: "decode_work",
+                        ..
+                    })
+                ),
+                "{filters:?}: {refused:?}"
+            );
+            assert_eq!(decode(enough + 1).unwrap(), b"", "{filters:?}");
+        }
+    }
+
+    /// The last code lacks its byte, so the second filter fails after the first one wrote 17 bytes.
+    #[test]
+    fn work_counts_the_filters_of_a_decode_that_fails() {
+        let filters = ["ASCIIHexDecode", "RunLengthDecode"].map(String::from);
+        let limits = ResourceLimits::default().with_max_decompressed_size(1_500);
+        let mut left = 5_000;
+        let decoded = decode_stream_within_work(&hexadecimal_runs("81>"), &filters, None, &limits, &mut left);
+        assert!(matches!(decoded, Err(Error::Decode(_))), "{decoded:?}");
+        assert_eq!(left, 5_000 - 17 - 1_500);
     }
 }

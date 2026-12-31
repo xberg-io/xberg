@@ -17,13 +17,15 @@ enum Holds {
     Only(&'static str),
     /// Each line of the ground truth unbroken and in order, between labels of the format.
     Lines,
+    /// As `Lines`, but a letter may have the other case.
+    LinesInAnyCase,
     /// Each line unbroken, in an order the format does not take from the ground truth.
     LinesInAnyOrder,
     /// Every word in order; the format puts labels between the cells of a table row.
     Words,
 }
 
-use Holds::{Lines, LinesInAnyOrder, Only, Words};
+use Holds::{Lines, LinesInAnyCase, LinesInAnyOrder, Only, Words};
 
 const TEXT_SAMPLES: &[(&str, Holds)] = &[
     ("data_formats/sample_srt.srt", Only("")),
@@ -96,6 +98,9 @@ const IMAGE_SAMPLES: &[(&str, Holds)] = &[
     ("images_extra/sample_hif.hif", Lines),
     ("images_extra/sample_heics.heics", Lines),
     ("images_extra/sample_heifs.heifs", Lines),
+    ("images_extra/sample_jb2.jb2", Lines),
+    // ~keep OCR reads the last "sponges" as "Sponges": the two letters differ only in size.
+    ("images_extra/sample_jbig2.jbig2", LinesInAnyCase),
 ];
 
 /// The samples read at every markup output format: a document, a sheet, a deck, a web page, markup.
@@ -160,6 +165,7 @@ fn check(content: &str, truth: &str, holds: Holds) -> Result<(), String> {
                 None => Some(format!("no line {line:?} in its place")),
             })
         }
+        LinesInAnyCase => return check(&content.to_lowercase(), &truth.to_lowercase(), Lines),
         LinesInAnyOrder => truth
             .lines()
             .find(|line| after_line(&found, line).is_none())
@@ -218,16 +224,6 @@ async fn data_and_archive_samples_keep_every_word() {
 #[tokio::test]
 async fn image_samples_keep_every_word() {
     assert_samples(IMAGE_SAMPLES).await;
-}
-
-#[tokio::test]
-#[ignore = "#5849: standalone JBIG2 files are not read yet"]
-async fn jbig2_samples_keep_every_word() {
-    assert_samples(&[
-        ("images_extra/sample_jb2.jb2", Lines),
-        ("images_extra/sample_jbig2.jbig2", Lines),
-    ])
-    .await;
 }
 
 #[tokio::test]

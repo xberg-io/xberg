@@ -284,6 +284,35 @@ impl Object {
         )
     }
 
+    /// [`Self::decode_stream_data_with_limits`] that also takes what it writes from `work_left`, and stops before it
+    /// writes more than is left. A stream without a filter is copied only when its length is within both limits.
+    ///
+    /// A decode that fails takes the output of its earlier filters and the most that the failed one may have written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LimitExceeded`] when the data passes a limit or the work that is left, and the errors of
+    /// [`Self::decode_stream_data`] otherwise.
+    #[doc(hidden)]
+    pub fn decode_stream_data_within_work(&self, limits: &ResourceLimits, work_left: &mut usize) -> Result<Vec<u8>> {
+        let Object::Stream { dict, data } = self else {
+            return Err(Error::InvalidObjectType {
+                expected: "Stream".to_string(),
+                found: self.type_name().to_string(),
+            });
+        };
+        let decode_parms = dict.get("DecodeParms");
+        let mut filters = dict.get("Filter").map(extract_filter_names).unwrap_or_default();
+        if filters.is_empty() {
+            crate::decoders::spend_work(work_left, data.len())?;
+            crate::decoders::check_output_cap("", data.len(), limits.max_decompressed_size)?;
+            return Ok(data.to_vec());
+        }
+        mark_late_change_lzw(&mut filters, decode_parms);
+        let params = extract_decode_params(decode_parms);
+        crate::decoders::decode_stream_within_work(data, &filters, params.as_ref(), limits, work_left)
+    }
+
     /// Decode a stream the reader parses as an object stream.
     ///
     /// A stream with `/Type /ObjStm` draws its inflate past 100:1 from the document's budget, because the
