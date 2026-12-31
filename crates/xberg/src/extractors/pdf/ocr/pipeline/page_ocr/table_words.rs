@@ -172,37 +172,84 @@ fn same_cells(one: &Table, other: &Table) -> bool {
 
 type CellPosition = (usize, usize);
 
-/// A flat read proves a word's cell when all matching printed copies are accounted
-/// for, and all belong to that one cell. Repetition within a cell is unambiguous. ~keep
+type NumberedWord<'a> = (&'a OcrCellWord, Option<usize>);
+
+#[derive(Default)]
+struct CellOccurrences<'a> {
+    positions: Vec<CellPosition>,
+    words: Vec<NumberedWord<'a>>,
+}
+
+/// Match every printed copy to its positioned occurrence. Copies in separate cells
+/// need independently separated physical rows and columns. ~keep
 fn word_cells(cells: &[Vec<String>], words: &[OcrCellWord], numbers: &[Option<usize>]) -> HashMap<usize, CellPosition> {
-    let mut printed = HashMap::<&str, (Option<CellPosition>, usize)>::new();
+    let mut occurrences = HashMap::<&str, CellOccurrences>::new();
     for (row, cells) in cells.iter().enumerate() {
         for (column, cell) in cells.iter().enumerate() {
             for text in cell.split_whitespace() {
-                let position = Some((row, column));
-                let (owner, copies) = printed.entry(text).or_insert((position, 0));
-                if *owner != position {
-                    *owner = None;
-                }
-                *copies += 1;
+                occurrences.entry(text).or_default().positions.push((row, column));
             }
         }
     }
-    let mut observed = HashMap::<&str, usize>::new();
-    for word in words {
-        *observed.entry(&word.text).or_default() += 1;
+    for (word, &number) in words.iter().zip(numbers) {
+        if let Some(occurrence) = occurrences.get_mut(word.text.as_str()) {
+            occurrence.words.push((word, number));
+        }
     }
-    words
-        .iter()
-        .zip(numbers)
-        .filter_map(|(word, number)| {
-            let (owner, copies) = printed.get(word.text.as_str())?;
-            if observed.get(word.text.as_str()) != Some(copies) {
-                return None;
-            }
-            Some(((*number)?, (*owner)?))
-        })
-        .collect()
+    let mut owned = HashMap::new();
+    for CellOccurrences { positions, mut words } in occurrences.into_values() {
+        if positions.len() != words.len() {
+            continue;
+        }
+        if positions.first() != positions.last() && !order_repeated_occurrences(&positions, &mut words) {
+            continue;
+        }
+        owned.extend(
+            words
+                .into_iter()
+                .zip(positions)
+                .filter_map(|((_, number), cell)| Some((number?, cell))),
+        );
+    }
+    owned
+}
+
+fn order_repeated_occurrences(positions: &[CellPosition], mut words: &mut [NumberedWord<'_>]) -> bool {
+    if words.iter().any(|(word, _)| {
+        let [left, top, right, bottom] = word.bounds;
+        left >= right || top >= bottom
+    }) {
+        return false;
+    }
+    words.sort_unstable_by_key(|(word, _)| u32::from(word.bounds[1]) + u32::from(word.bounds[3]));
+    let mut previous_bottom = 0;
+    for row in positions.chunk_by(|one, next| one.0 == next.0) {
+        let (row_words, tail) = words.split_at_mut(row.len());
+        words = tail;
+        if row_words.iter().any(|(word, _)| word.bounds[1] < previous_bottom) {
+            return false;
+        }
+        previous_bottom = row_words.iter().map(|(word, _)| word.bounds[3]).max().unwrap_or(0);
+        if row.first() != row.last() && !order_repeated_columns(row, row_words) {
+            return false;
+        }
+    }
+    true
+}
+
+fn order_repeated_columns(row: &[CellPosition], words: &mut [NumberedWord<'_>]) -> bool {
+    words.sort_unstable_by_key(|(word, _)| u32::from(word.bounds[0]) + u32::from(word.bounds[2]));
+    let mut words = &*words;
+    let mut previous_right = 0;
+    for column in row.chunk_by(|one, next| one.1 == next.1) {
+        let (cell_words, tail) = words.split_at(column.len());
+        words = tail;
+        if cell_words.iter().any(|(word, _)| word.bounds[0] < previous_right) {
+            return false;
+        }
+        previous_right = cell_words.iter().map(|(word, _)| word.bounds[2]).max().unwrap_or(0);
+    }
+    true
 }
 
 /// Map each source row to a distinct holder row in order. A source cell can
@@ -990,6 +1037,51 @@ mod tests {
             cells: rows.iter().map(|row| row.iter().map(cell_text).collect()).collect(),
             ..table(id, from_layout, true, &words)
         }
+    }
+
+    #[test]
+    fn repeated_values_with_disjoint_source_rows_keep_their_cell_owners() {
+        let north = word("North", 1, 1);
+        let district = word("District", 2, 1);
+        let south = word("South", 1, 2);
+        let north_value = word("12", 3, 1);
+        let south_value = word("12", 3, 2);
+        let source = table_of_rows(
+            2,
+            true,
+            &[
+                &[&[north.clone(), district.clone()], from_ref(&north_value)],
+                &[from_ref(&south), from_ref(&south_value)],
+            ],
+        );
+        let holder = table_of_rows(
+            1,
+            false,
+            &[
+                &[from_ref(&north), from_ref(&district), from_ref(&north_value)],
+                &[from_ref(&south), &[], from_ref(&south_value)],
+            ],
+        );
+        assert_eq!(tables_held_by_another(&[source, holder]), [true, false]);
+    }
+
+    #[test]
+    fn repeated_values_with_disjoint_source_columns_keep_their_cell_owners() {
+        let label = [word("North", 1, 1), word("District", 2, 1)];
+        let left = word("12", 3, 1);
+        let right = word("12", 4, 1);
+        let source = table_of_rows(2, true, &[&[&label, from_ref(&left), from_ref(&right)]]);
+        let holder = table_of_rows(
+            1,
+            false,
+            &[&[
+                from_ref(&label[0]),
+                from_ref(&label[1]),
+                from_ref(&left),
+                from_ref(&right),
+            ]],
+        );
+        assert_eq!(tables_held_by_another(&[source, holder]), [true, false]);
     }
 
     #[test]
