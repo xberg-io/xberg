@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from html.parser import HTMLParser
 from pathlib import Path
@@ -261,38 +262,122 @@ class AvailabilityTests(StructureCase):
         new = BASELINE.structure_of([{"cells": [["a", "b"], ["c", "d", ""], ["e", "f", "g"]]}], None)
         assert BASELINE.table_changes(old, new) == ["lost=[2x2+1x3]", "gained=[1x2+2x3]"]
 
-    def test_should_leave_out_a_list_over_the_limit(self) -> None:
-        limit = BASELINE.STRUCTURE_LIMIT
-        held = BASELINE.structure_of([{"cells": [["x"]]}] * (limit + 1), "# a\n" * (limit + 1))
-        assert held["tables"] is None and held["headings"] is None
-        words = [{"cells": [[f"word{n}", f"other{n}"] for n in range(limit)]}]
-        assert len(BASELINE.structure_of(words, None)["row_words"]) == limit
+    def test_should_leave_out_whole_what_reaches_a_limit(self) -> None:
+        limits = {"STRUCTURE_LIMIT": 3, "ROW_WORD_LIMIT": 4, "HEADING_TEXT_LIMIT": 9}
+        for name, limit in limits.items():
+            self.addCleanup(setattr, BASELINE, name, getattr(BASELINE, name))
+            setattr(BASELINE, name, limit)
+        table = {"cells": [["one", "two"], ["three", "four"]]}
+        held = BASELINE.structure_of([table] * 3, "# a\n" * 3)
+        assert len(held["tables"]) == 3 and len(held["headings"]) == 3 and held["row_words"] == {}
+        assert len(BASELINE.structure_of([table], None)["row_words"]) == 4
+        assert BASELINE.structure_of([table] * 4, "# a\n" * 4)["tables"] is None
+        assert BASELINE.headings_of("# a\n" * 4) is None
+        assert BASELINE.headings_of("# ten signs!") is None
+        assert BASELINE.table_shapes([{"cells": [["x"] * n for n in range(4)]}]) is None
+        assert BASELINE.row_words([{"cells": [["one two three", "four"], ["five"]]}]) is None
+
+    def test_should_count_the_documents_whose_row_words_are_unavailable(self) -> None:
+        reference = self.reference()
+        held = self.tmp / "reference/structure/a.html.json"
+        held.write_text(json.dumps({**json.loads(held.read_text()), "row_words": None}))
+        self.reads("a.html", self.broken)
+        assert self.compare(reference)[:2] == [
+            "TABLES-CHANGED a.html count=2->1 lost=[3x2]",
+            "TABLES compared=2 changed=1 unavailable=0 row-words-unavailable=1",
+        ]
+
+    def test_should_merge_the_required_lists_when_the_place_of_the_sidecars_is_taken(self) -> None:
+        self.reference()
+        part, plain = self.tmp / "part", self.tmp / "reference"
+        assert len(list((plain / "structure").glob("*.json"))) == 2
+
+        def merge(out: Path) -> subprocess.CompletedProcess[str]:
+            args = ["merge", "--out", str(out), "--commit", "b" * 40, str(part)]
+            return subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), *args], capture_output=True, text=True, check=False
+            )
+
+        def required(folder: Path) -> dict[str, bytes]:
+            files = (path for path in folder.rglob("*") if path.is_file())
+            named = {path.relative_to(folder).as_posix(): path.read_bytes() for path in files}
+            return {name: data for name, data in named.items() if not name.startswith("structure")}
+
+        folder_taken, file_taken = self.tmp / "folder-taken", self.tmp / "file-taken"
+        folder_taken.mkdir()
+        (folder_taken / "structure").write_text("a file where the folder should be")
+        (file_taken / "structure/a.html.json/x").mkdir(parents=True)
+        (file_taken / "structure/old.html.json").write_text("from an earlier merge")
+        for out in (folder_taken, file_taken):
+            done = merge(out)
+            assert done.returncode == 0, done.stderr
+            assert "STRUCTURE-UNWRITTEN" in done.stderr and "MERGED 2 documents" in done.stdout
+            assert required(out) == required(plain) and "manifest.tsv" in required(out)
+        assert (file_taken / "structure/b.html.json").is_file()
+        assert not (file_taken / "structure/old.html.json").exists()
 
 
 class HeadingTests(unittest.TestCase):
     def test_should_read_atx_headings_outside_code(self) -> None:
-        text = "\n".join(
-            [
-                "# One #",
-                "   ###   Three  words   ",
-                "##",
-                "#hashtag",
-                "    # indented code",
-                "####### seven",
-                "````python",
-                "# comment",
-                "```",
-                "# comment",
-                "````",
-                "~~~",
-                "# comment",
-                "~~~ text",
-                "~~~",
-                "``` a`b",
-                "## After \\#1\r",
-            ]
-        )
-        assert BASELINE.headings_of(text) == [[1, "One"], [3, "Three words"], [2, ""], [2, "After \\#1"]]
+        text = """# One #
+   ###   Three  words   \r
+##
+#hashtag
+    # indented code
+####### seven
+# C#
+````python
+# comment
+```
+# comment
+````
+~~~
+# comment
+~~~ text
+~~~
+``` a`b
+## After \\#1
+"""
+        wanted = [[1, "One"], [3, "Three words"], [2, ""], [1, "C#"], [2, "After \\#1"]]
+        assert BASELINE.headings_of(text) == wanted
+
+    def test_should_tell_indented_code_from_a_fence_in_a_list(self) -> None:
+        controls = {
+            "    ```\n    code\n\n# Shown\n": [[1, "Shown"]],
+            "text\n\n    ~~~\n\n# Shown\n": [[1, "Shown"]],
+            "- item\n\n      ```\n\n# Shown\n": [[1, "Shown"]],
+            "1. a\n   - b\n\n     ```\n# hidden by no fence\n": [[1, "hidden by no fence"]],
+            "1. a\n   - b\n\n     ```\n     # hidden\n     ```\n\n# Shown\n": [[1, "Shown"]],
+            "- ```\n  # hidden\n  ```\n# Shown\n": [[1, "Shown"]],
+            "```\n    ```\n# hidden\n```\n# Shown\n": [[1, "Shown"]],
+        }
+        for text, wanted in controls.items():
+            assert BASELINE.headings_of(text) == wanted, text
+
+    def test_should_keep_a_mark_that_has_no_partner(self) -> None:
+        same = {
+            "**a** _b_ ~~c~~ `d`": "a b c d",
+            "***a** b*": "a b",
+            "a*b*c": "abc",
+            "`` `*` ``": "`*`",
+            "`a\\*`": "a\\*",
+            "snake_case_name": "snake_case_name",
+            "\\*a\\*": "*a*",
+        }
+        for text, key in same.items():
+            assert BASELINE.heading_key(text) == key, text
+        for text in ("C*", "C* and D*", "* a", "***", "a ~ b", "~a~", "`a", "_a", "a_", "2 * 3 * 4", "**a"):
+            assert BASELINE.heading_key(text) == text, text
+
+    def test_should_read_a_long_run_of_marks_in_linear_time(self) -> None:
+        size = 100_000
+        texts = [f"a{mark * size}b" for mark in "_*`~#"] + ["*a " * size, "a* " * size, "`" + "a``" * size]
+        texts += ["# " * size, "#" + " " * size + "#x", "- " * size, "_a" * size]
+        start = time.monotonic()
+        for text in texts:
+            BASELINE.heading_key(text)
+            BASELINE.headings_of(f"# {text}\n{text}")
+        assert time.monotonic() - start < 20, "one of the texts takes more than linear time"
 
     def test_should_pair_equal_headings_by_their_level(self) -> None:
         old = {"headings": [[2, "Notes"], [2, "Notes"], [3, "Notes"], [2, "***"]]}
@@ -308,7 +393,13 @@ class HeadingTests(unittest.TestCase):
             return BASELINE.heading_changes({"headings": [[1, old]]}, {"headings": [[1, new]]})
 
         long = "word " * 60
-        for old, new in (("C++", "C#"), ("Cost $5", "Cost €5"), ("a \\* b", "a b"), (f"{long}one", f"{long}two")):
+        for old, new in (
+            ("C++", "C#"),
+            ("C*", "C"),
+            ("Cost $5", "Cost €5"),
+            ("a \\* b", "a b"),
+            (f"{long}one", f"{long}two"),
+        ):
             assert len(changes(old, new)) == 2, (old, new)
         assert len(changes(f"{long}one", "x")[0]) < 250
         for old, new in (("**Crew** list", "Crew _list_"), ("`run` it", "run it"), ("C\\#", "C#"), ("a_b", "a\\_b")):

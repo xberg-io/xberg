@@ -423,7 +423,11 @@ report fails no run, writes nothing to `findings.json` and files no issue. The n
   Compare two Markdown runs to see them.
 - The lists are in `structure/<path>.json` beside the word lists. A reference from before this report has none, and a
   document whose reads of one run differ has none. Such a document is unavailable.
-- Only a word that stands in one table row of the document shows a row that broke. At most 4,096 such words are kept.
+- Only a word that stands in one table row of the document shows a row that broke.
+- The read of a document stops at a limit: 4,096 tables or headings, and 32,768 different words in tables. What reached
+  its limit is unavailable as a whole and is not compared. The `TABLES` line counts the documents that lack only the row
+  words as `row-words-unavailable`.
+- A sidecar that cannot be written or joined prints `STRUCTURE-UNWRITTEN` and stops neither `run` nor `merge`.
 - The report does not see a value that moves to another column of its row, or a table that moves to another place. A
   heading of the same words with another emphasis is no change.
 - A change is not always a fault: a better reading of a table is a change too. Compare the output with the document.
