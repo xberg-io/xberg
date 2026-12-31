@@ -12,7 +12,7 @@ A map of what Xberg can do. Each section links to the guide or reference page wi
 
 ## Format Support
 
-138 file formats across 169 unique file extensions, with 70 compatibility MIME aliases, are handled by native Rust
+139 file formats across 170 unique file extensions, with 72 compatibility MIME aliases, are handled by native Rust
 extractors — no LibreOffice or other external tools required.
 
 <Tabs syncKey="lang">
@@ -122,6 +122,7 @@ Enable the `transcription` feature and set a `transcription` config block to ext
 <span class="format-chip">TOML <code>.toml</code></span>
 <span class="format-chip">SQLite <code>.sqlite .sqlite3 .db</code></span>
 <span class="format-chip">GeoPackage <code>.gpkg .gpkx</code></span>
+<span class="format-chip">Parquet <code>.parquet</code></span>
 </div>
 
 </TabItem>
@@ -504,7 +505,7 @@ Rust builds are modular through Cargo features. The default feature set is `toki
 
 | Category              | Features                                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
-| **Format extractors** | `pdf`, `excel`, `office`, `hwp`, `hwpx`, `iwork`, `email`, `html`, `xml`, `archives`, `mdx`, `sqlite`, `svg`, `heic` |
+| **Format extractors** | `pdf`, `excel`, `office`, `hwp`, `hwpx`, `iwork`, `email`, `html`, `xml`, `archives`, `mdx`, `sqlite`, `parquet`, `svg`, `heic` |
 | **OCR and ML**        | `ocr`, `ocr-wasm`, `paddle-ocr`, `sceptre-ocr`, `sceptre-ocr-tract`, `layout-detection`, `embeddings`, `reranker`, `transcription`, `liter-llm` |
 | **Text analysis**     | `language-detection`, `chunking`, `quality`, `keywords`, `stopwords`, `diff`, `ner`, `redaction`, `summarization`, `translation`, `classification`, `captioning`, `qr-codes` |
 | **Servers**           | `api`, `api-compat`, `mcp`, `mcp-http`, `otel`                                                          |

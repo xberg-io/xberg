@@ -690,6 +690,12 @@ impl EntityValidator {
         }
     }
 
+    /// The configured cap, for a caller that checks a length before it builds the string.
+    #[cfg(feature = "parquet")]
+    pub(crate) fn max_length(&self) -> usize {
+        self.max_length
+    }
+
     /// Validate an XML attribute name+value pair. The check is applied to the
     /// value (attribute names are normally short) but the name is included in
     /// the call signature so callers can wire `quick_xml::Reader` attribute

@@ -98,6 +98,9 @@ mod office_path_pin_tests;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 
+#[cfg(feature = "parquet")]
+pub mod parquet;
+
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub mod image;
 
@@ -250,6 +253,8 @@ pub use structured::StructuredExtractor;
 pub use text::PlainTextExtractor;
 pub use vtt::WebVttExtractor;
 
+#[cfg(feature = "parquet")]
+pub use parquet::ParquetExtractor;
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteExtractor;
 
@@ -443,6 +448,9 @@ pub(crate) fn register_built_ins(registry: &mut crate::plugins::registry::Docume
     #[cfg(feature = "sqlite")]
     registry.register_internal_if_absent(Arc::new(SqliteExtractor::new()))?;
 
+    #[cfg(feature = "parquet")]
+    registry.register_internal_if_absent(Arc::new(ParquetExtractor::new()))?;
+
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
     registry.register_internal_if_absent(Arc::new(ImageExtractor::new()))?;
 
@@ -589,6 +597,9 @@ mod tests {
 
         #[cfg(feature = "sqlite")]
         assert_present("sqlite-extractor");
+
+        #[cfg(feature = "parquet")]
+        assert_present("parquet-extractor");
 
         #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
         assert_present("image-extractor");

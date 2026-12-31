@@ -83,6 +83,7 @@
     "crates/xberg/src/extractors/onenote": "own",
     "crates/xberg/src/extractors/opml": "own",
     "crates/xberg/src/extractors/orgmode": "own",
+    "crates/xberg/src/extractors/parquet": "own",
     "crates/xberg/src/extractors/pdf": "own",
     "crates/xberg/src/extractors/ppt": "own",
     "crates/xberg/src/extractors/pptx": "own",

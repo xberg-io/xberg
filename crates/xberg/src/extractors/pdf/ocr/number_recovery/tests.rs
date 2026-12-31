@@ -546,6 +546,66 @@ fn should_bind_positive_scale_only_evidence_to_the_selected_geometry() {
 }
 
 #[test]
+fn should_bind_number_proof_to_the_selected_native_raster() {
+    let mut read = primary_read();
+    read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+        processed_size: Some((100, 100)),
+        ..Default::default()
+    });
+    let proof = ReadProof::capture(&read, true).expect("observed primary raster");
+    assert!(proof.matches(&read));
+
+    read.ocr_read_receipt.as_mut().unwrap().processed_size = Some((120, 100));
+    assert!(
+        !proof.matches(&read),
+        "a replacement raster cannot reuse the primary proof even when public metadata agrees"
+    );
+
+    read.ocr_read_receipt.as_mut().unwrap().processed_size = Some((100, 100));
+    read.metadata.additional.insert(
+        crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(),
+        120.into(),
+    );
+    assert!(proof.matches(&read), "the typed raster owns the selected read's frame");
+}
+
+#[test]
+fn should_refuse_a_number_proof_for_a_missing_or_empty_native_raster() {
+    let mut read = primary_read();
+    let proof = ReadProof::capture(&read, true).expect("valid legacy frame");
+    for processed_size in [None, Some((0, 100))] {
+        read.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            processed_size,
+            ..Default::default()
+        });
+        assert!(
+            ReadProof::capture(&read, true).is_none(),
+            "public dimensions cannot supply a missing or empty native frame: {processed_size:?}"
+        );
+        assert!(!proof.matches(&read));
+    }
+}
+
+#[test]
+fn should_bind_legacy_number_proof_using_integral_float_raster_dimensions() {
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+
+    let mut read = primary_read();
+    let proof = ReadProof::capture(&read, true).expect("valid integer metadata");
+    read.metadata
+        .additional
+        .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 100.0.into());
+    read.metadata
+        .additional
+        .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), 100.0.into());
+    assert!(proof.matches(&read));
+    read.metadata
+        .additional
+        .insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 120.0.into());
+    assert!(!proof.matches(&read));
+}
+
+#[test]
 fn should_refuse_an_oversized_selected_read_proof() {
     let mut read = primary_read();
     read.content = "x".repeat(300 * 1024);

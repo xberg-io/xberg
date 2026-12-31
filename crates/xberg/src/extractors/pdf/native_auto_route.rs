@@ -124,20 +124,22 @@ pub(super) async fn route_auto_fallback(
                 let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &pages).await?;
                 hidden_layers.reads.extend(probe);
             }
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-            let (layer, stopped_before) = (
-                (!route.outlined_ocr_pages.uncovered.is_empty()).then(|| native_text.clone()),
-                route.outlined_ocr_pages.stopped.len(),
-            );
-            let routed = run_selected_pages_fallback(route, routing, native_text, pages, &gate).await?;
-            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-            if let Some(layer) = layer {
-                let native: Vec<u32> = scanned_pages(route)
-                    .filter(|page| !route.outlined_ocr_pages.stopped[stopped_before..].contains(page))
-                    .collect();
-                let probe = probe_hidden_layers(route, &layer, &hidden_layers.judged, &native).await?;
+            #[cfg(ocr_native)]
+            let layer = (!route.outlined_ocr_pages.uncovered.is_empty()
+                && scanned_pages(route).any(|page| pages.contains(&page)))
+            .then(|| native_text.clone());
+            #[cfg(not(ocr_native))]
+            let layer = None;
+            let selected = run_selected_pages_fallback(route, routing, native_text, &pages, &gate).await?;
+            let (routed, probe_layer) = selected.into_route(layer);
+            #[cfg(ocr_native)]
+            if let Some(layer) = probe_layer {
+                let probe =
+                    probe_rejected_selected_layers(route, routing, &layer, &hidden_layers.judged, &pages).await?;
                 hidden_layers.reads.extend(probe);
             }
+            #[cfg(not(ocr_native))]
+            let _ = probe_layer;
             routed
         }
         #[cfg(not(ocr_native))]
@@ -160,7 +162,13 @@ pub(super) async fn route_auto_fallback(
         hidden_layers.reads = HiddenLayerReads::default();
     }
     #[cfg(ocr_native)]
-    let routed = put_hidden_layer_reads(route.boundaries, routing, routed, hidden_layers.reads);
+    let routed = put_hidden_layer_reads(
+        route.boundaries,
+        routing,
+        routed,
+        hidden_layers.reads,
+        &route.outlined_ocr_pages.stopped,
+    );
     #[cfg(ocr_native)]
     let routed = read_picture_pages(route, routing, routed, &gate).await?;
     Ok(routed)
@@ -1149,18 +1157,32 @@ fn discard_whole_read(
     (native_text, ExtractionMethod::Native)
 }
 
+enum SelectedPagesRead {
+    Completed((String, ExtractionMethod)),
+    TimedOut(String),
+}
+
+impl SelectedPagesRead {
+    fn into_route(self, probe_layer: Option<String>) -> ((String, ExtractionMethod), Option<String>) {
+        match self {
+            Self::Completed(routed) => (routed, probe_layer),
+            Self::TimedOut(native_text) => ((native_text, ExtractionMethod::Native), None),
+        }
+    }
+}
+
 async fn run_selected_pages_fallback(
     route: &mut OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
     native_text: String,
-    pages: Vec<u32>,
+    pages: &[u32],
     gate: &AutoGate,
-) -> Result<(String, ExtractionMethod)> {
+) -> Result<SelectedPagesRead> {
     match route.boundaries {
         Some(bounds) if !bounds.is_empty() => {
-            run_selected_pages(route, routing, native_text, (bounds, &pages), gate).await
+            run_selected_pages(route, routing, native_text, (bounds, pages), gate).await
         }
-        _ => selected_pages_without_boundaries(routing, native_text, &pages),
+        _ => selected_pages_without_boundaries(routing, native_text, pages).map(SelectedPagesRead::Completed),
     }
 }
 
@@ -1170,30 +1192,42 @@ async fn run_selected_pages(
     native_text: String,
     (bounds, pages): (&[crate::types::PageBoundary], &[u32]),
     gate: &AutoGate,
-) -> Result<(String, ExtractionMethod)> {
+) -> Result<SelectedPagesRead> {
     let work = route.config.runtime.added_page_work.clone();
     let limited = work.map(|work| work.read(&route.outlined_ocr_pages.uncovered));
     let run = run_targeted_pages_ocr(route, gate, &native_text, bounds, pages);
     // The checks of the other routes leave these pages native, so only their read gives way to the limit. ~keep
     let added = &route.outlined_ocr_pages.uncovered;
     let run = if pages.iter().all(|page| added.contains(page)) {
-        let Some(run) = read_within_limit(route.config, routing, pages.len(), run).await else {
-            return Ok((native_text, ExtractionMethod::Native));
-        };
-        run
+        read_within_limit(route.config, routing, pages.len(), run).await
     } else {
-        run.await
+        Some(run.await)
     };
     let stopped = limited.map(AddedPageRead::stopped).unwrap_or_default();
     route.outlined_ocr_pages.leave_out(&stopped);
     let pages: Vec<u32> = pages.iter().copied().filter(|page| !stopped.contains(page)).collect();
+    finish_selected_pages_read(routing, native_text, bounds, &pages, run)
+}
+
+fn finish_selected_pages_read(
+    routing: &mut OcrRoutingState,
+    native_text: String,
+    bounds: &[crate::types::PageBoundary],
+    pages: &[u32],
+    run: Option<Result<ocr::MixedOcrRun>>,
+) -> Result<SelectedPagesRead> {
+    let Some(run) = run else {
+        return Ok(SelectedPagesRead::TimedOut(native_text));
+    };
     if pages.is_empty() && !matches!(run, Err(crate::XbergError::Cancelled)) {
-        return Ok((native_text, ExtractionMethod::Native));
+        return Ok(SelectedPagesRead::Completed((native_text, ExtractionMethod::Native)));
     }
     match run {
-        Ok(mixed_run) => Ok(adopt_mixed_run(routing, mixed_run)),
+        Ok(mixed_run) => Ok(SelectedPagesRead::Completed(adopt_mixed_run(routing, mixed_run))),
         Err(e @ crate::XbergError::Cancelled) => Err(e),
-        Err(e) => selected_pages_failed(routing, native_text, bounds, &pages, e),
+        Err(e @ crate::XbergError::Timeout { .. }) => selected_pages_failed(routing, native_text, bounds, pages, e)
+            .map(|(text, _)| SelectedPagesRead::TimedOut(text)),
+        Err(e) => selected_pages_failed(routing, native_text, bounds, pages, e).map(SelectedPagesRead::Completed),
     }
 }
 
@@ -1355,6 +1389,58 @@ fn scanned_pages<'a>(route: &'a OcrRouteInputs<'_>) -> impl Iterator<Item = u32>
 }
 
 #[cfg(ocr_native)]
+fn time_unread_pages(routing: &OcrRoutingState) -> AHashSet<u32> {
+    // The unread-page diagnostic can mark the native text as recovered even though OCR never finished. ~keep
+    routing
+        .page_failures
+        .iter()
+        .filter(|failure| failure.error == ocr::TIME_LIMIT_UNREAD_PAGE_ERROR)
+        .map(|failure| failure.page)
+        .collect()
+}
+
+#[cfg(ocr_native)]
+async fn probe_rejected_selected_layers(
+    route: &mut OcrRouteInputs<'_>,
+    routing: &OcrRoutingState,
+    native_text: &str,
+    judged: &[u32],
+    selected: &[u32],
+) -> Result<HiddenLayerReads> {
+    let accepted = routing.results_map.as_ref();
+    let unread = time_unread_pages(routing);
+    let mut excluded = Vec::new();
+    let mut added = Vec::new();
+    for page in scanned_pages(route) {
+        if !selected.contains(&page)
+            || unread.contains(&page)
+            || accepted.is_some_and(|pages| pages.contains_key(&page))
+        {
+            excluded.push(page);
+        } else if route.outlined_ocr_pages.uncovered.contains(&page)
+            && !judged.contains(&page)
+            && !route.outlined_ocr_pages.stopped.contains(&page)
+        {
+            added.push(page);
+        }
+    }
+
+    let limited = route
+        .config
+        .runtime
+        .added_page_work
+        .as_ref()
+        .filter(|_| !added.is_empty())
+        .map(|work| work.read(&added));
+    let probe = probe_hidden_layers(route, native_text, judged, &excluded).await;
+    let stopped = limited.map(AddedPageRead::stopped).unwrap_or_default();
+    route.outlined_ocr_pages.leave_out(&stopped);
+    let mut reads = probe?;
+    reads.pages.retain(|page, _| !stopped.contains(page));
+    Ok(reads)
+}
+
+#[cfg(ocr_native)]
 async fn probe_hidden_layers(
     route: &OcrRouteInputs<'_>,
     native_text: &str,
@@ -1363,7 +1449,9 @@ async fn probe_hidden_layers(
 ) -> Result<HiddenLayerReads> {
     let (content, config, boundaries) = (route.content, route.config, route.boundaries);
     let scanned: Vec<u32> = scanned_pages(route)
-        .filter(|page| !judged.contains(page) && !already_read.contains(page))
+        .filter(|page| {
+            !judged.contains(page) && !already_read.contains(page) && !route.outlined_ocr_pages.stopped.contains(page)
+        })
         .collect();
     let probe = ocr::probe_incomplete_hidden_layers(
         native_text,
@@ -1491,7 +1579,7 @@ async fn judge_hidden_layers_first(
     judged.extend(std::mem::take(&mut route.outlined_ocr_pages.long_hidden_layer));
     judged.sort_unstable();
     judged.dedup();
-    judged.retain(|&page| !gate_reads_page(decision, page));
+    judged.retain(|&page| !gate_reads_page(decision, page) && !route.outlined_ocr_pages.stopped.contains(&page));
     let added = &route.outlined_ocr_pages.uncovered;
     let added: Vec<u32> = judged.iter().copied().filter(|page| added.contains(page)).collect();
     let work = route.config.runtime.added_page_work.clone();
@@ -1509,7 +1597,7 @@ async fn judge_hidden_layers_first(
     let stopped = limited.map(AddedPageRead::stopped).unwrap_or_default();
     route.outlined_ocr_pages.leave_out(&stopped);
     judged.retain(|page| !stopped.contains(page));
-    let reads = if let Some(run) = probe.filter(|_| !judged.is_empty()) {
+    let mut reads = if let Some(run) = probe.filter(|_| !judged.is_empty()) {
         #[cfg(feature = "layout-detection")]
         let mut run = run;
         #[cfg(feature = "layout-detection")]
@@ -1520,6 +1608,7 @@ async fn judge_hidden_layers_first(
     } else {
         HiddenLayerReads::default()
     };
+    reads.pages.retain(|page, _| !stopped.contains(page));
     route
         .outlined_ocr_pages
         .margin_only
@@ -1535,10 +1624,15 @@ fn put_hidden_layer_reads(
     routing: &mut OcrRoutingState,
     (text, method): (String, ExtractionMethod),
     mut reads: HiddenLayerReads,
+    stopped: &[u32],
 ) -> (String, ExtractionMethod) {
     if method == ExtractionMethod::Ocr {
         return (text, method);
     }
+    let unread = time_unread_pages(routing);
+    reads
+        .pages
+        .retain(|page, _| !stopped.contains(page) && !unread.contains(page));
     if let Some(read) = routing.results_map.as_ref() {
         reads.pages.retain(|page, _| !read.contains_key(page));
     }
@@ -1609,6 +1703,343 @@ async fn read_picture_pages(
 mod outlined_pages_tests {
     use super::super::extraction::OutlinedPages;
     use super::*;
+
+    #[cfg(all(ocr_native, async_native))]
+    #[tokio::test(start_paused = true)]
+    async fn a_selected_deadline_never_starts_the_rejected_layer_probe() {
+        use crate::cancellation::CancellationToken;
+        use crate::core::config::ExtractionRuntime;
+        use std::{cell::Cell, future::poll_fn, task::Poll, time::Duration};
+
+        let _clock = crate::core::clock::follow_timers();
+        let native = "A page with native words remains available";
+        let boundaries = [crate::types::PageBoundary {
+            page_number: 2,
+            byte_start: 0,
+            byte_end: native.len(),
+        }];
+        let targeted_started = Cell::new(false);
+        let follow_up_started = Cell::new(false);
+        let route = |read: SelectedPagesRead| {
+            let (routed, layer) = read.into_route(Some(native.into()));
+            if layer.is_some() {
+                follow_up_started.set(true);
+            }
+            routed
+        };
+        let token = CancellationToken::new();
+        token.set_deadline(crate::core::clock::now() + Duration::from_millis(50));
+        let config = ExtractionConfig {
+            runtime: ExtractionRuntime::with_token(token.clone()),
+            ..Default::default()
+        };
+        let mut routing = OcrRoutingState {
+            results_map: Some([(1, "completed sibling".into())].into_iter().collect()),
+            ..Default::default()
+        };
+        let pending = poll_fn(|_| {
+            targeted_started.set(true);
+            Poll::Pending
+        });
+        let run = read_within_limit(&config, &mut routing, 1, pending).await;
+        assert!(targeted_started.get(), "the original read must have been polled");
+        assert!(run.is_none());
+        assert!(token.result_is_partial());
+        assert_eq!(routing.fallback_warnings.len(), 1);
+        let read = finish_selected_pages_read(&mut routing, native.into(), &boundaries, &[2], run).unwrap();
+        assert_eq!(route(read), (native.to_owned(), ExtractionMethod::Native));
+        assert!(!follow_up_started.get(), "the follow-up cannot use the reserved time");
+        assert_eq!(routing.results_map.as_ref().unwrap()[&1], "completed sibling");
+
+        let timeout = Err(crate::XbergError::Timeout {
+            elapsed_ms: 50,
+            limit_ms: 50,
+        });
+        let read = finish_selected_pages_read(&mut routing, native.into(), &boundaries, &[2], Some(timeout)).unwrap();
+        assert_eq!(route(read), (native.to_owned(), ExtractionMethod::Native));
+        assert!(
+            !follow_up_started.get(),
+            "a returned timeout cannot trigger the stock probe"
+        );
+
+        let ready = std::future::ready(Err(crate::XbergError::inference("ocr", "selected OCR rejected")));
+        let run = read_within_limit(&ExtractionConfig::default(), &mut routing, 1, ready).await;
+        let read = finish_selected_pages_read(&mut routing, native.into(), &boundaries, &[2], run).unwrap();
+        assert_eq!(route(read), (native.to_owned(), ExtractionMethod::Native));
+        assert!(
+            follow_up_started.get(),
+            "a completed rejection still permits the stock probe"
+        );
+    }
+
+    #[cfg(all(ocr_native, async_native))]
+    #[tokio::test]
+    async fn a_stopped_hidden_scan_is_not_reprobed_beside_a_completed_scan() {
+        use crate::core::config::OutputFormat;
+        use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
+        use crate::pdf::native::added_page_work::{AddedPageWork, MAX_PAGE_WORK, testing};
+        use crate::types::PageBoundary;
+        use xberg_native_pdf::limits::RenderWork;
+
+        let (pdf, layer, witness) = super::super::added_page_work_tests::hidden_scan_pair();
+        let content = bytes::Bytes::from(pdf);
+        let native_pages = ["A native page", layer.as_str(), layer.as_str()];
+        let text = native_pages.join("\n\n");
+        let mut start = 0;
+        let boundaries: Vec<_> = native_pages
+            .iter()
+            .enumerate()
+            .map(|(index, page)| {
+                let end = start + page.len();
+                let boundary = PageBoundary {
+                    page_number: index as u32 + 1,
+                    byte_start: start,
+                    byte_end: end,
+                };
+                start = end + 2;
+                boundary
+            })
+            .collect();
+        let metadata = PdfExtractionMetadata {
+            title: None,
+            subject: None,
+            authors: None,
+            keywords: None,
+            created_at: None,
+            modified_at: None,
+            created_by: None,
+            pdf_specific: PdfMetadata {
+                page_count: Some(3),
+                scanned_pages: Some(vec![2, 3]),
+                ..Default::default()
+            },
+            page_structure: None,
+        };
+
+        for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+            testing::limit_next(MAX_PAGE_WORK, MAX_PAGE_WORK);
+            let work = AddedPageWork::of_document();
+            work.open(3);
+            assert!(work.check(1, || true));
+            assert!(work.check(2, || true));
+            let reading = work.read(&[3]);
+            assert_eq!(work.start_batch(&[2]), [2]);
+            work.spend(2, MAX_PAGE_WORK);
+            work.settle_batch(&[2]);
+            let stopped = reading.stopped();
+            assert_eq!(stopped, [3]);
+
+            let mut outlined = OutlinedPages {
+                uncovered: vec![2],
+                ..Default::default()
+            };
+            outlined.leave_out(&stopped);
+            let mut config = ExtractionConfig {
+                output_format: format,
+                use_cache: false,
+                ..Default::default()
+            };
+            config.runtime.added_page_work = Some(std::sync::Arc::clone(&work));
+            #[cfg(feature = "layout-detection")]
+            let (mut images, mut detections, mut acceleration, mut rendered_pages) = (None, None, None, Vec::new());
+            #[cfg(all(
+                feature = "layout-detection",
+                any(feature = "formula-recognition", feature = "liter-llm")
+            ))]
+            let mut native_only = None;
+            let mut route = OcrRouteInputs {
+                content: &content,
+                config: &config,
+                path: None,
+                layout_pages: None,
+                pdf_metadata: &metadata,
+                tables: &[],
+                boundaries: Some(&boundaries),
+                page_contents: None,
+                has_pre_rendered_doc: false,
+                outlined_ocr_pages: &mut outlined,
+                #[cfg(feature = "layout-detection")]
+                layout: super::super::native_routing::MarkdownLayoutInputs {
+                    images: &mut images,
+                    detections: &mut detections,
+                    acceleration_override: &mut acceleration,
+                    rendered_pages: &mut rendered_pages,
+                    degraded_pages: &[],
+                    #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+                    native_only: &mut native_only,
+                },
+                #[cfg(feature = "layout-detection")]
+                probe_layout_inputs: None,
+            };
+            let unguarded = ocr::probe_incomplete_hidden_layers(
+                &text,
+                &boundaries,
+                &[2, 3],
+                &content,
+                &config,
+                #[cfg(feature = "layout-detection")]
+                hidden_layer_probe_layout(&route),
+            )
+            .await
+            .expect("stock probe succeeds")
+            .expect("both scans have eligible hidden text layers");
+            assert!(
+                unguarded
+                    .pages
+                    .results_map
+                    .get(&3)
+                    .is_some_and(|read| read.contains(witness)),
+                "the raw stock probe must accept the stopped page when given both pages"
+            );
+
+            let mut partial_routing = OcrRoutingState::default();
+            let partial_run = ocr::MixedOcrRun {
+                pages: MixedOcrPages {
+                    text: text.replacen(native_pages[0], "completed OCR sibling", 1),
+                    results_map: [(1, "completed OCR sibling".into())].into_iter().collect(),
+                    structured_pages: Default::default(),
+                    llm_usage: Vec::new(),
+                    page_rasters: None,
+                    formulas: Vec::new(),
+                    preprocessing_by_page: Default::default(),
+                    confidence_by_page: Default::default(),
+                    warnings: Vec::new(),
+                    page_failures: vec![crate::types::OcrPageFailure {
+                        page: 2,
+                        error: ocr::TIME_LIMIT_UNREAD_PAGE_ERROR.into(),
+                        recovered: true,
+                    }],
+                },
+                #[cfg(feature = "formula-recognition")]
+                formula_layout_inputs: None,
+                #[cfg(feature = "layout-detection")]
+                layout_inputs: None,
+            };
+            let (partial, layer_for_probe) = finish_selected_pages_read(
+                &mut partial_routing,
+                text.clone(),
+                &boundaries,
+                &[1, 2],
+                Some(Ok(partial_run)),
+            )
+            .unwrap()
+            .into_route(Some(text.clone()));
+            assert_eq!(partial.1, ExtractionMethod::Mixed);
+            let mut partial_reads = probe_rejected_selected_layers(
+                &mut route,
+                &partial_routing,
+                &layer_for_probe.expect("the page-level receipt decides which reads can run"),
+                &[],
+                &[1, 2],
+            )
+            .await
+            .unwrap();
+            assert!(
+                !partial_reads.pages.contains_key(&2),
+                "a time-unread page must not enter the terminal stock probe"
+            );
+            partial_reads.pages.insert(2, "stale hidden read".into());
+            let (partial, _) = put_hidden_layer_reads(
+                route.boundaries,
+                &mut partial_routing,
+                partial,
+                partial_reads,
+                &route.outlined_ocr_pages.stopped,
+            );
+            assert!(partial.starts_with("completed OCR sibling"));
+            assert!(partial.ends_with(&format!("{layer}\n\n{layer}")));
+            assert_eq!(partial_routing.results_map.as_ref().unwrap().len(), 1);
+            let [failure] = partial_routing.page_failures.as_slice() else {
+                panic!("the deadline must leave exactly one page diagnostic");
+            };
+            assert_eq!(failure.page, 2);
+            assert_eq!(failure.error, ocr::TIME_LIMIT_UNREAD_PAGE_ERROR);
+            assert!(failure.recovered, "the unread page kept its native text");
+
+            let mut routing = OcrRoutingState::default();
+            let routed = selected_pages_failed(
+                &mut routing,
+                text.clone(),
+                &boundaries,
+                &[2],
+                crate::XbergError::inference("ocr", "selected scan read failed"),
+            )
+            .unwrap();
+            assert_eq!(routed.1, ExtractionMethod::Native);
+            let recorded = work.events().len();
+            let mut reads = probe_rejected_selected_layers(&mut route, &routing, &text, &[], &[2, 3])
+                .await
+                .unwrap();
+            assert!(
+                reads.pages.get(&2).is_some_and(|read| read.contains(witness)),
+                "the completed sibling must have an accepted stock hidden-layer read"
+            );
+            assert!(
+                !reads.pages.contains_key(&3),
+                "a stopped page must have no later accepted stock hidden-layer read"
+            );
+            assert!(
+                work.events()[recorded..]
+                    .iter()
+                    .any(|event| matches!(event, testing::Event::Render(1, units) if *units > 0)),
+                "the eligible uncovered sibling must charge its terminal stock render to the work budget"
+            );
+            reads.pages.insert(3, "stale hidden read".into());
+            for (page, label, dpi, words) in [(2, "completed scan", 300, 30), (3, "stopped scan", 200, 20)] {
+                let mut document = crate::types::internal::InternalDocument::new("pdf");
+                document.metadata.title = Some(label.into());
+                reads.structured_pages.insert(page, document);
+                reads.preprocessing.insert(
+                    page,
+                    crate::types::ImagePreprocessingMetadata {
+                        original_dimensions: (100, 200).into(),
+                        original_dpi: (f64::from(dpi), f64::from(dpi)).into(),
+                        target_dpi: dpi,
+                        scale_factor: 1.0,
+                        auto_adjusted: false,
+                        final_dpi: dpi,
+                        new_dimensions: None,
+                        resample_method: "LANCZOS3".into(),
+                        dimension_clamped: false,
+                        calculated_dpi: None,
+                        skipped_resize: true,
+                        resize_error: None,
+                    },
+                );
+                reads.confidence.insert(
+                    page,
+                    crate::types::page::PageOcrConfidence {
+                        score: Some(0.9),
+                        word_count: words,
+                        backend: "tesseract".into(),
+                    },
+                );
+            }
+            let (text, method) = put_hidden_layer_reads(
+                route.boundaries,
+                &mut routing,
+                routed,
+                reads,
+                &route.outlined_ocr_pages.stopped,
+            );
+            assert_eq!(method, ExtractionMethod::Mixed);
+            assert_eq!(text.matches(witness).count(), 1);
+            assert!(text.ends_with(&layer));
+            assert!(
+                routing
+                    .results_map
+                    .as_ref()
+                    .is_some_and(|pages| pages.len() == 1 && pages.contains_key(&2))
+            );
+            let structured = routing.structured_pages.expect("completed structured read");
+            assert_eq!(structured.len(), 1);
+            assert_eq!(structured[&2].metadata.title.as_deref(), Some("completed scan"));
+            assert_eq!(routing.preprocessing_by_page.len(), 1);
+            assert_eq!(routing.preprocessing_by_page[&2].final_dpi, 300);
+            assert_eq!(routing.confidence_by_page.len(), 1);
+            assert_eq!(routing.confidence_by_page[&2].word_count, 30);
+        }
+    }
 
     fn decision(failing_pages: Vec<u32>, whole_doc_failure: bool) -> ocr::OcrFallbackDecision {
         ocr::OcrFallbackDecision {
@@ -2033,7 +2464,7 @@ mod hidden_layer_reads_tests {
     fn a_probe_read_takes_the_place_of_its_page_in_native_text() {
         let mut routing = OcrRoutingState::default();
         let routed = (NATIVE.to_owned(), ExtractionMethod::Native);
-        let put = put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, reads(&[(2, "XYZW")]));
+        let put = put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, reads(&[(2, "XYZW")]), &[]);
         assert_eq!(put, ("aaa\n\nXYZW".to_owned(), ExtractionMethod::Mixed));
         assert_eq!(routing.results_map.unwrap().get(&2).map(String::as_str), Some("XYZW"));
     }
@@ -2045,7 +2476,13 @@ mod hidden_layer_reads_tests {
             ..Default::default()
         };
         let routed = ("AAAAA\n\nbbb".to_owned(), ExtractionMethod::Mixed);
-        let put = put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, reads(&[(1, "q"), (2, "XYZW")]));
+        let put = put_hidden_layer_reads(
+            Some(&bounds()),
+            &mut routing,
+            routed,
+            reads(&[(1, "q"), (2, "XYZW")]),
+            &[],
+        );
         assert_eq!(put, ("AAAAA\n\nXYZW".to_owned(), ExtractionMethod::Mixed));
         let map = routing.results_map.unwrap();
         assert_eq!((map[&1].as_str(), map[&2].as_str()), ("AAAAA", "XYZW"));
@@ -2068,7 +2505,7 @@ mod hidden_layer_reads_tests {
             page_failures: vec![failure("probe", true), failure("probe", true)],
             ..Default::default()
         };
-        put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, probe);
+        put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, probe, &[]);
         assert_eq!(routing.page_failures, vec![failure("route", true)]);
     }
 
@@ -2076,7 +2513,7 @@ mod hidden_layer_reads_tests {
     fn a_whole_document_read_takes_no_probe_read() {
         let mut routing = OcrRoutingState::default();
         let routed = ("whole read".to_owned(), ExtractionMethod::Ocr);
-        let put = put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, reads(&[(2, "XYZW")]));
+        let put = put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, reads(&[(2, "XYZW")]), &[]);
         assert_eq!(put, ("whole read".to_owned(), ExtractionMethod::Ocr));
         assert!(routing.results_map.is_none());
     }

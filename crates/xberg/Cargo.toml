@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from 138 file formats, with tree-sitter code intelligence and async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from 139 file formats, with tree-sitter code intelligence and async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -215,6 +215,8 @@ archives = [
     "dep:zstd",
 ]
 sqlite = ["dep:rusqlite", "tokio-runtime"]
+# Apache Parquet rows through an in-tree reader; the dependencies are the page codecs and `f16`.
+parquet = ["dep:flate2", "dep:half", "dep:snap", "dep:zstd"]
 mdx = []
 
 liter-llm = [
@@ -807,6 +809,7 @@ no-ort-target = [
     "heuristics",
     "office",
     "iwork",
+    "parquet",
     "hwp",
     "mdx",
     "archives",
@@ -949,6 +952,7 @@ windows-target = [
     "hwp",
     "hwpx",
     "iwork",
+    "parquet",
     "mdx",
     "email",
     "archives",
@@ -1092,6 +1096,7 @@ windows-gnu-target = [
     "hwp",
     "hwpx",
     "iwork",
+    "parquet",
     "mdx",
     "email",
     "archives",
@@ -1168,6 +1173,7 @@ formats-no-heic = [
     "hwp",
     "hwpx",
     "iwork",
+    "parquet",
     "email",
     "html",
     "xml",
@@ -1773,6 +1779,10 @@ required-features = [
 [[test]]
 name = "sqlite_input_copy_peak"
 required-features = ["sqlite"]
+
+[[test]]
+name = "parquet_extraction"
+required-features = ["parquet"]
 
 [[test]]
 name = "sqlite_geopackage_extraction"
