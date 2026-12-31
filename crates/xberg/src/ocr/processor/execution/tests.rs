@@ -1547,6 +1547,8 @@ fn test_ocr_request<'a>(
         models,
         policy: ImageOcrPolicy::Default,
         ci_debug_enabled: false,
+        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+        call_allowance: None,
         security_limits: SecurityLimits::default(),
         source_raster: std::sync::OnceLock::new(),
     }
@@ -1582,6 +1584,8 @@ fn table_detection_keeps_a_small_second_value_table() {
                     table_mark_symbols: &[],
                     dimensions: (800, 800),
                     apply_pix_preprocessing: false,
+                    #[cfg(feature = "pdf")]
+                    scale_only_source: true,
                     #[cfg(feature = "pdf")]
                     content: "",
                     hocr_for_tables: None,
@@ -1657,12 +1661,12 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
     let api = TesseractAPI::new().expect("Tesseract API must initialize without models");
     let pool = Arc::new(TesseractApiPool::new());
     let models = ModelContext::for_path(String::new(), 6).expect("model context");
-    let detect = |config: &TesseractConfig, tsv: &str| {
+    let detect = |config: &TesseractConfig, tsv: &str, scale_only_source| {
         let request = OcrRequest {
             policy: ImageOcrPolicy::ImplicitStandaloneSparseRows,
             ..test_ocr_request(&pool, &models, config)
         };
-        request
+        let detection = request
             .detect_tables(
                 TableDetection {
                     api: &api,
@@ -1670,6 +1674,7 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
                     table_mark_symbols: &[],
                     dimensions: (2000, 1520),
                     apply_pix_preprocessing: false,
+                    scale_only_source,
                     content: "",
                     hocr_for_tables: None,
                     hocr_document: None,
@@ -1679,9 +1684,10 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
                 },
                 &mut HashMap::new(),
             )
-            .expect("replay of standalone image table detection")
+            .expect("replay of standalone image table detection");
+        (detection, request.source_raster.get().is_some())
     };
-    let complete = detect(&config, &two_separated_table_tsv());
+    let (complete, _) = detect(&config, &two_separated_table_tsv(), true);
     assert_eq!(complete.tables.len(), 2);
     assert_eq!(complete.tables[0].cells[1], ["Apple", "1", "10"]);
 
@@ -1690,14 +1696,27 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
         table_min_confidence: config.table_min_confidence + 1.0,
         ..config.clone()
     };
-    let custom = detect(&tuned, &tsv);
+    let (custom, _) = detect(&tuned, &tsv, true);
     assert_eq!(custom.tables.len(), 1);
     assert_eq!(
         custom.tables[0].bounding_box.as_ref().map(|bounds| bounds.top),
         Some(96)
     );
 
-    let detected = detect(&config, &tsv);
+    let (detected, attempted_decode) = detect(&config, &tsv, false);
+    assert!(
+        !attempted_decode,
+        "unverified source geometry must prevent the optional decode"
+    );
+    let (verified, attempted_decode) = detect(&config, &tsv, true);
+    assert!(
+        attempted_decode,
+        "the same candidate with scale-only geometry reaches the decoder"
+    );
+    assert!(
+        verified.tables.is_empty(),
+        "the test supplies word boxes but no source pixels"
+    );
 
     assert!(
         detected
@@ -1762,6 +1781,8 @@ async fn stopped_table_detection_skips_the_words_and_records_the_partial_page() 
                     dimensions: (800, 800),
                     apply_pix_preprocessing: false,
                     #[cfg(feature = "pdf")]
+                    scale_only_source: true,
+                    #[cfg(feature = "pdf")]
                     content: "",
                     hocr_for_tables: None,
                     #[cfg(feature = "pdf")]
@@ -1817,6 +1838,8 @@ async fn table_detection_stops_between_regions() {
                     table_mark_symbols: &[],
                     dimensions: (800, 800),
                     apply_pix_preprocessing: false,
+                    #[cfg(feature = "pdf")]
+                    scale_only_source: true,
                     #[cfg(feature = "pdf")]
                     content: "",
                     hocr_for_tables: None,

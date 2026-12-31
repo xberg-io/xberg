@@ -288,6 +288,8 @@ impl TesseractBackend {
             ),
             #[cfg(not(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32"))))]
             turned_page_only: false,
+            #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+            call_allowance: config.read_runtime.call_allowance.clone(),
             #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             geometry: config.read_runtime.geometry.clone(),
         }
