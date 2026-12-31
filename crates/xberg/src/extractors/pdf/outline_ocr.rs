@@ -291,12 +291,20 @@ fn only_page_wide_pictures_count(config: &ExtractionConfig) -> bool {
 /// Whether the measure of uncovered marks finds a text on the page that the native layer does not
 /// stand for. When `page_wide_only`, a picture counts only when it covers the page.
 fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize, page_wide_only: bool) -> bool {
-    let found = |pictures| uncovered::measure(doc, index, max_bytes, pictures).is_some_and(|ink| sends(ink, allowance));
+    let measure = |pictures| uncovered::measure(doc, index, max_bytes, pictures);
     if page_wide_only {
-        found(false) || (has_page_wide_picture(doc, index) && found(true))
-    } else {
-        found(true)
+        if measure(false).is_some_and(|ink| sends(ink, allowance)) {
+            return true;
+        }
+        if !has_page_wide_picture(doc, index) {
+            return false;
+        }
     }
+    measure(true).is_some_and(|ink| {
+        sends(ink, allowance)
+            || (ink.short_cell_marks >= required_uncovered_marks(allowance)
+                && (page_wide_only || has_page_wide_picture(doc, index)))
+    })
 }
 
 /// Whether the page holds a picture that the OCR of embedded pictures leaves out for its size.
@@ -338,8 +346,11 @@ fn limit_is_close(config: &ExtractionConfig) -> bool {
 /// Whether the uncovered marks are a text that the native layer, which claims `allowance` characters,
 /// does not stand for.
 fn sends(ink: uncovered::Uncovered, allowance: usize) -> bool {
-    ink.text_rows >= MIN_UNCOVERED_ROWS
-        && ink.marks >= MIN_UNCOVERED_MARKS.max(allowance * MIN_MARKS_PER_NATIVE_CHARACTER)
+    ink.text_rows >= MIN_UNCOVERED_ROWS && ink.marks >= required_uncovered_marks(allowance)
+}
+
+fn required_uncovered_marks(allowance: usize) -> usize {
+    MIN_UNCOVERED_MARKS.max(allowance * MIN_MARKS_PER_NATIVE_CHARACTER)
 }
 
 /// Whether the page's painted native text leaves no visible glyph ink while drawn prose stays on the

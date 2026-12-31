@@ -3,10 +3,11 @@ use std::fmt::Write as _;
 
 const LABEL: &str = "Zephyr bulletin";
 
-fn short_cells_image(rows: usize) -> String {
+fn short_cells_image(rows: usize, stagger: usize) -> String {
     let (width, height) = (612usize, 792usize);
     let is_ink = |x: usize, y: usize| {
-        let (x, y) = (x.wrapping_sub(105), y.wrapping_sub(167));
+        let y = y.wrapping_sub(167);
+        let x = x.wrapping_sub(105 + (y / 36 % 2) * stagger);
         if x >= 400 || y >= rows * 36 {
             return false;
         }
@@ -37,11 +38,12 @@ fn page_with_short_cells(image: String, label_y: u32) -> PdfDocument {
 
 #[test]
 fn repeated_short_cell_rows_add_the_scanned_page_beside_native_text() {
-    let image = short_cells_image(8);
+    let image = short_cells_image(8, 0);
     for (label_y, margin_only) in [(750, true), (255, false)] {
         let doc = page_with_short_cells(image.clone(), label_y);
         let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the synthetic scan");
         assert_eq!(ink.marks, 8 * 4 * 3);
+        assert_eq!(ink.short_cell_marks, ink.marks);
         assert_eq!(
             ink.text_rows, 0,
             "wide table gutters make each short cell a distinct group"
@@ -61,9 +63,19 @@ fn repeated_short_cell_rows_add_the_scanned_page_beside_native_text() {
 
 #[test]
 fn one_row_of_short_groups_keeps_visible_native_text_without_ocr() {
-    let doc = page_with_short_cells(short_cells_image(1), 750);
+    let doc = page_with_short_cells(short_cells_image(1, 0), 750);
     let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the sparse control");
     assert_eq!(ink.marks, 4 * 3);
     assert_eq!(ink.text_rows, 0);
+    assert!(listed(&pages_of(&doc, LABEL)).is_empty());
+}
+
+#[test]
+fn staggered_short_groups_without_aligned_columns_keep_the_native_read() {
+    let doc = page_with_short_cells(short_cells_image(8, 32), 750);
+    let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the staggered control");
+    assert_eq!(ink.marks, 8 * 4 * 3);
+    assert_eq!(ink.text_rows, 0);
+    assert_eq!(ink.short_cell_marks, 0);
     assert!(listed(&pages_of(&doc, LABEL)).is_empty());
 }

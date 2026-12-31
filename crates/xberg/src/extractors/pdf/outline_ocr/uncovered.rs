@@ -20,9 +20,11 @@ const MAX_MARK_WIDTH_IN_HEIGHTS: f32 = 6.0;
 const MAX_MARK_FILL: f32 = 0.85;
 /// A row of this many marks is a row of text.
 const MIN_MARKS_PER_TEXT_ROW: usize = 6;
-/// A row of this many marks (a table cell, a label) proves no text, and it adds to the weight of the
-/// text that other rows prove.
+/// A row of this many marks adds to the weight of the text that other rows prove.
 const MIN_MARKS_PER_SHORT_ROW: usize = 3;
+const MIN_SHORT_CELL_COLUMNS: usize = 3;
+const MIN_SHORT_CELL_ROWS: usize = 4;
+const MAX_SHORT_CELLS: usize = 256;
 
 /// A mark whose ink spreads this little across its long axis, relative to along it, is one straight
 /// stroke.
@@ -35,8 +37,11 @@ pub(super) struct Uncovered {
     pub(super) text_rows: usize,
     /// Marks in all rows of at least `MIN_MARKS_PER_SHORT_ROW` marks.
     pub(super) marks: usize,
+    /// Marks belonging to repeated, aligned rows of short cells in the raster.
+    pub(super) short_cell_marks: usize,
 }
 
+#[derive(Clone, Copy)]
 struct Mark {
     x0: usize,
     y0: usize,
@@ -48,11 +53,16 @@ impl Mark {
     fn height(&self) -> f32 {
         (self.y1 - self.y0 + 1) as f32
     }
+
+    fn center_y(&self) -> usize {
+        self.y0.midpoint(self.y1)
+    }
 }
 
 /// The last mark of an open row and the number of marks in the row.
 struct Row {
     last: Mark,
+    bounds: Mark,
     count: usize,
 }
 
@@ -102,11 +112,11 @@ pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, picture
     };
     let (width, height, luminance) = render(doc, index, DPI, max_bytes).ok()?;
     let (width, height) = (width as usize, height as usize);
-    (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width))
+    (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width, pictures))
 }
 
 /// Darker and lighter ink are separate passes; the pass with more marks in rows is the text.
-fn measure_raster(luminance: &[u8], width: usize) -> Uncovered {
+fn measure_raster(luminance: &[u8], width: usize, pictures: bool) -> Uncovered {
     let height = luminance.len() / width;
     let (cell, means) = cell_means(luminance, width, height);
     let columns = width.div_ceil(cell);
@@ -117,11 +127,15 @@ fn measure_raster(luminance: &[u8], width: usize) -> Uncovered {
             let delta = i32::from(level) - means[(y / cell) * columns + x / cell];
             *ink = if light { delta >= INK_STEP } else { delta <= -INK_STEP };
         }
-        rows_of(glyph_sized_marks(mask, width))
+        rows_of(glyph_sized_marks(mask, width), pictures)
     };
     let dark = pass(&mut mask, false);
     let light = pass(&mut mask, true);
-    if light.marks > dark.marks { light } else { dark }
+    let text = if light.marks > dark.marks { light } else { dark };
+    Uncovered {
+        short_cell_marks: dark.short_cell_marks.max(light.short_cell_marks),
+        ..text
+    }
 }
 
 /// The mean of each cell, so that ink on a tinted panel or a scan of grey paper counts.
@@ -196,7 +210,7 @@ fn take_mark(mask: &mut [bool], width: usize, start: usize, stack: &mut Vec<usiz
 
 /// Chain the marks left to right. The marks of a row overlap vertically, have like heights and
 /// have gaps of at most one and a half heights.
-fn rows_of(mut marks: Vec<Mark>) -> Uncovered {
+fn rows_of(mut marks: Vec<Mark>, pictures: bool) -> Uncovered {
     marks.sort_unstable_by_key(|mark| (mark.x0, mark.y0));
     let mut rows: Vec<Row> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
@@ -210,12 +224,19 @@ fn rows_of(mut marks: Vec<Mark>) -> Uncovered {
             Some((row, _)) => {
                 let row = &mut rows[row];
                 let right = row.last.x1.max(mark.x1);
+                row.bounds.x1 = right;
+                row.bounds.y0 = row.bounds.y0.min(mark.y0);
+                row.bounds.y1 = row.bounds.y1.max(mark.y1);
                 row.last = Mark { x1: right, ..mark };
                 row.count += 1;
             }
             None => {
                 open.push(rows.len());
-                rows.push(Row { last: mark, count: 1 });
+                rows.push(Row {
+                    last: mark,
+                    bounds: mark,
+                    count: 1,
+                });
             }
         }
     }
@@ -226,7 +247,58 @@ fn rows_of(mut marks: Vec<Mark>) -> Uncovered {
             .map(|row| row.count)
             .filter(|&count| count >= MIN_MARKS_PER_SHORT_ROW)
             .sum(),
+        short_cell_marks: if pictures { short_cell_marks(&rows) } else { 0 },
     }
+}
+
+/// Separate short groups can be text where the same columns repeat on several baselines.
+fn short_cell_marks(rows: &[Row]) -> usize {
+    let mut cells: Vec<_> = rows
+        .iter()
+        .filter(|row| (MIN_MARKS_PER_SHORT_ROW..MIN_MARKS_PER_TEXT_ROW).contains(&row.count))
+        .take(MAX_SHORT_CELLS + 1)
+        .collect();
+    if !(MIN_SHORT_CELL_ROWS * MIN_SHORT_CELL_COLUMNS..=MAX_SHORT_CELLS).contains(&cells.len()) {
+        return 0;
+    }
+    cells.sort_unstable_by_key(|cell| cell.bounds.center_y());
+    let mut remaining = cells.as_mut_slice();
+    let mut anchor: &[&Row] = &[];
+    let (mut row_count, mut marks, mut best) = (0, 0, 0);
+    while let Some(first) = remaining.first() {
+        let start = first.bounds.center_y();
+        let tolerance = (first.bounds.height() * 0.5) as usize;
+        let end = remaining.partition_point(|cell| cell.bounds.center_y() - start <= tolerance);
+        let (band, tail) = remaining.split_at_mut(end);
+        remaining = tail;
+        band.sort_unstable_by_key(|cell| cell.bounds.x0);
+        if band.len() < MIN_SHORT_CELL_COLUMNS || band.windows(2).any(|pair| pair[0].bounds.x1 >= pair[1].bounds.x0) {
+            anchor = &[];
+            row_count = 0;
+            marks = 0;
+            continue;
+        }
+        if !same_short_cell_columns(anchor, band) {
+            anchor = band;
+            row_count = 0;
+            marks = 0;
+        }
+        row_count += 1;
+        marks += band.iter().map(|cell| cell.count).sum::<usize>();
+        if row_count >= MIN_SHORT_CELL_ROWS {
+            best = best.max(marks);
+        }
+    }
+    best
+}
+
+fn same_short_cell_columns(anchor: &[&Row], band: &[&Row]) -> bool {
+    anchor.len() == band.len()
+        && anchor.iter().zip(band).all(|(a, b)| {
+            let (a, b) = (a.bounds, b.bounds);
+            let tolerance = (a.height().min(b.height()) * 0.5) as usize;
+            a.x0.abs_diff(b.x0) <= tolerance && a.x1.abs_diff(b.x1) <= tolerance
+        })
 }
 
 /// The gap between the last mark of a row and `mark`, when `mark` continues the row.
