@@ -28,7 +28,7 @@ wasm-target = ["no-ort-target", "excel-wasm", "ocr-wasm", "layout-tract", "auto-
 
 RT-DETR layout detection and PP-LCNet document orientation run through the pure-Rust `tract`
 engine; weights are streamed in from JS, never fetched by Rust (`hf-hub`/`reqwest` are
-native-only). Deliberately **no** tree-sitter: the 371-language grammar pack pushes the
+native-only). Deliberately **no** tree-sitter: the full grammar pack pushes the
 browser `.wasm` past jsDelivr's 50 MB per-file cap.
 
 ## Critical Constraints

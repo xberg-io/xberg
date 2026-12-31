@@ -19,7 +19,7 @@ impl ReadProof {
 }
 
 fn fingerprint(read: &ExtractedDocument) -> Option<[u8; 32]> {
-    let frame = super::super::document::processed_ocr_layout_dimensions(&read.metadata)?;
+    let frame = super::super::document::page_read_dimensions(read)?;
     let mut sink = BoundedHash {
         hash: Hasher::new(),
         remaining: MAX_PROOF_BYTES,

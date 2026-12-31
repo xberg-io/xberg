@@ -595,3 +595,8 @@ blake3 = "7831cd48febedb6d6350c6ac748d4c67b47e432516437c8d9e42fd4bcf0cb776"
 number = 137
 status = "accepted"
 blake3 = "ae8eeab9d69861676fdf7658d92833d8a7f75f54351f0de20afb473a0ef56267"
+
+[adrs."adrs/0138-group-native-pdf-image-placement-fields-at-construction.md"]
+number = 138
+status = "accepted"
+blake3 = "fc212729ce58950dd33a904399070b15cec44646a7eaa2d49da0563bc898f2a4"

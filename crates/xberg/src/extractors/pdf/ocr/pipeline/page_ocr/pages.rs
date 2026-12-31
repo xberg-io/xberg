@@ -791,46 +791,25 @@ impl PageOcrContext<'_> {
                 &mut backend_page_warnings,
             )
             .await?;
-
-            let table_frame = if let Some((pdf, _, _)) = lazy_pdf_render_state.as_ref() {
-                RecognizedTableFrame::PdfPage {
-                    raster: (ocr_render_width, ocr_render_height),
-                    page_box: PageBoxPt::from_pdf(pdf, page_idx),
-                }
-            } else if xobject_document.is_some() {
-                RecognizedTableFrame::DetachedPdfRaster {
-                    height: ocr_render_height,
-                }
-            } else if let Some(points) = layout_page_points {
-                RecognizedTableFrame::PdfPage {
-                    raster: (ocr_render_width, ocr_render_height),
-                    page_box: PageBoxPt::from_size(points),
-                }
-            } else {
-                RecognizedTableFrame::ImagePixels
-            };
-            #[cfg(feature = "pdf")]
-            let tables_before_recognition = collected_tables.len();
-            append_recognized_tables(
+            let recognition_added_no_table = layout_tables::place(
                 &recognized_tables,
-                document_page_number,
-                table_frame,
-                #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                engine_twin_candidate.filter(|&index| !fallback.needed && index + 1 == collected_tables.len()),
-                #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
-                None,
+                &ocr_result,
+                layout_tables::Placement {
+                    raster: (ocr_render_width, ocr_render_height),
+                    native_page: lazy_pdf_render_state
+                        .as_ref()
+                        .map(|(pdf, _, _)| (pdf.as_ref(), page_idx)),
+                    has_xobject_document: xobject_document.is_some(),
+                    page_points: layout_page_points,
+                    document_page_number,
+                    first_page_table: page_tables_from,
+                    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                    engine_twin_candidate: engine_twin_candidate.filter(|_| !fallback.needed),
+                    #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+                    engine_twin_candidate: None,
+                },
                 &mut collected_tables,
                 &mut collected_table_grids,
-            );
-            // Read the count here: a table that leaves below must not hide a table that recognition added.
-            #[cfg(feature = "pdf")]
-            let recognition_added_no_table = collected_tables.len() == tables_before_recognition;
-            // The engine and the layout model can both build a table from the same words of the read.
-            super::table_words::drop_tables_of_an_unturned_read(
-                ocr_result.ocr_read_receipt,
-                &mut collected_tables,
-                &mut collected_table_grids,
-                page_tables_from,
             );
 
             if let Some(ref ocr_doc) = ocr_result.ocr_internal_document {

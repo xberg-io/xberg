@@ -15,7 +15,7 @@
 
 Point Xberg at anything — a PDF, a scanned image, a spreadsheet, an audio file, a URL, a whole archive, or a source tree — and get back clean text, tables, metadata, and structured data. One engine handles format detection, reading, OCR, and extraction, so you never stitch a pipeline together from a dozen libraries.
 
-**138 formats · 170 file extensions** · **461 upstream tree-sitter grammars** · **15 language bindings** · **6 output formats** · OCR · transcription · embeddings
+**138 formats · 170 file extensions** · **587 upstream tree-sitter grammars** · **15 language bindings** · **6 output formats** · OCR · transcription · embeddings
 
 The fastest, most precise open-source document and PDF-to-Markdown engine — [see the benchmarks](https://xberg.io/benchmarks).
 
@@ -511,7 +511,7 @@ The Xberg engine registry lists 138 formats across 170 unique file extensions wi
 
 ### Code Intelligence
 
-Extract source-code structure via tree-sitter-language-pack, which provides 461 grammars for programming languages, markup, and data formats:
+Extract source-code structure via tree-sitter-language-pack, which provides 587 grammars for programming languages, markup, and data formats:
 
 | Feature | Description |
 |---------|-------------|
