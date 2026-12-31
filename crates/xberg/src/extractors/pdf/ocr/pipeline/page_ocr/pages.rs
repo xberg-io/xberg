@@ -970,7 +970,7 @@ impl PageOcrContext<'_> {
                     }
                     let order = column_order.as_ref()?.before_grouping(
                         lines,
-                        &ocr_result.metadata,
+                        &ocr_result,
                         (ocr_layout_width, ocr_layout_height),
                     )?;
                     ordered_early = true;
@@ -1072,9 +1072,7 @@ impl PageOcrContext<'_> {
                     let cancel = config.runtime.cancel_token.as_ref();
                     let reordered = cancel
                         .is_none_or(|token| !token.is_cancelled() && !token.time_limit_reached())
-                        .then(|| {
-                            order.reorder(&paragraphs, &ocr_result.metadata, (ocr_layout_width, ocr_layout_height))
-                        })
+                        .then(|| order.reorder(&paragraphs, &ocr_result, (ocr_layout_width, ocr_layout_height)))
                         .flatten();
                     if cancel.is_some_and(|token| token.is_cancelled()) {
                         return Err(crate::XbergError::Cancelled.into());

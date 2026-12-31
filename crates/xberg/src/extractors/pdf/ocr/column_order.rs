@@ -1,6 +1,6 @@
 use super::{
-    MIN_GUTTER_JUMPS, Word, bounds, column_selection, document, interleaving, inventory, line_slots, overlap, pipeline,
-    stop_retry, supported,
+    MIN_GUTTER_JUMPS, Word, bounds, column_selection, correction, interleaving, inventory, line_slots, overlap,
+    selected_read_psm, stop_retry, supported,
 };
 use crate::{
     cancellation::CancellationToken,
@@ -31,7 +31,7 @@ pub(super) fn plan(
     cancel: Option<&CancellationToken>,
 ) -> Option<LineOrder> {
     if !supported(retry)
-        || document::resolved_ocr_correction_degrees(&retry.metadata).is_some_and(|angle| angle != 0)
+        || correction(retry) != 0
         || serde_json::to_value(&primary.metadata.image_preprocessing).ok()?
             != serde_json::to_value(&retry.metadata.image_preprocessing).ok()?
     {
@@ -309,10 +309,10 @@ impl LineOrder {
     pub(in crate::extractors::pdf::ocr) fn before_grouping(
         &self,
         lines: &[PdfParagraph],
-        metadata: &crate::types::Metadata,
+        read: &ExtractedDocument,
         frame: (u32, u32),
     ) -> Option<Vec<usize>> {
-        if self.frame != frame || pipeline::recorded_psm(metadata) != Some(11) {
+        if self.frame != frame || selected_read_psm(read) != Some(11) {
             return None;
         }
         let keys: Vec<_> = lines.iter().map(|line| self.paragraph_rank(line)).collect();
@@ -327,10 +327,10 @@ impl LineOrder {
     pub(in crate::extractors::pdf::ocr) fn reorder(
         &self,
         paragraphs: &[PdfParagraph],
-        metadata: &crate::types::Metadata,
+        read: &ExtractedDocument,
         frame: (u32, u32),
     ) -> Option<Vec<PdfParagraph>> {
-        if self.frame != frame || pipeline::recorded_psm(metadata) != Some(11) {
+        if self.frame != frame || selected_read_psm(read) != Some(11) {
             return None;
         }
         let keys: Vec<_> = paragraphs
@@ -663,9 +663,24 @@ mod tests {
                 })
                 .collect(),
         };
-        let read = super::super::tests::page_read(11, "", &[]);
+        let legacy = super::super::tests::page_read(11, "", &[]);
+        let mut native = super::super::tests::page_read(3, "", &[]);
+        native.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt {
+            psm: Some(11),
+            ..Default::default()
+        });
+        let mut native_without_mode = legacy.clone();
+        native_without_mode.ocr_read_receipt = Some(crate::ocr_receipt::OcrReadReceipt::default());
         let mut rank = |lines: &[crate::pdf::structure::types::PdfParagraph]| {
-            order.before_grouping(lines, &read.metadata, super::super::tests::FRAME)
+            let frame = super::super::tests::FRAME;
+            let expected = order.before_grouping(lines, &legacy, frame);
+            assert!(expected.is_some());
+            assert_eq!(order.before_grouping(lines, &native, frame), expected);
+            assert!(order.before_grouping(lines, &native_without_mode, frame).is_none());
+            assert!(order.reorder(lines, &legacy, frame).is_some());
+            assert!(order.reorder(lines, &native, frame).is_some());
+            assert!(order.reorder(lines, &native_without_mode, frame).is_none());
+            expected
         };
         let result = ocr_doc_to_layout_paragraphs_ordered(
             &doc,
