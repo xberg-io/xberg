@@ -61,6 +61,12 @@ user_owned = [
   "docs-site/src/snippets-generated/c/contract/embed_texts.md",
   # Keep the Elixir example curated until Alef supports tagged result presentation. ~keep
   "docs-site/src/snippets-generated/elixir/contract/embed_texts.md",
+  # Keep these OneNote examples curated: Alef calls a function that `Xberg` does not export in
+  # Elixir, and leaves out the `init()` call in WebAssembly. ~keep
+  "docs-site/src/snippets-generated/elixir/format_specific/format_onenote.md",
+  "docs-site/src/snippets-generated/wasm/format_specific/format_onenote.md",
+  # Alef's converter reads only Base64, but `ExtractInput` documents integer arrays too. ~keep
+  "packages/csharp/src/Xberg/Base64ByteArrayJsonConverter.cs",
   "e2e/csharp/Xberg.E2eTests.csproj",
   "e2e/dart/pubspec.yaml",
   "e2e/go/go.mod",
