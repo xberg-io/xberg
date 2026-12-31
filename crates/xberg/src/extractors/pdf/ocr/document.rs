@@ -5897,11 +5897,8 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
             if ocr_page_has_layout_formula(paragraphs) {
                 apply_ocr_text_list_fallback(paragraphs);
                 let tables = tables_by_page.remove(&page_number).unwrap_or_default();
-                let doc = crate::pdf::structure::assembly::assemble_single_page_document(
-                    std::mem::take(paragraphs),
-                    &tables,
-                    None,
-                );
+                let doc =
+                    crate::pdf::structure::assemble_single_page_document(std::mem::take(paragraphs), &tables, None);
                 let text = crate::rendering::render_plain(&doc);
                 retained_text.insert(page_number, text);
                 retained_pages.insert(page_number, doc);
