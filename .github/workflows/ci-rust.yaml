@@ -1,59 +1,141 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  synthesized-ocr-discard-proof:
+    name: Synthesized OCR discard and native fallback
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5989-synthesized-page-discard' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      FEATURES: tokio-runtime,pdf,ocr,paddle-ocr-tract,bundle-tessdata-eng
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact synthesized product and test correction
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^^)" = cb452b4b3bf2549893b4d1d7a62f78636070a4d5
+          test "$(git rev-parse HEAD^)" = 799dc935191c10792aff3933c32286c283e1dd7e
+          git diff --name-only HEAD^ HEAD > "$RUNNER_TEMP/proof-paths.txt"
+          diff -u "$RUNNER_TEMP/proof-paths.txt" <(printf '%s\n' \
+            .github/workflows/ci-rust.yaml crates/xberg/tests/proof_5989_synthesized_discard.rs)
+          sha256sum --check <<'PINNED'
+          d9c21380343a4c9d512eb590f67958e3ff16098edf18b9d9b9f8e84a174639b0  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/photo-title.pdf
+          3ff8d471039963ace93f29358ca95f5ed289e944a3336e6c13a9102bb685b5f9  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/same-colour-title.pdf
+          PINNED
+          printf 'CARGO_TARGET_DIR=%s/xberg-synthesized-discard-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Fetch image fixtures embedded by the OCR library tests
+        uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: |
+            images/**
+            pdf/ocr_test*.pdf
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: synthesized-ocr-discard-tract
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Stage and verify the focused CI English traineddata
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/xberg-focused-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Verify the actual Tract feature graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          graph="$RUNNER_TEMP/paddle-features.txt"
+          cargo tree --locked -p xberg --no-default-features --features "$FEATURES" \
+            -e features -i xberg-paddle-ocr > "$graph"
+          grep -F 'xberg-paddle-ocr feature "tract"' "$graph"
+          cargo tree --locked -p xberg --no-default-features --features "$FEATURES" \
+            -e normal,build,dev > "$RUNNER_TEMP/tract-dependencies.txt"
+          if grep -qE '(^|[[:space:]])ort v[0-9]' "$RUNNER_TEMP/tract-dependencies.txt"; then
+            echo '::error::Unexpected ONNX Runtime in the Paddle Tract proof'
+            exit 1
+          fi
+          echo 'paddle_tract=1 ort=0'
+
+      - name: Run the seven exact whole-PDF and per-page library route controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          command=(cargo test --locked -p xberg --no-default-features --features "$FEATURES" --lib)
+          work="$RUNNER_TEMP/synthesized-route"
+          mkdir -p "$work"
+          "${command[@]}" -- --list > "$work/list.txt"
+          cases=(
+            synthesized_whole_pdf_pipeline_preserves_discard_and_blank_as_distinct_pages
+            synthesized_builtin_discard_requires_same_page_visible_native_proof
+            whole_pdf_pipeline_only_keeps_the_winning_stages_noise_discard
+            implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes
+            a_failed_page_by_page_pipeline_run_carries_every_page_record
+            should_keep_the_title_first_in_the_page_by_page_whole_document_pipeline
+            the_per_page_pipeline_reads_the_band_pages_from_its_hints
+          )
+          selected=()
+          for case_name in "${cases[@]}"; do
+            full_name="$(sed -nE "s/^([^ ]+::${case_name}): test$/\1/p" "$work/list.txt")"
+            if [[ -z "$full_name" || "$full_name" == *$'\n'* ]]; then
+              printf '::error::Expected exactly one test named %s\n' "$case_name"
+              exit 1
+            fi
+            selected+=("$full_name")
+          done
+
+          "${command[@]}" -- --exact --test-threads=1 "${selected[@]}" | tee "$work/results.txt"
+          printf '%s\n' "${selected[@]}" | sort > "$work/expected.txt"
+          sed -nE 's/^test ([^ ]+) \.\.\. ok$/\1/p' "$work/results.txt" | sort > "$work/passed.txt"
+          diff -u "$work/expected.txt" "$work/passed.txt"
+          printf 'synthesized_routes_collected_and_passed=%s\n' "${#selected[@]}"
+
+      - name: Provision pinned models for the stock Paddle-enabled engine
+        uses: ./.github/actions/setup-paddle-ocr-models
+        with:
+          models: det,cls,rec,doc-ori
+
+      - name: Run stock Paddle-enabled Auto and Force policy and discard-off controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg --no-default-features --features "$FEATURES" \
+            --test proof_5989_synthesized_discard -- --exact --test-threads=1 \
+            discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure \
+            a_same_colour_native_title_does_not_replace_discarded_ocr \
+            disabling_discard_keeps_ocr_noise | tee "$RUNNER_TEMP/synthesized-public-results.txt"
+          grep -qE '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/synthesized-public-results.txt"
+          echo 'stock_paddle_public_policy_passed=3'
