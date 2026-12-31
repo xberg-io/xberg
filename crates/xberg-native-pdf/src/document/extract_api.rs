@@ -80,6 +80,8 @@ pub(super) struct InterpretedPage {
     /// document state an uncaptured read would not, so the spans and the
     /// document effects are the same either way.
     pub(super) cmsy: Option<Arc<Vec<crate::layout::TextSpan>>>,
+    /// Sorted starts of noncontiguous source folds, available for bounded flattened reads.
+    pub(super) unordered_fold_sequences: Option<Vec<usize>>,
     /// Structured warnings the interpretation pushed into the document's sink.
     pub(super) warnings: Arc<Vec<crate::extractors::warnings::Warning>>,
     /// Recoveries the interpretation charged to the document.
@@ -97,6 +99,7 @@ impl InterpretedPage {
             spans: Arc::default(),
             mc_actualtext: None,
             cmsy: None,
+            unordered_fold_sequences: None,
             warnings: Arc::default(),
             recovered: Default::default(),
             script_baselines: Vec::new(),
@@ -111,7 +114,10 @@ impl InterpretedPage {
 
     /// A lower bound of [`Self::estimated_bytes`] read without walking the spans.
     pub(super) fn minimum_bytes(&self) -> usize {
-        size_of::<Self>() + self.shared_block_bytes() + self.spans.len() * size_of::<crate::layout::TextSpan>()
+        size_of::<Self>()
+            + self.shared_block_bytes()
+            + self.spans.len() * size_of::<crate::layout::TextSpan>()
+            + self.source_order_bytes()
     }
 
     /// Every shared part is charged in full to each entry that holds it, so an entry
@@ -121,6 +127,7 @@ impl InterpretedPage {
             + self.shared_block_bytes()
             + estimated_span_bytes(&self.spans)
             + self.cmsy.as_deref().map_or(0, estimated_span_bytes)
+            + self.source_order_bytes()
             + self
                 .mc_actualtext
                 .as_ref()
@@ -132,6 +139,12 @@ impl InterpretedPage {
                 .iter()
                 .map(|warning| warning.message.capacity())
                 .sum::<usize>()
+    }
+
+    fn source_order_bytes(&self) -> usize {
+        self.unordered_fold_sequences
+            .as_ref()
+            .map_or(0, |sequences| sequences.capacity() * size_of::<usize>())
     }
 
     /// The heap blocks of the shared parts: their reference counts and the collections themselves.
@@ -760,6 +773,7 @@ impl PdfDocument {
                 spans: Arc::new(preserved),
                 mc_actualtext: page.mc_actualtext.clone(),
                 cmsy: page.cmsy.clone(),
+                unordered_fold_sequences: None,
                 warnings: page.warnings.clone(),
                 recovered: page.recovered,
                 script_baselines: Vec::new(),
@@ -854,15 +868,7 @@ impl PdfDocument {
         };
         // ~keep A fresh read's vectors and strings keep their growth slack; the caller consumes that
         // read, and the cache holds an exact-capacity copy instead, as many bytes fewer as the slack.
-        let copy = InterpretedPage {
-            spans: Arc::new(Vec::clone(&page.spans)),
-            mc_actualtext: page.mc_actualtext.clone(),
-            cmsy: page.cmsy.as_deref().map(|witnesses| Arc::new(witnesses.clone())),
-            warnings: Arc::clone(&page.warnings),
-            recovered: page.recovered,
-            script_baselines: page.script_baselines.clone(),
-            preserved: None,
-        };
+        let copy = page.cache_copy();
         let stored = self
             .raw_page_spans_cache
             .lock_or_recover()
@@ -1084,6 +1090,9 @@ impl PdfDocument {
 
         let mut extractor = TextExtractor::with_config(config);
         extractor.preserve_script_baselines = matches!(script_geometry, ScriptGeometry::Preserve);
+        if script_geometry == ScriptGeometry::Flatten && visibility == TextVisibility::All {
+            extractor.unordered_fold_sequences = Some(Vec::new());
+        }
         extractor.skip_nonpainting_text = visibility != TextVisibility::All;
         extractor.read_styles = self.reads_styles();
         if visibility != TextVisibility::PaintingAndWhite && !self.keeps_white_text() {
@@ -1128,8 +1137,14 @@ impl PdfDocument {
         };
         span.record("spans", spans.len());
         let cmsy = capture_cmsy.then(|| Arc::new(extractor.cmsy_witnesses.take().unwrap_or_default()));
+        let unordered_fold_sequences = extractor.unordered_fold_sequences.take().map(|mut sequences| {
+            sequences.sort_unstable();
+            sequences.dedup();
+            sequences
+        });
         Ok(InterpretedPage {
             spans: Arc::new(spans),
+            unordered_fold_sequences,
             mc_actualtext: Some(Arc::new(extractor.take_mc_actualtext_mcids())),
             cmsy,
             warnings: Arc::default(),
@@ -1866,35 +1881,68 @@ impl PdfDocument {
         preserve_script_geometry: bool,
         witnesses: Option<&mut Vec<crate::layout::TextSpan>>,
     ) -> Result<crate::layout::PageText> {
-        let spans = if excluded_layers.is_empty() {
-            if preserve_script_geometry {
-                self.cached_page_spans(page_index, ScriptGeometry::Preserve, witnesses)?
-            } else {
-                self.cached_page_spans(page_index, ScriptGeometry::Flatten, None)?
-            }
+        let geometry = if preserve_script_geometry {
+            ScriptGeometry::Preserve
         } else {
-            let script_geometry = if preserve_script_geometry {
-                ScriptGeometry::Preserve
-            } else {
-                ScriptGeometry::Flatten
-            };
-            let capture_cmsy = preserve_script_geometry && witnesses.is_some();
-            let page = self.interpret_page_spans(PageInterpretation {
-                page_index,
-                config: crate::extractors::TextExtractionConfig::default(),
-                excluded_layers,
-                excluded_inks: HashSet::new(),
-                script_geometry,
-                visibility: TextVisibility::All,
-                capture_cmsy,
-                pair_geometries: false,
-                caller: "filtered_page_spans",
-            })?;
-            self.record_mc_actualtext(page_index, page.mc_actualtext.as_deref().cloned());
-            if let (Some(output), Some(found)) = (witnesses, &page.cmsy) {
-                output.clone_from(found);
-            }
-            page.spans.as_ref().clone()
+            ScriptGeometry::Flatten
+        };
+        let page = self.filtered_page_span_read(page_index, excluded_layers, geometry, witnesses)?;
+        self.ordered_filtered_page_text(page_index, reading_order, page)
+    }
+
+    /// The flattened table read and the sorted origins of its noncontiguous native span folds.
+    /// A missing receipt gives no evidence that the origin sequence covers a span.
+    #[doc(hidden)]
+    pub fn extract_table_page_spans_with_source_order(
+        &self,
+        page_index: usize,
+        reading_order: ReadingOrder,
+        excluded_layers: crate::optional_content::ExcludedLayers,
+    ) -> Result<(crate::layout::PageText, Option<Vec<usize>>)> {
+        let page = self.filtered_page_span_read(page_index, excluded_layers, ScriptGeometry::Flatten, None)?;
+        let unordered = page.unordered_fold_sequences.clone();
+        let text = self.ordered_filtered_page_text(page_index, reading_order, page)?;
+        Ok((text, unordered))
+    }
+
+    fn filtered_page_span_read(
+        &self,
+        page_index: usize,
+        excluded_layers: crate::optional_content::ExcludedLayers,
+        script_geometry: ScriptGeometry,
+        witnesses: Option<&mut Vec<crate::layout::TextSpan>>,
+    ) -> Result<Arc<InterpretedPage>> {
+        let witnesses = witnesses.filter(|_| script_geometry == ScriptGeometry::Preserve);
+        if excluded_layers.is_empty() {
+            return self.cached_page_read(page_index, script_geometry, witnesses);
+        }
+        let page = self.interpret_page_spans(PageInterpretation {
+            page_index,
+            config: crate::extractors::TextExtractionConfig::default(),
+            excluded_layers,
+            excluded_inks: HashSet::new(),
+            script_geometry,
+            visibility: TextVisibility::All,
+            capture_cmsy: witnesses.is_some(),
+            pair_geometries: false,
+            caller: "filtered_page_spans",
+        })?;
+        self.record_mc_actualtext(page_index, page.mc_actualtext.as_deref().cloned());
+        if let (Some(output), Some(found)) = (witnesses, &page.cmsy) {
+            output.clone_from(found);
+        }
+        Ok(Arc::new(page))
+    }
+
+    fn ordered_filtered_page_text(
+        &self,
+        page_index: usize,
+        reading_order: ReadingOrder,
+        page: Arc<InterpretedPage>,
+    ) -> Result<crate::layout::PageText> {
+        let spans = match Arc::try_unwrap(page) {
+            Ok(page) => Arc::unwrap_or_clone(page.spans),
+            Err(page) => Vec::clone(&page.spans),
         };
         let spans = self.order_extracted_spans(page_index, reading_order, spans)?;
         let media_box = self.get_page_media_box(page_index)?;
