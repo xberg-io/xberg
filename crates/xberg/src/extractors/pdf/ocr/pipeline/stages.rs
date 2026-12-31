@@ -305,6 +305,16 @@ fn select_pipeline_stage<'a>(
             ..Default::default()
         }
     };
+    if std::env::var_os("XBERG_PROOF_6050_STOCK").is_some()
+        && crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::PADDLE_OCR)
+    {
+        eprintln!(
+            "proof6050 paddle_read title={} nonempty={} failures={}",
+            text.trim() == "SECTION TITLE",
+            !text.trim().is_empty(),
+            stage_page_failures.len()
+        );
+    }
     #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
     if sparse_trial && (score < pipeline.quality_thresholds.pipeline_min_quality || text.trim().is_empty()) {
         return Err(sparse_glyph_read::declined());
@@ -347,6 +357,18 @@ fn select_pipeline_stage<'a>(
     if (score >= pipeline.quality_thresholds.pipeline_min_quality && !defer_standalone_read)
         || (skip_automatic_paddle && !sparse_trial)
     {
+        let paddle_title_before = (std::env::var_os("XBERG_PROOF_6050_STOCK").is_some()
+            && crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::PADDLE_OCR))
+        .then(|| {
+            let offered_native_rows = run_layers.as_ref().map_or(0, |layers| {
+                layers
+                    .values()
+                    .flat_map(|layer| layer.lines())
+                    .filter(|line| !line.trim().is_empty())
+                    .count()
+            });
+            (text.trim() == "SECTION TITLE", offered_native_rows)
+        });
         let (text, stage_page_texts, stage_doc) = with_run_layers_first(
             run_layers.take(),
             RunLayerSources {
@@ -362,6 +384,12 @@ fn select_pipeline_stage<'a>(
             stage_doc,
             config,
         )?;
+        if let Some((before, offered_native_rows)) = paddle_title_before {
+            eprintln!(
+                "proof6050 paddle_stage title_before={before} title_after={} offered_native_rows={offered_native_rows}",
+                text.trim() == "SECTION TITLE"
+            );
+        }
         super::super::super::ensure_pdf_not_cancelled(config)?;
         if let Some(read) = selected_read_evidence.retained_hocr_read.as_ref() {
             tracing::trace!(

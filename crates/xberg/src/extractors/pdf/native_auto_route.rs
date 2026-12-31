@@ -1073,6 +1073,16 @@ fn adopt_whole_read(
         || (discard.pages.is_empty() && ocr_read_is_blank))
         && !super::native_text_holds_no_content(&native_text)
         && untrusted_pages.is_empty();
+    if std::env::var_os("XBERG_PROOF_6050_STOCK").is_some() {
+        eprintln!(
+            "proof6050 adoption route=auto discard_pages={} visible_native={} blank_ocr={} untrusted_pages={} preserve_native={}",
+            discard.pages.len(),
+            discard.visible_native_page,
+            ocr_read_is_blank,
+            untrusted_pages.len(),
+            preserve_native_after_discard
+        );
+    }
     if preserve_native_after_discard {
         if let Some(warning) = unmapped_glyphs::unrecovered_page_glyph_warning(
             1,

@@ -6698,6 +6698,16 @@ impl MixedOcrContext<'_> {
 
     fn assemble_run(&mut self, accepted_replacements: ahash::AHashMap<u32, String>) -> MixedOcrRun {
         let result = apply_ocr_page_replacements(self.native_text, self.boundaries, &accepted_replacements);
+        if self.page_count == 1 && std::env::var_os("XBERG_PROOF_6050_STOCK").is_some() {
+            let replacement = accepted_replacements.get(&1);
+            eprintln!(
+                "proof6050 page_source accepted={} replacement_title={} native_title={} assembled_title={}",
+                replacement.is_some(),
+                replacement.is_some_and(|text| text.trim() == "SECTION TITLE"),
+                self.native_text.trim() == "SECTION TITLE",
+                result.trim() == "SECTION TITLE"
+            );
+        }
         self.page_failures.sort_by_key(|failure| failure.page);
         #[cfg(feature = "formula-recognition")]
         let formula_layout_inputs = if self.pages.hidden_layer_backend.is_some() {
@@ -6731,6 +6741,11 @@ impl MixedOcrContext<'_> {
         } else {
             None
         };
+        let discarded_pipeline_pages_before_filter = self.discarded_pipeline_pages.len();
+        let accepted_nonempty_replacements = accepted_replacements
+            .values()
+            .filter(|text| !text.trim().is_empty())
+            .count();
         let mut discarded_pipeline_pages: Vec<_> = self
             .discarded_pipeline_pages
             .drain()
@@ -6741,6 +6756,14 @@ impl MixedOcrContext<'_> {
             })
             .collect();
         discarded_pipeline_pages.sort_unstable();
+        if self.page_count == 1 && std::env::var_os("XBERG_PROOF_6050_STOCK").is_some() {
+            eprintln!(
+                "proof6050 pipeline_discard collected={} accepted_nonempty={} retained={}",
+                discarded_pipeline_pages_before_filter,
+                accepted_nonempty_replacements,
+                discarded_pipeline_pages.len()
+            );
+        }
         #[cfg(ocr_native)]
         let single_tesseract_discard = self.page_count == 1
             && discarded_pipeline_pages == [1]

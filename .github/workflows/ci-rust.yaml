@@ -57,3 +57,157 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  discarded-ocr-fallback-ownership:
+    name: Discarded OCR fallback ownership
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6050-discard-final-ownership' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      HF_HUB_OFFLINE: "1"
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+          submodules: true
+
+      - name: Verify the exact product head and proof paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=799dc935191c10792aff3933c32286c283e1dd7e
+          git merge-base --is-ancestor "$product" HEAD
+          diff -u <(printf '%s\n' \
+            .github/workflows/ci-rust.yaml \
+            crates/xberg/src/extractors/pdf/native_auto_route.rs \
+            crates/xberg/src/extractors/pdf/native_routing.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/stages.rs \
+            scripts/ci/rust/proof_6050_fallback_ownership.py) \
+            <(git diff --name-only "$product" HEAD)
+          test -z "$(git status --porcelain)"
+
+      - name: Verify the pinned diagnostic fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check <<'PINNED'
+          d9c21380343a4c9d512eb590f67958e3ff16098edf18b9d9b9f8e84a174639b0  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/photo-title.pdf
+          3ff8d471039963ace93f29358ca95f5ed289e944a3336e6c13a9102bb685b5f9  crates/xberg/tests/fixtures/pdf/discarded-noise-2312/same-colour-title.pdf
+          007c8c7940d0e28e13662b80020364b5060046fd705fdef128ce28f594215f68  crates/xberg/tests/fixtures/ocr/paddle-ledger-clean-2503.png
+          PINNED
+          printf 'CARGO_TARGET_DIR=%s/xberg-6050-fallback-ownership\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6050-fallback-ownership
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Stage and verify focused English traineddata
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$RUNNER_TEMP/xberg-6050-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          verify-linux-archive: "true"
+          dest-dir: ort-libs
+
+      - uses: ./.github/actions/setup-paddle-ocr-models
+        env:
+          HF_HUB_OFFLINE: "0"
+        with:
+          models: det,cls,rec,doc-ori
+
+      - name: Stage and verify the default PP-OCRv6 mobile model artifacts
+        env:
+          HF_HUB_OFFLINE: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision=bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8
+          while read -r checksum artifact; do
+            path=$(hf download xberg-io/paddleocr-onnx-models "$artifact" \
+              --revision "$revision" --cache-dir "$HF_HUB_CACHE" --quiet)
+            printf '%s  %s\n' "$checksum" "$path" | sha256sum --check --status
+            echo "Verified $artifact in the pinned Hub snapshot"
+          done <<'PINNED'
+          b1a4f07289eda88d29239890b94ea2f9e29f5635a33ff6e165bb1b27dcea25fc  v6/det/small/model.onnx
+          0cc734c53747ea66968d286f6e6597fc1c91df121964ab4be5085c156fcac892  v6/rec/small/model.onnx
+          b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  v6/rec/small/dict.txt
+          PINNED
+
+      - name: Verify the reporter feature graph and build the CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --locked -p xberg-cli --features all,ort-dynamic -e features -i xberg-paddle-ocr > "$RUNNER_TEMP/paddle-features.txt"
+          cargo tree --locked -p xberg-cli --features all,ort-dynamic -e features -i ort > "$RUNNER_TEMP/ort-features.txt"
+          grep -qF 'xberg-paddle-ocr feature "ort"' "$RUNNER_TEMP/paddle-features.txt"
+          grep -qF 'ort feature "load-dynamic"' "$RUNNER_TEMP/ort-features.txt"
+          test -s "$ORT_DYLIB_PATH"
+          echo 'proof6050 reporter_cli_all=1 paddle_ort=1 ort_dynamic=1'
+          cargo build --locked -p xberg-cli --features all,ort-dynamic --bin xberg
+
+      - name: Verify the stock Paddle read before file-route ownership checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="$CARGO_TARGET_DIR/debug/xberg"
+          output="$RUNNER_TEMP/paddle-control.json"
+          errors="$RUNNER_TEMP/paddle-control.stderr"
+          if ! "$cli" extract crates/xberg/tests/fixtures/ocr/paddle-ledger-clean-2503.png \
+            --ocr --force-ocr --ocr-backend paddle-ocr --ocr-language eng --content-format plain \
+            --extract-pages --no-cache --ocr-no-cache --format json > "$output" 2> "$errors"; then
+            echo 'proof6050 paddle_offline_control exit=1' >&2
+            exit 1
+          fi
+          jq -e '.result | (.content | test("\\S")) and ((.pages | length) == 1) and
+            (.pages[0].ocr_confidence.backend == "paddle-ocr") and ((.ocr_page_failures // []) | length == 0)' \
+            "$output" >/dev/null
+          echo 'proof6050 paddle_offline_control exit=0 backend=paddle-ocr nonempty=1 pages=1 failures=0'
+
+      - name: Attribute selected same-colour fallback and Paddle-owned photo title
+        env:
+          XBERG_PROOF_6050_STOCK: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/rust/proof_6050_fallback_ownership.py \
+            "$CARGO_TARGET_DIR/debug/xberg" \
+            crates/xberg/tests/fixtures/pdf/discarded-noise-2312
+
+      - name: Check the true blank non-discard native fallback control
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/blank-native-fallback.log"
+          cargo test --locked -p xberg --features 'pdf,ocr,paddle-ocr,ort-dynamic' --lib \
+            a_blank_read_with_page_rasters_and_checks_off_keeps_the_native_text > "$log" 2>&1
+          count=$(rg -c 'test .*a_blank_read_with_page_rasters_and_checks_off_keeps_the_native_text \.\.\. ok' "$log")
+          test "$count" = 1
+          echo 'proof6050 blank_non_discard_native_fallback=1 matched_tests=1'

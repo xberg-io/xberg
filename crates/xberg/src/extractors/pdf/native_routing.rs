@@ -460,7 +460,14 @@ pub(super) fn restore_discarded_pages(
     ocr_doc: &mut Option<InternalDocument>,
     ocr_pts: &[String],
 ) {
-    if !ocr_pts.iter().any(|page| page.trim().is_empty()) {
+    let blank_ocr_pages = ocr_pts.iter().filter(|page| page.trim().is_empty()).count();
+    if blank_ocr_pages == 0 {
+        if std::env::var_os("XBERG_PROOF_6050_STOCK").is_some() {
+            eprintln!(
+                "proof6050 restore excluded_pages={} blank_ocr_pages=0 native_candidates=0 restored_pages=0",
+                excluded_pages.len()
+            );
+        }
         return;
     }
     let mut native_pages = native_page_texts_for_restore(sources.page_contents, native_text, sources.boundaries);
@@ -469,11 +476,36 @@ pub(super) fn restore_discarded_pages(
             native.clear();
         }
     }
-    let Some((pages, lost_glyphs)) =
-        restore_discarded_page_reads(ocr_text, ocr_doc, ocr_pts, &native_pages, sources.config)
-    else {
+    let native_candidates = ocr_pts
+        .iter()
+        .zip(&native_pages)
+        .filter(|(ocr, native)| ocr.trim().is_empty() && !native.trim().is_empty())
+        .count();
+    let restored = restore_discarded_page_reads(ocr_text, ocr_doc, ocr_pts, &native_pages, sources.config);
+    let Some((pages, lost_glyphs)) = restored else {
+        if std::env::var_os("XBERG_PROOF_6050_STOCK").is_some() {
+            eprintln!(
+                "proof6050 restore excluded_pages={} blank_ocr_pages={} native_candidates={} restored_pages=0",
+                excluded_pages.len(),
+                blank_ocr_pages,
+                native_candidates
+            );
+        }
         return;
     };
+    if std::env::var_os("XBERG_PROOF_6050_STOCK").is_some() {
+        let restored_pages = ocr_pts
+            .iter()
+            .zip(&pages)
+            .filter(|(ocr, page)| ocr.trim().is_empty() && !page.trim().is_empty())
+            .count();
+        eprintln!(
+            "proof6050 restore excluded_pages={} blank_ocr_pages={} native_candidates={} restored_pages={restored_pages}",
+            excluded_pages.len(),
+            blank_ocr_pages,
+            native_candidates
+        );
+    }
     routing.document_page_texts = Some(pages);
     let total_lost = lost_glyphs.iter().map(|&(_, lost)| lost).sum();
     if let Some(warning) = unmapped_glyphs::lost_glyph_warning(total_lost, sources.config) {
