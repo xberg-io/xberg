@@ -145,6 +145,7 @@ mod field {
     pub(super) const ARCHIVE_SHOULD_MERGE: u32 = 3;
     pub(super) const MESSAGE_TYPE: u32 = 1;
     pub(super) const MESSAGE_LENGTH: u32 = 3;
+    pub(super) const MESSAGE_OBJECT_REFERENCE: u32 = 5;
     pub(super) const MESSAGE_BASE_INDEX: u32 = 7;
     pub(super) const DOCUMENT_SHEET: u32 = 1;
     pub(super) const SHEET_NAME: u32 = 1;
@@ -214,10 +215,12 @@ pub(super) struct ProtoField<'a> {
     value: ProtoValue<'a>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct IwaMessageInfo {
     pub(super) object_type: u32,
     pub(super) payload_length: u64,
+    /// The objects this one owns or places. References back to a parent are not listed.
+    pub(super) object_references: Vec<u64>,
     base_index: Option<usize>,
 }
 
@@ -511,6 +514,7 @@ fn parse_iwa_message_infos(fields: &[ProtoField<'_>], budget: &mut SecurityBudge
             Ok(IwaMessageInfo {
                 object_type,
                 payload_length,
+                object_references: field_varints(&message_fields, field::MESSAGE_OBJECT_REFERENCE, budget)?,
                 base_index,
             })
         })
@@ -1359,6 +1363,26 @@ pub(super) fn field_varint(fields: &[ProtoField<'_>], number: u32) -> Option<u64
         } if *field_number == number => Some(*value),
         _ => None,
     })
+}
+
+/// Every value of a repeated varint field, packed or not.
+fn field_varints(fields: &[ProtoField<'_>], number: u32, budget: &mut SecurityBudget) -> Result<Vec<u64>> {
+    let mut values = Vec::new();
+    for field in fields.iter().filter(|field| field.number == number) {
+        match field.value {
+            ProtoValue::Varint(value) => values.push(value),
+            ProtoValue::Bytes(packed) => {
+                let mut position = 0usize;
+                while position < packed.len() {
+                    budget.step()?;
+                    let (value, length) = read_varint_at(packed, position)?;
+                    values.push(value);
+                    position += length;
+                }
+            }
+        }
+    }
+    Ok(values)
 }
 
 fn field_usize(fields: &[ProtoField<'_>], number: u32) -> Option<usize> {

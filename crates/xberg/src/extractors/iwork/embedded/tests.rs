@@ -28,16 +28,39 @@ fn data_ref(field: u32, identifier: u64) -> Vec<u8> {
     bytes(field, &number(1, identifier))
 }
 
-/// An IWA stream of `(type, payload)` objects in one uncompressed block.
-fn iwa(objects: &[(u32, Vec<u8>)]) -> Vec<u8> {
+/// An object: its identifier, its type, the objects its header lists as held, and its payload.
+type Object = (u64, u32, Vec<u64>, Vec<u8>);
+
+/// An IWA stream of objects in one uncompressed block.
+fn iwa(objects: &[Object]) -> Vec<u8> {
     let mut stream = Vec::new();
-    for (object_type, payload) in objects {
-        let info = [number(1, u64::from(*object_type)), number(3, payload.len() as u64)].concat();
-        let header = [number(1, 9), bytes(2, &info)].concat();
+    for (identifier, object_type, held, payload) in objects {
+        let held: Vec<u8> = held.iter().copied().flat_map(varint).collect();
+        let info = [
+            number(1, u64::from(*object_type)),
+            number(3, payload.len() as u64),
+            bytes(5, &held),
+        ]
+        .concat();
+        let header = [number(1, *identifier), bytes(2, &info)].concat();
         stream.extend([varint(header.len() as u64), header, payload.clone()].concat());
     }
     let length = (stream.len() as u32).to_le_bytes();
     [&[1, length[0], length[1], length[2]], stream.as_slice()].concat()
+}
+
+/// A document member that places every `(type, payload)` object. The objects take the
+/// identifiers from 100.
+fn document(objects: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let placed: Vec<u64> = (100..).take(objects.len()).collect();
+    let mut all = vec![(1, 1, placed, Vec::new())];
+    all.extend(
+        objects
+            .iter()
+            .zip(100..)
+            .map(|((object_type, payload), identifier)| (identifier, *object_type, Vec::new(), payload.clone())),
+    );
+    iwa(&all)
 }
 
 /// Package metadata that gives each file the identifier of its place in the list, from 1.
@@ -47,7 +70,7 @@ fn metadata(files: &[&str]) -> Vec<u8> {
         .zip(1..)
         .flat_map(|(name, identifier)| bytes(4, &[number(1, identifier), bytes(4, name.as_bytes())].concat()))
         .collect();
-    iwa(&[(PACKAGE_METADATA_TYPE, entries)])
+    iwa(&[(9, PACKAGE_METADATA_TYPE, Vec::new(), entries)])
 }
 
 fn package(members: &[(&str, &[u8])]) -> Vec<u8> {
@@ -82,7 +105,7 @@ fn two_files() -> Vec<u8> {
     package(&[
         (
             "Index/Document.iwa",
-            &iwa(&[(3005, data_ref(11, 1)), (3005, data_ref(11, 2))]),
+            &document(&[(3005, data_ref(11, 1)), (3005, data_ref(11, 2))]),
         ),
         ("Index/Metadata.iwa", &metadata(&["one.txt", "two.txt"])),
         ("Data/one.txt", b"First placed file"),
@@ -106,7 +129,7 @@ async fn each_media_object_names_the_file_a_user_placed() {
         .iter()
         .map(|name| (format!("Data/{name}"), b"Some text".as_slice()))
         .collect();
-    let document = iwa(&[
+    let document = document(&[
         (3005, [data_ref(11, 2), data_ref(12, 3), data_ref(13, 1)].concat()),
         (3007, [data_ref(14, 4), data_ref(15, 5)].concat()),
         (623, data_ref(3, 6)),
@@ -135,11 +158,101 @@ async fn each_media_object_names_the_file_a_user_placed() {
 }
 
 #[tokio::test]
+async fn only_objects_the_document_holds_are_placed() {
+    let picture = |identifier, data| (identifier, 3005, Vec::new(), data_ref(11, data));
+    let content = package(&[
+        (
+            "Index/Document.iwa",
+            &iwa(&[
+                (1, 1, vec![10], Vec::new()),
+                // A group that holds an image and refers back to the document. ~keep
+                (10, 3008, vec![11, 1], Vec::new()),
+                picture(11, 1),
+                picture(12, 2),
+                // A deleted group still holds its image, but nothing holds the group. ~keep
+                (20, 3008, vec![21], Vec::new()),
+                picture(21, 3),
+            ]),
+        ),
+        (
+            "Index/Metadata.iwa",
+            &metadata(&["placed.txt", "unlinked.txt", "deleted.txt"]),
+        ),
+        ("Data/placed.txt", b"A placed file"),
+        ("Data/unlinked.txt", b"A file of an unlinked image"),
+        ("Data/deleted.txt", b"A file in a deleted group"),
+    ]);
+
+    let doc = attach(&content, IworkApp::Pages, &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(paths(&doc), ["Data/placed.txt"]);
+    assert!(warnings(&doc).is_empty(), "{:?}", warnings(&doc));
+}
+
+#[tokio::test]
+async fn a_missing_track_and_an_empty_file_are_reported() {
+    let content = package(&[
+        (
+            "Index/Document.iwa",
+            &document(&[(21, [data_ref(3, 1), data_ref(3, 2)].concat()), (3007, data_ref(14, 3))]),
+        ),
+        ("Index/Metadata.iwa", &metadata(&["track.txt", "gone.txt", "empty.txt"])),
+        ("Data/track.txt", b"A track"),
+        ("Data/empty.txt", b""),
+    ]);
+
+    let doc = attach(&content, IworkApp::Keynote, &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(paths(&doc), ["Data/track.txt"]);
+    assert_eq!(
+        warnings(&doc),
+        [
+            "Skipped 1 embedded file reference(s): the package does not hold the file",
+            "Skipped embedded 'Data/empty.txt': the file is empty"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_picture_spends_the_shared_budget() {
+    let picture = b"\x89PNG\r\n\x1a\n and then some pixels";
+    let text = b"A placed file";
+    let content = package(&[
+        (
+            "Index/Document.iwa",
+            &document(&[(3005, data_ref(11, 1)), (3005, data_ref(11, 2))]),
+        ),
+        ("Index/Metadata.iwa", &metadata(&["picture.png", "placed.txt"])),
+        ("Data/picture.png", picture),
+        ("Data/placed.txt", text),
+    ]);
+
+    for (spare, children) in [(0, vec!["Data/placed.txt"]), (1, vec![])] {
+        let mut config = ExtractionConfig::default();
+        let budget = std::sync::Arc::new(ArchiveBudget::new(&SecurityLimits {
+            max_archive_size: picture.len() + text.len() - spare,
+            ..Default::default()
+        }));
+        config.runtime.archive_budget = Some(std::sync::Arc::clone(&budget));
+
+        let doc = attach(&content, IworkApp::Pages, &config).await.unwrap();
+
+        assert_eq!(paths(&doc), children);
+        let left = if spare == 0 { 0 } else { text.len() - spare };
+        assert_eq!(budget.remaining_decompressed(), left);
+    }
+}
+
+#[tokio::test]
 async fn the_shown_copy_stands_in_for_an_original_the_package_lacks() {
     let content = package(&[
         (
             "Index/Document.iwa",
-            &iwa(&[(3005, [data_ref(11, 2), data_ref(13, 1)].concat())]),
+            &document(&[(3005, [data_ref(11, 2), data_ref(13, 1)].concat())]),
         ),
         ("Index/Metadata.iwa", &metadata(&["original.txt", "shown.txt"])),
         ("Data/shown.txt", b"The shown copy"),
@@ -158,7 +271,7 @@ async fn a_reference_that_leads_out_of_the_data_folder_or_nowhere_is_reported() 
     let content = package(&[
         (
             "Index/Document.iwa",
-            &iwa(&[
+            &document(&[
                 (3005, data_ref(11, 1)),
                 (3005, data_ref(11, 2)),
                 (3005, data_ref(11, 77)),
@@ -186,11 +299,12 @@ async fn a_reference_that_leads_out_of_the_data_folder_or_nowhere_is_reported() 
 
 #[tokio::test]
 async fn malformed_members_leave_a_warning_and_the_other_children() {
-    let truncated = iwa(&[(3005, data_ref(11, 1))]);
-    let truncated = [&[1, 6, 0, 0], &truncated[4..10]].concat();
     let content = package(&[
-        ("Index/Document.iwa", &truncated),
-        ("Index/Section-1.iwa", &iwa(&[(3005, data_ref(11, 1))])),
+        (
+            "Index/Document.iwa",
+            &iwa(&[(1, 1, vec![5], Vec::new()), (5, 3005, Vec::new(), data_ref(11, 1))]),
+        ),
+        ("Index/Section-1.iwa", &[1, 3, 0, 0, 20, 8, 1]),
         ("Index/Metadata.iwa", &metadata(&["one.txt"])),
         ("Data/one.txt", b"First placed file"),
     ]);
@@ -199,13 +313,13 @@ async fn malformed_members_leave_a_warning_and_the_other_children() {
         .unwrap();
     assert_eq!(paths(&doc), ["Data/one.txt"]);
     assert!(
-        matches!(warnings(&doc)[..], [message] if message.contains("Index/Document.iwa")),
+        matches!(warnings(&doc)[..], [message] if message.contains("Index/Section-1.iwa")),
         "{:?}",
         warnings(&doc)
     );
 
     let content = package(&[
-        ("Index/Document.iwa", &iwa(&[(3005, data_ref(11, 1))])),
+        ("Index/Document.iwa", &document(&[(3005, data_ref(11, 1))])),
         ("Index/Metadata.iwa", b"\x07not an archive"),
         ("Data/one.txt", b"First placed file"),
     ]);

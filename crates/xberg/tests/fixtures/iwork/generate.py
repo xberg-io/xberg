@@ -7,8 +7,9 @@ All content is made up here, so the packages can be redistributed. They follow t
 meant to open in the iWork apps. The output is byte-for-byte reproducible.
 
 Each package places one PDF in the document and also holds what must not become a child: a PDF
-no object refers to, the picture placed next to it with its thumbnail, a reference to a resource
-of the app, and the preview. The Keynote package has one more PDF on a template slide.
+no object names, a PDF named by an image object that is not placed anywhere, the picture placed
+next to the PDF with its thumbnail, a reference to a resource of the app, and the preview. The
+Keynote package has one more PDF on a template slide.
 """
 
 import io
@@ -17,13 +18,13 @@ import struct
 import zipfile
 import zlib
 
-DOCUMENT, SHEET, SLIDE, TEMPLATE_SLIDE = 1, 2, 5, 6
-STORAGE, IMAGE = 2001, 3005
+PAGES_DOCUMENT, DOCUMENT, SHEET, SHOW, SLIDE_NODE, SLIDE, TEMPLATE_SLIDE = 10000, 1, 2, 2, 4, 5, 6
+STORAGE, ATTACHMENT, IMAGE = 2001, 2003, 3005
 CALCULATION_ENGINE = 4000
 TABLE_INFO, TABLE_MODEL, TILE, DATA_LIST = 6000, 6001, 6002, 6005
 PACKAGE_METADATA = 11006
 
-PLACED, UNREFERENCED, PICTURE, THUMBNAIL, APP_RESOURCE, TEMPLATE = range(1, 7)
+PLACED, UNREFERENCED, PICTURE, THUMBNAIL, APP_RESOURCE, TEMPLATE, UNPLACED = range(1, 8)
 
 
 def varint(value):
@@ -112,10 +113,12 @@ def package(app, members, template=False):
         data_info(PICTURE, "picture.png", f"picture-{PICTURE}.png"),
         data_info(THUMBNAIL, "picture-small.png", f"picture-small-{THUMBNAIL}.png"),
         data_info(APP_RESOURCE, "bullet.pdf", "", "bullet"),
+        data_info(UNPLACED, "unplaced.pdf", f"unplaced-{UNPLACED}.pdf"),
     ]
     files = [
         (f"Data/{placed}", pdf(f"Text of the file placed in {app}")),
-        (f"Data/removed-{UNREFERENCED}.pdf", pdf("Text of a file no object refers to")),
+        (f"Data/removed-{UNREFERENCED}.pdf", pdf("Text of a file no object names")),
+        (f"Data/unplaced-{UNPLACED}.pdf", pdf("Text of a file no placed object names")),
         (f"Data/picture-{PICTURE}.png", png()),
         (f"Data/picture-small-{THUMBNAIL}.png", png()),
     ]
@@ -139,14 +142,25 @@ def package(app, members, template=False):
     return buffer.getvalue()
 
 
-def placed_images():
-    """The placed PDF twice, a picture, and a resource of the app."""
+PLACED_IMAGES = (50, 51, 52, 53)
+
+
+def images():
+    """The placed PDF twice, a picture, a resource of the app, and an image placed nowhere.
+
+    The last one refers to the first sheet or slide as its parent, but nothing refers to it.
+    """
     return [
         (50, IMAGE, image(PLACED)),
         (51, IMAGE, image(PICTURE, THUMBNAIL)),
         (52, IMAGE, image(PLACED)),
         (53, IMAGE, image(APP_RESOURCE)),
+        (54, IMAGE, field(1, field(2, ref(11))) + field(11, ref(UNPLACED))),
     ]
+
+
+def refs(number, identifiers):
+    return b"".join(field(number, ref(identifier)) for identifier in identifiers)
 
 
 def storage(identifier, text, *references):
@@ -154,7 +168,11 @@ def storage(identifier, text, *references):
 
 
 def pages():
-    return package("Pages", [("Index/Document.iwa", iwa(storage(10, "Text of the Pages document"), *placed_images()))])
+    # Each image hangs on an attachment of the body text.
+    attachments = [(n + 10, ATTACHMENT, field(1, ref(n)), n) for n in PLACED_IMAGES]
+    body = storage(11, "Text of the Pages document", *(n + 10 for n in PLACED_IMAGES))
+    document = iwa((1, PAGES_DOCUMENT, field(4, ref(11)), 11), body, *attachments, *images())
+    return package("Pages", [("Index/Document.iwa", document)])
 
 
 def numbers():
@@ -162,23 +180,22 @@ def numbers():
     text_cell = bytes([5, 3]) + bytes(6) + struct.pack("<I", 0x8) + struct.pack("<i", 1)
     row = field(1, 0) + field(6, text_cell) + field(7, struct.pack("<H", 0))
     store = field(3, field(1, field(1, 0) + field(2, ref(14))) + field(2, 256)) + field(4, ref(15))
+    drawables = (12, *PLACED_IMAGES)
     document = iwa(
-        (10, DOCUMENT, field(1, ref(11))),
-        (11, SHEET, field(1, "Sheet one") + b"".join(field(2, ref(n)) for n in (12, 50, 51, 52, 53))),
-        (12, TABLE_INFO, field(1, b"") + field(2, ref(13))),
-        (13, TABLE_MODEL, field(4, store) + field(6, 1) + field(7, 1) + field(8, "Table one")),
-        *placed_images(),
+        (1, DOCUMENT, field(1, ref(11)), 11),
+        (11, SHEET, field(1, "Sheet one") + refs(2, drawables), *drawables),
+        (12, TABLE_INFO, field(1, b"") + field(2, ref(13)), 13),
+        (13, TABLE_MODEL, field(4, store) + field(6, 1) + field(7, 1) + field(8, "Table one"), 14, 15),
+        *images(),
     )
+    strings = field(3, field(1, 1) + field(3, "Text of the Numbers cell"))
     return package(
         "Numbers",
         [
             ("Index/Document.iwa", document),
             ("Index/CalculationEngine.iwa", iwa((16, CALCULATION_ENGINE, b""))),
             ("Index/Tables/Tile.iwa", iwa((14, TILE, field(5, row)))),
-            (
-                "Index/Tables/DataList.iwa",
-                iwa((15, DATA_LIST, field(3, field(1, 1) + field(3, "Text of the Numbers cell")))),
-            ),
+            ("Index/Tables/DataList.iwa", iwa((15, DATA_LIST, strings))),
         ],
     )
 
@@ -186,13 +203,21 @@ def numbers():
 def keynote():
     # The slide text comes first and has two references. The Keynote reader looks for strings
     # without decoding the archive headers, and that is a header it finds its way past.
+    tree = field(3, refs(2, (20, 30)))
+    document = iwa(
+        (1, DOCUMENT, field(2, ref(2)), 2),
+        (2, SHOW, tree, 20, 30),
+        (20, SLIDE_NODE, field(2, ref(21)), 21),
+        (30, SLIDE_NODE, field(2, ref(11)), 11),
+    )
+    text = storage(22, "Text of the Keynote slide", 60, 61)
     return package(
         "Keynote",
         [
-            ("Index/Document.iwa", iwa((10, DOCUMENT, field(2, ref(11))))),
-            ("Index/Slide-1.iwa", iwa(storage(21, "Text of the Keynote slide", 60, 61), (20, SLIDE, b""))),
-            ("Index/Slide-2.iwa", iwa((30, SLIDE, b""), *placed_images())),
-            ("Index/TemplateSlide-3.iwa", iwa((40, TEMPLATE_SLIDE, b""), (41, IMAGE, image(TEMPLATE)))),
+            ("Index/Document.iwa", document),
+            ("Index/Slide-1.iwa", iwa(text, (21, SLIDE, b"", 22, 40))),
+            ("Index/Slide-2.iwa", iwa((11, SLIDE, refs(7, PLACED_IMAGES), *PLACED_IMAGES), *images())),
+            ("Index/TemplateSlide-3.iwa", iwa((40, TEMPLATE_SLIDE, b"", 41), (41, IMAGE, image(TEMPLATE)))),
         ],
         template=True,
     )
