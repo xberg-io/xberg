@@ -1,6 +1,8 @@
 use super::*;
 use crate::pdf::native::added_page_work::MAX_PAGE_WORK;
 
+mod short_cell_tests;
+
 fn page_with_content(content: &str) -> PdfDocument {
     page_with_media_box("0 0 612 792", content)
 }

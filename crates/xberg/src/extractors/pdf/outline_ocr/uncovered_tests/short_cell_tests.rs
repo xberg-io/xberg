@@ -1,0 +1,69 @@
+use super::*;
+use std::fmt::Write as _;
+
+const LABEL: &str = "Zephyr bulletin";
+
+fn short_cells_image(rows: usize) -> String {
+    let (width, height) = (612usize, 792usize);
+    let is_ink = |x: usize, y: usize| {
+        let (x, y) = (x.wrapping_sub(105), y.wrapping_sub(167));
+        if x >= 400 || y >= rows * 36 {
+            return false;
+        }
+        let (x, y) = (x % 100, y % 36);
+        if x >= 36 || y >= 10 {
+            return false;
+        }
+        let glyph_x = x % 12;
+        glyph_x < 8 && (glyph_x <= 1 || glyph_x >= 6 || y <= 1 || y >= 8)
+    };
+    let mut hex = String::new();
+    for y in 0..height {
+        for byte in 0..width.div_ceil(8) {
+            let ink = (0..8).fold(0u8, |bits, bit| bits << 1 | u8::from(!is_ink(byte * 8 + bit, y)));
+            write!(hex, "{ink:02x}").unwrap();
+        }
+    }
+    format!(
+        "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray +         /BitsPerComponent 1 /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}>\nendstream",
+        hex.len() + 1
+    )
+}
+
+fn page_with_short_cells(image: String, label_y: u32) -> PdfDocument {
+    let content = "q 612 0 0 792 0 0 cm /Im0 Do Q\n".to_string() + &text_at(label_y, LABEL);
+    page_with_xobjects("0 0 612 792", &content, &[("Im0", image)])
+}
+
+#[test]
+fn repeated_short_cell_rows_add_the_scanned_page_beside_native_text() {
+    let image = short_cells_image(8);
+    for (label_y, margin_only) in [(750, true), (255, false)] {
+        let doc = page_with_short_cells(image.clone(), label_y);
+        let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the synthetic scan");
+        assert_eq!(ink.marks, 8 * 4 * 3);
+        assert_eq!(
+            ink.text_rows, 0,
+            "wide table gutters make each short cell a distinct group"
+        );
+
+        let pages = pages_of(&doc, LABEL);
+        assert_eq!(pages.uncovered, [1], "the aligned short groups prove a missed table");
+        if margin_only {
+            assert_eq!(pages.margin_only, [1]);
+            assert!(pages.sparse_body.is_empty());
+        } else {
+            assert_eq!(pages.sparse_body, [1]);
+            assert!(pages.margin_only.is_empty());
+        }
+    }
+}
+
+#[test]
+fn one_row_of_short_groups_keeps_visible_native_text_without_ocr() {
+    let doc = page_with_short_cells(short_cells_image(1), 750);
+    let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("render the sparse control");
+    assert_eq!(ink.marks, 4 * 3);
+    assert_eq!(ink.text_rows, 0);
+    assert!(listed(&pages_of(&doc, LABEL)).is_empty());
+}
