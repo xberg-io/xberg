@@ -4900,6 +4900,38 @@ mod tests {
     }
 
     #[test]
+    fn scan_word_rebuild_separates_overlapping_stacked_decimals_with_outer_whitespace() {
+        let left = span_with_width("  11.5", 72.0, 100.0, 24.0, 10.0, 10.0);
+        let right = span_with_width("21.5  ", 95.0, 94.0, 24.0, 10.0, 10.0);
+        let seam = Seam {
+            gap: -1.0,
+            line_space_threshold: 5.0,
+            script_boundary: false,
+            between_words: true,
+        };
+        let mut output = left.text.clone();
+        push_rebuild_seam(&mut output, &left, &right, &seam);
+        output.push_str(&right.text);
+        assert_eq!(output, "  11.5 21.5  ");
+    }
+
+    #[test]
+    fn scan_word_rebuild_keeps_authored_whitespace_between_overlapping_stacked_decimals() {
+        let left = span_with_width("11.5 ", 72.0, 100.0, 24.0, 10.0, 10.0);
+        let right = span_with_width(" 21.5", 95.0, 94.0, 24.0, 10.0, 10.0);
+        let seam = Seam {
+            gap: -1.0,
+            line_space_threshold: 5.0,
+            script_boundary: false,
+            between_words: true,
+        };
+        let mut output = left.text.clone();
+        push_rebuild_seam(&mut output, &left, &right, &seam);
+        output.push_str(&right.text);
+        assert_eq!(output, "11.5  21.5");
+    }
+
+    #[test]
     fn scan_grid_repair_requires_complete_rows_and_located_headings() {
         let repairs = |spans: &[TextSpan]| {
             let mut in_x_order: Vec<_> = spans.iter().collect();
