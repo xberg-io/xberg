@@ -20,6 +20,7 @@ async fn furnace_settings() -> String {
         &ExtractionConfig {
             ocr_mode: OcrMode::Disabled,
             output_format: OutputFormat::Plain,
+            pages: Some(Default::default()),
             use_cache: false,
             ..Default::default()
         },
@@ -31,6 +32,10 @@ async fn furnace_settings() -> String {
         panic!("expected exactly one extracted report");
     };
     assert_eq!(document.extraction_method, Some(ExtractionMethod::Native));
+    assert!(
+        document.pages.is_empty(),
+        "only document byte boundaries were requested"
+    );
     let pages = document.metadata.pages.as_ref().expect("native Plain page metadata");
     assert_eq!(pages.total_count, 22);
     let page = pages
