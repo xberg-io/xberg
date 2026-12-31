@@ -334,6 +334,7 @@ fn page_wide_pictures(doc: &PdfDocument, index: usize) -> PageWidePictures {
     let (width, height) = (f64::from(right - left), f64::from(top - bottom));
     let mut wide = handles
         .iter()
+        .filter(|handle| !handle.is_mask())
         .filter(|handle| crate::pdf::native::images::covers_full_page(&handle.bbox, width, height));
     let Some(picture) = wide.next() else {
         return PageWidePictures::default();
