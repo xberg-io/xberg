@@ -1,59 +1,81 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  merged-public-decimals:
+    name: Merged decimal power verification
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5105-merged-public-decimals' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+          submodules: true
+
+      - name: Verify the exact merged product and corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=f9b5a887ba78aa9008d7fdd57b79f6cb913d659d
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 0b1bff9e206a54d375694f7ec765fb860539306e
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          printf 'CARGO_TARGET_DIR=%s/xberg-5105-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: merged-public-decimals
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: |
+            pdf/regression_pages/ntrs-20040081236-p13.pdf
+            pdf/regression_pages/ntrs-20040081236-p36.pdf
+
+      - name: Verify real page output and source ownership
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XBERG_SCRIPT_RETENTION_FIXTURE_ROOT="$GITHUB_WORKSPACE/test_documents"
+          for fixture in \
+            71cd7420f93701108312f7b8bd1ba0b1c55665386e1e4051ae2a05782e639308:ntrs-20040081236-p13.pdf \
+            4002b2651dc5f7a49dcf4c5107a4192974a15817af0df141c91e4a881c096b99:ntrs-20040081236-p36.pdf; do
+            printf '%s  %s\n' "${fixture%%:*}" "$XBERG_SCRIPT_RETENTION_FIXTURE_ROOT/pdf/regression_pages/${fixture#*:}" |
+              sha256sum --check
+          done
+
+          run_group() {
+            local label=$1 expected=$2 filter=$3 work
+            shift 3
+            work="$RUNNER_TEMP/5105-$label"
+            mkdir -p "$work"
+            cargo test --locked -p xberg --no-default-features --features pdf,tokio-runtime "$@" -- "$filter" --list > "$work/list.txt"
+            sed -nE 's/^([^ ]+): test$/\1/p' "$work/list.txt" | sort > "$work/collected.txt"
+            test "$(wc -l < "$work/collected.txt")" -eq "$expected"
+            cargo test --locked -p xberg --no-default-features --features pdf,tokio-runtime "$@" -- "$filter" --test-threads=1 | tee "$work/results.txt"
+            sed -nE 's/^test ([^ ]+) \.\.\. ok$/\1/p' "$work/results.txt" | sort > "$work/passed.txt"
+            diff -u "$work/collected.txt" "$work/passed.txt"
+            printf '%s collected_and_passed=%s\n' "$label" "$expected"
+          }
+          run_group library 16 'pdf::native::hierarchy::script_evidence::decimal_power::tests::' --lib
+          run_group page13 1 should_preserve_both_complete_signed_decimal_powers_on_their_actual_bases --test pdf_native_script_ambiguity_2275
+          run_group page36 1 should_preserve_complete_decimal_powers_in_the_actual_drag_denominators --test pdf_native_script_ambiguity_2275
