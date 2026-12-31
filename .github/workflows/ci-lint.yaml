@@ -261,7 +261,7 @@ jobs:
       - name: Install poly
         uses: xberg-io/actions/setup-mise@v1
         with:
-          tools: github:Goldziher/poly
+          tools: github:polylint/polylint
       - name: Verify the committed C headers
         run: mise run ffi:verify:header
 
@@ -442,7 +442,7 @@ jobs:
       - name: Install poly
         uses: xberg-io/actions/setup-mise@v1
         with:
-          tools: github:Goldziher/poly
+          tools: github:polylint/polylint
       # `alef verify` (aliased as `mise run alef:verify`) is a purpose-built freshness
       # check: it recomputes each generated file's expected hash from the current
       # Rust source, applies the configured formatter to the in-memory render, and
@@ -587,7 +587,7 @@ jobs:
       - name: Install poly
         uses: xberg-io/actions/setup-mise@v1
         with:
-          tools: github:Goldziher/poly
+          tools: github:polylint/polylint
       # `mise run e2e:verify` (`alef e2e generate` then `git diff --exit-code e2e/`)
       # was previously invoked by nothing -- it was only named in a comment on
       # the alef-bindings-freshness job above as though it ran. Wiring it here
