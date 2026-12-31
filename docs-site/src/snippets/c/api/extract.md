@@ -3,11 +3,11 @@
 #include <stdio.h>
 
 int main(void) {
-    XBERGAlefHandle config = xberg_extraction_config_from_json("{}");
-    XBERGAlefHandle input =
+    XbergHandle config = xberg_extraction_config_from_json("{}");
+    XbergHandle input =
         xberg_extract_input_from_json("{\"kind\":\"uri\",\"uri\":\"document.pdf\"}");
 
-    XBERGAlefHandle output = xberg_extract(input, config);
+    XbergHandle output = xberg_extract(input, config);
     if (output == 0) {
         fprintf(stderr, "extraction failed: %s\n", xberg_last_error_context());
         xberg_extract_input_free(input);

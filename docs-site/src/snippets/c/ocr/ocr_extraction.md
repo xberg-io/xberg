@@ -7,7 +7,7 @@ int main(void) {
         "\"ocr\": {\"tesseract\": {\"language\": \"eng\"}}"
         "}";
 
-    XBERGAlefHandle config = xberg_extraction_config_from_json(config_json);
+    XbergHandle config = xberg_extraction_config_from_json(config_json);
     if (config == 0) {
         fprintf(stderr, "config parse failed (code %d): %s\n",
                 xberg_last_error_code(),
@@ -15,7 +15,7 @@ int main(void) {
         return 1;
     }
 
-    XBERGAlefHandle input = xberg_extract_input_from_uri("scanned.png");
+    XbergHandle input = xberg_extract_input_from_uri("scanned.png");
     if (input == 0) {
         fprintf(stderr, "Failed to create input (code %d): %s\n",
                 xberg_last_error_code(),
@@ -24,7 +24,7 @@ int main(void) {
         return 1;
     }
 
-    XBERGAlefHandle result = xberg_extract(input, config);
+    XbergHandle result = xberg_extract(input, config);
     if (result != 0) {
         char *results = xberg_extraction_result_results(result);
         if (results) {
