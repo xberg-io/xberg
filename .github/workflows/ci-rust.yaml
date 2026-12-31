@@ -28,13 +28,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
           submodules: ${{ matrix.check != 'core' && 'recursive' || 'false' }}
 
       - name: Confirm exact product and isolated workflow
         run: |
-          test "$(git rev-parse HEAD^)" = "$PRODUCT_HEAD"
+          git merge-base --is-ancestor "$PRODUCT_HEAD" HEAD
           test "$(git rev-parse "$PRODUCT_HEAD^{tree}")" = "$PRODUCT_TREE"
           test "$(git diff --name-only "$PRODUCT_HEAD" HEAD)" = '.github/workflows/ci-rust.yaml'
           printf 'product=%s tree=%s scratch=%s\n' "$PRODUCT_HEAD" "$PRODUCT_TREE" "$(git rev-parse HEAD)"
@@ -82,11 +82,20 @@ jobs:
           log="$RUNNER_TEMP/parquet-extraction.log"
           cargo test --locked -p xberg --no-default-features --features parquet,tokio-runtime \
             --test parquet_extraction 2>&1 | tee "$log"
-          grep -Fx 'running 8 tests' "$log"
-          grep -Fx 'test parquet_is_registered_and_detected ... ok' "$log"
-          grep -Fx 'test every_supported_encoding_and_codec_gives_the_same_rows ... ok' "$log"
-          grep -Fx 'test security_limits_apply_at_their_exact_boundary ... ok' "$log"
-          grep -E '^test result: ok\. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$log"
+          grep -Fx 'running 10 tests' "$log"
+          for test_name in \
+            parquet_is_registered_and_detected \
+            bytes_files_and_undeclared_types_give_the_same_rows \
+            every_scalar_type_has_a_defined_text \
+            every_supported_encoding_and_codec_gives_the_same_rows \
+            nested_columns_are_left_out_with_a_warning \
+            unsupported_and_malformed_files_say_what_is_wrong \
+            security_limits_apply_at_their_exact_boundary \
+            decompression_is_bounded_by_ratio_and_size; do
+            grep -Fx "test $test_name ... ok" "$log"
+          done
+          grep -E '^test result: ok\. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;' "$log"
+          printf 'Parquet extraction passed (8 format tests and 2 shared helper tests)\n'
 
       - name: Set up ONNX Runtime for native bindings
         if: matrix.check == 'csharp'
