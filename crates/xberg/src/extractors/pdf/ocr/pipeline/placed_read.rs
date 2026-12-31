@@ -504,6 +504,32 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_mapped_tab_does_not_join_distant_fields_on_one_baseline() {
+        let bytes = typed_label_pdf(false);
+        let config = crate::ExtractionConfig::default();
+        let mut geometry = MergeGeometrySession::new(&bytes, &config);
+        let native = geometry.native_segments(1).unwrap().unwrap();
+        let first = &native[0];
+        let field = |text: &str, x| SegmentData {
+            text: text.into(),
+            x,
+            width: 90.0,
+            ..first.clone()
+        };
+        let segments = [field("Harbor\tlantern", 30.0), field("Next item", 300.0)];
+        let (rows, controls) = native_lines(&segments);
+        assert_eq!(rows.len(), 1, "the baseline inventory groups disconnected fields");
+        assert!(
+            fold_positioned_whitespace("Harbor\tlantern\nNext item", &rows, &controls).is_none(),
+            "a mapped tab does not prove that the break before the right field was inside a segment"
+        );
+        assert_eq!(
+            fold_positioned_whitespace("Harbor\tlantern Next item", &rows, &controls).as_deref(),
+            Some("Harbor lantern Next item")
+        );
+    }
+
+    #[test]
     fn only_a_complete_positioned_inventory_can_fold_inline_breaks() {
         let row = |text| {
             LineAt::new(
