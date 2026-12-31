@@ -134,13 +134,15 @@ fn an_amount_in_two_cells_and_in_a_sentence_is_printed_three_times() {
     assert_eq!(document.tables.len(), 1, "{}", document.content);
 }
 
-/// A table without cell borders in a column of a Federal Register page. The OCR engine builds no
-/// table there, so the table of the layout model stays and has to take the lines of the read. ~keep
+/// A table without cell borders in a column of a Federal Register page. Only the layout model
+/// builds a table there. The page has a text layer, so the automatic mode reads that layer and
+/// runs no OCR. ~keep
 #[test]
-fn a_table_that_only_the_layout_model_builds_is_printed_once() {
+fn a_table_that_only_the_layout_model_builds_is_printed_once_in_automatic_mode() {
     let page = helpers::get_test_file_path("pdf/regression_pages/fr-2025-04604-nofa-p5.pdf");
     let pdf = std::fs::read(&page).expect("the page must be in the test documents");
     let mut config = config();
+    config.ocr_mode = xberg::OcrMode::Auto;
     config.ocr.as_mut().expect("the config has OCR").tesseract_config = None;
     let document = extract_bytes_document_blocking(&pdf, "application/pdf", &config).expect("the page must be read");
     let counts = word_counts(&document.content);
