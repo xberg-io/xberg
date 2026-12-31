@@ -2528,7 +2528,7 @@ def write_structure(path: Path, held: Record) -> None:
     without_disk_faults(path, write)
 
 
-def join_structure(folders: list[Path], out: Path) -> None:
+def join_structure(folders: list[Path], out: Path, *, owners: dict[str, Path] | None = None) -> None:
     """Copy the sidecars of `folders` to `out`, and remove those that an earlier join left there."""
     target = out / STRUCTURE_DIR
     sources: dict[Path, Path] = {}
@@ -2536,7 +2536,10 @@ def join_structure(folders: list[Path], out: Path) -> None:
     def look() -> None:
         for folder in folders:
             held = folder / STRUCTURE_DIR
-            sources.update({path.relative_to(held): path for path in held.rglob("*.json") if path.is_file()})
+            for path in held.rglob("*.json"):
+                rel = path.relative_to(held)
+                if (owners is None or owners.get(rel.as_posix().removesuffix(".json")) == folder) and path.is_file():
+                    sources[rel] = path
 
     def copy(rel: Path) -> None:
         (target / rel).unlink(missing_ok=True)
@@ -2612,11 +2615,14 @@ def table_changes(old: Record, new: Record) -> list[str]:
     def shapes(held: Record) -> Counter[tuple[tuple[int, int], ...]]:
         return Counter(tuple((cells, rows) for cells, rows in shape) for shape in held["tables"])
 
-    was, now = shapes(old), shapes(new)
-    parts = [f"count={was.total()}->{now.total()}"] if was.total() != now.total() else []
-    for name, differ in (("lost", was - now), ("gained", now - was)):
-        if differ:
-            parts.append(f"{name}=[{shown(sorted(map(shape_label, differ.elements())))}]")
+    parts = []
+    if old.get("tables") is not None and new.get("tables") is not None:
+        was, now = shapes(old), shapes(new)
+        if was.total() != now.total():
+            parts.append(f"count={was.total()}->{now.total()}")
+        for name, differ in (("lost", was - now), ("gained", now - was)):
+            if differ:
+                parts.append(f"{name}=[{shown(sorted(map(shape_label, differ.elements())))}]")
     if old["row_words"] is None or new["row_words"] is None:
         return parts
     split, joined, shared = moved_words(old["row_words"], new["row_words"])
@@ -2712,21 +2718,34 @@ def heading_changes(old: Record, new: Record) -> list[str]:
 def report_structure(reference: Path | None, runs: list[dict[str, Record]], files: list[str]) -> None:
     """Print the changed tables and headings of each document on stderr. No finding comes from here."""
     counts = {"tables": [0, 0], "headings": [0, 0]}
-    wordless = 0
+    wordless = shapeless = 0
     for rel in files if reference is not None else []:
         old, new = read_structure(reference, rel), stable_structure(runs, rel)
-        for name, changes_of in (("tables", table_changes), ("headings", heading_changes)):
-            if old.get(name) is None or new.get(name) is None:
+        shapes_available = old.get("tables") is not None and new.get("tables") is not None
+        words_available = old.get("row_words") is not None and new.get("row_words") is not None
+        table_available = shapes_available or words_available
+        heading_available = old.get("headings") is not None and new.get("headings") is not None
+        wordless += shapes_available and not words_available
+        shapeless += words_available and not shapes_available
+        for name, available, changes_of in (
+            ("tables", table_available, table_changes),
+            ("headings", heading_available, heading_changes),
+        ):
+            if not available:
                 continue
             counts[name][0] += 1
-            wordless += name == "tables" and (old["row_words"] is None or new["row_words"] is None)
             if changes := changes_of(old, new):
                 counts[name][1] += 1
                 print(f"{name.upper()}-CHANGED {rel} {' '.join(changes)}", file=sys.stderr)
     for name, (compared, changed) in counts.items():
         unavailable = len(files) - compared
-        rows = f" row-words-unavailable={wordless}" if name == "tables" and wordless else ""
-        print(f"{name.upper()} compared={compared} changed={changed} unavailable={unavailable}{rows}", file=sys.stderr)
+        extra = ""
+        if name == "tables":
+            if wordless:
+                extra += f" row-words-unavailable={wordless}"
+            if shapeless:
+                extra += f" shapes-unavailable={shapeless}"
+        print(f"{name.upper()} compared={compared} changed={changed} unavailable={unavailable}{extra}", file=sys.stderr)
 
 
 def write_lists(
@@ -3437,6 +3456,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     parts hold at least 90% of the documents of the corpus, so a cut-short shard never becomes the reference.
     """
     rows: list[str] = []
+    owners: dict[str, Path] = {}
     pin = "unknown"
     sizes: set[int] = set()
     formats = {reference_output_format(part) for part in a.parts}
@@ -3448,8 +3468,9 @@ def cmd_merge(a: argparse.Namespace) -> int:
         header: dict[str, int] = {}
         part_rows = []
         for line in (part / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
-            if manifest_cells(line) is not None:
+            if (cells := manifest_cells(line)) is not None:
                 part_rows.append(line)
+                owners[cells[0]] = part
             elif line.startswith("# test_documents"):
                 pin = line.split(" ", 2)[2]
             elif m := re.fullmatch(r"# (documents|universe) (\d+)", line):
@@ -3460,7 +3481,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
         sizes.add(header["universe"])
     if len(sizes) != 1:
         sys.exit(f"the parts disagree on the number of documents of the corpus: {sorted(sizes)}")
-    if len({r.split("\t", 1)[0] for r in rows}) != len(rows):
+    if len(owners) != len(rows):
         sys.exit("a document is listed by more than one part")
     total = sizes.pop()
     if not rows or len(rows) * 100 < total * MIN_PERCENT:
@@ -3485,7 +3506,7 @@ def cmd_merge(a: argparse.Namespace) -> int:
     ]
     (a.out / "manifest.tsv").write_text("\n".join([*head, *sorted(rows)]) + "\n", encoding="utf-8")
     (a.out / "commit.txt").write_text(a.commit + "\n")
-    join_structure(a.parts, a.out)
+    join_structure(a.parts, a.out, owners=owners)
     print(f"MERGED {len(rows)} documents from {len(a.parts)} parts, commit {a.commit}")
     return 0
 

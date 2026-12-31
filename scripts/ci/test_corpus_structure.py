@@ -296,7 +296,7 @@ class AvailabilityTests(StructureCase):
         headings = 'HEADINGS-CHANGED a.html level=["Shifts" 3->2]'
         ends = {
             "row_words": [tables, headings, "TABLES compared=2 changed=1 unavailable=0 row-words-unavailable=1"],
-            "tables": [headings, "TABLES compared=1 changed=0 unavailable=1"],
+            "tables": [headings, "TABLES compared=2 changed=0 unavailable=0 shapes-unavailable=1"],
             "headings": [tables, "TABLES compared=2 changed=1 unavailable=0"],
         }
         for missing, lines in ends.items():
@@ -304,6 +304,46 @@ class AvailabilityTests(StructureCase):
             assert self.compare(reference)[:-1] == lines, missing
         held.write_text(json.dumps({"format": whole["format"]}))
         assert self.compare(reference)[0] == "TABLES compared=1 changed=0 unavailable=1"
+
+    def test_should_report_row_word_changes_without_shape_data(self) -> None:
+        self.reads("a.html", result_of([[["alpha beta"], ["gamma delta"]]], CONTROLS["content"]))
+        reference = self.reference()
+        held = self.tmp / "reference/structure/a.html.json"
+        previous = json.loads(held.read_text())
+        held.write_text(json.dumps({key: value for key, value in previous.items() if key != "tables"}))
+
+        self.reads("a.html", result_of([[["alpha gamma"], ["beta delta"]]], CONTROLS["content"]))
+        assert self.compare(reference) == [
+            "TABLES-CHANGED a.html row-words split=2 joined=2 shared=4",
+            "TABLES compared=2 changed=1 unavailable=0 shapes-unavailable=1",
+            "HEADINGS compared=2 changed=0 unavailable=0",
+        ]
+
+    def test_should_copy_a_sidecar_only_from_the_shard_that_owns_its_document(self) -> None:
+        owner = self.tmp / "owner"
+        other = self.tmp / "other"
+        for shard, part in enumerate((owner, other)):
+            result = self.run_check(part, "--shard", f"{shard}/2")
+            assert result.returncode == 0, result.stdout + result.stderr
+        [owned] = (owner / "structure").glob("*.json")
+        [current] = (other / "structure").glob("*.json")
+        assert owned.name != current.name
+        actual = owned.read_bytes()
+        stale = other / "structure" / owned.name
+        stale.write_text(json.dumps({**json.loads(actual), "headings": [[1, "Stale"]]}))
+        assert stale.read_bytes() != actual
+
+        out = self.tmp / "joined"
+        args = ["merge", "--out", str(out), "--commit", "b" * 40, str(owner), str(other)]
+        for expected in (actual, None):
+            done = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), *args], capture_output=True, text=True, check=False
+            )
+            assert done.returncode == 0 and "MERGED 2 documents" in done.stdout, done.stderr
+            selected = out / "structure" / owned.name
+            assert (out / "structure" / current.name).read_bytes() == current.read_bytes()
+            assert (selected.read_bytes() if selected.is_file() else None) == expected
+            owned.unlink(missing_ok=True)
 
     def test_should_merge_the_required_lists_when_the_place_of_the_sidecars_is_taken(self) -> None:
         self.reference()
