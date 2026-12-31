@@ -351,6 +351,7 @@ pub(crate) const ODG_MIME_TYPE: &str = "application/vnd.oasis.opendocument.graph
 pub(crate) const OTT_MIME_TYPE: &str = "application/vnd.oasis.opendocument.text-template";
 pub(crate) const FODT_MIME_TYPE: &str = "application/vnd.oasis.opendocument.text-flat-xml";
 pub(crate) const FODS_MIME_TYPE: &str = "application/vnd.oasis.opendocument.spreadsheet-flat-xml";
+pub(crate) const TAR_MIME_TYPE: &str = "application/x-tar";
 pub(crate) const TAR_BZIP2_MIME_TYPE: &str = "application/x-bzip-compressed-tar";
 pub(crate) const TAR_XZ_MIME_TYPE: &str = "application/x-xz-compressed-tar";
 pub(crate) const TAR_ZSTD_MIME_TYPE: &str = "application/x-zstd-compressed-tar";
@@ -902,7 +903,7 @@ static FORMATS: &[FormatEntry] = &[
     },
     FormatEntry {
         extensions: &["tar"],
-        mime_type: "application/x-tar",
+        mime_type: TAR_MIME_TYPE,
         aliases: &["application/tar", "application/x-gtar", "application/x-ustar"],
     },
     FormatEntry {
@@ -1603,7 +1604,9 @@ fn magic_override(
 }
 
 fn needs_named_content_probe(extension_mime: &str, content_mime: &str) -> bool {
-    (matches!(extension_mime, PDF_MIME_TYPE | DBF_MIME_TYPE) && content_mime == PLAIN_TEXT_MIME_TYPE)
+    (content_mime == PLAIN_TEXT_MIME_TYPE
+        && (matches!(extension_mime, PDF_MIME_TYPE | DBF_MIME_TYPE)
+            || (cfg!(feature = "archives") && extension_mime == TAR_MIME_TYPE)))
         || (cfg!(feature = "image-encode")
             && matches!(content_mime, PLAIN_TEXT_MIME_TYPE | OCTET_STREAM_MIME_TYPE)
             && matches!(
@@ -1641,6 +1644,10 @@ fn sniff_named_content(extension_mime: &str, head: &[u8], source_len: u64) -> Op
     if extension_mime == DBF_MIME_TYPE {
         return sniff_named_dbf_header(head, source_len).then_some(DBF_MIME_TYPE);
     }
+    #[cfg(feature = "archives")]
+    if extension_mime == TAR_MIME_TYPE {
+        return sniff_named_tar_header(head, source_len).then_some(TAR_MIME_TYPE);
+    }
     #[cfg(feature = "image-encode")]
     if let Some(short) = head.get(..MIME_SNIFF_LENGTH).filter(|short| short.len() < head.len())
         && matches!(short, [b'P', b'1'..=b'7', space, ..] if netpbm_space(*space))
@@ -1650,6 +1657,25 @@ fn sniff_named_content(extension_mime: &str, head: &[u8], source_len: u64) -> Op
         return sniff_netpbm_mime(head, source_len);
     }
     None
+}
+
+#[cfg(feature = "archives")]
+fn sniff_named_tar_header(head: &[u8], source_len: u64) -> bool {
+    const HEADER_BYTES: usize = 512;
+    let Some(block) = head.get(..HEADER_BYTES) else {
+        return false;
+    };
+    let header = tar::Header::from_byte_slice(block);
+    let (Ok(checksum), Ok(size)) = (header.cksum(), header.entry_size()) else {
+        return false;
+    };
+    if header.path_bytes().is_empty() || size > source_len.saturating_sub(HEADER_BYTES as u64) {
+        return false;
+    }
+    // Old tar has no magic. Match tar's unsigned and historic signed-byte checksums.
+    let bytes = || block[..148].iter().chain(&block[156..]);
+    let unsigned = bytes().map(|&byte| u32::from(byte)).sum::<u32>() + 8 * 32;
+    unsigned == checksum || bytes().map(|&byte| i64::from(byte as i8)).sum::<i64>() + 8 * 32 == i64::from(checksum)
 }
 
 fn sniff_named_dbf_header(head: &[u8], source_len: u64) -> bool {
@@ -1673,7 +1699,7 @@ fn sniff_named_dbf_header(head: &[u8], source_len: u64) -> bool {
     };
     let backlink_bytes = match version {
         0x30..=0x32 => 263,
-        0x02 | 0x03 | 0x43 | 0x63 | 0x83 | 0x8b | 0xcb | 0xf5 | 0xfb => 0,
+        0x02 | 0x03 | 0x04 | 0x43 | 0x63 | 0x83 | 0x8b | 0xcb | 0xf5 | 0xfb => 0,
         _ => return false,
     };
     let first_record = u16::from_le_bytes([*offset0, *offset1]);
@@ -1681,11 +1707,12 @@ fn sniff_named_dbf_header(head: &[u8], source_len: u64) -> bool {
     let record_count = u32::from_le_bytes([*count0, *count1, *count2, *count3]);
     // The 32-byte fixed header is followed by 32-byte field descriptors and a terminator.
     // Visual FoxPro leaves a backlink area between the terminator and the first record.
-    let Some(terminator) = first_record.checked_sub(1 + backlink_bytes) else {
+    let Some(last_field_byte) = first_record.checked_sub(1 + backlink_bytes) else {
         return false;
     };
+    // Match the reader's whole-descriptor count when the record offset includes padding.
+    let terminator = last_field_byte / 32 * 32;
     terminator >= 32
-        && terminator.is_multiple_of(32)
         && head.get(usize::from(terminator)) == Some(&0x0d)
         && record_width > 0
         && u64::from(first_record) + u64::from(record_width) * u64::from(record_count) <= source_len
