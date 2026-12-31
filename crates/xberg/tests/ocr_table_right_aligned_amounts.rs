@@ -13,15 +13,14 @@ use xberg::core::config::ExtractionConfig;
 /// blocks. ~keep
 const SCAN: &[u8] = include_bytes!("fixtures/ocr/right_aligned_amounts_scan.png");
 
-/// The grid as printed. Every amount column is numeric, so table normalisation empties each nil
-/// dash (GH#1914).
+/// The printed dashes are distinct from the scan's empty cells.
 const EXPECTED: [[&str; 6]; 7] = [
     ["Item", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5"],
-    ["Alpha", "7", "40,218,965", "2", "58,730,142", ""],
+    ["Alpha", "7", "40,218,965", "2", "58,730,142", "-"],
     ["Bravo", "26,904,317", "4", "71,265,803", "9", "372"],
-    ["Charlie", "846", "", "6,027", "", "92,416,570"],
+    ["Charlie", "846", "-", "6,027", "", "92,416,570"],
     ["Delta", "5", "17,382,649", "", "1,540", "8"],
-    ["Echo", "63,091,728", "250", "3", "44,617,209", ""],
+    ["Echo", "63,091,728", "250", "3", "44,617,209", "-"],
     ["Foxtrot", "19", "8", "30,952,871", "6", "7,213,406"],
 ];
 
