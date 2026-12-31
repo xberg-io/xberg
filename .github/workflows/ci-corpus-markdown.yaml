@@ -50,6 +50,7 @@ jobs:
     timeout-minutes: 120
     outputs:
       corpus: ${{ steps.pins.outputs.corpus }}
+      cache-snapshot: ${{ steps.scan-cache.outputs.snapshot }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,7 +71,16 @@ jobs:
             MarkdownCorpusReceiptTests.test_complete_comparison_reports_inherited_read_error \
             MarkdownCorpusReceiptTests.test_ungrounded_grade_cannot_pass_even_when_both_reads_succeed \
             MarkdownCorpusReceiptTests.test_skipped_and_missing_shards_stay_visible \
-            MarkdownCorpusReceiptTests.test_failed_checker_reports_unread_scans_without_a_finding_row
+            MarkdownCorpusReceiptTests.test_failed_checker_reports_unread_scans_without_a_finding_row \
+            MarkdownCorpusReceiptTests.test_matching_cold_fallback_keeps_the_comparison_qualified \
+            MarkdownCorpusReceiptTests.test_different_cache_artifacts_cannot_qualify_even_with_equal_counts \
+            MarkdownCorpusReceiptTests.test_cache_restore_checks_zip_digest_before_merging
+
+      - name: Pin the current scan cache artifacts
+        id: scan-cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/markdown-corpus-receipts.py pin-cache
 
       - name: Verify and download the immutable Markdown reference
         if: inputs.mode == 'grade'
@@ -152,6 +162,7 @@ jobs:
         shard: [0, 1]
     env:
       CORPUS: ${{ needs.build-cli.outputs.corpus }}
+      CACHE_SNAPSHOT: ${{ needs.build-cli.outputs.cache-snapshot }}
       MODE: ${{ inputs.mode }}
       REFERENCE_BUILD: ${{ inputs.reference-build }}
       SHARD: ${{ matrix.shard }}/2
@@ -201,37 +212,12 @@ jobs:
           tessdata=$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
-      # Match the Plain cache selection. The grader independently validates each reading against the checked-out
-      # document digest and scan-rule version. Markdown never publishes these cache entries. ~keep
-      - name: Download the cached scan readings
+      # The grader still validates cached readings against document bytes and scan rules. ~keep
+      - name: Restore the pinned scan cache artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          mkdir -p readings
-          touch readings.txt
-          for part in 0 1; do
-            if ! pages="$(gh api --paginate --slurp \
-              "repos/$GH_REPO/actions/artifacts?name=corpus-readings-$part&per_page=100")"; then
-              echo "::warning::The artifacts corpus-readings-$part cannot be listed. The run reads those scans again."
-              continue
-            fi
-            jq -r '[.[].artifacts[] | select((.expired | not) and (.workflow_run | .head_branch == "main"
-              and .head_repository_id != null and .head_repository_id == .repository_id))]
-              | sort_by(.created_at) | .[]
-              | "\(.created_at) \(.workflow_run.id) \(.name)"' <<<"$pages" >> readings.txt
-          done
-          # The newest set of a shard can miss a scan that moved to the other shard, or that was copied before a
-          # cancel. Every live set of both shards is merged oldest first, so the newest reading of each scan wins.
-          sort -o readings.txt readings.txt
-          while read -r _ run_id name; do
-            folder="parts/$name-$run_id"
-            if gh run download "$run_id" --name "$name" --dir "$folder" </dev/null; then
-              cp -R "$folder/." readings/
-            else
-              echo "::warning::$name of run $run_id cannot be downloaded. The run reads those scans again."
-            fi
-          done < readings.txt
+          python3 scripts/ci/markdown-corpus-receipts.py restore-cache readings "$RUNNER_TEMP/markdown-cache.json"
 
       - name: Read and grade Markdown
         id: read
@@ -258,7 +244,7 @@ jobs:
         run: |
           python3 scripts/ci/markdown-corpus-receipts.py shard "$RUNNER_TEMP/markdown-words" \
             "$RUNNER_TEMP/markdown-reference" "$RUNNER_TEMP/markdown-checker-status" \
-            "$RUNNER_TEMP/markdown-receipt.json"
+            "$RUNNER_TEMP/markdown-cache.json" "$RUNNER_TEMP/markdown-receipt.json"
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -288,6 +274,7 @@ jobs:
     timeout-minutes: 30
     env:
       CORPUS: ${{ needs.build-cli.outputs.corpus }}
+      CACHE_SNAPSHOT: ${{ needs.build-cli.outputs.cache-snapshot }}
       MODE: ${{ inputs.mode }}
       REFERENCE_BUILD: ${{ inputs.reference-build }}
     steps:
