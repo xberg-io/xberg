@@ -6,15 +6,16 @@
 use ahash::{AHashMap, AHashSet};
 use std::collections::HashMap;
 use std::rc::Rc;
-use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::object::{Object, ObjectRef};
+use xberg_native_pdf::{Error, PdfDocument};
 
 /// The work that the search spends on one page, in units of about one byte. A page that needs more counts as one
 /// that may draw such a picture.
 pub(super) const MAX_WORK: usize = 64 * 1024 * 1024;
 /// The work of an opened stream beside the bytes of its content.
 const WORK_PER_STREAM: usize = 16 * 1024;
-/// The work of an object that is copied, or of a name that is kept: about the memory that it takes.
+/// The work of an object that is copied, or of a name that is kept: about the memory that it takes beside the bytes
+/// of its text.
 const WORK_PER_ITEM: usize = 64;
 /// The owner of the resources of the page. No object has the number 0. ~keep
 const PAGE: ObjectRef = ObjectRef { id: 0, generation: 0 };
@@ -84,13 +85,16 @@ impl<'a> Search<'a> {
     }
 
     fn finds_one(&mut self, index: usize) -> Option<bool> {
+        let entries = self.doc.get_page_resources(index).ok()?;
+        self.spend(work_of_copy(&entries))?;
         let resources = Resources {
-            entries: Rc::new(self.doc.get_page_resources(index).ok()?),
+            entries: Rc::new(entries),
             owner: Some(PAGE),
         };
+        let names = self.names_in(&self.doc.get_page_content_shared(index).ok()?)?;
         self.open.push(Content {
             key: None,
-            names: names_in(&self.doc.get_page_content_shared(index).ok()?),
+            names,
             resources: resources.clone(),
             listed: true,
         });
@@ -181,7 +185,7 @@ impl<'a> Search<'a> {
     /// A copy of the object that `object` is or refers to.
     fn resolve(&mut self, object: &Object) -> Option<Object> {
         let object = self.doc.resolve_object(object).ok()?;
-        self.spend(items_in(&object) * WORK_PER_ITEM)?;
+        self.spend(work_of_copy(&object))?;
         Some(object)
     }
 
@@ -219,11 +223,8 @@ impl<'a> Search<'a> {
         }
         self.spend(WORK_PER_STREAM)?;
         let names = if matches!(stream, Object::Stream { .. }) {
-            let content = stream.decode_stream_data().ok()?;
-            self.spend(content.len())?;
-            let names = names_in(&content);
-            self.spend(names.as_ref().map_or(0, |names| names.len()) * WORK_PER_ITEM)?;
-            names
+            let content = self.decode(stream)?;
+            self.names_in(&content)?
         } else {
             Some(AHashSet::new())
         };
@@ -234,6 +235,50 @@ impl<'a> Search<'a> {
             listed,
         });
         Some(())
+    }
+
+    /// The content of `stream`, under the limits of the document and no longer than the work that is left. A stream
+    /// that passes a limit costs what the decoder may have written before it stopped.
+    fn decode(&mut self, stream: &Object) -> Option<Vec<u8>> {
+        let limits = self.doc.limits();
+        let longest = match limits.max_decompressed_size {
+            0 => self.left,
+            size => size.min(self.left),
+        };
+        // The decoder reads 0 as no limit. ~keep
+        let bounded = limits.clone().with_max_decompressed_size(longest.max(1));
+        match stream.decode_stream_data_with_limits(&bounded) {
+            Ok(content) => {
+                self.spend(content.len())?;
+                Some(content)
+            }
+            Err(Error::LimitExceeded { .. }) => {
+                let written = match (stream, limits.max_decompression_ratio) {
+                    (Object::Stream { data, .. }, ratio @ 1..) => data.len().saturating_mul(ratio as usize),
+                    _ => longest,
+                };
+                self.spend(written.min(longest))?;
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
+    /// The names in a content stream. The inner value is `None` when one of them is written with an escape.
+    fn names_in(&mut self, content: &[u8]) -> Option<Option<AHashSet<Vec<u8>>>> {
+        let is_end = |byte: &u8| byte.is_ascii_whitespace() || b"\0()<>[]{}/%".contains(byte);
+        let mut names = AHashSet::new();
+        for rest in content.split(|&byte| byte == b'/').skip(1) {
+            let name = &rest[..rest.iter().position(is_end).unwrap_or(rest.len())];
+            if name.contains(&b'#') {
+                return Some(None);
+            }
+            if !names.contains(name) {
+                self.spend(WORK_PER_ITEM + name.len())?;
+                names.insert(name.to_vec());
+            }
+        }
+        Some(Some(names))
     }
 
     /// The resources of `kind` that the stream uses.
@@ -248,6 +293,7 @@ impl<'a> Search<'a> {
     /// The normal appearances of the annotations of a page, in each of their states.
     fn appearances(&mut self, index: usize) -> Option<Vec<(Option<ObjectRef>, Object)>> {
         let page = self.doc.get_page(index).ok()?;
+        self.spend(work_of_copy(&page))?;
         let annotations = self.entry(&page, "Annots")?;
         let mut found = Vec::new();
         for annotation in annotations.as_ref().and_then(Object::as_array).into_iter().flatten() {
@@ -300,24 +346,16 @@ impl<'a> Search<'a> {
     }
 }
 
-/// The objects that a copy of `object` holds, itself included.
-fn items_in(object: &Object) -> usize {
+/// The work of a copy of `object`: its objects, and the bytes of its strings, names and keys.
+fn work_of_copy(object: &Object) -> usize {
     let inner: usize = match object {
-        Object::Array(items) => items.iter().map(items_in).sum(),
-        Object::Dictionary(dict) | Object::Stream { dict, .. } => dict.values().map(items_in).sum(),
-        Object::String(bytes) => bytes.len() / WORK_PER_ITEM,
+        Object::Array(items) => items.iter().map(work_of_copy).sum(),
+        Object::Dictionary(dict) | Object::Stream { dict, .. } => {
+            dict.iter().map(|(key, value)| key.len() + work_of_copy(value)).sum()
+        }
+        Object::String(bytes) => bytes.len(),
+        Object::Name(name) => name.len(),
         _ => 0,
     };
-    1 + inner
-}
-
-/// The names in a content stream. `None` when one of them is written with an escape.
-fn names_in(content: &[u8]) -> Option<AHashSet<Vec<u8>>> {
-    let is_end = |byte: &u8| byte.is_ascii_whitespace() || b"\0()<>[]{}/%".contains(byte);
-    content
-        .split(|&byte| byte == b'/')
-        .skip(1)
-        .map(|rest| &rest[..rest.iter().position(is_end).unwrap_or(rest.len())])
-        .map(|name| (!name.contains(&b'#')).then(|| name.to_vec()))
-        .collect()
+    WORK_PER_ITEM + inner
 }

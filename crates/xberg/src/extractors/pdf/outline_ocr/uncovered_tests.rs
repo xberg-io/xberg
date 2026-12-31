@@ -1063,8 +1063,9 @@ fn admits(doc: &PdfDocument) -> bool {
 
 #[test]
 fn the_search_for_unlisted_pictures_has_a_work_limit() {
-    // One form costs 16 KiB, 13 objects of 64, and one for each byte: the first case is the limit itself. ~keep
-    let long = " ".repeat((64 << 20) - (16 << 10) - 13 * 64 + 1);
+    // One form costs 16 KiB and one for each byte. The search also copies 26 objects and keeps one name, each for 64,
+    // with 93 bytes of keys and names. So the first case is the limit itself. ~keep
+    let long = " ".repeat((64 << 20) - (16 << 10) - 27 * 64 - 93 + 1);
     let named: String = (0..50_000).map(|at| format!("/N{at} ")).collect();
     for (forms, form, more, admitted) in [
         (1, &long[1..], 0, true),
@@ -1116,6 +1117,111 @@ fn the_pages_that_the_search_refuses_share_a_work_limit() {
         expected.push(last_admitted);
         assert_eq!(admitted, expected);
     }
+}
+
+/// The page draws marks, and a stamp whose form decodes to 12 MiB. Each limit here is enough for the render of
+/// the page itself.
+#[test]
+fn the_search_for_unlisted_pictures_keeps_the_decode_limit_of_the_document() {
+    let pdf = include_bytes!("../../../../tests/fixtures/ocr/unlisted_form_5758/form_of_12_mib.pdf");
+    let boundaries = [PageBoundary {
+        byte_start: 0,
+        byte_end: BODY_LINE.len(),
+        page_number: 1,
+    }];
+    let form = 12 << 20;
+    let default = crate::security::SecurityLimits::default().max_content_size;
+    for (max_content_size, uncovered) in [
+        (default, vec![1]),
+        (form, vec![1]),
+        (form - 1, vec![]),
+        (10_000_000, vec![]),
+    ] {
+        let config = ExtractionConfig {
+            security_limits: Some(crate::security::SecurityLimits {
+                max_content_size,
+                ..Default::default()
+            }),
+            ..ocr_config()
+        };
+        let limits = crate::pdf::native::limits::config_native_limits(&config);
+        let doc = PdfDocument::from_bytes_with_limits(pdf.to_vec(), limits).unwrap();
+        let pages = candidates(&doc, &config, BODY_LINE, &boundaries, &[]);
+        assert_eq!(pages.uncovered, uncovered, "{max_content_size} bytes");
+    }
+}
+
+/// Each page but the last draws a form of 2 MiB, and the last one draws an empty form. The search stops at the limit
+/// of the document in each long form, and these stops share the work of the pages that it refuses: 384 MiB.
+#[test]
+fn a_form_past_the_limit_of_the_document_costs_the_work_until_the_limit() {
+    let limits = |bytes, ratio| {
+        xberg_native_pdf::ResourceLimits::default()
+            .with_max_decompressed_size(bytes)
+            .with_max_decompression_ratio(ratio)
+    };
+    let form = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >>";
+    // Four digits stand for 128 spaces. The codes take 64 KiB, so 16 times their size is 1 MiB. ~keep
+    let long = stream(&format!("{form} /Filter [/AHx /RL]"), &"8120".repeat((2 << 20) / 128));
+    let last_admitted = |costly: usize, limits| {
+        let kids: String = (0..=costly).map(|at| format!("{} 0 R ", at + 6)).collect();
+        let page = |form: usize| {
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R \
+                 /Resources << /XObject << /F {form} 0 R >> >> >>"
+            )
+        };
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", costly + 1),
+            long.clone(),
+            stream(form, ""),
+            stream("", "/F Do"),
+        ];
+        objects.extend(std::iter::repeat_n(page(3), costly));
+        objects.push(page(4));
+        let doc = PdfDocument::from_bytes_with_limits(bytes_of_objects(&objects), limits).unwrap();
+        let mut admission = super::super::ocr::PageAdmission::new(&ocr_config());
+        let admitted: Vec<usize> = (0..=costly).filter(|&page| admission.admits(&doc, page)).collect();
+        assert!(admitted.iter().all(|&page| page == costly), "{admitted:?}");
+        !admitted.is_empty()
+    };
+    for (bytes, ratio) in [(1 << 20, 0), (1 << 20, 100), (0, 16)] {
+        assert!(last_admitted(300, limits(bytes, ratio)), "{bytes} bytes, ratio {ratio}");
+        assert!(
+            !last_admitted(400, limits(bytes, ratio)),
+            "{bytes} bytes, ratio {ratio}"
+        );
+    }
+    // A low limit makes each stop cheap. ~keep
+    assert!(last_admitted(400, limits(1 << 10, 100)));
+}
+
+/// A copied dictionary costs the bytes of its keys and names, and the content of the page those of its names.
+#[test]
+fn the_search_for_unlisted_pictures_counts_names_and_keys() {
+    let long = "N".repeat(1 << 20);
+    let draws = |entry: &str, draws: usize| {
+        let drawn: String = (0..draws).map(|at| format!("/F{at} 5 0 R ")).collect();
+        let content: String = (0..draws).map(|at| format!("/F{at} Do\n")).collect();
+        let page = format!("/Resources << /XObject << {drawn} >> >>");
+        let form = format!("/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >> {entry}");
+        admits(&pdf_of_objects(&page_and_objects(
+            &page,
+            &content,
+            &[stream(&form, "")],
+        )))
+    };
+    for entry in [format!("/{long} 0"), format!("/N /{long}")] {
+        assert!(draws(&entry, 10));
+        assert!(!draws(&entry, 70));
+    }
+    let named = |names: usize| {
+        let content: String = (0..names).map(|at| format!("/N{at} ")).collect();
+        admits(&pdf_of_objects(&page_and_objects("", &content, &[])))
+    };
+    assert!(named(100_000));
+    assert!(!named(1_000_000));
 }
 
 /// A form with the pictures and forms `entries`.
