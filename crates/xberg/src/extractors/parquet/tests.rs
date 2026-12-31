@@ -97,7 +97,11 @@ fn file(physical: u64, codec: u64, rows: u64, group_rows: &[u64], pages: &[u8]) 
     let groups = group_rows
         .iter()
         .map(|rows| {
-            let chunk = thrift().i32(1, physical).i32(4, codec).i64(9, MAGIC.len() as u64);
+            let chunk = thrift()
+                .i32(1, physical)
+                .i32(4, codec)
+                .i64(7, pages.len() as u64)
+                .i64(9, MAGIC.len() as u64);
             thrift().list(1, vec![thrift().structure(3, chunk)]).i64(3, *rows)
         })
         .collect();

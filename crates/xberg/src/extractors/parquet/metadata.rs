@@ -427,11 +427,13 @@ impl Codec {
     }
 }
 
-/// Where the pages of one column of one row group start.
+/// Where the pages of one column of one row group are, as the footer declares it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ColumnChunk {
     pub(super) codec: Codec,
     pub(super) start: usize,
+    /// The bytes of all pages with their headers.
+    pub(super) size: usize,
 }
 
 #[derive(Debug)]
@@ -522,12 +524,14 @@ fn parse_column_chunk(reader: &mut Reader<'_>, name: &str, budget: &mut Security
 
 fn parse_column_metadata(reader: &mut Reader<'_>, budget: &mut SecurityBudget) -> Result<ColumnChunk> {
     let mut codec = None;
+    let mut size = None;
     let mut data_start = None;
     let mut dictionary_start = None;
     let mut last_id = 0;
     while let Some(field) = reader.field(&mut last_id, budget)? {
         match field.id {
             4 => codec = Some(Codec::from_code(reader.i32(field)?)?),
+            7 => size = Some(reader.size64(field)?),
             9 => data_start = Some(reader.size64(field)?),
             11 => dictionary_start = Some(reader.size64(field)?),
             _ => reader.skip(field, budget)?,
@@ -540,5 +544,6 @@ fn parse_column_metadata(reader: &mut Reader<'_>, budget: &mut SecurityBudget) -
         start: dictionary_start
             .filter(|start| *start > 0 && *start < data_start)
             .unwrap_or(data_start),
+        size: size.ok_or_else(|| malformed("a column chunk has no size"))?,
     })
 }
