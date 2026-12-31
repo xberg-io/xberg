@@ -3,8 +3,8 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extractors::iwork::{
-    IwaExpansionBudget, dedup_text, extract_metadata_from_zip, extract_text_from_proto, numbers::storage_texts,
-    open_iwork_zip, push_member_parse_warning, read_iwa_file, validate_iwork_zip,
+    IwaExpansionBudget, dedup_text, embedded, extract_metadata_from_zip, extract_text_from_proto,
+    numbers::storage_texts, open_iwork_zip, push_member_parse_warning, read_iwa_file, validate_iwork_zip,
 };
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::security::{SecurityBudget, SecurityLimits};
@@ -220,6 +220,7 @@ impl InternalDocumentExtractor for PagesExtractor {
         for warning in data.warnings {
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }
+        embedded::attach_children(&mut doc, content, embedded::IworkApp::Pages, config).await?;
         Ok(doc)
     }
 

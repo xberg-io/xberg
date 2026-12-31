@@ -80,6 +80,7 @@
     "c/format_specific/format_mhtml.md",
     "c/format_specific/format_odg.md",
     "c/format_specific/format_ott.md",
+    "c/format_specific/format_pages_embedded_file.md",
     "c/format_specific/format_pdf_text.md",
     "c/format_specific/format_pptx.md",
     "c/format_specific/format_srt.md",
@@ -220,6 +221,7 @@
     "csharp/format_specific/format_mhtml.md",
     "csharp/format_specific/format_odg.md",
     "csharp/format_specific/format_ott.md",
+    "csharp/format_specific/format_pages_embedded_file.md",
     "csharp/format_specific/format_pdf_text.md",
     "csharp/format_specific/format_pptx.md",
     "csharp/format_specific/format_srt.md",
@@ -357,6 +359,7 @@
     "dart/format_specific/format_mhtml.md",
     "dart/format_specific/format_odg.md",
     "dart/format_specific/format_ott.md",
+    "dart/format_specific/format_pages_embedded_file.md",
     "dart/format_specific/format_pdf_text.md",
     "dart/format_specific/format_pptx.md",
     "dart/format_specific/format_srt.md",
@@ -497,6 +500,7 @@
     "elixir/format_specific/format_mhtml.md",
     "elixir/format_specific/format_odg.md",
     "elixir/format_specific/format_ott.md",
+    "elixir/format_specific/format_pages_embedded_file.md",
     "elixir/format_specific/format_pdf_text.md",
     "elixir/format_specific/format_pptx.md",
     "elixir/format_specific/format_srt.md",
@@ -637,6 +641,7 @@
     "go/format_specific/format_mhtml.md",
     "go/format_specific/format_odg.md",
     "go/format_specific/format_ott.md",
+    "go/format_specific/format_pages_embedded_file.md",
     "go/format_specific/format_pdf_text.md",
     "go/format_specific/format_pptx.md",
     "go/format_specific/format_srt.md",
@@ -777,6 +782,7 @@
     "java/format_specific/format_mhtml.md",
     "java/format_specific/format_odg.md",
     "java/format_specific/format_ott.md",
+    "java/format_specific/format_pages_embedded_file.md",
     "java/format_specific/format_pdf_text.md",
     "java/format_specific/format_pptx.md",
     "java/format_specific/format_srt.md",
@@ -915,6 +921,7 @@
     "kotlin-android/format_specific/format_mhtml.md",
     "kotlin-android/format_specific/format_odg.md",
     "kotlin-android/format_specific/format_ott.md",
+    "kotlin-android/format_specific/format_pages_embedded_file.md",
     "kotlin-android/format_specific/format_pdf_text.md",
     "kotlin-android/format_specific/format_pptx.md",
     "kotlin-android/format_specific/format_srt.md",
@@ -1055,6 +1062,7 @@
     "php/format_specific/format_mhtml.md",
     "php/format_specific/format_odg.md",
     "php/format_specific/format_ott.md",
+    "php/format_specific/format_pages_embedded_file.md",
     "php/format_specific/format_pdf_text.md",
     "php/format_specific/format_pptx.md",
     "php/format_specific/format_srt.md",
@@ -1195,6 +1203,7 @@
     "python/format_specific/format_mhtml.md",
     "python/format_specific/format_odg.md",
     "python/format_specific/format_ott.md",
+    "python/format_specific/format_pages_embedded_file.md",
     "python/format_specific/format_pdf_text.md",
     "python/format_specific/format_pptx.md",
     "python/format_specific/format_srt.md",
@@ -1335,6 +1344,7 @@
     "ruby/format_specific/format_mhtml.md",
     "ruby/format_specific/format_odg.md",
     "ruby/format_specific/format_ott.md",
+    "ruby/format_specific/format_pages_embedded_file.md",
     "ruby/format_specific/format_pdf_text.md",
     "ruby/format_specific/format_pptx.md",
     "ruby/format_specific/format_srt.md",
@@ -1477,6 +1487,7 @@
     "rust/format_specific/format_odg.md",
     "rust/format_specific/format_ogg.md",
     "rust/format_specific/format_ott.md",
+    "rust/format_specific/format_pages_embedded_file.md",
     "rust/format_specific/format_pdf_text.md",
     "rust/format_specific/format_pptx.md",
     "rust/format_specific/format_srt.md",
@@ -1625,6 +1636,7 @@
     "swift/format_specific/format_mhtml.md",
     "swift/format_specific/format_odg.md",
     "swift/format_specific/format_ott.md",
+    "swift/format_specific/format_pages_embedded_file.md",
     "swift/format_specific/format_pdf_text.md",
     "swift/format_specific/format_pptx.md",
     "swift/format_specific/format_srt.md",
@@ -1765,6 +1777,7 @@
     "typescript/format_specific/format_mhtml.md",
     "typescript/format_specific/format_odg.md",
     "typescript/format_specific/format_ott.md",
+    "typescript/format_specific/format_pages_embedded_file.md",
     "typescript/format_specific/format_pdf_text.md",
     "typescript/format_specific/format_pptx.md",
     "typescript/format_specific/format_srt.md",
@@ -1895,6 +1908,7 @@
     "wasm/format_specific/format_mhtml.md",
     "wasm/format_specific/format_odg.md",
     "wasm/format_specific/format_ott.md",
+    "wasm/format_specific/format_pages_embedded_file.md",
     "wasm/format_specific/format_pdf_text.md",
     "wasm/format_specific/format_pptx.md",
     "wasm/format_specific/format_srt.md",
@@ -2035,6 +2049,7 @@
     "zig/format_specific/format_mhtml.md",
     "zig/format_specific/format_odg.md",
     "zig/format_specific/format_ott.md",
+    "zig/format_specific/format_pages_embedded_file.md",
     "zig/format_specific/format_pdf_text.md",
     "zig/format_specific/format_pptx.md",
     "zig/format_specific/format_srt.md",
@@ -3043,6 +3058,18 @@
       "session": "c",
       "requires": [],
       "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "c"
+      },
+      "path": "c/format_specific/format_pages_embedded_file.md",
+      "language": "c",
+      "target": "c",
+      "session": "c",
+      "requires": [],
+      "side_effect": "server"
     },
     {
       "key": {
@@ -4726,6 +4753,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "csharp"
+      },
+      "path": "csharp/format_specific/format_pages_embedded_file.md",
+      "language": "csharp",
+      "target": "csharp",
+      "session": "csharp",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "format_pdf_text",
         "language": "csharp"
       },
@@ -6367,6 +6406,18 @@
       "session": "dart",
       "requires": [],
       "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "dart"
+      },
+      "path": "dart/format_specific/format_pages_embedded_file.md",
+      "language": "dart",
+      "target": "dart",
+      "session": "dart",
+      "requires": [],
+      "side_effect": "server"
     },
     {
       "key": {
@@ -8050,6 +8101,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "elixir"
+      },
+      "path": "elixir/format_specific/format_pages_embedded_file.md",
+      "language": "elixir",
+      "target": "elixir",
+      "session": "elixir",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "format_pdf_text",
         "language": "elixir"
       },
@@ -9727,6 +9790,18 @@
       "session": "go",
       "requires": [],
       "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "go"
+      },
+      "path": "go/format_specific/format_pages_embedded_file.md",
+      "language": "go",
+      "target": "go",
+      "session": "go",
+      "requires": [],
+      "side_effect": "server"
     },
     {
       "key": {
@@ -11410,6 +11485,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "java"
+      },
+      "path": "java/format_specific/format_pages_embedded_file.md",
+      "language": "java",
+      "target": "java",
+      "session": "java",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "format_pdf_text",
         "language": "java"
       },
@@ -13063,6 +13150,18 @@
       "session": "kotlin_android",
       "requires": [],
       "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "kotlin_android"
+      },
+      "path": "kotlin-android/format_specific/format_pages_embedded_file.md",
+      "language": "kotlin",
+      "target": "kotlin_android",
+      "session": "kotlin_android",
+      "requires": [],
+      "side_effect": "server"
     },
     {
       "key": {
@@ -14746,6 +14845,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "php"
+      },
+      "path": "php/format_specific/format_pages_embedded_file.md",
+      "language": "php",
+      "target": "php",
+      "session": "php",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "format_pdf_text",
         "language": "php"
       },
@@ -16426,6 +16537,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "python"
+      },
+      "path": "python/format_specific/format_pages_embedded_file.md",
+      "language": "python",
+      "target": "python",
+      "session": "python",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "format_pdf_text",
         "language": "python"
       },
@@ -18103,6 +18226,18 @@
       "session": "ruby",
       "requires": [],
       "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "ruby"
+      },
+      "path": "ruby/format_specific/format_pages_embedded_file.md",
+      "language": "ruby",
+      "target": "ruby",
+      "session": "ruby",
+      "requires": [],
+      "side_effect": "server"
     },
     {
       "key": {
@@ -20044,6 +20179,21 @@
     },
     {
       "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "rust"
+      },
+      "path": "rust/format_specific/format_pages_embedded_file.md",
+      "language": "rust",
+      "target": "rust",
+      "session": "rust",
+      "requires": [
+        "crate:serde_json",
+        "crate:tokio"
+      ],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "format_pdf_text",
         "language": "rust"
       },
@@ -21916,6 +22066,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "swift"
+      },
+      "path": "swift/format_specific/format_pages_embedded_file.md",
+      "language": "swift",
+      "target": "swift",
+      "session": "swift",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "format_pdf_text",
         "language": "swift"
       },
@@ -23596,6 +23758,18 @@
     },
     {
       "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "node"
+      },
+      "path": "typescript/format_specific/format_pages_embedded_file.md",
+      "language": "typescript",
+      "target": "node",
+      "session": "node",
+      "requires": [],
+      "side_effect": "server"
+    },
+    {
+      "key": {
         "fixture_id": "format_pdf_text",
         "language": "node"
       },
@@ -25153,6 +25327,18 @@
       "session": "wasm",
       "requires": [],
       "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "wasm"
+      },
+      "path": "wasm/format_specific/format_pages_embedded_file.md",
+      "language": "typescript",
+      "target": "wasm",
+      "session": "wasm",
+      "requires": [],
+      "side_effect": "server"
     },
     {
       "key": {
@@ -26833,6 +27019,18 @@
       "session": "zig",
       "requires": [],
       "side_effect": "safe"
+    },
+    {
+      "key": {
+        "fixture_id": "format_pages_embedded_file",
+        "language": "zig"
+      },
+      "path": "zig/format_specific/format_pages_embedded_file.md",
+      "language": "zig",
+      "target": "zig",
+      "session": "zig",
+      "requires": [],
+      "side_effect": "server"
     },
     {
       "key": {
@@ -32118,6 +32316,66 @@
     },
     {
       "fixture_id": "format_ott",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
       "language": "zig"
     },
     {
@@ -40496,6 +40754,66 @@
     },
     {
       "fixture_id": "format_ott",
+      "language": "zig"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "c"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "csharp"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "dart"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "elixir"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "go"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "java"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "kotlin_android"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "node"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "php"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "python"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "ruby"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "rust"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "swift"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
+      "language": "wasm"
+    },
+    {
+      "fixture_id": "format_pages_embedded_file",
       "language": "zig"
     },
     {

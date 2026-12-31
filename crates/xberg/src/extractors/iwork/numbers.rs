@@ -4,8 +4,8 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::error::XbergError;
 use crate::extractors::iwork::{
-    IwaExpansionBudget, collect_iwa_paths, extract_metadata_from_zip, open_iwork_zip, push_member_parse_warning,
-    read_iwa_file, validate_iwork_zip,
+    IwaExpansionBudget, collect_iwa_paths, embedded, extract_metadata_from_zip, open_iwork_zip,
+    push_member_parse_warning, read_iwa_file, validate_iwork_zip,
 };
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::security::{SecurityBudget, SecurityLimits};
@@ -203,21 +203,21 @@ struct IwaObject {
 type IwaObjects = HashMap<u64, Vec<IwaObject>>;
 
 #[derive(Clone, Copy, Debug)]
-enum ProtoValue<'a> {
+pub(super) enum ProtoValue<'a> {
     Varint(u64),
     Bytes(&'a [u8]),
 }
 
 #[derive(Clone, Copy, Debug)]
-struct ProtoField<'a> {
+pub(super) struct ProtoField<'a> {
     number: u32,
     value: ProtoValue<'a>,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct IwaMessageInfo {
-    object_type: u32,
-    payload_length: u64,
+pub(super) struct IwaMessageInfo {
+    pub(super) object_type: u32,
+    pub(super) payload_length: u64,
     base_index: Option<usize>,
 }
 
@@ -479,7 +479,7 @@ pub(super) fn storage_texts(data: &[u8], budget: &mut SecurityBudget) -> Result<
     Ok(texts)
 }
 
-fn parse_iwa_segment_header(
+pub(super) fn parse_iwa_segment_header(
     data: &[u8],
     position: &mut usize,
     budget: &mut SecurityBudget,
@@ -1257,7 +1257,7 @@ fn civil_date_from_unix_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-fn parse_proto_fields<'a>(data: &'a [u8], budget: &mut SecurityBudget) -> Result<Vec<ProtoField<'a>>> {
+pub(super) fn parse_proto_fields<'a>(data: &'a [u8], budget: &mut SecurityBudget) -> Result<Vec<ProtoField<'a>>> {
     budget.enter()?;
     let result = parse_proto_fields_inner(data, budget);
     budget.leave();
@@ -1340,7 +1340,7 @@ fn read_varint_at(data: &[u8], position: usize) -> Result<(u64, usize)> {
     }
 }
 
-fn checked_end(position: usize, length: u64, total: usize, description: &str) -> Result<usize> {
+pub(super) fn checked_end(position: usize, length: u64, total: usize, description: &str) -> Result<usize> {
     let length = usize::try_from(length).map_err(|_| numbers_parse_error(&format!("{description} length overflow")))?;
     let end = position
         .checked_add(length)
@@ -1351,7 +1351,7 @@ fn checked_end(position: usize, length: u64, total: usize, description: &str) ->
     Ok(end)
 }
 
-fn field_varint(fields: &[ProtoField<'_>], number: u32) -> Option<u64> {
+pub(super) fn field_varint(fields: &[ProtoField<'_>], number: u32) -> Option<u64> {
     fields.iter().find_map(|field| match field {
         ProtoField {
             number: field_number,
@@ -1365,7 +1365,7 @@ fn field_usize(fields: &[ProtoField<'_>], number: u32) -> Option<usize> {
     field_varint(fields, number).and_then(|value| usize::try_from(value).ok())
 }
 
-fn field_bytes<'data, 'fields>(
+pub(super) fn field_bytes<'data, 'fields>(
     fields: &'fields [ProtoField<'data>],
     number: u32,
 ) -> impl Iterator<Item = &'data [u8]> + 'fields
@@ -1381,7 +1381,7 @@ where
     })
 }
 
-fn reference_identifier(data: &[u8]) -> Option<u64> {
+pub(super) fn reference_identifier(data: &[u8]) -> Option<u64> {
     let (tag, tag_length) = read_varint_at(data, 0).ok()?;
     if tag != wire::REFERENCE_TAG {
         return None;
@@ -1450,6 +1450,7 @@ impl InternalDocumentExtractor for NumbersExtractor {
         for warning in data.warnings {
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }
+        embedded::attach_children(&mut doc, content, embedded::IworkApp::Numbers, config).await?;
         Ok(doc)
     }
 
