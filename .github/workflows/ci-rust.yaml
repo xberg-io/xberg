@@ -1,59 +1,144 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  curved-labels:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6145-curved-spaced-labels' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      GOOD: 005898dd6a001310bffca75fdcbce279a13d7796
+      BAD: e8c36d459ad3a49668c038fc995f935f220ac5b2
+      CURRENT: 51207cd0c2bf5b161ec4da77054b54a66d5351a7
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.GOOD }}
+          path: paired-good
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BAD }}
+          path: paired-bad
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require exact current and historical sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $CURRENT"
+          test "$(git rev-parse "$CURRENT^{tree}")" = 73dca5392c9ac0611c61c4c666b91c94fc477044
+          test "$(git diff --name-only "$CURRENT" HEAD)" = "$(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/rust/proof-6145-labels.py)"
+          test "$(git -C paired-good rev-parse HEAD)" = "$GOOD"
+          test "$(git -C paired-bad rev-list --parents -n 1 HEAD)" = "$BAD $GOOD"
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-6145-curved-labels
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Build and compare historical and current label routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6145.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          export PROOF_DIR="$dir"
+          export PROOF_GENERATOR="$PWD/scripts/ci/rust/proof-6145-labels.py"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/6145-target"
+          for role in good bad current; do
+            checkout=.
+            if [[ "$role" != current ]]; then checkout="paired-$role"; fi
+            status=0
+            (cd "$checkout" && cargo build --locked -p xberg-cli --no-default-features \
+              --features core-cli,pdf-surface --bin xberg) > "$dir/$role.build" 2>&1 || status=$?
+            printf 'role=%s build_exit=%s\n' "$role" "$status"
+            if [[ "$status" != 0 ]]; then
+              sed -nE 's/^error\[(E[0-9]{4})\]:.*/compiler_code=\1/p' "$dir/$role.build" | sort -u
+              exit "$status"
+            fi
+            cp "$CARGO_TARGET_DIR/debug/xberg" "$dir/$role"
+          done
+          python3 - <<'PYCODE'
+          import hashlib
+          import os
+          import re
+          import subprocess
+          import sys
+          from collections import Counter
+          from pathlib import Path
+
+          directory = Path(os.environ["PROOF_DIR"])
+          generator = Path(os.environ["PROOF_GENERATOR"])
+          source = generator.read_text()
+          subprocess.run([sys.executable, generator], cwd=directory, check=True)
+          control = directory / "straight.py"
+          if source.count(", 20.0") != 1 or source.count("angle - 4") != 1:
+              raise SystemExit("Straight control substitutions were not exact")
+          control.write_text(source.replace(", 20.0", ", 0.0").replace("angle - 4", "angle").replace('"labels.pdf"', '"straight.pdf"'))
+          subprocess.run([sys.executable, control], cwd=directory, check=True)
+          labels = (
+              "Riverside Avenue", "Meadow Street", "Harbor Road", "Chestnut Lane", "Orchard Drive", "Mill Bridge",
+              "Station Plaza", "Willow Court", "Garden Terrace", "Market Square", "Riverside Avenue", "Meadow Street",
+          )
+          expected = Counter(word for label in labels for word in label.split())
+          counts = {"curved_pass": 0, "curved_red": 0, "straight_pass": 0}
+          for case, filename in (("curved", "labels.pdf"), ("straight", "straight.pdf")):
+              fixture = directory / filename
+              with fixture.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              print(f"case={case} fixture_sha256={digest}")
+              for role in ("good", "bad", "current"):
+                  for fmt in ("plain", "markdown"):
+                      result = subprocess.run(
+                          [directory / role, "extract", fixture, "--no-config-discovery", "--no-cache",
+                           "--content-format", fmt, "--format", "text",
+                           "--config-json", '{"ocr_mode":{"mode":"disabled"}}'],
+                          capture_output=True, timeout=90, check=False,
+                          env={**os.environ, "RUST_LOG": "xberg::pdf::native::text=debug"},
+                      )
+                      content = result.stdout.decode("utf-8", errors="replace")
+                      lines = [line.strip() for line in content.splitlines() if line.strip()]
+                      actual = Counter(re.findall(r"[A-Za-z]+", content))
+                      whole = sum((expected & actual).values())
+                      single = sum(bool(re.fullmatch(r"[A-Za-z]", line)) for line in lines)
+                      print(f"case={case} role={role} format={fmt} exit={result.returncode} whole={whole} single={single} lines={len(lines)}")
+                      rebuild = result.stderr.count(b"glyph fragmentation detected")
+                      print(f"case={case} role={role} format={fmt} fragment_rebuild_events={rebuild}")
+                      if result.returncode or not lines:
+                          raise SystemExit("Required synthetic extraction did not complete")
+                      if case == "straight" or role == "good":
+                          if actual == expected and not single:
+                              counts[f"{case}_pass"] += 1
+                      elif whole == 0 and single > 0:
+                          counts["curved_red"] += 1
+          print(" ".join(f"{key}={value}" for key, value in counts.items()))
+          if counts != {"curved_pass": 2, "curved_red": 4, "straight_pass": 6}:
+              raise SystemExit("Historical/ordinary label outcomes differed from the stated reproduction")
+          PYCODE
