@@ -244,12 +244,14 @@ fn should_put_points_in_point_number_order() {
 
 #[test]
 fn should_keep_the_slots_of_a_wholly_blank_category_series() {
-    let categories = sparse_cache(&[], "3", "strCache");
     let values = cache(&["1", "2", "3"], "numCache");
-    assert_eq!(
-        chart_text(&sales_series(&categories, &values)),
-        Some("S24, , , , 1, 2, 3".to_string())
-    );
+    for kind in ["strCache", "numCache"] {
+        let categories = sparse_cache(&[], "3", kind);
+        assert_eq!(
+            chart_text(&sales_series(&categories, &values)),
+            Some("S24, , , , 1, 2, 3".to_string())
+        );
+    }
 }
 
 #[test]
@@ -261,6 +263,21 @@ fn should_keep_the_slots_of_a_wholly_blank_first_series() {
             "<c:ser><c:val><c:numRef>{blank}</c:numRef></c:val></c:ser><c:ser><c:val><c:numRef>{values}</c:numRef></c:val></c:ser>"
         )),
         Some(", , 1, 2".to_string())
+    );
+}
+
+#[test]
+fn should_omit_separators_for_a_numeric_value_cache_without_points() {
+    let categories = cache(&["North", "South", "East"], "strCache");
+    let values = sparse_cache(&[("0", "2"), ("2", "0")], "3", "numCache");
+    let empty_values = sparse_cache(&[], "3", "numCache");
+    let chart = sales_series(&categories, &values) + &sales_series(&categories, &empty_values);
+    assert_eq!(
+        chart_text_and_flag(&chart),
+        (
+            Some("S24, North, South, East, 2, , 0, S24, North, South, East".to_string()),
+            false
+        )
     );
 }
 

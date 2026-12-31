@@ -37,7 +37,8 @@ pub(super) fn is_cache(node: Node<'_, '_>) -> bool {
 
 /// Texts of one cached series in point number order, with an empty entry for each blank point up to
 /// the point count or the last point, so that every value keeps its position. A series with an
-/// unnumbered point is read in file order without empty entries.
+/// unnumbered point is read in file order without empty entries. A numeric value cache with no
+/// point records yields no entries.
 pub(super) fn cache_entries(
     cache: Node<'_, '_>,
     blank_budget: &mut usize,
@@ -56,6 +57,11 @@ pub(super) fn cache_entries(
             (number_attribute(point, "idx"), text)
         })
         .collect();
+    // A numeric value range with a count but no cached points contributes no data.
+    // Keep category slots and blanks in caches that actually contain points.
+    if points.is_empty() && *is_numeric {
+        return Vec::new();
+    }
     if points.iter().any(|(index, _)| index.is_none()) {
         return points.into_iter().filter_map(|(_, text)| text).collect();
     }
