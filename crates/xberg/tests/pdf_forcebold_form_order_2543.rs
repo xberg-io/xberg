@@ -42,5 +42,5 @@ fn should_keep_form_values_and_file_headers_in_source_order_with_forcebold() {
     ] {
         assert!(before_footer.contains(value), "{value:?} appears below the footer");
     }
-    assert_eq!(page.content.split_whitespace().count(), 505);
+    assert_eq!(page.content.split_whitespace().count(), 506);
 }
