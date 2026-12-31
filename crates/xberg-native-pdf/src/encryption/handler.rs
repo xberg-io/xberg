@@ -106,15 +106,18 @@ impl EncryptionHandler {
     /// or an error if the encryption is unsupported.
     pub fn authenticate(&mut self, password: &[u8]) -> Result<bool> {
         for key_length in self.dict.candidate_key_lengths() {
+            let parameters = algorithms::PasswordParameters {
+                permissions: self.dict.permissions,
+                file_id: &self.file_id,
+                revision: self.dict.revision,
+                key_length,
+                encrypt_metadata: self.dict.encrypt_metadata,
+            };
             if let Some(key) = algorithms::authenticate_user_password(
                 password,
                 &self.dict.user_password,
                 &self.dict.owner_password,
-                self.dict.permissions,
-                &self.file_id,
-                self.dict.revision,
-                key_length,
-                self.dict.encrypt_metadata,
+                parameters,
                 self.dict.user_encryption.as_deref(),
             ) {
                 self.encryption_key = Some(key);
@@ -129,11 +132,7 @@ impl EncryptionHandler {
                 password,
                 &self.dict.user_password,
                 &self.dict.owner_password,
-                self.dict.permissions,
-                &self.file_id,
-                self.dict.revision,
-                key_length,
-                self.dict.encrypt_metadata,
+                parameters,
                 self.dict.owner_encryption.as_deref(),
             )? {
                 self.encryption_key = Some(key);

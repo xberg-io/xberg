@@ -7,8 +7,8 @@
 //! - `list_supported_formats()` reports HEIC / HEIF / AVIF / HEICS / AVCS, so
 //!   every language binding picks them up via the single Rust registry.
 //!
-//! Fixtures come from the repo-root `test_documents/` submodule. No HEIF
-//! binaries live in the xberg codebase itself.
+//! Photo fixtures come from the repo-root `test_documents/` submodule. Small synthetic image
+//! sequences are committed in `tests/fixtures/heif_sequence`.
 //!
 //! `test_documents/` is a bucket-fetched corpus (see
 //! `test_documents/scripts/fetch_corpus.py`) and is not present in a bare
@@ -86,6 +86,17 @@ async fn extract_bytes_handles_avif() {
     assert!(img.width > 0);
     assert!(img.height > 0);
     assert_eq!(img.format, "HEIF");
+}
+
+/// The major brand of a grey-scale HEVC sequence is `hevx`, not `hevc`.
+#[tokio::test]
+async fn extract_bytes_handles_a_grayscale_heif_sequence() {
+    let bytes = include_bytes!("fixtures/heif_sequence/grayscale.heifs");
+    for mime in ["image/heif-sequence", "image/heic-sequence"] {
+        let img = extract_image_metadata(bytes, mime).await;
+        assert_eq!((img.width, img.height), (900, 300), "{mime}");
+        assert_eq!(img.format, "HEIF", "{mime}");
+    }
 }
 
 #[test]

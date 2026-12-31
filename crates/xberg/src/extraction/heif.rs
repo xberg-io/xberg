@@ -77,6 +77,7 @@ pub(crate) fn is_heif_container(bytes: &[u8]) -> bool {
             | b"heim"
             | b"heis"
             | b"hevc"
+            | b"hevx"
             | b"hevm"
             | b"hevs"
             | b"mif1"
@@ -138,7 +139,7 @@ mod tests {
             buf.extend_from_slice(&[0u8; 12]);
             buf
         };
-        for brand in [b"heic", b"heix", b"avif", b"avcs", b"mif1", b"avis"] {
+        for brand in [b"heic", b"heix", b"hevc", b"hevx", b"avif", b"avcs", b"mif1", b"avis"] {
             assert!(
                 is_heif_container(&make(brand)),
                 "brand {:?} should sniff as HEIF",
@@ -318,6 +319,28 @@ mod tests {
             assert_eq!(decoded.dimensions(), (expected.width, expected.height), "{name}");
             assert_eq!(decoded.as_raw(), &expected.data, "{name} must be heifer's pixels");
         }
+    }
+
+    /// A grey-scale page makes a range-extensions HEVC sequence, whose major brand is `hevx`.
+    #[cfg(feature = "heic")]
+    #[test]
+    fn a_grayscale_heif_sequence_decodes_to_its_page() {
+        let bytes = include_bytes!("../../tests/fixtures/heif_sequence/grayscale.heifs");
+        assert_eq!(&bytes[8..12], b"hevx");
+        assert!(is_heif_container(bytes));
+
+        let png = decode_heic_to_png(bytes, &SecurityLimits::default()).expect("decode the sequence");
+        let page = image::load_from_memory(&png).expect("PNG output").to_rgba8();
+        assert_eq!(page.dimensions(), (900, 300));
+        assert!(
+            page.pixels()
+                .all(|pixel| pixel.0[0] == pixel.0[1] && pixel.0[1] == pixel.0[2]),
+            "a grey-scale page must stay grey"
+        );
+        let has_ink = |top: u32, bottom: u32| (top..bottom).any(|y| (0..900).any(|x| page.get_pixel(x, y).0[0] < 64));
+        assert!(has_ink(60, 110), "the first line is missing");
+        assert!(has_ink(140, 190), "the second line is missing");
+        assert!(!has_ink(0, 50) && !has_ink(220, 300), "the margins must be blank");
     }
 
     /// heifer's decode of a corpus file reduced by 8 (rounded mean of each 8x8 block, partial

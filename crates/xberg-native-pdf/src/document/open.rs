@@ -5,6 +5,7 @@
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
 use super::*;
+use crate::object::StreamFilterOptions;
 use crate::xref_reconstruction::RecoveredObjects;
 
 struct InitialXref {
@@ -953,8 +954,10 @@ impl PdfDocument {
                 Some(&decrypt_fn),
                 obj_ref.id,
                 obj_ref.generation as u32,
-                expected_filter_output_size,
-                image_stream,
+                StreamFilterOptions {
+                    expected_filter_output_size,
+                    image_stream,
+                },
                 byte_limit,
                 &self.limits,
             );
@@ -967,8 +970,7 @@ impl PdfDocument {
                 None,
                 0,
                 0,
-                None,
-                false,
+                StreamFilterOptions::default(),
                 byte_limit,
                 &self.limits,
             )

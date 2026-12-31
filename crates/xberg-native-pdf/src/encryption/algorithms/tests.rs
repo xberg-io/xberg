@@ -156,11 +156,13 @@ fn test_encryption_roundtrip_r2() {
         user_pass,
         &user_hash,
         &owner_hash,
-        permissions,
-        file_id,
-        revision,
-        key_length,
-        true,
+        PasswordParameters {
+            permissions,
+            file_id,
+            revision,
+            key_length,
+            encrypt_metadata: true,
+        },
         None,
     );
 
@@ -186,11 +188,13 @@ fn test_encryption_roundtrip_r3() {
         user_pass,
         &user_hash,
         &owner_hash,
-        permissions,
-        file_id,
-        revision,
-        key_length,
-        true,
+        PasswordParameters {
+            permissions,
+            file_id,
+            revision,
+            key_length,
+            encrypt_metadata: true,
+        },
         None,
     );
 
@@ -203,7 +207,19 @@ fn test_authenticate_user_password_short_user_key() {
     // /U value shorter than 16 bytes should return None, not panic ~keep
     let short_user_key = vec![0u8; 10];
     let owner_key = vec![0u8; 32];
-    let result = authenticate_user_password(b"", &short_user_key, &owner_key, -1, b"file_id", 2, 5, true, None);
+    let result = authenticate_user_password(
+        b"",
+        &short_user_key,
+        &owner_key,
+        PasswordParameters {
+            permissions: -1,
+            file_id: b"file_id",
+            revision: 2,
+            key_length: 5,
+            encrypt_metadata: true,
+        },
+        None,
+    );
     assert!(result.is_none());
 }
 
@@ -247,13 +263,37 @@ fn test_authenticate_user_r5_correct_password() {
     let intermediate = hasher.finalize();
     let ue = crate::encryption::aes::aes256_encrypt_no_padding(&intermediate, &[0u8; 16], &file_key).unwrap();
 
-    let result = authenticate_user_password(password, &user_key, &[0u8; 48], -1, b"", 5, 32, true, Some(&ue));
+    let result = authenticate_user_password(
+        password,
+        &user_key,
+        &[0u8; 48],
+        PasswordParameters {
+            permissions: -1,
+            file_id: b"",
+            revision: 5,
+            key_length: 32,
+            encrypt_metadata: true,
+        },
+        Some(&ue),
+    );
     // The file key is the unwrapped /UE — never the intermediate hash. ~keep
     assert_eq!(result.unwrap(), file_key.to_vec());
 
     // Without /UE the file key is unobtainable; authentication must fail
     // loudly rather than hand back the intermediate hash as a "key". ~keep
-    let no_ue = authenticate_user_password(password, &user_key, &[0u8; 48], -1, b"", 5, 32, true, None);
+    let no_ue = authenticate_user_password(
+        password,
+        &user_key,
+        &[0u8; 48],
+        PasswordParameters {
+            permissions: -1,
+            file_id: b"",
+            revision: 5,
+            key_length: 32,
+            encrypt_metadata: true,
+        },
+        None,
+    );
     assert!(no_ue.is_none());
 }
 
@@ -272,14 +312,38 @@ fn test_authenticate_user_r5_wrong_password() {
     user_key.extend_from_slice(&validation_salt);
     user_key.extend_from_slice(&key_salt);
 
-    let result = authenticate_user_password(b"wrong", &user_key, &[0u8; 48], -1, b"", 5, 32, true, None);
+    let result = authenticate_user_password(
+        b"wrong",
+        &user_key,
+        &[0u8; 48],
+        PasswordParameters {
+            permissions: -1,
+            file_id: b"",
+            revision: 5,
+            key_length: 32,
+            encrypt_metadata: true,
+        },
+        None,
+    );
     assert!(result.is_none());
 }
 
 #[test]
 fn test_authenticate_user_r5_short_u_value() {
     // U value shorter than 48 bytes should return None ~keep
-    let result = authenticate_user_password(b"test", &[0u8; 40], &[0u8; 48], -1, b"", 5, 32, true, None);
+    let result = authenticate_user_password(
+        b"test",
+        &[0u8; 40],
+        &[0u8; 48],
+        PasswordParameters {
+            permissions: -1,
+            file_id: b"",
+            revision: 5,
+            key_length: 32,
+            encrypt_metadata: true,
+        },
+        None,
+    );
     assert!(result.is_none());
 }
 
@@ -301,11 +365,13 @@ fn test_authenticate_owner_password_r2_roundtrip() {
         owner_pass,
         &user_hash,
         &owner_hash,
-        permissions,
-        file_id,
-        revision,
-        key_length,
-        true,
+        PasswordParameters {
+            permissions,
+            file_id,
+            revision,
+            key_length,
+            encrypt_metadata: true,
+        },
         None,
     )
     .unwrap();
@@ -331,11 +397,13 @@ fn test_authenticate_owner_password_r3_roundtrip() {
         owner_pass,
         &user_hash,
         &owner_hash,
-        permissions,
-        file_id,
-        revision,
-        key_length,
-        true,
+        PasswordParameters {
+            permissions,
+            file_id,
+            revision,
+            key_length,
+            encrypt_metadata: true,
+        },
         None,
     )
     .unwrap();
@@ -361,11 +429,13 @@ fn test_authenticate_owner_password_wrong_password() {
         b"wrong",
         &user_hash,
         &owner_hash,
-        permissions,
-        file_id,
-        revision,
-        key_length,
-        true,
+        PasswordParameters {
+            permissions,
+            file_id,
+            revision,
+            key_length,
+            encrypt_metadata: true,
+        },
         None,
     )
     .unwrap();
@@ -400,12 +470,38 @@ fn test_authenticate_owner_password_r5_roundtrip() {
     let intermediate = hasher.finalize();
     let oe = crate::encryption::aes::aes256_encrypt_no_padding(&intermediate, &[0u8; 16], &file_key).unwrap();
 
-    let result = authenticate_owner_password(password, &user_key, &owner_key, -1, b"", 5, 32, true, Some(&oe)).unwrap();
+    let result = authenticate_owner_password(
+        password,
+        &user_key,
+        &owner_key,
+        PasswordParameters {
+            permissions: -1,
+            file_id: b"",
+            revision: 5,
+            key_length: 32,
+            encrypt_metadata: true,
+        },
+        Some(&oe),
+    )
+    .unwrap();
     // The file key is the unwrapped /OE — never the intermediate hash. ~keep
     assert_eq!(result.unwrap(), file_key.to_vec());
 
     // Without /OE the file key is unobtainable; authentication must fail. ~keep
-    let no_oe = authenticate_owner_password(password, &user_key, &owner_key, -1, b"", 5, 32, true, None).unwrap();
+    let no_oe = authenticate_owner_password(
+        password,
+        &user_key,
+        &owner_key,
+        PasswordParameters {
+            permissions: -1,
+            file_id: b"",
+            revision: 5,
+            key_length: 32,
+            encrypt_metadata: true,
+        },
+        None,
+    )
+    .unwrap();
     assert!(no_oe.is_none());
 }
 
@@ -426,6 +522,19 @@ fn test_authenticate_owner_password_r5_wrong_password() {
     owner_key.extend_from_slice(&owner_validation_salt);
     owner_key.extend_from_slice(&owner_key_salt);
 
-    let result = authenticate_owner_password(b"wrong", &user_key, &owner_key, -1, b"", 5, 32, true, None).unwrap();
+    let result = authenticate_owner_password(
+        b"wrong",
+        &user_key,
+        &owner_key,
+        PasswordParameters {
+            permissions: -1,
+            file_id: b"",
+            revision: 5,
+            key_length: 32,
+            encrypt_metadata: true,
+        },
+        None,
+    )
+    .unwrap();
     assert!(result.is_none());
 }

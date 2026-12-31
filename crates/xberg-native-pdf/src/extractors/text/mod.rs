@@ -1198,21 +1198,35 @@ pub(crate) fn strip_prime_decimal_boundary_spaces(text: &str) -> String {
     out
 }
 
-fn should_insert_space(
-    preceding_text: &str,
-    following_text: &str,
+struct SpaceBoundary<'a> {
     gap_pt: f32,
     font_size: f32,
-    font_name: &str,
-    fonts: &std::collections::HashMap<String, std::sync::Arc<crate::fonts::FontInfo>>,
     tj_offset_triggered: bool,
-    config: &SpanMergingConfig,
-    prev_bbox: Option<&crate::geometry::Rect>,
-    next_bbox: Option<&crate::geometry::Rect>,
+    prev_bbox: Option<&'a crate::geometry::Rect>,
+    next_bbox: Option<&'a crate::geometry::Rect>,
     prev_font_size: f32,
     next_font_size: f32,
     ligature_edge: bool,
+}
+
+fn should_insert_space(
+    preceding_text: &str,
+    following_text: &str,
+    font_name: &str,
+    fonts: &std::collections::HashMap<String, std::sync::Arc<crate::fonts::FontInfo>>,
+    config: &SpanMergingConfig,
+    boundary: SpaceBoundary<'_>,
 ) -> SpaceDecision {
+    let SpaceBoundary {
+        gap_pt,
+        font_size,
+        tj_offset_triggered,
+        prev_bbox,
+        next_bbox,
+        prev_font_size,
+        next_font_size,
+        ligature_edge,
+    } = boundary;
     if has_boundary_space(preceding_text, following_text) {
         return SpaceDecision::no_space(SpaceSource::AlreadyPresent, 1.0);
     }

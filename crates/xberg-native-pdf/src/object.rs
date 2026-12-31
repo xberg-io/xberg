@@ -7,6 +7,12 @@ use std::borrow::Cow;
 /// Borrows the caller's decryption callback for one stream.
 pub(crate) type StreamDecryptor<'a> = &'a dyn Fn(&[u8]) -> Result<Vec<u8>>;
 
+#[derive(Default)]
+pub(crate) struct StreamFilterOptions {
+    pub(crate) expected_filter_output_size: Option<usize>,
+    pub(crate) image_stream: bool,
+}
+
 /// PDF object representation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Object {
@@ -268,7 +274,14 @@ impl Object {
     /// Returns [`Error::LimitExceeded`] when the decoded data passes a limit, and the errors of
     /// [`Self::decode_stream_data`] otherwise.
     pub fn decode_stream_data_with_limits(&self, limits: &ResourceLimits) -> Result<Vec<u8>> {
-        self.decode_stream_data_with_decryption_and_expected_size(None, 0, 0, None, false, None, limits)
+        self.decode_stream_data_with_decryption_and_expected_size(
+            None,
+            0,
+            0,
+            StreamFilterOptions::default(),
+            None,
+            limits,
+        )
     }
 
     /// Decode a stream the reader parses as an object stream.
@@ -323,8 +336,10 @@ impl Object {
             None,
             0,
             0,
-            expected_filter_output_size,
-            true,
+            StreamFilterOptions {
+                expected_filter_output_size,
+                image_stream: true,
+            },
             None,
             limits,
         )
@@ -354,8 +369,7 @@ impl Object {
             decryption_fn,
             obj_num,
             gen_num,
-            None,
-            false,
+            StreamFilterOptions::default(),
             None,
             &ResourceLimits::default(),
         )
@@ -366,11 +380,14 @@ impl Object {
         decryption_fn: Option<StreamDecryptor<'_>>,
         obj_num: u32,
         gen_num: u32,
-        expected_filter_output_size: Option<usize>,
-        image_stream: bool,
+        options: StreamFilterOptions,
         byte_limit: Option<usize>,
         limits: &ResourceLimits,
     ) -> Result<Vec<u8>> {
+        let StreamFilterOptions {
+            expected_filter_output_size,
+            image_stream,
+        } = options;
         match self {
             Object::Stream { dict, data } => {
                 // Step 1: Decrypt stream data BEFORE applying filters

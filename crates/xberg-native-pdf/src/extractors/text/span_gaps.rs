@@ -78,30 +78,35 @@ fn split_span_at_glyph_gaps(span: TextSpan, word_spaced: bool, stretch: f32) -> 
     }
     cut_into_pieces(
         span,
-        chars,
-        positions,
-        positions_from_offsets,
-        segments,
-        &[],
-        threshold,
-        false,
+        (chars, positions, positions_from_offsets),
+        GlyphCut {
+            segments,
+            gaps: &[],
+            threshold,
+            keeps_ends: false,
+        },
     )
+}
+
+struct GlyphCut<'a> {
+    segments: Vec<(usize, usize)>,
+    gaps: &'a [Gap],
+    threshold: f32,
+    keeps_ends: bool,
 }
 
 /// One span for each of the `segments`, the first and last glyph of a piece. The piece before each of
 /// the `gaps` takes the width that its gap gives to its last glyph. With `keeps_ends`, the text of
 /// the first piece starts where the span's text starts and the text of the last piece ends where
 /// it ends. What that adds to a piece has no width, so the box stays on the visible glyphs.
-fn cut_into_pieces(
-    mut span: TextSpan,
-    chars: Vec<(usize, char)>,
-    positions: Vec<f32>,
-    positions_from_offsets: bool,
-    segments: Vec<(usize, usize)>,
-    gaps: &[Gap],
-    threshold: f32,
-    keeps_ends: bool,
-) -> Vec<TextSpan> {
+fn cut_into_pieces(mut span: TextSpan, measured: MeasuredGlyphs, cut: GlyphCut<'_>) -> Vec<TextSpan> {
+    let (chars, positions, positions_from_offsets) = measured;
+    let GlyphCut {
+        segments,
+        gaps,
+        threshold,
+        keeps_ends,
+    } = cut;
     let median_width = glyph_width_median(&span, &chars, &positions, threshold);
     let ink_end = span.ink_x_range().map(|(_, end)| end);
     let last_visible = last_visible_char(&chars);
@@ -447,13 +452,13 @@ fn cut_at_gaps(
     let threshold = span.font_size * CELL_GAP_FONT_SIZE_RATIO;
     let mut pieces = cut_into_pieces(
         span,
-        chars,
-        positions,
-        positions_from_offsets,
-        segments,
-        gaps,
-        threshold,
-        true,
+        (chars, positions, positions_from_offsets),
+        GlyphCut {
+            segments,
+            gaps,
+            threshold,
+            keeps_ends: true,
+        },
     );
     for (index, piece) in pieces.iter_mut().enumerate() {
         // A cut around other ink is no word boundary: the join reads the drawn gap. ~keep
