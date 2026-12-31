@@ -17,15 +17,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify the exact authored product projection
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = b191a2554db9f74751b6f26c51834fc24a3907c3
+          test "$(git rev-parse HEAD^)" = f529a4926ef3a6d1342005a260ac59fb0a0bfa8a
+          test "$(git rev-parse HEAD^^)" = b191a2554db9f74751b6f26c51834fc24a3907c3
           baseline=3654a18510ae6be1aa1b3933316227a41560fd64
-          test "$(git rev-parse HEAD^^)" = "$baseline"
+          test "$(git rev-parse HEAD^^^)" = "$baseline"
           export GIT_INDEX_FILE="$RUNNER_TEMP/5808-product-index"
           git read-tree HEAD
           git reset -q "$baseline" -- .github/workflows/ci-lint.yaml
@@ -53,7 +54,7 @@ jobs:
           )
           poly lint "${paths[@]}" 2>&1 | tee "$RUNNER_TEMP/5808-poly.log"
           grep -Eq '^[[:space:]]*6 files linted[[:space:]]*$' "$RUNNER_TEMP/5808-poly.log"
-          mapfile -t snippets < <(git diff --name-only HEAD^^ HEAD -- docs-site/src/snippets/c)
+          mapfile -t snippets < <(git diff --name-only HEAD^^^ HEAD -- docs-site/src/snippets/c)
           test "${#snippets[@]}" = 7
           poly lint --include-excluded "${snippets[@]}" 2>&1 | tee "$RUNNER_TEMP/5808-poly-c.log"
           grep -Eq '^[[:space:]]*7 files linted[[:space:]]*$' "$RUNNER_TEMP/5808-poly-c.log"
@@ -86,12 +87,17 @@ jobs:
           import sys
 
           report = re.sub(r"\x1b\[[0-9;]*m", "", Path(sys.argv[1]).read_text())
-          passed = Counter(re.findall(r"^\s*(\S+\.md)\s+c/c\s+PASS\s+compile\b", report, re.M))
-          expected = {
-              "basic_usage.md", "error_handling.md", "extract.md", "extract_with_ocr.md",
-              "metadata.md", "ocr_extraction.md", "tables.md",
-          }
-          if sum(passed.values()) != 147 or not all(passed[name] == 1 for name in expected):
-              raise SystemExit(f"C compile passes={sum(passed.values())}, repaired examples={sum(passed[name] for name in expected)}")
-          print("C compile passes=147, repaired examples=7")
+          rows = re.findall(r"^\s*(\S+\.md)\s+(c(?:/c)?)\s+PASS\s+compile\b", report, re.M)
+          fixtures = Counter(name for name, group in rows if group == "c/c")
+          authored = Counter(name for name, group in rows if group == "c")
+          expected = Counter({
+              "basic_usage.md": 1, "error_handling.md": 1, "extract.md": 1, "extract_with_ocr.md": 1,
+              "metadata.md": 1, "ocr_extraction.md": 1, "tables.md": 1,
+          })
+          if len(fixtures) != 140 or sum(fixtures.values()) != 140 or authored != expected or fixtures.keys() & expected.keys():
+              raise SystemExit(
+                  f"C fixture passes={sum(fixtures.values())}, distinct fixtures={len(fixtures)}, "
+                  f"authored passes={sum(authored.values())}, exact authored matches={sum(authored[name] == 1 for name in expected)}"
+              )
+          print("C compile passes=147, fixture passes=140, repaired examples=7")
           PY
