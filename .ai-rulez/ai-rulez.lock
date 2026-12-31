@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.21.0'
 scope = 'all'
-tree = 'sha256:bfe0cb141bc2934bc95401bc8efae46e2dbe5e56b8869f951b60e7c2a19b10b2'
+tree = 'sha256:6d9c2aa41585582295787058eafa35612eb9c492f3f42e40e9d298976eeb9cf3'
 
 [[include]]
 name = 'xberg-bindings'
@@ -221,7 +221,7 @@ digest = 'sha256:e510f90caa03364b55773bfb831290f511f573a7c0c7696d0286f11a42cd19f
 name = 'feature-flag-conventions'
 source = '.ai-rulez/skills/feature-flag-conventions/SKILL.md'
 commit = ''
-digest = 'sha256:c48a5656c348b16f5cc6bb5b306c424ef92e613710021a779f6c606db5e86243'
+digest = 'sha256:661df4a1eb0c98f163d5db6af7cb24df208a8f072d5b2dd07719362e78b1524c'
 
 [[served]]
 name = 'ffi-and-language-interop'
@@ -545,7 +545,7 @@ digest = 'sha256:517c67f45363ed00d4a5ff0b04b8271cb48e0771d2c11b374dec0fad11f403e
 name = 'wasm-constraints'
 source = '.ai-rulez/skills/wasm-constraints/SKILL.md'
 commit = ''
-digest = 'sha256:21bcc4e051f7f55ddf3b59993ee65620a38116315c1238a6c707f025c9c8431a'
+digest = 'sha256:f2833eb85e081f973bc38c22ce42311d778fdb6eab6250765784a2cb654de7d6'
 
 [[served]]
 name = 'xberg'
@@ -718,7 +718,7 @@ digest = 'sha256:8bce95b07cde24c5af0de4529c1687cb49df28bbadb9c02310c33d25dd51c0c
 kind = 'skill'
 id = 'feature-flag-conventions'
 path = 'skills/feature-flag-conventions'
-digest = 'sha256:ca971363d296cfca926c11a49e3854b8e85a1294d3848a983562608a66521076'
+digest = 'sha256:7bdf334be36f1bcede02ccda5110a0e294b0a682ad5a959e49a062b8cade3b59'
 
 [[item]]
 kind = 'skill'
@@ -766,7 +766,7 @@ digest = 'sha256:334e48666655680c3bc56afe661c8fb3dc7e92d49143ae1ddb602e452e45ffc
 kind = 'skill'
 id = 'wasm-constraints'
 path = 'skills/wasm-constraints'
-digest = 'sha256:1251ad3eb3197643774698fbf9120d6d09ddb6986b79df2e76837e628228e1b0'
+digest = 'sha256:1da67d0eb7871abb60d081998ad644b21e06a2e4f9259309ae1b6532fcebadfe'
 
 [[item]]
 kind = 'skill'
