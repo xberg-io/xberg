@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 138 file formats across 169 unique file extensions and accepts 71 compatibility MIME aliases.
+Xberg supports 139 file formats across 170 unique file extensions and accepts 71 compatibility MIME aliases.
 
 ## Overview
 
@@ -144,6 +144,7 @@ Audio/video formats use Whisper ONNX transcription when the `transcription` Carg
 | Ogg (Vorbis, Opus) | `.ogg`, `.oga`, `.opus` | `audio/ogg` | Whisper ONNX        | No          | Speech-to-text transcript                |
 | WebM Audio      | `.webm`          | `audio/webm` | Whisper ONNX            | No          | Speech-to-text transcript                |
 | MP4 Video Audio | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | `video/mp4` | Whisper ONNX          | No          | Audio-track transcription only           |
+| Matroska | `.mkv` | `video/x-matroska` | Whisper ONNX | No | Audio-track transcription only |
 | MPEG Video Audio | `.mpeg`, `.mpg`, `.mpe` | `video/mpeg` | Whisper ONNX              | No          | MPEG audio track of a program stream     |
 | WebM Video Audio | `.webm`         | `video/webm` | Whisper ONNX            | No          | Audio-track transcription only           |
 
@@ -628,9 +629,9 @@ for result in output.results:
 
 ### Unsupported Formats
 
-- Video containers outside MP4, WebM and MPEG program-stream transcription support (AVI, MOV, MKV, MPEG transport streams, etc.)
+- Video containers outside MP4, WebM, Matroska and MPEG program-stream transcription support (AVI, MOV, MPEG transport streams, etc.)
 - Video-only MPEG streams (`.m1v`, `.m2v`), and AC-3, DTS or LPCM audio in MPEG program streams
-- Audio codecs/containers outside MP3, M4A/AAC-in-MP4, WAV, FLAC, Ogg and WebM
+- Audio codecs/containers outside MP3, M4A/AAC-in-MP4, WAV, FLAC, Ogg, WebM and Matroska
 - CAD formats other than DXF, IFC, STEP and IGES (DWG)
 - Database files (MDB, ACCDB, etc.)
 - Compressed Office formats without proper headers
