@@ -60,10 +60,8 @@ fn canvas_size(pixmap: &Pixmap) -> (f32, f32) {
 impl PageRenderer {
     /// Starts a render of the page with the work that the document leaves it, and returns that work.
     pub(super) fn take_work_left(&mut self, page: usize, doc: &PdfDocument) -> Option<u64> {
-        if let Some(work) = &doc.limits().render_work {
-            self.work_left = work.left(page);
-            self.over_work_limit = false;
-        }
+        self.work_left = doc.limits().render_work.as_ref().and_then(|work| work.left(page));
+        self.over_work_limit = false;
         self.work_left
     }
 
@@ -101,9 +99,14 @@ impl PageRenderer {
         self.charge_work(STREAM);
     }
 
+    /// Takes the knockout surface work that the last operator or pass left behind.
+    pub(super) fn charge_pending_surface_work(&mut self) -> bool {
+        let surfaces = self.knockout_resources.take_surface_work();
+        self.charge_work(surfaces.saturating_mul(SURFACE_PIXEL))
+    }
+
     /// Charges `op`, and the surfaces that the operators before it went through in knockout groups.
     pub(super) fn charge_operator(&mut self, op: &Operator) -> bool {
-        let surfaces = self.knockout_resources.take_surface_work();
         let paint = if is_text_show_operator(op) {
             PAINT + SHOW
         } else if is_paint_operator(op) {
@@ -111,7 +114,7 @@ impl PageRenderer {
         } else {
             0
         };
-        self.charge_work(surfaces.saturating_mul(SURFACE_PIXEL).saturating_add(OPERATOR + paint))
+        self.charge_pending_surface_work() && self.charge_work(OPERATOR + paint)
     }
 
     pub(super) fn charge_path_paint(
@@ -195,9 +198,9 @@ impl PageRenderer {
     }
 
     /// The copies of a painted pattern cell, of which `visible` pixels reach the page, and the mask they go through.
-    pub(super) fn charge_tiles(&mut self, pixmap: &Pixmap, tiles: u64, visible: u64) {
+    pub(super) fn charge_tiles(&mut self, pixmap: &Pixmap, tiles: u64, visible: u64) -> bool {
         self.charge_box_clip(pixmap);
-        self.charge_work(tiles.saturating_mul(TILE + visible * TILE_PIXEL));
+        self.charge_work(tiles.saturating_mul(TILE + visible * TILE_PIXEL))
     }
 
     pub(super) fn charge_shading(&mut self, pixmap: &Pixmap) -> bool {
@@ -221,7 +224,7 @@ impl PageRenderer {
         let mut pictures = image_and_masks
             .into_iter()
             .flatten()
-            .map(|image| declared_samples(doc, image));
+            .map(|image| declared_samples(doc, image, &self.color_spaces));
         let ((width, height), mut samples) = pictures.next().unwrap_or_default();
         samples = pictures.fold(samples, |sum, ((width, height), mask)| {
             let scaled = width.saturating_mul(height).saturating_mul(MASK_SAMPLE);
@@ -276,7 +279,10 @@ impl GlyphWork {
             self.bounds = Some(self.bounds.map_or(painted, |bounds| joined(bounds, painted)));
         }
         let area = painted.map_or(0, rect_pixels);
-        self.used = self.used.saturating_add(GLYPH + area * FILLED_PIXEL + edges as u64);
+        let cost = GLYPH
+            .saturating_add(area.saturating_mul(FILLED_PIXEL))
+            .saturating_add(edges as u64);
+        self.used = self.used.saturating_add(cost);
         self.used <= self.limit
     }
 }
@@ -361,7 +367,7 @@ fn edge_work(edges: f64, rows: f64, height: f64) -> f64 {
 }
 
 /// The width and height that `image` declares, and what its samples cost to decode. All zero when it is no stream.
-fn declared_samples(doc: &PdfDocument, image: &Object) -> ((u64, u64), u64) {
+fn declared_samples(doc: &PdfDocument, image: &Object, color_spaces: &HashMap<String, Object>) -> ((u64, u64), u64) {
     let image = doc.resolve_object(image).ok();
     let Some(dict) = image.as_ref().and_then(Object::as_dict) else {
         return Default::default();
@@ -394,7 +400,13 @@ fn declared_samples(doc: &PdfDocument, image: &Object) -> ((u64, u64), u64) {
         .as_ref()
         .and_then(|parameters| parameters.as_dict()?.get("Predictor")?.as_integer())
         .is_some_and(|predictor| predictor > 1);
-    let space = value("ColorSpace").map_or(0, |space| space_work(doc, &space));
+    let space = value("ColorSpace").map_or(0, |space| {
+        let resolved = space
+            .as_name()
+            .and_then(|name| color_spaces.get(name))
+            .unwrap_or(&space);
+        space_work(doc, resolved)
+    });
     let sample = codec + space + if predicted { PREDICTED_SAMPLE } else { 0 };
     let (width, height) = (number("Width"), number("Height"));
     ((width, height), width.saturating_mul(height).saturating_mul(sample))

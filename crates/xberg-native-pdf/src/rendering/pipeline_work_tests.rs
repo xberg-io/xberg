@@ -143,11 +143,10 @@ fn shadings_resolve_at_most_their_sampled_stops() {
 /// the render ran, and whether it needed more work.
 fn work_run(doc: &PdfDocument, limit: u64) -> (u64, usize, bool) {
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw()).without_text_ink();
-    renderer.work_left = Some(limit);
-    let refused = renderer.render_page(doc, 0).is_err();
+    let (render, spent) = measured_render(&mut renderer, doc, limit);
+    let refused = render.is_err();
     assert_eq!(refused, renderer.over_work_limit, "only the limit refuses the page");
-    let left = renderer.work_left.expect("the limit stays");
-    (limit - left, renderer.paint_operator_calls, renderer.over_work_limit)
+    (spent, renderer.paint_operator_calls, renderer.over_work_limit)
 }
 
 /// The work that the renders of page 0 may do, and what each of them used.
@@ -178,7 +177,11 @@ fn with_work_limit(doc: &PdfDocument, limit: u64) -> (PdfDocument, std::sync::Ar
     (limited, shared)
 }
 
-fn measured_render(renderer: &mut PageRenderer, doc: &PdfDocument, limit: u64) -> (crate::Result<RenderedImage>, u64) {
+pub(super) fn measured_render(
+    renderer: &mut PageRenderer,
+    doc: &PdfDocument,
+    limit: u64,
+) -> (crate::Result<RenderedImage>, u64) {
     let (limited, work) = with_work_limit(doc, limit);
     let result = renderer.render_page(&limited, 0);
     let charges = work.used.lock().unwrap();
