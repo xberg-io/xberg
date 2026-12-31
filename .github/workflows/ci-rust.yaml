@@ -1,59 +1,207 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  gujarati-latin-warning:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6092-gujarati-latin-warning' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Require exact candidate and pre-warning base
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=296bf4daa4122bbf2c7b98eb5352e816a238ff2c
+          base=288b7248b73cb14dc5d9d0f963e0d2d63b63fb63
+          test "$(git show -s --format=%P HEAD)" = "$candidate"
+          test "$(git rev-parse "$candidate~2")" = "$base"
+          test "$(git rev-parse "$candidate^{tree}")" = 8c28e11fabe4f4895e22139d12e60e403307b463
+          test "$(git rev-parse "$base^{tree}")" = ec0f612dc89ada5e2bc18e5d80217bf0f4ae2e73
+          test "$(git diff --name-only "$candidate" HEAD)" = .github/workflows/ci-rust.yaml
+          diff -u <(git diff --name-only "$base" "$candidate") - <<'EXPECTED'
+          crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/latin_coverage_warning.rs
+          EXPECTED
+          printf 'base=%s candidate=%s\n' "$base" "$candidate"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: gujarati-latin-warning
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Build each exact CLI with the same native PDF and OCR features
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof_dir="$RUNNER_TEMP/xberg-6092"
+          mkdir -p "$proof_dir"
+          git worktree add --detach "$proof_dir/base" 288b7248b73cb14dc5d9d0f963e0d2d63b63fb63
+          for version in base candidate; do
+            source_dir="$GITHUB_WORKSPACE"
+            if [ "$version" = base ]; then source_dir="$proof_dir/base"; fi
+            target_dir="$proof_dir/target-$version"
+            status=0
+            (
+              cd "$source_dir"
+              CARGO_TARGET_DIR="$target_dir" cargo build --locked -p xberg-cli \
+                --no-default-features --features ocr --bin xberg
+            ) > "$proof_dir/build-$version.log" 2>&1 || status=$?
+            printf 'build=%s exit=%s\n' "$version" "$status"
+            grep -Eo '^error\[E[0-9]{4}\]|^error: (could not compile|linking with|failed to run custom build command)' \
+              "$proof_dir/build-$version.log" || true
+            test "$status" -eq 0
+            test -x "$target_dir/debug/xberg"
+            install -m 755 "$target_dir/debug/xberg" "$proof_dir/xberg-$version"
+            sha256sum "$proof_dir/xberg-$version" > "$proof_dir/$version.sha256"
+            rm -rf -- "$target_dir"
+          done
+          sha256sum --check "$proof_dir/base.sha256" "$proof_dir/candidate.sha256"
+          test "$(cut -d ' ' -f1 "$proof_dir/base.sha256")" != "$(cut -d ' ' -f1 "$proof_dir/candidate.sha256")"
+
+      - name: Fetch and verify the exact public IRS PDF and language packs
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof_dir="$RUNNER_TEMP/xberg-6092"
+          cd "$proof_dir"
+          mkdir -p tessdata
+          fetch=(curl --fail --silent --show-error --location --retry 3 --max-time 120)
+          "${fetch[@]}" https://www.irs.gov/pub/irs-pdf/f14446gj.pdf --output f14446gj.pdf
+          revision=e12c65a915945e4c28e237a9b52bc4a8f39a0cec
+          for language in guj eng; do
+            "${fetch[@]}" "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/$revision/$language.traineddata" \
+              --output "tessdata/$language.traineddata"
+          done
+          sha256sum --check <<'EXPECTED'
+          65a2ff4fd474bcf060a958a06ed2f154afe61d174bd1c4cc0dc7a989c327da78  f14446gj.pdf
+          8cbb1d139b63434b9e1154a3b51930a74ec1c9a6251b95d86d74d7f1cd706ed6  tessdata/guj.traineddata
+          8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba  tessdata/eng.traineddata
+          EXPECTED
+
+      - name: Verify six independent reads and identical base and candidate text
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/xberg-6092"
+          python3 - <<'PYCODE'
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          modes = {"native": None, "guj": "guj", "guj_eng": "guj+eng"}
+          anchors = tuple(re.compile(rf"(?<!\w){re.escape(token)}(?!\w)") for token in ("VITA/TCE", "39697V", "W-2"))
+          warning_prefix = re.compile(r"^Page (\d+): OCR requested with Gujarati only omitted Latin words from the native PDF transcript\.")
+          warning_suffix = " If those words are visible on the page, include an English OCR model such as eng."
+          gujarati_script = re.compile(r"[\u0a80-\u0aff]+")
+          root = Path.cwd()
+          env = {name: value for name, value in os.environ.items() if not name.startswith("XBERG_")}
+          env.update(TESSDATA_PREFIX=str(root / "tessdata"), XBERG_OFFLINE="1", HF_HUB_OFFLINE="1", RUST_LOG="off")
+
+          def digest_text(text):
+              return hashlib.sha256(text.encode()).hexdigest()
+
+          def read(version, mode, language):
+              binary = root / f"xberg-{version}"
+              with binary.open("rb") as stream:
+                  actual = hashlib.file_digest(stream, "sha256").hexdigest()
+              if actual != Path(f"{version}.sha256").read_text().split()[0]:
+                  return {"error": "binary_digest"}
+              command = [str(binary), "extract", str(root / "f14446gj.pdf"), "--no-config-discovery",
+                         "--no-cache", "--extract-pages", "--content-format", "plain", "--format", "json"]
+              command += ["--no-ocr"] if language is None else ["--ocr-language", language, "--ocr-no-cache"]
+              run_env = {**env, "XBERG_CACHE_DIR": str(root / f"cache-{version}-{mode}")}
+              try:
+                  completed = subprocess.run(command, env=run_env, capture_output=True, timeout=180, check=False)
+              except (OSError, subprocess.TimeoutExpired):
+                  return {"error": "cli_launch_or_timeout"}
+              if completed.returncode:
+                  return {"error": "cli_exit", "exit_status": completed.returncode}
+              try:
+                  result = json.loads(completed.stdout)["result"]
+                  content = result["content"]
+                  pages = result["pages"]
+                  if [page["page_number"] for page in pages] != [1, 2, 3]:
+                      return {"error": "page_inventory"}
+                  method = result["extraction_method"]
+                  ocr = result["metadata"].get("ocr_used") is True
+                  route_ok = (method == "native" and not ocr) if language is None else (method in ("mixed", "ocr") and ocr)
+                  warning_pages = []
+                  warning_text_exact = True
+                  for warning in result.get("processing_warnings") or []:
+                      message = warning["message"]
+                      if match := warning_prefix.match(message):
+                          warning_pages.append(int(match[1]))
+                          warning_text_exact &= warning.get("source") == "ocr" and message[match.end():] == warning_suffix
+                  return {
+                      "binary_sha256": actual,
+                      "method": method,
+                      "ocr_used": ocr,
+                      "route_ok": route_ok,
+                      "ocr_page_failures": len(result.get("ocr_page_failures") or []),
+                      "latin_counts": [len(anchor.findall(content)) for anchor in anchors],
+                      "gujarati_tokens": sum(
+                          any(char.isalpha() for char in match.group()) for match in gujarati_script.finditer(content)
+                      ),
+                      "warning_pages": warning_pages,
+                      "warning_text_exact": warning_text_exact,
+                      "document_sha256": digest_text(content),
+                      "page_sha256": [digest_text(page["content"]) for page in pages],
+                  }
+              except (KeyError, ValueError, TypeError, AttributeError):
+                  return {"error": "json_envelope"}
+
+          rows = {}
+          failures = []
+          for version in ("base", "candidate"):
+              for mode, language in modes.items():
+                  row = read(version, mode, language)
+                  rows[version, mode] = row
+                  print(json.dumps({"version": version, "mode": mode, "language": language, **row}), flush=True)
+                  if not row.get("route_ok") or row["ocr_page_failures"] or not row["gujarati_tokens"]:
+                      failures.append(f"{version}/{mode}: route_or_language")
+                      continue
+                  warning_pages = row["warning_pages"]
+                  if (version, mode) == ("candidate", "guj"):
+                      warning_ok = 1 in warning_pages and warning_pages == sorted(set(warning_pages))
+                      warning_ok = warning_ok and set(warning_pages).issubset({1, 2, 3})
+                  else:
+                      warning_ok = not warning_pages
+                  if not warning_ok or not row["warning_text_exact"]:
+                      failures.append(f"{version}/{mode}: warning")
+                  counts = row["latin_counts"]
+                  if (mode == "guj" and any(counts)) or (mode != "guj" and not all(counts)):
+                      failures.append(f"{version}/{mode}: latin_witness")
+          matched = 0
+          for mode in modes:
+              base, candidate = rows["base", mode], rows["candidate", mode]
+              fields = ("method", "ocr_used", "document_sha256", "page_sha256")
+              if all(field in base and field in candidate and base[field] == candidate[field] for field in fields):
+                  matched += 1
+              else:
+                  failures.append(f"{mode}: route_or_text_changed")
+          print(json.dumps({"reads": len(rows), "matching_routes_and_text": matched, "failures": failures}), flush=True)
+          if len(rows) != 6 or matched != 3 or failures:
+              raise SystemExit("The exact paired OCR warning proof did not pass")
+          PYCODE
