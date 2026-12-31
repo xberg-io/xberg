@@ -5178,6 +5178,32 @@ const ADJACENT_TABLE_MERGE_GAP: f32 = 20.0;
 /// Tables whose column counts differ by more than this are not merged.
 const MERGE_COL_DIFF_TOLERANCE: usize = 2;
 
+struct GridFragmentFace {
+    bounds: Rect,
+    columns: usize,
+    row_index: usize,
+    cell_count: usize,
+}
+
+impl GridFragmentFace {
+    fn has_unsupported_bridge(
+        &self,
+        merged: &Table,
+        incoming: &Table,
+        incoming_bounds: Rect,
+        vertical: &[Edge],
+    ) -> bool {
+        self.columns != incoming.col_count
+            && merged
+                .rows
+                .get(self.row_index)
+                .and_then(|row| row.cells.get(..self.cell_count))
+                .is_some_and(|cells| {
+                    unsupported_cross_grid_bridge(cells, incoming, (self.bounds, incoming_bounds), vertical)
+                })
+    }
+}
+
 /// Merge tables that are vertically adjacent (small gap between bottom of one
 /// and top of another) and have similar column counts (difference <= `MERGE_COL_DIFF_TOLERANCE`).
 /// When column counts differ, the narrower table's rows are padded with empty cells.
@@ -5204,6 +5230,7 @@ fn merge_vertically_adjacent_grids(
     let mut restart_chain = None;
     let mut fragment_cuts = Vec::new();
     let mut restart_members = Vec::new();
+    let mut previous_face: Option<GridFragmentFace> = None;
     for table in tables.drain(..) {
         let mut separated_restart = false;
         let should_merge = merged.last().is_some_and(|prev: &Table| {
@@ -5222,8 +5249,9 @@ fn merge_vertically_adjacent_grids(
                         return false;
                     }
                     !(physical_intersections
-                        && col_diff != 0
-                        && unsupported_cross_grid_bridge(prev, &table, (pb, tb), v_edges))
+                        && previous_face
+                            .as_ref()
+                            .is_some_and(|face| face.has_unsupported_bridge(prev, &table, tb, v_edges)))
                 }
                 _ => false,
             }
@@ -5241,6 +5269,20 @@ fn merge_vertically_adjacent_grids(
             );
         }
 
+        // Preserve the newest fragment's original face before padding cells or expanding the bbox.
+        previous_face = table
+            .bbox
+            .zip(table.rows.first())
+            .map(|(bounds, row)| GridFragmentFace {
+                bounds,
+                columns: table.col_count,
+                row_index: if should_merge {
+                    merged.last().unwrap().rows.len()
+                } else {
+                    0
+                },
+                cell_count: row.cells.len(),
+            });
         if should_merge {
             let prev = merged.last_mut().unwrap();
             record_stacked_join(stacked_row_cuts.last_mut().unwrap(), prev, &table, h_edges, v_edges);
@@ -5411,7 +5453,7 @@ const SEAM_CONNECTOR_JOIN_TOL: f32 = 0.1;
 
 /// An outer rail can bridge different grids without continuing either grid's column sides.
 fn unsupported_cross_grid_bridge(
-    lower: &Table,
+    lower_facing_cells: &[TableCell],
     upper: &Table,
     (lower_box, upper_box): (Rect, Rect),
     vertical: &[Edge],
@@ -5435,9 +5477,12 @@ fn unsupported_cross_grid_bridge(
         return false;
     }
 
+    let Some(upper_row) = upper.rows.last() else {
+        return false;
+    };
     let (Some(lower_cells), Some(upper_cells)) = (
-        facing_grid_cells(lower.rows.first(), lower_box, |cell| cell.bottom(), lower_box.bottom()),
-        facing_grid_cells(upper.rows.last(), upper_box, |cell| cell.top(), upper_box.top()),
+        facing_grid_cells(lower_facing_cells, lower_box, |cell| cell.bottom(), lower_box.bottom()),
+        facing_grid_cells(&upper_row.cells, upper_box, |cell| cell.top(), upper_box.top()),
     ) else {
         return false;
     };
@@ -5468,13 +5513,13 @@ fn unsupported_cross_grid_bridge(
 }
 
 fn facing_grid_cells(
-    row: Option<&TableRow>,
+    cells: &[TableCell],
     bounds: Rect,
     facing_edge: impl Fn(Rect) -> f32,
     seam_edge: f32,
 ) -> Option<Vec<Rect>> {
     let tol = SEAM_CONNECTOR_JOIN_TOL;
-    let boxes = row?.cells.iter().map(|cell| cell.bbox).collect::<Option<Vec<_>>>()?;
+    let boxes = cells.iter().map(|cell| cell.bbox).collect::<Option<Vec<_>>>()?;
     let mut previous_right = bounds.left();
     for &cell in &boxes {
         if ![cell.left(), cell.right(), cell.top(), cell.bottom()]
