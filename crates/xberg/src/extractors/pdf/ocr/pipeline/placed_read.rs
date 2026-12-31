@@ -1,6 +1,8 @@
 //! The page text of a read without native glyphs: the read, with the native lines put in by position.
 
-use super::super::document::{LineAt, LineBox, PageLineBoxes, insert_elements, known_line_boxes, line_key};
+use super::super::document::{
+    LineAt, LineBox, PageLineBoxes, insert_elements, known_line_boxes, line_key, native_line_runs, segments_line_at,
+};
 use super::super::hidden_layer::{
     drop_hidden_lines_in_tables, lines_not_read_in_place, missing_native_lines, place_lines,
 };
@@ -30,8 +32,12 @@ pub(super) fn join(
 ) -> Option<String> {
     missing_native_lines(native, read)?;
     // Geometry is optional evidence: without it the lines follow the read. ~keep
-    let boxes = shown_boxes(&page, geometry);
-    let mut missing = lines_not_read_in_place(native, boxes.as_ref());
+    let shown = shown_boxes(&page, geometry);
+    let normalized = shown
+        .as_ref()
+        .and_then(|(boxes, inline_controls)| fold_positioned_whitespace(native, &boxes.layer, inline_controls));
+    let boxes = shown.as_ref().map(|(boxes, _)| boxes);
+    let mut missing = lines_not_read_in_place(normalized.as_deref().unwrap_or(native), boxes);
     let tables = page
         .documents
         .get(&page.number)
@@ -41,7 +47,7 @@ pub(super) fn join(
     {
         drop_hidden_lines_in_tables(&mut missing, &painted, tables);
     }
-    let (joined, placed) = place_lines(read, &missing, boxes.as_ref());
+    let (joined, placed) = place_lines(read, &missing, boxes);
     if let Some(document) = page.documents.get_mut(&page.number) {
         add_table_elements(document, page.number);
         insert_lines(document, read, &placed);
@@ -49,15 +55,72 @@ pub(super) fn join(
     Some(joined)
 }
 
+/// Only collapse a separator within a positioned row after accounting for every native row in
+/// source order. A break between two positioned rows is kept, and a partial inventory cannot
+/// join even an otherwise matching pair of fragments. ~keep
+fn fold_positioned_whitespace(native: &str, layer: &[LineAt], inline_controls: &[bool]) -> Option<String> {
+    if layer.len() != inline_controls.len() || !inline_controls.contains(&true) {
+        return None;
+    }
+    let mut native = native.lines().filter(|line| !line.trim().is_empty());
+    let mut projected = Vec::with_capacity(layer.len());
+    for (row, &has_controls) in layer.iter().zip(inline_controls) {
+        let first = native.next()?;
+        let key = line_key(first);
+        if !has_controls {
+            if key != row.key {
+                return None;
+            }
+            projected.push(first.to_owned());
+            continue;
+        }
+        let mut physical_line = first.to_owned();
+        let mut unmatched = row.key.as_str();
+        let mut fragment = key;
+        while unmatched != fragment.as_str() {
+            unmatched = unmatched.strip_prefix(fragment.as_str())?.strip_prefix(' ')?;
+            let continuation = native.next()?;
+            physical_line.push('\n');
+            physical_line.push_str(continuation);
+            fragment = line_key(continuation);
+        }
+        projected.push(fold_control_runs(&physical_line));
+    }
+    native.next().is_none().then(|| projected.join("\n"))
+}
+
+fn fold_control_runs(line: &str) -> String {
+    let mut folded = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    let is_separator = |ch| matches!(ch, ' ' | '\t' | '\n' | '\r');
+    while let Some(ch) = chars.next() {
+        let start = folded.len();
+        folded.push(ch);
+        if is_separator(ch) {
+            let mut has_control = ch != ' ';
+            while let Some(ch) = chars.next_if(|&ch| is_separator(ch)) {
+                folded.push(ch);
+                has_control |= ch != ' ';
+            }
+            if has_control {
+                folded.truncate(start);
+                folded.push(' ');
+            }
+        }
+    }
+    folded
+}
+
 /// The line boxes of the page as it is shown, for the comparison and the order alone. Both sides come from the
 /// page before its `/Rotate` turns it: a read is turned back to that page, and the native lines stand on it.
-fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -> Option<PageLineBoxes> {
+fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -> Option<(PageLineBoxes, Vec<bool>)> {
     let segments = geometry.native_segments(page.number).ok().flatten()?;
     let paragraphs = page.paragraphs.get(&page.number).map_or(&[][..], Vec::as_slice);
     let (doc, index) = native_page(page.number, geometry)?;
     let (x, y) = geometry.page_box(page.number)?.0.corner();
+    let (layer, inline_controls) = native_lines(&segments);
     let mut boxes = PageLineBoxes {
-        layer: native_lines(&segments),
+        layer,
         ocr: known_line_boxes(&[], &with_a_place(paragraphs), page.scale?).ocr,
     };
     for line in &mut boxes.layer {
@@ -88,7 +151,7 @@ fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -
     if boxes.layer.is_empty() {
         return None;
     }
-    Some(boxes)
+    Some((boxes, inline_controls))
 }
 
 /// The paragraphs whose lines have a place. The segments of a line without a baseline are placeholders at the
@@ -100,8 +163,9 @@ fn with_a_place(paragraphs: &[PdfParagraph]) -> Vec<PdfParagraph> {
 
 /// The native lines with their boxes in the user space of the page. The width of a turned segment runs along its
 /// text, so its lines are made where the text is upright.
-fn native_lines(segments: &[SegmentData]) -> Vec<LineAt> {
+fn native_lines(segments: &[SegmentData]) -> (Vec<LineAt>, Vec<bool>) {
     let mut lines = Vec::new();
+    let mut inline_controls = Vec::new();
     for run in segments.chunk_by(SegmentData::has_same_rotation) {
         let upright: Vec<SegmentData> = run
             .iter()
@@ -117,13 +181,17 @@ fn native_lines(segments: &[SegmentData]) -> Vec<LineAt> {
             })
             .collect();
         let rotation = run[0].rotation_degrees;
-        let layer = known_line_boxes(&upright, &[], (1.0, 1.0)).layer;
-        lines.extend(layer.into_iter().map(|line| LineAt {
-            bbox: on_the_page(line.bbox, rotation),
-            ..line
-        }));
+        for row in native_line_runs(&upright) {
+            if let Some(line) = segments_line_at(row, true) {
+                lines.push(LineAt {
+                    bbox: on_the_page(line.bbox, rotation),
+                    ..line
+                });
+                inline_controls.push(row.iter().any(|segment| segment.text.contains(['\n', '\r', '\t'])));
+            }
+        }
     }
-    lines
+    (lines, inline_controls)
 }
 
 /// The box on the page of a box in the frame where text turned by `rotation` degrees is upright.
@@ -365,7 +433,8 @@ mod tests {
                 .native_segments(1)
                 .expect("read native segments")
                 .expect("first page");
-            let tops = native_lines(&segments);
+            let (tops, inline_controls) = native_lines(&segments);
+            assert_eq!(inline_controls, [mapped, mapped]);
             assert_eq!(tops.len(), 2, "the PDF paints exactly two positioned lines");
             assert!(tops[0].bbox.bottom > 500.0 && tops[1].bbox.top < 200.0);
             let native = PdfDocument::from_bytes(bytes.clone())
@@ -432,6 +501,29 @@ mod tests {
             let texts: Vec<_> = elements.iter().map(|element| element.text.as_str()).collect();
             assert_eq!(texts, [LABEL, LABEL]);
         }
+    }
+
+    #[test]
+    fn only_a_complete_positioned_inventory_can_fold_inline_breaks() {
+        let row = |text| {
+            LineAt::new(
+                text,
+                LineBox {
+                    left: 0.0,
+                    top: 0.0,
+                    right: 72.0,
+                    bottom: 12.0,
+                },
+            )
+        };
+        let rows = [row("Harbor lantern check"), row("Harbor"), row("lantern")];
+        let native = "Harbor  lantern\t\n check\nHarbor\nlantern";
+        assert_eq!(
+            fold_positioned_whitespace(native, &rows, &[true, false, false]).as_deref(),
+            Some("Harbor  lantern check\nHarbor\nlantern")
+        );
+        assert!(fold_positioned_whitespace(native, &rows[..2], &[true, false]).is_none());
+        assert!(fold_positioned_whitespace(native, &rows, &[false, false, false]).is_none());
     }
 
     #[test]
