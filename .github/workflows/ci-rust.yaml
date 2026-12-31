@@ -1,59 +1,109 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  strict-rust-shard:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5810-reviewed-rust-shard-receipt' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      XBERG_TEST_PHASES: integration
+      XBERG_TEST_SHARD: "55/300"
+      XBERG_REQUIRE_TEST_TARGET_RECEIPTS: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+      BUILD_PROFILE: ci
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Require exact product and workflow-only change
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=1da2d8e0629d96a78e979da8e74a08b93314dcb1
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $product"
+          test "$(git rev-parse "$product^{tree}")" = c2eab0335d874244507df3685e0e638796bb13eb
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04-integration-0
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - name: Qualify the exact three-target integration shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/test-shards.sh
+          metadata="$(cargo metadata --locked --no-deps --format-version 1)"
+          selected="$(jq -er '.packages[] | select(.name == "xberg") | .targets[] | select(.kind | index("test")) | .name' <<< "$metadata" |
+            select_test_shard "$XBERG_TEST_SHARD")"
+          expected="$(printf '%s\n' docx_content_control_placeholders non_exhaustive_errors pdf_word_spaced_columns_5115)"
+          if [[ "$selected" != "$expected" ]]; then
+            echo 'Unexpected projected shard membership'
+            exit 1
+          fi
+          printf 'selected_target=%s\n' docx_content_control_placeholders non_exhaustive_errors pdf_word_spaced_columns_5115
+
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/5810-receipt.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          status=0
+          mise run rust:test:ci > "$log" 2>&1 || status=$?
+          python3 - "$log" "$status" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          log = re.sub(r"\x1b\[[0-9;]*m", "", log)
+          status = int(sys.argv[2])
+          receipt = r" in shard 55/300: selected=(\d+) observed=(\d+) passed=(\d+) failed=(\d+) ignored=(\d+) measured=(\d+)$"
+          aggregates = re.findall(r"^xberg integration-test receipt" + receipt, log, re.M)
+          chunks = re.findall(r"^xberg test target receipt" + receipt, log, re.M)
+          codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+          print(f"cargo_task_exit={status} aggregate_records={len(aggregates)} chunk_records={len(chunks)}")
+          for kind, records in (("aggregate", aggregates), ("chunk", chunks)):
+              if len(records) == 1:
+                  selected, observed, passed, failed, ignored, measured = records[0]
+                  print(f"{kind} selected={selected} observed={observed} passed={passed} failed={failed} ignored={ignored} measured={measured}")
+          print(f"compiler_codes={','.join(codes) or '-'}")
+          expected = [("3", "3", "9", "0", "0", "0")]
+          if status or aggregates != expected or chunks != expected:
+              raise SystemExit("Required real integration shard receipt was missing")
+          PYCODE
