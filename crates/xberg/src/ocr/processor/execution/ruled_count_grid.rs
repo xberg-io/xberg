@@ -14,6 +14,7 @@ const MAX_SEARCH_PIXELS: u64 = 256 * 1024;
 const MAX_RULE_THICKNESS: u32 = 8;
 const MIN_INK_EXTENT: u32 = 4;
 const INK_THRESHOLD: u8 = 128;
+const MIN_PAPER_CHANNEL: u8 = 250;
 
 pub(super) fn fits_cell_budget(body_rows: usize, max_table_cells: usize) -> bool {
     (MIN_BODY_ROWS..=MAX_BODY_ROWS).contains(&body_rows) && (body_rows + 1) * 2 <= max_table_cells
@@ -92,18 +93,19 @@ impl CountGrid {
             return None;
         }
         let vertical = rules(search.left..search.right, 3, |x| {
-            (seed_top..=seed_bottom).all(|y| dark(source, x, y))
+            (seed_top..=seed_bottom).all(|y| dark(source.get_pixel(x, y).0))
         })?;
         let left = vertical[0].start;
         let right = vertical[2].end;
         let horizontal = rules(search.top..search.bottom, rows + 2, |y| {
-            (center(&vertical[0])..=center(&vertical[2])).all(|x| dark(source, x, y))
+            (center(&vertical[0])..=center(&vertical[2])).all(|x| dark(source.get_pixel(x, y).0))
         })?;
         let top = horizontal[0].start;
         let bottom = horizontal[rows + 1].end;
         if stopped()
             || vertical.iter().any(|rule| {
-                !(center(&horizontal[0])..=center(&horizontal[rows + 1])).all(|y| dark(source, center(rule), y))
+                !(center(&horizontal[0])..=center(&horizontal[rows + 1]))
+                    .all(|y| dark(source.get_pixel(center(rule), y).0))
             })
         {
             return None;
@@ -169,8 +171,8 @@ fn center(rule: &Range<u32>) -> u32 {
     rule.start + (rule.end - rule.start - 1) / 2
 }
 
-fn dark(source: &RgbImage, x: u32, y: u32) -> bool {
-    source.get_pixel(x, y).0.into_iter().all(|value| value < INK_THRESHOLD)
+fn dark(pixel: [u8; 3]) -> bool {
+    pixel.into_iter().all(|value| value < INK_THRESHOLD)
 }
 
 /// A cell with no ink stays blank. Recognizable ink needs quiet padding inside its own cell.
@@ -181,18 +183,23 @@ fn ink_crop(source: &RgbImage, cell: Bounds) -> Option<Option<Bounds>> {
         right: cell.left,
         bottom: cell.top,
     };
+    let mut only_paper = true;
     for y in cell.top..cell.bottom {
         for x in cell.left..cell.right {
-            if dark(source, x, y) {
+            let pixel = source.get_pixel(x, y).0;
+            if dark(pixel) {
                 ink.left = ink.left.min(x);
                 ink.top = ink.top.min(y);
                 ink.right = ink.right.max(x + 1);
                 ink.bottom = ink.bottom.max(y + 1);
+            } else if pixel.into_iter().any(|channel| channel < MIN_PAPER_CHANNEL) {
+                only_paper = false;
             }
         }
     }
     if ink.left == cell.right {
-        return Some(None);
+        // A visible stroke can fail the dark-ruling threshold without being paper. ~keep
+        return only_paper.then_some(None);
     }
     let height = ink.bottom.checked_sub(ink.top)?;
     if height < MIN_INK_EXTENT || ink.right.checked_sub(ink.left)? < MIN_INK_EXTENT {

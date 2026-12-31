@@ -1843,6 +1843,10 @@ impl OcrRequest<'_> {
             }
             detected.mark_words.extend(outcome.mark_words);
             detected.tables.extend(outcome.table);
+            if outcome.stopped_during_recovery {
+                skipped_for_stop = true;
+                break;
+            }
         }
         if skipped_for_stop {
             let stop_token = crate::core::extractor::cacheability::ocr_stop_token();
@@ -1906,8 +1910,17 @@ impl OcrRequest<'_> {
             && let Some((header, labels)) = region.incomplete_grid_below_prose(self.config.table_row_threshold_ratio)
         {
             if single_region && detection.scale_only_source {
+                let recovery_stopped = std::cell::Cell::new(false);
+                let stop_recovery = || {
+                    let observed = recovery_stopped.get() || stopped();
+                    recovery_stopped.set(observed);
+                    observed
+                };
                 outcome.table =
-                    self.recover_ruled_counts(header, &labels, page_read_boxes, detection.dimensions, stopped);
+                    self.recover_ruled_counts(header, &labels, page_read_boxes, detection.dimensions, &stop_recovery);
+                // The worker can hit its deadline in decoding or an engine call that returned
+                // no crop without invoking the table-phase callback itself. ~keep
+                outcome.stopped_during_recovery = outcome.table.is_none() && stop_recovery();
             }
             tracing::debug!(
                 target: "xberg::ocr::tables",
@@ -2646,6 +2659,7 @@ struct RegionOutcome {
     mark_words: Vec<HocrWord>,
     rejected_boxes: Option<Vec<HocrWord>>,
     claims_page: bool,
+    stopped_during_recovery: bool,
 }
 
 /// Process an image file and return OCR results.

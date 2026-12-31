@@ -307,6 +307,34 @@ fn source_retry_crop_maps_processed_cell_into_original_pixels() {
     assert_eq!(source_retry_crop(&region, 0, 4_089, 1_800, 2_300), None);
 }
 
+#[tokio::test]
+async fn source_quantity_reader_setup_failure_disables_ocr_cache_publication() {
+    use crate::core::extractor::cacheability;
+
+    let empty_models = tempdir().expect("empty source retry model directory");
+    let models = ModelContext::for_path(empty_models.path().to_str().unwrap().to_owned(), 6).expect("model context");
+    let pool = TesseractApiPool::new();
+    let config = TesseractConfig {
+        language: "eng".to_owned(),
+        ..TesseractConfig::default()
+    };
+    cacheability::scope(async {
+        assert_eq!(models.if_current(|| "publish"), Some("publish"));
+        assert!(cacheability::can_publish_outer_result());
+        let result =
+            quantity_retry::with_source_quantity_reader(&config, pool.retry(), &models, |_| -> Option<String> {
+                panic!("missing language model must fail before recognizing any crop")
+            });
+        assert_eq!(result, None);
+        assert_eq!(models.if_current(|| "publish"), None, "skip the Tesseract read cache");
+        assert!(
+            !cacheability::can_publish_outer_result(),
+            "also skip the enclosing extraction cache"
+        );
+    })
+    .await;
+}
+
 #[test]
 #[cfg(feature = "bundle-tessdata-eng")]
 fn source_quantity_retry_reads_native_pixels_and_rejects_blank_pixels() {
@@ -386,10 +414,24 @@ fn source_quantity_retry_reads_native_pixels_and_rejects_blank_pixels() {
         .write_to(&mut blank_png, image::ImageFormat::Png)
         .expect("encode blank PNG");
     let blank_raster = decode(blank_png.get_ref());
+    let blank_models = ModelContext::for_path(path.to_owned(), 6).expect("fresh model context for a blank crop");
     assert!(
-        recover_blank_quantity_from_source(|| Some(&blank_raster), &config, &region, 340, 182, engines, &models,)
-            .is_none(),
+        recover_blank_quantity_from_source(
+            || Some(&blank_raster),
+            &config,
+            &region,
+            340,
+            182,
+            engines,
+            &blank_models,
+        )
+        .is_none(),
         "a blank quantity must remain blank"
+    );
+    assert_eq!(
+        blank_models.if_current(|| "publish"),
+        Some("publish"),
+        "a valid blank read may be cached"
     );
 }
 
@@ -1751,6 +1793,73 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
     for (word, occurrences) in [("Item", 1), ("Count", 1), ("hooks", 2), ("easels", 2), ("spirit", 2)] {
         assert_eq!(rendered.matches(word).count(), occurrences, "{word} in {rendered:?}");
     }
+}
+
+#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn ruled_count_deadline_after_region_entry_records_partial_table_detection() {
+    use crate::core::extractor::cacheability;
+    use crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY;
+
+    let config = TesseractConfig {
+        psm: 11,
+        page_number: 7,
+        ..TesseractConfig::default()
+    };
+    let api = TesseractAPI::new().expect("recognition API without models");
+    let pool = Arc::new(TesseractApiPool::new());
+    let models = ModelContext::for_path(String::new(), 6).expect("model context");
+    let request = OcrRequest {
+        policy: ImageOcrPolicy::ImplicitStandaloneSparseRows,
+        ..test_ocr_request(&pool, &models, &config)
+    };
+    let token = crate::cancellation::CancellationToken::new();
+    let checks = std::cell::Cell::new(0);
+    let stopped = || {
+        checks.set(checks.get() + 1);
+        // The first four polls admit words, orientation, regions, and the one region's entry.
+        if checks.get() == 5 {
+            token.set_deadline(web_time::Instant::now());
+        }
+        token.time_limit_reached()
+    };
+    let tsv = standalone_prose_and_table_tsv();
+    let mut metadata = HashMap::new();
+    let detected = cacheability::with_ocr_cancellation(Some(&token), async {
+        request
+            .detect_tables_until(
+                TableDetection {
+                    api: &api,
+                    tsv_data: &tsv,
+                    table_mark_symbols: &[],
+                    dimensions: (2000, 1520),
+                    apply_pix_preprocessing: false,
+                    scale_only_source: true,
+                    content: "",
+                    hocr_for_tables: None,
+                    hocr_document: None,
+                    dictionary_filtered_line_count: 0,
+                    merged_first_filtered: false,
+                    leader_raster: None,
+                },
+                &mut metadata,
+                &stopped,
+            )
+            .expect("an optional table deadline leaves the primary text")
+    })
+    .await;
+
+    assert!(checks.get() >= 5, "the admitted region reached ruled Count recovery");
+    assert!(
+        request.source_raster.get().is_none(),
+        "deadline stopped recovery before decode"
+    );
+    assert!(detected.tables.is_empty());
+    assert_eq!(
+        metadata.get(OCR_TABLE_DETECTION_STOPPED_METADATA_KEY),
+        Some(&serde_json::json!(7))
+    );
+    assert!(token.result_is_partial());
 }
 
 #[cfg(not(target_arch = "wasm32"))]

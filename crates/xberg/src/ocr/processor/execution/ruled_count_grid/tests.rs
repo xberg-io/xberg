@@ -79,6 +79,27 @@ fn ruled_standalone_count_grid_owns_only_contained_rows_and_skips_blank_cells() 
 }
 
 #[test]
+fn ruled_standalone_count_grid_does_not_publish_light_or_colored_ink_as_blank() {
+    let words = read_words();
+    let blank = grid_source();
+    assert!(
+        prove(&blank, &words)
+            .expect("clean paper can represent a blank count")
+            .crops[1]
+            .is_none()
+    );
+    for ink in [[180; 3], [0, 0, 255]] {
+        let mut occupied = blank.clone();
+        for y in 511..533 {
+            for x in 438..454 {
+                occupied.put_pixel(x, y, image::Rgb(ink));
+            }
+        }
+        assert!(prove(&occupied, &words).is_none(), "ambiguous occupied cell: {ink:?}");
+    }
+}
+
+#[test]
 fn ruled_standalone_count_grid_accepts_an_extra_independently_ruled_row() {
     let mut source = grid_source();
     for x in 60..=620 {

@@ -348,13 +348,19 @@ pub(super) fn with_source_quantity_reader<T>(
     read: impl FnOnce(&TesseractAPI) -> Option<T>,
 ) -> Option<T> {
     let languages: Vec<String> = config.language.split('+').map(str::to_owned).collect();
-    let model_set = script_retry::ModelSet::snapshot(models.directory.clone(), &languages, false).ok()?;
-    retry_engines
-        .with_engine(RetryStage::Quantity, &model_set, config.oem, Vec::new(), |api| {
+    let result = script_retry::ModelSet::snapshot(models.directory.clone(), &languages, false).and_then(|models| {
+        retry_engines.with_engine(RetryStage::Quantity, &models, config.oem, Vec::new(), |api| {
             Ok(read(api))
         })
-        .ok()
-        .flatten()
+    });
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            models.invalidate_preprocessing();
+            tracing::debug!(%error, "Source quantity reader unavailable; skipping OCR result cache publication");
+            None
+        }
+    }
 }
 
 pub(super) fn read_source_number(
