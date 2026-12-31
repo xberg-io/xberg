@@ -233,6 +233,7 @@ impl NativePageSegments {
         Self::from_final_spans_with_primes(spans, roles, artifacts, primes, None)
     }
 
+    #[cfg(test)]
     fn from_final_spans_with_primes(
         spans: Vec<TextSpan>,
         roles: &HashMap<u32, Option<u8>>,
@@ -240,7 +241,19 @@ impl NativePageSegments {
         prime_witnesses: Vec<LiteralPrimeWitness>,
         decimal_authority: Option<decimal_power::Authority>,
     ) -> Self {
-        let (spans, projected, owners) = script_projection(spans, roles, prime_witnesses, decimal_authority);
+        Self::from_final_spans_with_prose(spans, roles, artifacts, prime_witnesses, decimal_authority, false)
+    }
+
+    fn from_final_spans_with_prose(
+        spans: Vec<TextSpan>,
+        roles: &HashMap<u32, Option<u8>>,
+        artifacts: ArtifactRetention,
+        prime_witnesses: Vec<LiteralPrimeWitness>,
+        decimal_authority: Option<decimal_power::Authority>,
+        certify_prose: bool,
+    ) -> Self {
+        let (spans, projected, owners) =
+            script_projection(spans, roles, prime_witnesses, decimal_authority, certify_prose);
         let kept: Vec<SegmentData> = spans
             .iter()
             .zip(&projected)
@@ -345,12 +358,25 @@ fn script_projection(
     roles: &HashMap<u32, Option<u8>>,
     prime_witnesses: Vec<LiteralPrimeWitness>,
     decimal_authority: Option<decimal_power::Authority>,
+    certify_prose: bool,
 ) -> (Vec<TextSpan>, Vec<SegmentData>, Vec<ScriptOwner>) {
     let project = |spans: &[TextSpan]| {
+        let prose = certify_prose
+            .then(|| super::certified_monospace_prose_spans(spans))
+            .flatten();
         spans
             .iter()
-            .cloned()
-            .map(|span| super::project_final_span(span, roles, ScriptGeometry::Preserve))
+            .map(|span| {
+                let mut segment = super::project_final_span(span.clone(), roles, ScriptGeometry::Preserve);
+                if prose
+                    .as_ref()
+                    .is_some_and(|qualified| qualified.contains(&std::ptr::from_ref(span)))
+                {
+                    // This hint controls paragraph classification; source font and geometry stay intact.
+                    segment.is_monospace = false;
+                }
+                segment
+            })
             .collect::<Vec<_>>()
     };
     let mut projected = project(&spans);
@@ -819,8 +845,17 @@ fn extract_page(
     tracing::trace!(target: "xberg::pdf::cmsy", page, captured = cmsy.len(), surviving = inline_math_glyphs.len(), "native span witness inventory");
 
     let decimal_authority = decimal_power::authority(&doc.doc, page, &spans);
-    let mut captured =
-        NativePageSegments::from_final_spans_with_primes(spans, roles, artifacts, prime_witnesses, decimal_authority);
+    let certify_prose = spans.iter().any(|span| span.is_monospace)
+        && roles.is_empty()
+        && super::super::text::untagged_upright_page(&doc.doc, page);
+    let mut captured = NativePageSegments::from_final_spans_with_prose(
+        spans,
+        roles,
+        artifacts,
+        prime_witnesses,
+        decimal_authority,
+        certify_prose,
+    );
     #[cfg(feature = "formula-recognition")]
     {
         captured.inline_math_glyphs = inline_math_glyphs;
