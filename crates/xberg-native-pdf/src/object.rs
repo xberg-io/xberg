@@ -346,7 +346,7 @@ impl Object {
     /// The decoded stream data, or an error if decoding/decryption fails.
     pub fn decode_stream_data_with_decryption(
         &self,
-        decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+        decryption_fn: Option<StreamDecryptor<'_>>,
         obj_num: u32,
         gen_num: u32,
     ) -> Result<Vec<u8>> {
