@@ -24,10 +24,20 @@ fn document(resources: &str, content: &str, extra: &[Vec<u8>]) -> PdfDocument {
 }
 
 fn document_with_page_entries(page_entries: &str, resources: &str, content: &str, extra: &[Vec<u8>]) -> PdfDocument {
+    document_with_page_size([100, 100], page_entries, resources, content, extra)
+}
+
+fn document_with_page_size(
+    [width, height]: [u32; 2],
+    page_entries: &str,
+    resources: &str,
+    content: &str,
+    extra: &[Vec<u8>],
+) -> PdfDocument {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << {resources} >> /Contents 4 0 R {page_entries} >>")
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Resources << {resources} >> /Contents 4 0 R {page_entries} >>")
             .into_bytes(),
         stream("", content.as_bytes()),
     ];
@@ -302,9 +312,11 @@ fn a_final_knockout_paint_charges_its_surface_without_a_next_operator() {
 
 #[test]
 fn a_refused_pattern_charge_prevents_the_tile_blits() {
+    let cell = b"1 0 0 rg 0 0 4 4 re f";
+    let cell_work = 4_096 + cell.len() as u64;
     let pattern = stream(
         "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5 /Resources << >>",
-        b"1 0 0 rg 0 0 4 4 re f",
+        cell,
     );
     let doc = document(
         "/Pattern << /P 5 0 R >>",
@@ -316,14 +328,19 @@ fn a_refused_pattern_charge_prevents_the_tile_blits() {
     assert_painted(&ordinary);
     let (render, spent) = measured_render(&mut renderer, &doc, u64::MAX);
     assert_eq!(render.expect("measured tiling pattern").data, ordinary.data);
-    assert!(renderer.tiling_work > 0, "the fixture must run the tile blits");
+    let completed_work = renderer.tiling_work;
+    assert!(completed_work > cell_work, "the fixture must run the tile blits");
     let (exact, charged) = measured_render(&mut renderer, &doc, spent);
     assert_eq!(charged, spent);
     assert_eq!(exact.expect("the measured limit fits").data, ordinary.data);
+    assert_eq!(renderer.tiling_work, completed_work);
     let (refused, charged) = measured_render(&mut renderer, &doc, spent - 1);
     assert_work_limit(refused, spent - 1);
     assert_eq!(charged, spent - 1);
-    assert_eq!(renderer.tiling_work, 0, "a refused charge must stop before blitting");
+    assert_eq!(
+        renderer.tiling_work, cell_work,
+        "the cell was prepared before the tile charge failed, and no tiles were blitted"
+    );
 }
 
 /// Two renders of a page take their work from one limit. The one that needs more than the rest fails with no
@@ -525,13 +542,6 @@ fn a_kind_of_paint_adds_work_for_each_pixel_or_sample() {
             25_000_000,
         ),
         (
-            "200 letters of 50 pixels",
-            "/Font << /F 5 0 R >>",
-            &letters,
-            font.clone(),
-            7_000_000,
-        ),
-        (
             "200 letters under a pattern that holds a letter",
             "/Font << /F 5 0 R >> /Pattern << /T 6 0 R >>",
             &patterned,
@@ -621,6 +631,25 @@ fn a_kind_of_paint_adds_work_for_each_pixel_or_sample() {
     })
     .collect();
     assert!(short.is_empty(), "{short:?}");
+}
+
+#[test]
+fn visible_large_glyphs_add_work_for_their_outlines() {
+    let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec();
+    let row = format!("({}) Tj 0 -60 Td ", "H".repeat(20));
+    let letters = format!("BT /F 60 Tf 12 552 Td {}ET ", row.repeat(10));
+    let work = |draws| {
+        let doc = document_with_page_size(
+            [920, 620],
+            "",
+            "/Font << /F 5 0 R >>",
+            &letters.repeat(draws),
+            std::slice::from_ref(&font),
+        );
+        work_run(&doc, u64::MAX).0
+    };
+    let each = work(2) - work(1);
+    assert!(each >= 7_000_000, "200 visible 60-point letters added {each} work");
 }
 
 /// The page draws one form 1,000 times.
