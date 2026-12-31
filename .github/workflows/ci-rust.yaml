@@ -1,59 +1,134 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
+env:
+  BASE_SHA: 705a3c0bbaede156246b5fce2336572cdf51c9c1
+  BASE_TREE: ba2c5588f5f2b60321c01a4bfbee9d54541acf1e
+  CORPUS_SHA: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+  SAMPLE_BLOB: 3adc7f7289c82d8689bc29c6a09d046a4f523f91
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: never
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  RUST_MIN_STACK: "16777216"
+  XBERG_REQUIRE_TEST_FIXTURES: "1"
+
 jobs:
-  execute:
+  jbig2-corpus:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6135-jbig2-corpus-verify' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Require exact base and proposed test blob
+        shell: bash
+        run: |
+          set -euo pipefail
+          sample=crates/xberg/tests/known_text_corpus_formats/samples.rs
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $BASE_SHA"
+          test "$(git rev-parse "$BASE_SHA^{tree}")" = "$BASE_TREE"
+          test "$(git rev-parse "HEAD:$sample")" = "$SAMPLE_BLOB"
+          test "$(git hash-object "$sample")" = "$SAMPLE_BLOB"
+          test "$(git diff --name-only "$BASE_SHA" HEAD)" = "$(printf '%s\n' .github/workflows/ci-rust.yaml "$sample")"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS_SHA"
+
+      - uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Verify the two pinned images and tracked ground truths
+        working-directory: test_documents
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check <<'HASHES'
+          4cc6b893c85cee68bc8b7c026bdf1933c21555c20a0aac7f03269f79e06bf1e2  images_extra/sample_jb2.jb2
+          ed11acbfe5db14e23789e303144091dc939a1fc2f21bd28be1c1b441e5b7f908  images_extra/sample_jbig2.jbig2
+          HASHES
+          test "$(git hash-object ground_truth/jb2/sample_jb2.txt)" = 8db6fcacd1a0fc7ec58bd38f3f5d1a81a19f052b
+          test "$(git hash-object ground_truth/jbig2/sample_jbig2.txt)" = 28b4a118e728166435790fc936fee5c4081ec798
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04-integration-0
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Run exact image control and full known-text corpus target
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6135.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+          selector=samples::image_samples_keep_every_word
+          run_case() {
+            local label="$1" status=0
+            shift
+            cargo test --locked -p xberg --features "$features" --test known_text_corpus_formats \
+              -- --test-threads=1 "$@" > "$dir/$label.log" 2>&1 || status=$?
+            printf '%s\n' "$status" > "$dir/$label.status"
+          }
+          run_case image --exact "$selector"
+          run_case full
+          python3 - "$dir" "$selector" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          selector = sys.argv[2]
+          expected_ignores = {
+              "samples::avc_sequence_sample_keeps_every_word": "#5851",
+              "samples::keynote_deck_keeps_every_word": "#6107",
+          }
+          qualified = True
+          for label, count, ignores in (("image", 1, {}), ("full", 16, expected_ignores)):
+              status = int((directory / f"{label}.status").read_text())
+              log = (directory / f"{label}.log").read_text(errors="replace")
+              collections = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+              summaries = re.findall(r"^test result: ok\. ([0-9]+) passed; 0 failed; ([0-9]+) ignored;", log, re.M)
+              passed = re.findall(r"^test ([a-zA-Z0-9_:]+) \.\.\. ok$", log, re.M)
+              ignored = re.findall(r"^test ([a-zA-Z0-9_:]+) \.\.\. ignored, (#[0-9]+):", log, re.M)
+              codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+              print(f"case={label} exit={status} collected={','.join(collections) or 'none'} passed={len(passed)}")
+              print(f"image_selector_passes={passed.count(selector)} recognized_ignores={len(ignored)}")
+              print(f"compiler_codes={','.join(codes) or 'none'}")
+              qualified &= (
+                  status == 0
+                  and collections == [str(count + len(ignores))]
+                  and summaries == [(str(count), str(len(ignores)))]
+                  and len(passed) == len(set(passed)) == count
+                  and passed.count(selector) == 1
+                  and sorted(ignored) == sorted(ignores.items())
+              )
+          if not qualified:
+              raise SystemExit("Required strict image and full corpus receipts were missing")
+          PYCODE
