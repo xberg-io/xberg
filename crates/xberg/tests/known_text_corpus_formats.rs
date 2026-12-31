@@ -2,6 +2,10 @@
 
 mod helpers;
 
+#[cfg(all(feature = "formats", feature = "ocr"))]
+#[path = "known_text_corpus_formats/samples.rs"]
+mod samples;
+
 use std::path::Path;
 
 use helpers::extract_uri_document;
