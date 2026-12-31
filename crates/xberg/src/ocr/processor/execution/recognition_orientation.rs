@@ -255,7 +255,9 @@ fn complete_table(words: &TableWords, config: &TesseractConfig, limits: &Securit
     })
 }
 
-fn exact_inventory(words: &[HocrWord], table: &[Vec<String>]) -> bool {
+/// Whether `table` prints the words of `words` and no other text: each text as often as it was read. A
+/// step that changes the text of a word, or that drops a word, makes them differ. ~keep
+pub(super) fn exact_inventory(words: &[HocrWord], table: &[Vec<String>]) -> bool {
     let mut inventory = HashMap::new();
     for token in words.iter().flat_map(|word| word.text.split_whitespace()) {
         *inventory.entry(token).or_insert(0usize) += 1;

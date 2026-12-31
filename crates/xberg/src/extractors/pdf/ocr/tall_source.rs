@@ -576,6 +576,7 @@ impl AcceptedReplacement {
 fn apply_recovery(original: &mut ExtractedDocument, recovered: TextAccumulator, page: usize, strips: usize) {
     original.content = recovered.text;
     original.ocr_elements = Vec::new();
+    crate::types::tables::forget_ocr_cell_words(&mut original.tables);
     let mut document = super::document::flat_ocr_page_document(&original.content);
     super::document::copy_source_strip_frames(&original.metadata, &mut document.metadata);
     original.ocr_internal_document = Some(document);
@@ -1310,6 +1311,39 @@ mod tests {
     use crate::extractors::pdf::ocr::rendering::PageSource;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use std::io::Write;
+
+    /// The recovered text of a tall scan comes from other reads than the tables of the page. The
+    /// record of a table stays and loses the places of its words.
+    #[test]
+    fn a_table_of_a_recovered_tall_scan_forgets_the_places_of_its_words() {
+        use crate::types::{OcrCellWord, OcrTableRead, Table, TableOcrRead};
+        let table = Table {
+            cells: vec![vec!["Subtotal".to_string()]],
+            page_number: 1,
+            ocr_read: TableOcrRead(Some(std::sync::Arc::new(OcrTableRead {
+                cell_words: vec![OcrCellWord {
+                    text: "Subtotal".to_string(),
+                    bounds: [6553, 13107, 16383, 19660],
+                }],
+                cell_words_complete: true,
+                ..Default::default()
+            }))),
+            ..Default::default()
+        };
+        let mut original = ExtractedDocument {
+            tables: vec![std::sync::Arc::new(table)],
+            ..Default::default()
+        };
+        let recovered = TextAccumulator {
+            text: "Subtotal 60,000".to_string(),
+            ..Default::default()
+        };
+
+        apply_recovery(&mut original, recovered, 0, 2);
+
+        let record = original.tables[0].ocr_read.0.as_deref().expect("the record stays");
+        assert!(record.cell_words.is_empty() && !record.cell_words_complete);
+    }
 
     #[test]
     fn anchored_plan_requires_unique_owners_before_attaching_replacements() {

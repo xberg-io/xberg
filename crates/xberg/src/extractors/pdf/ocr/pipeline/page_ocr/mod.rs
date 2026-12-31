@@ -11,6 +11,8 @@ mod publish_page;
 mod raster;
 mod reads;
 mod setup;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+mod table_words;
 
 // The phases resolve their helpers through this module: the code they hold used to live
 // beside [`super::extract_with_ocr_for_page`] and named them as `super::<module>`.

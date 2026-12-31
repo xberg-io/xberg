@@ -2369,10 +2369,12 @@ impl PageRenderer {
                     spots.as_ref(),
                     process.as_ref(),
                     context.gs,
-                    doc,
-                    page_num,
-                    context.mask_resources,
-                    context.mask_transform,
+                    OpEnv {
+                        doc,
+                        page_num,
+                        resources: context.mask_resources,
+                        base_transform: context.mask_transform,
+                    },
                 );
                 if !masked? {
                     return Ok(());
@@ -2963,10 +2965,12 @@ impl PageRenderer {
             mask.spots.as_ref(),
             mask.process.as_ref(),
             ctx.gs,
-            ctx.doc,
-            ctx.page_num,
-            ctx.resources,
-            ctx.base_transform,
+            OpEnv {
+                doc: ctx.doc,
+                page_num: ctx.page_num,
+                resources: ctx.resources,
+                base_transform: ctx.base_transform,
+            },
         );
         if !matches!(&applied, Ok(true)) {
             self.knockout_shape = mask.shape;
@@ -2981,10 +2985,7 @@ impl PageRenderer {
         spot_snapshot: Option<&RegionSnapshot<1>>,
         cmyk_snapshot: Option<&RgbaSnapshot>,
         gs: &GraphicsState,
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
-        base_transform: Transform,
+        env: OpEnv<'_>,
     ) -> Result<bool> {
         let smask = match gs.smask.as_ref() {
             Some(s) => s.clone(),
@@ -3007,17 +3008,7 @@ impl PageRenderer {
             return Ok(true);
         }
         self.smask_depth += 1;
-        let result = self.apply_smask_after_paint_inner(
-            pixmap,
-            snapshot,
-            spot_snapshot,
-            cmyk_snapshot,
-            &smask,
-            doc,
-            page_num,
-            resources,
-            base_transform,
-        );
+        let result = self.apply_smask_after_paint_inner(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &smask, env);
         self.smask_depth -= 1;
         if !matches!(&result, Ok(true)) {
             snapshot.restore(pixmap.data_mut());
@@ -3040,11 +3031,14 @@ impl PageRenderer {
         spot_snapshot: Option<&RegionSnapshot<1>>,
         cmyk_snapshot: Option<&RgbaSnapshot>,
         smask: &crate::content::graphics_state::SoftMaskForm,
-        doc: &PdfDocument,
-        page_num: usize,
-        resources: &Object,
-        base_transform: Transform,
+        env: OpEnv<'_>,
     ) -> Result<bool> {
+        let OpEnv {
+            base_transform,
+            doc,
+            resources,
+            ..
+        } = env;
         let track_mask = self.knockout_resources.active();
         let cache_key = (!track_mask).then(|| SmaskAlphaKey {
             form_ref: smask.form_ref,
@@ -3205,10 +3199,8 @@ impl PageRenderer {
             &form_dict,
             &form_data,
             OpEnv {
-                base_transform,
-                doc,
-                page_num,
                 resources: &form_resources_obj,
+                ..env
             },
         );
         self.soft_mask_depth -= 1;

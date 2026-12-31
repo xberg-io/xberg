@@ -1489,6 +1489,171 @@ fn a_line_of_the_read_in_another_block_is_not_beside_a_line() {
     assert_eq!(text_beside(page, &[printed]), format!("33.2 El Fontaine {NOTE}"));
 }
 
+/// The table of the layout model with the cells `rows`. Its record holds the words of `lines`, one line for
+/// each row of the page image, at the place where [`block_in_box`] prints the line of that number. ~keep
+fn of_the_layout_model(rows: &[&[&str]], lines: &[&str]) -> Table {
+    let words_of = |(index, line): (usize, &&str)| -> Vec<crate::types::tables::LayoutOcrWord> {
+        let bottom = 781.0 - 5.0 * index as f64;
+        let words = line.split_whitespace().enumerate();
+        let placed = words.map(|(at, word)| crate::types::tables::LayoutOcrWord {
+            text: word.into(),
+            bounds: crate::types::BoundingBox {
+                x0: 60.0 + 30.0 * at as f64,
+                y0: bottom,
+                x1: 80.0 + 30.0 * at as f64,
+                y1: bottom + 3.0,
+            },
+        });
+        placed.collect()
+    };
+    Table {
+        ocr_read: TableOcrRead(Some(Arc::new(OcrTableRead {
+            layout_words: Some(lines.iter().enumerate().map(words_of).collect()),
+            ..Default::default()
+        }))),
+        ..table(rows, &[], &[])
+    }
+}
+
+const PAY_LIST: &[&[&str]] = &[
+    &["Family name", "Pay"],
+    &["Lindqvist", "21.0"],
+    &["Early crew total", "43.1"],
+];
+const PAY_LIST_LINES: &[&str] = &["Family name Pay", "Lindqvist 21.0", "Early crew total 43.1"];
+
+/// The table of the layout model for [`PAY_LIST`], with the words of its rows and without lines of the read.
+fn layout_table() -> Table {
+    of_the_layout_model(PAY_LIST, PAY_LIST_LINES)
+}
+
+/// The words beside `tables` on a page with one block of `line` in the box of the tables, at the place of
+/// row `row` of [`of_the_layout_model`], and a note below.
+fn text_beside_with_a_block_in_the_box(line: &str, row: usize, tables: &[Table]) -> String {
+    let mut page = vec![block_in_box(&[line]), block(&[NOTE])];
+    let y = 780.0 - 5.0 * row as f32;
+    page[0].lines[0].baseline_y = Some(y);
+    let segment = &mut page[0].lines[0].segments[0];
+    (segment.y, segment.baseline_y) = (y, y);
+    page[0].block_bbox = Some((40.0, y, 560.0, y + 5.0));
+    page[1].block_bbox = Some((40.0, 20.0, 560.0, 40.0));
+    text_beside(page, tables)
+}
+
+/// A table of the layout model shows no line that OCR read in its box, and it takes a line of the page only
+/// when it prints the whole line at its place. A block in its box that holds a part of a cell stays, so the
+/// page prints these words twice. Beside a table without a record the same block leaves. ~keep
+#[test]
+fn a_part_of_a_cell_stays_beside_a_layout_table_and_leaves_beside_a_table_without_a_record() {
+    let printed = layout_table();
+    let read_lines = crate::pdf::structure::assembly::ocr_table_lines::printed_read_lines(&printed);
+    assert!(read_lines.is_empty(), "{read_lines:?}");
+    let without_a_record = Table {
+        ocr_read: TableOcrRead(None),
+        ..layout_table()
+    };
+    assert_eq!(
+        text_beside_with_a_block_in_the_box("Early crew", 2, &[without_a_record]),
+        NOTE
+    );
+    assert_eq!(
+        text_beside_with_a_block_in_the_box("Early crew", 2, &[printed]),
+        format!("Early crew {NOTE}")
+    );
+}
+
+/// The page read can drop the table of the OCR engine and keep the table of the layout model. A block with
+/// a word that no cell holds stays as beside both tables, and a block that is one whole row of the table
+/// leaves as beside both tables. A block that is a part of a cell left beside both tables, where the table
+/// of the layout model had no record; beside the table of the layout model alone it stays. ~keep
+#[test]
+fn a_layout_table_that_stays_alone_keeps_the_blocks_that_both_tables_kept() {
+    let of_the_engine = table(PAY_LIST, PAY_LIST_LINES, &[]);
+    let without_a_record = Table {
+        ocr_read: TableOcrRead(None),
+        ..layout_table()
+    };
+    let stays = |line: &str| format!("{line} {NOTE}");
+    for (line, row, beside_both, beside_one) in [
+        ("Late crew", 2, stays("Late crew"), stays("Late crew")),
+        (
+            "Early crew bonus",
+            2,
+            stays("Early crew bonus"),
+            stays("Early crew bonus"),
+        ),
+        ("Early crew", 2, NOTE.to_string(), stays("Early crew")),
+        ("Lindqvist 21.0", 1, NOTE.to_string(), NOTE.to_string()),
+    ] {
+        let both = [of_the_engine.clone(), without_a_record.clone()];
+        assert_eq!(
+            text_beside_with_a_block_in_the_box(line, row, &both),
+            beside_both,
+            "{line}: both tables"
+        );
+        assert_eq!(
+            text_beside_with_a_block_in_the_box(line, row, &[layout_table()]),
+            beside_one,
+            "{line}: the layout table alone"
+        );
+    }
+}
+
+/// The words that the cells of a table print, with their places, are a note for the step that drops one of
+/// two tables with the same words. The line check does not read them: a page prints the same text beside a
+/// table of each builder with these words in its record and without them. ~keep
+#[test]
+fn the_words_of_the_cells_in_a_record_do_not_change_the_line_check() {
+    let with_cell_words = |table: &Table| {
+        let mut read = OcrTableRead::clone(table.ocr_read.0.as_ref().expect("the table has a record"));
+        let words = table.cells.iter().flatten().flat_map(|cell| cell.split_whitespace());
+        read.cell_words = words
+            .enumerate()
+            .map(|(at, word)| crate::types::tables::OcrCellWord {
+                text: word.into(),
+                bounds: [at as u16 * 100, 0, at as u16 * 100 + 80, 50],
+            })
+            .collect();
+        read.cell_words_complete = true;
+        Table {
+            ocr_read: TableOcrRead(Some(Arc::new(read))),
+            ..table.clone()
+        }
+    };
+    let of_the_engine = table(PAY_LIST, PAY_LIST_LINES, &[NOTE]);
+    for (line, row) in [("Early crew", 2), ("Late crew", 2), ("Lindqvist 21.0", 1)] {
+        for (builder, plain) in [("the engine", &of_the_engine), ("the layout model", &layout_table())] {
+            assert_eq!(
+                text_beside_with_a_block_in_the_box(line, row, &[with_cell_words(plain)]),
+                text_beside_with_a_block_in_the_box(line, row, std::slice::from_ref(plain)),
+                "{line} beside a table of {builder}"
+            );
+        }
+    }
+}
+
+/// The check of the whole block takes no block for a table of the layout model: such a table takes only a
+/// whole line that it prints at its place. A block in its box with a part of a cell, or with one value of a
+/// cell with two values, stays and prints twice. A word that no cell holds keeps its block. ~keep
+#[test]
+fn the_check_of_the_whole_block_takes_no_block_for_a_layout_table() {
+    let rows: &[&[&str]] = &[
+        &["Family name", "Pay"],
+        &["Lindqvist", "21 22"],
+        &["Early crew total", "43"],
+    ];
+    let lines = ["Family name Pay", "Lindqvist 21 22", "Early crew total 43"];
+    let printed = of_the_layout_model(rows, &lines);
+    let coverage = TableTokenCoverage::new(&printed, false);
+    let leaves = |line: &str| {
+        let block = block_in_box(&[line]);
+        paragraph_is_covered_and_carried_by_table(&block, line, &printed, &coverage, &Default::default())
+    };
+    assert!(!leaves("Early crew"), "a part of a cell");
+    assert!(!leaves("21"), "one value of two in a cell");
+    assert!(!leaves("Late crew"), "a word that no cell holds");
+}
+
 /// A block whose lines stand in the box of `table`, 10 points apart.
 fn block_in_box(lines: &[&str]) -> PdfParagraph {
     let mut paragraph = block(lines);

@@ -11,12 +11,16 @@ from unittest.mock import patch
 from scripts.ci.docker.test_docker import (
     CLI_IMAGE_LIMIT_BYTES,
     HEALTHCHECK_COMMAND,
-    TestRunner as DockerTestRunner,
     cli_image_size_is_allowed,
     extraction_failure,
     format_image_size,
     maps_load_jemalloc,
     plugin_health_failure,
+)
+from scripts.ci.docker.test_docker import (
+    TestRunner as DockerTestRunner,
+)
+from scripts.ci.docker.test_docker import (
     test_nonserver_healthcheck as run_nonserver_healthcheck,
 )
 
@@ -115,8 +119,8 @@ class HealthcheckTests(unittest.TestCase):
                 patch("builtins.print"),
             ):
                 run_nonserver_healthcheck(runner)
-            self.assertEqual(runner.failed, 1)
-            self.assertEqual(runner.containers, expected_ids)
+            assert runner.failed == 1
+            assert runner.containers == expected_ids
 
     def test_nonserver_cleanup_retries_after_timeout_and_continues_on_final_timeout(self) -> None:
         started = subprocess.CompletedProcess([], 0, stdout="container-id\n", stderr="")
@@ -141,11 +145,9 @@ class HealthcheckTests(unittest.TestCase):
             run_nonserver_healthcheck(runner)
             runner.containers.append("other-id")
             runner.cleanup()
-        self.assertEqual(runner.passed, 1)
-        self.assertEqual(runner.failed, 1)
-        self.assertEqual(
-            [call.args[0][-1] for call in run.call_args_list[-3:]], ["container-id", "container-id", "other-id"]
-        )
+        assert runner.passed == 1
+        assert runner.failed == 1
+        assert [call.args[0][-1] for call in run.call_args_list[-3:]] == ["container-id", "container-id", "other-id"]
 
     def test_server_images_probe_the_health_route(self) -> None:
         for name in ("Dockerfile.core", "Dockerfile.full"):

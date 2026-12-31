@@ -307,6 +307,34 @@ fn source_retry_crop_maps_processed_cell_into_original_pixels() {
     assert_eq!(source_retry_crop(&region, 0, 4_089, 1_800, 2_300), None);
 }
 
+#[tokio::test]
+async fn source_quantity_reader_setup_failure_disables_ocr_cache_publication() {
+    use crate::core::extractor::cacheability;
+
+    let empty_models = tempdir().expect("empty source retry model directory");
+    let models = ModelContext::for_path(empty_models.path().to_str().unwrap().to_owned(), 6).expect("model context");
+    let pool = TesseractApiPool::new();
+    let config = TesseractConfig {
+        language: "eng".to_owned(),
+        ..TesseractConfig::default()
+    };
+    cacheability::scope(async {
+        assert_eq!(models.if_current(|| "publish"), Some("publish"));
+        assert!(cacheability::can_publish_outer_result());
+        let result =
+            quantity_retry::with_source_quantity_reader(&config, pool.retry(), &models, |_| -> Option<String> {
+                panic!("missing language model must fail before recognizing any crop")
+            });
+        assert_eq!(result, None);
+        assert_eq!(models.if_current(|| "publish"), None, "skip the Tesseract read cache");
+        assert!(
+            !cacheability::can_publish_outer_result(),
+            "also skip the enclosing extraction cache"
+        );
+    })
+    .await;
+}
+
 #[test]
 #[cfg(feature = "bundle-tessdata-eng")]
 fn source_quantity_retry_reads_native_pixels_and_rejects_blank_pixels() {
@@ -386,10 +414,24 @@ fn source_quantity_retry_reads_native_pixels_and_rejects_blank_pixels() {
         .write_to(&mut blank_png, image::ImageFormat::Png)
         .expect("encode blank PNG");
     let blank_raster = decode(blank_png.get_ref());
+    let blank_models = ModelContext::for_path(path.to_owned(), 6).expect("fresh model context for a blank crop");
     assert!(
-        recover_blank_quantity_from_source(|| Some(&blank_raster), &config, &region, 340, 182, engines, &models,)
-            .is_none(),
+        recover_blank_quantity_from_source(
+            || Some(&blank_raster),
+            &config,
+            &region,
+            340,
+            182,
+            engines,
+            &blank_models,
+        )
+        .is_none(),
         "a blank quantity must remain blank"
+    );
+    assert_eq!(
+        blank_models.if_current(|| "publish"),
+        Some("publish"),
+        "a valid blank read may be cached"
     );
 }
 
@@ -1547,6 +1589,8 @@ fn test_ocr_request<'a>(
         models,
         policy: ImageOcrPolicy::Default,
         ci_debug_enabled: false,
+        #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+        call_allowance: None,
         security_limits: SecurityLimits::default(),
         source_raster: std::sync::OnceLock::new(),
     }
@@ -1582,6 +1626,8 @@ fn table_detection_keeps_a_small_second_value_table() {
                     table_mark_symbols: &[],
                     dimensions: (800, 800),
                     apply_pix_preprocessing: false,
+                    #[cfg(feature = "pdf")]
+                    scale_only_source: true,
                     #[cfg(feature = "pdf")]
                     content: "",
                     hocr_for_tables: None,
@@ -1657,12 +1703,12 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
     let api = TesseractAPI::new().expect("Tesseract API must initialize without models");
     let pool = Arc::new(TesseractApiPool::new());
     let models = ModelContext::for_path(String::new(), 6).expect("model context");
-    let detect = |config: &TesseractConfig, tsv: &str| {
+    let detect = |config: &TesseractConfig, tsv: &str, scale_only_source| {
         let request = OcrRequest {
             policy: ImageOcrPolicy::ImplicitStandaloneSparseRows,
             ..test_ocr_request(&pool, &models, config)
         };
-        request
+        let detection = request
             .detect_tables(
                 TableDetection {
                     api: &api,
@@ -1670,6 +1716,7 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
                     table_mark_symbols: &[],
                     dimensions: (2000, 1520),
                     apply_pix_preprocessing: false,
+                    scale_only_source,
                     content: "",
                     hocr_for_tables: None,
                     hocr_document: None,
@@ -1679,9 +1726,10 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
                 },
                 &mut HashMap::new(),
             )
-            .expect("replay of standalone image table detection")
+            .expect("replay of standalone image table detection");
+        (detection, request.source_raster.get().is_some())
     };
-    let complete = detect(&config, &two_separated_table_tsv());
+    let (complete, _) = detect(&config, &two_separated_table_tsv(), true);
     assert_eq!(complete.tables.len(), 2);
     assert_eq!(complete.tables[0].cells[1], ["Apple", "1", "10"]);
 
@@ -1690,14 +1738,27 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
         table_min_confidence: config.table_min_confidence + 1.0,
         ..config.clone()
     };
-    let custom = detect(&tuned, &tsv);
+    let (custom, _) = detect(&tuned, &tsv, true);
     assert_eq!(custom.tables.len(), 1);
     assert_eq!(
         custom.tables[0].bounding_box.as_ref().map(|bounds| bounds.top),
         Some(96)
     );
 
-    let detected = detect(&config, &tsv);
+    let (detected, attempted_decode) = detect(&config, &tsv, false);
+    assert!(
+        !attempted_decode,
+        "unverified source geometry must prevent the optional decode"
+    );
+    let (verified, attempted_decode) = detect(&config, &tsv, true);
+    assert!(
+        attempted_decode,
+        "the same candidate with scale-only geometry reaches the decoder"
+    );
+    assert!(
+        verified.tables.is_empty(),
+        "the test supplies word boxes but no source pixels"
+    );
 
     assert!(
         detected
@@ -1734,6 +1795,73 @@ fn should_keep_standalone_image_prose_and_list_outside_the_table() {
     }
 }
 
+#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn ruled_count_deadline_after_region_entry_records_partial_table_detection() {
+    use crate::core::extractor::cacheability;
+    use crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY;
+
+    let config = TesseractConfig {
+        psm: 11,
+        page_number: 7,
+        ..TesseractConfig::default()
+    };
+    let api = TesseractAPI::new().expect("recognition API without models");
+    let pool = Arc::new(TesseractApiPool::new());
+    let models = ModelContext::for_path(String::new(), 6).expect("model context");
+    let request = OcrRequest {
+        policy: ImageOcrPolicy::ImplicitStandaloneSparseRows,
+        ..test_ocr_request(&pool, &models, &config)
+    };
+    let token = crate::cancellation::CancellationToken::new();
+    let checks = std::cell::Cell::new(0);
+    let stopped = || {
+        checks.set(checks.get() + 1);
+        // The first four polls admit words, orientation, regions, and the one region's entry.
+        if checks.get() == 5 {
+            token.set_deadline(web_time::Instant::now());
+        }
+        token.time_limit_reached()
+    };
+    let tsv = standalone_prose_and_table_tsv();
+    let mut metadata = HashMap::new();
+    let detected = cacheability::with_ocr_cancellation(Some(&token), async {
+        request
+            .detect_tables_until(
+                TableDetection {
+                    api: &api,
+                    tsv_data: &tsv,
+                    table_mark_symbols: &[],
+                    dimensions: (2000, 1520),
+                    apply_pix_preprocessing: false,
+                    scale_only_source: true,
+                    content: "",
+                    hocr_for_tables: None,
+                    hocr_document: None,
+                    dictionary_filtered_line_count: 0,
+                    merged_first_filtered: false,
+                    leader_raster: None,
+                },
+                &mut metadata,
+                &stopped,
+            )
+            .expect("an optional table deadline leaves the primary text")
+    })
+    .await;
+
+    assert!(checks.get() >= 5, "the admitted region reached ruled Count recovery");
+    assert!(
+        request.source_raster.get().is_none(),
+        "deadline stopped recovery before decode"
+    );
+    assert!(detected.tables.is_empty());
+    assert_eq!(
+        metadata.get(OCR_TABLE_DETECTION_STOPPED_METADATA_KEY),
+        Some(&serde_json::json!(7))
+    );
+    assert!(token.result_is_partial());
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[tokio::test]
 async fn stopped_table_detection_skips_the_words_and_records_the_partial_page() {
@@ -1761,6 +1889,8 @@ async fn stopped_table_detection_skips_the_words_and_records_the_partial_page() 
                     table_mark_symbols: &[],
                     dimensions: (800, 800),
                     apply_pix_preprocessing: false,
+                    #[cfg(feature = "pdf")]
+                    scale_only_source: true,
                     #[cfg(feature = "pdf")]
                     content: "",
                     hocr_for_tables: None,
@@ -1817,6 +1947,8 @@ async fn table_detection_stops_between_regions() {
                     table_mark_symbols: &[],
                     dimensions: (800, 800),
                     apply_pix_preprocessing: false,
+                    #[cfg(feature = "pdf")]
+                    scale_only_source: true,
                     #[cfg(feature = "pdf")]
                     content: "",
                     hocr_for_tables: None,
