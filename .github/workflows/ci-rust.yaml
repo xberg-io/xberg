@@ -1,59 +1,127 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  current-main-order:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5818-current-main-order' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact publication parent and isolated workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=94ddf41c6fffbb2ef0e79dc53dd3a7921e93909f
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 8bde7a7d03d59d2af8e0f812c5f46807de7ae0fe
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 5818-current-main-order
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/algebra_topology_differential_calculus_and_optimization_theory_for_computer_science_and_machine_learning_2019_math_deep.pdf
+
+      - name: Compare original regression and isolated-page ordering
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/5818.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          fixture=test_documents/pdf/algebra_topology_differential_calculus_and_optimization_theory_for_computer_science_and_machine_learning_2019_math_deep.pdf
+          printf '%s  %s\n' fd3dd2ab72ab39969442736f778ffc89e279016a29ced1f9692d449aeb834877 "$fixture" | sha256sum --check
+          selector=should_restore_the_script_markup_on_algebra_page_1555
+          status=0
+          cargo test --locked -p xberg --no-default-features --features pdf,tokio-runtime \
+            --test pdf_nested_script_stack -- --exact "$selector" > "$dir/original.log" 2>&1 || status=$?
+          python3 - "$dir/original.log" "$status" "$selector" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          selector = sys.argv[3]
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          passed = status == 0 and f"test {selector} ... ok" in log and "test result: ok. 1 passed; 0 failed;" in log
+          opener_failed = (
+              status == 101 and f"test {selector} ... FAILED" in log
+              and "test result: FAILED. 0 passed; 1 failed;" in log
+              and "page 1522 does not open on the ℓ-indexed γ" in log
+          )
+          codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+          print(f"original_exit={status} collected={','.join(collected) or '-'} passed={int(passed)} opener_red={int(opener_failed)}")
+          print(f"compiler_codes={','.join(codes) or '-'}")
+          if collected != ["1"] or not (passed or opener_failed):
+              raise SystemExit("Required original regression result unavailable")
+          PYCODE
+
+          if ! command -v pdfseparate >/dev/null; then
+            echo 'isolation_tool=missing'
+            exit 1
+          fi
+          pdfseparate -f 1522 -l 1522 "$fixture" "$dir/page-%d.pdf" > "$dir/split.log" 2>&1
+          test -s "$dir/page-1522.pdf"
+          cargo build --locked -p xberg-cli --no-default-features --features cli-base --bin xberg > "$dir/cli-build.log" 2>&1
+          config='{"ocr_mode":{"mode":"disabled"},"enable_quality_processing":false,"pages":{"extract_pages":true,"insert_page_markers":true}}'
+          for route in whole isolated; do
+            input="$fixture"
+            if [[ "$route" == isolated ]]; then input="$dir/page-1522.pdf"; fi
+            target/debug/xberg extract "$input" --no-config-discovery --no-cache --content-format markdown \
+              --format text --config-json "$config" > "$dir/$route.md" 2> "$dir/$route.log"
+          done
+          python3 - "$dir" <<'PYCODE'
+          import sys
+          from pathlib import Path
+
+          directory = Path(sys.argv[1])
+          for route, number in (("whole", 1522), ("isolated", 1)):
+              text = (directory / f"{route}.md").read_text()
+              marker = f"<!-- PAGE {number} -->"
+              marker_present = text.count(marker) == 1
+              if route == "whole" and not marker_present:
+                  raise SystemExit("Whole-document page marker unavailable")
+              if marker_present:
+                  text = text.partition(marker)[2]
+              if route == "whole":
+                  text, found, _ = text.partition("<!-- PAGE 1523 -->")
+                  if not found:
+                      raise SystemExit("Next whole-document page marker unavailable")
+              text = text.strip()
+              anchors = ("Since", "invertible", "given by", "Consequently")
+              positions = [text.find(anchor) for anchor in anchors]
+              present = sum(position >= 0 for position in positions)
+              ordered = present == len(anchors) and positions == sorted(set(positions))
+              opener = text.startswith(r"1522" + "\n\n" + r"Since $\gamma_{\ell}=\gamma_{k^{-}}^{j^{+}}>$")
+              fused = text.startswith("1522Since")
+              print(f"route={route} page_marker={int(marker_present)} anchor_count={present} ordered={int(ordered)} opener={int(opener)} fused={int(fused)}")
+              if present != len(anchors):
+                  raise SystemExit(f"{route} anchor coverage incomplete")
+          PYCODE
