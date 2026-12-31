@@ -1450,6 +1450,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **html:** annotations stay on their words when whitespace is normalised.
 - **detection:** text formats that open with a tag or comment keep their type, a sampled prefix that ends inside a character no longer changes the detected type, and long GeoJSON files are typed like short ones.
 - **images:** renderings name images by the format they are encoded to, re-encoded images follow their EXIF orientation, and local images beside a bare file name are read.
+- **images:** in native builds with the `ocr` feature, standalone JBIG2 files (`.jb2`, `.jbig2`) are read with OCR and report their size, instead of failing with "Could not determine image format". Only the first page of a multi-page file is read, with a warning. (#5849)
 - **heic:** grey-scale HEIF image sequences (`.heifs`, `.heics`), whose major brand is `hevx`, are read instead of failing with "Could not determine image format". (#5850)
 - **markup:** a local image that a document references is read once and stays within `security_limits`.
 
