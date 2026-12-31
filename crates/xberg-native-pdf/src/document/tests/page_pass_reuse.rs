@@ -410,6 +410,7 @@ fn recent_test_page(
         spans: std::sync::Arc::default(),
         mc_actualtext: mc_actualtext.map(std::sync::Arc::new),
         cmsy: cmsy.map(std::sync::Arc::new),
+        unordered_fold_sequences: None,
         warnings: std::sync::Arc::default(),
         recovered: Default::default(),
         script_baselines: Vec::new(),

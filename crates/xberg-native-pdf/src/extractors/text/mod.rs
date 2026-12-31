@@ -2718,6 +2718,9 @@ struct MarkedContentContext {
 #[derive(Debug)]
 pub struct TextExtractor<'doc> {
     pub(crate) cmsy_witnesses: Option<Vec<TextSpan>>,
+    /// Starting sequences of folded spans whose contributors cannot prove contiguous source order.
+    /// None means the optional receipt is disabled or has exhausted its budget.
+    pub(crate) unordered_fold_sequences: Option<Vec<usize>>,
     /// `(origin x, font size, snapped baseline, raw baseline)` of each script span a flattened-geometry read
     /// snapped onto its base's baseline.
     pub(crate) raw_script_baselines: Vec<(f32, f32, f32, f32)>,

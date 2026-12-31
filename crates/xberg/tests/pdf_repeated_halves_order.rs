@@ -88,3 +88,8 @@ fn same_geometry_emitted_row_major_stays_one_comparison_table() {
 fn same_geometry_with_both_heading_bands_emitted_first_stays_one_comparison_table() {
     assert_wide_comparison_table(&markdown(false, Emission::SharedHeadings));
 }
+
+#[test]
+fn same_geometry_with_a_late_touching_fragment_stays_one_comparison_table() {
+    assert_wide_comparison_table(&markdown(false, Emission::LateFragment));
+}

@@ -1356,14 +1356,21 @@ fn extract_final_spans_from_page_with_primes(
     let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_layers(&doc.doc);
     let preserve_script_geometry = script_geometry == ScriptGeometry::Preserve;
     // Only the spans and the page size are read below, so the per-character list is not built. ~keep
-    let extracted = doc.doc.extract_page_spans_filtered_with_layers(
-        page_index,
-        reading_order,
-        excluded_layers,
-        preserve_script_geometry,
-        if preserve_script_geometry { witnesses.cmsy } else { None },
-    );
-    let mut page_text_data = match extracted {
+    let extracted = if witnesses.table_source.is_some() {
+        doc.doc
+            .extract_table_page_spans_with_source_order(page_index, reading_order, excluded_layers)
+    } else {
+        doc.doc
+            .extract_page_spans_filtered_with_layers(
+                page_index,
+                reading_order,
+                excluded_layers,
+                preserve_script_geometry,
+                witnesses.cmsy,
+            )
+            .map(|page| (page, None))
+    };
+    let (mut page_text_data, unordered_folds) = match extracted {
         Ok(data) => data,
         Err(e) => {
             tracing::debug!(
@@ -1374,7 +1381,9 @@ fn extract_final_spans_from_page_with_primes(
         }
     };
     if let Some(source) = witnesses.table_source {
-        *source = super::table::repeated_numeric_halves::CapturedSourceOrder::read(&page_text_data.spans, page_index);
+        *source = unordered_folds.as_deref().and_then(|folds| {
+            super::table::repeated_numeric_halves::CapturedSourceOrder::read(&page_text_data.spans, page_index, folds)
+        });
     }
     if let Some(witnesses) = witnesses.primes {
         let captured = capture_literal_primes_as_typed(doc, page_index, &page_text_data);

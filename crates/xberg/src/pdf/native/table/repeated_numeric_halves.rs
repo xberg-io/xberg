@@ -55,7 +55,7 @@ pub(crate) struct CapturedSourceOrder {
 }
 
 impl CapturedSourceOrder {
-    pub(crate) fn read(spans: &[TextSpan], page_index: usize) -> Option<Self> {
+    pub(crate) fn read(spans: &[TextSpan], page_index: usize, unordered_folds: &[usize]) -> Option<Self> {
         // Each body cell must have one source span; a smaller source cannot supply
         // the minimum three six-cell rows even before the heading proof. ~keep
         if spans.len() > MAX_SOURCE_WORDS
@@ -101,9 +101,11 @@ impl CapturedSourceOrder {
             if words_in_span > remaining_words {
                 return None;
             }
-            let sequence =
-                (span.mcid_scope.as_ref() == Some(&page_scope) && !span.split_boundary_before && !span.offset_semantic)
-                    .then_some(span.sequence);
+            let sequence = (span.mcid_scope.as_ref() == Some(&page_scope)
+                && !span.split_boundary_before
+                && !span.offset_semantic
+                && unordered_folds.binary_search(&span.sequence).is_err())
+            .then_some(span.sequence);
             words.extend(projected.into_iter().map(|word| CapturedWord {
                 word,
                 pdf_top,
@@ -517,11 +519,70 @@ mod tests {
             ..Default::default()
         });
 
-        let captured = CapturedSourceOrder::read(&spans, 0).expect("exactly the configured source word budget");
+        let captured = CapturedSourceOrder::read(&spans, 0, &[]).expect("exactly the configured source word budget");
         assert_eq!(captured.words.len(), MAX_SOURCE_WORDS);
 
         spans.last_mut().unwrap().text.push_str("label");
-        assert!(CapturedSourceOrder::read(&spans, 0).is_none());
+        assert!(CapturedSourceOrder::read(&spans, 0, &[]).is_none());
+    }
+
+    #[test]
+    fn native_table_copy_ownership_rejects_a_late_touching_fragment() {
+        use self::super::fixture::{Emission, pdf};
+        use crate::pdf::native::NativeDocument;
+        use crate::pdf::native::hierarchy::ArtifactRetention;
+        use crate::pdf::native::table::{TablePagePaths, extract_tables_heuristic};
+        use std::collections::HashSet;
+        use xberg_native_pdf::document::ReadingOrder;
+
+        let bytes = pdf(&[(false, Emission::Copies), (false, Emission::LateFragment)]);
+        let mut doc = NativeDocument::open_bytes(&bytes).unwrap();
+        let value_box = |page_index| {
+            let page = doc
+                .doc
+                .extract_page_spans_with_options(page_index, ReadingOrder::TopToBottom)
+                .unwrap();
+            let matches: Vec<_> = page.spans.iter().filter(|span| span.text == "340").collect();
+            assert_eq!(matches.len(), 1, "the native merger must preserve the complete value");
+            matches[0].bbox
+        };
+        let before = value_box(0);
+        let after = value_box(1);
+        assert_eq!((before.x, before.y, before.height), (after.x, after.y, after.height));
+        assert!((before.width - after.width).abs() < 0.01);
+
+        let extract = |doc: &mut NativeDocument| {
+            extract_tables_heuristic(
+                doc,
+                false,
+                &HashSet::new(),
+                ArtifactRetention::default(),
+                &mut TablePagePaths::default(),
+                None,
+            )
+            .expect("extract the native tables")
+            .tables
+        };
+        let tables = extract(&mut doc);
+        let shapes: Vec<_> = tables
+            .iter()
+            .map(|table| (table.page_number, table.cells.len(), table.cells[0].len()))
+            .collect();
+        assert_eq!(shapes, [(1, 3, 3), (1, 3, 3), (2, 3, 6)]);
+        assert_eq!(tables[2].cells[0], ["1,000", "210", "340", "8,000", "880", "990"]);
+
+        doc.doc.begin_page_passes();
+        for page_index in 0..2 {
+            drop(
+                doc.doc
+                    .extract_page_spans_with_options(page_index, ReadingOrder::TopToBottom)
+                    .unwrap(),
+            );
+        }
+        let warmed = doc.doc.page_pass_stats();
+        assert_eq!(warmed.interpretations, 2);
+        assert_eq!(extract(&mut doc), tables);
+        assert!(doc.doc.page_pass_stats().hits >= warmed.hits + 2);
     }
 
     #[test]

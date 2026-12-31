@@ -57,6 +57,7 @@ pub(crate) enum Emission {
     Copies,
     Rows,
     SharedHeadings,
+    LateFragment,
 }
 
 fn page_content(tag_header: bool, emission: Emission) -> String {
@@ -73,18 +74,29 @@ fn page_content(tag_header: bool, emission: Emission) -> String {
     let mut cells = copy(LEFT_EDGE, &left_rows, tag_header);
     cells.extend(copy(LEFT_EDGE + COPY_OFFSET, &right_rows, tag_header));
     match emission {
-        Emission::Copies => {}
+        Emission::Copies | Emission::LateFragment => {}
         Emission::Rows => cells.sort_by_key(|cell| (std::cmp::Reverse(cell.y), cell.x)),
         Emission::SharedHeadings => cells.sort_by_key(|cell| cell.y <= FIRST_BODY_Y),
     }
     let mut content = String::new();
     for cell in &cells {
-        let show = format!("BT /F1 11 Tf 1 0 0 1 {} {} Tm ({}) Tj ET\n", cell.x, cell.y, cell.text);
+        let text = if matches!(emission, Emission::LateFragment) && cell.text == "340" {
+            "3"
+        } else {
+            &cell.text
+        };
+        let show = format!("BT /F1 11 Tf 1 0 0 1 {} {} Tm ({text}) Tj ET\n", cell.x, cell.y);
         if cell.tagged {
             content.push_str(&format!("{TAG}\n{show}EMC\n"));
         } else {
             content.push_str(&show);
         }
+    }
+    if matches!(emission, Emission::LateFragment) {
+        // Helvetica digits advance 556 units at 11 pt. Draw this cell's suffix at the
+        // original pen position, after both geometrically identical copies are painted. ~keep
+        let x = f64::from(LEFT_EDGE + COLUMN_OFFSETS[2]) + 6.116;
+        content.push_str(&format!("BT /F1 11 Tf 1 0 0 1 {x} {FIRST_BODY_Y} Tm (40) Tj ET\n"));
     }
     content
 }
