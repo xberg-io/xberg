@@ -400,8 +400,10 @@ fn preserve_unknown_frontmatter_keys(yaml: &YamlValue, metadata: &mut Metadata) 
 
 /// The name of one author: a string (`Jane Doe`), or the `name` of a mapping that also holds
 /// details such as an affiliation, as Quarto, R Markdown, MyST and Docusaurus write it.
+/// A blank `name` in a mapping is no name.
 fn author_name(author: &YamlValue) -> Option<String> {
-    let name = author.as_str().or_else(|| author.get("name")?.as_str())?;
+    let name_in_mapping = || author.get("name")?.as_str().filter(|name| !name.trim().is_empty());
+    let name = author.as_str().or_else(name_in_mapping)?;
     Some(name.to_string())
 }
 
@@ -756,10 +758,23 @@ tags: "tag1, tag2"
         for yaml_str in [
             "author:\n  email: jane@example.com\n",
             "author:\n  - email: jane@example.com\n",
+            "author:\n  name: \"\"\n",
+            "author:\n  - name: \"  \"\n",
         ] {
             let metadata = extract_metadata_from_yaml(&yaml_serde::from_str(yaml_str).unwrap());
             assert_eq!(metadata.authors, None, "{yaml_str}");
             assert_eq!(metadata.created_by, None, "{yaml_str}");
+        }
+    }
+
+    #[test]
+    fn should_keep_author_when_authors_has_no_usable_name() {
+        for yaml_str in [
+            "author: Jane Doe\nauthors:\n  - name: \"\"\n  - name: \"  \"\n",
+            "author:\n  name: Jane Doe\nauthors:\n  - email: jane@example.com\n",
+        ] {
+            let metadata = extract_metadata_from_yaml(&yaml_serde::from_str(yaml_str).unwrap());
+            assert_eq!(metadata.authors.unwrap_or_default(), ["Jane Doe"], "{yaml_str}");
         }
     }
 
