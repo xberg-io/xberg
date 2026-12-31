@@ -93,7 +93,6 @@ class AccelerationFeatureReceiptTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(json.loads(result.stdout)[key])
 
-
     def test_features_and_mkl_libraries_must_come_from_the_expected_records(self) -> None:
         leg = LEGS[1]
         entries = receipt(*leg)
