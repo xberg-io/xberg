@@ -61,6 +61,7 @@ mod spans_text_rtl;
 mod stream_length;
 mod table_mcid_ownership;
 mod tables;
+mod tex_operator_overlays;
 mod text_assembly;
 mod text_walk;
 mod tracked_spacing;
