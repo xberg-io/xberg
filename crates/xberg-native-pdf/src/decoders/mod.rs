@@ -352,12 +352,18 @@ fn decode_complete_form_filter(filter: &str, input: &[u8], limit: usize, lzw_ear
     }
 }
 
-/// The size limit of one output under the limit `max_size` (`0` = unbounded) and the work that is left. The result is
-/// never `0`, which the decoders read as no limit.
-pub(crate) fn size_within_work(max_size: usize, work_left: usize) -> usize {
-    match max_size {
-        0 => work_left.max(1),
-        size => size.min(work_left).max(1),
+/// The size limit of one output under the limit `max_size` (`0` = unbounded) and the work that is left. Fails when no
+/// work is left: the decoders read a limit of `0` as none.
+fn size_within_work(max_size: usize, work_left: usize) -> Result<usize> {
+    match (max_size, work_left) {
+        (_, 0) => Err(Error::LimitExceeded {
+            limit: "decode_work",
+            value: 1,
+            max: 0,
+            filter: None,
+        }),
+        (0, left) => Ok(left),
+        (size, left) => Ok(size.min(left)),
     }
 }
 
@@ -490,7 +496,7 @@ fn decode_stream_with_options_and_expected_size(
     for (filter_index, filter_name) in filters.iter().enumerate() {
         let max_size = work_left
             .as_deref()
-            .map_or(max_stream_size, |&left| size_within_work(max_stream_size, left));
+            .map_or(Ok(max_stream_size), |&left| size_within_work(max_stream_size, left))?;
         // Hand the decoder the ratio bound too so a bomb aborts at ratio * len instead of after full inflation. ~keep
         let exempt_size = if filter_index + 1 == filters.len() {
             expected_filter_output_size
@@ -1050,6 +1056,31 @@ mod tests {
         assert_eq!(decode(0, 1_016), (Some(1_000), 0));
         assert_eq!(decode(0, 1_015), (None, 0));
         assert_eq!(decode(0, 0), (None, 0));
+    }
+
+    /// Each last filter here writes nothing, so a decode that runs it succeeds.
+    #[test]
+    fn no_filter_runs_when_no_work_is_left() {
+        let limits = ResourceLimits::default();
+        for (filters, data, enough) in [
+            (&["ASCIIHexDecode"][..], ">", 0),
+            (&["ASCIIHexDecode", "RunLengthDecode"], "80>", 1),
+        ] {
+            let filters: Vec<String> = filters.iter().map(ToString::to_string).collect();
+            let decode = |mut left| decode_stream_within_work(data.as_bytes(), &filters, None, &limits, &mut left);
+            let refused = decode(enough);
+            assert!(
+                matches!(
+                    refused,
+                    Err(Error::LimitExceeded {
+                        limit: "decode_work",
+                        ..
+                    })
+                ),
+                "{filters:?}: {refused:?}"
+            );
+            assert_eq!(decode(enough + 1).unwrap(), b"", "{filters:?}");
+        }
     }
 
     /// The last code lacks its byte, so the second filter fails after the first one wrote 17 bytes.
