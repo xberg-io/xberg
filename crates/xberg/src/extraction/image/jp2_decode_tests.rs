@@ -96,3 +96,22 @@ fn a_jbig2_file_without_a_page_is_a_parsing_error() {
         .expect_err("a bare signature has no page");
     assert!(error.to_string().contains("JBIG2 decode failed"), "{error}");
 }
+
+#[test]
+fn a_jbig2_region_larger_than_its_page_stays_within_the_limit() {
+    let mut bytes = JBIG2_PAGE.to_vec();
+    let page_size = [900u32.to_be_bytes(), 300u32.to_be_bytes()].concat();
+    let at = memchr::memmem::find(&bytes, &page_size).expect("page information segment");
+    bytes[at..at + 8].copy_from_slice(&[8u32.to_be_bytes(), 8u32.to_be_bytes()].concat());
+    let limits = |max_content_size| SecurityLimits {
+        max_content_size,
+        ..Default::default()
+    };
+
+    let metadata = extract_image_metadata_with_security_limits(&bytes, &limits(1024 * 1024)).expect("the region fits");
+    assert_eq!((metadata.width, metadata.height), (8, 8));
+
+    let error = extract_image_metadata_with_security_limits(&bytes, &limits(10_000))
+        .expect_err("the 8x8 page fits, but its 900x300 region does not");
+    assert!(matches!(error, XbergError::Validation { .. }), "{error}");
+}

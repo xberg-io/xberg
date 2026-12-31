@@ -416,8 +416,27 @@ fn admit_first_jbig2_page<'a>(
     Ok(page)
 }
 
+/// Decoder settings that also bound the symbols and regions a page builds before its pixels:
+/// their sizes are independent of the page size that [`admit_first_jbig2_page`] checks.
+#[cfg(feature = "ocr")]
+fn jbig2_decode_settings(limits: &SecurityLimits) -> hayro_jbig2::DecodeSettings {
+    let defaults = hayro_jbig2::DecodeSettings::default();
+    let memory_limit = defaults
+        .memory_limit
+        .map_or(limits.max_content_size, |limit| limit.min(limits.max_content_size));
+    hayro_jbig2::DecodeSettings {
+        memory_limit: Some(memory_limit),
+        ..defaults
+    }
+}
+
 #[cfg(feature = "ocr")]
 fn jbig2_error(error: hayro_jbig2::DecodeError) -> XbergError {
+    if matches!(error, hayro_jbig2::DecodeError::MemoryLimitExceeded) {
+        return XbergError::validation(format!(
+            "Image exceeds security_limits.max_content_size while decoding: {error}"
+        ));
+    }
     XbergError::parsing(format!("JBIG2 decode failed: {error}"))
 }
 
@@ -433,10 +452,10 @@ struct Jbig2Header {
 
 #[cfg(feature = "ocr")]
 fn read_jbig2_header(bytes: &[u8], limits: &SecurityLimits) -> Result<Jbig2Header> {
-    use hayro_jbig2::{DecodeSettings, File};
+    use hayro_jbig2::File;
 
     validate_encoded_image_input(bytes, limits)?;
-    let jbig2_file = File::new(bytes, &DecodeSettings::default()).map_err(jbig2_error)?;
+    let jbig2_file = File::new(bytes, &jbig2_decode_settings(limits)).map_err(jbig2_error)?;
     let page = admit_first_jbig2_page(&jbig2_file, bytes.len(), limits)?;
     Ok(Jbig2Header {
         width: page.width(),
@@ -469,10 +488,10 @@ pub(crate) fn jbig2_unread_pages_warning(
 /// The decoder converts black/white pixels to grayscale (0/255) for OCR processing.
 #[cfg(feature = "ocr")]
 fn decode_jbig2_to_gray_with_security_limits(bytes: &[u8], limits: &SecurityLimits) -> Result<image::GrayImage> {
-    use hayro_jbig2::{DecodeSettings, File};
+    use hayro_jbig2::File;
 
     validate_encoded_image_input(bytes, limits)?;
-    let jbig2_file = File::new(bytes, &DecodeSettings::default()).map_err(jbig2_error)?;
+    let jbig2_file = File::new(bytes, &jbig2_decode_settings(limits)).map_err(jbig2_error)?;
     let jbig2_image = admit_first_jbig2_page(&jbig2_file, bytes.len(), limits)?;
     let (width, height) = (jbig2_image.width(), jbig2_image.height());
 
