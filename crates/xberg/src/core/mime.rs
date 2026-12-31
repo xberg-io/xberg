@@ -34,6 +34,7 @@ pub struct SupportedFormat {
 pub(crate) const OCTET_STREAM_MIME_TYPE: &str = "application/octet-stream";
 pub(crate) const HTML_MIME_TYPE: &str = "text/html";
 const MIME_SNIFF_LENGTH: usize = 4096;
+const NAMED_MIME_SNIFF_LENGTH: usize = 8192;
 const SQLITE_APPLICATION_ID_OFFSET: usize = 68;
 const SQLITE_APPLICATION_ID_LENGTH: usize = 4;
 const GEOPACKAGE_APPLICATION_ID: &[u8; SQLITE_APPLICATION_ID_LENGTH] = b"GPKG";
@@ -1438,6 +1439,12 @@ pub(crate) fn detect_or_validate_bytes(
                     {
                         return validate_mime_type(&extension);
                     }
+                    if needs_named_content_probe(&extension, &content_mime) {
+                        let head = &content[..content.len().min(NAMED_MIME_SNIFF_LENGTH)];
+                        if let Some(detected) = sniff_named_content(&extension, head, content.len() as u64) {
+                            return validate_mime_type(detected);
+                        }
+                    }
                     prefer_content_mime(&extension, &content_mime, filename.map(Path::new))
                 }
                 (Some(extension), Err(_)) => validate_mime_type(&extension),
@@ -1579,6 +1586,11 @@ fn magic_override(
     if is_plain_graphviz_dot(Some(_path), &from_magic) {
         return Some(SOURCE_CODE_MIME_TYPE.to_string());
     }
+    if needs_named_content_probe(extension_mime, &from_magic)
+        && let Some(detected) = probe_named_file_content(file, extension_mime)
+    {
+        return (detected != extension_mime).then(|| detected.to_string());
+    }
     if keep_named_mime(extension_mime, &from_magic) {
         return None;
     }
@@ -1587,6 +1599,70 @@ fn magic_override(
     } else {
         None
     }
+}
+
+fn needs_named_content_probe(extension_mime: &str, content_mime: &str) -> bool {
+    (extension_mime == PDF_MIME_TYPE && content_mime == PLAIN_TEXT_MIME_TYPE)
+        || (cfg!(feature = "image-encode")
+            && matches!(content_mime, PLAIN_TEXT_MIME_TYPE | OCTET_STREAM_MIME_TYPE)
+            && matches!(
+                extension_mime,
+                "image/x-portable-anymap"
+                    | "image/x-portable-bitmap"
+                    | "image/x-portable-graymap"
+                    | "image/x-portable-pixmap"
+            ))
+}
+
+fn probe_named_file_content(file: &mut std::fs::File, extension_mime: &str) -> Option<&'static str> {
+    let source_len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let mut head = Vec::new();
+    file.take(NAMED_MIME_SNIFF_LENGTH as u64).read_to_end(&mut head).ok()?;
+    sniff_named_content(extension_mime, &head, source_len)
+}
+
+fn sniff_named_content(extension_mime: &str, head: &[u8], _source_len: u64) -> Option<&'static str> {
+    if extension_mime == PDF_MIME_TYPE {
+        return sniff_late_pdf_header(head).then_some(PDF_MIME_TYPE);
+    }
+    #[cfg(feature = "image-encode")]
+    if let Some(short) = head.get(..MIME_SNIFF_LENGTH).filter(|short| short.len() < head.len())
+        && matches!(short, [b'P', b'1'..=b'7', space, ..] if netpbm_space(*space))
+        && matches!(
+            image::codecs::pnm::PnmDecoder::new(short),
+            Err(image::ImageError::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof
+        )
+    {
+        return sniff_netpbm_mime(head, _source_len);
+    }
+    None
+}
+
+fn sniff_late_pdf_header(head: &[u8]) -> bool {
+    let mut lines = head.split(|byte| matches!(byte, b'\r' | b'\n'));
+    let Some(header) = lines.find(|line| line.starts_with(b"%PDF-")) else {
+        return false;
+    };
+    if !matches!(
+        header.trim_ascii_end(),
+        [b'%', b'P', b'D', b'F', b'-', b'1' | b'2', b'.', b'0'..=b'9']
+    ) {
+        return false;
+    }
+
+    // A quoted version marker in prose does not supply a PDF body.
+    let Some(first_object) = lines
+        .map(<[u8]>::trim_ascii)
+        .find(|line| !line.is_empty() && line[0] != b'%')
+    else {
+        return false;
+    };
+    let mut tokens = first_object
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter(|token| !token.is_empty());
+    let is_number = |token: &[u8]| token.iter().all(u8::is_ascii_digit);
+    tokens.next().is_some_and(is_number) && tokens.next().is_some_and(is_number) && tokens.next() == Some(b"obj")
 }
 
 fn keep_named_mime(extension_mime: &str, content_mime: &str) -> bool {
@@ -2397,7 +2473,7 @@ fn sniff_netpbm_mime(content: &[u8], source_len: u64) -> Option<&'static str> {
     if !matches!(content, [b'P', b'1'..=b'7', space, ..] if netpbm_space(*space)) {
         return None;
     }
-    let head = &content[..content.len().min(MIME_SNIFF_LENGTH)];
+    let head = content;
     let decoder = PnmDecoder::new(head).ok()?;
     let color = decoder.color_type();
     let (raster, header) = decoder.into_inner();
@@ -2535,7 +2611,7 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
 
     #[cfg(feature = "image-encode")]
-    if let Some(mime) = sniff_netpbm_mime(content, _source_len) {
+    if let Some(mime) = sniff_netpbm_mime(&content[..content.len().min(MIME_SNIFF_LENGTH)], _source_len) {
         return Ok(mime.to_string());
     }
 
@@ -5098,6 +5174,84 @@ mod tests {
                     .unwrap();
             assert_eq!(by_path, expected, "path with filename {name}");
             assert_eq!(by_bytes, expected, "bytes with filename {name}");
+        }
+    }
+
+    #[test]
+    fn prefer_content_keeps_a_pdf_with_a_late_header_and_object() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        use std::fmt::Write as _;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("report.pdf");
+        let limits = SecurityLimits::default();
+        for padding in [1_400, MIME_SNIFF_LENGTH + 64, NAMED_MIME_SNIFF_LENGTH + 64] {
+            let mut pdf = " ".repeat(padding);
+            pdf.push_str("\n%PDF-1.7\n");
+            let mut offsets = Vec::new();
+            for object in [
+                "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+                "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+                "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] >>\nendobj\n",
+            ] {
+                offsets.push(pdf.len());
+                pdf.push_str(object);
+            }
+            let xref = pdf.len();
+            pdf.push_str("xref\n0 4\n0000000000 65535 f \n");
+            for offset in offsets {
+                writeln!(pdf, "{offset:010} 00000 n ").unwrap();
+            }
+            writeln!(pdf, "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF").unwrap();
+            let prose = format!("{}\n%PDF-1.7\nThe report cites this version.", " ".repeat(padding));
+            let expected = if padding < NAMED_MIME_SNIFF_LENGTH {
+                PDF_MIME_TYPE
+            } else {
+                PLAIN_TEXT_MIME_TYPE
+            };
+            for (content, want) in [(pdf.as_bytes(), expected), (prose.as_bytes(), PLAIN_TEXT_MIME_TYPE)] {
+                std::fs::write(&path, content).unwrap();
+                let mut file = File::open(&path).unwrap();
+                let policy = MimeDetectionPolicy::PreferContent;
+                assert_eq!(
+                    detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                    want
+                );
+                assert_eq!(
+                    detect_or_validate_bytes(content, Some("report.pdf"), None, policy, &limits).unwrap(),
+                    want
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "image-encode")]
+    #[test]
+    fn prefer_content_validates_a_netpbm_header_continuation() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("drawing.pbm");
+        let limits = SecurityLimits::default();
+        let preamble = [b"P1\n".as_slice(), &b"# metadata\n".repeat(500)].concat();
+        for (tail, want) in [
+            (b"2 1\n0 1\n".as_slice(), "image/x-portable-bitmap"),
+            (b"2 1\n0 X\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"Ordinary prose.\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
+        ] {
+            let content = [preamble.as_slice(), tail].concat();
+            std::fs::write(&path, &content).unwrap();
+            let mut file = File::open(&path).unwrap();
+            let policy = MimeDetectionPolicy::PreferContent;
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+                want
+            );
+            assert_eq!(
+                detect_or_validate_bytes(&content, Some("drawing.pbm"), None, policy, &limits).unwrap(),
+                want
+            );
         }
     }
 
