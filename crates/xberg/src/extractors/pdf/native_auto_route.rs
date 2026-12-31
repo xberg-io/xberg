@@ -1758,6 +1758,36 @@ mod outlined_pages_tests {
                 "a stopped page must have no later hidden-layer render"
             );
             reads.pages.insert(3, "stale hidden read".into());
+            for (page, label, dpi, words) in [(2, "completed scan", 300, 30), (3, "stopped scan", 200, 20)] {
+                let mut document = crate::types::internal::InternalDocument::new("pdf");
+                document.metadata.title = Some(label.into());
+                reads.structured_pages.insert(page, document);
+                reads.preprocessing.insert(
+                    page,
+                    crate::types::ImagePreprocessingMetadata {
+                        original_dimensions: (100, 200).into(),
+                        original_dpi: (f64::from(dpi), f64::from(dpi)).into(),
+                        target_dpi: dpi,
+                        scale_factor: 1.0,
+                        auto_adjusted: false,
+                        final_dpi: dpi,
+                        new_dimensions: None,
+                        resample_method: "LANCZOS3".into(),
+                        dimension_clamped: false,
+                        calculated_dpi: None,
+                        skipped_resize: true,
+                        resize_error: None,
+                    },
+                );
+                reads.confidence.insert(
+                    page,
+                    crate::types::page::PageOcrConfidence {
+                        score: Some(0.9),
+                        word_count: words,
+                        backend: "tesseract".into(),
+                    },
+                );
+            }
             let (text, method) = put_hidden_layer_reads(
                 route.boundaries,
                 &mut routing,
@@ -1774,14 +1804,13 @@ mod outlined_pages_tests {
                     .as_ref()
                     .is_some_and(|pages| pages.len() == 1 && pages.contains_key(&2))
             );
-            assert!(
-                routing
-                    .structured_pages
-                    .as_ref()
-                    .is_none_or(|pages| !pages.contains_key(&3))
-            );
-            assert!(!routing.preprocessing_by_page.contains_key(&3));
-            assert!(!routing.confidence_by_page.contains_key(&3));
+            let structured = routing.structured_pages.expect("completed structured read");
+            assert_eq!(structured.len(), 1);
+            assert_eq!(structured[&2].metadata.title.as_deref(), Some("completed scan"));
+            assert_eq!(routing.preprocessing_by_page.len(), 1);
+            assert_eq!(routing.preprocessing_by_page[&2].final_dpi, 300);
+            assert_eq!(routing.confidence_by_page.len(), 1);
+            assert_eq!(routing.confidence_by_page[&2].word_count, 30);
         }
     }
 
