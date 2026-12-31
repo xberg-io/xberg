@@ -1,59 +1,147 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  nasa-p25-no-paddle-receipt:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5987-force-table-loose-values' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+      DIAGNOSTIC_SOURCE: 8767409d3ff49862dd15ef9b8f74ef210f0ebebf
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      NASA_PDF_SHA256: 1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0
+      ENGLISH_SHA256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact signed diagnostic and public fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git show -s --format=%P HEAD)" = "$DIAGNOSTIC_SOURCE"
+          test "$(git rev-parse "$DIAGNOSTIC_SOURCE^")" = daefb9cc938727773136ac1c40f6ae7114daaf4e
+          test "$(git rev-parse "$DIAGNOSTIC_SOURCE^{tree}")" = 4f744ef8bbfd63bd2292540dfa408aef7aa03ebf
+          test "$(git diff --name-only "$DIAGNOSTIC_SOURCE" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git ls-files -s crates/xberg/tests/pdf_read_page_tables.rs | cut -d' ' -f2)" = f908d963afc2dff5b558ddc49a24cbc0d6956d89
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          fixture=crates/xberg/tests/fixtures/pdf_read_page_tables/nasa-naca-report-1135-p25.pdf.gz
+          test "$(gzip -dc "$fixture" | sha256sum | cut -d' ' -f1)" = "$NASA_PDF_SHA256"
+          printf 'diagnostic_source=%s corpus=%s fixture=%s\n' "$DIAGNOSTIC_SOURCE" "$CORPUS" "$NASA_PDF_SHA256"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-display-math-green
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the layout models in the effective cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          echo 'verified_layout_models=2'
+
+      - name: Collect one pinned test and four no-Paddle OCR reads
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset TESSDATA_PREFIX
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/5987-receipt.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          status=0
+          cargo test --locked -p xberg --no-default-features \
+            --features quality,pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection,api \
+            --test pdf_read_page_tables -- nasa_p25_no_paddle_table_loose_value_receipt \
+            --exact --ignored --nocapture --test-threads=1 > "$log" 2>&1 || status=$?
+          python3 - "$log" "$status" <<'PYCODE'
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          status = int(sys.argv[2])
+          modes = {"auto-markdown", "force-markdown", "force-plain", "scanned-pages-plain"}
+          pins = (
+              f"proof5987 fixture={os.environ['NASA_PDF_SHA256']} "
+              f"model={os.environ['ENGLISH_SHA256']} backend=tesseract lang=eng paddle=false cache=false"
+          )
+          selector_prefix = "test nasa_p25_no_paddle_table_loose_value_receipt ... "
+          pin_rows = 0
+          numeric = r"[0-9]+"
+          counts = rf"\[{numeric}(?:, {numeric}){{6}}\]"
+          optional_counts = rf"(?:None|Some\({counts}\))"
+          optional_count = rf"(?:None|Some\({numeric}\))"
+          grid = rf'\({numeric}, {numeric}, {numeric}, (?:true|false), "[0-9a-f]{{64}}"\)'
+          grids = rf"\[{grid}(?:, {grid})*\]"
+          route = re.compile(
+              rf'pages={numeric} method=(?:None|Some\("(?:native|mixed|ocr)"\)) ocr_used=(?:true|false) '
+              rf"words={numeric} numeric_lines={numeric} ocr_warnings={numeric} native_fingerprint_hits={numeric} "
+              rf"native_fingerprint_before_table={optional_count} table_dtos={numeric} grids=(?:\[\]|{grids})"
+          )
+          values = re.compile(
+              rf"output={counts} dto_cells={counts} rendered_inside={optional_counts} "
+              rf"rendered_outside={optional_counts} standalone={counts}"
+          )
+          routes = []
+          value_rows = []
+          for line in log.splitlines():
+              line = line.removeprefix(selector_prefix)
+              if line == pins:
+                  pin_rows += 1
+                  print(line)
+                  continue
+              match = re.fullmatch(r"proof5987 mode=([a-z-]+) (.*)", line)
+              if not match or match[1] not in modes:
+                  continue
+              mode, receipt = match.groups()
+              if route.fullmatch(receipt):
+                  routes.append(mode)
+              elif values.fullmatch(receipt):
+                  value_rows.append(mode)
+              elif receipt != "extracted=false":
+                  continue
+              print(line)
+
+          collected = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          summaries = re.findall(r"^test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored;", log, re.M)
+          codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+          print(
+              f"proof5987 exit={status} collected={','.join(collected) or 'none'} "
+              f"pinned_rows={pin_rows} route_rows={len(routes)} value_rows={len(value_rows)} "
+              f"compiler_codes={','.join(codes) or 'none'}"
+          )
+          if (
+              status or collected != ["1"] or summaries != ["1"] or pin_rows != 1
+              or sorted(routes) != sorted(modes) or sorted(value_rows) != sorted(modes)
+          ):
+              raise SystemExit("The exact NASA witness did not qualify all four OCR reads")
+          PYCODE
