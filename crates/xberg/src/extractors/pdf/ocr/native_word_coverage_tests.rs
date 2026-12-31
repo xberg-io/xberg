@@ -517,6 +517,32 @@ mod ink_ownership {
     }
 
     #[test]
+    fn covered_layer_proof_keeps_achromatic_evidence_under_tight_budget() {
+        // A letter page at 144 dpi has 1,938,816 pixels. This budget admits a 12-byte-per-pixel
+        // render plus one retained byte per pixel, but cannot hold a second raw RGBA raster.
+        const TIGHT_BYTES: usize = 26 << 20;
+        let body = Rect::new(0.0, 0.0, 612.0, 792.0);
+        for (paint, cover, expected) in [
+            ("0 g", "1 g 0 0 612 792 re f", true),
+            ("1 1 0 rg", "1 g 0 0 612 792 re f", true),
+            ("0 g", "", false),
+            ("1 1 0 rg", "", false),
+        ] {
+            let page = pdf_between(paint, cover);
+            assert_eq!(
+                native_page_layer_covered(&page, 0, TIGHT_BYTES, &|| false),
+                expected,
+                "{paint}, {cover}"
+            );
+            assert_eq!(
+                native_regions_covered(&page, 0, TIGHT_BYTES, &|| false, &[body]),
+                [expected],
+                "{paint}, {cover}"
+            );
+        }
+    }
+
+    #[test]
     fn margin_rows_distinguish_faint_text_from_a_gray_cover() {
         let faint = pdf_between("0.9 g", "");
         let (rows, kept_white) =
