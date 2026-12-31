@@ -255,6 +255,10 @@ impl<'doc> TextExtractor<'doc> {
         // glyphs into a separate Y-band above the body, producing
         // output like `"1,2 ★ 3,4 5 / Chibueze, …"` instead of
         // `"Chibueze,1,2★ Caleb,3,4† …"`. ~keep
+        // Before the sort, so that a piece cut out of a string sorts to the place it was drawn. ~keep
+        let spans = std::mem::take(&mut self.spans);
+        self.spans = span_gaps::split_spans_around_ink(spans, &mut self.ocr_layer_spans);
+
         self.sort_spans_preserving_script_geometry();
 
         let own = self.own_spans_of_judged_read();

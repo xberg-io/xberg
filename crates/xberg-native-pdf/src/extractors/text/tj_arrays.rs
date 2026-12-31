@@ -148,6 +148,7 @@ impl<'doc> TextExtractor<'doc> {
             style,
         };
         span.set_ink_and_glyph_widths(buffer.user_ink_range(), glyph_widths);
+        span.set_ink_rooms(buffer.user_ink_rooms());
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
         self.span_sequence_counter += 1;
 

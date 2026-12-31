@@ -46,6 +46,28 @@ fn assert_count(text: &str, needle: &str, count: usize) {
     assert_eq!(text.matches(needle).count(), count, "{text:?}");
 }
 
+/// The point is drawn after its digits, in the room that the character spacing left (#5105).
+#[test]
+fn a_point_drawn_late_in_placed_text_stands_between_its_digits() {
+    let number = "BT /F1 10 Tf 1.5 Tc 1 0 0 1 20 300 Tm (12) Tj ET\n\
+                  BT /F1 10 Tf 0 Tc 10 Tz 1 0 0 1 25.8 300 Tm (.) Tj ET\n";
+    assert_count(&page(&placed(number), ""), "1.2", 1);
+}
+
+/// The same in a placed Form that shows whole, for a string and for a `TJ` array, with and without
+/// an offset after the last glyph.
+#[test]
+fn a_point_drawn_late_in_a_placed_form_stands_between_its_digits() {
+    for show in ["(12) Tj", "[(12)] TJ", "[(12) -500] TJ"] {
+        let number = format!(
+            "BT /F1 10 Tf 1.5 Tc 1 0 0 1 20 300 Tm {show} ET\n\
+             BT /F1 10 Tf 0 Tc 10 Tz 1 0 0 1 25.8 300 Tm (.) Tj ET\n"
+        );
+        let pdf = build_forms_pdf(&placed("/Fm0 Do\n"), &[("Fm0", "[0 0 600 800]", &number)]);
+        assert_eq!(text_of(pdf).trim(), "1.2", "{show}");
+    }
+}
+
 #[test]
 fn a_short_placed_label_that_the_page_shows_is_printed() {
     let out = page(&placed(&target_at(300)), "");

@@ -398,7 +398,23 @@ pub struct InkExtent {
     bbox_width: f32,
     /// Width of each drawn glyph along the run without `Tc`, `Tw` or `TJ` offsets.
     glyph_widths: Option<std::sync::Arc<[f32]>>,
+    /// The rooms the pen left free inside the span, read through [`TextSpan::ink_rooms`]. Shared,
+    /// because a pass that cuts a span into pieces copies the span once for each piece. ~keep
+    rooms: Option<std::sync::Arc<[InkRoom]>>,
     terminal_digits: Option<Box<TerminalDigitEvidence>>,
+}
+
+/// A stretch of a span's line that the pen left free between two visible glyphs it drew one after
+/// the other, as x in the units of the span's `bbox`. The pen notes it while it draws, so it
+/// holds whatever moved the pen: `Tc`, a `TJ` offset or a `Tm`. ~keep
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct InkRoom {
+    /// The origin of the glyph before the room.
+    pub(crate) before: f32,
+    /// The end of that glyph's own width, where the room starts.
+    pub(crate) from: f32,
+    /// The origin of the glyph after the room, where it ends.
+    pub(crate) to: f32,
 }
 
 impl InkExtent {
@@ -413,6 +429,7 @@ impl InkExtent {
             bbox_x: bbox.x,
             bbox_width: bbox.width,
             glyph_widths: None,
+            rooms: None,
             terminal_digits: None,
         })
     }
@@ -434,6 +451,7 @@ impl InkExtent {
             bbox_x: bbox.x,
             bbox_width: bbox.width,
             glyph_widths,
+            rooms: None,
             terminal_digits: None,
         })
     }
@@ -547,6 +565,24 @@ impl TextSpan {
         self.ink_extent
             .as_ref()
             .and_then(|ink| ink.glyph_widths_for(&self.bbox))
+    }
+
+    /// The rooms the pen left free between the span's glyphs (see [`InkRoom`]), for the span as
+    /// the pen drew it. A pass that moves, cuts or joins the span measures its ink again or leaves
+    /// it unknown, and either way the rooms are gone: they name places of glyphs that the span no
+    /// longer has to hold. ~keep
+    pub(crate) fn ink_rooms(&self) -> &[InkRoom] {
+        match &self.ink_extent {
+            Some(ink) if ink.range_for(&self.bbox).is_some() => ink.rooms.as_deref().unwrap_or_default(),
+            _ => &[],
+        }
+    }
+
+    /// Records the rooms the pen left free, for a span whose ink range is known.
+    pub(crate) fn set_ink_rooms(&mut self, rooms: Vec<InkRoom>) {
+        if let Some(ink) = &mut self.ink_extent {
+            ink.rooms = (!rooms.is_empty()).then(|| rooms.into());
+        }
     }
 
     /// Records `range` as the x range of the span's visible glyphs for its current `bbox`.
