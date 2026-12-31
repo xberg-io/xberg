@@ -798,6 +798,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 ### Fixed
 
+- **pdf:** a page drawn for OCR keeps the characters that the font of the machine does not have. When a PDF names a font without embedding it, a character missing from the substitute font is drawn with the bundled DejaVu Sans; it used to be left blank, so OCR lost it without a warning. (#5998)
 - **pptx:** numeric chart value caches with no point records contribute no separators to slide text. Category slots and blank positions in populated series are preserved.
 - **ocr:** Healthy scan retries attach list markers without reordering body words. Cached Tesseract reads use a new schema so earlier retries do not hide the fix. (#5740)
 - **formats:** prefer detected plain text when a binary filename extension is misleading. Keep filename hints for text formats such as CSV and Markdown. (#5731)
@@ -805,6 +806,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
   bundled libraries a second time in a `xberg.libs/` directory that nothing loaded, 47 MB of the unpacked 1.5.5
   x86_64 wheel; removing it makes that wheel 18 MB smaller to download.
 - **docx:** strikethrough set by a paragraph style or a character style, directly or through `basedOn`, is detected. Only a `w:strike` on the run itself was read, so text struck through by a style came out as ordinary text in Markdown, HTML and the document structure. A run's own `w:strike w:val="0"` turns single strikethrough off. Double strikethrough (`w:dstrike`) is inherited the same way without toggling, and still strikes a run that turns only `w:strike` off.
+- **docx:** in the document body, a legacy text box (`w:pict`) inside `mc:Fallback` is extracted when the `mc:Choice` beside it gives nothing. The fallback was read, but its text boxes were still discarded, so their text was missing from every output with no warning.
 - **packaging:** add missing MIT declarations to the Python package and LlamaIndex integration, include missing
   `LICENSE` files in affected packages, and fill in missing project links. The Apache-2.0 `xberg-gliner` crate gains
   a link to its API documentation (refs #5664).
@@ -1449,6 +1451,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 - **html:** annotations stay on their words when whitespace is normalised.
 - **detection:** text formats that open with a tag or comment keep their type, a sampled prefix that ends inside a character no longer changes the detected type, and long GeoJSON files are typed like short ones.
 - **images:** renderings name images by the format they are encoded to, re-encoded images follow their EXIF orientation, and local images beside a bare file name are read.
+- **images:** in native builds with the `ocr` feature, standalone JBIG2 files (`.jb2`, `.jbig2`) are read with OCR and report their size, instead of failing with "Could not determine image format". Only the first page of a multi-page file is read, with a warning. (#5849)
 - **heic:** grey-scale HEIF image sequences (`.heifs`, `.heics`), whose major brand is `hevx`, are read instead of failing with "Could not determine image format". (#5850)
 - **markup:** a local image that a document references is read once and stays within `security_limits`.
 

@@ -4368,6 +4368,133 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn text_boxes_keep_their_order_and_visibility_in_docx_stories() {
+        use crate::core::config::{ContentFilterConfig, OutputFormat};
+        use crate::types::{ContentLayer, NodeContent};
+
+        const SELECTED_BOX: &str = "SelectedHeaderFallbackBox";
+
+        let namespaces = format!(
+            r#"{PART_NS} xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:xberg:test:unsupported-drawing""#
+        );
+        let vml = |label: &str| {
+            format!(
+                "<w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>{label}</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict>"
+            )
+        };
+        let draw = |label: &str| {
+            format!(
+                r#"<w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/><wp:docPr id="1" name="Text box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr/><wps:txbx><w:txbxContent><w:p><w:r><w:t>{label}</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>"#
+            )
+        };
+        let story = |part: &str, textbox: &str| {
+            format!(
+                r#"<w:p><w:r><w:t>{part}Start</w:t>{textbox}<w:t>{part}End</w:t></w:r><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:t>{part}Choice</w:t></mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent></w:r><w:r><w:rPr><w:vanish/></w:rPr>{}</w:r></w:p>"#,
+                vml("UnusedFallbackBox"),
+                draw("HiddenStoryBox")
+            )
+        };
+        let doc = format!(
+            r#"<w:document {namespaces}><w:body><w:p><w:r><w:t>Body anchor</w:t><w:footnoteReference w:id="2"/><w:endnoteReference w:id="2"/><w:commentReference w:id="7"/></w:r></w:p></w:body></w:document>"#
+        );
+        let header_boxes = format!(
+            r#"{}<mc:AlternateContent><mc:Choice Requires="x"><x:shape/></mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+            vml("HeaderBox"),
+            vml(SELECTED_BOX)
+        );
+        let header = format!(r#"<w:hdr {namespaces}>{}</w:hdr>"#, story("Header", &header_boxes));
+        let footer = format!(r#"<w:ftr {namespaces}>{}</w:ftr>"#, story("Footer", &draw("FooterBox")));
+        let footnotes = format!(
+            r#"<w:footnotes {namespaces}><w:footnote w:id="2">{}</w:footnote></w:footnotes>"#,
+            story("Footnote", &vml("FootnoteBox"))
+        );
+        let endnotes = format!(
+            r#"<w:endnotes {namespaces}><w:endnote w:id="2">{}</w:endnote></w:endnotes>"#,
+            story("Endnote", &draw("EndnoteBox"))
+        );
+        let comments = format!(
+            r#"<w:comments {namespaces}><w:comment w:id="7" w:author="Reviewer">{}</w:comment></w:comments>"#,
+            story("Comment", &vml("CommentBox"))
+        );
+        let data = build_hf_docx(
+            &doc,
+            DEFAULT_HF_SECT,
+            &[
+                ("word/header1.xml", &header),
+                ("word/footer1.xml", &footer),
+                ("word/footnotes.xml", &footnotes),
+                ("word/endnotes.xml", &endnotes),
+                ("word/comments.xml", &comments),
+            ],
+        );
+        for enabled in [true, false] {
+            let config = ExtractionConfig {
+                include_document_structure: true,
+                content_filter: Some(ContentFilterConfig {
+                    include_headers: enabled,
+                    include_footers: enabled,
+                    include_comments: enabled,
+                    include_hidden_text: false,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            for format in [OutputFormat::Plain, OutputFormat::Markdown] {
+                let internal = DocxExtractor::new()
+                    .extract_content(&data, DOCX_MIME, &config)
+                    .await
+                    .unwrap();
+                let result = crate::extraction::derive::derive_extraction_result(internal, true, format);
+                let content = &result.content;
+                let selected_nodes: Vec<_> = result
+                    .document
+                    .as_ref()
+                    .expect("document structure")
+                    .nodes
+                    .iter()
+                    .filter(
+                        |node| matches!(&node.content, NodeContent::Paragraph { text } if text.contains(SELECTED_BOX)),
+                    )
+                    .collect();
+                assert_eq!(content.matches(SELECTED_BOX).count(), usize::from(enabled));
+                assert_eq!(selected_nodes.len(), usize::from(enabled));
+                if enabled {
+                    assert!(content.find("HeaderBox").unwrap() < content.find(SELECTED_BOX).unwrap());
+                    assert!(content.find(SELECTED_BOX).unwrap() < content.find("HeaderEnd").unwrap());
+                    assert_eq!(selected_nodes[0].content_layer, ContentLayer::Header);
+                    assert!(matches!(
+                        &selected_nodes[0].content,
+                        NodeContent::Paragraph { text } if text.contains("HeaderStart") && text.contains("HeaderEnd")
+                    ));
+                }
+                for (part, expected) in [
+                    ("Header", enabled),
+                    ("Footer", enabled),
+                    ("Footnote", true),
+                    ("Endnote", true),
+                    ("Comment", enabled),
+                ] {
+                    let labels = ["Start", "Box", "End", "Choice"].map(|suffix| format!("{part}{suffix}"));
+                    if expected {
+                        let positions = labels.map(|label| {
+                            assert_eq!(content.matches(label.as_str()).count(), 1, "{label}: {content}");
+                            content.find(label.as_str()).unwrap()
+                        });
+                        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{content}");
+                    } else {
+                        assert!(
+                            labels.iter().all(|label| !content.contains(label.as_str())),
+                            "{content}"
+                        );
+                    }
+                }
+                assert!(!content.contains("UnusedFallbackBox"), "{content}");
+                assert!(!content.contains("HiddenStoryBox"), "{content}");
+            }
+        }
+    }
+
     /// The text of a text box does not show its references, but they count as well.
     #[tokio::test]
     async fn a_comment_that_a_text_box_still_refers_to_stays() {

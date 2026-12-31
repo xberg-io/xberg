@@ -599,7 +599,8 @@ impl PdfDocument {
     }
 
     /// Like [`Self::get_page`] but shares the cached page dictionary instead of deep-copying it.
-    pub(crate) fn get_page_shared(&self, page_index: usize) -> Result<Arc<Object>> {
+    #[doc(hidden)]
+    pub fn get_page_shared(&self, page_index: usize) -> Result<Arc<Object>> {
         if self.page_limit.is_some_and(|count| page_index >= count) {
             return Err(Error::InvalidPdf(format!(
                 "Page index {page_index} exceeds extraction range"

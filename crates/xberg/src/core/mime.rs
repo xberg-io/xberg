@@ -1071,6 +1071,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["video/webm"],
     },
     FormatEntry {
+        extensions: &["mkv"],
+        mime_type: "video/x-matroska",
+        aliases: &[],
+    },
+    FormatEntry {
         extensions: &["mp4", "mpg4", "mp4v", "m4v"],
         mime_type: "video/mp4",
         aliases: &[],
@@ -2287,7 +2292,7 @@ const EBML_DOC_TYPE_ID: u64 = 0x4282;
 const OGG_PAGE_HEADER_LEN: usize = 27;
 const OGG_BEGINNING_OF_STREAM: u8 = 0x02;
 
-/// The media types of the Ogg, WebM and MPEG program-stream containers, `Some(Err)` for a video
+/// The media types of Ogg, WebM, Matroska and MPEG program-stream containers, `Some(Err)` for a video
 /// stream that nothing here reads, and `None` for any other content.
 fn sniff_media_container(content: &[u8]) -> Option<Result<&'static str>> {
     let unsupported = |name: &str| Some(Err(XbergError::UnsupportedFormat(name.to_string())));
@@ -2296,7 +2301,11 @@ fn sniff_media_container(content: &[u8]) -> Option<Result<&'static str>> {
         [0x00, 0x00, 0x01, 0xB0..=0xBF, ..] => unsupported("MPEG video elementary stream"),
         [b'O', b'g', b'g', b'S', 0x00, ..] if ogg_has_theora_stream(content) => unsupported("Ogg Theora video"),
         [b'O', b'g', b'g', b'S', 0x00, ..] => Some(Ok("audio/ogg")),
-        _ if content.starts_with(EBML_MAGIC) && ebml_doc_type(content) == Some(b"webm") => Some(Ok("audio/webm")),
+        _ if content.starts_with(EBML_MAGIC) => match ebml_doc_type(content) {
+            Some(b"webm") => Some(Ok("audio/webm")),
+            Some(b"matroska") => Some(Ok("video/x-matroska")),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -2662,7 +2671,7 @@ fn detect_mime_type_from_bytes_with_inspection(
     }
 
     // Before `infer`, which takes every Ogg file for audio and a video elementary stream for
-    // `video/mpeg`, and needs more than 256 bytes to recognise WebM.
+    // `video/mpeg`, and needs more than 256 bytes to recognise WebM or Matroska.
     if let Some(sniffed) = sniff_media_container(content) {
         return sniffed.map(str::to_string);
     }
@@ -4976,6 +4985,11 @@ mod tests {
     #[test]
     fn media_containers_are_detected_from_bytes() {
         assert_eq!(detect_mime_type_from_bytes(&ebml_file("webm")).unwrap(), "audio/webm");
+        assert_eq!(
+            detect_mime_type_from_bytes(&ebml_file("matroska")).unwrap(),
+            "video/x-matroska"
+        );
+        assert_eq!(detect_mime_type("recording.mkv", false).unwrap(), "video/x-matroska");
         assert_eq!(
             detect_mime_type_from_bytes(&ogg_first_page(b"OpusHead")).unwrap(),
             "audio/ogg"
