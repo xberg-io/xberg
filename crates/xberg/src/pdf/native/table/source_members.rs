@@ -12,9 +12,9 @@ pub(crate) use projection::{CertifiedRuns, MAX_PAGE_SEGMENTS, MAX_PROOF_WORK, pr
 
 pub(super) const MAX_CAPTURE_TABLES: usize = 64;
 
-const MAX_TABLE_CELLS: usize = 4_096;
+pub(super) const MAX_TABLE_CELLS: usize = 4_096;
 const MAX_TABLE_RUNS: usize = 4_096;
-const MAX_TABLE_TEXT_BYTES: usize = 65_536;
+pub(super) const MAX_TABLE_TEXT_BYTES: usize = 65_536;
 
 #[derive(Debug)]
 pub(crate) struct TableSources {
@@ -123,7 +123,7 @@ fn table_text_size(table: &Table) -> Option<usize> {
     (bytes <= MAX_TABLE_TEXT_BYTES).then_some(bytes)
 }
 
-fn source_size(table: &NativeTable) -> Option<()> {
+pub(super) fn source_size(table: &NativeTable) -> Option<()> {
     let (mut runs, mut bytes, mut cells, mut columns) = (0usize, 0usize, 0usize, 0usize);
     if table.rows.len() > MAX_TABLE_CELLS {
         return None;
