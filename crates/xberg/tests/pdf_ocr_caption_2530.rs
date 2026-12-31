@@ -31,6 +31,69 @@ which guarantees that every data point can be traced back to row and column head
 grid coordinates in the table. In the JSON representation, the span information is reflected in the
 fields of each table cell (C).";
 
+fn caption_receipt(route: &str, content: &str, paragraph: Option<&str>, table_count: usize) {
+    let markers = content.matches(CAPTION_START).count();
+    let Some((prefix, tail)) = content.rsplit_once(CAPTION_START) else {
+        eprintln!("\ncaption route={route} markers={markers} tables={table_count}");
+        return;
+    };
+    let actual = format!("{CAPTION_START}{tail}");
+    let comparable = |text: &str| {
+        text.chars()
+            .filter(|&ch| !ch.is_whitespace() && !matches!(ch, '"' | '”' | '’' | '“'))
+            .collect::<String>()
+    };
+    let compared = comparable(&actual);
+    let expected = comparable(CAPTION);
+    let prefix_sha = hex::encode(Sha256::digest(prefix));
+    let structure_matches = paragraph.is_some_and(|text| comparable(text) == compared);
+    eprintln!(
+        "\ncaption route={route} markers={markers} words={} expected_words={} paragraphs={} trailing_lf={} \
+         tables={table_count} node_is_paragraph={} node_matches_caption={structure_matches} \
+         exact_prefix={} whitespace_quote_equivalent={}",
+        actual.split_whitespace().count(),
+        CAPTION.split_whitespace().count(),
+        actual.split("\n\n").filter(|piece| !piece.trim().is_empty()).count(),
+        actual.len() - actual.trim_end_matches('\n').len(),
+        paragraph.is_some(),
+        prefix_sha == PAGE_PREFIX_SHA256,
+        compared == expected,
+    );
+    let comparable_words = |text: &str| {
+        text.replace("inter-\nannotator", "inter-annotator")
+            .split_whitespace()
+            .map(|word| {
+                word.chars()
+                    .filter(|&ch| !matches!(ch, '"' | '”' | '’' | '“'))
+                    .collect::<String>()
+            })
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>()
+    };
+    let (observed, expected) = (comparable_words(&actual), comparable_words(CAPTION));
+    if observed.len() <= 256 {
+        let mut lengths = vec![0; expected.len() + 1];
+        for word in &observed {
+            let mut diagonal = 0;
+            for (index, expected_word) in expected.iter().enumerate() {
+                let up = lengths[index + 1];
+                lengths[index + 1] = if word == expected_word {
+                    diagonal + 1
+                } else {
+                    lengths[index].max(up)
+                };
+                diagonal = up;
+            }
+        }
+        let matched = lengths[expected.len()];
+        eprintln!(
+            "caption route={route} ordered_exact_words={matched} missing_words={} additional_words={}",
+            expected.len() - matched,
+            observed.len() - matched
+        );
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct SourceCaption {
     table: OcrTable,
@@ -82,6 +145,15 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
         document.content.ends_with(&page.content),
         "page nine is the plain rendering that ends the document"
     );
+    let paragraph = document
+        .document
+        .as_ref()
+        .and_then(|structure| structure.nodes.last())
+        .and_then(|node| match &node.content {
+            NodeContent::Paragraph { text } if node.page == Some(9) => Some(text.as_str()),
+            _ => None,
+        });
+    caption_receipt("page_nine", &page.content, paragraph, page.tables.len());
     let unwrapped_caption = CAPTION.replace("inter-\nannotator", "inter-annotator");
     let caption = if page.content.ends_with(&unwrapped_caption) {
         unwrapped_caption.as_str()
@@ -177,6 +249,20 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
             .expect("extract the pinned scan");
         assert!(output.errors.is_empty(), "{:?}", output.errors);
         let [document] = <[_; 1]>::try_from(output.results).unwrap();
+        let paragraph = document
+            .document
+            .as_ref()
+            .and_then(|structure| structure.nodes.last())
+            .and_then(|node| match &node.content {
+                NodeContent::Paragraph { text } if node.page == Some(9) => Some(text.as_str()),
+                _ => None,
+            });
+        caption_receipt(
+            if use_cache { "cache_on" } else { "cache_off" },
+            &document.content,
+            paragraph,
+            document.tables.len(),
+        );
         assert!(
             [
                 &caption,

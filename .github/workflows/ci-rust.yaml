@@ -57,3 +57,133 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  pdf-docling-caption-receipts:
+    name: Exact Docling caption receipts
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5725-docling-caption-receipts'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RAYON_NUM_THREADS: "2"
+      RUST_MIN_STACK: "16777216"
+      RUST_TEST_THREADS: "1"
+      XBERG_REQUIRE_TESSDATA: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          submodules: recursive
+
+      - name: Verify the exact signed test projection
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD^)" = f37e1446d720a22749dca9e3751c5c2e33f485c1
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 3f4b285ef039cc00bf289d747c6a08a1e76ca660
+          diff -u <(printf "%s\n" .github/workflows/ci-rust.yaml crates/xberg/tests/pdf_ocr_caption_2530.rs) \
+            <(git diff --name-only HEAD^ HEAD)
+
+      - name: Fetch the two public PDF witnesses
+        uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: |
+            pdf/pdfa_042.pdf
+            pdf_scanned/docling_scanned.pdf
+
+      - name: Verify the witness hashes
+        shell: bash
+        run: |
+          sha256sum --check <<'PDF_HASHES'
+          517f4da2af87e1043e3be4e40c8523d671d361f79a2937fc00210b7bb9d7779b  test_documents/pdf/pdfa_042.pdf
+          874bada67b7bf700d42df25265823799955ae37ba3ec0e283747d1f2cd5d94f7  test_documents/pdf_scanned/docling_scanned.pdf
+          PDF_HASHES
+
+      - name: Free disk space
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Setup Tesseract cache
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Provision the pinned English and orientation models
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5725-tessdata")"
+          test -s "$tessdata/eng.traineddata"
+          test -s "$tessdata/osd.traineddata"
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Collect both exact caption receipts and preserve their verdicts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+          page_selector=preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure
+          cache_selector=caption_prose_is_identical_with_the_caches_cold_warm_and_off
+          failed=0
+          collected=0
+
+          run_caption() {
+            local selector="$1" route="$2" log="$RUNNER_TEMP/$1.log" status=0
+            cargo test --locked --no-fail-fast -p xberg --features "$features" \
+              --test pdf_ocr_caption_2530 "$selector" -- --exact --nocapture >"$log" 2>&1 || status=$?
+
+            printf 'caption selector=%s exit_status=%s\n' "$selector" "$status"
+            awk '
+              /^running [0-9]+ tests?$/ ||
+              /^test result: (ok|FAILED)\./ ||
+              /^caption route=(page_nine|cache_off|cache_on) / ||
+              /^thread .* panicked at / ||
+              /^error(\[E[0-9]+\])?: could not compile/
+            ' "$log"
+            if [[ "$(grep -Fxc 'running 1 test' "$log")" == 1 &&
+                  "$(grep -Fc "test $selector ..." "$log")" == 1 ]] &&
+              grep -q "^caption route=$route markers=" "$log"; then
+              collected=$((collected + 1))
+            else
+              failed=1
+            fi
+            if [[ "$status" != 0 ]]; then
+              failed=1
+            fi
+          }
+
+          run_caption "$page_selector" page_nine
+          # Match the existing private-cache child with an empty cache and print receipts on success too. ~keep
+          export XBERG_TEST_PRIVATE_CACHE_CHILD="$cache_selector"
+          XBERG_CACHE_DIR="$(mktemp -d "$RUNNER_TEMP/5725-caption-cache.XXXXXX")"
+          export XBERG_CACHE_DIR
+          run_caption "$cache_selector" cache_off
+
+          printf 'caption receipts=%s expected=2\n' "$collected"
+          test "$collected" -eq 2
+          exit "$failed"
