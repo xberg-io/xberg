@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -11,8 +12,6 @@ namespace Xberg;
 /// </summary>
 public sealed class Base64ByteArrayJsonConverter : JsonConverter<byte[]?>
 {
-    private static readonly ByteArrayJsonConverter IntegerArrayConverter = new();
-
     /// <summary>
     /// Reads a byte array from a Base64 string or a JSON integer array.
     /// </summary>
@@ -21,7 +20,23 @@ public sealed class Base64ByteArrayJsonConverter : JsonConverter<byte[]?>
         Type typeToConvert,
         JsonSerializerOptions options)
     {
-        return IntegerArrayConverter.Read(ref reader, typeToConvert, options);
+        if (reader.TokenType == JsonTokenType.Null)
+        {
+            return null;
+        }
+
+        if (reader.TokenType != JsonTokenType.StartArray)
+        {
+            return reader.GetBytesFromBase64();
+        }
+
+        var bytes = new List<byte>();
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            bytes.Add(reader.GetByte());
+        }
+
+        return bytes.ToArray();
     }
 
     /// <summary>
