@@ -392,3 +392,68 @@ async fn should_keep_a_caption_picture_and_recover_the_tail_of_an_unclosed_table
         assert_eq!(content.matches(text).count(), 1, "{text}: {content}");
     }
 }
+
+const MATH_ZQ: &str = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>Zq</mi></math>"#;
+
+// An equation inside a caption of an ordered item: the text before it is written before it, and
+// the caption halves and the equation nest in the item, in order.
+#[tokio::test]
+async fn should_keep_the_text_around_an_equation_in_a_caption_in_order_inside_its_ordered_item() {
+    let body = format!(
+        "<ol><li>Parts<table><caption>Stock before {MATH_ZQ} stock after</caption>{ROW}</table>tail</li><li>Next</li></ol>"
+    );
+
+    for (output_format, indent) in [(OutputFormat::Markdown, "   "), (OutputFormat::Djot, "   ")] {
+        let content = rendered(&body, output_format.clone()).await;
+
+        let places =
+            ["Parts", "Stock before", "Zq", "stock after", "| Bolt", "tail", "Next"].map(|text| content.find(text));
+        assert!(
+            places.iter().all(Option::is_some) && places.is_sorted(),
+            "{output_format:?}: {content}"
+        );
+        for text in ["Stock before", "Zq", "stock after", "| Bolt", "tail"] {
+            let line = content.lines().find(|line| line.contains(text)).unwrap();
+            assert!(line.starts_with(indent), "{output_format:?} {text}: {content}");
+            assert_eq!(content.matches(text).count(), 1, "{text}: {content}");
+        }
+        assert_eq!(content.matches("2. Next").count(), 1, "{output_format:?}: {content}");
+    }
+}
+
+// A closed table and an unclosed one in one chapter, with the same sentence in both: recovery
+// reads only the tail after the unclosed caption, so the sentence appears once per place it is
+// written. Without Markdown inline math an equation in a cell is a node of its own, and the
+// recovery must not write it a second time.
+#[tokio::test]
+async fn should_recover_repeated_prose_once_per_place_and_not_an_equation_the_structure_holds() {
+    let body = format!(
+        "<body><p>Same sentence.</p><table><caption>Closed</caption>{ROW}</table><p>Same sentence.</p>\
+         <table><caption>Open</caption><tr><td>Bolt {MATH_ZQ}</td></tr><p>Same sentence.</p></body>"
+    );
+
+    for output_format in [OutputFormat::Djot, OutputFormat::Html] {
+        let content = rendered(&body, output_format.clone()).await;
+
+        assert_eq!(
+            content.matches("Same sentence.").count(),
+            3,
+            "{output_format:?}: {content}"
+        );
+        assert_eq!(content.matches("Zq").count(), 1, "{output_format:?}: {content}");
+        assert_eq!(content.matches("Open").count(), 1, "{output_format:?}: {content}");
+    }
+}
+
+// Math in a cell of the unclosed table is text of the cell, not a node: the cell is lost with the
+// table, so recovery must bring the equation back, once.
+#[tokio::test]
+async fn should_recover_the_inline_math_of_a_cell_of_an_unclosed_table_once() {
+    let body = format!("<body><table><caption>Rates</caption><tr><td>Rate {MATH_ZQ}</td></tr><p>More text</p></body>");
+
+    let content = rendered(&body, OutputFormat::Markdown).await;
+
+    assert_eq!(content.matches("Zq").count(), 1, "{content}");
+    assert_eq!(content.matches("More text").count(), 1, "{content}");
+    assert_eq!(content.matches("Rates").count(), 1, "{content}");
+}

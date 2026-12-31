@@ -67,6 +67,10 @@ pub(crate) struct TreeWalk {
     /// (already written as nodes, with its pictures), so a caller with a plain-text fallback
     /// can recover the tail without repeating anything the structure holds.
     pub open_table_resume: Option<usize>,
+    /// The source range of each `<math>` element that was written as a formula node, in
+    /// document order. A plain-text recovery of the tail skips these, since a node holds them;
+    /// an equation written into text (a cell) is not here and is still recovered.
+    pub formula_spans: Vec<std::ops::Range<usize>>,
 }
 
 /// The structure and cell formatting of `html`, walked under `options`.
@@ -97,6 +101,7 @@ pub(crate) fn build_document_structure_for_tree(
     let base_url = walker.base_url.take();
     let inline_lines = std::mem::take(&mut walker.inline_lines);
     let open_table_resume = walker.open_table_resume;
+    let formula_spans = std::mem::take(&mut walker.formula_spans);
     TreeWalk {
         structure: builder.build(),
         cell_marks,
@@ -106,6 +111,7 @@ pub(crate) fn build_document_structure_for_tree(
         base_url,
         inline_lines,
         open_table_resume,
+        formula_spans,
     }
 }
 
@@ -491,6 +497,9 @@ struct HtmlWalker<'a, 'b> {
     /// See [`TreeWalk::open_table_resume`].
     #[cfg_attr(not(feature = "office"), allow(dead_code))]
     open_table_resume: Option<usize>,
+    /// See [`TreeWalk::formula_spans`].
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    formula_spans: Vec<std::ops::Range<usize>>,
 }
 
 impl<'a, 'b> HtmlWalker<'a, 'b> {
@@ -546,6 +555,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             hidden_searched: 0,
             table_resume: 0,
             open_table_resume: None,
+            formula_spans: Vec::new(),
         }
     }
 

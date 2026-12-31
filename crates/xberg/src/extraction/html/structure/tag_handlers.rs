@@ -487,6 +487,8 @@ impl HtmlWalker<'_, '_> {
         let Some((close_start, close_end)) = self.find_close_tag("math") else {
             return;
         };
+        // Start of the opening tag, for the span recorded when the equation becomes a node.
+        let tag_start = self.src[..self.pos].rfind('<').unwrap_or(self.pos);
         let inner = &self.src[self.pos..self.pos + close_start];
         let raw_xml = if attrs_str.is_empty() {
             format!("<math>{inner}</math>")
@@ -500,7 +502,17 @@ impl HtmlWalker<'_, '_> {
                 self.write_math(&latex, crate::extractors::html::is_display_math(attrs_str));
                 return;
             }
-            self.builder.push_formula(&latex, None);
+            // The caption text before the equation is written first, so the equation keeps
+            // its place in the caption instead of landing before all of it.
+            let in_caption = self.nested_table_depth == 0 && self.table.as_ref().is_some_and(|table| table.in_caption);
+            if in_caption {
+                self.write_caption_text(false);
+            }
+            let formula = self.builder.push_formula(&latex, None);
+            self.formula_spans.push(tag_start..self.pos);
+            if in_caption {
+                self.keep_in_open_item(formula);
+            }
         }
     }
 

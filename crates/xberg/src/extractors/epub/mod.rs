@@ -280,6 +280,7 @@ impl EpubExtractor {
                 base_url,
                 inline_lines,
                 open_table_resume,
+                formula_spans,
             } = build_document_structure_for_tree(
                 sanitized,
                 config.security_limits.as_ref().unwrap_or(&default_limits),
@@ -627,7 +628,16 @@ impl EpubExtractor {
                 if let Some(resume) = open_table_resume.filter(|_| !excluded)
                     && let Some(tail) = sanitized.get(resume..)
                 {
-                    push_recovered_text(&mut builder, &extract_text_from_xhtml_budgeted(tail, budget));
+                    // An equation a node already holds is cut out of the tail; one that is not
+                    // a node (a Markdown cell's) is still read from it.
+                    let mut kept = String::with_capacity(tail.len());
+                    let mut from = resume;
+                    for span in formula_spans.iter().filter(|span| span.start >= resume) {
+                        kept.push_str(&sanitized[from..span.start]);
+                        from = span.end;
+                    }
+                    kept.push_str(&sanitized[from..]);
+                    push_recovered_text(&mut builder, &extract_text_from_xhtml_budgeted(&kept, budget));
                 }
             }
         }

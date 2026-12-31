@@ -1333,3 +1333,47 @@ fn test_picture_in_a_caption_stays_in_its_item_between_the_caption_halves() {
         "nothing may be written at the root: {kinds:?}"
     );
 }
+
+/// An equation in a caption inside an ordered item (`<caption>Stock <math/> in May</caption>`): the
+/// caption halves and the formula are children of the item, in order, and not roots written
+/// before the caption; the bold that spans the equation goes on over both halves.
+#[test]
+fn test_equation_in_a_caption_stays_in_its_item_between_the_caption_halves() {
+    let html = r#"<ol><li>Parts<table><caption><b>Stock <math xmlns="http://www.w3.org/1998/Math/MathML"><mi>Zq</mi></math> in May</b></caption><tr><td>Bolt</td></tr></table>after</li></ol>"#;
+    let doc = build_document_structure(html);
+    assert!(doc.validate().is_ok());
+
+    let list = list_node_indices(&doc)[0];
+    let item = doc.nodes[list].children[0];
+    let kinds: Vec<String> = doc.nodes[item.0 as usize]
+        .children
+        .iter()
+        .map(|child| match &doc.nodes[child.0 as usize].content {
+            NodeContent::Paragraph { text } => format!("p:{text}"),
+            NodeContent::Formula { text } => format!("f:{text}"),
+            NodeContent::Table { .. } => "table".to_string(),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(kinds, ["p:Stock", "f:Zq", "p:in May", "table", "p:after"]);
+    assert_eq!(
+        doc.body_roots().count(),
+        1,
+        "nothing may be written at the root: {kinds:?}"
+    );
+    for text in ["Stock", "in May"] {
+        let paragraph = doc
+            .nodes
+            .iter()
+            .find(|node| matches!(&node.content, NodeContent::Paragraph { text: t } if t == text))
+            .unwrap();
+        assert!(
+            paragraph
+                .annotations
+                .iter()
+                .any(|annotation| matches!(annotation.kind, AnnotationKind::Bold)),
+            "{text}: {:?}",
+            paragraph.annotations
+        );
+    }
+}
