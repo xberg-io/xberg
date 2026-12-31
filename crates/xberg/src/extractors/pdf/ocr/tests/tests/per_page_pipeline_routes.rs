@@ -767,8 +767,12 @@ mod whole_pipeline_discard {
         }
     }
 
-    #[tokio::test]
-    async fn whole_pdf_pipeline_only_keeps_the_winning_stages_noise_discard() {
+    #[test]
+    fn whole_pdf_pipeline_only_keeps_the_winning_stages_noise_discard() {
+        crate::extractors::pdf::ocr::run_on_ocr_test_stack(16 * 1024 * 1024, check_whole_pdf_pipeline_selected_discard);
+    }
+
+    async fn check_whole_pdf_pipeline_selected_discard() {
         const NOISE: &str = "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z A B C D";
         const CLEAN: &str = "These readable paragraphs explain the planned meeting and confirm the revised schedule.";
         const PDF: &[u8] = include_bytes!(concat!(
@@ -776,10 +780,16 @@ mod whole_pipeline_discard {
             "/tests/fixtures/ocr/scanned_hello.pdf"
         ));
         let pdf = bytes::Bytes::from_static(PDF);
-        for (stages, expected_text, discarded_pages) in [
-            (&["noise-stage", "clean-stage"][..], CLEAN, &[][..]),
-            (&["noise-stage"][..], "", &[1][..]),
-            (&["blank-stage"][..], "", &[][..]),
+        for (stages, expected_reads, expected_text, discarded_pages) in [
+            (
+                &["noise-stage", "clean-stage"][..],
+                &["noise-stage", "clean-stage"][..],
+                CLEAN,
+                &[][..],
+            ),
+            (&["noise-stage"][..], &["noise-stage"][..], "", &[1][..]),
+            // A blank result retries the embedded scan once, without an intentional discard. ~keep
+            (&["blank-stage"][..], &["blank-stage", "blank-stage"][..], "", &[][..]),
         ] {
             let reads = Arc::new(Mutex::new(Vec::new()));
             let backends = [("noise-stage", NOISE), ("clean-stage", CLEAN), ("blank-stage", "")].map(|(name, text)| {
@@ -836,7 +846,7 @@ mod whole_pipeline_discard {
             )
             .await
             .expect("an explicit pipeline returns its selected stage");
-            assert_eq!(reads.lock().unwrap().as_slice(), stages);
+            assert_eq!(reads.lock().unwrap().as_slice(), expected_reads);
             assert_eq!(read.page_texts.len(), 1);
             assert_eq!(read.page_texts[0].trim(), expected_text);
             assert_eq!(read.discard.pages.as_slice(), discarded_pages);
