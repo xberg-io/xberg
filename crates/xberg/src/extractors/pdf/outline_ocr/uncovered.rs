@@ -4,6 +4,8 @@
 //! Marks of glyph size that stand in rows are text, whatever made them: a scan of any encoding, a
 //! picture of text, or outlined letters in any form, rotation or colour.
 
+use std::collections::BTreeSet;
+
 use xberg_native_pdf::PdfDocument;
 
 /// Resolution of the check render. A 5 pt glyph is about 5 pixels high here.
@@ -37,6 +39,8 @@ pub(super) struct Uncovered {
     pub(super) marks: usize,
 }
 
+#[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 struct Mark {
     x0: usize,
     y0: usize,
@@ -48,9 +52,15 @@ impl Mark {
     fn height(&self) -> f32 {
         (self.y1 - self.y0 + 1) as f32
     }
+
+    fn expires_at(self) -> u32 {
+        // Nonnegative float bits preserve the original comparison at large raster coordinates.
+        (self.x1 as f32 + 4.0 * self.height()).to_bits()
+    }
 }
 
 /// The last mark of an open row and the number of marks in the row.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 struct Row {
     last: Mark,
     count: usize,
@@ -194,30 +204,87 @@ fn take_mark(mask: &mut [bool], width: usize, start: usize, stack: &mut Vec<usiz
     (mark, ink)
 }
 
+#[derive(Default)]
+struct OpenRows {
+    by_expiry: BTreeSet<(u32, usize)>,
+    by_y: BTreeSet<(usize, usize)>,
+}
+
+impl OpenRows {
+    fn insert(&mut self, index: usize, last: Mark) {
+        self.by_expiry.insert((last.expires_at(), index));
+        self.by_y.insert((last.y0, index));
+    }
+
+    fn remove(&mut self, index: usize, last: Mark) {
+        self.by_expiry.remove(&(last.expires_at(), index));
+        self.by_y.remove(&(last.y0, index));
+    }
+
+    fn expire_before(&mut self, x: usize, rows: &[Row]) {
+        let start = (x as f32).to_bits();
+        while let Some(&(_, index)) = self.by_expiry.first().filter(|(end, _)| *end < start) {
+            self.remove(index, rows[index].last);
+        }
+    }
+
+    fn candidates(&self, mark: Mark, max_vertical_span: usize) -> impl Iterator<Item = usize> + '_ {
+        // A taller open mark is impossible, so earlier starts cannot overlap.
+        let first_y = mark.y0.saturating_sub(max_vertical_span);
+        self.by_y
+            .range((first_y, 0)..=(mark.y1, usize::MAX))
+            .map(|&(_, index)| index)
+    }
+}
+
 /// Chain the marks left to right. The marks of a row overlap vertically, have like heights and
 /// have gaps of at most one and a half heights.
-fn rows_of(mut marks: Vec<Mark>) -> Uncovered {
+fn chain_marks(mut marks: Vec<Mark>, #[cfg(test)] checked: &mut usize) -> Vec<Row> {
     marks.sort_unstable_by_key(|mark| (mark.x0, mark.y0));
+    let max_vertical_span = marks.iter().map(|mark| mark.y1 - mark.y0).max().unwrap_or_default();
     let mut rows: Vec<Row> = Vec::new();
-    let mut open: Vec<usize> = Vec::new();
+    let mut open = OpenRows::default();
     for mark in marks {
-        open.retain(|&row| mark.x0 as f32 <= rows[row].last.x1 as f32 + 4.0 * rows[row].last.height());
+        open.expire_before(mark.x0, &rows);
         let nearest = open
-            .iter()
-            .filter_map(|&row| joining_gap(&rows[row].last, &mark).map(|gap| (row, gap)))
-            .min_by_key(|&(_, gap)| gap);
-        match nearest {
-            Some((row, _)) => {
-                let row = &mut rows[row];
-                let right = row.last.x1.max(mark.x1);
-                row.last = Mark { x1: right, ..mark };
-                row.count += 1;
-            }
-            None => {
-                open.push(rows.len());
-                rows.push(Row { last: mark, count: 1 });
-            }
+            .candidates(mark, max_vertical_span)
+            .filter_map(|index| {
+                #[cfg(test)]
+                {
+                    *checked += 1;
+                }
+                joining_gap(&rows[index].last, &mark).map(|gap| (gap, index))
+            })
+            // Equal gaps still favor the row opened first, regardless of its height.
+            .min();
+        if let Some((_, index)) = nearest {
+            let row = &mut rows[index];
+            open.remove(index, row.last);
+            let right = row.last.x1.max(mark.x1);
+            row.last = Mark { x1: right, ..mark };
+            row.count += 1;
+            open.insert(index, row.last);
+        } else {
+            open.insert(rows.len(), mark);
+            rows.push(Row { last: mark, count: 1 });
         }
+    }
+    rows
+}
+
+fn rows_of(marks: Vec<Mark>) -> Uncovered {
+    #[cfg(test)]
+    let reference = row_matching_tests::reference_when_measuring(&marks);
+    #[cfg(test)]
+    let mut checked = 0;
+    let rows = chain_marks(
+        marks,
+        #[cfg(test)]
+        &mut checked,
+    );
+    #[cfg(test)]
+    if let Some((expected, exhaustive)) = reference {
+        row_matching_tests::record_page_comparison(&rows, &expected, checked, exhaustive);
     }
     Uncovered {
         text_rows: rows.iter().filter(|row| row.count >= MIN_MARKS_PER_TEXT_ROW).count(),
@@ -236,3 +303,10 @@ fn joining_gap(last: &Mark, mark: &Mark) -> Option<usize> {
     let gap = mark.x0.saturating_sub(last.x1);
     (overlap >= 0.5 * short && tall <= 2.5 * short && gap as f32 <= 1.5 * tall).then_some(gap)
 }
+
+#[cfg(test)]
+#[path = "uncovered/row_matching_tests.rs"]
+mod row_matching_tests;
+
+#[cfg(test)]
+pub(super) use row_matching_tests::with_page_work_comparison;
