@@ -5187,7 +5187,8 @@ mod tests {
         let path = dir.path().join("report.pdf");
         let limits = SecurityLimits::default();
         for padding in [1_400, MIME_SNIFF_LENGTH + 64, NAMED_MIME_SNIFF_LENGTH + 64] {
-            let mut pdf = " ".repeat(padding);
+            let banner = format!("{:<padding$}", "Generated document preamble");
+            let mut pdf = banner.clone();
             pdf.push_str("\n%PDF-1.7\n");
             let mut offsets = Vec::new();
             for object in [
@@ -5204,23 +5205,28 @@ mod tests {
                 writeln!(pdf, "{offset:010} 00000 n ").unwrap();
             }
             writeln!(pdf, "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF").unwrap();
-            let prose = format!("{}\n%PDF-1.7\nThe report cites this version.", " ".repeat(padding));
+            let prose = format!("{banner}\n%PDF-1.7\nThe report cites this version.");
             let expected = if padding < NAMED_MIME_SNIFF_LENGTH {
                 PDF_MIME_TYPE
             } else {
                 PLAIN_TEXT_MIME_TYPE
             };
-            for (content, want) in [(pdf.as_bytes(), expected), (prose.as_bytes(), PLAIN_TEXT_MIME_TYPE)] {
+            for (case, content, want) in [
+                ("document", pdf.as_bytes(), expected),
+                ("quoted header", prose.as_bytes(), PLAIN_TEXT_MIME_TYPE),
+            ] {
                 std::fs::write(&path, content).unwrap();
                 let mut file = File::open(&path).unwrap();
                 let policy = MimeDetectionPolicy::PreferContent;
                 assert_eq!(
                     detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
-                    want
+                    want,
+                    "path {case} at padding {padding}"
                 );
                 assert_eq!(
                     detect_or_validate_bytes(content, Some("report.pdf"), None, policy, &limits).unwrap(),
-                    want
+                    want,
+                    "bytes {case} at padding {padding}"
                 );
             }
         }
