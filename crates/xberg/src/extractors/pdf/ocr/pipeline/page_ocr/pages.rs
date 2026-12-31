@@ -981,28 +981,24 @@ impl PageOcrContext<'_> {
                     "OCR page layout classification complete"
                 );
 
-                // ~keep Margin filtering uses OCR pixels. Assembly compares paragraph bounds
-                // directly with the table bounds, which are already in MediaBox points.
-                if let Some(scale) = layout_paragraph_scale {
-                    detached_mixed_frame::scale_paragraph_geometry(&mut paragraphs, scale);
-                    ocr_page_heights[page_idx] *= scale.1;
-                }
+                let publication = layout_read_frame::paragraphs_for_publication(
+                    paragraphs,
+                    (ocr_layout_width, ocr_layout_height),
+                    layout_paragraph_scale,
+                    &mut ocr_page_heights[page_idx],
+                );
+                paragraph_rasters[page_idx] = publication.raster;
+                if primary_tables_have_page_boxes
+                    && !fallback.needed
+                    && ocr_scaled_detection.is_none()
+                    && publication.raster.is_some()
+                    && recognition_added_no_table
                 {
-                    paragraph_rasters[page_idx] = layout_paragraph_scale
-                        .is_none()
-                        .then_some((ocr_layout_width, ocr_layout_height));
-                    if primary_tables_have_page_boxes
-                        && !fallback.needed
-                        && ocr_scaled_detection.is_none()
-                        && layout_paragraph_scale.is_none()
-                        && recognition_added_no_table
-                    {
-                        sideways_table_page_boxes[page_idx] = table_page_box;
-                    }
+                    sideways_table_page_boxes[page_idx] = table_page_box;
                 }
-                all_page_paragraphs[page_idx] = Some(paragraphs);
+                all_page_paragraphs[page_idx] = Some(publication.paragraphs);
                 detached_page_scales[page_idx] = detached_paragraph_scale;
-                page_ocr_scales[page_idx] = layout_paragraph_scale.map(|_| (1.0, 1.0)).or_else(|| {
+                page_ocr_scales[page_idx] = publication.ocr_scale.or_else(|| {
                     run_page_ocr_scale(
                         lazy_pdf_render_state.as_ref(),
                         page_idx,
