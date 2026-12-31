@@ -714,6 +714,26 @@ pub fn render_margin_text_ink_rasters(
     render_margin_text_ink_rasters_on_background(doc, page_num, dpi, max_working_bytes, None, cancelled)
 }
 
+/// Compare full-color outline ink without suppressing Type 3 drawing operations.
+#[doc(hidden)]
+pub fn render_covered_layer_text_ink_mask(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    max_working_bytes: usize,
+    minimum_contrast: u8,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<MarginTextInkMask>> {
+    render_text_ink_mask(
+        doc,
+        page_num,
+        dpi,
+        max_working_bytes,
+        TextInkMaskMode::CoveredLayer { minimum_contrast },
+        cancelled,
+    )
+}
+
 /// Internal Core bridge for distinguishing white glyphs on bare paper from covered paint.
 /// An alternate background changes only the initial canvas; all PDF paint still runs in order.
 #[doc(hidden)]
@@ -725,15 +745,45 @@ pub fn render_margin_text_ink_rasters_on_background(
     background: Option<[f32; 4]>,
     cancelled: impl Fn() -> bool,
 ) -> Result<Option<MarginTextInkMask>> {
+    render_text_ink_mask(
+        doc,
+        page_num,
+        dpi,
+        max_working_bytes,
+        TextInkMaskMode::Margin { background },
+        cancelled,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum TextInkMaskMode {
+    CoveredLayer { minimum_contrast: u8 },
+    Margin { background: Option<[f32; 4]> },
+}
+
+fn render_text_ink_mask(
+    doc: &crate::document::PdfDocument,
+    page_num: usize,
+    dpi: u32,
+    max_working_bytes: usize,
+    mode: TextInkMaskMode,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<MarginTextInkMask>> {
     let render = |without_glyphs: bool, budget: usize| {
         let _scope = crate::extractors::recovery_tally::RecoveryScope::enter(doc.recovery_counts());
         let mut options = RenderOptions::with_dpi(dpi).as_raw();
-        if let Some(background) = background {
+        if let TextInkMaskMode::Margin {
+            background: Some(background),
+        } = mode
+        {
             options.background = Some(background);
         }
         let mut renderer = PageRenderer::new(options);
         if without_glyphs {
-            renderer = renderer.without_text_ink().without_type3_ink();
+            renderer = renderer.without_text_ink();
+            if matches!(mode, TextInkMaskMode::Margin { .. }) {
+                renderer = renderer.without_type3_ink();
+            }
         }
         let budget = page_renderer::PngRenderBudget {
             max_working_bytes: budget,
@@ -755,7 +805,7 @@ pub fn render_margin_text_ink_rasters_on_background(
     let remaining = max_working_bytes
         .checked_sub(drawn.data.capacity())
         .and_then(|bytes| bytes.checked_sub(pixels))
-        .ok_or_else(|| crate::Error::InvalidOperation("margin ink proof exceeds memory budget".to_string()))?;
+        .ok_or_else(|| crate::Error::InvalidOperation("text ink proof exceeds memory budget".to_string()))?;
     let bare = render(true, remaining)?;
     if (drawn.width, drawn.height) != (bare.width, bare.height) || drawn.data.len() != bare.data.len() {
         return Err(crate::Error::InvalidOperation(
@@ -768,7 +818,15 @@ pub fn render_margin_text_ink_rasters_on_background(
         .0
         .iter()
         .zip(bare.data.as_chunks::<4>().0)
-        .map(|(drawn, bare)| u8::from(drawn != bare))
+        .map(|(drawn, bare)| {
+            u8::from(match mode {
+                TextInkMaskMode::CoveredLayer { minimum_contrast } => drawn[..3]
+                    .iter()
+                    .zip(&bare[..3])
+                    .any(|(&drawn, &bare)| drawn.abs_diff(bare) >= minimum_contrast),
+                TextInkMaskMode::Margin { .. } => drawn != bare,
+            })
+        })
         .collect();
     Ok(Some(MarginTextInkMask {
         width: drawn.width,

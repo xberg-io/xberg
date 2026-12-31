@@ -503,6 +503,20 @@ mod ink_ownership {
     ];
 
     #[test]
+    fn covered_layer_proof_distinguishes_yellow_text_from_a_later_cover() {
+        let yellow = pdf_between("1 1 0 rg", "");
+        let covered = pdf_between("1 1 0 rg", "1 g 0 0 612 792 re f");
+        let body = Rect::new(0.0, 0.0, 612.0, 792.0);
+        for (page, expected) in [(yellow, false), (covered, true)] {
+            assert_eq!(native_page_layer_covered(&page, 0, WORKING_BYTES, &|| false), expected);
+            assert_eq!(
+                native_regions_covered(&page, 0, WORKING_BYTES, &|| false, &[body]),
+                [expected]
+            );
+        }
+    }
+
+    #[test]
     fn margin_rows_distinguish_faint_text_from_a_gray_cover() {
         let faint = pdf_between("0.9 g", "");
         let (rows, kept_white) =
