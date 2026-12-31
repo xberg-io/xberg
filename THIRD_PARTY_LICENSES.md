@@ -1810,7 +1810,7 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 ```
 
-Applies to: rmcp 3.17.0
+Applies to: rmcp 3.17.1
 
 ### T-0444c6991eea
 
@@ -2352,7 +2352,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: lru 0.18.5, lru 0.19.2
+Applies to: lru 0.18.5, lru 0.19.3
 
 ### T-0621878e61f0
 
@@ -2855,7 +2855,7 @@ Source: `LICENSE`. Applies to 6 entries.
       of your accepting any such warranty or additional liability.
 ```
 
-Applies to: aws-credential-types 1.4.0, aws-sigv4 1.7.2, aws-smithy-async 1.3.1, aws-smithy-http 0.64.4, aws-smithy-runtime-api 1.23.1, aws-smithy-types 1.10.1
+Applies to: aws-credential-types 1.4.0, aws-sigv4 1.8.0, aws-smithy-async 1.3.1, aws-smithy-http 0.64.4, aws-smithy-runtime-api 1.23.1, aws-smithy-types 1.10.1
 
 ### T-0a5015477f04
 
@@ -7353,7 +7353,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-Applies to: comrak 1.4.0
+Applies to: comrak 1.5.0
 
 ### T-275370a97013
 
@@ -11642,7 +11642,7 @@ Applies to: signal-hook-registry 1.4.9
 
 ### T-5049cf464977
 
-Source: `LICENSE`. Applies to 2 entries.
+Source: `LICENSE`. Applies to 1 entry.
 
 ```text
 Copyright (c) 2019-2021 Tower Contributors
@@ -11672,7 +11672,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: tower-http 0.6.11, tower-http 0.7.1
+Applies to: tower-http 0.7.1
 
 ### T-5087494cf5b5
 
@@ -14135,6 +14135,37 @@ DEALINGS IN THE SOFTWARE.
 
 Applies to: cbc 0.2.1, ctr 0.10.1
 
+### T-647c13153d9c
+
+Source: `LICENSE`. Applies to 1 entry.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015 Julien Cretin
+Copyright (c) 2017 Google Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Applies to: data-encoding 2.12.0
+
 ### T-6485b8ed310d
 
 Source: `LICENSE-MIT`. Applies to 17 entries.
@@ -14167,7 +14198,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: bitflags 2.13.2, getopts 0.2.24, glob 0.3.4, log 0.4.35, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, serde_plain 1.0.2, threadpool 1.8.1
+Applies to: bitflags 2.13.3, getopts 0.2.24, glob 0.3.4, log 0.4.35, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, serde_plain 1.0.2, threadpool 1.8.1
 
 ### T-65f94e99ddaf
 
@@ -16695,7 +16726,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: memchr-n 0.1.10, reqwest 0.13.5
+Applies to: memchr-n 0.1.10, reqwest 0.13.6
 
 ### T-756e3179c691
 
@@ -19939,7 +19970,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: async-compression 0.4.55, compression-codecs 0.4.50, compression-core 0.4.34
+Applies to: async-compression 0.4.57, compression-codecs 0.4.52, compression-core 0.4.34
 
 ### T-898b1ae9821e
 
@@ -22456,7 +22487,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: nom-exif 3.8.2
+Applies to: nom-exif 3.8.3
 
 ### T-9d185ac6703c
 
@@ -22768,7 +22799,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: hyper-util 0.1.22
+Applies to: hyper-util 0.1.23
 
 ### T-9e0dfd2dd417
 
@@ -23726,7 +23757,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: addr2line 0.27.1, ahash 0.8.17, arc-swap 1.9.5, arrayvec 0.7.9, async-compression 0.4.55, atomic 0.5.3, atomic-waker 1.1.2, autocfg 1.5.2, backtrace 0.3.77, base64 0.13.1, base64 0.22.1, base64 0.23.1, bitflags 2.13.2, bstr 1.14.0, bumpalo 3.20.4, bytes-utils 0.1.4, bzip2 0.6.1, camino 1.2.6, cc 1.16.0, cexpr 0.6.0, cfg-if 1.0.5, cmake 0.1.58, compression-codecs 0.4.50, compression-core 0.4.34, console_log 1.1.0, const-random 0.1.20, core-foundation 0.10.1, core-foundation-sys 0.8.7, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, either 1.19.0, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, filetime 0.2.30, find-msvc-tools 0.1.18, flate2 1.2.0, fnv 1.0.7, form_urlencoded 1.2.3, fs2 0.4.3, futures-timer 3.0.4, geo-types 0.7.21, getopts 0.2.24, gimli 0.34.1, glob 0.3.4, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.11, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, itertools 0.13.0, itertools 0.14.0, itertools 0.15.0, itertools 0.16.0, jobserver 0.1.36, jpeg-decoder 0.3.2, js-sys 0.3.108, lazy_static 1.5.1, libz-sys 1.1.33, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, minijinja 3.1.0, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.39.1, object 0.40.0, once_cell 1.21.4, openssl-probe 0.2.2, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkg-config 0.3.34, png 0.18.1, primal-check 0.3.4, prost 0.14.6, psl-types 2.0.11, publicsuffix 2.3.0, rake 0.3.6, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc_version 0.4.1, rustix 1.1.7, rustls 0.23.49, rustls-native-certs 0.8.5, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_plain 1.0.2, serde_with 3.25.0, shellexpand 3.1.2, signal-hook-registry 1.4.9, simd_cesu8 1.2.1, similar 3.3.0, simplecss 0.2.2, skeptic 0.14.2, smallvec 1.16.7, smol_str 0.3.7, socket2 0.5.10, socket2 0.6.7, stable_deref_trait 1.2.1, stacker 0.1.25, string_cache 0.11.0, string_cache_codegen 0.11.2, svgtypes 0.16.2, swift-bridge 0.1.59, symlink 0.1.0, syn 1.0.109, system-configuration 0.8.0, system-configuration-sys 0.6.0, tar 0.4.47, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, threadpool 1.8.1, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, tungstenite 0.30.0, unicase 2.10.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, url 2.5.9, utf16string 0.2.0, uuid 1.30.0, version_check 0.9.5, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.131, wasm-bindgen-futures 0.4.81, wasm-bindgen-macro-support 0.2.131, wasm-bindgen-shared 0.2.131, web-sys 0.3.108, web_atoms 0.3.0, wit-bindgen 0.57.1, xattr 1.7.0
+Applies to: addr2line 0.27.1, ahash 0.8.17, arc-swap 1.9.5, arrayvec 0.7.9, async-compression 0.4.57, atomic 0.5.3, atomic-waker 1.1.2, autocfg 1.5.2, backtrace 0.3.77, base64 0.13.1, base64 0.22.1, base64 0.23.1, bitflags 2.13.3, bstr 1.14.0, bumpalo 3.20.4, bytes-utils 0.1.4, bzip2 0.6.1, camino 1.2.6, cc 1.16.0, cexpr 0.6.0, cfg-if 1.0.5, cmake 0.1.58, compression-codecs 0.4.52, compression-core 0.4.34, console_log 1.1.0, const-random 0.1.20, core-foundation 0.10.1, core-foundation-sys 0.8.7, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, either 1.19.0, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, filetime 0.2.30, find-msvc-tools 0.1.18, flate2 1.2.0, fnv 1.0.7, form_urlencoded 1.2.3, fs2 0.4.3, futures-timer 3.0.4, geo-types 0.7.21, getopts 0.2.24, gimli 0.34.1, glob 0.3.4, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.11, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, itertools 0.13.0, itertools 0.14.0, itertools 0.15.0, itertools 0.16.0, jobserver 0.1.36, jpeg-decoder 0.3.2, js-sys 0.3.108, lazy_static 1.5.1, libz-sys 1.1.33, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, minijinja 3.1.0, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.39.1, object 0.40.0, once_cell 1.21.4, openssl-probe 0.2.2, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkg-config 0.3.34, png 0.18.1, primal-check 0.3.4, prost 0.14.6, psl-types 2.0.11, publicsuffix 2.3.0, rake 0.3.6, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc_version 0.4.1, rustix 1.1.7, rustls 0.23.49, rustls-native-certs 0.8.5, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_plain 1.0.2, serde_with 3.25.0, shellexpand 3.1.2, signal-hook-registry 1.4.9, simd_cesu8 1.2.1, similar 3.3.0, simplecss 0.2.2, skeptic 0.14.2, smallvec 1.16.7, smol_str 0.3.7, socket2 0.5.10, socket2 0.6.7, stable_deref_trait 1.2.1, stacker 0.1.25, string_cache 0.11.0, string_cache_codegen 0.11.2, svgtypes 0.16.2, swift-bridge 0.1.59, symlink 0.1.0, syn 1.0.109, system-configuration 0.8.0, system-configuration-sys 0.6.0, tar 0.4.47, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, threadpool 1.8.1, tract-core 0.23.12, tract-data 0.23.12, tract-hir 0.23.12, tract-linalg 0.23.12, tract-nnef 0.23.12, tract-onnx 0.23.12, tract-onnx-opl 0.23.12, tungstenite 0.30.0, unicase 2.10.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, url 2.5.9, utf16string 0.2.0, uuid 1.30.0, version_check 0.9.5, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.131, wasm-bindgen-futures 0.4.81, wasm-bindgen-macro-support 0.2.131, wasm-bindgen-shared 0.2.131, web-sys 0.3.108, web_atoms 0.3.0, wit-bindgen 0.57.1, xattr 1.7.0
 
 ### T-a65f5d0a945d
 
@@ -25316,7 +25347,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.2.0, crawlberg-robots 2.2.0, dart-sys 4.1.5, encodify 1.0.4, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.2.1, jni 0.22.5, jsonschema-graph 0.68.0, jsonschema-regex 0.68.0, jsonschema-value 0.68.0, liter-llm 3.3.0, lofty 0.26.0, mail-parser 1.1.2, mimalloc 3.7.3, napi 3.18.0, napi-build 2.8.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.11.1, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.12, tree-sitter-language-pack 2.3.0, uuid-rng-internal 1.30.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
+Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.2.0, crawlberg-robots 2.2.0, dart-sys 4.1.5, encodify 1.0.4, ext-php-rs-build 0.2.3, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.3.0, jni 0.22.5, jsonschema-graph 0.68.0, jsonschema-regex 0.68.0, jsonschema-value 0.68.0, liter-llm 3.3.1, lofty 0.26.0, mail-parser 1.1.2, mimalloc 3.7.3, napi 3.18.0, napi-build 2.8.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.11.1, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.12, tree-sitter-language-pack 2.3.0, uuid-rng-internal 1.30.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0
 
 ### T-b1181a40b2a7
 
@@ -27081,37 +27112,6 @@ SOFTWARE.
 
 Applies to: html-escape 0.3.1
 
-### T-b68ad1a3367b
-
-Source: `LICENSE`. Applies to 1 entry.
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2015-2020 Julien Cretin
-Copyright (c) 2017-2020 Google Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-Applies to: data-encoding 2.11.1
-
 ### T-b7c76ff4466a
 
 Source: `LICENSE.md`. Applies to 1 entry.
@@ -28446,7 +28446,7 @@ Applies to: alemat 0.8.0, allo-isolate 0.1.27, candle-core 0.11.1, chromiumoxide
 
 ### T-c76f740d1521
 
-Source: `LICENSE`. Applies to 14 entries.
+Source: `LICENSE`. Applies to 15 entries.
 
 ```text
 Mozilla Public License Version 2.0
@@ -28824,7 +28824,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-Applies to: symphonia 0.6.1, symphonia-bundle-mp3 0.6.1, symphonia-codec-aac 0.6.1, symphonia-codec-adpcm 0.6.1, symphonia-codec-pcm 0.6.1, symphonia-codec-vorbis 0.6.1, symphonia-common 0.6.1, symphonia-core 0.6.1, symphonia-format-isomp4 0.6.1, symphonia-format-mkv 0.6.1, symphonia-format-ogg 0.6.1, symphonia-format-riff 0.6.1, symphonia-metadata 0.6.1, symphonia-opus 0.1.3
+Applies to: symphonia 0.6.1, symphonia-bundle-flac 0.6.1, symphonia-bundle-mp3 0.6.1, symphonia-codec-aac 0.6.1, symphonia-codec-adpcm 0.6.1, symphonia-codec-pcm 0.6.1, symphonia-codec-vorbis 0.6.1, symphonia-common 0.6.1, symphonia-core 0.6.1, symphonia-format-isomp4 0.6.1, symphonia-format-mkv 0.6.1, symphonia-format-ogg 0.6.1, symphonia-format-riff 0.6.1, symphonia-metadata 0.6.1, symphonia-opus 0.1.3
 
 ### T-c7766d2e29f8
 
@@ -30417,7 +30417,7 @@ Source: `LICENSE`. Applies to 29 entries.
    limitations under the License.
 ```
 
-Applies to: `tesseract`, approx 0.5.1, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.9, encoding_rs 0.8.44, heifer 1.11.0, heifer-av1-dec 1.10.0, heifer-core 1.1.0, heifer-hevc-dec 1.11.0, heifer-hevc-enc 1.11.0, heifer-isobmff 1.11.0, kurbo 0.13.2, more-asserts 0.3.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, secrecy 0.10.3, siphasher 1.0.6, sse-stream 0.2.6, static_assertions 1.1.0, tinyvec 1.13.3, ureq-proto 0.7.3, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
+Applies to: `tesseract`, approx 0.5.1, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.9, encoding_rs 0.8.44, heifer 1.12.1, heifer-av1-dec 1.11.0, heifer-core 1.1.0, heifer-hevc-dec 1.12.0, heifer-hevc-enc 1.12.0, heifer-isobmff 1.11.0, kurbo 0.13.2, more-asserts 0.3.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, secrecy 0.10.3, siphasher 1.0.6, sse-stream 0.2.6, static_assertions 1.1.0, tinyvec 1.13.3, ureq-proto 0.7.3, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
 
 ### T-cfdb7491dfa8
 
@@ -30791,7 +30791,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: unhwp 0.28.0
+Applies to: unhwp 0.29.1
 
 ### T-d4fffe07c625
 
@@ -32026,7 +32026,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: reqwest 0.13.5
+Applies to: reqwest 0.13.6
 
 ### T-de701d0618d6
 
@@ -33151,7 +33151,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: heifer-hevc-dec 1.11.0
+Applies to: heifer-hevc-dec 1.12.0
 
 ### T-e7a93b009565
 
@@ -35709,7 +35709,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: heifer 1.11.0, heifer-av1-dec 1.10.0, heifer-core 1.1.0, heifer-hevc-dec 1.11.0, heifer-hevc-enc 1.11.0, heifer-isobmff 1.11.0
+Applies to: heifer 1.12.1, heifer-av1-dec 1.11.0, heifer-core 1.1.0, heifer-hevc-dec 1.12.0, heifer-hevc-enc 1.12.0, heifer-isobmff 1.11.0
 
 ### T-ff3f1cd12af8
 

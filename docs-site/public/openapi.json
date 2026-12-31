@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Xberg API",
-    "description": "High-performance document intelligence API for extracting text, metadata, and structured data from PDFs, Office documents, images, and 136 formats.",
+    "description": "High-performance document intelligence API for extracting text, metadata, and structured data from PDFs, Office documents, images, and 137 formats.",
     "contact": {
       "name": "Xberg",
       "url": "https://xberg.io"

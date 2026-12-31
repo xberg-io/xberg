@@ -81,9 +81,9 @@ const FORMATS_TABLE_FOOTER: &str = "\n];";
 /// trips it.
 const MIN_ENTRIES_WITH_EXTENSIONS: usize = 80;
 
-const EXPECTED_FORMAT_COUNT: usize = 136;
-const EXPECTED_EXTENSION_COUNT: usize = 167;
-const EXPECTED_ALIAS_COUNT: usize = 68;
+const EXPECTED_FORMAT_COUNT: usize = 137;
+const EXPECTED_EXTENSION_COUNT: usize = 168;
+const EXPECTED_ALIAS_COUNT: usize = 69;
 
 const MIME_ONLY_FORMATS: &[&str] = &[
     "text/x-gfm",

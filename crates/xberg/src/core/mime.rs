@@ -1034,6 +1034,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["audio/x-wav"],
     },
     FormatEntry {
+        extensions: &["flac"],
+        mime_type: "audio/flac",
+        aliases: &["audio/x-flac"],
+    },
+    FormatEntry {
         extensions: &["ogg", "oga", "opus"],
         mime_type: "audio/ogg",
         aliases: &["audio/opus", "application/ogg"],

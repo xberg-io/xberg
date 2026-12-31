@@ -538,6 +538,22 @@ mod tests {
 
     #[cfg(feature = "transcription")]
     #[test]
+    fn damaged_flac_returns_within_the_limit() {
+        let bytes = fixture("silence-100ms.flac");
+        let pcm = decode_audio_to_pcm_bounded(&bytes, None, Some(100), None).expect("intact FLAC fixture must decode");
+        assert_eq!(pcm.samples.len(), 1_600);
+
+        for offset in damage_offsets(bytes.len()) {
+            assert_decodes_within_the_limit(&bytes[..offset], &format!("FLAC cut at {offset}"));
+
+            let mut corrupted = bytes.clone();
+            corrupted[offset] ^= 0x55;
+            assert_decodes_within_the_limit(&corrupted, &format!("FLAC corrupted at {offset}"));
+        }
+    }
+
+    #[cfg(feature = "transcription")]
+    #[test]
     fn decoding_stops_when_cancelled() {
         let token = CancellationToken::new();
         token.cancel();

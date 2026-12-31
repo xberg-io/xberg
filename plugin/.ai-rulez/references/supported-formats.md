@@ -1,6 +1,6 @@
 # Supported Formats Reference
 
-Xberg supports 136 formats across 167 unique file extensions and accepts 68 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+The Xberg engine registry lists 137 formats across 168 unique file extensions and accepts 69 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -157,12 +157,12 @@ Xberg supports 136 formats across 167 unique file extensions and accepts 68 comp
 
 ## Audio & Video
 
-| Category         | Extensions                                                        | Capabilities              |
-| ---------------- | ----------------------------------------------------------------- | ------------------------- |
-| Audio            | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription     |
-| MP4 audio track  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                  | Audio-track transcription |
-| MPEG audio track | `.mpeg`, `.mpg`, `.mpe`                                           | Audio-track transcription |
-| WebM audio track | `.webm`                                                           | Audio-track transcription |
+| Category         | Extensions                                                                 | Capabilities                                                 |
+| ---------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Audio            | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription when native transcription is available |
+| MP4 audio track  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v`                                           | Audio-track transcription                                    |
+| MPEG audio track | `.mpeg`, `.mpg`, `.mpe`                                                    | Audio-track transcription                                    |
+| WebM audio track | `.webm`                                                                    | Audio-track transcription                                    |
 
 ## Email & Archives
 
