@@ -51,6 +51,16 @@ impl Output<'_> {
         }
     }
 
+    /// The most that the next `weezl` call may write after `written` bytes of an attempt limited to `max_bytes`.
+    fn next_chunk(&self, written: usize, max_bytes: usize) -> usize {
+        // One byte past the limit tells a stream that ends at the limit from one that goes on. It needs work too. ~keep
+        let chunk = match max_bytes {
+            0 => WEEZL_CHUNK_BYTES,
+            max => WEEZL_CHUNK_BYTES.min(max.saturating_sub(written).saturating_add(1)),
+        };
+        self.work_left.as_deref().map_or(chunk, |&left| chunk.min(left))
+    }
+
     fn charge(&mut self, bytes: usize) {
         if let Some(left) = self.work_left.as_deref_mut() {
             *left = left.saturating_sub(bytes);
@@ -159,20 +169,15 @@ fn decode_lzw_weezl(input: &[u8], out: &mut Output<'_>, early_change: bool, comp
     let mut remaining = input;
 
     loop {
-        // One byte past the limit tells a stream that ends at the limit from one that goes on. ~keep
-        let chunk_len = if max_output_bytes > 0 {
-            chunk
-                .len()
-                .min(max_output_bytes.saturating_sub(output.len()).saturating_add(1))
-        } else {
-            chunk.len()
-        };
+        let chunk_len = out.next_chunk(output.len(), max_output_bytes);
         let result = decoder.decode_bytes(remaining, &mut chunk[..chunk_len]);
-        if let Err(err) = check_output_cap("LZWDecode", output.len() + result.consumed_out, max_output_bytes) {
-            out.charge(max_output_bytes - output.len());
+        out.charge(result.consumed_out);
+        // With no work left the call writes nothing. It still reads an end-of-data code, and stalls on data. ~keep
+        let refused = usize::from(chunk_len == 0 && matches!(result.status, Ok(LzwStatus::NoProgress)));
+        let size = output.len() + result.consumed_out + refused;
+        if let Err(err) = check_output_cap("LZWDecode", size, max_output_bytes) {
             return WeezlAttempt::CapExceeded(err);
         }
-        out.charge(result.consumed_out);
         output.extend_from_slice(&chunk[..result.consumed_out]);
         remaining = &remaining[result.consumed_in..];
 
@@ -612,7 +617,7 @@ mod tests {
         }
     }
 
-    /// The first attempt stops at the size limit and the late-change one fails or stops there too. Both share the work.
+    /// Both attempts stop one byte past the size limit, and both take what they wrote from the work.
     #[test]
     fn each_attempt_takes_its_output_from_the_work() {
         let encoded = LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
@@ -620,7 +625,7 @@ mod tests {
             .unwrap();
         let mut left = 100_000;
         assert!(decode_within_work(&encoded, 1_000, false, &mut left).is_err());
-        assert!((98_000..99_000).contains(&left), "{left}");
+        assert_eq!(left, 100_000 - 2 * 1_001);
 
         // The first attempt takes all that is left, so no other one starts. ~keep
         let mut left = 1;
@@ -630,6 +635,47 @@ mod tests {
             "{refused:?}"
         );
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn the_byte_past_the_limit_is_taken_from_the_work() {
+        let encoded = LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
+            .encode(&b"AB".repeat(5_000))
+            .unwrap();
+        for (max_bytes, work, expected_left) in [(1_000, 5_000, 3_999), (1_000, 1_000, 0), (0, 1, 0), (1, 1, 0)] {
+            let mut left = work;
+            let mut out = Output {
+                max_bytes,
+                work_left: Some(&mut left),
+            };
+            let attempt = decode_lzw_weezl(&encoded, &mut out, true, false);
+            assert!(matches!(attempt, WeezlAttempt::CapExceeded(_)), "{max_bytes} {work}");
+            assert_eq!(left, expected_left, "{max_bytes} {work}");
+        }
+
+        // The first attempt takes 1,001 bytes, and the retry gets the one byte that is left. ~keep
+        let mut left = 1_002;
+        assert!(decode_within_work(&encoded, 1_000, false, &mut left).is_err());
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn no_chunk_is_longer_than_the_work_that_is_left() {
+        for (work, written, max_bytes, expected) in [
+            (1, 0, 1, 1),
+            (0, 1, 1, 0),
+            (1, 1_000, 1_000, 1),
+            (500, 999, 1_000, 2),
+            (100_000, 0, 50_000, WEEZL_CHUNK_BYTES),
+        ] {
+            let mut left = work;
+            let out = Output {
+                max_bytes,
+                work_left: Some(&mut left),
+            };
+            assert_eq!(out.next_chunk(written, max_bytes), expected, "{work} {written}");
+        }
+        assert_eq!(Output::up_to(10).next_chunk(10, 10), 1);
     }
 
     #[test]
