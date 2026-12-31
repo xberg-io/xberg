@@ -32,6 +32,7 @@ pub(crate) mod closed_box;
 mod definition_grid;
 pub(super) mod fractions;
 mod leading_titles;
+mod nested_candidates;
 mod open_columns;
 mod pass_bounds;
 mod repair_index;
@@ -53,6 +54,7 @@ pub(crate) struct NativeTable {
     pub scripts: Option<scripts::TableScripts>,
     pub complete_leading_header: bool,
     pub source_members: Option<source_members::TableSources>,
+    cell_positions: Option<nested_candidates::CellPositions>,
     /// A closed box formed a cell of the table. ~keep
     pub closed_box: bool,
 }
@@ -83,11 +85,12 @@ pub(crate) fn append_bordered_tables(strict: &mut Vec<NativeTable>, bordered: Ve
         .iter()
         .filter_map(|entry| table_region_key(&entry.table))
         .collect();
-    strict.extend(
-        bordered
-            .into_iter()
-            .filter(|entry| table_region_key(&entry.table).is_none_or(|region| !strict_regions.contains(&region))),
-    );
+    let bordered: Vec<_> = bordered
+        .into_iter()
+        .filter(|entry| table_region_key(&entry.table).is_none_or(|region| !strict_regions.contains(&region)))
+        .collect();
+    nested_candidates::remove_covered_strict_tables(strict, &bordered);
+    strict.extend(bordered);
 }
 
 /// Cap on candidate vertical bands per page, and on corridor splits per page. Real tables fit
@@ -533,6 +536,7 @@ fn append_tagged_tables(
             grid,
             scripts: None,
             source_members: None,
+            cell_positions: None,
             closed_box: false,
         });
     }
@@ -562,6 +566,7 @@ fn append_page_tables(
         source_spans: sources.spans,
         owned_regions,
         capture_members: extracted.len() <= source_members::MAX_CAPTURE_TABLES,
+        first_page_table: tables.len(),
         repairs: std::cell::OnceCell::new(),
     };
     for extracted_table in extracted {
@@ -592,6 +597,7 @@ struct PageTableContext<'a> {
     /// Regions whose tables a later pass discards, so converting them is wasted.
     owned_regions: &'a HashSet<TableRegionKey>,
     capture_members: bool,
+    first_page_table: usize,
     repairs: std::cell::OnceCell<RepairIndex<'a>>,
 }
 
@@ -642,10 +648,15 @@ fn append_extracted_table(
         bounding_box,
         ..Default::default()
     };
+    let capture_positions =
+        context.capture_members && tables.len() - context.first_page_table < source_members::MAX_CAPTURE_TABLES;
     tables.push(NativeTable {
         closed_box: extracted_table.closed_box,
         scripts: scripts::capture(&extracted_table, &table.cells, context.source_spans),
         complete_leading_header: complete_leading_header(&extracted_table),
+        cell_positions: capture_positions
+            .then(|| nested_candidates::cell_positions(&extracted_table, &table.cells))
+            .flatten(),
         source_members: context
             .capture_members
             .then(|| {
