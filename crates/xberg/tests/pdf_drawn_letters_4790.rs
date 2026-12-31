@@ -141,3 +141,50 @@ async fn guard_the_text_of_a_small_picture_is_there_once() {
         ],
     );
 }
+
+const POLARITY_TEXT: [&str; 5] = [
+    "Quarterly notice",
+    "The members met at seven and approved the minutes",
+    "of the previous meeting without any correction",
+    "The pump house needs a new valve before winter",
+    "Two bids came in and both were above the estimate",
+];
+
+#[tokio::test]
+async fn drawn_text_beside_more_opposite_polarity_decoration_is_read() {
+    for (name, pdf) in [
+        (
+            "letters only",
+            include_bytes!("fixtures/ocr/drawn_polarity_5751/letters.pdf").as_slice(),
+        ),
+        (
+            "letters and decoration",
+            include_bytes!("fixtures/ocr/drawn_polarity_5751/letters-and-decoration.pdf"),
+        ),
+    ] {
+        let (text, method) = read_with(pdf, None).await;
+        assert!(
+            method.is_some_and(ExtractionMethod::used_ocr),
+            "{name} must enter Auto OCR, got {method:?}"
+        );
+        assert_in_order(&text, &POLARITY_TEXT);
+    }
+}
+
+#[tokio::test]
+async fn decoration_and_two_text_rows_per_polarity_stay_native() {
+    for (name, pdf) in [
+        (
+            "decoration only",
+            include_bytes!("fixtures/ocr/drawn_polarity_5751/decoration.pdf").as_slice(),
+        ),
+        (
+            "two dark and two light text rows",
+            include_bytes!("fixtures/ocr/drawn_polarity_5751/split-polarity.pdf"),
+        ),
+    ] {
+        let (text, method) = read_with(pdf, None).await;
+        assert_eq!(method, Some(ExtractionMethod::Native), "{name}");
+        assert_eq!(text.trim(), POLARITY_TEXT[0], "{name}");
+    }
+}
