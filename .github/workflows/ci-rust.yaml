@@ -1,59 +1,161 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  exact-alef-verification:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/cloud-format-alef-receipts' &&
+          github.event_name == 'workflow_dispatch' }}
+    name: ${{ matrix.label }} exact Alef verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: iWork-6095
+            head: 8fe36da2ecfd558726e38530ac606ad30361e38c
+            tree: 046ca5905eaf1be2ea1e75f37e8ca149629e8b3c
+            config: 2b874b6ae2771f58f9f2fb86d44d1fc04a3e98b54162a554512c4bff5d236001
+            sources: 0eee4e2666b246d9985532c89bcd3965b420a4a3bbcd23bfdd6bde2a95aa0da0
+            record: 6452c6a86008f1a6afd81a1d40c5fa55fb9d6cac3ceebdbb20951b6bd6636b6a
+          - label: OneNote-6100
+            head: 99a4f0b7c8a124e53b39355ccf1c0ad6beeea31a
+            tree: fbe5491ed84013a60bf0f3e6cbffe32110012710
+            config: 6be9233321b9e015895eb8a6953be1de18a2cee6a16627d0f5884d143f525042
+            sources: ae75c735d650363ed86da504042746ee1d79a492f02917fe6961cd5cc05949c2
+            record: b7f28da4e8c20687c71dfd9bb4ad0b74dedf2588cd9c4ce032f23377684c7682
+    env:
+      POLY_TRUST: "1"
+      NO_COLOR: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify launcher provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=c449b8cbbb9c62c516792b9f267932f18e22821c
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $base"
+          test "$(git rev-parse "$base^{tree}")" = 046afc1a44e68df734247a558c734f98820b3fbb
+          test "$(git diff --name-only "$base" HEAD)" = .github/workflows/ci-rust.yaml
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.head }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Require exact candidate and generation inputs
+        shell: bash
+        working-directory: candidate
+        env:
+          HEAD_SHA: ${{ matrix.head }}
+          TREE_SHA: ${{ matrix.tree }}
+          CONFIG_SHA: ${{ matrix.config }}
+          SOURCES_SHA: ${{ matrix.sources }}
+          GENERATION_RECORD: ${{ matrix.record }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE_SHA"
+          test "$(git rev-parse HEAD:mise.lock)" = 9d9b959f71e0a96fee8ece2237e96ba06c710107
+          git ls-files --error-unmatch .alef-generation.toml
+          python3 - <<'PYCODE'
+          import hashlib
+          import os
+          import tomllib
+          from pathlib import Path
+
+          raw_config = Path("alef.toml").read_bytes()
+          config = tomllib.loads(raw_config.decode())
+          config_hash = hashlib.sha256(raw_config).hexdigest()
+          if config_hash != os.environ["CONFIG_SHA"]:
+              raise SystemExit("Unexpected Alef config digest")
+          crate, = config["crates"]
+          sources = crate["sources"]
+          if config["workspace"]["alef_version"] != "1.2.0" or crate["name"] != "xberg" or len(set(sources)) != len(sources) or len(sources) != 72:
+              raise SystemExit("Unexpected Alef version, crate or direct-source count")
+          source_hash = hashlib.sha256()
+          for path in sorted(sources):
+              source_hash.update(path.encode() + b"\0" + hashlib.sha256(Path(path).read_bytes()).digest())
+          if source_hash.hexdigest() != os.environ["SOURCES_SHA"]:
+              raise SystemExit("Unexpected Alef source bundle digest")
+          with Path(".alef-generation.toml").open("rb") as file:
+              records = tomllib.load(file)["crates"]
+          if records != {"xberg": os.environ["GENERATION_RECORD"]}:
+              raise SystemExit("Unexpected recorded xberg generation fingerprint")
+          print(f"direct_sources={len(sources)} config_sha256={config_hash} sources_sha256={source_hash.hexdigest()}")
+          PYCODE
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          components: rust-src, rustfmt, clippy
+          use-sccache: "false"
+          disable-cache: "true"
+          install-llvm-cov: "false"
+
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          working-directory: candidate
+          tools: java github:polylint/polylint github:xberg-io/alef
+
+      - name: Install Java formatter chain
+        env:
+          GOOGLE_JAVA_FORMAT_VERSION: "1.36.1"
+          GOOGLE_JAVA_FORMAT_SHA256: "25b400f003089d23cc5320cdaf1a16cabee19b8aa3434d0ff021b3d9f42154b4"
+          CLANG_FORMAT_VERSION: "23.1.1"
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/google-java-format"
+          mkdir -p "$install_dir/bin"
+          jar="$install_dir/google-java-format-${GOOGLE_JAVA_FORMAT_VERSION}-all-deps.jar"
+          curl --fail --location --silent --show-error \
+            "https://github.com/google/google-java-format/releases/download/v${GOOGLE_JAVA_FORMAT_VERSION}/google-java-format-${GOOGLE_JAVA_FORMAT_VERSION}-all-deps.jar" \
+            --output "$jar"
+          echo "${GOOGLE_JAVA_FORMAT_SHA256}  ${jar}" | sha256sum --check --strict
+          printf '#!/usr/bin/env bash\nexec java -jar %q "$@"\n' "$jar" >"$install_dir/bin/google-java-format"
+          chmod +x "$install_dir/bin/google-java-format"
+          echo "$install_dir/bin" >>"$GITHUB_PATH"
+          "$install_dir/bin/google-java-format" --version
+          clang_venv="$RUNNER_TEMP/clang-format"
+          python3 -m venv "$clang_venv"
+          "$clang_venv/bin/pip" install \
+            --disable-pip-version-check \
+            --no-cache-dir \
+            --no-deps \
+            --only-binary=:all: \
+            "clang-format==${CLANG_FORMAT_VERSION}"
+          echo "$clang_venv/bin" >>"$GITHUB_PATH"
+          "$clang_venv/bin/clang-format" --version
+
+      - name: Verify the recorded managed surface
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          version="$(alef --version)"
+          first_line="${version%%$'\n'*}"
+          test "$first_line" = "alef 1.2.0"
+          printf '%s\n' "$first_line"
+          log="$(mktemp "$RUNNER_TEMP/alef-verify.XXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          status=0
+          alef verify > "$log" 2>&1 || status=$?
+          printf 'alef_verify_exit=%d\n' "$status"
+          grep -E '^Verify coverage \(what this run examined\):$|^  managed surface: [0-9]+ path\(s\)|^    [0-9]+ content-verified \(' "$log" || true
+          test "$status" -eq 0
+          test "$(grep -Fxc 'Verify coverage (what this run examined):' "$log")" -eq 1
+          test "$(grep -Ec '^  managed surface: [1-9][0-9]* path\(s\)' "$log")" -eq 1
+          test "$(grep -Ec '^    [1-9][0-9]* content-verified \(' "$log")" -eq 1
+          git diff --exit-code HEAD --
+          test -z "$(git status --porcelain --untracked-files=normal)"
