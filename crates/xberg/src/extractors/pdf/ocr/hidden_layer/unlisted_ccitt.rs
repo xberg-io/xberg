@@ -93,9 +93,8 @@ impl<'a> Search<'a> {
                 .unwrap_or_else(|| Arc::new(Object::Null)),
             owner: Some(PAGE),
         };
-        // The document keeps the content of a page and decodes it under its own limits, which the work that is left
-        // does not lower: the page is read in any case. So the search pays for its scan alone, and as much for content
-        // that was not decoded before. ~keep
+        // The work of the search bounds this scan and the decode of the streams that `open` reads. It does not bound the
+        // load of the page content, which the document does on its own path. ~keep
         let content = self.doc.get_page_content_shared(index).ok()?;
         self.spend(content.len())?;
         let names = self.names_in(&content)?;
