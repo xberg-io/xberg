@@ -967,8 +967,10 @@ pdf/pdfa_033.pdf	llœ	1	0	musical notation glyphs are now joined into one token:
 pdf/pdfa_033.pdf	œ	77	59	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/pdfa_033.pdf	œœ	1	0	musical notation glyphs are now joined into one token: œ J is now œJ
 pdf/regression_pages/arxiv-2302.00681v1-p3.pdf	10	6	0	a figure axis tick 10^0 is printed as 100: superscripts and subscripts join their base in plain output
+pdf/regression_pages/arxiv-2403.00970v1-p3.pdf	Z	7	0	TeX integral glyphs now read as integral signs instead of the slot letter Z
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	2B0	4	3	equation (33) is a formula block and writes the subscript as 2B_{0}
 pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Q0	13	10	equation (33) is a formula block and writes the subscript as Q_{0}
+pdf/regression_pages/arxiv-2403.02507v1-p3.pdf	Z	2	0	TeX integral glyphs now read as integral signs instead of the slot letter Z
 pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	J	3	0	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
 pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	n	20	17	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
 pdf/regression_pages/arxiv-2403.02894v1-p2.pdf	β	4	1	formula subscripts and function names stay attached to their base: J 2 is now J2, β n is now βn, βn sin is now βnsin
