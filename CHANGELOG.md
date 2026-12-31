@@ -798,6 +798,7 @@ The [migration guide](https://docs.xberg.io/migration/from-xberg-v1/) shows the 
 
 - **pptx:** numeric chart value caches with no point records contribute no separators to slide text. Category slots and blank positions in populated series are preserved.
 - **ocr:** Healthy scan retries attach list markers without reordering body words. Cached Tesseract reads use a new schema so earlier retries do not hide the fix. (#5740)
+- **formats:** prefer detected plain text when a binary filename extension is misleading. Keep filename hints for text formats such as CSV and Markdown. (#5731)
 - **python:** the Linux wheels carry each bundled native library once. They also shipped ONNX Runtime and the other
   bundled libraries a second time in a `xberg.libs/` directory that nothing loaded, 47 MB of the unpacked 1.5.5
   x86_64 wheel; removing it makes that wheel 18 MB smaller to download.
