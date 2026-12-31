@@ -5724,9 +5724,13 @@ pub(super) fn fill_unstructured_ocr_pages(
 
 #[cfg(feature = "ocr-pipeline")]
 pub(super) fn ocr_paragraphs_already_structured(paragraphs: &[crate::pdf::structure::types::PdfParagraph]) -> bool {
-    paragraphs
-        .iter()
-        .any(|paragraph| paragraph.heading_level.is_some() || paragraph.is_list_item)
+    use crate::pdf::structure::types::LayoutHintClass;
+
+    paragraphs.iter().any(|paragraph| {
+        paragraph.heading_level.is_some()
+            || paragraph.is_list_item
+            || (paragraph.is_formula && paragraph.layout_class == Some(LayoutHintClass::Formula))
+    })
 }
 
 /// Run the document-global heading/list heuristic
@@ -5745,7 +5749,7 @@ pub(super) fn ocr_paragraphs_already_structured(paragraphs: &[crate::pdf::struct
 ///   byte-identical to before this heuristic existed. The heuristic only ever changes
 ///   `heading_level` / `is_list_item`, which downstream assembly turns into different
 ///   `ElementKind`s -- never touched for `Plain`.
-/// - Any paragraph already carries a `heading_level` or `is_list_item` set by ML
+/// - A paragraph already carries a heading, list item, or display formula from
 ///   layout detection (`ocr_doc_to_layout_paragraphs`). That path already recovers
 ///   structure (measured 13/12/13 headings on the reference fixture); re-deriving
 ///   structure from bare segments would discard that classification, not add to it.

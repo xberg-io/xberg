@@ -1632,6 +1632,41 @@ fn heuristically_restructured_ocr_pages_skips_when_already_layout_classified() {
 
 #[cfg(feature = "ocr-pipeline")]
 #[test]
+fn heuristically_restructured_ocr_pages_keep_layout_owned_display_math() {
+    use crate::pdf::structure::types::LayoutHintClass;
+    use crate::types::internal::ElementKind;
+
+    let mut pages = heading_and_list_ocr_pages();
+    let config = ExtractionConfig {
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ..Default::default()
+    };
+    pages[0][0].is_formula = true;
+    assert!(heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &config).is_some());
+
+    pages[0][0].layout_class = Some(LayoutHintClass::Formula);
+    assert!(heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &config).is_none());
+
+    let filtered = ExtractionConfig {
+        content_filter: Some(crate::core::config::ContentFilterConfig {
+            strip_repeating_text: true,
+            ..Default::default()
+        }),
+        ..config
+    };
+    let kept = heuristically_restructured_ocr_pages(&pages, &[1000.0, 1000.0], &[], &filtered)
+        .expect("an explicit furniture filter still assembles the classified paragraphs");
+    assert_eq!(
+        kept.elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Formula))
+            .count(),
+        1,
+    );
+}
+
+#[cfg(feature = "ocr-pipeline")]
+#[test]
 fn heuristically_restructured_ocr_pages_filters_already_classified_pages_when_requested() {
     let mut pages = heading_and_list_ocr_pages();
     pages[0][0].heading_level = Some(1);
