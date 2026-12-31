@@ -84,14 +84,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           submodules: recursive
 
       - name: Verify the exact current and historical proof sources
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$BASELINE"
+          test "$(git rev-parse HEAD^)" = af108e3b61dd34b98fe9cc09d86021ece1c4fb6e
+          test "$(git rev-parse HEAD^^)" = "$BASELINE"
           diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml "$CAPTION_TEST_FILE" scripts/ci/rust/compare-docling-caption-prefixes.py) \
             <(git diff --name-only HEAD^ HEAD)
           git fetch --no-tags --depth=1 origin "$HISTORICAL"
@@ -166,6 +167,7 @@ jobs:
               /^running [0-9]+ tests?$/ ||
               /^test result: (ok|FAILED)\./ ||
               /^caption route=(page_nine|cache_parity) / ||
+              /^caption cache_probe mode=(off|cold|warm) / ||
               /^thread .* panicked at / ||
               /^error(\[E[0-9]+\])?:/
             ' "$log"

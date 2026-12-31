@@ -247,11 +247,65 @@ async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
         ));
         serde_json::to_value((&document.content, &document.tables, &document.pages, &document.document)).unwrap()
     };
-    trace.assert_identical_cold_warm_and_off(read).await;
+    let cache_dir =
+        std::path::PathBuf::from(std::env::var_os("XBERG_CACHE_DIR").expect("private cache directory")).join("ocr");
+    let mut baseline = None;
+    let mut observations = Vec::new();
+    for (mode, use_cache) in [("off", false), ("cold", true), ("warm", true)] {
+        let output = read(use_cache).await;
+        let control = baseline.get_or_insert_with(|| output.clone());
+        let snapshot = output.as_array().expect("four output fields");
+        let control = control.as_array().expect("four baseline fields");
+        let field_matches: Vec<_> = snapshot
+            .iter()
+            .zip(control)
+            .map(|(field, original)| field == original)
+            .collect();
+        let lookups = trace.take_lookups();
+        let hits = lookups.iter().filter(|&&hit| hit).count();
+        let misses = lookups.len() - hits;
+        let cache_entries = count_ocr_cache_entries(&cache_dir);
+        eprintln!(
+            "\ncaption cache_probe mode={mode} hits={hits} misses={misses} entries={cache_entries} captures={} fields_match={field_matches:?}",
+            trace.take_region_captures(),
+        );
+        observations.push((hits, misses, field_matches));
+    }
+    let [
+        (off_hits, off_misses, off_fields),
+        (_, cold_misses, cold_fields),
+        (warm_hits, warm_misses, warm_fields),
+    ] = observations.as_slice()
+    else {
+        panic!("the three cache modes must each run");
+    };
+    for fields in [off_fields, cold_fields, warm_fields] {
+        assert_eq!(
+            *fields, [true; 4],
+            "content, tables, pages and document structure must match"
+        );
+    }
+    assert_eq!((*off_hits, *off_misses), (0, 0), "off must perform no OCR cache lookup");
+    assert!(*cold_misses > 0, "cold must miss at least one OCR cache entry");
+    assert!(
+        *warm_hits > 0 && *warm_misses == 0,
+        "warm must answer every OCR lookup from cache"
+    );
     let verdicts = verdicts.into_inner();
     eprintln!(
         "\ncaption route=cache_parity reads={} modes=[off,cold,warm]",
         verdicts.len()
     );
     assert_eq!(verdicts, [(false, true), (true, true), (true, true)]);
+}
+
+fn count_ocr_cache_entries(cache_dir: &std::path::Path) -> usize {
+    match std::fs::read_dir(cache_dir) {
+        Ok(entries) => entries
+            .map(|entry| entry.expect("read private OCR cache entry"))
+            .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "msgpack"))
+            .count(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(_) => panic!("read private OCR cache directory"),
+    }
 }
