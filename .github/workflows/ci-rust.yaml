@@ -57,3 +57,70 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  pdf-column-receipt-green:
+    name: Exact GREEN receipts for PDF OCR column ordering
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5856-column-selected-receipt-green'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          submodules: recursive
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-pdf-reconciliation-red-linux
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Setup mise
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      - name: Require each exact column test to pass
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD^)" = 98fa7cf78d932041cfa1b8904488d31975af9607
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+
+          features=pdf,ocr,layout-detection,tokio-runtime,bundle-tessdata-eng
+          args=(test --locked -p xberg --no-default-features --features "$features" --lib)
+          column=extractors::pdf::ocr::column_retry
+          passed=0
+          prove() {
+            local selector="$1"
+            local log="$RUNNER_TEMP/${selector##*::}.log"
+            cargo "${args[@]}" "$selector" -- --exact 2>&1 | tee "$log"
+            grep -Fx 'running 1 test' "$log"
+            grep -Fx "test $selector ... ok" "$log"
+            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+            passed=$((passed + 1))
+          }
+
+          prove "$column::tests::column_retry_uses_the_native_receipt_and_keeps_legacy_float_dimensions"
+          prove "$column::tests::the_automatic_read_turns_the_raster_only_for_a_turned_baseline"
+          prove "$column::tests::column_retry_uses_the_native_baseline_receipt_before_public_mode_and_size"
+          prove "$column::tests::the_automatic_column_read_uses_the_native_baseline_rotation"
+          prove "$column::tests::a_page_read_sideways_comes_out_in_column_order"
+          prove "$column::ordering::tests::binds_primary_lines_before_grouping_and_leaves_the_header_in_place"
+          prove "$column::ordering::tests::reorders_only_between_structure_barriers"
+          prove "$column::ordering::tests::duplicate_order_witnesses_are_barriers"
+
+          test "$passed" -eq 8
+          echo "::notice::All $passed exact PDF OCR column tests passed."
