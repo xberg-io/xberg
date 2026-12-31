@@ -4854,19 +4854,46 @@ mod tests {
         );
     }
 
-    #[test]
-    fn scan_word_rebuild_separates_tight_decimal_cells_in_a_proven_grid() {
+    fn tight_slanted_scan_grid_spans() -> Vec<TextSpan> {
         let mut spans = slanted_scan_grid_spans();
         for row in spans.chunks_exact_mut(6) {
             // Leave a 1 pt gap, below the ordinary 1.5 pt number-fragment threshold.
             row[2].bbox.width = row[3].bbox.x - row[2].bbox.x - 1.0;
         }
+        spans
+    }
+
+    #[test]
+    fn scan_word_rebuild_separates_tight_decimal_cells_in_a_proven_grid() {
+        let spans = tight_slanted_scan_grid_spans();
         let mut in_x_order: Vec<_> = spans.iter().collect();
         in_x_order.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
         assert!(scan_grid_rows::repair_word_rows(&in_x_order).is_some());
         assert_eq!(
             scan_layer_text(&spans),
             "Upper Valve 11.5 21.5 31.5 41.5\nMiddle Valve 12.5 22.5 32.5 42.5\nLower Valve 13.5 23.5 33.5 43.5"
+        );
+    }
+
+    #[test]
+    fn scan_word_rebuild_separates_tight_cells_with_whitespace_outside_the_decimal_seam() {
+        let mut spans = tight_slanted_scan_grid_spans();
+        spans[2].text.insert_str(0, "  ");
+        spans[3].text.push_str("  ");
+        assert_eq!(
+            scan_layer_text(&spans),
+            "Upper Valve  11.5 21.5  31.5 41.5\nMiddle Valve 12.5 22.5 32.5 42.5\nLower Valve 13.5 23.5 33.5 43.5"
+        );
+    }
+
+    #[test]
+    fn scan_word_rebuild_preserves_existing_whitespace_at_the_decimal_seam() {
+        let mut spans = tight_slanted_scan_grid_spans();
+        spans[2].text.push(' ');
+        spans[3].text.insert(0, ' ');
+        assert_eq!(
+            scan_layer_text(&spans),
+            "Upper Valve 11.5  21.5 31.5 41.5\nMiddle Valve 12.5 22.5 32.5 42.5\nLower Valve 13.5 23.5 33.5 43.5"
         );
     }
 
