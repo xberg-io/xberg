@@ -2,7 +2,8 @@
 //!
 //! The plan reserves memory for what the decoder does not charge to its own budget. Each file here
 //! stresses one such part. It is decoded with the smallest budget that it needs, and rejected with
-//! smaller ones, so the measured peaks show whether the reserve is large enough.
+//! smaller ones, and parsed when cut short, so the measured peaks show whether the reserve is large
+//! enough.
 //!
 //! The binary has its own counting global allocator, so it runs as one test: other tests in the
 //! same process would add their allocations to the measurement.
@@ -168,6 +169,14 @@ fn many_references(references: usize) -> Vec<u8> {
     bytes
 }
 
+/// A page, then a header that ends right after its references. The decoder ignores such a tail.
+fn cut_off_references(references: usize) -> Vec<u8> {
+    let mut bytes = many_references(references);
+    // The page association and the data length.
+    bytes.truncate(bytes.len() - 5);
+    bytes
+}
+
 /// A Huffman-coded symbol dictionary with no new symbols that exports all `symbols` it refers to.
 fn exporting_dictionary(symbols: u32) -> Vec<u8> {
     let mut data = vec![0x00, 0x01];
@@ -251,6 +260,7 @@ fn the_plan_covers_what_the_decoder_allocates() {
         ("headers first", many_segments_with_headers_first(60_000)),
         ("many pages", many_pages(255)),
         ("many references", many_references(1_000_000)),
+        ("cut-off references", cut_off_references(1_000_000)),
         ("repeated exports", repeated_exports(two_lines)),
         ("custom table", custom_table(200_000)),
         ("alternating MMR line", alternating_mmr_line(200_000)),
@@ -272,6 +282,16 @@ fn the_plan_covers_what_the_decoder_allocates() {
                 "{name}: parser {parser} of {}, decoding {decoding} of {planned}",
                 plan.parser_bytes
             ));
+        }
+
+        // The parser allocates before it finds that a file is cut off. ~keep
+        let ends = (1..=16).chain((1..16).map(|part| bytes.len() * part / 16));
+        for cut in ends.map(|end| &bytes[..bytes.len().saturating_sub(end)]) {
+            let planned = Jbig2MemoryPlan::for_first_page(cut).parser_bytes;
+            let (_, parser) = measured(|| File::new(cut, &DecodeSettings::default()).map(drop));
+            if parser > planned {
+                failures.push(format!("{name}: cut to {}, parser {parser} of {planned}", cut.len()));
+            }
         }
 
         // The decoder may reserve memory before it finds that the budget is too small. ~keep

@@ -66,7 +66,8 @@ impl Jbig2MemoryPlan {
         let mut segments = 0u64;
         let mut references = 0u64;
         let mut first: Option<(u32, u32)> = None;
-        for segment in Segments::new(bytes) {
+        let mut walk = Segments::new(bytes);
+        for segment in walk.by_ref() {
             segments += 1;
             references += segment.references;
             // The decoder sorts by segment number, then takes pages in the order they appear.
@@ -74,6 +75,7 @@ impl Jbig2MemoryPlan {
                 first = Some((segment.number, segment.page));
             }
         }
+        references += walk.cut_off_references();
         let first_page = first.map(|(_, page)| page);
         let decoded = || Segments::new(bytes).filter(|segment| segment.page == 0 || Some(segment.page) == first_page);
 
@@ -254,6 +256,15 @@ impl<'a> Segments<'a> {
             done: false,
         }
     }
+
+    /// The references of a header that is cut off after them, once the walk has stopped there. The
+    /// parser lists them before it misses the rest of the header.
+    fn cut_off_references(&self) -> u64 {
+        if self.done {
+            return 0;
+        }
+        read_references(self.bytes, self.header_at).map_or(0, |(references, _)| references)
+    }
 }
 
 impl<'a> Iterator for Segments<'a> {
@@ -297,19 +308,20 @@ impl<'a> Iterator for Segments<'a> {
     }
 }
 
-fn read_header(bytes: &[u8], at: usize) -> Option<Header> {
-    let read_u32 = |at: usize| -> Option<u32> {
-        let raw = bytes.get(at..at.checked_add(4)?)?;
-        Some(u32::from_be_bytes(raw.try_into().ok()?))
-    };
-    let number = read_u32(at)?;
-    let flags = *bytes.get(at + 4)?;
+fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    let raw = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_be_bytes(raw.try_into().ok()?))
+}
+
+/// How many segments the header at `at` refers to, and where that list ends, if all of it is there.
+fn read_references(bytes: &[u8], at: usize) -> Option<(u64, usize)> {
+    let number = read_u32(bytes, at)?;
     let count = *bytes.get(at + 5)?;
     let mut end = at + 6;
     let references = match count >> 5 {
         5 | 6 => return None,
         7 => {
-            let long = read_u32(at + 5)? & 0x1FFF_FFFF;
+            let long = read_u32(bytes, at + 5)? & 0x1FFF_FFFF;
             end = end.checked_add(3 + (long as usize + 1).div_ceil(8))?;
             long
         }
@@ -321,8 +333,15 @@ fn read_header(bytes: &[u8], at: usize) -> Option<Header> {
         _ => 4,
     };
     end = end.checked_add((references as usize).checked_mul(number_size)?)?;
+    (end <= bytes.len()).then_some((u64::from(references), end))
+}
+
+fn read_header(bytes: &[u8], at: usize) -> Option<Header> {
+    let (references, mut end) = read_references(bytes, at)?;
+    let number = read_u32(bytes, at)?;
+    let flags = *bytes.get(at + 4)?;
     let page = if flags & 0x40 != 0 {
-        let page = read_u32(end)?;
+        let page = read_u32(bytes, end)?;
         end += 4;
         page
     } else {
@@ -330,12 +349,12 @@ fn read_header(bytes: &[u8], at: usize) -> Option<Header> {
         end += 1;
         u32::from(page)
     };
-    let data_length = read_u32(end)?;
+    let data_length = read_u32(bytes, end)?;
     Some(Header {
         number,
         kind: flags & 0x3F,
         page,
-        references: u64::from(references),
+        references,
         data_length,
         end: end + 4,
     })
