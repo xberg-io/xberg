@@ -223,6 +223,11 @@ impl PageBoxPt {
         }
     }
 
+    /// The lower left corner of the box in PDF user space.
+    pub(super) fn corner(&self) -> (f32, f32) {
+        (self.llx.min(self.urx), self.lly.min(self.ury))
+    }
+
     pub(super) fn width(&self) -> f32 {
         (self.urx - self.llx).abs()
     }
@@ -1623,7 +1628,7 @@ pub(super) fn valid_page_indices(page_indices: &[usize], page_count: usize) -> V
 /// Render one page: the per-page body `render_selected_pages_from_document` runs, either in
 /// parallel across the thread pool or sequentially on `wasm32` (which has no OS threads for
 /// rayon's work-stealing pool to use).
-#[cfg(pdf_ocr)]
+#[cfg(all(pdf_ocr, any(paddle_ocr, test)))]
 pub(super) fn render_one_selected_page(
     doc: &xberg_native_pdf::PdfDocument,
     rotation: u32,
@@ -1633,15 +1638,52 @@ pub(super) fn render_one_selected_page(
     preprocessing_dpi: Option<i32>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<raster_dpi::PageWithDpi> {
+    render_one_page(
+        doc,
+        rotation,
+        idx,
+        security_limits,
+        PageLook {
+            images_config,
+            text_ink: true,
+        },
+        preprocessing_dpi,
+        warnings,
+    )
+}
+
+/// How a page is rendered for its read.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(super) struct PageLook<'a> {
+    pub(super) images_config: Option<&'a crate::core::config::ImageExtractionConfig>,
+    /// Paint the native text of the page.
+    pub(super) text_ink: bool,
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn render_one_page(
+    doc: &xberg_native_pdf::PdfDocument,
+    rotation: u32,
+    idx: usize,
+    security_limits: &crate::security::SecurityLimits,
+    look: PageLook<'_>,
+    preprocessing_dpi: Option<i32>,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
+) -> crate::Result<raster_dpi::PageWithDpi> {
     #[cfg(test)]
     record_render_thread();
     let mut exceeded = false;
+    let render = if look.text_ink {
+        crate::pdf::render::render_pdf_ocr_rgb8_page_with_budget_evidence
+    } else {
+        crate::pdf::render::render_pdf_ocr_rgb8_page_without_text
+    };
     // The page's RGB8 pixels straight from the canvas: the PNG this used to encode was decoded
     // right back to RGB8, and the bridge yields those exact pixels under the same budget. ~keep
-    let (rendered, dpi) = crate::pdf::render::render_pdf_ocr_rgb8_page_with_budget_evidence(
+    let (rendered, dpi) = render(
         doc,
         idx,
-        images_config,
+        look.images_config,
         security_limits,
         &mut exceeded,
         preprocessing_dpi,
@@ -1741,7 +1783,10 @@ pub(super) fn render_selected_pages_with_dpi(
         page_rotations,
         page_indices,
         security_limits,
-        |_| images_config,
+        |_| PageLook {
+            images_config,
+            text_ink: true,
+        },
         preprocessing_dpi,
         &mut Vec::new(),
     )
@@ -1795,34 +1840,42 @@ pub(super) fn admit_render_pages<'a>(
         .collect()
 }
 
+/// The render warnings of each page, by page index.
+#[cfg(pdf_ocr)]
+pub(super) type PageWarnings = Vec<(usize, Vec<crate::types::ProcessingWarning>)>;
+
 #[cfg(pdf_ocr)]
 pub(super) fn render_selected_pages_with_image_config<'a>(
     doc: &xberg_native_pdf::PdfDocument,
     page_rotations: &[u32],
     page_indices: &[usize],
     security_limits: &crate::security::SecurityLimits,
-    images_config: impl Fn(usize) -> Option<&'a crate::core::config::ImageExtractionConfig> + Sync,
+    look: impl Fn(usize) -> PageLook<'a> + Sync,
     preprocessing_dpi: Option<i32>,
-    warnings: &mut Vec<crate::types::ProcessingWarning>,
+    warnings: &mut PageWarnings,
 ) -> (RenderedPages, PageRenderFailures, PageRasterDpis) {
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so this falls back to a
     // sequential iterator there, matching the same gate used for the PNG-encode parallel path
     // in `pipeline.rs`. ~keep
     #[cfg(async_native)]
     {
-        let (outcomes, page_warnings) =
+        let rendered =
             crate::pdf::render::par_render_pages_collecting_results(page_indices.to_vec(), |idx, page_warnings| {
-                render_one_selected_page(
+                render_one_page(
                     doc,
                     page_rotations.get(idx).copied().unwrap_or(0),
                     idx,
                     security_limits,
-                    images_config(idx),
+                    look(idx),
                     preprocessing_dpi,
                     page_warnings,
                 )
             });
-        crate::core::diagnostics::dedup_extend_warnings(warnings, page_warnings);
+        let mut outcomes = Vec::with_capacity(rendered.len());
+        for (idx, outcome, page_warnings) in rendered {
+            outcomes.push((idx, outcome));
+            warnings.push((idx, page_warnings));
+        }
         partition_page_render_outcomes(outcomes)
     }
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
@@ -1830,18 +1883,18 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
         let outcomes = page_indices
             .iter()
             .map(|&idx| {
-                (
+                let mut page_warnings = Vec::new();
+                let outcome = render_one_page(
+                    doc,
+                    page_rotations.get(idx).copied().unwrap_or(0),
                     idx,
-                    render_one_selected_page(
-                        doc,
-                        page_rotations.get(idx).copied().unwrap_or(0),
-                        idx,
-                        security_limits,
-                        images_config(idx),
-                        preprocessing_dpi,
-                        warnings,
-                    ),
-                )
+                    security_limits,
+                    look(idx),
+                    preprocessing_dpi,
+                    &mut page_warnings,
+                );
+                warnings.push((idx, page_warnings));
+                (idx, outcome)
             })
             .collect();
         partition_page_render_outcomes(outcomes)

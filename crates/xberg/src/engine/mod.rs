@@ -658,6 +658,16 @@ where
     future
 }
 
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    feature = "bundle-tessdata-eng",
+    not(target_arch = "wasm32")
+))]
+mod time_limit_tests;
+
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod plugin_set_tests;
 

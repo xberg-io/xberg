@@ -5392,7 +5392,7 @@ const OCR_RESTORE_ANNOTATION: &str = "Recovered annotation on the third page";
     feature = "ocr",
     all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32"))
 ))]
-fn native_text_pdf_with_optional_annotation(add_annotation_page: bool) -> Vec<u8> {
+pub(super) fn native_text_pdf_with_optional_annotation(add_annotation_page: bool) -> Vec<u8> {
     use lopdf::content::{Content, Operation};
     use lopdf::{Document, Object, Stream, dictionary};
 

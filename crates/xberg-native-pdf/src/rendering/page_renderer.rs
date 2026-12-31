@@ -76,7 +76,10 @@ mod page_renderer_shading;
 const SHADING_TRACE_TARGET: &str = module_path!();
 #[path = "page_renderer_type3.rs"]
 mod page_renderer_type3;
+#[path = "page_renderer_work.rs"]
+mod page_renderer_work;
 use knockout::{KnockoutGroup, KnockoutShape, PatternShape};
+pub(super) use page_renderer_work::GlyphWork;
 #[path = "group_compositing.rs"]
 mod group_compositing;
 use group_compositing::{FormInvocation, GroupReplay, GroupSidecar};
@@ -310,6 +313,10 @@ pub struct PageRenderer {
     pub(super) reported_source_budget_exceeded: bool,
     /// Leave a page JPEG that exceeds the source image budget unpainted rather than refusing the page.
     pub(super) omit_over_budget_images: bool,
+    /// The work that the render may still do, in the units of `page_renderer_work`.
+    pub(super) work_left: Option<u64>,
+    /// Set once the page needs more than `work_left`. The raster is then incomplete.
+    pub(super) over_work_limit: bool,
     pub(super) text_contrast_probe: Option<super::text_contrast_probe::TextContrastProbe>,
     path_rasterizer: PathRasterizer,
     text_rasterizer: TextRasterizer,
@@ -775,14 +782,29 @@ impl PageRenderer {
         let _warnings = doc.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_num);
         self.smask_cache_refused = false;
-        let (result, diagnostics) = crate::diagnostics::collect(|| {
-            // The document caches these reads, so a retry would not raise their warnings again and
-            // those of a refused attempt are discarded. An error is left to the attempt. ~keep
-            let _ = doc.get_page_resources_shared(page_num);
-            let _ = doc.get_page_content_shared(page_num);
-            self.render_page_with_workspace_retries(page_num, doc, png_budget, raster_budget::MAX_WORKSPACE_DPI_RETRIES)
+        let limited = self.take_work_left(page_num, doc);
+        // The diagnostics of a render that the work limit ends go with its raster. ~keep
+        let ((result, diagnostics), attempt) = crate::diagnostics::attempt(|| {
+            crate::diagnostics::collect(|| {
+                // The document caches these reads, so a retry would not raise their warnings again and
+                // those of a refused attempt are discarded. An error is left to the attempt. ~keep
+                let _ = doc.get_page_resources_shared(page_num);
+                let _ = doc.get_page_content_shared(page_num);
+                self.render_page_with_workspace_retries(
+                    page_num,
+                    doc,
+                    png_budget,
+                    raster_budget::MAX_WORKSPACE_DPI_RETRIES,
+                )
+            })
         });
-        let result = result.map(|(image, dpi)| (RenderedImage { diagnostics, ..image }, dpi));
+        let result = match self.report_work(page_num, doc, limited) {
+            Ok(()) => {
+                attempt.keep();
+                result.map(|(image, dpi)| (RenderedImage { diagnostics, ..image }, dpi))
+            }
+            Err(over) => Err(over),
+        };
         self.smask_alpha_cache = None;
         self.knockout_resources.release_plane();
         result
@@ -1290,6 +1312,10 @@ impl PageRenderer {
         coverage: Option<&[u8]>,
         ctx: PaintModulatorContext<'_>,
     ) -> Result<()> {
+        // Each step below walks the whole plane, so a page of many small paints pays a page for each. ~keep
+        if self.cmyk_sidecar.is_some() && !self.charge_plane(pixmap) {
+            return Ok(());
+        }
         self.record_knockout_shape(coverage, ctx.gs, ctx.fill_side);
         if let Some(snap) = snapshots.cmyk_compose {
             self.apply_cmyk_compose_after_paint_with_coverage(pixmap, &snap, coverage, ctx.gs, ctx.doc, ctx.fill_side);
@@ -1350,6 +1376,7 @@ impl PageRenderer {
             EMPTY.get_or_init(crate::optional_content::ExcludedLayers::new);
         let excluded_layers: &crate::optional_content::ExcludedLayers = snapshot.as_deref().unwrap_or(empty_ref);
         let entry = self.form_entry.take();
+        self.charge_stream();
         let mut gs_stack = self.seed_operator_graphics_state();
         // §8.10.1: a form starts from the graphics state in force at `Do`. The CTM is already
         // carried by `base_transform`, and a soft mask applies to the form's result, not to
@@ -1401,7 +1428,7 @@ impl PageRenderer {
         };
         for (index, op) in operators.iter().enumerate() {
             crate::limits::check_interrupt_at(interrupt, index)?;
-            if !walk.step(&mut page, op) {
+            if !page.renderer.charge_operator(op) || !walk.step(&mut page, op) {
                 break;
             }
         }
@@ -1586,8 +1613,14 @@ impl PageRenderer {
             // gating it, a `W n` issued inside an excluded BDC scope that
             // is not bracketed by `q/Q` would silently restrict subsequent
             // visible content. ~keep
-            Operator::ClipNonZero => self.op_clip_non_zero(st),
-            Operator::ClipEvenOdd => self.op_clip_even_odd(st),
+            Operator::ClipNonZero => {
+                self.op_clip_non_zero(st);
+                self.charge_clip(pixmap, st, base_transform);
+            }
+            Operator::ClipEvenOdd => {
+                self.op_clip_even_odd(st);
+                self.charge_clip(pixmap, st, base_transform);
+            }
 
             Operator::BeginText => self.op_begin_text(st),
             Operator::EndText => self.op_end_text(st),
@@ -2142,6 +2175,7 @@ impl PageRenderer {
             let cropped = group_rect != full_rect;
             let group_transform =
                 combined_transform.post_translate(-(group_rect.left() as f32), -(group_rect.top() as f32));
+            self.charge_canvas(group_rect.width() as u32, group_rect.height() as u32, is_knockout);
             let mut group_pixmap = Pixmap::new(group_rect.width() as u32, group_rect.height() as u32)
                 .ok_or_else(|| Error::InvalidPdf("Failed to create group pixmap".into()))?;
             #[cfg(test)]
@@ -2197,6 +2231,7 @@ impl PageRenderer {
             }
             // The caller's clip is applied once, when the group is composited; painting under it
             // as well would apply an anti-aliased edge's coverage twice.
+            self.charge_box_clip(&group_pixmap);
             let bbox_clip = clip_to_bbox
                 .then(|| form_bbox_clip(dict, doc, &group_pixmap, group_transform))
                 .flatten();
@@ -2359,6 +2394,7 @@ impl PageRenderer {
                 }
             }
         } else {
+            self.charge_box_clip(pixmap);
             self.form_entry = Some(FormEntry {
                 gs: invocation.map(|context| context.gs.clone()),
                 clip: intersect_clips(
@@ -2562,6 +2598,7 @@ impl PageRenderer {
                     *value = (*value).min(*bound);
                 }
             }
+            self.charge_shading(pixmap);
             return self.paint_shading_pattern_through_mask(pixmap, &pattern_obj, base_transform, &mask, gs, doc);
         }
         if pattern_type != 1 {
@@ -2661,6 +2698,7 @@ impl PageRenderer {
         } else {
             None
         };
+        self.charge_canvas(cw, ch, false);
         let mut cell = match Pixmap::new(cw, ch) {
             Some(p) => p,
             None => return Ok(false),
@@ -2802,6 +2840,7 @@ impl PageRenderer {
             return Ok(true);
         }
 
+        self.charge_tiles(pixmap, tile_count as u64, visible);
         // Build the fill-region mask (path coverage ∩ active clip) once and
         // blit the cell into every lattice position under it. ~keep
         let mut mask = match tiny_skia::Mask::new(pixmap.width(), pixmap.height()) {
@@ -3048,6 +3087,7 @@ impl PageRenderer {
         };
         let w = pixmap.width();
         let h = pixmap.height();
+        self.charge_canvas(w, h, false);
         let mut mask_pixmap = match Pixmap::new(w, h) {
             Some(p) => p,
             None => {

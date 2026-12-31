@@ -18,8 +18,8 @@ use super::read_union::{Extent, applied_turn, extent, raster_size, takes_place, 
 use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::pdf::native::math_latex::glyphs::spell_glyph;
 use crate::rendering::common::is_body_element;
-use crate::types::internal::InternalDocument;
-use crate::types::{BoundingBox, ExtractedDocument, ExtractedImage, OcrElement, OcrElementLevel};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::{BoundingBox, ExtractedDocument, ExtractedImage, Metadata, OcrElement, OcrElementLevel};
 
 mod runs;
 
@@ -37,6 +37,9 @@ type WordCounts = HashMap<String, usize>;
 pub(crate) struct LayerWords {
     under_picture: Vec<LayerWord>,
     on_page: Arc<Vec<PageWord>>,
+    /// Whether the words come from a read of the page. Their rows are the rows that the read of the
+    /// picture finds, so they run along the same axis of the raster.
+    of_page_read: bool,
 }
 
 /// A word of the text layer and its box on the page.
@@ -60,9 +63,33 @@ struct LayerWord {
     on_page: usize,
 }
 
+/// The matrix that paints each picture in the user space of its page, by `image_index`. A picture that
+/// no handle of the page paints at its place stands upright in it.
+pub(crate) fn picture_matrices(doc: &PdfDocument, images: &[ExtractedImage]) -> HashMap<u32, [f64; 6]> {
+    let mut matrices = HashMap::new();
+    for on_page in images.chunk_by(|left, right| left.page_number == right.page_number) {
+        let Some(page_index) = on_page[0].page_number.and_then(|page| page.checked_sub(1)) else {
+            continue;
+        };
+        let handles = doc.page_image_handles(page_index as usize).unwrap_or_default();
+        for image in on_page {
+            let Some(place) = &image.bounding_box else { continue };
+            let handle = handles.iter().find(|handle| box_of(&handle.bbox) == *place);
+            let matrix = handle.map_or_else(|| upright_matrix(place), |handle| handle.matrix().map(f64::from));
+            matrices.insert(image.image_index, matrix);
+        }
+    }
+    matrices
+}
+
 /// The words of the text layer under each picture, by `image_index`. A picture with none has no
 /// entry. A page whose words cannot be read has no entries, so its pictures keep their whole text.
-pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage]) -> HashMap<u32, LayerWords> {
+/// `matrices` are the [`picture_matrices`] of `images`.
+pub(crate) fn words_under_pictures(
+    doc: &PdfDocument,
+    images: &[ExtractedImage],
+    matrices: &HashMap<u32, [f64; 6]>,
+) -> HashMap<u32, LayerWords> {
     let mut under = HashMap::new();
     for on_page in images.chunk_by(|left, right| left.page_number == right.page_number) {
         let Some(page_index) = on_page[0].page_number.and_then(|page| page.checked_sub(1)) else {
@@ -75,7 +102,6 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
         if words.is_empty() {
             continue;
         }
-        let handles = doc.page_image_handles(page_index).unwrap_or_default();
         let (sources, on_page_words): (Vec<&PlacedWord>, Vec<PageWord>) = words
             .iter()
             .flat_map(|word| {
@@ -85,11 +111,9 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
             .unzip();
         let on_page_words = Arc::new(on_page_words);
         for image in on_page {
-            let Some(place) = &image.bounding_box else { continue };
-            let matrix = handles
-                .iter()
-                .find(|handle| box_of(&handle.bbox) == *place)
-                .map_or_else(|| upright_matrix(place), |handle| handle.matrix().map(f64::from));
+            let Some(&matrix) = matrices.get(&image.image_index) else {
+                continue;
+            };
             let Some((in_user_space, as_displayed)) = raster_frames(doc, page_index, matrix) else {
                 continue;
             };
@@ -115,11 +139,126 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
                 .collect();
             if !under_picture.is_empty() {
                 let on_page = Arc::clone(&on_page_words);
-                under.insert(image.image_index, LayerWords { under_picture, on_page });
+                let words = LayerWords {
+                    under_picture,
+                    on_page,
+                    of_page_read: false,
+                };
+                under.insert(image.image_index, words);
             }
         }
     }
     under
+}
+
+/// The words that `doc` prints on each of `pages`, as the layer of the pictures of that page, by
+/// `image_index`.
+///
+/// OCR read such a page whole and the page prints that read, so the read is to a picture of the page
+/// what a text layer is: the picture adds only the words that the read lacks at their place. A word
+/// stands in the box of the element or the table that prints it. The place of a word of an element
+/// without a box is not known, so it stands under no picture and the picture keeps its own word.
+///
+/// A flat document prints the paragraphs of a page read without a box, and only its tables with
+/// one. `reads` holds the document of that read by page number, with the same words in their boxes,
+/// so the places of a page without a placed paragraph come from there.
+///
+/// The boxes of `doc` and of `reads` are in user space, and `matrices`, the [`picture_matrices`], paint the
+/// pictures there. On a page with a `/Rotate` that shows upright the pictures are painted turned. ~keep
+pub(crate) fn printed_words_under_pictures(
+    doc: &InternalDocument,
+    pages: &[u32],
+    reads: Option<&ahash::AHashMap<u32, InternalDocument>>,
+    matrices: &HashMap<u32, [f64; 6]>,
+) -> HashMap<u32, LayerWords> {
+    let mut under = HashMap::new();
+    for &page in pages {
+        let on_page = |element: &&InternalElement| is_body_element(element) && element.page == Some(page);
+        let is_flat = doc
+            .elements
+            .iter()
+            .filter(on_page)
+            .all(|element| element.bbox.is_none() || matches!(element.kind, ElementKind::Table { .. }));
+        let placed = match reads.and_then(|reads| reads.get(&page)) {
+            Some(read) if is_flat => placed_texts(read, None),
+            _ => placed_texts(doc, Some(page)),
+        };
+        let mut on_page_words = Vec::new();
+        let mut sources: Vec<(usize, bool)> = Vec::new();
+        for (line, (place, texts)) in placed.into_iter().enumerate() {
+            let rect = place.map_or(Rect::new(f32::MAX, f32::MAX, 0.0, 0.0), |place| rect_of(&place));
+            for key in texts.iter().flat_map(|text| text.split_whitespace()).filter_map(key_of) {
+                on_page_words.push(PageWord { key, place: rect });
+                sources.push((line, place.is_some()));
+            }
+        }
+        if on_page_words.is_empty() {
+            continue;
+        }
+        let on_page_words = Arc::new(on_page_words);
+        for image in doc.images.iter().filter(|image| image.page_number == Some(page)) {
+            let matrix = matrices.get(&image.image_index);
+            let Some(frame) = matrix.and_then(|&matrix| RasterFrame::painted_by(matrix)) else {
+                continue;
+            };
+            let under_picture: Vec<LayerWord> = sources
+                .iter()
+                .zip(on_page_words.iter())
+                .enumerate()
+                .filter_map(|(on_page, (&(line, place_is_known), word))| {
+                    let place = frame.place_of(&word.place);
+                    (place_is_known && meets_raster(&place)).then(|| LayerWord {
+                        key: word.key.clone(),
+                        place,
+                        // The read of the picture gives the axis, in `Held::by_place`.
+                        along: 0,
+                        line,
+                        on_page,
+                    })
+                })
+                .collect();
+            if !under_picture.is_empty() {
+                let on_page = Arc::clone(&on_page_words);
+                let words = LayerWords {
+                    under_picture,
+                    on_page,
+                    of_page_read: true,
+                };
+                under.insert(image.image_index, words);
+            }
+        }
+    }
+    under
+}
+
+/// The texts of the body elements and of the table cells of `doc`, each with the box of its element
+/// or table. `page` limits them to one page; `None` takes the whole document.
+fn placed_texts(doc: &InternalDocument, page: Option<u32>) -> Vec<(Option<BoundingBox>, Vec<&str>)> {
+    let on_page = |of: Option<u32>| page.is_none() || of == page;
+    let elements = doc.elements.iter().filter(|element| is_body_element(element));
+    let texts = elements
+        .filter(|element| on_page(element.page))
+        .map(|element| (element.bbox, vec![element.text.as_str()]));
+    let tables = doc.tables.iter().filter(|table| on_page(Some(table.page_number)));
+    let cells = tables.map(|table| {
+        let cells = table.cells.iter().flatten().map(String::as_str).collect();
+        (table.bounding_box, cells)
+    });
+    texts.chain(cells).collect()
+}
+
+fn rect_of(place: &BoundingBox) -> Rect {
+    Rect::new(
+        place.x0 as f32,
+        place.y0 as f32,
+        (place.x1 - place.x0) as f32,
+        (place.y1 - place.y0) as f32,
+    )
+}
+
+/// Whether a box has a part in the raster.
+fn meets_raster(&[left, top, right, bottom]: &Extent) -> bool {
+    left < 1.0 && right > 0.0 && top < 1.0 && bottom > 0.0
 }
 
 fn box_of(rect: &Rect) -> BoundingBox {
@@ -153,6 +292,12 @@ impl RasterFrame {
         };
         let area = frame.area();
         (area.is_finite() && area.abs() > f64::EPSILON).then_some(frame)
+    }
+
+    /// The raster of a picture painted with `matrix`, in user space.
+    fn painted_by(matrix: [f64; 6]) -> Option<Self> {
+        let [first, end_of_row, end_of_column] = raster_corners(matrix);
+        Self::new(first, end_of_row, end_of_column)
     }
 
     fn area(&self) -> f64 {
@@ -192,20 +337,23 @@ fn box_around<const N: usize>(corners: [(f64, f64); N]) -> Extent {
     })
 }
 
+/// The first pixel, the end of the first row and the end of the first column of a picture painted with `matrix`.
+fn raster_corners([a, b, c, d, e, f]: [f64; 6]) -> [(f64, f64); 3] {
+    // The first row of the raster is the top of the unit square. ~keep
+    [(c + e, d + f), (a + c + e, b + d + f), (e, f)]
+}
+
 /// The raster of a picture painted with `matrix`, in user space and in the frame that the page
 /// displays.
 fn raster_frames(doc: &PdfDocument, page_index: usize, matrix: [f64; 6]) -> Option<(RasterFrame, RasterFrame)> {
-    let [a, b, c, d, e, f] = matrix;
-    // The first row of the raster is the top of the unit square. ~keep
-    let corners = [(c + e, d + f), (a + c + e, b + d + f), (e, f)];
     let displayed = |(x, y): (f64, f64)| {
         let point = Rect::new(x as f32, y as f32, 0.0, 0.0);
         let shown = doc.rect_as_displayed(page_index, point).ok()?;
         Some((f64::from(shown.x), f64::from(shown.y)))
     };
-    let [first, end_of_row, end_of_column] = corners;
+    let [first, end_of_row, end_of_column] = raster_corners(matrix);
     Some((
-        RasterFrame::new(first, end_of_row, end_of_column)?,
+        RasterFrame::painted_by(matrix)?,
         RasterFrame::new(displayed(first)?, displayed(end_of_row)?, displayed(end_of_column)?)?,
     ))
 }
@@ -542,7 +690,11 @@ impl Held {
         layer: &LayerWords,
         printed: &[Printed],
     ) -> Self {
-        let copies: Vec<&LayerWord> = layer.under_picture.iter().collect();
+        let mut under_picture = Cow::Borrowed(&layer.under_picture);
+        if layer.of_page_read && rows_run_down(&read.metadata) {
+            under_picture.to_mut().iter_mut().for_each(|word| word.along = 1);
+        }
+        let copies: Vec<&LayerWord> = under_picture.iter().collect();
         let allowed: Vec<bool> = copies.iter().map(|word| printed[word.on_page] != Printed::No).collect();
         let has_words = elements.iter().any(|element| element.level == OcrElementLevel::Word);
         let level = if has_words {
@@ -710,6 +862,15 @@ fn box_line_numbers(placed: &[(Extent, Vec<String>)]) -> Vec<Option<usize>> {
     line_of
 }
 
+/// Whether the engine read the raster on its side, so that its rows run down the raster as it is stored.
+fn rows_run_down(metadata: &Metadata) -> bool {
+    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
+    let fact = |key: &str| metadata.additional.get(key);
+    let is_turned = fact(OCR_AUTO_ROTATED_METADATA_KEY).and_then(serde_json::Value::as_bool) == Some(true);
+    let degrees = fact(OCR_ORIENTATION_DEGREES_METADATA_KEY).and_then(serde_json::Value::as_i64);
+    is_turned && matches!(degrees, Some(90 | 270))
+}
+
 /// A box of a read that the engine made on a raster turned by `turn` degrees, in the raster as it
 /// is stored. The sides of both are 1 long.
 fn turned_back([left, top, right, bottom]: Extent, turn: Option<i64>) -> Extent {
@@ -872,7 +1033,12 @@ mod tests {
         }
         let printed = without_boxes(&on_page, &lines.join(" "));
         let on_page = Arc::new(on_page);
-        (LayerWords { under_picture, on_page }, printed)
+        let words = LayerWords {
+            under_picture,
+            on_page,
+            of_page_read: false,
+        };
+        (words, printed)
     }
 
     /// Which of `words` the output prints, as a block `text` without a box.
@@ -1966,6 +2132,31 @@ mod tests {
                 OcrElement::new(text, geometry, OcrConfidence::from_tesseract(95.0)).with_level(OcrElementLevel::Line);
             assert_eq!(new_text_of(&read, text, &[line], &layer, &printed), new);
         }
+    }
+
+    /// A scan that is stored on its side and shown upright: the words of the read of the page take the axis of
+    /// their rows from the read of the picture.
+    #[test]
+    fn a_line_of_the_page_read_leaves_a_picture_that_is_stored_on_its_side() {
+        let (mut layer, printed) = layer(&["Gate open"]);
+        for word in &mut layer.under_picture {
+            word.place = turned_back(word.place, Some(90));
+        }
+        layer.of_page_read = true;
+        let mut read = ExtractedDocument::default();
+        let facts = &mut read.metadata.additional;
+        facts.insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+        facts.insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 90.into());
+        let geometry = OcrBoundingGeometry::Rectangle {
+            left: 20,
+            top: 20,
+            width: 260,
+            height: 60,
+        };
+        let text = "Gate open late";
+        let line =
+            OcrElement::new(text, geometry, OcrConfidence::from_tesseract(95.0)).with_level(OcrElementLevel::Line);
+        assert_eq!(new_text_of(&read, text, &[line], &layer, &printed), "late");
     }
 
     #[test]

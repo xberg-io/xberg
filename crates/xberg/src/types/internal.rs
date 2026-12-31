@@ -1055,6 +1055,14 @@ impl InternalElement {
         self.attributes.as_ref()?.get(key).map(String::as_str)
     }
 
+    /// Let this image element render the OCR text of its picture again.
+    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    pub(crate) fn restore_image_ocr_rendering(&mut self) {
+        if let Some(attributes) = &mut self.attributes {
+            attributes.remove(SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE);
+        }
+    }
+
     /// Whether renderers should include nested OCR text for this image element.
     pub(crate) fn should_render_image_ocr(&self) -> bool {
         !self

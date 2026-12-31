@@ -1948,6 +1948,16 @@ pub(crate) fn page_line_boxes(
     ocr: &[crate::pdf::structure::types::PdfParagraph],
     ocr_scale: (f32, f32),
 ) -> Option<PageLineBoxes> {
+    let boxes = known_line_boxes(native, ocr, ocr_scale);
+    (!boxes.layer.is_empty() && !boxes.ocr.is_empty()).then_some(boxes)
+}
+/// The line boxes as for [`page_line_boxes`], when either side can be empty. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn known_line_boxes(
+    native: &[crate::pdf::hierarchy::SegmentData],
+    ocr: &[crate::pdf::structure::types::PdfParagraph],
+    ocr_scale: (f32, f32),
+) -> PageLineBoxes {
     let mut layer = Vec::new();
     let mut run: Vec<crate::pdf::hierarchy::SegmentData> = Vec::new();
     for segment in native {
@@ -1976,7 +1986,7 @@ pub(crate) fn page_line_boxes(
             ..line
         })
         .collect();
-    (!layer.is_empty() && !ocr.is_empty()).then_some(PageLineBoxes { layer, ocr })
+    PageLineBoxes { layer, ocr }
 }
 /// The readable text layers of a run by one-indexed page, and the line boxes of the pages that
 /// have them. A page in `lines` and not in `boxes` gets its layer first and loses no OCR line. A page in
@@ -2937,8 +2947,6 @@ pub(super) fn insert_layer_into_document(
     page: Option<u32>,
     layer: &str,
 ) {
-    use crate::types::internal::RelationshipTarget;
-
     let at = page
         .and_then(|page| doc.elements.iter().position(|element| element.page == Some(page)))
         .unwrap_or(0);
@@ -2946,7 +2954,19 @@ pub(super) fn insert_layer_into_document(
     for element in &mut layer_elements {
         element.page = page;
     }
-    let shift = layer_elements.len() as u32;
+    insert_elements(doc, at, layer_elements);
+}
+
+/// Insert `elements` before the element at `at`. Each relationship keeps its elements. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(super) fn insert_elements(
+    doc: &mut crate::types::internal::InternalDocument,
+    at: usize,
+    elements: Vec<crate::types::internal::InternalElement>,
+) {
+    use crate::types::internal::RelationshipTarget;
+
+    let shift = elements.len() as u32;
     let at_u32 = at as u32;
     for relationship in &mut doc.relationships {
         if relationship.source >= at_u32 {
@@ -2958,7 +2978,7 @@ pub(super) fn insert_layer_into_document(
             *index += shift;
         }
     }
-    doc.elements.splice(at..at, layer_elements);
+    doc.elements.splice(at..at, elements);
 }
 
 /// Restore native rows on a structured OCR document. The OCR rows that misread a restored row
@@ -3617,6 +3637,37 @@ pub(super) fn place_public_ocr_bboxes(doc: &mut crate::types::internal::Internal
         }
     };
     flip_document_bboxes_to_bottom_left(doc, height);
+}
+
+/// Put the paragraph elements of a document that a pipeline stage assembled into the frame of the
+/// render (#4836).
+///
+/// The stage assembles them from paragraphs in the frame of the image that the backend processed
+/// (`processed`). A backend that resamples the render makes that frame larger than `render`, the
+/// frame of the tables of the same document. Table elements are skipped: their boxes come from the
+/// tables. A degenerate frame changes nothing.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(super) fn assembled_paragraphs_to_render_frame(
+    doc: &mut crate::types::internal::InternalDocument,
+    processed: (u32, u32),
+    render: (u32, u32),
+) {
+    if processed == render || processed.0 == 0 || processed.1 == 0 || render.0 == 0 || render.1 == 0 {
+        return;
+    }
+    let scale_x = f64::from(render.0) / f64::from(processed.0);
+    let scale_y = f64::from(render.1) / f64::from(processed.1);
+    for element in &mut doc.elements {
+        if matches!(element.kind, crate::types::internal::ElementKind::Table { .. }) {
+            continue;
+        }
+        if let Some(bbox) = element.bbox.as_mut() {
+            bbox.x0 *= scale_x;
+            bbox.x1 *= scale_x;
+            bbox.y0 *= scale_y;
+            bbox.y1 *= scale_y;
+        }
+    }
 }
 
 /// Scale the elements a whole-document OCR run assembled from raster-pixel paragraphs into page

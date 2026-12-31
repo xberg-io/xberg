@@ -128,7 +128,7 @@ pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
 }
 
 /// [`par_render_pages_collecting_warnings`] for a caller that keeps the pages that rendered when
-/// others fail; the warnings of the failed pages are returned too.
+/// others fail; each page comes with its own warnings.
 #[cfg(all(
     any(feature = "ocr", feature = "ocr-pipeline"),
     feature = "tokio-runtime",
@@ -137,27 +137,19 @@ pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
 pub(crate) fn par_render_pages_collecting_results<T: Send>(
     page_indices: Vec<usize>,
     render: impl Fn(usize, &mut Vec<ProcessingWarning>) -> crate::Result<T> + Sync + Send,
-) -> (Vec<(usize, crate::Result<T>)>, Vec<ProcessingWarning>) {
+) -> Vec<(usize, crate::Result<T>, Vec<ProcessingWarning>)> {
     use rayon::prelude::*;
 
     use crate::core::config::concurrency::ForkSafeCollect as _;
 
-    let rendered: Vec<(usize, crate::Result<T>, Vec<ProcessingWarning>)> = page_indices
+    page_indices
         .into_par_iter()
         .map(|page_index| {
             let mut page_warnings = Vec::new();
             let result = render(page_index, &mut page_warnings);
             (page_index, result, page_warnings)
         })
-        .fork_safe_collect();
-
-    let mut outcomes = Vec::with_capacity(rendered.len());
-    let mut warnings = Vec::new();
-    for (page_index, result, page_warnings) in rendered {
-        outcomes.push((page_index, result));
-        dedup_extend_warnings(&mut warnings, page_warnings);
-    }
-    (outcomes, warnings)
+        .fork_safe_collect()
 }
 
 /// Reasonable max pixel dimension (on either axis) for a rendered page before we
@@ -833,6 +825,29 @@ pub(crate) fn render_pdf_ocr_rgb8_page_with_budget_evidence(
         source_budget_exceeded,
         preprocessing_dpi,
         xberg_native_pdf::rendering::render_rgb8_page_with_budget_evidence,
+        warnings,
+    )
+}
+
+/// [`render_pdf_ocr_rgb8_page_with_budget_evidence`] with the page's native text left unpainted,
+/// for a page whose text layer is already read.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn render_pdf_ocr_rgb8_page_without_text(
+    doc: &xberg_native_pdf::PdfDocument,
+    page_index: usize,
+    images_config: Option<&crate::core::config::ImageExtractionConfig>,
+    security_limits: &crate::security::SecurityLimits,
+    source_budget_exceeded: &mut bool,
+    preprocessing_dpi: Option<i32>,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> std::result::Result<(xberg_native_pdf::rendering::Rgb8Raster, OcrRasterDpi), xberg_native_pdf::Error> {
+    render_pdf_ocr_page_through(
+        (doc, page_index),
+        images_config,
+        security_limits,
+        source_budget_exceeded,
+        preprocessing_dpi,
+        xberg_native_pdf::rendering::render_rgb8_page_without_text_with_budget_evidence,
         warnings,
     )
 }

@@ -1,13 +1,22 @@
 use super::extraction::OutlinedPages;
 use crate::core::config::ExtractionConfig;
 use crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION;
-use crate::types::PageBoundary;
+use crate::types::{PageBoundary, Table};
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::elements::{PathContent, PathOperation};
 use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
 
+#[path = "outline_ocr/uncovered.rs"]
+mod uncovered;
+
 const MAX_NATIVE_NONSPACE: usize = 200;
+/// A page with fewer rows of uncovered marks holds a logo, a title or a caption, not a text to read.
+const MIN_UNCOVERED_ROWS: usize = 3;
+/// The least weight of marks that is a text, whatever the native layer holds: three rows of 16.
+const MIN_UNCOVERED_MARKS: usize = 48;
+const MIN_MARKS_PER_NATIVE_CHARACTER: usize = 2;
+
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
 // At about 35 bytes an operator, the million operators of the limit below are about 35 MB: the byte
 // budget keeps that much with room.
@@ -41,6 +50,7 @@ pub(super) fn candidates(
     config: &ExtractionConfig,
     text: &str,
     boundaries: &[PageBoundary],
+    tables: &[Table],
 ) -> OutlinedPages {
     let automatic = requested(config);
     let forced_pages = config.requested_ocr_pages();
@@ -48,7 +58,15 @@ pub(super) fn candidates(
         return OutlinedPages::default();
     }
     let mut raster = super::ocr::VisibleRasterProof::new(config);
+    let max_bytes = super::ocr::preview_byte_limit(config);
+    let page_wide_only = only_page_wide_pictures_count(config);
+    let mut admission = super::ocr::PageAdmission::new(config);
     let mut pages = OutlinedPages::default();
+    let mut unchecked = 0;
+    let work = config.runtime.added_page_work.as_deref();
+    if let Some(work) = work {
+        work.open(doc.page_count().unwrap_or(boundaries.len()));
+    }
     for boundary in boundaries {
         if config
             .runtime
@@ -142,8 +160,35 @@ pub(super) fn candidates(
         // only a page the probe leaves, and puts each hidden line that the read lacks before it once. ~keep
         let scan = !outlined && !stroked && raster.has_prose_picture(doc, index);
         let hidden = scan && super::ocr::VisibleRasterProof::paints_no_text(doc, index);
-        if !(outlined || stroked || scan) {
-            continue;
+        let added = !(outlined || stroked || scan);
+        let hidden = if added {
+            // The picture of an added page can hold the rows of a table that its text layer holds too. Such a page
+            // keeps its text layer, so no table prints twice. ~keep
+            if tables.iter().any(|table| table.page_number == page) {
+                continue;
+            }
+            // The pages below are those the checks above leave: the measure of uncovered marks only adds, so it
+            // is the part that gives way to the time limit. ~keep
+            if limit_is_close(config) {
+                unchecked += 1;
+                continue;
+            }
+            let admitted = work.is_some_and(|work| {
+                admission.admits(doc, index)
+                    && work.check(index, || added_page(doc, index, max_bytes, allowance, page_wide_only))
+            });
+            if !admitted {
+                continue;
+            }
+            super::ocr::VisibleRasterProof::paints_no_text(doc, index)
+        } else {
+            hidden
+        };
+        if added {
+            pages.uncovered.push(page);
+        }
+        if added && !hidden {
+            pages.textless.push(page);
         }
         if margin_only || hidden {
             pages.margin_only.push(page);
@@ -154,6 +199,11 @@ pub(super) fn candidates(
             pages.hidden_layer.push(page);
         }
     }
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    if let Some(token) = config.runtime.cancel_token.as_ref().filter(|_| unchecked > 0) {
+        token.note_stage_cut();
+    }
+    pages.unchecked = unchecked;
     pages
 }
 
@@ -229,6 +279,67 @@ pub(super) fn mark_covered_table_pages(
     }
     pages.covered_layer.sort_unstable();
     pages.covered_layer.dedup();
+}
+
+/// Whether a picture that covers only a part of a page is left out of the measure. The OCR of embedded
+/// pictures reads such a picture by itself, and without an OCR block it does not send a page that has
+/// native text to OCR. ~keep
+fn only_page_wide_pictures_count(config: &ExtractionConfig) -> bool {
+    cfg!(feature = "tokio-runtime") && (config.ocr.is_none() || config.runs_ocr_on_embedded_images())
+}
+
+/// Whether the measure of uncovered marks finds a text on the page that the native layer does not
+/// stand for. When `page_wide_only`, a picture counts only when it covers the page.
+fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize, page_wide_only: bool) -> bool {
+    let found = |pictures| uncovered::measure(doc, index, max_bytes, pictures).is_some_and(|ink| sends(ink, allowance));
+    if page_wide_only {
+        found(false) || (has_page_wide_picture(doc, index) && found(true))
+    } else {
+        found(true)
+    }
+}
+
+/// Whether the page holds a picture that the OCR of embedded pictures leaves out for its size.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn has_page_wide_picture(doc: &PdfDocument, index: usize) -> bool {
+    let (Ok((left, bottom, right, top)), Ok(handles)) = (doc.get_page_media_box(index), doc.page_image_handles(index))
+    else {
+        return false;
+    };
+    let (width, height) = (f64::from(right - left), f64::from(top - bottom));
+    handles
+        .iter()
+        .any(|handle| crate::pdf::native::images::covers_full_page(&handle.bbox, width, height))
+}
+
+/// Without the runtime no picture is read by itself, so each one counts already.
+#[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+fn has_page_wide_picture(_: &PdfDocument, _: usize) -> bool {
+    false
+}
+
+/// Whether an optional check must stop, so that it does not take the time that the result needs.
+fn limit_is_close(config: &ExtractionConfig) -> bool {
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    {
+        config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(crate::cancellation::CancellationToken::past_half_of_time_limit)
+    }
+    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    {
+        let _ = config;
+        false
+    }
+}
+
+/// Whether the uncovered marks are a text that the native layer, which claims `allowance` characters,
+/// does not stand for.
+fn sends(ink: uncovered::Uncovered, allowance: usize) -> bool {
+    ink.text_rows >= MIN_UNCOVERED_ROWS
+        && ink.marks >= MIN_UNCOVERED_MARKS.max(allowance * MIN_MARKS_PER_NATIVE_CHARACTER)
 }
 
 /// Whether the page's painted native text leaves no visible glyph ink while drawn prose stays on the
@@ -663,7 +774,12 @@ fn aligned_rows(mut contours: Vec<Rect>) -> Vec<(Rect, usize)> {
 }
 
 #[cfg(test)]
+#[path = "outline_ocr/uncovered_tests.rs"]
+mod uncovered_tests;
+
+#[cfg(test)]
 mod tests {
+    use super::uncovered_tests::ocr_config;
     use super::*;
 
     fn page_with_content(content: &str) -> PdfDocument {
@@ -1042,15 +1158,14 @@ mod tests {
     fn pages_of(doc: &PdfDocument, text: &str) -> OutlinedPages {
         let config = ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
-            ocr: Some(Default::default()),
-            ..Default::default()
+            ..ocr_config()
         };
         let boundaries = [PageBoundary {
             byte_start: 0,
             byte_end: text.len(),
             page_number: 1,
         }];
-        candidates(doc, &config, text, &boundaries)
+        candidates(doc, &config, text, &boundaries, &[])
     }
 
     /// `outlined` copies of the picture page, each with the three outlined rows drawn after its margin
@@ -1101,10 +1216,9 @@ mod tests {
             .collect();
         let config = ExtractionConfig {
             output_format: crate::core::config::OutputFormat::Plain,
-            ocr: Some(Default::default()),
-            ..Default::default()
+            ..ocr_config()
         };
-        let pages = candidates(&doc, &config, &text, &boundaries);
+        let pages = candidates(&doc, &config, &text, &boundaries, &[]);
         assert_eq!(pages.margin_only, vec![1, 2, 3, 4, 5], "{:?}", pages.sparse_body);
         assert!(pages.sparse_body.is_empty());
     }
@@ -1660,23 +1774,23 @@ mod tests {
             byte_end: source.len(),
             page_number: 1,
         }];
-        let pages = candidates(&doc, &config, &source, &boundaries);
+        let pages = candidates(&doc, &config, &source, &boundaries, &[]);
         assert_eq!(pages.margin_only, vec![1]);
         assert_eq!(
             pages.visible_margin_layers.get(&1).map(String::as_str),
             Some(source.as_str())
         );
 
-        let default = candidates(&doc, &ocr_config(), &source, &boundaries);
+        let default = candidates(&doc, &ocr_config(), &source, &boundaries, &[]);
         assert!(default.visible_margin_layers.is_empty(), "the opt-in must be respected");
 
         let dark = page_with_content(&(text_at(690, heading) + &outlined_rows_ops() + &text_at(40, footer)));
-        let pages = candidates(&dark, &config, &source, &boundaries);
+        let pages = candidates(&dark, &config, &source, &boundaries, &[]);
         assert!(
             pages.visible_margin_layers.is_empty(),
             "ordinary native body text keeps its existing route"
         );
-        let dark_default = candidates(&dark, &ocr_config(), &source, &boundaries);
+        let dark_default = candidates(&dark, &ocr_config(), &source, &boundaries, &[]);
         assert_eq!(pages.margin_only, dark_default.margin_only);
         assert_eq!(pages.sparse_body, dark_default.sparse_body);
     }
@@ -1783,14 +1897,7 @@ mod tests {
                 page_number: page as u32 + 1,
             })
             .collect();
-        candidates(&document_of_pages(contents), config, &text, &boundaries)
-    }
-
-    fn ocr_config() -> ExtractionConfig {
-        ExtractionConfig {
-            ocr: Some(Default::default()),
-            ..Default::default()
-        }
+        candidates(&document_of_pages(contents), config, &text, &boundaries, &[])
     }
 
     /// Body text above three outlined rows: the page of outlined prose that the check finds.
@@ -2130,7 +2237,8 @@ mod tests {
 
     #[test]
     fn the_pictures_of_a_document_share_one_pixel_budget() {
-        // Each picture holds 1,938,816 pixels: four fit the 8 Mi pixels of the document, a fifth does not.
+        // Each picture holds 1,938,816 pixels: four fit the 8 Mi pixels of the document. The fifth has no
+        // picture proof, and the measure of uncovered marks sends it.
         let doc = scan_pages(5);
         let text = [SCAN_TEXT; 5].join("\n");
         let boundaries: Vec<PageBoundary> = (0..5)
@@ -2140,12 +2248,13 @@ mod tests {
                 page_number: page as u32 + 1,
             })
             .collect();
-        let config = ExtractionConfig {
-            ocr: Some(Default::default()),
-            ..Default::default()
-        };
-        let pages = candidates(&doc, &config, &text, &boundaries);
-        assert_eq!(pages.margin_only, vec![1, 2, 3, 4]);
+        let pages = candidates(&doc, &ocr_config(), &text, &boundaries, &[]);
+        assert_eq!(pages.margin_only, vec![1, 2, 3, 4, 5]);
+        assert_eq!(
+            pages.uncovered,
+            vec![5],
+            "the budget leaves the fifth picture to the measure"
+        );
         assert!(pages.sparse_body.is_empty());
     }
 

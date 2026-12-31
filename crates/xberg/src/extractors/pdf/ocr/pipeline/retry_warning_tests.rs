@@ -224,6 +224,7 @@ async fn read_two_image_page(
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            textless: &[],
             refused_layer: &[],
             native_layers: None,
             hidden_layer_backend: None,

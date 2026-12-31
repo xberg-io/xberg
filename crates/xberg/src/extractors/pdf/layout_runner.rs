@@ -1045,15 +1045,23 @@ struct LayoutPages<'a> {
 #[cfg(feature = "layout-detection")]
 impl LayoutPages<'_> {
     fn render(&self, page_index: usize, warnings: &mut Vec<crate::types::ProcessingWarning>) -> RenderedLayoutPage {
-        render_layout_slot(
+        let mut page_warnings = Vec::new();
+        let mut page = render_layout_slot(
             self.doc,
             self.page_rotations,
             page_index,
             self.gate_decisions,
             self.gated_handling,
             self.budget,
-            warnings,
-        )
+            &mut page_warnings,
+        );
+        // OCR renders a page with limited work anew, and that render reports for the page. ~keep
+        if self.doc.limits_render_work(page_index) {
+            page.render_failure = None;
+        } else {
+            warnings.append(&mut page_warnings);
+        }
+        page
     }
 
     /// Whether `page_index` renders a raster, and whether that raster enters the model.

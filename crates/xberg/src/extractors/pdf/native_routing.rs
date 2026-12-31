@@ -59,6 +59,9 @@ pub(super) struct OcrRoutingState {
     pub(super) fallback_warnings: Vec<crate::types::ProcessingWarning>,
     pub(super) page_failures: Vec<crate::types::OcrPageFailure>,
     pub(super) layout_gate_audit: OcrLayoutGateDecisions,
+    /// Whether the pages that keep their layer print the native text and not the structure, as without the read of
+    /// the added pages (#4836).
+    pub(super) structure_omits_native_text: bool,
     #[cfg(feature = "formula-recognition")]
     pub(super) mixed_formula_layout_inputs: Option<ocr::MixedFormulaLayout>,
 }
@@ -167,7 +170,9 @@ pub(super) async fn route_native_pages(
     );
 
     let native_text = std::mem::take(&mut native.text);
-    route_native_text(
+    // A route replaces the text of the pages it reads. The structure is held against the text before that. ~keep
+    let original_text = (!native.outlined_ocr_pages.uncovered.is_empty()).then(|| native_text.clone());
+    let (text, extraction_method) = route_native_text(
         &mut OcrRouteInputs {
             content,
             config,
@@ -195,7 +200,17 @@ pub(super) async fn route_native_pages(
         routing,
         native_text,
     )
-    .await
+    .await?;
+    // Without its added pages such a document is not mixed, and its structure is held against its text. ~keep
+    let added = &native.outlined_ocr_pages.uncovered;
+    let only_added = |read: &ahash::AHashMap<u32, String>| read.keys().all(|page| added.contains(page));
+    if extraction_method == ExtractionMethod::Mixed
+        && routing.results_map.as_ref().is_some_and(only_added)
+        && let (Some(document), Some(original_text)) = (native.document.as_ref(), original_text)
+    {
+        routing.structure_omits_native_text = super::structure_omits_native_text(document, &original_text);
+    }
+    Ok((text, extraction_method))
 }
 
 pub(super) async fn route_native_text(
@@ -242,6 +257,43 @@ async fn route_auto_or_native(
     route_auto_fallback(route, routing, native_text, scope, &no_text).await
 }
 
+/// Runs a read of `pages` pages that the caller did not ask for. The time limit does not fail the
+/// extraction: the page loop starts no batch that the time left does not cover, and a read that does not
+/// come back is dropped. `None` then: the native text stays, with a warning.
+pub(super) async fn read_within_limit<T>(
+    config: &ExtractionConfig,
+    routing: &mut OcrRoutingState,
+    pages: usize,
+    run: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    // A build without the async runtime has no time limit to keep. ~keep
+    let _ = (&config, &routing, pages);
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    if let Some(token) = config.runtime.cancel_token.as_ref() {
+        token.pace_page_reads();
+        // The page loop paces itself. This bound is for a read that does not come back. ~keep
+        if let Some((deadline, end_work)) = token.page_read_pace() {
+            let left = deadline
+                .saturating_duration_since(crate::core::clock::now())
+                .saturating_sub(end_work);
+            let run = tokio::time::timeout(left, run).await.ok();
+            if run.is_none() {
+                token.note_stage_cut();
+                crate::core::diagnostics::push_warning(
+                    &mut routing.fallback_warnings,
+                    "timeout",
+                    format!(
+                        "OCR did not finish within extraction_timeout_secs, so the text layer of {pages} pages \
+                         is kept."
+                    ),
+                );
+            }
+            return run;
+        }
+    }
+    Some(run.await)
+}
+
 /// Reads the pages whose text layer holds no text, when nothing else selects a page. The caller did
 /// not ask for OCR, so neither a failed read nor the time limit fails the extraction: the native text
 /// stays, with the pages that were read in time. The pages go through the per-page route even when
@@ -256,10 +308,6 @@ async fn read_symbol_layer_pages(
         return Ok((native_text, ExtractionMethod::Native));
     };
     let config = route.config;
-    #[cfg(async_native)]
-    if let Some(token) = config.runtime.cancel_token.as_ref() {
-        token.pace_page_reads();
-    }
     let fabricated = route.pdf_metadata.pdf_specific.fabricated_text_pages.as_deref();
     let run = ocr::extract_mixed_ocr_native_with_layout_pages(
         &native_text,
@@ -270,39 +318,9 @@ async fn read_symbol_layer_pages(
         route.layout_pages,
         (&[], &[]),
     );
-    // The page loop paces itself. This bound is for a read that does not come back. ~keep
-    #[cfg(async_native)]
-    let run = match config
-        .runtime
-        .cancel_token
-        .as_ref()
-        .and_then(|token| Some((token, token.page_read_pace()?)))
-    {
-        Some((token, (deadline, end_work))) => {
-            let left = deadline
-                .saturating_duration_since(web_time::Instant::now())
-                .saturating_sub(end_work);
-            match tokio::time::timeout(left, run).await {
-                Ok(run) => run,
-                Err(_elapsed) => {
-                    token.note_stage_cut();
-                    crate::core::diagnostics::push_warning(
-                        &mut routing.fallback_warnings,
-                        "timeout",
-                        format!(
-                            "OCR did not finish within extraction_timeout_secs, so the text layer of \
-                             {} pages is kept.",
-                            pages.len()
-                        ),
-                    );
-                    return Ok((native_text, ExtractionMethod::Native));
-                }
-            }
-        }
-        None => run.await,
+    let Some(run) = read_within_limit(config, routing, pages.len(), run).await else {
+        return Ok((native_text, ExtractionMethod::Native));
     };
-    #[cfg(not(async_native))]
-    let run = run.await;
     match run {
         Ok(mixed_run) => Ok(adopt_mixed_run(routing, mixed_run)),
         Err(error @ crate::XbergError::Cancelled) => Err(error),
@@ -798,4 +816,49 @@ pub(super) fn usable_native_layout_inputs(
         );
     }
     Some((images, detections, acceleration))
+}
+
+#[cfg(all(
+    test,
+    feature = "ocr",
+    feature = "pdf",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+mod limit_tests {
+    use super::*;
+    use crate::cancellation::CancellationToken;
+    use std::time::Duration;
+
+    fn limited(limit: Duration) -> (ExtractionConfig, CancellationToken) {
+        let token = CancellationToken::new();
+        token.set_deadline(crate::core::clock::now() + limit);
+        let config = ExtractionConfig {
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
+            ..Default::default()
+        };
+        (config, token)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_that_does_not_come_back_is_a_cut_stage() {
+        let _clock = crate::core::clock::follow_timers();
+        let (config, token) = limited(Duration::from_millis(50));
+        let mut routing = OcrRoutingState::default();
+        let run = read_within_limit(&config, &mut routing, 1, std::future::pending::<()>()).await;
+        assert!(run.is_none());
+        assert!(token.result_is_partial(), "a result without the read is not cached");
+        assert_eq!(routing.fallback_warnings.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_leaves_the_time_that_the_work_after_it_needs() {
+        let _clock = crate::core::clock::follow_timers();
+        let (config, _) = limited(Duration::from_millis(600));
+        // The work before the read took 400 ms, so the work after it needs more than the 200 ms left. ~keep
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let read = tokio::time::sleep(Duration::from_millis(50));
+        let run = read_within_limit(&config, &mut OcrRoutingState::default(), 1, read).await;
+        assert!(run.is_none());
+    }
 }

@@ -204,7 +204,14 @@ impl PageRenderer {
     ) -> Result<()> {
         use crate::extractors::images::{ImageData, extract_image_from_xobject, extract_image_from_xobject_at};
 
-        if self.skip_image(obj_ref) {
+        if self.skip_image(obj_ref)
+            || !self.charge_picture(
+                pixmap,
+                transform,
+                doc,
+                [Some(xobject), smask_obj.as_ref(), mask_obj.as_ref()],
+            )
+        {
             return Ok(());
         }
         let color_space_map = self.color_spaces.clone();
@@ -744,7 +751,7 @@ impl PageRenderer {
         gs: &GraphicsState,
         pattern_frame: (Transform, &Object),
     ) -> Result<()> {
-        if self.skip_image(obj_ref) {
+        if self.skip_image(obj_ref) || !self.charge_picture(pixmap, transform, doc, [Some(xobject), None, None]) {
             return Ok(());
         }
         let dict = xobject
@@ -914,6 +921,7 @@ impl PageRenderer {
                 };
                 coverage.draw_pixmap(0, 0, stencil_pixmap.as_ref(), &paint, image_transform, clip_mask);
                 let mask = tiny_skia::Mask::from_pixmap(coverage.as_ref(), tiny_skia::MaskType::Alpha);
+                self.charge_shading(pixmap);
                 self.paint_shading_pattern_through_mask(pixmap, &pattern, pattern_base, &mask, gs, doc)?;
                 return Ok(());
             }
