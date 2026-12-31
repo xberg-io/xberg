@@ -114,26 +114,60 @@ pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, picture
     };
     let (width, height, luminance) = render(doc, index, DPI, max_bytes).ok()?;
     let (width, height) = (width as usize, height as usize);
-    (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width, pictures))
+    (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width, pictures, |_, _| true))
 }
 
-/// Confirm the short groups in the image paint alone. The compositor excludes vector artwork and
-/// requires exactly one placement of the selected object.
-pub(super) fn short_cell_image_marks(
+/// Count only short-cell ink present in the selected image and still contributing contrast to
+/// the final page. The compositor requires exactly one placement of the selected object.
+pub(super) fn visible_short_cell_image_marks(
     doc: &PdfDocument,
     index: usize,
     max_bytes: usize,
     image: xberg_native_pdf::object::ObjectRef,
 ) -> Option<usize> {
-    let (width, height, luminance) =
-        xberg_native_pdf::rendering::render_image_paint_luminance(doc, index, DPI, max_bytes, image, Some(true))
-            .ok()?;
-    let (width, height) = (width as usize, height as usize);
-    (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width, true).short_cell_marks)
+    let render = |budget, selection| {
+        xberg_native_pdf::rendering::render_image_paint_luminance(doc, index, DPI, budget, image, selection).ok()
+    };
+    let (width, height, with_image) = render(max_bytes, None)?;
+    let max_bytes = max_bytes.checked_sub(with_image.capacity())?;
+    let (without_width, without_height, without_image) = render(max_bytes, Some(false))?;
+    let (columns, rows) = (width as usize, height as usize);
+    let len = columns.checked_mul(rows)?;
+    if len == 0
+        || (without_width, without_height) != (width, height)
+        || [with_image.len(), without_image.len()] != [len; 2]
+    {
+        return None;
+    }
+    if with_image == without_image {
+        return Some(0);
+    }
+    let max_bytes = max_bytes.checked_sub(without_image.capacity())?;
+    let (source_width, source_height, source) = render(max_bytes, Some(true))?;
+    if (source_width, source_height) != (width, height) || source.len() != len {
+        return None;
+    }
+    let (cell, means) = cell_means(&source, columns, rows);
+    let cell_columns = columns.div_ceil(cell);
+    let owned_ink = |at: usize, light| {
+        let source_delta = i32::from(source[at]) - means[(at / columns / cell) * cell_columns + at % columns / cell];
+        let paint_delta = i32::from(with_image[at]) - i32::from(without_image[at]);
+        if light {
+            source_delta >= INK_STEP && paint_delta >= INK_STEP
+        } else {
+            source_delta <= -INK_STEP && paint_delta <= -INK_STEP
+        }
+    };
+    Some(measure_raster(&with_image, columns, true, owned_ink).short_cell_marks)
 }
 
 /// Darker and lighter ink are separate passes; the pass with more marks in rows is the text.
-fn measure_raster(luminance: &[u8], width: usize, pictures: bool) -> Uncovered {
+fn measure_raster(
+    luminance: &[u8],
+    width: usize,
+    pictures: bool,
+    accept_ink: impl Fn(usize, bool) -> bool,
+) -> Uncovered {
     let height = luminance.len() / width;
     let (cell, means) = cell_means(luminance, width, height);
     let columns = width.div_ceil(cell);
@@ -142,7 +176,7 @@ fn measure_raster(luminance: &[u8], width: usize, pictures: bool) -> Uncovered {
         for (at, (ink, &level)) in mask.iter_mut().zip(luminance).enumerate() {
             let (x, y) = (at % width, at / width);
             let delta = i32::from(level) - means[(y / cell) * columns + x / cell];
-            *ink = if light { delta >= INK_STEP } else { delta <= -INK_STEP };
+            *ink = (if light { delta >= INK_STEP } else { delta <= -INK_STEP }) && accept_ink(at, light);
         }
         rows_of(glyph_sized_marks(mask, width), pictures)
     };

@@ -313,7 +313,7 @@ fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usiz
             && pictures
                 .unwrap_or_else(|| page_wide_pictures(doc, index))
                 .isolatable
-                .and_then(|image| uncovered::short_cell_image_marks(doc, index, max_bytes, image))
+                .and_then(|image| uncovered::visible_short_cell_image_marks(doc, index, max_bytes, image))
                 .is_some_and(|marks| marks >= needed)
     })
 }

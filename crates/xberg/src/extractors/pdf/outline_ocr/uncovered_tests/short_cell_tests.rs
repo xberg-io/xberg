@@ -114,12 +114,12 @@ fn distant_short_cell_bands_do_not_prove_one_scanned_table() {
     );
 }
 
-fn short_vector_groups() -> String {
+fn short_vector_groups(top: i32) -> String {
     let mut artwork = text_at(750, LABEL);
     for row in 0..8 {
         for column in 0..4 {
             for glyph in 0..3 {
-                artwork += &glyph_outline(105 + column * 100 + glyph * 12, 600 - row * 36);
+                artwork += &glyph_outline(105 + column * 100 + glyph * 12, top - row * 36);
             }
         }
     }
@@ -128,7 +128,7 @@ fn short_vector_groups() -> String {
 
 #[test]
 fn short_vector_groups_over_a_blank_full_page_image_do_not_prove_a_scan() {
-    let artwork = short_vector_groups();
+    let artwork = short_vector_groups(600);
     assert!(
         listed(&pages_of(&page_with_content(&artwork), LABEL)).is_empty(),
         "the vector artwork does not reach the existing prose gate"
@@ -148,7 +148,7 @@ fn short_vector_groups_over_a_blank_full_page_image_do_not_prove_a_scan() {
 fn short_vector_groups_over_a_fully_covered_scanned_table_do_not_prove_a_scan() {
     use xberg_native_pdf::rendering::render_image_paint_luminance;
 
-    let content = "q 612 0 0 792 0 0 cm /Im0 Do Q\nq 1 g 0 0 612 792 re f Q\n".to_string() + &short_vector_groups();
+    let content = "q 612 0 0 792 0 0 cm /Im0 Do Q\nq 1 g 0 0 612 792 re f Q\n".to_string() + &short_vector_groups(600);
     let doc = page_with_xobjects("0 0 612 792", &content, &[("Im0", short_cells_image(8, 0, 36))]);
     let handles = doc.page_image_handles(0).expect("list the scan paint");
     let [handle] = handles.as_slice() else {
@@ -174,4 +174,23 @@ fn short_vector_groups_over_a_fully_covered_scanned_table_do_not_prove_a_scan() 
         listed(&pages_of(&doc, LABEL)).is_empty(),
         "unrelated artwork does not make the hidden scan eligible"
     );
+}
+
+#[test]
+fn three_visible_scan_rows_cannot_borrow_qualifying_vector_rows() {
+    // The scan's top three rows stay visible. The vector grid sits below them, on the cover.
+    let content = "q 612 0 0 792 0 0 cm /Im0 Do Q\nq 1 g 0 0 612 535 re f Q\n".to_string() + &short_vector_groups(395);
+    let doc = page_with_xobjects("0 0 612 792", &content, &[("Im0", short_cells_image(8, 0, 36))]);
+    let ink = uncovered::measure(&doc, 0, usize::MAX, true).expect("measure the visible scan and vector artwork");
+    assert_eq!(ink.text_rows, 0);
+    assert_eq!(ink.short_cell_marks, 8 * 4 * 3);
+    let handles = doc.page_image_handles(0).expect("list the scan paint");
+    let image = handles[0]
+        .painted_object_reference()
+        .expect("the scan is a painted XObject");
+    assert_eq!(
+        uncovered::visible_short_cell_image_marks(&doc, 0, usize::MAX, image),
+        Some(0)
+    );
+    assert!(listed(&pages_of(&doc, LABEL)).is_empty());
 }
