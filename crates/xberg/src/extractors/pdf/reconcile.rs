@@ -240,6 +240,7 @@ pub(super) async fn build_document(
     let image_preprocessing = None;
     apply_annotation_fallback(&mut state, &mut pdf_metadata, config);
     let final_pages = assign_page_tables(&mut state);
+    trace_table_publication("page_assignment", &state.tables, final_pages.as_deref());
     let lost_glyphs = remap_boundaries(&mut state, &mut pdf_metadata, config);
     let mut doc = finalize_selection(
         &mut state,
@@ -256,6 +257,7 @@ pub(super) async fn build_document(
             hidden_form_fields,
         },
     );
+    trace_table_publication("document_selection", &doc.tables, final_pages.as_deref());
     // The pages that only the measure of uncovered marks sends and whose read the page prints. ~keep
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     let read_beside_pictures: Vec<u32> = {
@@ -672,6 +674,38 @@ fn apply_annotation_fallback(
             },
         );
     }
+}
+
+pub(super) fn trace_table_publication(
+    stage: &'static str,
+    tables: &[crate::types::Table],
+    pages: Option<&[crate::types::PageContent]>,
+) {
+    if !tracing::enabled!(target: "xberg::pdf::ocr::table_association", tracing::Level::DEBUG) {
+        return;
+    }
+    let page_tables = pages.into_iter().flatten().flat_map(|page| &page.tables);
+    let doc_layout = tables
+        .iter()
+        .filter(|table| table.ocr_read.layout_words().is_some())
+        .count();
+    let doc_engine = tables
+        .iter()
+        .filter(|table| table.ocr_read.backend_read().is_some())
+        .count();
+    let page_layout = page_tables
+        .clone()
+        .filter(|table| table.ocr_read.layout_words().is_some())
+        .count();
+    let page_engine = page_tables
+        .clone()
+        .filter(|table| table.ocr_read.backend_read().is_some())
+        .count();
+    let doc_grids = tables.len();
+    let page_grids = page_tables.count();
+    tracing::debug!(target: "xberg::pdf::ocr::table_association",
+        stage, doc_grids, page_grids, doc_layout, doc_engine, page_layout, page_engine,
+        "table publication stage");
 }
 
 /// Returns the pages with their tables and images.

@@ -11,7 +11,7 @@ jobs:
     name: Trace repeated cell association on public OCR pages
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5749-repeated-cell-refusals' && github.event_name == 'workflow_dispatch' }}
+          github.ref == 'refs/heads/proof/5749-grid-publication-lineage' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -30,11 +30,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = c6fd9cc10c4b813d9c41857cb2b9294ccedee412
-          test "$(git rev-parse 'HEAD^1^{tree}')" = c9e1c3b7282be69bd4048da7044f4aa9a19761e7
+          test "$(git rev-parse HEAD^)" = 3e1ea33caa3f67f5fd8b44cca142132391370965
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 637cfc75e9eefdd7c552698bf35af082d22c9b5e
           git diff --name-only HEAD^ HEAD > "$RUNNER_TEMP/5749-diagnostic-paths"
           diff -u "$RUNNER_TEMP/5749-diagnostic-paths" <(printf '%s\n' \
-            .github/workflows/ci-rust.yaml scripts/ci/rust/prove-ocr-association-refusal.py)
+            .github/workflows/ci-rust.yaml \
+            crates/xberg/src/extractors/pdf/native_finalize.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/table_words.rs \
+            crates/xberg/src/extractors/pdf/reconcile.rs \
+            scripts/ci/rust/prove-ocr-association-refusal.py)
           printf 'CARGO_TARGET_DIR=%s/xberg-ocr-cell-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - uses: xberg-io/actions/setup-rust@v1

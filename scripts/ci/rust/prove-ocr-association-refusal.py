@@ -124,6 +124,8 @@ def report_association(trace: str, fixture: str) -> None:
     overlaps = set()
     ownership = set()
     placement_refusals = set()
+    physical = set()
+    publication = set()
     shared = set()
     allowed = "|".join(REFUSALS)
     for line in lines:
@@ -138,6 +140,22 @@ def report_association(trace: str, fixture: str) -> None:
             )
             if placement:
                 placement_refusals.add(placement.groups())
+        elif "physical split evidence" in line:
+            evidence = re.search(
+                r"source_index=(\d+) holder_index=(\d+) split=(\d+) disjoint=(\d+) boxed=(\d+) spanning=(\d+) "
+                r"layout_grid=(true|false)\b",
+                line,
+            )
+            if evidence:
+                physical.add(evidence.groups())
+        elif "table publication stage" in line:
+            evidence = re.search(
+                r'stage="?(page_assignment|document_selection|prebuilt_attachment)"? doc_grids=(\d+) page_grids=(\d+) '
+                r"doc_layout=(\d+) doc_engine=(\d+) page_layout=(\d+) page_engine=(\d+)\b",
+                line,
+            )
+            if evidence:
+                publication.add(evidence.groups())
         elif "shared owner evidence" in line:
             evidence = re.search(
                 rf'source_index=(\d+) holder_index=(\d+) common_owned=(\d+) common_refusal="?({allowed})"? '
@@ -179,12 +197,27 @@ def report_association(trace: str, fixture: str) -> None:
                 f"shared source={a} holder={b} positioned_words={common} reason={reason} "
                 f"amount_source_occurrences={amount} amount_source_owned={amount_source} amount_holder_owned={amount_holder}"
             )
+    for source, holder, split, disjoint, boxed, spanning, grid in sorted(physical):
+        print(
+            f"physical_split source={source} holder={holder} split_cells={split} disjoint_holders={disjoint} "
+            f"boxed_source_cells={boxed} spanning_source_cells={spanning} layout_grid={grid}"
+        )
+    for stage, doc_grids, page_grids, doc_layout, doc_engine, page_layout, page_engine in sorted(publication):
+        print(
+            f"publication stage={stage} doc_grids={doc_grids} page_grids={page_grids} "
+            f"doc_layout={doc_layout} doc_engine={doc_engine} page_layout={page_layout} page_engine={page_engine}"
+        )
     print(
         f"decision kept={decisions['false']} dropped={decisions['true']} cross_builder_overlaps={len(pairs)} "
         f"repeat_reason_rows={len(placement_refusals)} checked_shared_pairs={len(pairs & checked)}"
     )
     require(
         bool(ownership and decisions and pairs and pairs <= checked), f"{fixture}: incomplete count-only diagnostic"
+    )
+    require(any(int(row[2]) > 0 for row in physical), f"{fixture}: split-cell geometry was not exercised")
+    require(
+        {entry[0] for entry in publication} == {"page_assignment", "document_selection", "prebuilt_attachment"},
+        f"{fixture}: incomplete table publication stages",
     )
 
 

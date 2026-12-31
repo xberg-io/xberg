@@ -655,6 +655,7 @@ pub(super) fn attach_prebuilt_pages(
     #[cfg(feature = "ocr-pipeline")]
     clear_blank_flag_of_unread_pages(&mut final_pages, &mut doc.metadata.pages, &doc.ocr_page_failures);
     doc.prebuilt_pages = final_pages;
+    super::reconcile::trace_table_publication("prebuilt_attachment", &doc.tables, doc.prebuilt_pages.as_deref());
     #[cfg(feature = "ocr-pipeline")]
     attach_ocr_text_page_marks(doc, ocr_text_pages.to_vec());
 }

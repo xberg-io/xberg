@@ -35,7 +35,7 @@ pub(super) fn drop_tables_of_an_unturned_read(
 /// The tables that stay are numbered again, because the number of a table is its place on its page.
 fn drop_tables_held_by_another(tables: &mut Vec<Table>, grids: &mut Vec<TableGridSidecar>, from: usize) {
     let page = tables.get(from..).unwrap_or_default();
-    let held = tables_held_by_another(page);
+    let held = table_decisions(page, grids);
     if !held.contains(&true) {
         return;
     }
@@ -87,7 +87,7 @@ fn drop_tables_held_by_another(tables: &mut Vec<Table>, grids: &mut Vec<TableGri
 /// the engine, then the tables of the layout model, which therefore leave for an engine table with
 /// the same words. Tables of one group are not asked against each other, so the place of a table in
 /// `tables` does not change the result.
-fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
+fn table_decisions(tables: &[Table], grids: &[TableGridSidecar]) -> Vec<bool> {
     let filled_in_rows = |table: &Table| -> Vec<usize> {
         let filled = |row: &Vec<String>| row.iter().filter(|cell| !cell.trim().is_empty()).count();
         table.cells.iter().map(filled).collect()
@@ -174,6 +174,16 @@ fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
                         amount_source_owned = amount.iter().filter(|word| source.contains_key(*word)).count(),
                         amount_holder_owned = amount.iter().filter(|word| holder.contains_key(*word)).count(),
                         "shared owner evidence");
+                    if read.layout_words.is_some() && !reads[other].is_some_and(|read| read.layout_words.is_some()) {
+                        trace_physical_splits(
+                            (index, other),
+                            &tables[index],
+                            grids,
+                            &common,
+                            holder,
+                            read.cell_words.iter().zip(&numbers[index]),
+                        );
+                    }
                 }
                 held
             };
@@ -211,6 +221,65 @@ fn same_cells(one: &Table, other: &Table) -> bool {
 }
 
 type CellPosition = (usize, usize);
+
+fn trace_physical_splits<'a>(
+    (source_index, holder_index): (usize, usize),
+    table: &Table,
+    grids: &[TableGridSidecar],
+    common: &HashMap<usize, CellPosition>,
+    holder: &HashMap<usize, CellPosition>,
+    words: impl Iterator<Item = (&'a OcrCellWord, &'a Option<usize>)>,
+) {
+    if common.len() > 4096 {
+        return;
+    }
+    type RowBands = BTreeMap<usize, (u16, u16)>;
+    let mut bands = BTreeMap::<CellPosition, RowBands>::new();
+    for (word, number) in words {
+        let Some((cell, &(holder_row, _))) = number.and_then(|number| common.get(&number).zip(holder.get(&number)))
+        else {
+            continue;
+        };
+        let [_, top, _, bottom] = word.bounds;
+        let band = bands
+            .entry(*cell)
+            .or_default()
+            .entry(holder_row)
+            .or_insert((top, bottom));
+        band.0 = band.0.min(top);
+        band.1 = band.1.max(bottom);
+    }
+    let mut matching_grids = grids.iter().filter(|sidecar| {
+        sidecar.table.page_number == table.page_number
+            && sidecar.table.table_id == table.table_id
+            && sidecar.table.cells == table.cells
+    });
+    let grid = matching_grids.next().filter(|_| matching_grids.next().is_none());
+    let mut split = 0;
+    let mut disjoint = 0;
+    let mut boxed = 0;
+    let mut spanning = 0;
+    for ((row, col), band) in bands.iter().filter(|(_, band)| band.len() > 1) {
+        split += 1;
+        disjoint += usize::from(
+            band.values()
+                .zip(band.values().skip(1))
+                .all(|(upper, lower)| upper.1 <= lower.0),
+        );
+        if let Some(cell) = grid.and_then(|grid| {
+            grid.grid
+                .cells
+                .iter()
+                .find(|cell| cell.row as usize == *row && cell.col as usize == *col)
+        }) {
+            boxed += usize::from(cell.bbox.is_some());
+            spanning += usize::from(cell.row_span > 1);
+        }
+    }
+    tracing::debug!(target: "xberg::pdf::ocr::table_association",
+        source_index, holder_index, split, disjoint, boxed, spanning, layout_grid = grid.is_some(),
+        "physical split evidence");
+}
 
 type NumberedWord<'a> = (&'a OcrCellWord, Option<usize>);
 
@@ -425,6 +494,10 @@ fn same_word(one: &OcrCellWord, other: &OcrCellWord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tables_held_by_another(tables: &[Table]) -> Vec<bool> {
+        table_decisions(tables, &[])
+    }
     use crate::types::{GridCell, TableGrid, TableOcrRead};
     use std::slice::from_ref;
     use std::sync::Arc;
