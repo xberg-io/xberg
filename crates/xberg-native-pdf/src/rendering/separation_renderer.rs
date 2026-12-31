@@ -310,14 +310,16 @@ fn render_plates_for_inks(
 
         execute_separation_operators(
             &mut pixmaps,
-            base_transform,
             &operators,
             &mut ctx,
-            &resources,
-            &color_spaces,
-            None,
-            None,
             &target_inks,
+            SeparationOperatorFrame {
+                base_transform,
+                resources: &resources,
+                color_spaces: &color_spaces,
+                inherited: None,
+                clip: None,
+            },
         )?;
     }
 
@@ -1250,25 +1252,30 @@ fn logical_color_for_side<'a>(
     })
 }
 
+#[derive(Clone, Copy)]
+struct SeparationPathPaint<'a> {
+    path: &'a tiny_skia::Path,
+    transform: Transform,
+    gs: &'a GraphicsState,
+    cs: &'a SeparationColorState,
+    clip: Option<&'a Mask>,
+}
+
 /// Dispatch a single paint operation through the resolution pipeline
 /// and the [`SeparationBackend`]. Used for the spot / DeviceN / ICCBased
 /// cases the inline `tint_for_ink` path can't resolve (notably Type-4
-/// tint transforms on Separation/DeviceN sources). Returns `true` on a
-/// successful pipeline dispatch; `false` if the colour can't be made
-/// into a logical colour (caller falls back to the inline path).
-#[allow(clippy::too_many_arguments)]
+/// tint transforms on Separation/DeviceN sources). A side without a
+/// logical colour leaves its plates unchanged.
 fn paint_through_pipeline(
     fill: bool,
     fill_rule: Option<FillRule>,
-    path: &tiny_skia::Path,
+    paint: SeparationPathPaint<'_>,
     surface: SeparationSurface<'_>,
-    gs: &GraphicsState,
-    cs: &SeparationColorState,
     csc: ColorSpaceCtx<'_>,
-    clip: Option<&Mask>,
     pipeline: &ResolutionPipeline,
     backend: &mut SeparationBackend,
 ) -> Result<()> {
+    let SeparationPathPaint { path, gs, cs, clip, .. } = paint;
     let Some(logical) = logical_color_for_side(fill, gs, cs, csc.color_spaces) else {
         return Ok(());
     };
@@ -1371,68 +1378,7 @@ fn side_uses_pipeline(
     )
 }
 
-/// Paint one side (fill or stroke) of the current path into every target
-/// ink plate. Routes through [`paint_through_pipeline`] when the source
-/// colour space needs it, otherwise falls back to the inline
-/// [`tint_for_ink`] / [`fill_separation`] / [`stroke_separation`] path.
-///
-/// Extracted from the fill/stroke dispatch block that used to be repeated
-/// inline in each of the plate walk's path-painting
-/// operator arms (`S`, `f`, `f*`, `B`/`b`, `B*`/`b*`): pure code motion,
-/// no branch or evaluation order changed, every captured variable is now
-/// an explicit parameter. ~keep
-#[allow(clippy::too_many_arguments)]
-fn dispatch_paint_side(
-    fill: bool,
-    fill_rule: Option<FillRule>,
-    path: &tiny_skia::Path,
-    transform: Transform,
-    pixmaps: &mut [Pixmap],
-    target_inks: &[&str],
-    target_inks_owned: &[InkName],
-    base_transform: Transform,
-    gs: &GraphicsState,
-    cs: &SeparationColorState,
-    csc: ColorSpaceCtx<'_>,
-    clip: Option<&Mask>,
-    pipeline: &ResolutionPipeline,
-    backend: &mut SeparationBackend,
-) -> Result<()> {
-    if side_uses_pipeline(fill, gs, csc.color_spaces, csc.resources, csc.doc) {
-        let surface = SeparationSurface {
-            pixmaps,
-            inks: target_inks_owned,
-            base_transform,
-        };
-        return paint_through_pipeline(fill, fill_rule, path, surface, gs, cs, csc, clip, pipeline, backend);
-    }
-    for (i, &ink) in target_inks.iter().enumerate() {
-        if let PaintAction::Paint(tint) = tint_for_ink(fill, gs, csc, ink, cs) {
-            if fill {
-                fill_separation(
-                    &mut pixmaps[i],
-                    path,
-                    transform,
-                    tint,
-                    fill_rule.unwrap_or(FillRule::Winding),
-                    clip,
-                );
-            } else {
-                stroke_separation(&mut pixmaps[i], path, transform, gs, tint, clip);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Per-render shared context (read-only) passed through the operator
-/// walk and into recursive Form XObject invocations.
-///
-/// The set of target inks is **not** stored here; instead it is passed
-/// as a separate `target_inks: &[&str]` slice alongside the `&mut [Pixmap]`
-/// to [`execute_separation_operators`]. This keeps the borrow checker
-/// happy: the pixmaps slice is the only `&mut` in play, while everything
-/// in `SeparationContext` is `&`.
+/// Page-wide context shared by the operator walk and recursive Form XObjects.
 struct SeparationContext<'a> {
     doc: &'a PdfDocument,
     text_rasterizer: &'a TextRasterizer,
@@ -1552,6 +1498,14 @@ struct InheritedState {
     overprint_mode: u8,
 }
 
+struct SeparationOperatorFrame<'a> {
+    base_transform: Transform,
+    resources: &'a Object,
+    color_spaces: &'a HashMap<String, Object>,
+    inherited: Option<&'a InheritedState>,
+    clip: Option<Arc<Mask>>,
+}
+
 /// Execute operators for separation plate rendering, dispatching paint
 /// operations to **all** target inks in parallel.
 ///
@@ -1560,18 +1514,20 @@ struct InheritedState {
 /// once; every paint site (fill, stroke, text, Form XObject) iterates the
 /// pair list and contributes to each plate whose ink the current colour
 /// touches.
-#[allow(clippy::too_many_arguments)]
 fn execute_separation_operators(
     pixmaps: &mut [Pixmap],
-    base_transform: Transform,
     operators: &[Operator],
     ctx: &mut SeparationContext<'_>,
-    resources: &Object,
-    color_spaces: &HashMap<String, Object>,
-    inherited: Option<&InheritedState>,
-    clip: Option<Arc<Mask>>,
     target_inks: &[&str],
+    frame: SeparationOperatorFrame<'_>,
 ) -> Result<()> {
+    let SeparationOperatorFrame {
+        base_transform,
+        resources,
+        color_spaces,
+        inherited,
+        clip,
+    } = frame;
     debug_assert_eq!(pixmaps.len(), target_inks.len());
     let (graphics, color) = initial_separation_state(inherited);
     let mut walk = ContentWalk::new(PlateState {
@@ -1668,6 +1624,52 @@ impl<'op> ContentVisitor<&'op Operator> for PlatePainter<'_, '_> {
 }
 
 impl PlatePainter<'_, '_> {
+    /// Paint one side of the current path into the target ink plates.
+    fn dispatch_paint_side(
+        &mut self,
+        fill: bool,
+        fill_rule: Option<FillRule>,
+        paint: SeparationPathPaint<'_>,
+    ) -> Result<()> {
+        let csc = ColorSpaceCtx {
+            resources: self.resources,
+            color_spaces: self.color_spaces,
+            doc: self.ctx.doc,
+        };
+        let SeparationPathPaint {
+            path,
+            transform,
+            gs,
+            cs,
+            clip,
+        } = paint;
+        if side_uses_pipeline(fill, gs, csc.color_spaces, csc.resources, csc.doc) {
+            let surface = SeparationSurface {
+                pixmaps: self.pixmaps,
+                inks: &self.target_inks_owned,
+                base_transform: self.base_transform,
+            };
+            return paint_through_pipeline(fill, fill_rule, paint, surface, csc, &self.pipeline, &mut self.backend);
+        }
+        for (i, &ink) in self.target_inks.iter().enumerate() {
+            if let PaintAction::Paint(tint) = tint_for_ink(fill, gs, csc, ink, cs) {
+                if fill {
+                    fill_separation(
+                        &mut self.pixmaps[i],
+                        path,
+                        transform,
+                        tint,
+                        fill_rule.unwrap_or(FillRule::Winding),
+                        clip,
+                    );
+                } else {
+                    stroke_separation(&mut self.pixmaps[i], path, transform, gs, tint, clip);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn paint(&mut self, state: &mut PlateState, op: &Operator) -> Result<()> {
         // ISO 32000-1 8.11.3: hidden content is not drawn but state operators
         // still apply, so painting operators become the path-clearing `n`.
@@ -1803,28 +1805,15 @@ impl PlatePainter<'_, '_> {
                 {
                     let gs = state.graphics.current();
                     let transform = combine_transforms(self.base_transform, &gs.ctm);
+                    let paint = SeparationPathPaint {
+                        path: &path,
+                        transform,
+                        gs,
+                        cs: &state.color,
+                        clip: state.clip.as_deref(),
+                    };
                     for &(fill, fill_rule) in sides {
-                        let csc = ColorSpaceCtx {
-                            color_spaces: self.color_spaces,
-                            resources: self.resources,
-                            doc: self.ctx.doc,
-                        };
-                        dispatch_paint_side(
-                            fill,
-                            fill_rule,
-                            &path,
-                            transform,
-                            self.pixmaps,
-                            self.target_inks,
-                            &self.target_inks_owned,
-                            self.base_transform,
-                            gs,
-                            &state.color,
-                            csc,
-                            state.clip.as_deref(),
-                            &self.pipeline,
-                            &mut self.backend,
-                        )?;
+                        self.dispatch_paint_side(fill, fill_rule, paint)?;
                     }
                 }
             }
@@ -1896,16 +1885,19 @@ impl PlatePainter<'_, '_> {
             // XObject — Form XObjects recurse into their content stream;
             // Image XObjects route per-channel samples to the matching ink
             // plates (§8.9, §11.7.4 default routing). ~keep
-            Operator::Do { name } => paint_separation_xobject(
-                name,
-                self.pixmaps,
-                self.base_transform,
-                self.ctx,
-                self.resources,
-                self.color_spaces,
-                state,
-                self.target_inks,
-            )?,
+            Operator::Do { name } => {
+                let paint = SeparationImagePaint {
+                    base_transform: self.base_transform,
+                    state,
+                    color_space: ColorSpaceCtx {
+                        resources: self.resources,
+                        color_spaces: self.color_spaces,
+                        doc: self.ctx.doc,
+                    },
+                    target_inks: self.target_inks,
+                };
+                paint_separation_xobject(name, self.pixmaps, self.ctx, paint)?;
+            }
 
             _ => {}
         }
@@ -2299,13 +2291,19 @@ fn apply_separation_ext_g_state(entry: &ParsedExtGState, gs: &mut GraphicsState,
 fn paint_separation_xobject(
     name: &str,
     pixmaps: &mut [Pixmap],
-    base_transform: Transform,
     ctx: &mut SeparationContext<'_>,
-    resources: &Object,
-    color_spaces: &HashMap<String, Object>,
-    state: &PlateState,
-    target_inks: &[&str],
+    paint: SeparationImagePaint<'_>,
 ) -> Result<()> {
+    let SeparationImagePaint {
+        base_transform,
+        state,
+        color_space: ColorSpaceCtx {
+            resources,
+            color_spaces,
+            ..
+        },
+        target_inks,
+    } = paint;
     // Shared, not copied: a copy of the /XObject dictionary per paint grew with its size (#3910). ~keep
     if let Object::Dictionary(_) = resources
         && let Ok(Some((xobj, xobj_ref))) = PageRenderer::named_xobject(name, resources, ctx.doc)
@@ -2313,22 +2311,7 @@ fn paint_separation_xobject(
         && let Some(subtype) = dict.get("Subtype").and_then(|o| o.as_name())
     {
         if subtype == "Image" {
-            paint_image_to_plates(
-                pixmaps,
-                name,
-                &xobj,
-                xobj_ref,
-                SeparationImagePaint {
-                    base_transform,
-                    state,
-                    color_space: ColorSpaceCtx {
-                        color_spaces,
-                        resources,
-                        doc: ctx.doc,
-                    },
-                    target_inks,
-                },
-            )?;
+            paint_image_to_plates(pixmaps, name, &xobj, xobj_ref, paint)?;
         } else if subtype == "Form" && ctx.form_depth < ctx.doc.limits().max_form_depth {
             ctx.count_form()?;
             let stream_data = if let Some(r) = xobj_ref {
@@ -2383,14 +2366,16 @@ fn paint_separation_xobject(
             ctx.form_depth += 1;
             let result = execute_separation_operators(
                 pixmaps,
-                combined,
                 &form_ops,
                 ctx,
-                form_resources,
-                &merged_cs,
-                Some(&inherited),
-                form_clip,
                 target_inks,
+                SeparationOperatorFrame {
+                    base_transform: combined,
+                    resources: form_resources,
+                    color_spaces: &merged_cs,
+                    inherited: Some(&inherited),
+                    clip: form_clip,
+                },
             );
             ctx.form_depth -= 1;
             result?;
