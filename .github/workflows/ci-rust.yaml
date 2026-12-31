@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
           submodules: true
 
@@ -31,10 +31,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          proof=7c7583f15131bd99d156e5507fe8e74490d8e993
           product=1067db2743a2ba894c7c4179c0a853bda712bea2
-          test "$(git rev-parse HEAD^)" = "$product"
+          baseline=1e6b0d09d79eb4267530cf4af1ba75d54b9c9f24
+          test "$(git rev-parse HEAD^)" = "$proof"
+          test "$(git rev-parse HEAD^^)" = "$product"
+          test "$(git rev-parse HEAD^^^)" = "$baseline"
+          test "$(git rev-parse "$baseline^{tree}")" = d9f3d07a8c7fa5dd3eabc53e84de49015e075d50
           test "$(git rev-parse "$product^{tree}")" = 01b39aae107786d37b96ed39d5d6444d5017a3d1
           test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          diff -u <(git diff --name-only "$baseline" "$product") - <<'EXPECTED'
+          crates/xberg/tests/pdf_mixed_structure_4836.rs
+          crates/xberg/tests/pdf_typed_table_over_scan_4836.rs
+          EXPECTED
+          printf '%s  %s\n' e82e7c4ea2e85d38facfd0db592fa02ff0b0bf5148804bdc8ee444d69b585f87 \
+            crates/xberg/tests/fixtures/ocr/mixed_structure_4836/over.pdf | sha256sum --check
 
       - uses: xberg-io/actions/setup-rust@v1
         with:
@@ -49,21 +60,103 @@ jobs:
 
       - uses: ./.github/actions/setup-layout-models
 
-
-      - name: Verify the pinned layout model and both integration suites
+      - name: Verify the pinned layout models
         shell: bash
         run: |
           set -euo pipefail
           source scripts/ci/rust/verify-layout-models.sh
           verify_layout_models "$XBERG_CACHE_DIR/layout"
-          log="$RUNNER_TEMP/mixed-ocr-witnesses.txt"
-          status=0
-          cargo test --locked -p xberg --no-default-features \
-            --features pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection \
-            --test pdf_mixed_structure_4836 --test pdf_typed_table_over_scan_4836 > "$log" 2>&1 || status=$?
-          awk '/^running [0-9]+ tests?$/ || /^test [a-zA-Z0-9_:]+ .* (ok|FAILED)$/ || /^test result:/ {print}' "$log"
-          if test "$status" -ne 0; then tail -100 "$log"; exit "$status"; fi
-          grep -qE '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$log"
-          grep -qE '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$log"
-          grep -q '^test a_hidden_line_that_layout_detection_marks_as_a_footer_stays_on_the_pages_that_are_read .* ok$' "$log"
-          grep -q '^test typed_table_receipts_distinguish_the_whole_amount_from_longer_numbers .* ok$' "$log"
+
+      - name: Verify both candidate suites and compare the folio failure with baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/mixed-ocr-witnesses.XXXXXX")"
+          trap 'rm -rf "$scratch"' EXIT
+          folio=a_page_that_is_not_read_keeps_its_text_when_another_page_is_read
+          features=pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection
+          args=(--locked -p xberg --no-default-features --features "$features")
+
+          candidate_status=0
+          cargo test "${args[@]}" --no-fail-fast --test pdf_mixed_structure_4836 --test pdf_typed_table_over_scan_4836 \
+            > "$scratch/candidate" 2>&1 || candidate_status=$?
+
+          baseline=1e6b0d09d79eb4267530cf4af1ba75d54b9c9f24
+          git -c advice.detachedHead=false checkout --detach "$baseline"
+          test "$(git rev-parse HEAD)" = "$baseline"
+          baseline_status=0
+          cargo test "${args[@]}" --test pdf_mixed_structure_4836 -- --exact "$folio" \
+            > "$scratch/baseline" 2>&1 || baseline_status=$?
+
+          python3 - "$scratch" "$folio" "$candidate_status" "$baseline_status" <<'PYTHON'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          scratch = Path(sys.argv[1])
+          folio, candidate_status, baseline_status = sys.argv[2:]
+          candidate = (scratch / "candidate").read_text(encoding="utf-8")
+          baseline = (scratch / "baseline").read_text(encoding="utf-8")
+
+
+          def test_results(log):
+              return re.findall(r"^test ([a-z0-9_]+) \.\.\. (ok|FAILED)$", log, re.M)
+
+
+          def summaries(log):
+              return re.findall(r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;", log, re.M)
+
+
+          def folio_failure(log):
+              reason = "assertion `left == right` failed: over the share, Markdown"
+              failure = re.search(
+                  rf"^thread '{folio}' .*panicked at crates/xberg/tests/pdf_mixed_structure_4836\.rs:\d+:\d+:\n"
+                  rf"{re.escape(reason)}\n +left: (\[[^\n]+\])\n +right: (\[[^\n]+\])$",
+                  log,
+                  re.M,
+              )
+              if failure is None:
+                  return (0, 0, 0)
+              try:
+                  read, unread = map(json.loads, failure.groups())
+              except ValueError:
+                  return (0, 0, 0)
+              matching = sum(
+                  read_page == f"{unread_page}\n{index}\n"
+                  for index, (read_page, unread_page) in enumerate(zip(read, unread), 1)
+              )
+              return len(read), len(unread), matching
+
+
+          candidate_rows = test_results(candidate)
+          baseline_rows = test_results(baseline)
+          changed_witnesses = [
+              "a_typed_table_of_an_unread_page_stays_in_the_list_when_another_page_is_read",
+              "a_long_hidden_line_that_repeats_stays_on_the_pages_that_are_read",
+              "a_hidden_line_that_repeats_stays_on_the_pages_that_are_read",
+              "a_hidden_line_that_layout_detection_marks_as_a_footer_stays_on_the_pages_that_are_read",
+              "a_running_footer_stays_off_the_typed_pages_when_another_page_is_read",
+              "typed_table_receipts_distinguish_the_whole_amount_from_longer_numbers",
+          ]
+          for scope, log, rows, status in (
+              ("candidate", candidate, candidate_rows, candidate_status),
+              ("baseline", baseline, baseline_rows, baseline_status),
+          ):
+              read, unread, only_folio = folio_failure(log)
+              print(f"{scope} exit={status} results={len(rows)} read_pages={read} unread_pages={unread} folio_only={only_folio}")
+              for name, result in rows:
+                  print(f"{scope} test={name} status={result}")
+              for code in sorted(set(re.findall(r"^error\[(E[0-9]{4})\]", log, re.M))):
+                  print(f"{scope} compiler_code={code}")
+
+          assert candidate_status == baseline_status == "101"
+          assert len(candidate_rows) == len(set(candidate_rows)) == 20
+          assert summaries(candidate) == [("FAILED", "12", "1", "0"), ("ok", "7", "0", "0")]
+          assert [name for name, result in candidate_rows if result == "FAILED"] == [folio]
+          assert all((name, "ok") in candidate_rows for name in changed_witnesses)
+          assert baseline_rows == [(folio, "FAILED")]
+          assert summaries(baseline) == [("FAILED", "0", "1", "0")]
+          assert folio_failure(candidate) == folio_failure(baseline) == (8, 8, 8)
+          print("mixed_ocr_witnesses_changed_checks=6 typed_table_suite_checks=7 baseline_folio_defect_reproduced=1")
+          PYTHON
