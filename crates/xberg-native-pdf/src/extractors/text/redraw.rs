@@ -244,10 +244,12 @@ impl<'a> Core<'a> {
     }
 }
 
+type DrawnCore = ((f32, f32), f32, usize);
+
 /// Where the kept spans drew their glyphs, by their text without edge whitespace. Each entry holds the
 /// origin, the rotation and the index of the span.
 #[derive(Default)]
-pub(super) struct DrawnCores(AHashMap<String, Vec<((f32, f32), f32, usize)>>);
+pub(super) struct DrawnCores(AHashMap<String, Vec<DrawnCore>>);
 
 impl DrawnCores {
     /// Remembers `span`, which is kept at `index`.
