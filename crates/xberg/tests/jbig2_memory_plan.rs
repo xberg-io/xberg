@@ -1,8 +1,8 @@
 //! Measures what `hayro-jbig2` allocates against the memory plan that admits a JBIG2 decode.
 //!
 //! The plan reserves memory for what the decoder does not charge to its own budget. Each file here
-//! stresses one such part, and is decoded with the smallest budget that it needs, so the measured
-//! peak shows whether the reserve is large enough.
+//! stresses one such part. It is decoded with the smallest budget that it needs, and rejected with
+//! smaller ones, so the measured peaks show whether the reserve is large enough.
 //!
 //! The binary has its own counting global allocator, so it runs as one test: other tests in the
 //! same process would add their allocations to the measurement.
@@ -231,6 +231,15 @@ fn alternating_mmr_line(width: u32) -> Vec<u8> {
     bytes
 }
 
+/// A dictionary of patterns of one pixel each, so that a few bytes declare many of them.
+fn many_patterns(patterns: u32) -> Vec<u8> {
+    let data = [&[0x00, 1, 1][..], &(patterns - 1).to_be_bytes(), &[0x55; 64]].concat();
+    let mut bytes = SEQUENTIAL.to_vec();
+    bytes.extend(segment(0, PAGE_INFORMATION, &[], 1, &page_information(8, 8)));
+    bytes.extend(segment(1, 16, &[], 1, &data));
+    bytes
+}
+
 #[test]
 fn the_plan_covers_what_the_decoder_allocates() {
     let two_lines = include_bytes!("fixtures/jbig2/two-lines.jb2").as_slice();
@@ -245,6 +254,7 @@ fn the_plan_covers_what_the_decoder_allocates() {
         ("repeated exports", repeated_exports(two_lines)),
         ("custom table", custom_table(200_000)),
         ("alternating MMR line", alternating_mmr_line(200_000)),
+        ("many patterns", many_patterns(1_000_000)),
     ];
     let mut failures = Vec::new();
     for (name, bytes) in &files {
@@ -262,6 +272,17 @@ fn the_plan_covers_what_the_decoder_allocates() {
                 "{name}: parser {parser} of {}, decoding {decoding} of {planned}",
                 plan.parser_bytes
             ));
+        }
+
+        // The decoder may reserve memory before it finds that the budget is too small. ~keep
+        let too_small = std::iter::successors(Some(budget - 1), |budget| (*budget > 0).then_some(budget / 2));
+        for budget in too_small {
+            let (result, rejecting) = measured(|| decode(bytes, budget).map(drop));
+            assert!(matches!(result, Err(DecodeError::MemoryLimitExceeded)), "{name}");
+            let planned = plan.fixed_bytes(0) + plan.charged_budgets * budget as u64;
+            if rejecting > planned {
+                failures.push(format!("{name}: rejecting at {budget} took {rejecting} of {planned}"));
+            }
         }
 
         let packed = LIVE.load(Ordering::SeqCst);

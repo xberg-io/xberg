@@ -48,6 +48,9 @@ const TABLE_BASE_BYTES: u64 = 20 * 1024;
 /// The changing positions of two MMR lines while they grow.
 const MMR_BYTES_PER_CHANGE: u64 = 24;
 
+/// A pattern's place in its dictionary's list, reserved before the pattern is charged.
+const WORKING_BYTES_PER_PATTERN: u64 = 48;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Jbig2MemoryPlan {
     /// Upper bound of the segment lists that the parser builds.
@@ -87,7 +90,7 @@ impl Jbig2MemoryPlan {
         let mut working = 0u64;
         for segment in decoded() {
             let input_symbols = segment.references.saturating_mul(most_exported).min(MAX_SYMBOLS);
-            let mut segment_working = segment.mmr_bytes();
+            let mut segment_working = segment.mmr_bytes() + segment.pattern_list_bytes();
             retained = retained
                 .saturating_add(RETAINED_BYTES_PER_SEGMENT)
                 .saturating_add(segment.table_bytes());
@@ -180,6 +183,16 @@ impl Segment<'_> {
             return 0;
         }
         TABLE_BASE_BYTES + self.data.len() as u64 * TABLE_BYTES_PER_INPUT_BYTE
+    }
+
+    /// The list of a pattern dictionary. The patterns lie side by side in one bitmap, so there are
+    /// at most as many as that bitmap is wide.
+    fn pattern_list_bytes(&self) -> u64 {
+        if self.kind != PATTERN_DICTIONARY {
+            return 0;
+        }
+        self.u32_at(3)
+            .map_or(0, |last| (last + 1).min(MAX_WIDTH) * WORKING_BYTES_PER_PATTERN)
     }
 
     /// The line buffers of an MMR-coded bitmap. A line has at most one change for each pixel, and
