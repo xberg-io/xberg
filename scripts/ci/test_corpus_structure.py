@@ -390,7 +390,7 @@ class HeadingTests(unittest.TestCase):
     def test_should_read_a_long_run_of_marks_in_linear_time(self) -> None:
         size = 100_000
         texts = [f"a{mark * size}b" for mark in "_*`~#"] + ["*a " * size, "a* " * size, "`" + "a``" * size]
-        texts += ["# " * size, "#" + " " * size + "#x", "- " * size, "_a" * size]
+        texts += ["# " * size, "#" + " " * size + "#x", "- " * size, "_a" * size, "_" * size + "a_ " * size]
         start = time.monotonic()
         for text in texts:
             BASELINE.heading_key(text)

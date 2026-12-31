@@ -2638,6 +2638,7 @@ def heading_key(text: str) -> str:
             ticks.setdefault(len(marks[index][0]), []).append(index)
     parts: list[str] = []
     opened: dict[str, list[list[int]]] = {}  # for each mark, the parts that can open a pair: [part, marks left]
+    openers: list[tuple[str, list[int]]] = []  # every such part, to write what is left of it once, at the end
     end = 0
     for index, mark in enumerate(marks):
         if mark.start() < end:
@@ -2669,12 +2670,14 @@ def heading_key(text: str) -> str:
                     paired = min(left, stack[-1][1])
                     left -= paired
                     stack[-1][1] -= paired
-                    parts[stack[-1][0]] = sign * stack[-1][1]
                     if not stack[-1][1]:
                         stack.pop()
             parts.append(sign * left)
             if left and not after.isspace() and not (inside and before.isalnum()):
                 stack.append([len(parts) - 1, left])
+                openers.append((sign, stack[-1]))
+    for sign, (part, left) in openers:
+        parts[part] = sign * left
     return " ".join("".join([*parts, text[end:]]).split()) or text
 
 
