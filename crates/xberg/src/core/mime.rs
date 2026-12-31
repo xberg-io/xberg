@@ -1523,14 +1523,7 @@ fn prefer_content_mime(extension_mime: &str, content_mime: &str, _path: Option<&
     if is_plain_graphviz_dot(_path, content_mime) {
         return Ok(SOURCE_CODE_MIME_TYPE.to_string());
     }
-    let extension_supported = SUPPORTED_MIME_TYPES.contains(extension_mime);
-    if extension_supported
-        && (content_mime == PLAIN_TEXT_MIME_TYPE
-            || is_markup_in_text_format(extension_mime, content_mime)
-            || (is_generic_xml_mime(content_mime) && is_specific_xml_mime(extension_mime))
-            || (content_mime == JSON_MIME_TYPE && is_specific_json_mime(extension_mime))
-            || is_compatible_ooxml_mime(extension_mime, content_mime))
-    {
+    if keep_named_mime(extension_mime, content_mime) {
         return validate_mime_type(extension_mime);
     }
     validate_mime_type(content_mime).or_else(|_| validate_mime_type(extension_mime))
@@ -1586,25 +1579,7 @@ fn magic_override(
     if is_plain_graphviz_dot(Some(_path), &from_magic) {
         return Some(SOURCE_CODE_MIME_TYPE.to_string());
     }
-    if from_magic == PLAIN_TEXT_MIME_TYPE && SUPPORTED_MIME_TYPES.contains(extension_mime) {
-        return None;
-    }
-    if is_markup_in_text_format(extension_mime, &from_magic) && SUPPORTED_MIME_TYPES.contains(extension_mime) {
-        return None;
-    }
-    if is_generic_xml_mime(&from_magic)
-        && is_specific_xml_mime(extension_mime)
-        && SUPPORTED_MIME_TYPES.contains(extension_mime)
-    {
-        return None;
-    }
-    if from_magic == JSON_MIME_TYPE
-        && is_specific_json_mime(extension_mime)
-        && SUPPORTED_MIME_TYPES.contains(extension_mime)
-    {
-        return None;
-    }
-    if is_compatible_ooxml_mime(extension_mime, &from_magic) {
+    if keep_named_mime(extension_mime, &from_magic) {
         return None;
     }
     if from_magic != extension_mime && validate_mime_type(&from_magic).is_ok() {
@@ -1612,6 +1587,54 @@ fn magic_override(
     } else {
         None
     }
+}
+
+fn keep_named_mime(extension_mime: &str, content_mime: &str) -> bool {
+    SUPPORTED_MIME_TYPES.contains(extension_mime)
+        && ((content_mime == PLAIN_TEXT_MIME_TYPE && is_text_based_mime(extension_mime))
+            || is_markup_in_text_format(extension_mime, content_mime)
+            || (is_generic_xml_mime(content_mime) && is_specific_xml_mime(extension_mime))
+            || (content_mime == JSON_MIME_TYPE && is_specific_json_mime(extension_mime))
+            || is_compatible_ooxml_mime(extension_mime, content_mime))
+}
+
+/// The filename supplies the syntax when content looks like plain text.
+fn is_text_based_mime(mime_type: &str) -> bool {
+    if mime_type.starts_with("text/")
+        || is_generic_xml_mime(mime_type)
+        || is_specific_xml_mime(mime_type)
+        || is_specific_json_mime(mime_type)
+        || (!cfg!(feature = "image-encode")
+            && matches!(
+                mime_type,
+                "image/x-portable-anymap"
+                    | "image/x-portable-bitmap"
+                    | "image/x-portable-graymap"
+                    | "image/x-portable-pixmap"
+            ))
+    {
+        return true;
+    }
+
+    matches!(
+        mime_type,
+        JSON_MIME_TYPE
+            | DXF_MIME_TYPE
+            | IGES_MIME_TYPE
+            | IFC_MIME_TYPE
+            | STEP_MIME_TYPE
+            | "application/mbox"
+            | "application/rtf"
+            | "application/toml"
+            | "application/x-bibtex"
+            | "application/x-latex"
+            | "application/x-pubmed"
+            | "application/x-research-info-systems"
+            | "application/x-subrip"
+            | "application/yaml"
+            | "message/rfc822"
+            | "multipart/related"
+    )
 }
 
 fn detect_mime_type_from_file_content(
@@ -2268,6 +2291,40 @@ fn looks_like_mbox(content: &[u8]) -> bool {
         })
 }
 
+#[cfg(feature = "image-encode")]
+fn sniff_netpbm_mime(content: &[u8]) -> Option<&'static str> {
+    use image::codecs::pnm::{PnmDecoder, PnmSubtype, SampleEncoding};
+
+    if !matches!(content, [b'P', b'1'..=b'7', space, ..] if space.is_ascii_whitespace()) {
+        return None;
+    }
+    let head = &content[..content.len().min(MIME_SNIFF_LENGTH)];
+    let (raster, header) = PnmDecoder::new(head).ok()?.into_inner();
+    if header.width() == 0 || header.height() == 0 {
+        return None;
+    }
+    let subtype = header.subtype();
+    // A numeric preamble can open a prose file. For ASCII Netpbm, require the start of
+    // the raster to look like a sample if it is visible within the sniffed prefix. ~keep
+    let sample = if subtype.sample_encoding() == SampleEncoding::Ascii {
+        raster.trim_ascii_start().first().copied()
+    } else {
+        raster.first().copied()
+    };
+    match (subtype, sample) {
+        (PnmSubtype::Bitmap(SampleEncoding::Ascii), Some(byte)) if !matches!(byte, b'0' | b'1') => return None,
+        (_, Some(byte)) if subtype.sample_encoding() == SampleEncoding::Ascii && !byte.is_ascii_digit() => return None,
+        (_, None) if head.len() < MIME_SNIFF_LENGTH => return None,
+        _ => {}
+    }
+    Some(match subtype {
+        PnmSubtype::Bitmap(_) => "image/x-portable-bitmap",
+        PnmSubtype::Graymap(_) => "image/x-portable-graymap",
+        PnmSubtype::Pixmap(_) => "image/x-portable-pixmap",
+        PnmSubtype::ArbitraryMap => "image/x-portable-anymap",
+    })
+}
+
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
     package_inspection: PackageInspection,
@@ -2367,6 +2424,11 @@ fn detect_mime_type_from_bytes_with_inspection(
         return Ok(WPD_MIME_TYPE.to_string());
     }
 
+    #[cfg(feature = "image-encode")]
+    if let Some(mime) = sniff_netpbm_mime(content) {
+        return Ok(mime.to_string());
+    }
+
     if let Ok(text) = std::str::from_utf8(content) {
         let trimmed = text.trim_start();
 
@@ -2406,11 +2468,14 @@ fn detect_mime_type_from_bytes_with_inspection(
             return Ok(SOURCE_CODE_MIME_TYPE.to_string());
         }
 
-        return Ok(PLAIN_TEXT_MIME_TYPE.to_string());
+        // Some binary formats, including dBASE tables, have UTF-8-compatible headers with NUL bytes.
+        if !content.contains(&0) {
+            return Ok(PLAIN_TEXT_MIME_TYPE.to_string());
+        }
     }
 
-    // The bytes are not valid UTF-8, but a legacy single-byte encoding (Windows-1252,
-    // ISO-8859-1) can still be text our extractors read -- e.g. the CSV extractor's own
+    // A legacy single-byte encoding (Windows-1252, ISO-8859-1) can also represent text our
+    // extractors read, as in the CSV extractor's
     // `encoding_rs`/`chardetng` decoding (xberg-io/xberg#1625). Detecting that encoding
     // here would duplicate that decoder, so this only asks whether the raw bytes are
     // plausibly text at all, via the byte-value distribution a real single-byte-encoded
@@ -2451,8 +2516,8 @@ fn is_legacy_text_byte(byte: u8) -> bool {
     }
 }
 
-/// Heuristic check for legacy-encoded (non-UTF-8) plain text, used only after the UTF-8 fast
-/// path above has already failed. A NUL byte rules out text outright; otherwise the content is
+/// Heuristic check for legacy-encoded plain text, used only after the UTF-8 fast
+/// path above has declined the bytes. A NUL byte rules out text outright; otherwise the content is
 /// accepted when at least [`LEGACY_TEXT_PRINTABLE_BYTE_RATIO`] of its bytes are printable
 /// (see [`is_legacy_text_byte`]).
 fn looks_like_legacy_encoded_text(content: &[u8]) -> bool {
@@ -4863,6 +4928,152 @@ mod tests {
         std::fs::write(&path, br#"{"asset":{"version":"2.0"}}"#).unwrap();
 
         assert_eq!(detect_or_validate(path.to_str(), None).unwrap(), JSON_MIME_TYPE);
+    }
+
+    #[test]
+    fn prefer_content_uses_plain_text_for_binary_filenames() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let limits = SecurityLimits::default();
+        let table = b"Name\tSeats\nNorth\t40\nSouth\t25\nEast\t12\n";
+        let prose = b"Notice\n\nThe meeting starts at nine in the north room.\n";
+        for (name, content, expected) in [
+            ("rooms.xls", table.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.doc", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.docx", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.ppt", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.pptx", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("rooms.xlsx", table.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.odt", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.pdf", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.png", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.7z", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("notice.dbf", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            ("rooms.csv", table.as_slice(), "text/csv"),
+            ("rooms.tsv", table.as_slice(), "text/tab-separated-values"),
+            ("notice.md", prose.as_slice(), "text/markdown"),
+            ("marked.md", b"<p>Inline markup</p>".as_slice(), "text/markdown"),
+            (
+                "page.pdf",
+                b"<!doctype html><html><p>Notice</p></html>".as_slice(),
+                HTML_MIME_TYPE,
+            ),
+            (
+                "actual.rtf",
+                br"{\rtf1\ansi Regional notice.}".as_slice(),
+                "application/rtf",
+            ),
+            ("document.fodt", prose.as_slice(), FODT_MIME_TYPE),
+            ("drawing.pbm", b"P1\n2 1\n0 1\n".as_slice(), "image/x-portable-bitmap"),
+            #[cfg(feature = "image-encode")]
+            ("notice.ppm", prose.as_slice(), PLAIN_TEXT_MIME_TYPE),
+            #[cfg(feature = "image-encode")]
+            (
+                "notice.doc",
+                b"P1 2 1\nRegional notice.\n".as_slice(),
+                PLAIN_TEXT_MIME_TYPE,
+            ),
+            #[cfg(feature = "image-encode")]
+            ("picture.doc", b"P4\n2 1\n\x40".as_slice(), "image/x-portable-bitmap"),
+            ("actual.pdf", b"%PDF-1.7\n".as_slice(), PDF_MIME_TYPE),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            let mut file = File::open(&path).unwrap();
+            let by_path =
+                detect_or_validate_file(&path, &mut file, None, MimeDetectionPolicy::PreferContent, &limits).unwrap();
+            let by_bytes =
+                detect_or_validate_bytes(content, Some(name), None, MimeDetectionPolicy::PreferContent, &limits)
+                    .unwrap();
+            assert_eq!(by_path, expected, "path with filename {name}");
+            assert_eq!(by_bytes, expected, "bytes with filename {name}");
+        }
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn prefer_content_keeps_a_dbf_with_a_utf8_compatible_binary_header() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("table.dbf");
+        let binary = empty_dbf();
+        assert!(std::str::from_utf8(&binary).is_ok());
+        std::fs::write(&path, &binary).unwrap();
+        let mut file = File::open(&path).unwrap();
+        let limits = SecurityLimits::default();
+        let policy = MimeDetectionPolicy::PreferContent;
+
+        assert_eq!(
+            detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap(),
+            "application/vnd.dbf"
+        );
+        assert_eq!(
+            detect_or_validate_bytes(&binary, Some("table.dbf"), None, policy, &limits).unwrap(),
+            "application/vnd.dbf"
+        );
+    }
+
+    #[test]
+    fn plain_text_keeps_an_explicit_binary_mime_or_trusted_extension() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let dir = tempdir().unwrap();
+        let limits = SecurityLimits::default();
+        let path = dir.path().join("notice.pdf");
+        let text = b"The meeting starts at nine.\n";
+        std::fs::write(&path, text).unwrap();
+        let mut file = File::open(&path).unwrap();
+
+        for (declared, policy) in [
+            (None, MimeDetectionPolicy::TrustExtension),
+            (Some(PDF_MIME_TYPE), MimeDetectionPolicy::PreferContent),
+        ] {
+            assert_eq!(
+                detect_or_validate_file(&path, &mut file, declared, policy, &limits).unwrap(),
+                PDF_MIME_TYPE
+            );
+            assert_eq!(
+                detect_or_validate_bytes(text, Some("notice.pdf"), declared, policy, &limits).unwrap(),
+                PDF_MIME_TYPE
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn extract_plain_text_with_a_binary_filename() {
+        let dir = tempdir().unwrap();
+        let config = crate::ExtractionConfig {
+            output_format: crate::OutputFormat::Plain,
+            use_cache: false,
+            ..Default::default()
+        };
+        for (name, content) in [
+            (
+                "notice.doc",
+                "Notice\n\nThe meeting starts at nine in the north room.\n",
+            ),
+            ("rooms.xls", "Name\tSeats\nNorth\t40\nSouth\t25\nEast\t12\n"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            let inputs = [
+                crate::ExtractInput::from_uri(path.to_string_lossy()),
+                crate::ExtractInput::from_bytes(
+                    content.as_bytes().to_vec(),
+                    "application/octet-stream",
+                    Some(name.to_string()),
+                ),
+            ];
+            for input in inputs {
+                let result = crate::extract(input, &config).await.unwrap();
+                assert_eq!(result.results.len(), 1);
+                let result = &result.results[0];
+                assert_eq!(result.mime_type, PLAIN_TEXT_MIME_TYPE, "{name}");
+                assert_eq!(result.content, content.trim_end(), "{name}");
+            }
+        }
     }
 
     #[test]
