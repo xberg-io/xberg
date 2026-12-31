@@ -5,6 +5,7 @@
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
 use super::*;
+use std::collections::HashMap;
 
 #[cfg(test)]
 thread_local! {
@@ -47,6 +48,17 @@ pub(super) struct NamedFontSet {
     identity: u128,
     resolved: FontSet,
     donated: FontSet,
+}
+
+type UnicodeToGid = HashMap<u32, u16>;
+type GidToWidth = HashMap<u16, u16>;
+type EmbeddedFontWithUnicodeMap = (String, Vec<u8>, UnicodeToGid);
+type EmbeddedFontWithUnicodeMapAndWidths = (String, Vec<u8>, UnicodeToGid, GidToWidth);
+
+struct EmbeddedFontSubsetEntry {
+    program: Vec<u8>,
+    unicode_to_gid: UnicodeToGid,
+    gid_to_width: GidToWidth,
 }
 
 impl PdfDocument {
@@ -1074,9 +1086,7 @@ impl PdfDocument {
     /// source-PDF's own `/ToUnicode`. Result: CFF subset fonts
     /// register and render with the source typeface program instead
     /// of base-14 Helvetica.
-    pub fn extract_embedded_fonts_with_unicode_maps(
-        &self,
-    ) -> Result<Vec<(String, Vec<u8>, std::collections::HashMap<u32, u16>)>> {
+    pub fn extract_embedded_fonts_with_unicode_maps(&self) -> Result<Vec<EmbeddedFontWithUnicodeMap>> {
         let with_widths = self.extract_embedded_fonts_with_unicode_maps_and_widths()?;
         Ok(with_widths
             .into_iter()
@@ -1092,16 +1102,8 @@ impl PdfDocument {
     /// glyph advance and the round-trip writer emits a `/W` of zeros.
     pub fn extract_embedded_fonts_with_unicode_maps_and_widths(
         &self,
-    ) -> Result<
-        Vec<(
-            String,
-            Vec<u8>,
-            std::collections::HashMap<u32, u16>,
-            std::collections::HashMap<u16, u16>,
-        )>,
-    > {
-        use std::collections::HashMap;
-        let mut by_name: HashMap<String, (Vec<u8>, HashMap<u32, u16>, HashMap<u16, u16>)> = HashMap::new();
+    ) -> Result<Vec<EmbeddedFontWithUnicodeMapAndWidths>> {
+        let mut by_name: HashMap<String, EmbeddedFontSubsetEntry> = HashMap::new();
 
         let n = self.page_count()?;
         for page_idx in 0..n {
@@ -1140,7 +1142,7 @@ impl PdfDocument {
                 // injected cmap point Unicode codepoints at the wrong
                 // glyph slots and the DOCX round-trip renders broken
                 // lowercase letters. ~keep
-                let mut uni_to_gid: HashMap<u32, u16> = HashMap::new();
+                let mut uni_to_gid = UnicodeToGid::new();
                 let to_unicode_cmap = font_arc.to_unicode.as_ref().and_then(|lazy| lazy.get());
                 for code in 0u32..=0xFFFF {
                     // Require an authoritative ToUnicode entry. If the
@@ -1201,7 +1203,7 @@ impl PdfDocument {
                 // For CIDFontType0+Identity-H: CID == GID directly.
                 // For CIDFontType2: CID → GID via CIDToGIDMap.
                 // For simple CFF (cff_gid_map): byte-code → GID. ~keep
-                let mut gid_to_width: HashMap<u16, u16> = HashMap::new();
+                let mut gid_to_width = GidToWidth::new();
                 if let Some(ref cid_widths) = font_arc.cid_widths {
                     if font_arc.cid_font_type.as_deref() == Some("CIDFontType0") {
                         for (&cid, &w) in cid_widths {
@@ -1234,7 +1236,11 @@ impl PdfDocument {
 
                 let entry = by_name
                     .entry(canonical.to_string())
-                    .or_insert_with(|| (data.as_ref().clone(), HashMap::new(), HashMap::new()));
+                    .or_insert_with(|| EmbeddedFontSubsetEntry {
+                        program: data.as_ref().clone(),
+                        unicode_to_gid: UnicodeToGid::new(),
+                        gid_to_width: GidToWidth::new(),
+                    });
                 // Same total-order choice as `extract_embedded_fonts`: largest
                 // program, ties broken bytewise, rather than whichever HashMap
                 // order surfaced first. (Size is a heuristic for the richer
@@ -1251,21 +1257,21 @@ impl PdfDocument {
                 // instead of merging; that is a behaviour change (coverage may
                 // shrink where subsets are disjoint) and belongs in its own PR. ~keep
                 let cand = data.as_ref();
-                if (cand.len(), cand.as_slice()) > (entry.0.len(), entry.0.as_slice()) {
-                    entry.0 = cand.clone();
+                if (cand.len(), cand.as_slice()) > (entry.program.len(), entry.program.as_slice()) {
+                    entry.program = cand.clone();
                 }
                 for (cp, gid) in uni_to_gid {
-                    entry.1.entry(cp).or_insert(gid);
+                    entry.unicode_to_gid.entry(cp).or_insert(gid);
                 }
                 for (gid, w) in gid_to_width {
-                    entry.2.entry(gid).or_insert(w);
+                    entry.gid_to_width.entry(gid).or_insert(w);
                 }
             }
         }
 
-        let mut out: Vec<(String, Vec<u8>, HashMap<u32, u16>, HashMap<u16, u16>)> = by_name
+        let mut out: Vec<EmbeddedFontWithUnicodeMapAndWidths> = by_name
             .into_iter()
-            .map(|(name, (data, cmap, widths))| (name, data, cmap, widths))
+            .map(|(name, entry)| (name, entry.program, entry.unicode_to_gid, entry.gid_to_width))
             .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(out)

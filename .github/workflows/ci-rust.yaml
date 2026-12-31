@@ -57,3 +57,123 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  document-font-types:
+    name: Exact document font and cmap types
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5801-document-font-types'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUST_BACKTRACE: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact product projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          workflow=.github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD^)" = '24e86d96f7f432ab858206573a6022e47bb71fc9'
+          export GIT_INDEX_FILE="$RUNNER_TEMP/document-font-product.index"
+          git read-tree HEAD
+          git update-index --cacheinfo "100644,$(git rev-parse "HEAD^:$workflow"),$workflow"
+          test "$(git write-tree)" = '89bc09749dbd0ef4219056ea6c0d391bd030ed72'
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-document-font-types
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Check embedded subsets, font donation and format-4 parsing
+        shell: bash
+        run: |
+          set -euo pipefail
+          names=(
+            document::tests::fonts::embedded_font_subset_choice_is_deterministic
+            document::tests::fonts::embedded_font_subset_choice_is_deterministic_with_maps
+            document::tests::fonts::donated_truetype_cmap_is_reused_not_recomputed_per_page
+            fonts::truetype_cmap::tests::test_format4_basic_ascii
+            fonts::truetype_cmap::tests::test_format4_id_range_offset_index_underflow_yields_no_glyph
+            fonts::truetype_cmap::tests::format4_parser_accepts_exact_budget_and_rejects_one_below
+            fonts::truetype_cmap::tests::format4_subtable_slice_excludes_trailing_padding
+            fonts::truetype_cmap::tests::format4_bounds_reads_and_preserves_delta_and_glyph_array_mappings
+          )
+          log="$RUNNER_TEMP/document-font-tests.log"
+          cargo test --locked -p xberg-native-pdf --lib -- "${names[@]}" \
+            --exact --test-threads=1 2>&1 | tee "$log"
+          grep -Fx "running ${#names[@]} tests" "$log"
+          grep -F "test result: ok. ${#names[@]} passed; 0 failed; 0 ignored;" "$log"
+          for name in "${names[@]}"; do
+            grep -Fx "test $name ... ok" "$log"
+          done
+
+      - name: Check public tuple types in the supported surface consumer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >> crates/xberg-native-pdf/tests/supported_surface.rs <<'RS'
+
+          #[test]
+          fn embedded_font_methods_keep_their_public_tuple_types() {
+              use std::collections::HashMap;
+
+              type WithUnicodeMap = (String, Vec<u8>, HashMap<u32, u16>);
+              type WithWidths = (String, Vec<u8>, HashMap<u32, u16>, HashMap<u16, u16>);
+              let _: fn(&PdfDocument) -> Result<Vec<WithUnicodeMap>> =
+                  PdfDocument::extract_embedded_fonts_with_unicode_maps;
+              let _: fn(&PdfDocument) -> Result<Vec<WithWidths>> =
+                  PdfDocument::extract_embedded_fonts_with_unicode_maps_and_widths;
+          }
+          RS
+          name=embedded_font_methods_keep_their_public_tuple_types
+          log="$RUNNER_TEMP/document-font-public-types.log"
+          cargo test --locked -p xberg-native-pdf --test supported_surface -- "$name" --exact 2>&1 | tee "$log"
+          grep -Fx "test $name ... ok" "$log"
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+
+      - name: Require forced Clippy coverage and the five removed diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/document-font-clippy.jsonl"
+          cargo clippy --locked -p xberg-native-pdf --lib --message-format=json -- \
+            --force-warn clippy::type_complexity >"$log"
+          python3 - "$log" <<'PY'
+          import json
+          import sys
+
+          warnings = set()
+          finished = False
+          with open(sys.argv[1], encoding="utf-8") as log:
+              for line in log:
+                  item = json.loads(line)
+                  if item.get("reason") == "build-finished":
+                      finished = item["success"]
+                  if item.get("reason") != "compiler-message":
+                      continue
+                  message = item["message"]
+                  if (message.get("code") or {}).get("code") != "clippy::type_complexity":
+                      continue
+                  warnings.update(
+                      (span["file_name"], span["line_start"])
+                      for span in message["spans"] if span["is_primary"]
+                  )
+
+          root = "crates/xberg-native-pdf/src"
+          controls = {(f"{root}/fonts/font_dict.rs", line) for line in (1198, 1553, 2072)}
+          targets = {f"{root}/document/fonts.rs", f"{root}/fonts/truetype_cmap.rs"}
+          if not finished or not controls <= warnings or any(path in targets for path, _ in warnings):
+              raise SystemExit(f"unexpected forced diagnostic inventory: {sorted(warnings)}")
+          print("forced_clippy_controls=3 targeted_warnings=0")
+          PY
