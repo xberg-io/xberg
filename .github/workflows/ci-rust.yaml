@@ -21,14 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Require exact signed RED source
         run: |
           set -euo pipefail
           red=9c774a2dff7ac3ea8b099decc41f4daad6642607
-          test "$(git rev-parse HEAD^)" = "$red"
+          git merge-base --is-ancestor "$red" HEAD
           test "$(git rev-parse "$red^{tree}")" = 921726f264e39a80cc83a477c35bb7f14d2a2bd3
           test "$(git diff --name-only "$red" HEAD)" = .github/workflows/ci-rust.yaml
 
@@ -52,17 +52,18 @@ jobs:
           }
           collected="$(matched -Fx 'running 1 test')"
           selected="$(matched -Fx "test $name ... FAILED")"
-          alias="$(matched -Ex '(ABCDEF\+)?CMEX10 code 0x41')"
+          alias="$(matched -Ex 'assertion .+ failed: /?(ABCDEF\+)?CMEX10 code 0x41')"
+          control="$(matched -Ex 'assertion .+ failed: /?(ABCDEF\+)?CMEX10 code 0x4[34]')"
           missing="$(matched -E '^  left: (None|Some\("�"\))$')"
           product="$(matched -Fx ' right: Some("∏")')"
           summary="$(matched -E '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;')"
-          printf 'exit=%s collected=%s named_failure=%s alias_slot=%s missing=%s expected_product=%s summary=%s\n' \
-            "$status" "$collected" "$selected" "$alias" "$missing" "$product" "$summary"
+          printf 'exit=%s collected=%s named_failure=%s alias_slot=%s control_slot=%s missing=%s expected_product=%s summary=%s\n' \
+            "$status" "$collected" "$selected" "$alias" "$control" "$missing" "$product" "$summary"
           for code in E0061 E0277 E0308 E0425 E0432 E0433 E0599; do
             if [ "$(matched -F "error[$code]")" -eq 1 ]; then
               printf 'compiler_code=%s\n' "$code"
             fi
           done
           test "$status" -eq 101
-          test "$collected$selected$alias$missing$product$summary" = 111111
+          test "$collected$selected$alias$control$missing$product$summary" = 1110111
           echo 'tex_product_alias_red=1'
