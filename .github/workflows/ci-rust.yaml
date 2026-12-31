@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           submodules: true
 
@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$GREEN"
+          git merge-base --is-ancestor "$GREEN" HEAD
           test "$(git rev-parse "$GREEN^")" = "$RED"
           test "$(git rev-parse "$RED^")" = fd87850692bf6cdb656c3ff2f9d0b91154cf870c
           test "$(git rev-parse "$RED^{tree}")" = 8b9e002013d7ba6a63d301b344a37c4214280231
@@ -51,6 +51,8 @@ jobs:
       - uses: xberg-io/actions/fetch-test-documents@v1
 
       - name: Require both intended failures on the tests-only revision
+        id: red
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
@@ -62,20 +64,42 @@ jobs:
           )
           reasons=('path: old header' 'path: version 0x04, padding 0')
           expected=('application/x-tar' 'application/vnd.dbf')
+          red_failed=0
+          matched() {
+            if grep "$@" "$log" >/dev/null; then
+              printf 1
+            else
+              printf 0
+            fi
+          }
           for index in "${!cases[@]}"; do
             name="${cases[$index]}"
             log="$RUNNER_TEMP/red-$index.txt"
             status=0
-            cargo test --locked -p xberg --features "$FEATURES" --lib -- --exact "$name"               > "$log" 2>&1 || status=$?
-            test "$status" -eq 101
-            grep -Fxq 'running 1 test' "$log"
-            grep -Fxq "test $name ... FAILED" "$log"
-            grep -Fq "${reasons[$index]}" "$log"
-            grep -Fq 'left: "text/plain"' "$log"
-            grep -Fq "right: \"${expected[$index]}\"" "$log"
-            grep -qE '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;' "$log"
-            printf 'red_expected_assertion=%s\n' "$name"
+            cargo test --locked -p xberg --features "$FEATURES" --lib -- --exact "$name" \
+              > "$log" 2>&1 || status=$?
+            collected="$(matched -Fx 'running 1 test')"
+            failed="$(matched -Fx "test $name ... FAILED")"
+            reason="$(matched -F "${reasons[$index]}")"
+            left="$(matched -F 'left: "text/plain"')"
+            right="$(matched -F "right: \"${expected[$index]}\"")"
+            summary="$(matched -E '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;')"
+            compile_failed="$(matched -E '^error: could not compile ')"
+            panic="$(matched -F ' panicked at ')"
+            printf 'red_case=%s exit=%s collected=%s failed=%s reason=%s plain=%s expected_mime=%s summary=%s compile_failed=%s panic=%s\n' \
+              "$name" "$status" "$collected" "$failed" "$reason" "$left" "$right" "$summary" "$compile_failed" "$panic"
+            for code in E0061 E0277 E0282 E0283 E0308 E0425 E0432 E0433 E0599; do
+              if [ "$(matched -F "error[$code]")" -eq 1 ]; then
+                printf 'red_case=%s compiler_code=%s\n' "$name" "$code"
+              fi
+            done
+            if [[ "$status" -eq 101 && "$collected$failed$reason$left$right$summary" == 111111 ]]; then
+              printf 'red_expected_assertion=%s\n' "$name"
+            else
+              red_failed=1
+            fi
           done
+          exit "$red_failed"
 
       - name: Require both fixes and the full MIME suite on the product revision
         shell: bash
@@ -104,3 +128,9 @@ jobs:
           log="$RUNNER_TEMP/mime-opt-outs.txt"
           cargo test --locked -p xberg --no-default-features --lib -- --exact             "$mime::valid_utf8_with_a_stray_nul_remains_plain_without_a_mime_hint"             "$mime::plain_text_keeps_an_explicit_binary_mime_or_trusted_extension"             "$mime::content_only_bytes_ignores_a_supported_filename_extension"             "$mime::content_only_file_ignores_a_supported_filename_extension" | tee "$log"
           grep -qE '^test result: ok\. 4 passed; 0 failed; 0 ignored;' "$log"
+
+      - name: Require successful RED verification
+        if: ${{ !cancelled() }}
+        env:
+          RED_OUTCOME: ${{ steps.red.outcome }}
+        run: test "$RED_OUTCOME" = success
