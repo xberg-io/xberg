@@ -11,7 +11,7 @@ use xberg_native_pdf::layout::TextSpan;
 
 use super::super::text::widest_gap_midpoint;
 use super::{
-    MIN_COLUMN_GUTTER_PTS, MIN_TWO_COLUMN_CONTENT_WIDTH_PTS, PROSE_LINE_Y_TOLERANCE_PTS, SideSupport, content_bounds,
+    MIN_COLUMN_GUTTER_PTS, MIN_TWO_COLUMN_CONTENT_WIDTH_PTS, PROSE_LINE_Y_TOLERANCE_PTS, content_bounds,
     group_spans_into_lines, has_balanced_vertical_support, is_usable_span, prose_like,
 };
 
@@ -85,7 +85,8 @@ fn repeated_header_gutter(spans: &[TextSpan]) -> Option<(f32, f32)> {
         let (left, right): (Vec<&TextSpan>, Vec<&TextSpan>) = body
             .into_iter()
             .partition(|span| span.bbox.x + span.bbox.width <= gutter_x);
-        has_balanced_vertical_support(&label_support(&left), &label_support(&right)).then_some((header_top, gutter_x))
+        has_balanced_vertical_support(label_support(&left).into_iter(), label_support(&right).into_iter())
+            .then_some((header_top, gutter_x))
     })
 }
 
@@ -94,7 +95,7 @@ fn repeated_header_gutter(spans: &[TextSpan]) -> Option<(f32, f32)> {
 /// sets its name, shares and value on one row, so whole rows never read as running text: a
 /// half of one-line holdings (pb_fqr-retail-blackrock page 8) offered only its wrapped names,
 /// too few to count, and the page was read across both halves row by row.
-fn label_support(spans: &[&TextSpan]) -> SideSupport {
+fn label_support(spans: &[&TextSpan]) -> Vec<f32> {
     let mut prose_line_ys: Vec<f32> = group_spans_into_lines(spans)
         .iter()
         .filter_map(|line| {
@@ -114,7 +115,7 @@ fn label_support(spans: &[&TextSpan]) -> SideSupport {
         .collect();
     prose_line_ys.sort_by(f32::total_cmp);
     prose_line_ys.dedup_by(|left, right| (*left - *right).abs() <= PROSE_LINE_Y_TOLERANCE_PTS);
-    SideSupport { prose_line_ys }
+    prose_line_ys
 }
 
 /// The empty x-range between the halves of `line` (left to right) when its words, split in
