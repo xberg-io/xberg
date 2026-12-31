@@ -15,6 +15,17 @@ use std::borrow::Cow;
 use std::cmp::min;
 use std::path::Path;
 
+/// The page placement supplied when constructing a PDF image.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PdfImagePlacement {
+    /// Image bounds in PDF user space.
+    pub bbox: Rect,
+    /// Image rotation in degrees.
+    pub rotation_degrees: i32,
+    /// The six components of the PDF transformation matrix, in PDF operand order.
+    pub matrix: [f32; 6],
+}
+
 /// A PDF image with metadata and pixel data.
 ///
 /// Represents an image extracted from a PDF, including dimensions,
@@ -251,16 +262,38 @@ impl PdfImage {
         self.separation_tints.as_deref()
     }
 
-    /// Create a new PDF image with spatial metadata.
+    /// Create a new PDF image with the supplied [`PdfImagePlacement`].
+    ///
+    /// ```
+    /// use xberg_native_pdf::extractors::images::{ColorSpace, ImageData, PdfImage, PdfImagePlacement, PixelFormat};
+    /// use xberg_native_pdf::geometry::Rect;
+    ///
+    /// let bbox = Rect::new(15.0, 25.0, 30.0, 40.0);
+    /// let matrix = [0.0, 40.0, -30.0, 0.0, 45.0, 25.0];
+    /// let data = ImageData::Raw { pixels: vec![13, 27], format: PixelFormat::Grayscale };
+    /// let image = PdfImage::with_spatial(
+    ///     1, 2, ColorSpace::DeviceGray, 8, data.clone(),
+    ///     PdfImagePlacement { bbox, rotation_degrees: 90, matrix },
+    /// );
+    /// assert_eq!((image.width(), image.height(), image.bits_per_component()), (1, 2, 8));
+    /// assert_eq!(image.color_space(), &ColorSpace::DeviceGray);
+    /// assert_eq!(image.data(), &data);
+    /// assert_eq!(image.bbox(), Some(&bbox));
+    /// assert_eq!(image.rotation_degrees(), 90);
+    /// assert_eq!(image.matrix(), matrix);
+    ///
+    /// let bounded = PdfImage::with_bbox(1, 2, ColorSpace::DeviceGray, 8, data, bbox);
+    /// assert_eq!(bounded.bbox(), Some(&bbox));
+    /// assert_eq!(bounded.rotation_degrees(), 0);
+    /// assert_eq!(bounded.matrix(), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    /// ```
     pub fn with_spatial(
         width: u32,
         height: u32,
         color_space: ColorSpace,
         bits_per_component: u8,
         data: ImageData,
-        bbox: Rect,
-        rotation: i32,
-        matrix: [f32; 6],
+        placement: PdfImagePlacement,
     ) -> Self {
         Self {
             width,
@@ -268,9 +301,9 @@ impl PdfImage {
             color_space,
             bits_per_component,
             data,
-            bbox: Some(bbox),
-            rotation_degrees: rotation,
-            matrix,
+            bbox: Some(placement.bbox),
+            rotation_degrees: placement.rotation_degrees,
+            matrix: placement.matrix,
             ccitt_params: None,
             icc_profile: None,
             icc_cache: ImageIccCache::default(),
@@ -300,9 +333,11 @@ impl PdfImage {
             color_space,
             bits_per_component,
             data,
-            bbox,
-            0,
-            [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            PdfImagePlacement {
+                bbox,
+                rotation_degrees: 0,
+                matrix: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            },
         )
     }
 
