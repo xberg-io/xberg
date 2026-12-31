@@ -57,3 +57,106 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  short-scanned-table-proof:
+    name: Short scanned table OCR routing proof
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6070-short-scanned-table-cli' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BASELINE: f9b5a887ba78aa9008d7fdd57b79f6cb913d659d
+      PRODUCT: a8b46512c07eeec3eba426a1ce898d6fef64580d
+      PRODUCT_TREE: 5a751b02436e4a5831a94a99e47de695d94ed84a
+      CLI_FEATURES: ocr,heic,xberg/bundle-tessdata-eng
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      XBERG_TESSDATA_SYSTEM_PATHS: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+
+      - name: Verify the exact baseline, product, and proof paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse 'HEAD^^{tree}')" = "$PRODUCT_TREE"
+          test "$(git rev-parse HEAD~5)" = "$BASELINE"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml \
+            scripts/ci/rust/check-6070-short-cell-scans.py scripts/ci/rust/make-6070-short-cell-scans.py) \
+            <(git diff --name-only "$PRODUCT" HEAD)
+          printf 'CARGO_TARGET_DIR=%s/xberg-6070-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: short-scanned-table-proof
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Prepare the five generated public input variants
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          pdftoppm -v
+          python3 scripts/ci/rust/make-6070-short-cell-scans.py "$RUNNER_TEMP/6070-fixtures"
+
+      - name: Build the signed baseline CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$(git rev-parse HEAD)"
+          git switch --detach "$BASELINE"
+          test "$(git rev-parse HEAD)" = "$BASELINE"
+          cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
+          cp "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/6070-baseline"
+          git switch --detach "$proof"
+
+      - name: Build the exact candidate CLI and stage the pinned English pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
+          cp "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/6070-candidate"
+          if cmp -s "$RUNNER_TEMP/6070-baseline" "$RUNNER_TEMP/6070-candidate"; then
+            echo 'Expected different baseline and candidate executables.' >&2
+            exit 1
+          fi
+          sha256sum "$RUNNER_TEMP/6070-baseline" "$RUNNER_TEMP/6070-candidate"
+          mapfile -t packs < <(find "$CARGO_TARGET_DIR/debug/build" -path '*/xberg-tesseract-*/out/eng.traineddata' -type f | sort)
+          test "${#packs[@]}" -ge 1
+          tessdata="$RUNNER_TEMP/6070-tessdata"
+          mkdir "$tessdata"
+          cp "${packs[0]}" "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Verify the established raster prose routing control
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_name=extractors::pdf::outline_ocr::uncovered_tests::a_scan_under_native_header_and_footer_is_sent_whatever_its_encoding
+          log="$RUNNER_TEMP/6070-raster-prose.log"
+          cargo test --locked -p xberg --no-default-features --features pdf,ocr,tokio-runtime,bundle-tessdata-eng \
+            --lib "$test_name" -- --exact | tee "$log"
+          grep -Fx "test $test_name ... ok" "$log"
+          grep -E '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+
+      - name: Compare all twenty baseline and candidate Auto and Force OCR reads
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/rust/check-6070-short-cell-scans.py \
+            "$RUNNER_TEMP/6070-baseline" "$RUNNER_TEMP/6070-candidate" "$RUNNER_TEMP/6070-fixtures"
