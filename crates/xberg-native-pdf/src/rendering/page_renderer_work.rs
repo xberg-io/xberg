@@ -414,7 +414,11 @@ fn declared_samples(doc: &PdfDocument, image: &Object, color_spaces: &HashMap<St
 
 /// What the colour space of a picture adds to each sample.
 fn space_work(doc: &PdfDocument, space: &Object) -> u64 {
-    if space.as_name() == Some("DeviceCMYK") {
+    let direct = match space.as_array().map(Vec::as_slice) {
+        Some([name]) => name,
+        _ => space,
+    };
+    if direct.as_name() == Some("DeviceCMYK") {
         return INK_SAMPLE;
     }
     let Some([family, profile, ..]) = space.as_array().map(Vec::as_slice) else {
