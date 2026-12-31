@@ -58,14 +58,15 @@ jobs:
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
 
-  display-math-current-main:
+  hardy-formula-attribution:
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/6067-display-math-current-main' &&
+          github.ref == 'refs/heads/proof/6067-hardy-formula-attribution' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
+      PARENT: 82882dc31b2e7b0213fd97a9233e5b31e12d2ca9
       BASE: 1f0d9fe8f47721e19b43947c9350a81141dceb62
       PRODUCT_TREE: b3a0cfd5e45d15e9355e6f5b94a3eff85fe7d89c
       CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
@@ -78,7 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
           submodules: true
 
@@ -86,24 +87,31 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse HEAD^)" = "$PARENT"
+          test "$(git rev-parse "$PARENT^")" = "$BASE"
           test "$(git rev-parse "$BASE^{tree}")" = 738cd3cc5baf8c8e2486bd1b6d690099f49fd033
           test "$(git ls-tree HEAD test_documents)" = $'160000 commit '"$CORPUS"$'\ttest_documents'
           test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
-          test "$(git rev-parse HEAD:crates/xberg/tests/pdf_ocr_display_math_6067.rs)" = b8f5c75429b788f0f69b2dbe85be0010db473629
-          test "$(git diff --name-only "$BASE" HEAD)" = "$(cat <<'PATHS'
+          test "$(git rev-parse "$PARENT:crates/xberg/tests/pdf_ocr_display_math_6067.rs")" = b8f5c75429b788f0f69b2dbe85be0010db473629
+          proof_paths="$(cat <<'PATHS'
           .github/workflows/ci-rust.yaml
           crates/xberg/src/extractors/pdf/ocr/document.rs
-          crates/xberg/src/extractors/pdf/ocr/pipeline.rs
-          crates/xberg/src/extractors/pdf/ocr/tests/tests/page_hints_and_bboxes.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/finish.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages.rs
+          crates/xberg/src/layout/engine.rs
+          crates/xberg/src/rendering/markdown.rs
           crates/xberg/tests/pdf_ocr_display_math_6067.rs
           PATHS
           )"
+          test "$(git diff --name-only "$PARENT" HEAD)" = "$proof_paths"
           index="$(mktemp "$RUNNER_TEMP/6067-index.XXXXXXXX")"
           rm -- "$index"
           trap 'rm -f -- "$index"' EXIT
           export GIT_INDEX_FILE="$index"
           git read-tree HEAD
+          while IFS= read -r path; do
+            git update-index --cacheinfo "100644,$(git rev-parse "$PARENT:$path"),$path"
+          done <<< "$proof_paths"
           git update-index --cacheinfo "100644,$(git rev-parse "$BASE:.github/workflows/ci-rust.yaml"),.github/workflows/ci-rust.yaml"
           test "$(git write-tree)" = "$PRODUCT_TREE"
           printf 'signed_base=%s product_tree=%s proof_head=%s\n' "$BASE" "$PRODUCT_TREE" "$GITHUB_SHA"
@@ -142,42 +150,10 @@ jobs:
             "$tessdata/eng.traineddata" | sha256sum --check
           printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
 
-      - name: Run the fourteen focused formula and OCR reconstruction tests
-        id: library
-        continue-on-error: true
+      - name: Run one pinned Hardy integration test with scalar attribution
         shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          log="$(mktemp "$RUNNER_TEMP/6067-lib.XXXXXXXX")"
-          trap 'rm -f -- "$log"' EXIT
-          status=0
-          cargo test --locked -p xberg --features "$OCR_FEATURES" --lib -- \
-            heuristically_restructured_ocr_pages \
-            retained_formula_page_rebases_deferred_table_owners_without_plain_text \
-            a_layout_formula_with_a_native_exponent_keeps_its_text \
-            native_display_formula_renders_as_a_block_and_no_sentinel_survives \
-            --color never > "$log" 2>&1 || status=$?
-          awk '/^running [0-9]+ tests?$/ || /^test [a-zA-Z0-9_:]+ \.\.\. (ok|FAILED)$/ {print}' "$log"
-          grep -oE '^error\[E[0-9]{4}\]' "$log" | sort -u || true
-          printf 'library_exit=%s\n' "$status"
-          test "$status" -eq 0
-          test "$(grep -Fxc 'running 14 tests' "$log")" -eq 1
-          test "$(grep -Ec '^test [a-zA-Z0-9_:]+ \.\.\. ok$' "$log")" -eq 14
-          grep -qE '^test result: ok\. 14 passed; 0 failed; 0 ignored;' "$log"
-          for name in heuristically_restructured_ocr_pages_keep_layout_owned_display_math \
-            heuristically_restructured_ocr_pages_keep_formulas_and_other_page_headings \
-            retained_formula_page_rebases_deferred_table_owners_without_plain_text \
-            a_layout_formula_with_a_native_exponent_keeps_its_text \
-            native_display_formula_renders_as_a_block_and_no_sentinel_survives; do
-            grep -qE "^test [a-zA-Z0-9_:]+::$name \.\.\. ok$" "$log"
-          done
-          printf 'library_collected=14 library_passed=14\n'
-
-      - name: Run the unchanged Hardy forced OCR integration test
-        id: hardy
-        continue-on-error: true
-        shell: bash
+        env:
+          XBERG_PROOF_HARDY_6067: "1"
         run: |
           set -euo pipefail
           umask 077
@@ -186,7 +162,7 @@ jobs:
           selector=forced_ocr_markdown_preserves_five_display_equations_from_layout
           status=0
           cargo test --locked -p xberg --features "$OCR_FEATURES" --test pdf_ocr_display_math_6067 \
-            -- --exact "$selector" --color never > "$log" 2>&1 || status=$?
+            -- --exact "$selector" --nocapture --color never > "$log" 2>&1 || status=$?
           printf 'hardy_exit=%s\n' "$status"
           awk '/^running [0-9]+ tests?$/ || /^test [a-zA-Z0-9_:]+ \.\.\. (ok|FAILED)$/ {print}' "$log"
           grep -oE '^error\[E[0-9]{4}\]' "$log" | sort -u || true
@@ -194,18 +170,42 @@ jobs:
             'a display math block must contain recognized text' 'unclosed display math block'; do
             if grep -Fq "$marker" "$log"; then printf 'hardy_assertion=%s\n' "$marker"; fi
           done
-          test "$status" -eq 0
+          python3 - "$log" <<'PYTHON'
+          import collections
+          import re
+          import sys
+          from pathlib import Path
+
+          rows = {
+              "detected": r"rtdetr=[01] formulas=[0-9]+",
+              "selected": r"tesseract=[01] read_layout=[01]",
+              "paragraphs": r"hints=[0-9]+ confident=[0-9]+ typed=[0-9]+",
+              "assembled": r"paragraphs=[0-9]+ elements=[0-9]+",
+              "markdown_input": r"elements=[0-9]+",
+              "result": r"blocks=[0-9]+ expected=5 empty=[0-9]+ unclosed=[01] ocr_used=[01] method=(?:native|ocr|mixed|unknown)",
+          }
+          counts = collections.Counter()
+          unknown = 0
+          with Path(sys.argv[1]).open(encoding="utf-8", errors="replace") as log:
+              for line in log:
+                  if not line.startswith("hardy_6067 "):
+                      continue
+                  _, stage, fields = line.rstrip("\n").split(" ", 2)
+                  if stage not in rows or not re.fullmatch(rows[stage], fields):
+                      unknown += 1
+                      continue
+                  counts[stage] += 1
+                  if counts[stage] <= 12:
+                      print(f"hardy_6067 {stage} {fields}")
+          print("hardy_stage_rows " + " ".join(f"{stage}={counts[stage]}" for stage in rows))
+          if unknown or max(counts.values(), default=0) > 12:
+              sys.exit("invalid_or_excess_hardy_stage_receipts")
+          PYTHON
           test "$(grep -Fxc 'running 1 test' "$log")" -eq 1
+          test "$status" -eq 0
           test "$(grep -Fxc "test $selector ... ok" "$log")" -eq 1
           grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          test "$(grep -Ec '^hardy_6067 result blocks=5 expected=5 empty=0 unclosed=0 ocr_used=1 method=(ocr|mixed)$' "$log")" -eq 1
+          grep -qE '^hardy_6067 detected rtdetr=1 formulas=[0-9]+$' "$log"
+          grep -Fqx 'hardy_6067 selected tesseract=1 read_layout=1' "$log"
           printf 'hardy_collected=1 hardy_passed=1 asserted_nonempty_balanced_display_blocks=5\n'
-
-      - name: Require both runtime receipts
-        if: ${{ !cancelled() }}
-        env:
-          LIBRARY_STATUS: ${{ steps.library.outcome }}
-          HARDY_STATUS: ${{ steps.hardy.outcome }}
-        shell: bash
-        run: |
-          test "$LIBRARY_STATUS" = success
-          test "$HARDY_STATUS" = success

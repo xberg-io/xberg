@@ -37,12 +37,13 @@ fn forced_ocr_markdown_preserves_five_display_equations_from_layout() {
         .expect("forced Tesseract OCR with layout detection must succeed");
     assert!(result.content.contains("Each of these equations may be expressed"));
     let mut blocks = 0;
+    let mut empty_blocks = 0;
     let mut in_math = false;
     let mut has_body = false;
     for line in result.content.lines().map(str::trim) {
         if line == "$$" {
             if in_math {
-                assert!(has_body, "a display math block must contain recognized text");
+                empty_blocks += usize::from(!has_body);
                 blocks += 1;
             }
             in_math = !in_math;
@@ -51,6 +52,14 @@ fn forced_ocr_markdown_preserves_five_display_equations_from_layout() {
             has_body = true;
         }
     }
+    #[allow(clippy::print_stderr)]
+    eprintln!(
+        "hardy_6067 result blocks={blocks} expected=5 empty={empty_blocks} unclosed={} ocr_used={} method={}",
+        usize::from(in_math),
+        usize::from(result.metadata.ocr_used),
+        result.extraction_method.map_or("unknown", |method| method.as_str()),
+    );
+    assert_eq!(empty_blocks, 0, "a display math block must contain recognized text");
     assert!(!in_math, "unclosed display math block");
     assert_eq!(
         blocks, 5,

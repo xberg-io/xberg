@@ -338,6 +338,18 @@ impl LayoutEngine {
         self.detect(&img)
     }
 
+    fn proof_hardy_6067_detection(&self, detections: &[crate::layout::types::LayoutDetection]) {
+        if std::env::var_os("XBERG_PROOF_HARDY_6067").is_some() {
+            let rtdetr = usize::from(matches!(self.config.backend, ModelBackend::RtDetr));
+            let formulas = detections
+                .iter()
+                .filter(|detection| detection.class_name == crate::layout::types::LayoutClass::Formula)
+                .count();
+            #[allow(clippy::print_stderr)]
+            eprintln!("hardy_6067 detected rtdetr={rtdetr} formulas={formulas}");
+        }
+    }
+
     /// Run layout detection on an image and return granular timing data.
     ///
     /// Identical to [`detect`] but also returns a [`DetectTimings`] breakdown.
@@ -380,6 +392,7 @@ impl LayoutEngine {
             postprocess_ms,
         };
 
+        self.proof_hardy_6067_detection(&detections);
         Ok((
             DetectionResult::with_deformation(page_width, page_height, detections, deformation),
             timings,
@@ -423,6 +436,7 @@ impl LayoutEngine {
                 detections = heuristics::apply_heuristics(detections, page_width as f32, page_height as f32);
             }
 
+            self.proof_hardy_6067_detection(&detections);
             results.push((
                 DetectionResult::with_deformation(page_width, page_height, detections, output.deformation),
                 DetectTimings {

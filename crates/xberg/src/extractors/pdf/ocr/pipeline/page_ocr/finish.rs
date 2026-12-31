@@ -1325,6 +1325,17 @@ fn assemble_page_structure(
                     }
                 }
             };
+            if std::env::var_os("XBERG_PROOF_HARDY_6067").is_some() {
+                let typed = pages.iter().flatten().filter(|paragraph| paragraph.is_formula).count();
+                let assembled = doc.as_ref().map_or(0, |doc| {
+                    doc.elements
+                        .iter()
+                        .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Formula))
+                        .count()
+                });
+                #[allow(clippy::print_stderr)]
+                eprintln!("hardy_6067 assembled paragraphs={typed} elements={assembled}");
+            }
             let pages = pages
                 .into_iter()
                 .zip(page_ocr_scales)

@@ -5456,6 +5456,20 @@ pub(super) fn assemble_ocr_page_paragraphs(
         // `pipeline::REATTACH_DETACHED_LIST_MARKERS` -- see
         // `adapters::REATTACH_OCR_LAYOUT_LIST_MARKERS`'s doc comment.
         crate::pdf::structure::adapters::reattach_ocr_layout_list_markers(&mut paragraphs, page_rotation_degrees);
+        if std::env::var_os("XBERG_PROOF_HARDY_6067").is_some() {
+            use crate::pdf::structure::types::LayoutHintClass::Formula;
+            let formula_hints = hints.iter().filter(|hint| hint.class_name == Formula).count();
+            let confident = hints
+                .iter()
+                .filter(|hint| hint.class_name == Formula && hint.confidence >= 0.5)
+                .count();
+            let typed = paragraphs
+                .iter()
+                .filter(|paragraph| paragraph.is_formula && paragraph.layout_class == Some(Formula))
+                .count();
+            #[allow(clippy::print_stderr)]
+            eprintln!("hardy_6067 paragraphs hints={formula_hints} confident={confident} typed={typed}");
+        }
         return paragraphs;
     }
     // Both parameters are read only by the `#[cfg(feature = "ocr")]` block above, but this

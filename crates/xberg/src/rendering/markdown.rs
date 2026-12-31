@@ -150,6 +150,15 @@ fn render_markdown_inner(
 ) -> (String, Option<Vec<Range<usize>>>, Option<super::paged::PageSegments>) {
     let mut tag_budget = tag_budget;
     let marked = page_of_element.is_some();
+    if std::env::var_os("XBERG_PROOF_HARDY_6067").is_some() {
+        let formulas = doc
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Formula))
+            .count();
+        #[allow(clippy::print_stderr)]
+        eprintln!("hardy_6067 markdown_input elements={formulas}");
+    }
     tracing::debug!(element_count = doc.elements.len(), "markdown rendering starting");
     let arena = Arena::new();
     // Without tag tracking a large table is written in row chunks, each from its own short-lived AST,

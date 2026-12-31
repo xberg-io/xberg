@@ -761,6 +761,12 @@ impl PageOcrContext<'_> {
                 &mut ocr_page_heights[page_idx],
                 |height| ocr_points_per_pixel(lazy_pdf_render_state.as_ref(), page_idx, height),
             );
+            if std::env::var_os("XBERG_PROOF_HARDY_6067").is_some() {
+                let tesseract = usize::from(config.plugins().ocr().read().is_builtin_tesseract(&backend));
+                let read_layout = usize::from(ocr_scaled_detection.is_some());
+                #[allow(clippy::print_stderr)]
+                eprintln!("hardy_6067 selected tesseract={tesseract} read_layout={read_layout}");
+            }
             let recognized_tables = layout_tables::recognize(
                 &ocr_result,
                 render_scaled_detection,
