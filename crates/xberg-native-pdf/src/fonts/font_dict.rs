@@ -5788,6 +5788,7 @@ static TEX_MATH_GLYPH_NAMES: phf::Map<&'static str, char> = phf::phf_map! {
     "infty" => '\u{221E}',
     "nabla" => '\u{2207}',
     "radicalbig" => '\u{221A}',
+    "radicalbigg" => '\u{221A}',
     "summationtext" => '\u{2211}',
     "summationdisplay" => '\u{2211}',
     "integraldisplay" => '\u{222B}',
