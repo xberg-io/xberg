@@ -398,9 +398,20 @@ fn a_margin_only_page_with_sparse_ink_is_still_sent() {
 #[test]
 fn a_page_with_body_text_beside_outlines_is_a_sparse_body_page() {
     let content = text_at(600, "Body line") + &outlined_rows_ops();
-    let pages = super::uncovered::with_page_work_comparison(|| pages_of(&page_with_content(&content), "Body line"));
+    let pages = pages_of(&page_with_content(&content), "Body line");
     assert_eq!(pages.sparse_body, vec![1]);
     assert!(pages.margin_only.is_empty() && pages.hidden_layer.is_empty());
+}
+
+#[test]
+fn row_matching_of_rendered_outlines_beside_native_body_checks_fewer_rows() {
+    let body = "Body line";
+    let content = text_at(600, body) + &outlined_rows_ops();
+    let ink = uncovered::with_page_work_comparison(|| ink_of(&content));
+    assert!(
+        sends(ink, nonspace_count(body)),
+        "the rendered raster contains uncovered text rows"
+    );
 }
 
 #[test]

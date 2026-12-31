@@ -24,10 +24,7 @@ pub(in super::super) fn with_page_work_comparison<T>(measure: impl FnOnce() -> T
     let _reset = Reset;
     let result = measure();
     let observed = PAGE_WORK.take().expect("active page measurement");
-    assert!(
-        observed.compared_rasters >= 2,
-        "the rendered page must compare both polarities"
-    );
+    assert_eq!(observed.compared_rasters, 2, "one raster must compare both polarities");
     assert!(observed.marks > 0 && observed.indexed > 0);
     assert!(
         observed.indexed < observed.exhaustive,
