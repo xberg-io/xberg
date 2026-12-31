@@ -904,8 +904,10 @@ fn append_rebuilt_line(
                 between_words,
             };
             // The recovered row has already proved that these decimal cells are distinct.
-            if recovered_grid_row && scan_decimal_literal(&prev.text) && scan_decimal_literal(&span.text) {
-                result.push(' ');
+            if recovered_grid_row && scan_decimal_literal(prev.text.trim()) && scan_decimal_literal(span.text.trim()) {
+                if !prev.text.ends_with(char::is_whitespace) && !span.text.starts_with(char::is_whitespace) {
+                    result.push(' ');
+                }
             } else {
                 push_rebuild_seam(result, prev, span, &seam);
             }
