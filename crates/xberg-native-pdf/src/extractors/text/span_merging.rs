@@ -716,17 +716,19 @@ impl<'doc> TextExtractor<'doc> {
         let mut space_decision = should_insert_space(
             &current.text,
             &span.text,
-            space_gap,
-            current.font_size,
             &current.font_name,
             &self.fonts,
-            tj_offset_triggered_override,
             &self.merging_config,
-            Some(&current.bbox),
-            Some(&span.bbox),
-            current.font_size,
-            span.font_size,
-            preceding_is_expanded_ligature || span.is_expanded_ligature(),
+            SpaceBoundary {
+                gap_pt: space_gap,
+                font_size: current.font_size,
+                tj_offset_triggered: tj_offset_triggered_override,
+                prev_bbox: Some(&current.bbox),
+                next_bbox: Some(&span.bbox),
+                prev_font_size: current.font_size,
+                next_font_size: span.font_size,
+                ligature_edge: preceding_is_expanded_ligature || span.is_expanded_ligature(),
+            },
         );
 
         // Narrow-word-gap rescue. The fixed intra-word
