@@ -1,59 +1,134 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  native-contexts:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5803-jpx-fixtures-glyphs' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact current-main product and corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=a1cc8984cb9325a3496c6dba66d1e21df7cf2fe5
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^")" = d108bd267596a3475df5f4c1a33d40d893f095ad
+          test "$(git rev-parse "$product^{tree}")" = bcebc3b816e043c22f4110b04551e4a190d9e9d6
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: native-pdf-jpx-fixtures-glyphs
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Verify the JPX decoder, dictionary size boundaries and masks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg-native-pdf --lib --             decoders::jpx::tests::decode_jpx_grayscale             an_indexed_jpx_image_ignores_a_reduced_target             a_codestream_palette_without_indexed_keeps_the_palette_device_space             | tee "$RUNNER_TEMP/jpx-units.txt"
+          grep -qE '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jpx-units.txt"
+          cargo test --locked -p xberg-native-pdf --test gh1900_jpx_dict_size_disagrees_with_codestream             | tee "$RUNNER_TEMP/jpx-dimension.txt"
+          grep -qE '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jpx-dimension.txt"
+          cargo test --locked -p xberg-native-pdf --test rendering --             test_jpx_decode:: gh1902_smask_in_data:: reduced_jpx_decode_keeps_its_soft_mask_detail::             | tee "$RUNNER_TEMP/jpx-masks.txt"
+          grep -qE '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/jpx-masks.txt"
+
+      - name: Verify vertical-writing and shading fixture routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg-native-pdf --test extraction test_vertical_writing_mode_qa_probes::             | tee "$RUNNER_TEMP/vertical-probes.txt"
+          grep -qE '^test result: ok\. 35 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/vertical-probes.txt"
+          cargo test --locked -p xberg-native-pdf --test rendering test_render_resolution_pipeline_qa_wave3::             | tee "$RUNNER_TEMP/wave3.txt"
+          grep -qE '^test result: ok\. 33 passed; 0 failed; 1 ignored;' "$RUNNER_TEMP/wave3.txt"
+          grep -qE '^test test_render_resolution_pipeline_qa_wave3::qa_form_fill_inheritance_bug_pin \.\.\. ignored'             "$RUNNER_TEMP/wave3.txt"
+          cargo test --locked -p xberg-native-pdf --test rendering test_render_resolution_pipeline_qa_wave4::             | tee "$RUNNER_TEMP/wave4.txt"
+          grep -qE '^test result: ok\. 38 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/wave4.txt"
+
+      - name: Verify glyph paint, horizontal scaling, spacing and CID fallback
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg-native-pdf --lib --             rendering::text_rasterizer::tz_route_tests::             rendering::text_rasterizer::tests::shaped_text_             rendering::text_rasterizer::tests::render_cid_direct_             rendering::text_rasterizer::tests::should_preserve_wide_shaped_glyph_ids_without_aliasing             | tee "$RUNNER_TEMP/glyph-paint.txt"
+          grep -qE '^test result: ok\. 22 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/glyph-paint.txt"
+
+      - name: Require all-target Clippy coverage and the eight removed warnings
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/native-clippy.jsonl"
+          cargo clippy --locked -p xberg-native-pdf --all-features --all-targets --message-format=json             -- --force-warn clippy::too_many_arguments > "$log"
+          python3 - "$log" <<'PY'
+          import json
+          import re
+          import sys
+
+          targets = set()
+          sites = set()
+          finished = False
+          with open(sys.argv[1], encoding="utf-8") as log:
+              for line in log:
+                  item = json.loads(line)
+                  if item["reason"] == "build-finished":
+                      finished = item["success"]
+                  if "/crates/xberg-native-pdf#" not in item.get("package_id", ""):
+                      continue
+                  if item["reason"] == "compiler-artifact":
+                      targets.add(item["target"]["name"])
+                  if item["reason"] != "compiler-message":
+                      continue
+                  message = item["message"]
+                  if (message.get("code") or {}).get("code") != "clippy::too_many_arguments":
+                      continue
+                  for span in message["spans"]:
+                      if not span["is_primary"]:
+                          continue
+                      declaration = " ".join(line["text"] for line in span["text"])
+                      name = re.search(r"\bfn (\w+)\s*\(", declaration)
+                      if not name:
+                          raise SystemExit("Unclassified forced argument-count diagnostic")
+                      sites.add((span["file_name"].split("xberg-native-pdf/", 1)[-1], name[1]))
+
+          removed = {
+              ("src/extractors/images.rs", "decode_jpx_image"),
+              ("src/rendering/text_rasterizer.rs", "render_unicode_text"),
+              ("src/rendering/text_rasterizer.rs", "render_cid_direct"),
+              ("tests/extraction/test_vertical_writing_mode_qa_probes.rs", "build_pdf_full"),
+              ("tests/extraction/test_vertical_writing_mode_qa_probes.rs", "build_pdf_full_named"),
+              ("tests/rendering/test_render_resolution_pipeline_qa_wave3/part2.rs", "build_pdf_image_mask_with_devicen_type4"),
+              ("tests/rendering/test_render_resolution_pipeline_qa_wave4.rs", "build_pdf_axial_shading"),
+              ("tests/rendering/test_render_resolution_pipeline_qa_wave4.rs", "build_pdf_radial_shading"),
+          }
+          required = {"xberg_native_pdf", "extraction", "rendering", "gh1900_jpx_dict_size_disagrees_with_codestream"}
+          if not finished or not required <= targets:
+              raise SystemExit(f"Missing native target coverage: {sorted(required - targets)}")
+          if ("src/extractors/images.rs", "with_spatial") not in sites:
+              raise SystemExit("The surviving forced argument-count control did not fire")
+          if remaining := sites & removed:
+              raise SystemExit(f"Argument-count regressions: {sorted(remaining)}")
+          print(f"native_clippy_targets={len(targets)} remaining_argument_sites={len(sites)} removed_sites={len(removed)}")
+          PY
