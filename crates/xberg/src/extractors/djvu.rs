@@ -6,9 +6,10 @@
 //! page without a text chunk adds no content and is reported in a processing warning, so a scan
 //! without any text layer yields an empty document with its page count.
 //!
-//! A damaged page is skipped with a warning while another page still has text. Decompressed text
-//! counts towards `max_content_size`, chunks and decoding work towards `max_iterations`, and pages
-//! towards `max_pages`.
+//! A damaged page is skipped with a warning while another page still has text. When it is unknown
+//! whether an unreadable component was a page, the text after it is kept without page numbers.
+//! Stored text counts towards `max_content_size`, chunks and decoding work towards
+//! `max_iterations`, and pages towards `max_pages`.
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
@@ -36,6 +37,8 @@ const DIRECTORY_OFFSET_BYTES: usize = 4;
 const DIRECTORY_SIZE_BYTES: usize = 3;
 const COMPONENT_KIND_MASK: u8 = 0x3f;
 const COMPONENT_PAGE: u8 = 1;
+/// Shared data, thumbnails and shared annotations.
+const COMPONENTS_WITHOUT_TEXT: [u8; 3] = [0, 2, 3];
 const TEXT_LENGTH_BYTES: usize = 3;
 /// Characters that end a column, a region and a paragraph in the stored text.
 const BLOCK_SEPARATORS: [char; 3] = ['\u{b}', '\u{1d}', '\u{1f}'];
@@ -220,6 +223,24 @@ struct PageCounts {
     damaged: usize,
     /// Pages cut after their text, which is complete.
     cut: usize,
+    /// Unreadable components that may or may not be pages. They are not part of `total`.
+    unidentified: usize,
+}
+
+impl PageCounts {
+    /// The number of the current page, unless an unidentified component before it leaves it open.
+    fn page_number(&self) -> Option<u32> {
+        (self.unidentified == 0).then(|| u32::try_from(self.total).ok())?
+    }
+}
+
+/// How many bytes replacing invalid UTF-8 adds to `bytes`.
+fn replacement_growth(bytes: &[u8]) -> usize {
+    bytes
+        .utf8_chunks()
+        .filter(|chunk| !chunk.invalid().is_empty())
+        .map(|chunk| char::REPLACEMENT_CHARACTER.len_utf8() - chunk.invalid().len())
+        .sum()
 }
 
 fn push_page(
@@ -243,9 +264,10 @@ fn push_page(
             return Ok(());
         }
     };
+    budget.account_text(replacement_growth(&bytes))?;
     let text = String::from_utf8_lossy(&bytes);
     *lossy |= matches!(text, Cow::Owned(_));
-    let page_number = u32::try_from(counts.total).ok();
+    let page_number = counts.page_number();
     for block in text
         .split(BLOCK_SEPARATORS)
         .map(str::trim)
@@ -285,21 +307,27 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
                     .and_then(|mut input| Chunk::read(&mut input));
                 let form = component.as_ref().and_then(Chunk::form);
                 // Shared data and thumbnails are not pages. The directory tells what a component that
-                // cannot be read was; without its flags, it counts as a page.
+                // cannot be read was.
                 let is_page = match form {
-                    Some((kind, _)) => kind == b"DJVU",
+                    Some((kind, _)) => Some(kind == b"DJVU"),
                     None => {
                         if flags.is_none() {
                             flags = Some(directory.flags(&mut budget)?);
                         }
-                        flags
-                            .as_ref()
-                            .and_then(|flags| flags.get(index))
-                            .is_none_or(|flag| flag & COMPONENT_KIND_MASK == COMPONENT_PAGE)
+                        let flag = flags.as_ref().and_then(|flags| flags.get(index));
+                        flag.and_then(|flag| match flag & COMPONENT_KIND_MASK {
+                            COMPONENT_PAGE => Some(true),
+                            kind => COMPONENTS_WITHOUT_TEXT.contains(&kind).then_some(false),
+                        })
                     }
                 };
-                if !is_page {
-                    continue;
+                match is_page {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => {
+                        counts.unidentified += 1;
+                        continue;
+                    }
                 }
                 counts.total += 1;
                 enforce_page_count(counts.total, max_pages)?;
@@ -312,7 +340,7 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
         _ => return Err(XbergError::parsing("DjVu file holds shared data without a page")),
     }
 
-    if counts.total == 0 {
+    if counts.total == 0 && counts.unidentified == 0 {
         return Err(XbergError::parsing("DjVu document has no pages"));
     }
     builder.set_metadata(Metadata {
@@ -329,6 +357,12 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
         return Err(XbergError::parsing(format!(
             "No DjVu text could be read: {} of {} pages are damaged or truncated",
             counts.damaged, counts.total
+        )));
+    }
+    if counts.unidentified > 0 && document.elements.is_empty() {
+        return Err(XbergError::parsing(format!(
+            "No DjVu text could be read: {} unreadable components may be pages",
+            counts.unidentified
         )));
     }
     document.mime_type = mime_type.to_string();
@@ -360,6 +394,16 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
             format!(
                 "{} of {} DjVu pages are truncated after their text layer; the text is complete",
                 counts.cut, counts.total
+            ),
+        );
+    }
+    if counts.unidentified > 0 {
+        push_warning(
+            warnings,
+            WARNING_SOURCE,
+            format!(
+                "Skipped {} unreadable DjVu components that may be pages; the page count leaves them out, and the text after the first one has no page numbers",
+                counts.unidentified
             ),
         );
     }

@@ -187,6 +187,48 @@ async fn damaged_components_keep_the_page_numbers() {
 }
 
 #[tokio::test]
+async fn an_unidentified_component_leaves_later_text_without_page_numbers() {
+    // The directory has offsets but no flags, and the second component is not a chunk.
+    let pages = [
+        form(b"DJVU", &[text_chunk(b"before")]),
+        b"BAD!".repeat(4),
+        form(b"DJVU", &[text_chunk(b"after")]),
+    ];
+    let directory_length = 3 + 4 * pages.len();
+    let mut offset = 4 + 12 + 8 + directory_length.next_multiple_of(2);
+    let mut directory = vec![0x81, 0, pages.len() as u8];
+    for page in &pages {
+        directory.extend_from_slice(&(offset as u32).to_be_bytes());
+        offset += page.len();
+    }
+    let bytes = file(form(b"DJVM", &[chunk(b"DIRM", &directory), pages.concat()]));
+    let config = ExtractionConfig {
+        pages: Some(PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
+        ..plain()
+    };
+
+    let document = read_with(&bytes, &config).await.unwrap();
+    assert_eq!(document.content.trim(), "before\n\nafter");
+    assert_eq!(document.metadata.pages.as_ref().unwrap().total_count, 2);
+    assert_eq!(
+        warnings(&document),
+        [
+            "Skipped 1 unreadable DjVu components that may be pages; the page count leaves them out, and the text after the first one has no page numbers"
+        ]
+    );
+    let pages = &document.pages;
+    assert!(
+        pages
+            .iter()
+            .any(|page| page.page_number == 1 && page.content.trim() == "before")
+    );
+    assert!(pages.iter().all(|page| !page.content.contains("after")), "{pages:?}");
+}
+
+#[tokio::test]
 async fn invalid_utf8_is_replaced_with_a_warning() {
     let document = read(&file(form(b"DJVU", &[text_chunk(b"Caf\xe9 log")]))).await.unwrap();
     assert_eq!(document.content.trim(), "Caf\u{fffd} log");
@@ -219,7 +261,7 @@ async fn malformed_documents_are_parsing_errors() {
         (
             "offset past the end",
             directory(&[0x81, 0, 1, 0xff, 0xff, 0xff, 0xff]),
-            "1 of 1 pages",
+            "1 unreadable components may be pages",
         ),
         (
             "text length past the chunk",
@@ -274,6 +316,15 @@ async fn security_limits_bound_pages_text_and_work() {
             file(page),
             SecurityLimits {
                 max_content_size: 5,
+                ..Default::default()
+            },
+        ),
+        (
+            "replaced text",
+            // 3 length bytes, 10 invalid bytes and a zone byte, which grow by 20 bytes.
+            file(form(b"DJVU", &[text_chunk(&[0xff; 10])])),
+            SecurityLimits {
+                max_content_size: 33,
                 ..Default::default()
             },
         ),

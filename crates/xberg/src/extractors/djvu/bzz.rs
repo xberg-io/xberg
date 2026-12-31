@@ -11,7 +11,7 @@ const MAX_BLOCK_BYTES: usize = 4 * 1024 * 1024;
 /// Bytes the coder may read past its input. The encoder drops the tail it can imply, so a valid
 /// stream needs a few; a truncated one would decode padding up to the block size.
 const MAX_PADDING_BYTES: usize = 32;
-/// Symbols decoded between two charges to the iteration budget.
+/// Symbols processed between two charges to the iteration budget.
 const SYMBOLS_PER_STEP: usize = 4096;
 const BLOCK_SIZE_BITS: u32 = 24;
 const CONTEXTS: usize = 260;
@@ -45,7 +45,7 @@ pub(super) fn decode(input: &[u8], budget: &mut SecurityBudget) -> Result<Option
         let Some((ranked, marker)) = decode_ranks(&mut coder, &mut contexts, size, budget)? else {
             return Ok(None);
         };
-        if !append_inverse_transform(&ranked, marker, &mut output) {
+        if !append_inverse_transform(&ranked, marker, &mut output, budget)? {
             return Ok(None);
         }
     }
@@ -137,11 +137,19 @@ fn decode_rank(coder: &mut ZpDecoder<'_>, contexts: &mut [u8; CONTEXTS], previou
 
 /// Invert the Burrows-Wheeler transform and append the block. Returns `false` when the
 /// permutation does not end at the marker.
-fn append_inverse_transform(bytes: &[u8], marker: usize, output: &mut Vec<u8>) -> bool {
+fn append_inverse_transform(
+    bytes: &[u8],
+    marker: usize,
+    output: &mut Vec<u8>,
+    budget: &mut SecurityBudget,
+) -> Result<bool, SecurityError> {
     let mut counts = [0u32; 256];
     // How often the byte at each position occurred before it.
     let mut occurrences = vec![0u32; bytes.len()];
     for (position, (&byte, occurrence)) in bytes.iter().zip(&mut occurrences).enumerate() {
+        if position % SYMBOLS_PER_STEP == 0 {
+            budget.step()?;
+        }
         if position != marker {
             *occurrence = counts[usize::from(byte)];
             counts[usize::from(byte)] += 1;
@@ -159,14 +167,17 @@ fn append_inverse_transform(bytes: &[u8], marker: usize, output: &mut Vec<u8>) -
     let end = base + bytes.len() - 1;
     output.resize(end, 0);
     let mut position = 0;
-    for slot in output[base..end].iter_mut().rev() {
+    for (written, slot) in output[base..end].iter_mut().rev().enumerate() {
+        if written % SYMBOLS_PER_STEP == 0 {
+            budget.step()?;
+        }
         if position == marker {
-            return false;
+            return Ok(false);
         }
         *slot = bytes[position];
         position = (starts[usize::from(bytes[position])] + occurrences[position]) as usize;
     }
-    position == marker
+    Ok(position == marker)
 }
 
 /// The ZP binary arithmetic decoder.
@@ -336,6 +347,14 @@ mod tests {
         0x9f, 0xfb, 0x43,
     ];
     const TEXT: &[u8] = b"harbour log, harbour log";
+    /// `yes 'harbour log ' | tr -d '\n' | head -c 24000 | bzz -e10 -` of DjVuLibre: three blocks.
+    const BLOCKS: &[u8] = &[
+        0xff, 0xd7, 0xff, 0xff, 0x1b, 0xc3, 0x5f, 0x92, 0xa4, 0xd9, 0x16, 0xfc, 0x2c, 0x54, 0x6a, 0xc8, 0x3d, 0x96,
+        0x51, 0x97, 0x0d, 0xbb, 0xa3, 0xe6, 0x2d, 0xf6, 0xf0, 0xa8, 0x42, 0x8d, 0x90, 0x71, 0xd7, 0x7d, 0xb5, 0xbd,
+        0x9c, 0xdd, 0x66, 0x5f, 0xe5, 0x39, 0xd0, 0xd7, 0x2f, 0xbd, 0xb3, 0x65, 0x72, 0x8e, 0x4b, 0x0b, 0xcb, 0x2d,
+        0x64, 0x76, 0xd4, 0xc7, 0x19, 0xbf, 0x11, 0x4b, 0xfd, 0x6d, 0xc1, 0xc6, 0x64, 0xa0, 0x80, 0xa8, 0x6b, 0x8b,
+        0xc2, 0x2a, 0x4c, 0x4b, 0xcd, 0xe5, 0xe7, 0xd2, 0x2c, 0x0b, 0xe5, 0x4c, 0x16, 0xe1, 0xec, 0x64, 0x3a, 0x7f,
+    ];
 
     fn budget(max_content_size: usize) -> SecurityBudget {
         SecurityBudget::from_limits(&SecurityLimits {
@@ -358,6 +377,39 @@ mod tests {
         for input in [&STREAM[..STREAM.len() / 2], &[0; 64], b"plain text"] {
             assert!(decode(input, &mut budget(1 << 30)).unwrap().is_none(), "{input:?}");
         }
+    }
+
+    #[test]
+    fn charges_the_output_of_every_block() {
+        let text = b"harbour log ".repeat(2000);
+        assert_eq!(decode(BLOCKS, &mut budget(text.len())).unwrap().unwrap(), text);
+        assert!(matches!(
+            decode(BLOCKS, &mut budget(text.len() - 1)),
+            Err(SecurityError::ContentTooLarge { size, .. }) if size == text.len()
+        ));
+    }
+
+    #[test]
+    fn the_inverse_transform_is_charged_and_can_be_cancelled() {
+        // The marker comes last, so the transform reads the block from its end to its start.
+        let block = vec![b'a'; 2 * SYMBOLS_PER_STEP + 1];
+        let marker = block.len() - 1;
+        let run = |max_iterations| {
+            let mut budget = SecurityBudget::from_limits(&SecurityLimits {
+                max_iterations,
+                ..Default::default()
+            });
+            append_inverse_transform(&block, marker, &mut Vec::new(), &mut budget)
+        };
+        // Three steps to count the block and two to write it.
+        assert!(run(5).unwrap());
+        assert!(matches!(run(4), Err(SecurityError::TooManyIterations { .. })));
+
+        let token = crate::cancellation::CancellationToken::new();
+        let mut budget = budget(1 << 20).with_cancel(Some(&token));
+        token.cancel();
+        let result = append_inverse_transform(&block, marker, &mut Vec::new(), &mut budget);
+        assert!(matches!(result, Err(SecurityError::Cancelled)));
     }
 
     #[test]
