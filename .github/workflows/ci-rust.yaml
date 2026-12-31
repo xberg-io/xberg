@@ -58,8 +58,8 @@ jobs:
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
 
-  pdf-column-receipt-green:
-    name: Exact GREEN receipts for PDF OCR column ordering
+  pdf-reconciliation-green:
+    name: Exact GREEN receipts for PDF OCR columns and scanned table IDs
     if: >-
       ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5856-column-selected-receipt-green'
           && github.repository == 'xberg-io/xberg' }}
@@ -91,17 +91,21 @@ jobs:
         with:
           install: "false"
 
-      - name: Require each exact column test to pass
+      - name: Require each exact column and table test to pass
         shell: bash
         run: |
           set -euo pipefail
 
-          test "$(git rev-parse HEAD^)" = 98fa7cf78d932041cfa1b8904488d31975af9607
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD^)" = 02e3c723e25e6005c034417f9e0a13b08bf2cd3b
+          digest="$(git ls-tree -r HEAD |
+            awk -F '\t' '$2 != ".github/workflows/ci-rust.yaml"' |
+            sha256sum | cut -d ' ' -f 1)"
+          test "$digest" = 21f3e28384aa688faf0769e1162d4b9cc21fb1aaf51cfd6daaf69f6cb2fec40c
 
           features=pdf,ocr,layout-detection,tokio-runtime,bundle-tessdata-eng
           args=(test --locked -p xberg --no-default-features --features "$features" --lib)
           column=extractors::pdf::ocr::column_retry
+          tables=extractors::pdf::reconcile::element_source_tests
           passed=0
           prove() {
             local selector="$1"
@@ -122,5 +126,8 @@ jobs:
           prove "$column::ordering::tests::reorders_only_between_structure_barriers"
           prove "$column::ordering::tests::duplicate_order_witnesses_are_barriers"
 
-          test "$passed" -eq 8
-          echo "::notice::All $passed exact PDF OCR column tests passed."
+          prove "$tables::scanned_pdf_tables_have_stable_document_ids_after_reconciliation"
+          prove "$tables::whole_document_ocr_table_ids_reserve_native_continuations_and_follow_reading_order"
+
+          test "$passed" -eq 10
+          echo "::notice::All $passed exact PDF OCR column and scanned table tests passed."
