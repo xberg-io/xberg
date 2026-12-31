@@ -969,7 +969,7 @@ fn push_rebuild_seam(result: &mut String, prev: &TextSpan, span: &TextSpan, seam
     } else if !result.ends_with(char::is_whitespace) && !span.text.starts_with(char::is_whitespace) {
         if !seam.between_words
             || continues_a_word(prev, span)
-            || continues_a_number(prev, span)
+            || (continues_a_number(prev, span) && !stacked_scan_decimal_words(prev, span, seam.gap))
             || attaches_punctuation(prev, span)
         {
             append_visual_word_gap(result, seam.gap, span.font_size);
@@ -999,6 +999,24 @@ fn continues_a_word(prev: &TextSpan, span: &TextSpan) -> bool {
     prev.text.chars().next_back().is_some_and(is_spaceless)
         || span.text.chars().next().is_some_and(is_spaceless)
         || starts_with_combining_mark(&span.text)
+}
+
+/// Neighbouring columns can link distinct physical baselines into one reconstructed OCR row.
+fn stacked_scan_decimal_words(left: &TextSpan, right: &TextSpan, gap: f32) -> bool {
+    let decimal = |text: &str| {
+        text.split_once(['.', ',']).is_some_and(|(whole, fraction)| {
+            !whole.is_empty()
+                && !fraction.is_empty()
+                && whole.bytes().chain(fraction.bytes()).all(|byte| byte.is_ascii_digit())
+        })
+    };
+    let line_tolerance = COALESCE_THRESHOLD.max(left.reading_order_height().max(right.reading_order_height()) * 0.5);
+    gap < 0.0
+        && is_horizontal_ltr(left)
+        && is_horizontal_ltr(right)
+        && (left.reading_order_y() - right.reading_order_y()).abs() > line_tolerance
+        && decimal(&left.text)
+        && decimal(&right.text)
 }
 
 /// Whether a seam can stand inside a number that a text layer holds as two strings. Both sides of the
@@ -4784,6 +4802,32 @@ mod tests {
 
     fn span(text: &str, x: f32, y: f32, height: f32, font_size: f32) -> TextSpan {
         span_with_width(text, x, y, font_size * 0.6, height, font_size)
+    }
+
+    #[test]
+    fn scan_word_rebuild_separates_overlapping_decimals_on_distinct_baselines() {
+        let cell = |text, x, y| span_with_width(text, x, y, 18.0, 10.0, 10.0);
+        let cells = [
+            cell("0.5", 70.0, 650.0),
+            cell("1,0", 70.5, 662.0),
+            cell("0,8", 71.0, 674.0),
+            cell("1.02", 145.0, 646.0),
+            cell("1,58", 145.5, 658.0),
+            cell("1,58", 146.0, 670.0),
+            cell("1.58", 220.0, 642.0),
+            cell("3.37", 220.5, 654.0),
+            cell("2.13", 221.0, 666.0),
+        ];
+        assert_eq!(scan_layer_text(&cells), "0.5 1,0 0,8 1.02 1,58 1,58 1.58 3.37 2.13");
+    }
+
+    #[test]
+    fn scan_word_rebuild_keeps_intra_number_seams_on_one_baseline() {
+        let pieces = [
+            span_with_width("1.", 70.0, 650.0, 10.0, 10.0, 10.0),
+            span_with_width("25", 80.0, 650.0, 10.0, 10.0, 10.0),
+        ];
+        assert_eq!(scan_layer_text(&pieces), "1.25");
     }
 
     #[test]
