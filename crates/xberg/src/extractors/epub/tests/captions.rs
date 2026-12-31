@@ -277,3 +277,72 @@ async fn should_keep_the_link_and_the_item_of_a_picture_alone_after_a_table() {
         document.uris
     );
 }
+
+// A captioned table with no `</table>` (the reader keeps such malformed chapters): its rows and
+// the text after them are dropped by the walk, so the plain-text fallback recovers the chapter.
+#[tokio::test]
+async fn should_recover_the_text_after_an_unclosed_captioned_table() {
+    let body = "<body><table><caption>Stock</caption><tr><td>Bolt</td></tr><p>More text</p></body>";
+
+    let content = rendered(body, OutputFormat::Markdown).await;
+
+    for text in ["Stock", "Bolt", "More text"] {
+        assert!(content.contains(text), "{text}: {content}");
+    }
+    assert_eq!(content.matches("Stock").count(), 1, "{content}");
+}
+
+// The checkbox stands after the table: the item written for the table takes its state.
+#[tokio::test]
+async fn should_apply_a_checkbox_after_a_leading_table_to_the_item_of_the_table() {
+    let body = format!(
+        "<ul><li><table>{ROW}</table><input type=\"checkbox\" checked=\"checked\"/>After</li>\
+         <li><input type=\"checkbox\"/>Next</li></ul>"
+    );
+
+    let content = rendered(&body, OutputFormat::Markdown).await;
+
+    let places = ["[x]", "| Bolt", "After", "[ ] Next"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+    assert!(
+        !content.contains("[ ] After") && !content.contains("[x] After"),
+        "{content}"
+    );
+}
+
+// `<a href>Stock <img> in May</a>` in a caption: the picture splits the caption, and the link
+// goes on over both halves.
+#[tokio::test]
+async fn should_keep_a_link_around_a_picture_in_a_caption_on_both_halves() {
+    let body = format!(
+        r#"<table><caption><a href="https://example.org/u">Stock <img src="label.png" alt="pic"/> in May</a></caption>{ROW}</table>"#
+    );
+
+    let document = extract_epub(&epub_with_label_chapter(&body), &uncached(OutputFormat::Markdown)).await;
+    let content = crate::rendering::render_markdown(&document);
+
+    assert!(content.contains("](https://example.org/u)"), "{content}");
+    assert_eq!(content.matches("](https://example.org/u)").count(), 2, "{content}");
+    let places = ["Stock", "pic", "in May", "| Bolt"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+}
+
+// A caption, a table and the text after it belong to the item that holds them. Djot ends an item
+// at a block that is not indented to its content column, and then `Next` would start a second list.
+#[tokio::test]
+async fn should_keep_the_caption_the_table_and_the_text_after_it_inside_their_item_in_djot() {
+    let body = format!("<ul><li>Parts<table><caption>Stock</caption>{ROW}</table>after</li><li>Next</li></ul>");
+
+    let content = rendered(&body, OutputFormat::Djot).await;
+
+    let expected = "- Parts\n\n  _Stock_\n\n  | Bolt | 12 |\n  | --- | --- |\n\n  after\n\n- Next\n";
+    assert_eq!(content, expected);
+
+    // The marker `1. ` is three columns wide, so the blocks of an ordered item stand under its text.
+    let body = format!("<ol><li>Parts<table>{ROW}</table>after</li><li>Next</li></ol>");
+    let content = rendered(&body, OutputFormat::Djot).await;
+    assert_eq!(
+        content,
+        "1. Parts\n\n   | Bolt | 12 |\n   | --- | --- |\n\n   after\n\n2. Next\n"
+    );
+}

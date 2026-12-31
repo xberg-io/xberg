@@ -35,8 +35,9 @@ use crate::{
     },
     rendering::common::safe_image_url,
     types::internal::{
-        HARD_LINE_BREAKS_ATTRIBUTE, IMAGE_TITLE_ATTRIBUTE, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
-        MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, TASK_STATE_ATTRIBUTE,
+        HARD_LINE_BREAKS_ATTRIBUTE, IMAGE_TITLE_ATTRIBUTE, LIST_ITEM_BLOCK_ATTRIBUTE,
+        MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage,
+        MarkdownInlineImages, TASK_STATE_ATTRIBUTE,
     },
     types::render_settings::RenderSettings,
 };
@@ -278,6 +279,7 @@ impl EpubExtractor {
                 depth_limit,
                 base_url,
                 inline_lines,
+                caption_only_in_open_table,
             } = build_document_structure_for_tree(
                 sanitized,
                 config.security_limits.as_ref().unwrap_or(&default_limits),
@@ -301,7 +303,7 @@ impl EpubExtractor {
 
             // The plain-text fallback reads the whole chapter, which would bring back what was
             // left out on purpose. ~keep
-            if chapter_structure.nodes.is_empty() && !excluded {
+            if (chapter_structure.nodes.is_empty() || caption_only_in_open_table) && !excluded {
                 let chapter_title =
                     extract_title_from_xhtml(sanitized).unwrap_or_else(|| format!("Chapter {}", index + 1));
                 builder.push_heading(1, &chapter_title, None, None);
@@ -352,6 +354,7 @@ impl EpubExtractor {
                         open_containers.pop();
                     }
 
+                    let first_element = builder.element_count();
                     match &node.content {
                         // The blockquote container itself is recorded (issue #127): its
                         // children still follow as ordinary flat entries in `nodes`, so the
@@ -600,6 +603,28 @@ impl EpubExtractor {
                             builder.push_raw_block(format, content, None);
                         }
                         _ => {}
+                    }
+                    // A block the item holds after its own text stays in the item where blocks
+                    // nest by indentation (Djot).
+                    let holds_block = matches!(
+                        node.content,
+                        NodeContent::Paragraph { .. }
+                            | NodeContent::Table { .. }
+                            | NodeContent::Image { .. }
+                            | NodeContent::Code { .. }
+                            | NodeContent::Formula { .. }
+                    );
+                    if holds_block
+                        && node.parent.is_some_and(|parent| {
+                            matches!(
+                                chapter_structure.nodes[parent.0 as usize].content,
+                                NodeContent::ListItem { .. }
+                            )
+                        })
+                    {
+                        for element in first_element..builder.element_count() {
+                            builder.merge_attribute(element, LIST_ITEM_BLOCK_ATTRIBUTE, "true");
+                        }
                     }
                 }
 

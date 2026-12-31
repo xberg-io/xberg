@@ -312,6 +312,7 @@ impl HtmlWalker<'_, '_> {
             }
             let picture = self.push_image_node(image);
             if in_caption {
+                self.caption_picture = true;
                 self.keep_in_open_item(picture);
             }
         } else if self.in_list_item {

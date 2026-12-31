@@ -887,7 +887,7 @@ impl InternalDocumentBuilder {
         self.doc.push_element(element)
     }
 
-    #[cfg(feature = "pdf")]
+    #[cfg(any(feature = "pdf", feature = "office"))]
     pub(crate) fn element_count(&self) -> u32 {
         self.doc.elements.len() as u32
     }

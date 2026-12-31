@@ -82,7 +82,18 @@ impl HtmlWalker<'_, '_> {
     fn handle_open_checkbox(&mut self, attrs_str: &str) {
         let kind = selection::attribute(attrs_str, "type");
         if kind.is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox")) {
-            self.task = Some(selection::attribute(attrs_str, "checked").is_some());
+            let checked = selection::attribute(attrs_str, "checked").is_some();
+            // A table already wrote the item this checkbox belongs to, and no later flush
+            // writes it again, so the state goes on that item.
+            let written = self
+                .list_stack
+                .last()
+                .filter(|ctx| ctx.continued && self.table.is_none())
+                .and_then(|ctx| ctx.last_item_idx);
+            match written {
+                Some(item) => self.set_task_state(item, checked),
+                None => self.task = Some(checked),
+            }
         }
     }
 
@@ -267,6 +278,7 @@ impl HtmlWalker<'_, '_> {
         annotations.retain(|annotation| !matches!(annotation.kind, AnnotationKind::Italic));
         annotations.push(builder::italic(0, text.len() as u32));
         let caption = self.builder.push_paragraph(&text, annotations, None, None);
+        self.caption_nodes += 1;
         self.keep_in_open_item(caption);
     }
 

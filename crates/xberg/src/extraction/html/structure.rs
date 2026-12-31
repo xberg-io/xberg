@@ -62,6 +62,10 @@ pub(crate) struct TreeWalk {
     pub base_url: Option<url::Url>,
     /// The paragraphs and list items that hold pictures in their line.
     pub inline_lines: Vec<InlineLine>,
+    /// The walk ended inside a table that was never closed, and the only nodes written are its
+    /// caption: the rows and the text after them were dropped, so a caller with a plain-text
+    /// fallback should use it (the fallback text holds the caption too).
+    pub caption_only_in_open_table: bool,
 }
 
 /// The structure and cell formatting of `html`, walked under `options`.
@@ -91,6 +95,7 @@ pub(crate) fn build_document_structure_for_tree(
     let depth_limit = walker.depth_limit;
     let base_url = walker.base_url.take();
     let inline_lines = std::mem::take(&mut walker.inline_lines);
+    let caption_only_in_open_table = walker.caption_only_in_open_table;
     TreeWalk {
         structure: builder.build(),
         cell_marks,
@@ -99,6 +104,7 @@ pub(crate) fn build_document_structure_for_tree(
         depth_limit,
         base_url,
         inline_lines,
+        caption_only_in_open_table,
     }
 }
 
@@ -178,6 +184,35 @@ enum InlineKind {
     Subscript,
     Superscript,
     Highlight,
+}
+
+/// The annotation an inline span makes once it ends at `end`.
+fn inline_annotation(span: &InlineSpan, end: u32) -> TextAnnotation {
+    use crate::types::document_structure::AnnotationKind;
+    let start = span.text_start;
+    match &span.kind {
+        InlineKind::Bold => builder::bold(start, end),
+        InlineKind::Italic => builder::italic(start, end),
+        InlineKind::Code => builder::code(start, end),
+        InlineKind::Underline => builder::underline(start, end),
+        InlineKind::Strikethrough => builder::strikethrough(start, end),
+        InlineKind::Subscript => TextAnnotation {
+            start,
+            end,
+            kind: AnnotationKind::Subscript,
+        },
+        InlineKind::Superscript => TextAnnotation {
+            start,
+            end,
+            kind: AnnotationKind::Superscript,
+        },
+        InlineKind::Highlight => TextAnnotation {
+            start,
+            end,
+            kind: AnnotationKind::Highlight,
+        },
+        InlineKind::Link { href, title } => builder::link(start, end, href, title.as_deref()),
+    }
 }
 
 /// Represents a `<pre><code>` block being accumulated.
@@ -304,8 +339,21 @@ impl TableAccumulator {
         if close {
             self.in_caption = false;
             self.in_cell = false;
+            return Some(self.take_cell_text());
         }
-        Some(self.take_cell_text())
+        // A span still open when a picture splits the caption (`<a>Stock <img> in May</a>`)
+        // annotates the text before it, and goes on over the text after it.
+        let open = std::mem::take(&mut self.inline_stack);
+        let end = self.current_cell.len() as u32;
+        for span in open.iter().filter(|span| end > span.text_start) {
+            self.annotations.push(inline_annotation(span, end));
+        }
+        let taken = self.take_cell_text();
+        self.inline_stack = open
+            .into_iter()
+            .map(|span| InlineSpan { text_start: 0, ..span })
+            .collect();
+        Some(taken)
     }
 
     fn push_text(&mut self, text: &str) {
@@ -436,6 +484,12 @@ struct HtmlWalker<'a, 'b> {
     unbalanced_quote: bool,
     /// The bytes read so far to find where hidden elements end.
     hidden_searched: usize,
+    /// Nodes written for table captions (paragraphs and pictures), and whether any is a picture.
+    caption_nodes: usize,
+    caption_picture: bool,
+    /// See [`TreeWalk::caption_only_in_open_table`].
+    #[cfg_attr(not(feature = "office"), allow(dead_code))]
+    caption_only_in_open_table: bool,
 }
 
 impl<'a, 'b> HtmlWalker<'a, 'b> {
@@ -489,6 +543,9 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             inline_lines: Vec::new(),
             unbalanced_quote: false,
             hidden_searched: 0,
+            caption_nodes: 0,
+            caption_picture: false,
+            caption_only_in_open_table: false,
         }
     }
 
@@ -514,6 +571,13 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         self.write_caption();
         self.flush_paragraph();
         self.flush_heading_images();
+        // The table's rows are written when it closes, so an open one lost them and the text
+        // after them; a caption alone must not make the chapter look recovered. A picture in the
+        // caption is not in the fallback text, so it keeps the structure.
+        self.caption_only_in_open_table = self.table.is_some()
+            && self.caption_nodes > 0
+            && !self.caption_picture
+            && self.builder.node_count() == self.caption_nodes;
     }
 
     fn handle_text(&mut self) {
@@ -861,29 +925,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         if let Some(i) = idx {
             let span = stack.remove(i);
             if end > span.text_start {
-                let annotation = match span.kind {
-                    InlineKind::Bold => builder::bold(span.text_start, end),
-                    InlineKind::Italic => builder::italic(span.text_start, end),
-                    InlineKind::Code => builder::code(span.text_start, end),
-                    InlineKind::Underline => builder::underline(span.text_start, end),
-                    InlineKind::Strikethrough => builder::strikethrough(span.text_start, end),
-                    InlineKind::Subscript => TextAnnotation {
-                        start: span.text_start,
-                        end,
-                        kind: crate::types::document_structure::AnnotationKind::Subscript,
-                    },
-                    InlineKind::Superscript => TextAnnotation {
-                        start: span.text_start,
-                        end,
-                        kind: crate::types::document_structure::AnnotationKind::Superscript,
-                    },
-                    InlineKind::Highlight => TextAnnotation {
-                        start: span.text_start,
-                        end,
-                        kind: crate::types::document_structure::AnnotationKind::Highlight,
-                    },
-                    InlineKind::Link { .. } => unreachable!("Links handled separately by pop_inline_link"),
-                };
+                let annotation = inline_annotation(&span, end);
                 annotations.push(annotation);
             }
         }
@@ -970,6 +1012,13 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         }
     }
 
+    /// [`Self::keep_in_open_item`] for several blocks, in one pass over the children they leave.
+    pub(super) fn keep_all_in_open_item(&mut self, blocks: &[NodeIndex]) {
+        if let Some(item) = self.open_item_node() {
+            self.builder.reparent_all(blocks, item);
+        }
+    }
+
     /// Write a `ListItem` under `list_idx` and make it the item the open `<li>` has produced.
     ///
     /// The checkbox state belongs to the item that is written, so a flush that wrote none (a
@@ -977,17 +1026,21 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
     fn write_list_item(&mut self, list_idx: NodeIndex, text: &str, annotations: Vec<TextAnnotation>) -> NodeIndex {
         let item_idx = self.builder.push_list_item(list_idx, text, annotations, None);
         if let Some(checked) = self.task.take() {
-            let state = if checked { "checked" } else { "unchecked" };
-            let attributes = AHashMap::from_iter([(
-                crate::types::internal::TASK_STATE_ATTRIBUTE.to_string(),
-                state.to_string(),
-            )]);
-            self.builder.set_attributes(item_idx, attributes);
+            self.set_task_state(item_idx, checked);
         }
         if let Some(ctx) = self.list_stack.last_mut() {
             ctx.last_item_idx = Some(item_idx);
         }
         item_idx
+    }
+
+    pub(super) fn set_task_state(&mut self, item: NodeIndex, checked: bool) {
+        let state = if checked { "checked" } else { "unchecked" };
+        let attributes = AHashMap::from_iter([(
+            crate::types::internal::TASK_STATE_ATTRIBUTE.to_string(),
+            state.to_string(),
+        )]);
+        self.builder.set_attributes(item, attributes);
     }
 
     /// Write the item whose first block is a table (`<li><table>…</table>after</li>`) with no
@@ -1040,9 +1093,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         }
         let pictures = self.push_line_images(element, line.marked, line.images);
         if continued {
-            for picture in pictures {
-                self.keep_in_open_item(picture);
-            }
+            self.keep_all_in_open_item(&pictures);
         }
         self.list_item_text.clear();
         self.inline_stack.clear();
