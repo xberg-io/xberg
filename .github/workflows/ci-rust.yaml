@@ -18,13 +18,13 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_TERM_COLOR: never
-      FEATURES: archives,office,image-encode,quality
+      FEATURES: archives,office,image-encode,quality,pdf
       RED: 299e67a55266cd53d2aebd96521bfed440829fff
       GREEN: ed04f9cb2a91fd7a575c998176c0898b55546ced
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 5
+          fetch-depth: 6
           persist-credentials: false
           submodules: true
 
@@ -91,6 +91,11 @@ jobs:
             for code in E0061 E0277 E0282 E0283 E0308 E0425 E0432 E0433 E0599; do
               if [ "$(matched -F "error[$code]")" -eq 1 ]; then
                 printf 'red_case=%s compiler_code=%s\n' "$name" "$code"
+              fi
+            done
+            for lint in dead_code unused_imports; do
+              if [ "$(matched -F "$lint")" -eq 1 ]; then
+                printf 'red_case=%s compiler_lint=%s\n' "$name" "$lint"
               fi
             done
             if [[ "$status" -eq 101 && "$collected$failed$reason$left$right$summary" == 111111 ]]; then
