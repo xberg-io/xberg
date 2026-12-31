@@ -1043,6 +1043,9 @@ pub(crate) fn failed_run_page_failures(
 #[cfg(pdf_ocr)]
 pub(crate) struct MixedOcrRun {
     pub(crate) pages: MixedOcrPages,
+    pub(in crate::extractors::pdf) discarded_pipeline_pages: Vec<u32>,
+    #[cfg(ocr_native)]
+    pub(in crate::extractors::pdf) single_tesseract_discard: bool,
     /// The route's layout inputs for the native formula pass, keeping only the replaced pages that
     /// hold a formula region. `None` without a formula model, without layout data, on the early
     /// returns, and when no replaced page holds a formula region.
@@ -1651,6 +1654,7 @@ struct MixedOcrContext<'a> {
 
     // Per-page evidence and verdicts.
     noise_verdict_pages: std::collections::HashSet<u32>,
+    discarded_pipeline_pages: ahash::AHashSet<u32>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     texture_noise_by_page: ahash::AHashMap<u32, super::symbol_noise_lines::texture::Evidence>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -2060,6 +2064,7 @@ impl<'a> MixedOcrContext<'a> {
             total,
             raster_dpis,
             noise_verdict_pages: std::collections::HashSet::new(),
+            discarded_pipeline_pages: ahash::AHashSet::new(),
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
             texture_noise_by_page: ahash::AHashMap::new(),
             #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -3776,7 +3781,9 @@ impl MixedOcrContext<'_> {
         self.band_redrawn_rows.extend(read_evidence.band_redrawn_rows);
         let page_index = (page_number - 1) as usize;
         if let Some(verdict) = noise_verdicts.iter().find(|verdict| verdict.page_index == page_index) {
-            if !verdict.discarded {
+            if verdict.discarded {
+                self.discarded_pipeline_pages.insert(page_number);
+            } else {
                 self.noise_verdict_pages.insert(page_number);
             }
             if verdict.low_confidence {
@@ -6724,7 +6731,30 @@ impl MixedOcrContext<'_> {
         } else {
             None
         };
+        let mut discarded_pipeline_pages: Vec<_> = self
+            .discarded_pipeline_pages
+            .drain()
+            .filter(|page| {
+                accepted_replacements
+                    .get(page)
+                    .is_none_or(|text| text.trim().is_empty())
+            })
+            .collect();
+        discarded_pipeline_pages.sort_unstable();
+        #[cfg(ocr_native)]
+        let single_tesseract_discard = self.page_count == 1
+            && discarded_pipeline_pages == [1]
+            && self.original_tesseract_raster_pages.contains(&1)
+            && accepted_replacements.values().all(|text| text.trim().is_empty())
+            && self.structured_ocr_pages.is_empty()
+            && self.accumulated_formulas.is_empty()
+            && self.accumulated_llm_usage.is_empty()
+            && self.page_failures.is_empty()
+            && !self.capture_rasters;
         MixedOcrRun {
+            discarded_pipeline_pages,
+            #[cfg(ocr_native)]
+            single_tesseract_discard,
             pages: MixedOcrPages {
                 text: result,
                 results_map: accepted_replacements,
@@ -6753,6 +6783,9 @@ impl MixedOcrContext<'_> {
 impl MixedOcrRun {
     fn native(native_text: &str) -> Self {
         Self {
+            discarded_pipeline_pages: Vec::new(),
+            #[cfg(ocr_native)]
+            single_tesseract_discard: false,
             pages: MixedOcrPages {
                 text: native_text.to_string(),
                 results_map: ahash::AHashMap::new(),
@@ -6963,7 +6996,7 @@ pub(crate) async fn extract_full_document_ocr_pipeline_per_page(
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
     #[cfg(feature = "layout-detection")] prepared_layout_inputs: Option<&PreparedLayoutInputs>,
-) -> OcrRunResult<PerPageOcrOutput> {
+) -> OcrRunResult<(PerPageOcrOutput, WholeReadDiscard)> {
     let run = extract_pages_with_per_page_pipeline(
         content,
         config,
@@ -6990,16 +7023,19 @@ pub(crate) async fn extract_full_document_ocr_pipeline_per_page(
         )) = try_gray_jpeg_render_recovery(Some(content), config, failed).await?
     {
         return Ok((
-            text,
-            tables,
-            elements,
-            document,
-            usage,
-            page_texts,
-            rasters,
-            formulas,
-            preprocessing,
-            confidence,
+            (
+                text,
+                tables,
+                elements,
+                document,
+                usage,
+                page_texts,
+                rasters,
+                formulas,
+                preprocessing,
+                confidence,
+            ),
+            WholeReadDiscard::default(),
         ));
     }
     run
@@ -7018,7 +7054,7 @@ async fn extract_pages_with_per_page_pipeline(
     _path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
     #[cfg(feature = "layout-detection")] prepared_layout_inputs: Option<&PreparedLayoutInputs>,
-) -> OcrRunResult<PerPageOcrOutput> {
+) -> OcrRunResult<(PerPageOcrOutput, WholeReadDiscard)> {
     if config
         .runtime
         .cancel_token
@@ -7027,7 +7063,8 @@ async fn extract_pages_with_per_page_pipeline(
     {
         return Err(crate::XbergError::Cancelled.into());
     }
-    let (_, page_count, _) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config))?;
+    let render = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config))?;
+    let page_count = render.1;
     let page_numbers = (1..=page_count as u32).collect::<Vec<_>>();
     let native_layers = page_ocr_hints.as_ref().and_then(|hints| {
         Some(NativeLayerSelection {
@@ -7051,12 +7088,16 @@ async fn extract_pages_with_per_page_pipeline(
         .as_ref()
         .and_then(|hints| hints.single_native_type0_page.clone());
     let mut single_block_pages = page_ocr_hints
-        .and_then(|hints| hints.single_block_pages)
+        .as_ref()
+        .and_then(|hints| hints.single_block_pages.as_deref())
         .map(|pages| pages.iter().copied().collect::<Vec<_>>())
         .unwrap_or_default();
     single_block_pages.sort_unstable();
     let (seed_text, boundaries) = full_document_page_seed(page_count, config);
     let MixedOcrRun {
+        discarded_pipeline_pages,
+        #[cfg(ocr_native)]
+        single_tesseract_discard,
         pages:
             MixedOcrPages {
                 text,
@@ -7106,6 +7147,21 @@ async fn extract_pages_with_per_page_pipeline(
         return Err(crate::XbergError::Cancelled.into());
     }
 
+    // Detached stages have no full-document raster state of their own. Reuse the
+    // already-open document and certify only a selected, empty built-in read on
+    // the same single-page automatic route as the direct read. ~keep
+    #[cfg(ocr_native)]
+    let visible_native_page = single_tesseract_discard
+        && text.trim().is_empty()
+        && !config.requests_scanned_pages()
+        && super::document::native_preservation_is_automatic(config, 1)
+        && certify_discarded_native_layer(Some(render), page_ocr_hints.as_ref(), config).await?;
+    #[cfg(not(ocr_native))]
+    let visible_native_page = false;
+    let discard = WholeReadDiscard {
+        pages: discarded_pipeline_pages,
+        visible_native_page,
+    };
     let page_texts = page_numbers
         .iter()
         .map(|page| accepted_pages.get(page).cloned().unwrap_or_default())
@@ -7119,16 +7175,19 @@ async fn extract_pages_with_per_page_pipeline(
     let ocr_elements = document.prebuilt_ocr_elements.clone().unwrap_or_default();
 
     Ok((
-        text,
-        tables,
-        ocr_elements,
-        Some(document),
-        llm_usage,
-        page_texts,
-        rasters,
-        formulas,
-        preprocessing,
-        ocr_confidence,
+        (
+            text,
+            tables,
+            ocr_elements,
+            Some(document),
+            llm_usage,
+            page_texts,
+            rasters,
+            formulas,
+            preprocessing,
+            ocr_confidence,
+        ),
+        discard,
     ))
 }
 /// Extract text from PDF using OCR on pre-rendered page images.
@@ -7316,9 +7375,9 @@ async fn extract_with_ocr_with_unpruned_text(
     ))]
     if images.is_none()
         && let Err(failed) = &run
-        && let Some(output) = direct_rgb_budget_recovery::try_recovery(content, config, path, failed).await?
+        && let Some((output, discard)) = direct_rgb_budget_recovery::try_recovery(content, config, path, failed).await?
     {
-        return Ok((output, WholeReadDiscard::default(), None));
+        return Ok((output, discard, None));
     }
     let (
         text,

@@ -45,6 +45,9 @@ fn whole_read(discarded_visible_native_page: bool) -> WholePageOcr {
 
 fn retry_run(failures: Vec<OcrPageFailure>) -> ocr::MixedOcrRun {
     ocr::MixedOcrRun {
+        discarded_pipeline_pages: Vec::new(),
+        #[cfg(ocr_native)]
+        single_tesseract_discard: false,
         pages: MixedOcrPages {
             text: "retry".to_string(),
             results_map: Default::default(),

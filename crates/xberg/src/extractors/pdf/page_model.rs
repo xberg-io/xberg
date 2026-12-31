@@ -75,7 +75,7 @@ pub(crate) struct WholePageOcr {
 
 /// Intentional noise discards owned by the selected whole-document read.
 #[cfg(feature = "ocr-pipeline")]
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct WholeReadDiscard {
     pub(crate) pages: Vec<u32>,
     /// The one-page automatic read proved the native line is visibly painted.

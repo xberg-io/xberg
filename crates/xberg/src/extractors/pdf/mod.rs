@@ -82,9 +82,9 @@ use automatic_fallback::{automatic_page_acceptance_supported, with_native_page_a
 use extraction::extract_all_from_native_document;
 #[cfg(feature = "ocr-pipeline")]
 use mixed_tables::merge_mixed_ocr_tables;
-use page_model::{MarkdownLayout, NativeExtraction};
 #[cfg(feature = "ocr-pipeline")]
-use page_model::{WholePageOcr, WholeReadDiscard};
+use page_model::WholePageOcr;
+use page_model::{MarkdownLayout, NativeExtraction};
 use policy::OCR_MERGE_POLICY;
 #[cfg(all(test, feature = "liter-llm", feature = "layout-detection"))]
 use reconcile::token_multiset;
@@ -1862,16 +1862,18 @@ async fn run_whole_document_ocr_pipeline(
     if ocr::uses_default_ocr_pipeline(ocr_config)
         && crate::plugins::registry::backend_is(&ocr_config.backend, crate::plugins::registry::TESSERACT)
     {
-        let (text, tables, elements, document, usage, page_texts, rasters, formulas, preprocessing, confidence) =
-            Box::pin(ocr::extract_full_document_ocr_pipeline_per_page(
-                content,
-                config,
-                path,
-                page_ocr_hints,
-                #[cfg(feature = "layout-detection")]
-                prepared_layout_inputs,
-            ))
-            .await?;
+        let (
+            (text, tables, elements, document, usage, page_texts, rasters, formulas, preprocessing, confidence),
+            discard,
+        ) = Box::pin(ocr::extract_full_document_ocr_pipeline_per_page(
+            content,
+            config,
+            path,
+            page_ocr_hints,
+            #[cfg(feature = "layout-detection")]
+            prepared_layout_inputs,
+        ))
+        .await?;
         #[cfg(feature = "formula-recognition")]
         let (mut document, mut formulas, mut usage) = (document, formulas, usage);
         #[cfg(feature = "formula-recognition")]
@@ -1903,7 +1905,7 @@ async fn run_whole_document_ocr_pipeline(
             layout_gate_audit: ocr_layout_gate_decisions,
             layout_warning,
             layout_render_warnings: layout_glyph_drop_warnings,
-            discard: WholeReadDiscard::default(),
+            discard,
         });
     }
 

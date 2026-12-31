@@ -714,7 +714,8 @@ mod whole_pipeline_discard {
 
     struct ReadStage {
         name: &'static str,
-        text: &'static str,
+        text: Option<&'static str>,
+        narrow_text: Option<&'static str>,
         reads: Arc<Mutex<Vec<&'static str>>>,
     }
 
@@ -728,10 +729,21 @@ mod whole_pipeline_discard {
             true
         }
 
-        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+        async fn process_image(&self, image: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             self.reads.lock().unwrap().push(self.name);
+            let text = if let Some(text) = self.narrow_text
+                && image::load_from_memory(image).unwrap().width() < 900
+            {
+                Some(text)
+            } else {
+                self.text
+            };
+            let text = text.ok_or_else(|| crate::XbergError::Ocr {
+                message: "test fallback produced no read".to_string(),
+                source: None,
+            })?;
             Ok(ExtractedDocument {
-                content: self.text.to_string(),
+                content: text.to_string(),
                 ..Default::default()
             })
         }
@@ -773,7 +785,8 @@ mod whole_pipeline_discard {
             let backends = [("noise-stage", NOISE), ("clean-stage", CLEAN), ("blank-stage", "")].map(|(name, text)| {
                 Arc::new(ReadStage {
                     name,
-                    text,
+                    text: Some(text),
+                    narrow_text: None,
                     reads: Arc::clone(&reads),
                 }) as Arc<dyn OcrBackend>
             });
@@ -828,6 +841,135 @@ mod whole_pipeline_discard {
             assert_eq!(read.page_texts[0].trim(), expected_text);
             assert_eq!(read.discard.pages.as_slice(), discarded_pages);
             assert!(!read.discard.visible_native_page);
+        }
+    }
+
+    #[cfg(paddle_ocr)]
+    #[tokio::test]
+    async fn synthesized_whole_pdf_pipeline_preserves_discard_and_blank_as_distinct_pages() {
+        const NOISE: &str = "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z A B C D";
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let plugins = crate::plugins::set::PluginSet::without_ocr_backends();
+        for name in [
+            crate::plugins::registry::TESSERACT,
+            crate::plugins::registry::PADDLE_OCR,
+        ] {
+            plugins
+                .register_ocr_backend(Arc::new(ReadStage {
+                    name,
+                    text: Some(""),
+                    narrow_text: Some(NOISE),
+                    reads: Arc::clone(&reads),
+                }))
+                .unwrap();
+        }
+        let config = ExtractionConfig {
+            ocr_mode: crate::OcrMode::Force,
+            use_cache: false,
+            ocr: Some(OcrConfig {
+                quality_thresholds: Some(OcrQualityThresholds {
+                    discard_suspected_ocr_noise: true,
+                    prune_symbol_noise_lines: false,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .with_plugin_set(plugins);
+        let pdf = bytes::Bytes::from(build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (306.0, 792.0)));
+        let read = crate::extractors::pdf::run_ocr_with_layout(
+            &pdf,
+            &config,
+            None,
+            None,
+            #[cfg(feature = "layout-detection")]
+            None,
+            #[cfg(feature = "layout-detection")]
+            None,
+            #[cfg(feature = "layout-detection")]
+            None,
+        )
+        .await
+        .expect("the synthesized pipeline returns one decision per page");
+
+        let mut calls = reads.lock().unwrap().clone();
+        calls.sort_unstable();
+        assert_eq!(
+            calls,
+            [
+                crate::plugins::registry::PADDLE_OCR,
+                crate::plugins::registry::PADDLE_OCR,
+                crate::plugins::registry::TESSERACT,
+                crate::plugins::registry::TESSERACT,
+            ]
+        );
+        assert_eq!(read.page_texts, ["", ""]);
+        assert_eq!(read.discard.pages, [2]);
+        assert!(!read.discard.visible_native_page);
+    }
+
+    #[cfg(all(paddle_ocr, ocr_native, feature = "bundle-tessdata-eng"))]
+    #[tokio::test]
+    async fn synthesized_builtin_discard_requires_same_page_visible_native_proof() {
+        const PAINTED: &[u8] = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pdf/discarded-noise-2312/photo-title.pdf"
+        ));
+        const COVERED: &[u8] = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/pdf/discarded-noise-2312/same-colour-title.pdf"
+        ));
+        let models = tempfile::tempdir().unwrap();
+        std::fs::write(
+            models.path().join("eng.traineddata"),
+            xberg_tesseract::bundled_eng_traineddata().expect("bundled English model"),
+        )
+        .unwrap();
+        let reads = Arc::new(Mutex::new(Vec::new()));
+        let plugins = crate::plugins::set::PluginSet::new().unwrap();
+        plugins
+            .replace_ocr_backend(Arc::new(ReadStage {
+                name: crate::plugins::registry::PADDLE_OCR,
+                text: None,
+                narrow_text: None,
+                reads: Arc::clone(&reads),
+            }))
+            .unwrap();
+        let config = ExtractionConfig {
+            use_cache: false,
+            ocr: Some(OcrConfig {
+                tessdata_path: Some(models.path().to_path_buf()),
+                quality_thresholds: Some(OcrQualityThresholds {
+                    discard_suspected_ocr_noise: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .with_plugin_set(Arc::new(plugins));
+        for (pdf, visible) in [(PAINTED, true), (COVERED, false)] {
+            let hints = crate::extractors::pdf::ocr::PageOcrHints {
+                native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, "SECTION TITLE".to_owned())]))),
+                ..Default::default()
+            };
+            let read = crate::extractors::pdf::run_ocr_with_layout(
+                &bytes::Bytes::from_static(pdf),
+                &config,
+                None,
+                Some(hints),
+                #[cfg(feature = "layout-detection")]
+                None,
+                #[cfg(feature = "layout-detection")]
+                None,
+                #[cfg(feature = "layout-detection")]
+                None,
+            )
+            .await
+            .expect("the builtin stage still owns the discarded read");
+            assert_eq!(read.discard.pages, [1]);
+            assert_eq!(read.discard.visible_native_page, visible);
         }
     }
 }

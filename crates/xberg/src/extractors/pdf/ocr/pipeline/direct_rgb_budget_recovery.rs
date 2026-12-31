@@ -1,4 +1,4 @@
-use super::{ExtractionConfig, FailedOcrRun, OcrRunResult, WholeDirectOcrOutput};
+use super::{ExtractionConfig, FailedOcrRun, OcrRunResult, WholeDirectOcrOutput, WholeReadDiscard};
 use crate::core::config::OcrConfig;
 use crate::security::SecurityBudget;
 use xberg_native_pdf::PdfDocument;
@@ -8,7 +8,7 @@ pub(super) async fn try_recovery(
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     failed: &FailedOcrRun,
-) -> OcrRunResult<Option<WholeDirectOcrOutput>> {
+) -> OcrRunResult<Option<(WholeDirectOcrOutput, WholeReadDiscard)>> {
     let ocr = super::super::resolve_ocr_config(config);
     if super::budget_retry_backend(config, &ocr, failed).is_none() {
         return Ok(None);
@@ -26,7 +26,7 @@ pub(super) async fn try_recovery(
     drop(document);
     let mut retry_config = config.clone();
     retry_config.ocr = Some(recovery_ocr);
-    let (text, tables, elements, document, usage, pages, rasters, formulas, preprocessing, confidence) =
+    let ((text, tables, elements, document, usage, pages, rasters, formulas, preprocessing, confidence), discard) =
         super::extract_pages_with_per_page_pipeline(
             content,
             &retry_config,
@@ -47,17 +47,20 @@ pub(super) async fn try_recovery(
         .then(|| confidence.get(&1).and_then(|summary| summary.score))
         .flatten();
     Ok(Some((
-        text,
-        score,
-        tables,
-        elements,
-        document,
-        usage,
-        pages,
-        rasters,
-        formulas,
-        preprocessing,
-        confidence,
+        (
+            text,
+            score,
+            tables,
+            elements,
+            document,
+            usage,
+            pages,
+            rasters,
+            formulas,
+            preprocessing,
+            confidence,
+        ),
+        discard,
     )))
 }
 

@@ -265,7 +265,7 @@ async fn per_page_pipeline_page(band_kept: Vec<u32>) -> String {
         native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, HEADER.to_owned())]))),
         ..Default::default()
     };
-    let output = extract_pages_with_per_page_pipeline(
+    let (output, _) = extract_pages_with_per_page_pipeline(
         &PAGE_BYTES,
         &config().with_plugin_set(plugins),
         None,

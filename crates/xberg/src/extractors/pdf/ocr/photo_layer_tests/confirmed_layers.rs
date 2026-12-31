@@ -254,7 +254,8 @@ async fn should_keep_the_title_first_in_the_page_by_page_whole_document_pipeline
         None,
     ))
     .await;
-    let result = result.expect("the page-by-page run must return a result");
+    let (result, discard) = result.expect("the page-by-page run must return a result");
+    assert!(discard.pages.is_empty());
 
     let expected = format!("{TITLE}\n\n{NOISY}");
     assert_eq!(result.0, expected, "the flat text holds the title first");
