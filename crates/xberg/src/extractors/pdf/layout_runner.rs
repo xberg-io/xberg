@@ -62,7 +62,7 @@ impl LayoutRenderAdmission {
 async fn run_with_layout_render_admission<T: Send + 'static>(
     pool: std::sync::Arc<PageRasterPool>,
     cancel: Option<&crate::cancellation::CancellationToken>,
-    #[cfg(test)] observed_requests: Option<&tokio::sync::mpsc::UnboundedSender<usize>>,
+    #[cfg(test)] observed_requests: Option<&tokio::sync::mpsc::UnboundedSender<(usize, bool)>>,
     work: impl FnOnce(&LayoutRenderAdmission) -> crate::Result<T> + Send + 'static,
 ) -> crate::Result<T> {
     let (requests, mut pending) = tokio::sync::mpsc::channel::<LayoutRenderRequest>(1);
@@ -81,13 +81,25 @@ async fn run_with_layout_render_admission<T: Send + 'static>(
         let Some(request) = request else {
             return worker.await;
         };
+        let acquire = pool.acquire(request.pages, cancel);
         #[cfg(test)]
-        if let Some(observed) = observed_requests {
-            let _ = observed.send(request.pages);
-        }
+        let acquire = async {
+            use std::future::{Future as _, poll_fn};
+
+            let mut receipt = observed_requests;
+            let mut acquire = std::pin::pin!(acquire);
+            poll_fn(|context| {
+                let result = acquire.as_mut().poll(context);
+                if let Some(observed) = receipt.take() {
+                    let _ = observed.send((request.pages, result.is_pending()));
+                }
+                result
+            })
+            .await
+        };
         let permit = tokio::select! {
             result = &mut worker => return result,
-            permit = pool.acquire(request.pages, cancel) => permit,
+            permit = acquire => permit,
         };
         let _ = request.grant.send(permit);
     }
@@ -494,6 +506,15 @@ async fn run_layout_for_pdf_pages_async_with_pages(
         #[cfg(test)]
         let stub_run = STUB_LAYOUT_RUN.try_with(Clone::clone).ok();
         let cpu_for_auto = rtdetr_runs_on_cpu_for_auto();
+        #[cfg(all(test, async_native))]
+        let test_render = layout_render_permits_tests::for_source(&owned_content);
+        #[cfg(all(test, async_native))]
+        let model_stub = test_render.is_some();
+        #[cfg(all(test, async_native))]
+        let reopen = match test_render.as_ref() {
+            Some(test) => test.reopen(reopen),
+            None => reopen,
+        };
         let work = move |#[cfg(async_native)] admission: &LayoutRenderAdmission| {
             let execution_provider_overridden = crate::inference::discovery::execution_provider_override().is_some();
             let acceleration_override =
@@ -523,18 +544,26 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                         owned_cancel.as_ref(),
                         #[cfg(async_native)]
                         Some(admission),
+                        #[cfg(all(test, async_native))]
+                        model_stub,
                     )
                 },
             )
             .map(merge_render_warning);
             Ok::<_, crate::XbergError>((result, render_warnings.take()))
         };
+        #[cfg(all(test, async_native))]
+        let pool = test_render
+            .as_ref()
+            .map_or_else(process_page_raster_pool, |test| test.pool.clone());
+        #[cfg(all(not(test), async_native))]
+        let pool = process_page_raster_pool();
         #[cfg(async_native)]
         let (result, glyph_drop_warnings) = run_with_layout_render_admission(
-            process_page_raster_pool(),
+            pool,
             cancel,
             #[cfg(test)]
-            None,
+            test_render.as_ref().map(|test| &test.requests),
             work,
         )
         .await?;
@@ -1037,26 +1066,11 @@ impl ChunkedLayout {
         std::sync::Arc::new(image)
     }
 
-    fn detect_and_assemble(
+    fn assemble(
         &mut self,
-        engine: &mut crate::layout::LayoutEngine,
         pages: Vec<RenderedLayoutPage>,
-        security_limits: &crate::security::SecurityLimits,
-        #[cfg(test)] receipt: Option<&inference_receipts::Batches>,
+        detections: Vec<Option<crate::layout::DetectionResult>>,
     ) -> Result<()> {
-        tracing::debug!(
-            chunk_start = pages.first().map(|page| page.page_index),
-            chunk_len = pages.len(),
-            rendered = pages.iter().filter(|page| page.image.is_some()).count(),
-            "layout runner: detecting chunk"
-        );
-        let detections = detect_layout_chunk(
-            engine,
-            &pages,
-            security_limits,
-            #[cfg(test)]
-            receipt,
-        )?;
         for page in assemble_layout_chunk(pages, detections)? {
             let image = self.retain_raster(page.image, &page.hints, page.render_failed);
             self.images.push(image);
@@ -1080,7 +1094,6 @@ impl GatedPageHandling {
 #[cfg(feature = "layout-detection")]
 #[allow(clippy::too_many_arguments)]
 fn detect_layout_pages(
-    engine: &mut crate::layout::LayoutEngine,
     doc: &xberg_native_pdf::PdfDocument,
     page_count: usize,
     page_rotations: &[u32],
@@ -1090,10 +1103,9 @@ fn detect_layout_pages(
     render_ahead: usize,
     cancel: Option<&crate::cancellation::CancellationToken>,
     #[cfg(async_native)] window_admission: Option<&LayoutRenderAdmission>,
+    mut detect: impl FnMut(&[RenderedLayoutPage]) -> Result<Vec<Option<crate::layout::DetectionResult>>>,
 ) -> Result<ChunkedLayout> {
     let mut output = ChunkedLayout::with_capacity(page_count, gated_handling.prunes_unread_rasters());
-    #[cfg(test)]
-    let receipt = inference_receipts::for_source(doc.source_bytes());
     for_each_layout_chunk(
         LayoutPages {
             doc,
@@ -1111,13 +1123,14 @@ fn detect_layout_pages(
             for page in &chunk {
                 output.record_render(page);
             }
-            output.detect_and_assemble(
-                engine,
-                chunk,
-                budget.security_limits,
-                #[cfg(test)]
-                receipt.as_ref(),
-            )
+            tracing::debug!(
+                chunk_start = chunk.first().map(|page| page.page_index),
+                chunk_len = chunk.len(),
+                rendered = chunk.iter().filter(|page| page.image.is_some()).count(),
+                "layout runner: detecting chunk"
+            );
+            let detections = detect(&chunk)?;
+            output.assemble(chunk, detections)
         },
     )?;
     Ok(output)
@@ -1867,6 +1880,8 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         cancel,
         #[cfg(async_native)]
         None,
+        #[cfg(async_native)]
+        false,
     )
 }
 
@@ -1882,6 +1897,7 @@ fn run_layout_for_pdf_pages_inner(
     reopen: crate::pdf::native::PdfReopen,
     cancel: Option<&crate::cancellation::CancellationToken>,
     #[cfg(async_native)] window_admission: Option<&LayoutRenderAdmission>,
+    #[cfg(all(test, async_native))] model_stub: bool,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
     crate::cancellation::check_cancelled(cancel)?;
     let doc = reopen.open_shared(&content).map_err(|e| XbergError::Parsing {
@@ -1929,25 +1945,48 @@ fn run_layout_for_pdf_pages_inner(
         ));
     }
 
-    let mut engine = crate::layout::take_or_create_engine(layout_config, thread_budget)
-        .map_err(|e| XbergError::Other(format!("layout runner: engine init failed: {e}")))?;
-
     let page_rotations = crate::pdf::render::get_page_rotations(&doc, page_count);
-
-    let chunked = detect_layout_pages(
-        &mut engine,
-        &doc,
-        page_count,
-        &page_rotations,
-        gate_decisions.as_deref(),
-        gated_handling,
-        budget,
-        thread_budget.clamp(1, LAYOUT_BATCH_CHUNK_SIZE),
-        cancel,
-        #[cfg(async_native)]
-        window_admission,
-    );
-    crate::layout::return_engine(engine);
+    let run_pages =
+        |detect: &mut dyn FnMut(&[RenderedLayoutPage]) -> Result<Vec<Option<crate::layout::DetectionResult>>>| {
+            detect_layout_pages(
+                &doc,
+                page_count,
+                &page_rotations,
+                gate_decisions.as_deref(),
+                gated_handling,
+                budget,
+                thread_budget.clamp(1, LAYOUT_BATCH_CHUNK_SIZE),
+                cancel,
+                #[cfg(async_native)]
+                window_admission,
+                detect,
+            )
+        };
+    let run_with_model = || {
+        let mut engine = crate::layout::take_or_create_engine(layout_config, thread_budget)
+            .map_err(|e| XbergError::Other(format!("layout runner: engine init failed: {e}")))?;
+        #[cfg(test)]
+        let receipt = inference_receipts::for_source(doc.source_bytes());
+        let chunked = run_pages(&mut |pages| {
+            detect_layout_chunk(
+                &mut engine,
+                pages,
+                budget.security_limits,
+                #[cfg(test)]
+                receipt.as_ref(),
+            )
+        });
+        crate::layout::return_engine(engine);
+        chunked
+    };
+    #[cfg(all(test, async_native))]
+    let chunked = if model_stub {
+        run_pages(&mut |pages| Ok(vec![None; pages.len()]))
+    } else {
+        run_with_model()
+    };
+    #[cfg(not(all(test, async_native)))]
+    let chunked = run_with_model();
     if let Ok(chunked) = &chunked {
         tracing::debug!(
             pages = page_count,
