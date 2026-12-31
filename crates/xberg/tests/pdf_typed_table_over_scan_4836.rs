@@ -49,13 +49,32 @@ fn content(result: &Value) -> &str {
 
 /// How often `text` holds the words of `row` one after the other, whatever stands between them.
 fn printed(text: &str, row: &str) -> usize {
-    let words = |text: &str| {
-        let words = text
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty());
-        format!(" {} ", words.collect::<Vec<_>>().join(" "))
-    };
-    words(text).matches(words(row).trim_end()).count()
+    fn words(text: &str) -> Vec<&str> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect()
+    }
+    let row = words(row);
+    words(text)
+        .windows(row.len())
+        .filter(|window| *window == row.as_slice())
+        .count()
+}
+
+fn exact_amount_count(text: &str, amount: &str) -> usize {
+    text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | ',' | '.' | '+' | '-' | '−')))
+        .filter(|word| word.trim_matches([',', '.']) == amount)
+        .count()
+}
+
+#[test]
+fn typed_table_receipts_distinguish_the_whole_amount_from_longer_numbers() {
+    let text = "Valve 316 9,6350\nValve 316 19,635\nValve 316 9,635";
+    assert_eq!(printed(text, "Valve 316 9,635"), 1);
+    assert_eq!(
+        exact_amount_count("9,6350 19,635 9,635,000 9,635.0 -9,635 x9,635 9,635.", "9,635"),
+        1
+    );
 }
 
 #[tokio::test]
@@ -72,6 +91,9 @@ async fn a_page_with_a_typed_table_keeps_its_text_layer() {
             assert_eq!(read, result(pdf, output_format, false, true).await, "{case}");
             assert_eq!(read["tables"].as_array().map(Vec::len), Some(1), "{case}");
             assert_eq!(printed(content(&read), row), 1, "{case}: {read}");
+            if row == "Valve 316 9,635" {
+                assert_eq!(exact_amount_count(content(&read), "9,635"), 1, "{case}: {read}");
+            }
         }
     }
 }
