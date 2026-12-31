@@ -57,3 +57,81 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  repeated-pdf-halves-red:
+    name: Exact RED for repeated PDF table halves
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5725-repeated-halves-red'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Verify the exact synthetic test projection
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD^)" = 964cb2a0bf2e255973a071bc6f777cd709971394
+          test "$(git rev-parse 'HEAD^1^{tree}')" = d44f9d69949f68ea4e0f9d1cac66fbe24a86be1e
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: native-pdf-proof
+          use-sccache: "true"
+
+      - name: Reproduce six-column fusion with every source value present
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          source_order='["1,000","210","340","1,050","205","335","1,100","200","330","8,000","880","990","8,050","875","985","8,100","870","980"]'
+          fused_order='["1,000","210","340","8,000","880","990","1,050","205","335","8,050","875","985","1,100","200","330","8,100","870","980"]'
+          cases=(
+            left_copy_reads_before_right_copy_when_the_header_cells_are_untagged
+            left_copy_reads_before_right_copy_when_the_header_cells_are_tagged_untyped_pagination
+          )
+          reproduced=0
+          test "${#cases[@]}" -eq 2
+
+          for selector in "${cases[@]}"; do
+            log="$RUNNER_TEMP/$selector.log"
+            status=0
+            cargo test --locked -p xberg --no-default-features --features tokio-runtime,pdf \
+              --test pdf_repeated_halves_order "$selector" -- --exact >"$log" 2>&1 || status=$?
+            cat "$log"
+            test "$status" -eq 101
+            grep -Fx 'running 1 test' "$log"
+            grep -Fx "test $selector ... FAILED" "$log"
+            grep -F 'test result: FAILED. 0 passed; 1 failed; 0 ignored;' "$log"
+            grep -F "assertion \`left == right\` failed: Eligible households are" "$log"
+
+            observed="$(sed -n 's/^  left: //p' "$log")"
+            expected="$(sed -n 's/^ right: //p' "$log")"
+            jq -en --argjson observed "$observed" --argjson source "$source_order" \
+              '($observed | length) == 18 and ($observed | sort) == ($source | sort)' >/dev/null
+            printf '%s: all 18 whole source values present\n' "$selector"
+
+            jq -en --argjson observed "$observed" --argjson reported "$expected" \
+              --argjson source "$source_order" --argjson fused "$fused_order" \
+              '$reported == $source and $observed == $fused' >/dev/null
+            test "$(grep -c '^| .* |$' "$log")" -eq 5
+            grep -Fx '| --- | --- | --- | --- | --- | --- |' "$log"
+            grep -Fx '| 1,000 | 210 | 340 | 8,000 | 880 | 990 |' "$log"
+            grep -Fx '| 1,050 | 205 | 335 | 8,050 | 875 | 985 |' "$log"
+            grep -Fx '| 1,100 | 200 | 330 | 8,100 | 870 | 980 |' "$log"
+            reproduced=$((reproduced + 1))
+          done
+
+          test "$reproduced" -eq 2
+          echo '::notice::Both exact tests reproduced six-column fusion with all 18 values present.'
