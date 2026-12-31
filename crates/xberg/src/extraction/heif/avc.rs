@@ -89,16 +89,18 @@ impl AvcPicture {
         let config = parse_avcc_config(&self.config).map_err(invalid)?;
         let mut coding = self.coding;
         let mut decoder = Decoder::new();
+        let mut frame = None;
         let units = config.sps_nals.into_iter().chain(config.pps_nals);
         for unit in units.chain(parse_annex_b(&self.annex_b)) {
             if unit.nal_unit_type == NalUnitType::Sps {
                 let info = parse_sps_info(&unit).map_err(invalid)?;
                 validate_coded_size(&info, limits)?;
-                coding = coding.or_else(|| bitstream_coding(&info));
+                coding.get_or_insert_with(|| bitstream_coding(&info));
             }
-            decoder.decode_nal(&unit).map_err(invalid)?;
+            retain_primary_frame(&mut frame, decoder.decode_nal(&unit).map_err(invalid)?)?;
         }
-        let frame = decoder.flush().ok_or_else(|| invalid("the item holds no picture"))?;
+        retain_primary_frame(&mut frame, decoder.flush())?;
+        let frame = frame.ok_or_else(|| invalid("the item holds no picture"))?;
         let mut image = frame_to_rgba(&frame, self.size, ycbcr_matrix(coding)?)?;
         for transform in &self.transforms {
             image = match *transform {
@@ -113,6 +115,16 @@ impl AvcPicture {
         }
         Ok(image)
     }
+}
+
+fn retain_primary_frame(frame: &mut Option<Frame>, decoded: Option<Frame>) -> Result<()> {
+    if let Some(decoded) = decoded {
+        if frame.is_some() {
+            return Err(invalid("the primary item holds more than one picture"));
+        }
+        *frame = Some(decoded);
+    }
+    Ok(())
 }
 
 /// The primary image of a HEIF file if it is an `avc1` item. `None` leaves the file, and any
@@ -239,14 +251,13 @@ fn validate_coded_size(sps: &SpsInfo, limits: &SecurityLimits) -> Result<()> {
     ImageDecodeBudget::from_security_limits(limits).validate(width, height, bytes)
 }
 
-/// The colour description of the bitstream, if it names its matrix.
-fn bitstream_coding(sps: &SpsInfo) -> Option<Coding> {
-    let matrix = u16::from(sps.matrix);
-    (matrix != UNSPECIFIED).then_some(Coding {
+/// Range and transfer are independent of whether the bitstream names a colour matrix.
+fn bitstream_coding(sps: &SpsInfo) -> Coding {
+    Coding {
         transfer: u16::from(sps.transfer),
-        matrix,
+        matrix: u16::from(sps.matrix),
         full_range: sps.full_range,
-    })
+    }
 }
 
 /// The matrix of a colour description, or the MIAF default (full-range BT.601) without one.

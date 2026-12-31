@@ -178,3 +178,37 @@ fn samples_convert_with_the_declared_matrix_and_range() {
     let small = frame([0; 3], 8, ChromaFormat::Yuv420);
     assert!(frame_to_rgba(&small, (5, 4), bt601).is_err());
 }
+
+#[test]
+fn an_unspecified_matrix_preserves_avc_range_and_transfer() {
+    let picture = picture();
+    let config = parse_avcc_config(&picture.config).expect("AVC configuration");
+    let mut info = parse_sps_info(&config.sps_nals[0]).expect("sequence parameters");
+    info.matrix = UNSPECIFIED as u8;
+    info.transfer = 1;
+    info.full_range = false;
+    let coding = Some(bitstream_coding(&info));
+    let conversion = ycbcr_matrix(coding).expect("default matrix with limited range");
+    assert_eq!(conversion, matrix(6, 1, false).expect("limited BT.601"));
+    let image = frame_to_rgba(&frame([16, 128, 128], 8, ChromaFormat::Yuv420), (3, 3), conversion).expect("convert");
+    assert_eq!(image.get_pixel(1, 1).0, [0, 0, 0, 255]);
+
+    for transfer in [16, 18] {
+        info.transfer = transfer;
+        assert!(ycbcr_matrix(Some(bitstream_coding(&info))).is_err());
+    }
+}
+
+#[test]
+fn an_avc_primary_item_retains_exactly_one_completed_picture() {
+    let mut retained = None;
+    retain_primary_frame(&mut retained, None).expect("no completed picture while reading slices");
+    assert!(retained.is_none());
+    let first = frame([16, 128, 128], 8, ChromaFormat::Yuv420);
+    retain_primary_frame(&mut retained, Some(first)).expect("one completed picture");
+    retain_primary_frame(&mut retained, None).expect("no additional completed picture");
+    let second = frame([235, 128, 128], 8, ChromaFormat::Yuv420);
+    assert!(retain_primary_frame(&mut retained, Some(second)).is_err());
+    let retained = retained.expect("the first picture");
+    assert_eq!(retained.sample(&retained.y, 0), 16);
+}
