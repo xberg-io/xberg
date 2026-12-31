@@ -6,7 +6,7 @@ name: xberg-extracting-keywords
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:6321f6c1f37fa9d033f339e39b0101793c1db5bf46f320bca8738a68be81c4fc
-Source-Hash: blake3:86fd45b29856beeac5a96eb1ecf9b67a4260d673f842625c7cbb25eb6452a05c
+Source-Hash: blake3:8e4375040801988f73298d8b2c6caea8bd4308967981abe8dc17314b822418a9
 Schema-Version: v1
 -->
 
