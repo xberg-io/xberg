@@ -1,59 +1,69 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  mixed-ocr-witnesses:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5764-mixed-ocr-witnesses' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact signed test revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=1067db2743a2ba894c7c4179c0a853bda712bea2
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 01b39aae107786d37b96ed39d5d6444d5017a3d1
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: mixed-ocr-witnesses
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+
+      - name: Verify the pinned layout model and both integration suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          log="$RUNNER_TEMP/mixed-ocr-witnesses.txt"
+          status=0
+          cargo test --locked -p xberg --no-default-features \
+            --features pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-detection \
+            --test pdf_mixed_structure_4836 --test pdf_typed_table_over_scan_4836 > "$log" 2>&1 || status=$?
+          awk '/^running [0-9]+ tests?$/ || /^test [a-zA-Z0-9_:]+ .* (ok|FAILED)$/ || /^test result:/ {print}' "$log"
+          if test "$status" -ne 0; then tail -100 "$log"; exit "$status"; fi
+          grep -qE '^test result: ok\. 13 passed; 0 failed; 0 ignored;' "$log"
+          grep -qE '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$log"
+          grep -q '^test a_hidden_line_that_layout_detection_marks_as_a_footer_stays_on_the_pages_that_are_read .* ok$' "$log"
+          grep -q '^test typed_table_receipts_distinguish_the_whole_amount_from_longer_numbers .* ok$' "$log"
