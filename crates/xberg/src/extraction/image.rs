@@ -17,6 +17,9 @@ use std::collections::HashMap;
 
 #[cfg(feature = "ocr")]
 mod bounded_jpeg;
+#[cfg(feature = "ocr")]
+#[path = "image/jbig2_memory.rs"]
+mod jbig2_memory;
 
 #[cfg(all(
     feature = "ocr",
@@ -73,23 +76,23 @@ fn jp2_peak_live_bytes(
         .ok_or_else(|| image_dimension_error(width, height, u64::MAX, u64::MAX))
 }
 
+/// Bytes live while a decoded page is expanded: the encoded input, the packed page and the
+/// grayscale page.
 #[cfg(feature = "ocr")]
 fn jbig2_gray_peak_live_bytes(width: u32, height: u32, encoded_bytes: usize) -> Result<u64> {
-    decoded_byte_count(width, height, u64::from(image::ColorType::L8.bytes_per_pixel()))?
-        .checked_add(u64::try_from(encoded_bytes).unwrap_or(u64::MAX))
+    jbig2_memory::expansion_bytes(width, height, u64::try_from(encoded_bytes).unwrap_or(u64::MAX))
         .ok_or_else(|| image_dimension_error(width, height, u64::MAX, u64::MAX))
 }
 
 #[cfg(feature = "ocr")]
 fn jbig2_rgb_peak_live_bytes(width: u32, height: u32, encoded_bytes: usize) -> Result<u64> {
-    let decoded_and_encoded = jbig2_gray_peak_live_bytes(width, height, encoded_bytes)?;
-    decoded_and_encoded
-        .checked_add(decoded_byte_count(
-            width,
-            height,
-            u64::from(image::ColorType::Rgb8.bytes_per_pixel()),
-        )?)
-        .ok_or_else(|| image_dimension_error(width, height, u64::MAX, u64::MAX))
+    decoded_byte_count(
+        width,
+        height,
+        u64::from(image::ColorType::L8.bytes_per_pixel() + image::ColorType::Rgb8.bytes_per_pixel()),
+    )?
+    .checked_add(u64::try_from(encoded_bytes).unwrap_or(u64::MAX))
+    .ok_or_else(|| image_dimension_error(width, height, u64::MAX, u64::MAX))
 }
 
 #[cfg(feature = "ocr")]
@@ -416,18 +419,26 @@ fn admit_first_jbig2_page<'a>(
     Ok(page)
 }
 
-/// Decoder settings that also bound the symbols and regions a page builds before its pixels:
-/// their sizes are independent of the page size that [`admit_first_jbig2_page`] checks.
+/// Decoder settings that keep the parser, the uncharged tables and the decoder's own budgets
+/// within the security limit together. Planned before the parser allocates.
 #[cfg(feature = "ocr")]
-fn jbig2_decode_settings(limits: &SecurityLimits) -> hayro_jbig2::DecodeSettings {
+fn plan_jbig2_decode(bytes: &[u8], limits: &SecurityLimits) -> Result<hayro_jbig2::DecodeSettings> {
+    let encoded_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let limit = u64::try_from(limits.max_content_size).unwrap_or(u64::MAX);
+    let plan = jbig2_memory::Jbig2MemoryPlan::for_first_page(bytes);
+    let budget = plan.budget_limit(encoded_bytes, limit).ok_or_else(|| {
+        XbergError::validation(format!(
+            "JBIG2 segments require {} live image-processing bytes, exceeding security_limits.max_content_size \
+             ({limit} bytes)",
+            plan.fixed_bytes(encoded_bytes)
+        ))
+    })?;
     let defaults = hayro_jbig2::DecodeSettings::default();
-    let memory_limit = defaults
-        .memory_limit
-        .map_or(limits.max_content_size, |limit| limit.min(limits.max_content_size));
-    hayro_jbig2::DecodeSettings {
-        memory_limit: Some(memory_limit),
+    let budget = usize::try_from(budget).unwrap_or(usize::MAX);
+    Ok(hayro_jbig2::DecodeSettings {
+        memory_limit: Some(defaults.memory_limit.map_or(budget, |default| default.min(budget))),
         ..defaults
-    }
+    })
 }
 
 #[cfg(feature = "ocr")]
@@ -455,7 +466,8 @@ fn read_jbig2_header(bytes: &[u8], limits: &SecurityLimits) -> Result<Jbig2Heade
     use hayro_jbig2::File;
 
     validate_encoded_image_input(bytes, limits)?;
-    let jbig2_file = File::new(bytes, &jbig2_decode_settings(limits)).map_err(jbig2_error)?;
+    let settings = plan_jbig2_decode(bytes, limits)?;
+    let jbig2_file = File::new(bytes, &settings).map_err(jbig2_error)?;
     let page = admit_first_jbig2_page(&jbig2_file, bytes.len(), limits)?;
     Ok(Jbig2Header {
         width: page.width(),
@@ -491,15 +503,19 @@ fn decode_jbig2_to_gray_with_security_limits(bytes: &[u8], limits: &SecurityLimi
     use hayro_jbig2::File;
 
     validate_encoded_image_input(bytes, limits)?;
-    let jbig2_file = File::new(bytes, &jbig2_decode_settings(limits)).map_err(jbig2_error)?;
-    let jbig2_image = admit_first_jbig2_page(&jbig2_file, bytes.len(), limits)?;
-    let (width, height) = (jbig2_image.width(), jbig2_image.height());
+    let settings = plan_jbig2_decode(bytes, limits)?;
+    let jbig2_file = File::new(bytes, &settings).map_err(jbig2_error)?;
+    let page = admit_first_jbig2_page(&jbig2_file, bytes.len(), limits)?;
+    let (width, height) = (page.width(), page.height());
+    let packed = page.decode().map_err(jbig2_error)?;
+    // Expanding holds the packed page and the grayscale page, but no longer the parsed file. ~keep
+    drop(page);
+    drop(jbig2_file);
 
-    let pixels = jbig2_image
-        .decode()
-        .map_err(jbig2_error)?
+    let pixels = packed
         .data_u8()
         .map_err(|e| XbergError::parsing(format!("JBIG2 decode failed: {e}")))?;
+    drop(packed);
 
     image::GrayImage::from_raw(width, height, pixels)
         .ok_or_else(|| XbergError::parsing("Failed to construct grayscale image from JBIG2 data".to_string()))
