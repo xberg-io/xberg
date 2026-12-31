@@ -839,6 +839,18 @@ mod tests {
     }
 
     #[test]
+    fn a_table_of_the_layout_model_stays_when_a_finer_table_of_the_layout_model_holds_its_words() {
+        let (year, value) = (word("Year", 1, 1), word("1997", 2, 1));
+        // One cell holds both words in the first table; the second table has one cell for each word.
+        let coarser = table_of_rows(1, true, &[&[&[year.clone(), value.clone()]]]);
+        let finer = table_of_rows(2, true, &[&[&[year], &[value]]]);
+        for mut tables in [vec![coarser.clone(), finer.clone()], vec![finer, coarser]] {
+            drop_tables_held_by_another(&mut tables, &mut Vec::new(), 0);
+            assert_eq!(tables.len(), 2);
+        }
+    }
+
+    #[test]
     fn a_word_that_the_other_table_reads_differently_at_its_place_is_another_word() {
         let of_the_engine = [word("Pay", 1, 1), word("1,424", 2, 1)];
         let of_the_layout = [word("Pay", 1, 1), word("1,474", 2, 1)];
