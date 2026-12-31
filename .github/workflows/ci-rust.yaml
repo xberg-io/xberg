@@ -57,3 +57,57 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  non-layout-pdf-ocr-proof:
+    name: Exact non-layout PDF OCR paragraph receipts
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/6022-non-layout-page-paragraphs'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          submodules: recursive
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-non-layout-pdf-ocr-proof-linux
+          use-sccache: "true"
+
+      - name: Verify the exact paragraph phase
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD^)" = 7c624191007112906d5bf192d08860516541df8f
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+
+          features=pdf,ocr-pipeline,tokio-runtime
+          args=(test --locked -p xberg --no-default-features --features "$features")
+          ocr=extractors::pdf::ocr
+          passed=0
+          prove() {
+            local selector="$1"
+            local log="$RUNNER_TEMP/${selector##*::}.log"
+            shift
+            cargo "${args[@]}" "$@" "$selector" -- --exact 2>&1 | tee "$log"
+            grep -Fx 'running 1 test' "$log"
+            grep -Fx "test $selector ... ok" "$log"
+            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
+            passed=$((passed + 1))
+          }
+
+          prove upstream_review_detached_mixed_pipeline_preserves_pdf_frame --test structured_ocr_handoff_test
+          prove structured_ocr_handoff_pdf_supplied_geometry_and_missing_caption_geometry_obey_margins --test structured_ocr_handoff_test
+          prove "$ocr::pipeline::page_ocr::pages::embedded_image_read_tests::selected_page_geometry_prefers_its_native_frame_and_adapts_legacy_metadata" --lib
+          prove "$ocr::half_turn::tests::a_read_turned_in_its_frame_is_assembled_upright_and_returned_in_the_frame" --lib
+
+          test "$passed" -eq 4
+          echo "::notice::All $passed exact tests passed, including the eight-case detached and forced frame matrix."
