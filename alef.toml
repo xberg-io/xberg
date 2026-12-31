@@ -3383,6 +3383,35 @@ from_json_module = "xberg._xberg"
 options_type = "ExtractionConfig"
 enum_fields = { chunker_type = "ChunkerType" }
 
+# Model-free native transcription proofs use the Rust E2E build's explicit transcription feature. ~keep
+[crates.e2e.calls.extract_native_transcription_probe]
+function = "extract"
+module = "xberg"
+async = true
+returns_result = true
+streaming = false
+skip_languages = [
+  "c",
+  "python",
+  "node",
+  "go",
+  "ruby",
+  "elixir",
+  "wasm",
+  "java",
+  "csharp",
+  "php",
+  "dart",
+  "kotlin_android",
+  "swift",
+  "zig",
+  "homebrew",
+]
+args = [
+  { name = "input", field = "input", type = "json_object", owned = true, go_type = "ExtractInput", element_type = "ExtractInput" },
+  { name = "config", field = "config", type = "json_object", optional = true },
+]
+
 [crates.e2e.calls.extract_with_external_redaction]
 function = "extract_with_external_redaction"
 module = "xberg"
@@ -3577,6 +3606,9 @@ args = [
   { name = "result", field = "input.document", type = "json_object", owned = true, go_type = "ExtractedDocument", element_type = "ExtractedDocument" },
   { name = "config", field = "input.config", type = "json_object", go_type = "ChunkClassificationConfig", element_type = "ChunkClassificationConfig" },
 ]
+
+[crates.e2e.calls.classify_chunks_owned.overrides.rust]
+module = "xberg::classification::llm"
 
 [crates.e2e.calls.classify_chunks_owned.overrides.zig]
 result_is_json_struct = true

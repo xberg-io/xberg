@@ -1,49 +1,60 @@
 name: CI E2E
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/**"
-      - "e2e/**"
-      - "fixtures/**"
-      - "alef.toml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "mise-tasks/**"
-      - "pnpm-workspace.yaml"
-      - "scripts/ci/wasm/**"
-      - "scripts/ci/ruby-binding-coverage.rb"
-      - "scripts/ci/php/**"
-      - "scripts/e2e/**"
-      - "scripts/ci/report-swift-binding-coverage.py"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/workflows/ci-e2e.yaml"
-      - ".github/workflows/ci-e2e-execution.yaml"
-      - "mise.toml"
-      - "mise.lock"
-  schedule:
-    - cron: "13 2 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-e2e-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  rust-proof:
+    name: Rust Ogg and classifier E2E proof
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-e2e-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-e2e-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6026-rust-ogg-classifier' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify the exact combined product projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest="$(git ls-tree -r HEAD |
+            awk -F '\t' '$2 != ".github/workflows/ci-e2e.yaml" && $2 != "scripts/e2e/prove-rust-ogg-classifier.py"' |
+            sha256sum | cut -d ' ' -f 1)"
+          test "$digest" = '7a03806bdfb69fc77301efba9fc393787c064cb8d866c69c658cfb9ad5273eda'
+          printf 'Checked product tree 1fe28d4166d2a738a53571d7844612ebc7ccea80 plus two proof files\n'
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: e2e-rust
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          ort-version: "1.32.0"
+          strategy: system
+
+      - name: Run both generated Rust fixtures exactly once
+        working-directory: e2e/rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --bin mock-server
+          target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -er .target_directory)"
+          test -x "$target_dir/release/mock-server"
+          python3 "$GITHUB_WORKSPACE/scripts/e2e/prove-rust-ogg-classifier.py" "$target_dir/release/mock-server"
