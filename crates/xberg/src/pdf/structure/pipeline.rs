@@ -6229,6 +6229,7 @@ fn build_document_structure(
         #[cfg(feature = "layout-detection")]
         loaders,
     )
+    .map(|(document, _)| document)
 }
 
 pub(crate) fn extract_document_structure_from_native_pages(
@@ -6238,7 +6239,7 @@ pub(crate) fn extract_document_structure_from_native_pages(
     table_plan: NativeTablePlan<'_>,
     schemas: &[crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
     config: SegmentStructureConfig<'_>,
-) -> Result<crate::types::internal::InternalDocument> {
+) -> Result<(crate::types::internal::InternalDocument, Vec<NativeFooterFolio>)> {
     let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.structure_pipeline", pages = native_pages.len())
         .entered();
     // The pages keep only their script owners, prose rows and math glyphs from here on: every
@@ -6396,7 +6397,17 @@ struct NativeParagraphFinalization<'a> {
     bold_heading_body_font_size: Option<f32>,
 }
 
-fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativeParagraphFinalization<'_>) {
+/// A classifier-confirmed final footer removed from the native paragraph stream.
+pub(crate) struct NativeFooterFolio {
+    pub(crate) page: u32,
+    pub(crate) text: String,
+    pub(crate) bbox: crate::types::BoundingBox,
+}
+
+fn finalize_native_paragraphs(
+    pages: &mut [Vec<PdfParagraph>],
+    policy: NativeParagraphFinalization<'_>,
+) -> Vec<NativeFooterFolio> {
     let NativeParagraphFinalization {
         used_structure_tree,
         outline_entries,
@@ -6444,7 +6455,7 @@ fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativePar
             outline_entries,
             mark_running_lines,
             |pages, removals| {
-                mark_validated_page_numbers(pages, page_heights, include_headers, include_footers);
+                mark_validated_page_numbers(pages, page_heights, include_headers, include_footers, |_, _| {});
                 for (page_index, page) in pages.iter_mut().enumerate() {
                     retain_page_furniture_safely_with(page, |page, keep| removals.retain(page_index, page, keep));
                     // A header or footer layer that the caller did not ask for is not printed. ~keep
@@ -6469,12 +6480,44 @@ fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativePar
     // numbers (`page_number`'s module docs): the OCR heading pass is discarded unless every
     // character of its input survives, so deleting "Page 3 of 5" here threw away all of
     // nougat_005's headings. ~keep
+    let mut folios = Vec::new();
     if !ocr_text {
-        mark_validated_page_numbers(pages, page_heights, include_headers, include_footers);
+        mark_validated_page_numbers(
+            pages,
+            page_heights,
+            include_headers,
+            include_footers,
+            |page, paragraph| {
+                let Some((left, bottom, right, top)) = finite_paragraph_bbox(paragraph) else {
+                    return;
+                };
+                let text = paragraph_text_raw(paragraph);
+                folios.push(NativeFooterFolio {
+                    page,
+                    text: text.trim().to_owned(),
+                    bbox: crate::types::BoundingBox {
+                        x0: left.into(),
+                        y0: bottom.into(),
+                        x1: right.into(),
+                        y1: top.into(),
+                    },
+                });
+            },
+        );
     }
     for page in pages.iter_mut() {
         retain_page_furniture_safely(page);
     }
+    // A page whose safety valve retained the folio already has its original text.
+    folios.retain(|folio| {
+        pages[folio.page as usize - 1].iter().all(|paragraph| {
+            finite_paragraph_bbox(paragraph).is_none_or(|(left, bottom, right, top)| {
+                [left, bottom, right, top].map(f64::from)
+                    != [folio.bbox.x0, folio.bbox.y0, folio.bbox.x1, folio.bbox.y1]
+                    || paragraph_text_raw(paragraph).trim() != folio.text
+            })
+        })
+    });
     if strip_repeating_text {
         deduplicate_paragraphs(pages);
     }
@@ -6490,6 +6533,7 @@ fn finalize_native_paragraphs(pages: &mut [Vec<PdfParagraph>], policy: NativePar
         level_numbered_headings_by_depth(pages);
         level_outline_enumerated_headings(pages, bold_heading_body_font_size);
     }
+    folios
 }
 
 struct TablePageData {
@@ -7395,7 +7439,7 @@ fn build_document_structure_with_native(
     native_tables: NativeTableInputs<'_>,
     config: SegmentStructureConfig<'_>,
     #[cfg(feature = "layout-detection")] loaders: TableModelLoaders,
-) -> Result<crate::types::internal::InternalDocument> {
+) -> Result<(crate::types::internal::InternalDocument, Vec<NativeFooterFolio>)> {
     let NativeTableInputs {
         sources: table_sources,
         ruled_count: ruled_table_count,
@@ -7583,7 +7627,7 @@ fn build_document_structure_with_native(
         },
     )?;
 
-    finalize_native_paragraphs(
+    let folios = finalize_native_paragraphs(
         &mut all_page_paragraphs,
         NativeParagraphFinalization {
             used_structure_tree,
@@ -7641,6 +7685,7 @@ fn build_document_structure_with_native(
         #[cfg(feature = "layout-detection")]
         table_model_warning,
     })
+    .map(|document| (document, folios))
 }
 
 /// `offset` into a paragraph's assembled source `text`, moved onto `element_text`: the same
@@ -8059,6 +8104,7 @@ fn mark_validated_page_numbers(
     page_heights: &[f32],
     include_headers: bool,
     include_footers: bool,
+    mut record_footer: impl FnMut(u32, &PdfParagraph),
 ) {
     use super::page_number::{MarginBand, PageNumberSequence, margin_band};
 
@@ -8100,13 +8146,14 @@ fn mark_validated_page_numbers(
         if sequence.confidence_at(page_index, band, x_ratio) < PageNumberSequence::DELETION_THRESHOLD {
             continue;
         }
-        if let Some(paragraph) = all_pages
-            .get_mut(page_index)
-            .and_then(|page| page.get_mut(paragraph_index))
-        {
-            paragraph.is_page_furniture = true;
-            confirmed += 1;
+        let page = &mut all_pages[page_index];
+        let terminal_footer = band == MarginBand::Bottom && paragraph_index + 1 == page.len();
+        let paragraph = &mut page[paragraph_index];
+        paragraph.is_page_furniture = true;
+        if terminal_footer {
+            record_footer((page_index + 1) as u32, paragraph);
         }
+        confirmed += 1;
     }
 
     tracing::debug!(

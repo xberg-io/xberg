@@ -689,7 +689,7 @@ fn the_isolated_folio_frame_comes_from_one_page_box() {
         config.strip_repeating_text = false;
         config.k_clusters = 1;
         config.layout_results = Some(layout);
-        let document = build_document_structure_with_native(
+        let (document, _) = build_document_structure_with_native(
             vec![vec![folio, author, seg_at(body, 60.0, 745.0, 10.0, false)]],
             None,
             Some(&pdf),
@@ -740,7 +740,7 @@ fn the_isolated_folio_frame_uses_the_layout_height_when_the_page_box_is_unusable
             config.strip_repeating_text = false;
             config.k_clusters = 1;
             config.layout_results = Some(&FOLIO_LAYOUT_SHORT);
-            let document = build_document_structure_with_native(
+            let (document, _) = build_document_structure_with_native(
                 vec![vec![folio, author, seg_at(body, 60.0, 505.0, 10.0, false)]],
                 None,
                 Some(&pdf),
@@ -778,7 +778,7 @@ fn a_structure_tree_page_is_not_judged_as_an_isolated_folio() {
     config.k_clusters = 1;
     config.used_structure_tree = true;
     config.layout_results = Some(&FOLIO_LAYOUT);
-    let document = build_document_structure_with_native(
+    let (document, _) = build_document_structure_with_native(
         vec![vec![folio, author, seg_at(body, 60.0, 745.0, 10.0, false)]],
         None,
         Some(&pdf),

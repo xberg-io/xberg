@@ -8,6 +8,8 @@ pub(crate) struct NativeExtraction {
     pub(crate) page_contents: Option<Vec<crate::types::PageContent>>,
     pub(crate) boundaries: Option<Vec<crate::types::PageBoundary>>,
     pub(crate) document: Option<crate::types::internal::InternalDocument>,
+    #[cfg_attr(not(feature = "ocr-pipeline"), allow(dead_code))]
+    pub(crate) footer_folios: Vec<crate::pdf::structure::pipeline::NativeFooterFolio>,
     pub(crate) annotation_text_fallback: Option<super::extraction::AnnotationTextFallback>,
     pub(crate) annotations: Option<Vec<crate::types::PdfAnnotation>>,
     pub(crate) images: Option<Vec<crate::types::ExtractedImage>>,

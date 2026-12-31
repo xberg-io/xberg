@@ -1058,6 +1058,7 @@ pub(crate) fn extract_all_from_native_document(
     let verified_schemas = crate::pdf::native::table::repeated_schema_header::verify(&doc.doc, &tables, ruled_count);
     let NativeStructureOutput {
         document: pre_rendered_doc,
+        footer_folios,
         cut_short,
     } = build_native_structure(NativeStructureInput {
         doc,
@@ -1164,6 +1165,7 @@ pub(crate) fn extract_all_from_native_document(
         page_contents,
         boundaries,
         document: pre_rendered_doc,
+        footer_folios,
         annotation_text_fallback,
         annotations,
         images,
@@ -1547,6 +1549,7 @@ struct NativeStructureInput<'a> {
 
 struct NativeStructureOutput {
     document: Option<crate::types::internal::InternalDocument>,
+    footer_folios: Vec<crate::pdf::structure::pipeline::NativeFooterFolio>,
     cut_short: bool,
 }
 
@@ -1604,6 +1607,7 @@ fn build_native_structure(input: NativeStructureInput<'_>) -> Result<NativeStruc
         structure_segments = None;
     }
     let cut_short = cut_short || cut_in_segments;
+    let mut footer_folios = Vec::new();
     let mut pre_rendered_doc = if let Some((mut native_pages, used_structure_tree)) = structure_segments {
         let k = hierarchy_cluster_count(config);
 
@@ -1749,7 +1753,16 @@ fn build_native_structure(input: NativeStructureInput<'_>) -> Result<NativeStruc
                 split_at_formula_regions: super::formula_model_configured(config),
             },
         ) {
-            Ok(mut structured_doc) if !structured_doc.elements.is_empty() => {
+            Ok((mut structured_doc, mut folios)) if !structured_doc.elements.is_empty() => {
+                if config.content_filter.is_none()
+                    && config.output_format == crate::core::config::OutputFormat::Markdown
+                {
+                    if !include_bbox {
+                        // The caller disabled structural geometry on this document.
+                        folios.clear();
+                    }
+                    footer_folios = folios;
+                }
                 extraction_warnings.append(&mut structured_doc.processing_warnings);
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
                 if image_anchor == ImageAnchor::OcrTextOnly {
@@ -1770,7 +1783,7 @@ fn build_native_structure(input: NativeStructureInput<'_>) -> Result<NativeStruc
                 }
                 Some(structured_doc)
             }
-            Ok(mut structured_doc) => {
+            Ok((mut structured_doc, _)) => {
                 extraction_warnings.append(&mut structured_doc.processing_warnings);
                 tracing::warn!("native structure: rendering produced empty output, falling back to plain text");
                 None
@@ -1807,6 +1820,7 @@ fn build_native_structure(input: NativeStructureInput<'_>) -> Result<NativeStruc
 
     Ok(NativeStructureOutput {
         document: pre_rendered_doc,
+        footer_folios,
         cut_short,
     })
 }

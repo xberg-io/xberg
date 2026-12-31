@@ -869,7 +869,7 @@ fn should_not_delete_page_number_shape_in_the_page_body() {
         .map(|_| vec![positioned_para("1", 90.0, 400.0), positioned_para("body", 90.0, 380.0)])
         .collect();
     let page_heights = letter_page_heights(pages.len());
-    mark_validated_page_numbers(&mut pages, &page_heights, false, false);
+    mark_validated_page_numbers(&mut pages, &page_heights, false, false, |_, _| {});
     assert!(
         pages.iter().all(|page| !page[0].is_page_furniture),
         "body-band page-number shapes must never be marked furniture"
@@ -885,7 +885,7 @@ fn should_not_delete_an_isolated_page_number_match() {
         .collect();
     pages[3].push(positioned_para("7", 300.0, 40.0));
     let page_heights = letter_page_heights(pages.len());
-    mark_validated_page_numbers(&mut pages, &page_heights, false, false);
+    mark_validated_page_numbers(&mut pages, &page_heights, false, false, |_, _| {});
     assert!(
         !pages[3][1].is_page_furniture,
         "a single isolated match must never be deleted"
@@ -903,7 +903,7 @@ fn should_delete_a_consistent_running_footer_page_number() {
         })
         .collect();
     let page_heights = letter_page_heights(pages.len());
-    mark_validated_page_numbers(&mut pages, &page_heights, false, false);
+    mark_validated_page_numbers(&mut pages, &page_heights, false, false, |_, _| {});
     assert!(
         pages.iter().all(|page| page[1].is_page_furniture),
         "an incrementing footer number in a fixed slot on every page is furniture"
@@ -925,7 +925,7 @@ fn should_delete_five_digit_volume_folios_on_alternate_pages() {
         })
         .collect();
     let page_heights = letter_page_heights(pages.len());
-    mark_validated_page_numbers(&mut pages, &page_heights, false, false);
+    mark_validated_page_numbers(&mut pages, &page_heights, false, false, |_, _| {});
     assert!(pages.iter().step_by(2).all(|page| page[1].is_page_furniture));
     assert!(pages.iter().all(|page| !page[0].is_page_furniture));
 }
@@ -942,7 +942,7 @@ fn should_leave_layout_classified_paragraphs_to_the_layout_path() {
         })
         .collect();
     let page_heights = letter_page_heights(pages.len());
-    mark_validated_page_numbers(&mut pages, &page_heights, false, false);
+    mark_validated_page_numbers(&mut pages, &page_heights, false, false, |_, _| {});
     assert!(
         pages.iter().all(|page| !page[1].is_page_furniture),
         "layout-classified paragraphs must be left to the layout path"
