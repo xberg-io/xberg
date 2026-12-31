@@ -1,59 +1,60 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  public-heading:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6106-public-heading' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact product and public corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=863f37078982c472e812ab6422c05813a3df5f5d
+          corpus=282d40f5128dbb4de5153a3500a878fdba7d9a8f
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse 'HEAD^^{tree}')" = 496cbb65a86cffcfc7dc637cd760f2454aa32902
+          test "$(git rev-parse "$product:test_documents")" = "$corpus"
+          test "$(git -C test_documents rev-parse HEAD)" = "$corpus"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml scripts/ci/rust/prove-6106-public-heading.py) \
+            <(git diff --name-only HEAD^ HEAD)
+          echo "exact_product_parent=1 proof_paths=2 corpus_gitlink_verified=1"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: pdf-exact-centered-heading
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/regression_pages/fr-2025-20251-partb-rates-p7.pdf
+
+      - name: Verify the exact heading, prose and amounts on the pinned page
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=test_documents/pdf/regression_pages/fr-2025-20251-partb-rates-p7.pdf
+          printf '%s  %s\n' 1fa30813f5615e289cc27b23ae717b18b01c68862221b31e23e6cf09b39915f9 "$fixture" | sha256sum --check
+          cargo build --locked -p xberg-cli --no-default-features --features ocr,heic,xberg/bundle-tessdata-eng --bin xberg
+          python3 scripts/ci/rust/prove-6106-public-heading.py target/debug/xberg "$fixture"
