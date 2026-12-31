@@ -4371,9 +4371,12 @@ mod tests {
     #[tokio::test]
     async fn text_boxes_keep_their_order_and_visibility_in_docx_stories() {
         use crate::core::config::{ContentFilterConfig, OutputFormat};
+        use crate::types::{ContentLayer, NodeContent};
+
+        const SELECTED_BOX: &str = "SelectedHeaderFallbackBox";
 
         let namespaces = format!(
-            r#"{PART_NS} xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006""#
+            r#"{PART_NS} xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:xberg:test:unsupported-drawing""#
         );
         let vml = |label: &str| {
             format!(
@@ -4395,7 +4398,12 @@ mod tests {
         let doc = format!(
             r#"<w:document {namespaces}><w:body><w:p><w:r><w:t>Body anchor</w:t><w:footnoteReference w:id="2"/><w:endnoteReference w:id="2"/><w:commentReference w:id="7"/></w:r></w:p></w:body></w:document>"#
         );
-        let header = format!(r#"<w:hdr {namespaces}>{}</w:hdr>"#, story("Header", &vml("HeaderBox")));
+        let header_boxes = format!(
+            r#"{}<mc:AlternateContent><mc:Choice Requires="x"><x:shape/></mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent>"#,
+            vml("HeaderBox"),
+            vml(SELECTED_BOX)
+        );
+        let header = format!(r#"<w:hdr {namespaces}>{}</w:hdr>"#, story("Header", &header_boxes));
         let footer = format!(r#"<w:ftr {namespaces}>{}</w:ftr>"#, story("Footer", &draw("FooterBox")));
         let footnotes = format!(
             r#"<w:footnotes {namespaces}><w:footnote w:id="2">{}</w:footnote></w:footnotes>"#,
@@ -4422,6 +4430,7 @@ mod tests {
         );
         for enabled in [true, false] {
             let config = ExtractionConfig {
+                include_document_structure: true,
                 content_filter: Some(ContentFilterConfig {
                     include_headers: enabled,
                     include_footers: enabled,
@@ -4436,7 +4445,29 @@ mod tests {
                     .extract_content(&data, DOCX_MIME, &config)
                     .await
                     .unwrap();
-                let content = crate::extraction::derive::derive_extraction_result(internal, false, format).content;
+                let result = crate::extraction::derive::derive_extraction_result(internal, true, format);
+                let content = &result.content;
+                let selected_nodes: Vec<_> = result
+                    .document
+                    .as_ref()
+                    .expect("document structure")
+                    .nodes
+                    .iter()
+                    .filter(
+                        |node| matches!(&node.content, NodeContent::Paragraph { text } if text.contains(SELECTED_BOX)),
+                    )
+                    .collect();
+                assert_eq!(content.matches(SELECTED_BOX).count(), usize::from(enabled));
+                assert_eq!(selected_nodes.len(), usize::from(enabled));
+                if enabled {
+                    assert!(content.find("HeaderBox").unwrap() < content.find(SELECTED_BOX).unwrap());
+                    assert!(content.find(SELECTED_BOX).unwrap() < content.find("HeaderEnd").unwrap());
+                    assert_eq!(selected_nodes[0].content_layer, ContentLayer::Header);
+                    assert!(matches!(
+                        &selected_nodes[0].content,
+                        NodeContent::Paragraph { text } if text.contains("HeaderStart") && text.contains("HeaderEnd")
+                    ));
+                }
                 for (part, expected) in [
                     ("Header", enabled),
                     ("Footer", enabled),
