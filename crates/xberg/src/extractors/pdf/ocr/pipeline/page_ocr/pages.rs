@@ -23,6 +23,9 @@ mod native_evidence;
 mod paragraph_filtering;
 #[path = "pages/primary_tables.rs"]
 mod primary_tables;
+#[cfg(not(feature = "layout-detection"))]
+#[path = "pages/unclassified_paragraphs.rs"]
+mod unclassified_paragraphs;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use super::publish_page::NumberRead;
 use primary_tables::{PrimaryTableFrame, PrimaryTableSetup, prepare_primary_tables};
@@ -1129,28 +1132,25 @@ impl PageOcrContext<'_> {
 
         #[cfg(not(feature = "layout-detection"))]
         if let Some(ref ocr_doc) = ocr_result.ocr_internal_document {
-            let ocr_render_width = encoded_batch[offset].2;
-            let ocr_render_height = encoded_batch[offset].3;
-            let raster_px = page_read_dimensions(&ocr_result).unwrap_or((ocr_render_width, ocr_render_height));
-            let ocr_layout_height = raster_px.1;
-            ocr_page_heights[page_idx] = ocr_layout_height as f32;
-            let points_per_pixel = detached_paragraph_scale
-                .map(|(_, sy)| sy)
-                .or(points_per_pixel_override)
-                .unwrap_or_else(|| ocr_points_per_pixel(lazy_pdf_render_state.as_ref(), page_idx, ocr_layout_height));
-            // `ocr_doc`'s bbox AND ocr_geometry are both still raw OCR raster pixels here
-            // (same pure-OCR-route reasoning as `assemble_ocr_page_paragraphs` above).
-            let font_size_scale = crate::pdf::structure::adapters::OcrFontSizeScale::uniform(points_per_pixel);
-            let assemble = |doc: &crate::types::internal::InternalDocument| {
-                crate::pdf::structure::adapters::ocr_doc_to_paragraphs(doc, ocr_layout_height, font_size_scale)
-            };
-            let mut paragraphs = super::half_turn::paragraphs_read_upright(
+            let rendered_raster = (encoded_batch[offset].2, encoded_batch[offset].3);
+            let assembled = unclassified_paragraphs::assemble(
+                &ocr_result,
                 ocr_doc,
-                (page_turns[page_idx] == 180).then_some(raster_px),
-                assemble,
+                rendered_raster,
+                page_turns[page_idx],
+                |height| {
+                    detached_paragraph_scale
+                        .map(|(_, sy)| sy)
+                        .or(points_per_pixel_override)
+                        .unwrap_or_else(|| ocr_points_per_pixel(lazy_pdf_render_state.as_ref(), page_idx, height))
+                },
+                config,
+                page_margins,
             );
-            (margin_filter_complete, margin_filtered_content) =
-                paragraph_filtering::filter(&mut paragraphs, config, ocr_layout_height as f32, page_margins);
+            let raster_px = assembled.raster;
+            ocr_page_heights[page_idx] = raster_px.1 as f32;
+            margin_filter_complete = assembled.margin_filter_complete;
+            margin_filtered_content = assembled.margin_filtered_content;
 
             {
                 paragraph_rasters[page_idx] = Some(raster_px);
@@ -1160,13 +1160,9 @@ impl PageOcrContext<'_> {
                     sideways_table_page_boxes[page_idx] = table_page_box;
                 }
             }
-            all_page_paragraphs[page_idx] = Some(paragraphs);
+            all_page_paragraphs[page_idx] = Some(assembled.paragraphs);
             detached_page_scales[page_idx] = detached_paragraph_scale;
-            page_ocr_scales[page_idx] = run_page_ocr_scale(
-                lazy_pdf_render_state.as_ref(),
-                page_idx,
-                (ocr_render_width, ocr_render_height),
-            );
+            page_ocr_scales[page_idx] = run_page_ocr_scale(lazy_pdf_render_state.as_ref(), page_idx, rendered_raster);
             pages_text_claimed_by_tables[page_idx] = ocr_doc.ocr_text_claimed_by_tables;
         }
 
