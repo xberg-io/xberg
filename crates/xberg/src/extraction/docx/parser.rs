@@ -2327,6 +2327,33 @@ fn in_deletion(deletion_depth: usize, table_stack: &[TableContext]) -> bool {
     deletion_depth > 0 || table_stack.iter().any(TableContext::in_deleted_content)
 }
 
+#[derive(Clone, Copy)]
+enum ParsedStory {
+    Body,
+    HeaderFooter,
+    NoteOrComment,
+}
+
+impl ParsedStory {
+    fn keep_text_box_in_run(self, drawing: &super::drawing::Drawing, run: Option<&mut Run>) {
+        if matches!(self, Self::Body) {
+            return;
+        }
+        let Some((run, text)) = run.zip(
+            drawing
+                .text_box_content
+                .as_deref()
+                .filter(|text| !text.trim().is_empty()),
+        ) else {
+            return;
+        };
+        // Non-body consumers emit the runs, while their drawings are retained for image collection.
+        run.text.push('\n');
+        run.text.push_str(text);
+        run.text.push('\n');
+    }
+}
+
 /// Output of [`DocxParser::parse_body_elements`], the element-dispatch loop shared by
 /// the main document body, headers/footers, and footnotes/endnotes (#85).
 ///
@@ -3904,7 +3931,7 @@ impl<R: Read + Seek> DocxParser<R> {
     ) -> Result<(DocumentReferences, Vec<String>, BodyHyperlinks), DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
-        let mut out = self.parse_body_elements(&mut reader, None, budget, &mut document.warnings, true, true)?;
+        let mut out = self.parse_body_elements(&mut reader, None, budget, &mut document.warnings, ParsedStory::Body)?;
         insert_missing_inline_drawing_page_breaks(
             &mut out.elements,
             &out.drawings,
@@ -3950,9 +3977,10 @@ impl<R: Read + Seek> DocxParser<R> {
         stop_tag: Option<String>,
         budget: &mut SecurityBudget,
         warnings: &mut Vec<crate::types::ProcessingWarning>,
-        track_hyperlinks: bool,
-        retains_tables: bool,
+        story: ParsedStory,
     ) -> Result<BodyParseOutputs, DocxParseError> {
+        let track_hyperlinks = matches!(story, ParsedStory::Body);
+        let retains_tables = !matches!(story, ParsedStory::NoteOrComment);
         use crate::types::revisions::{
             DiffLine, DocumentRevision, PropertyChange, RevisionAnchor, RevisionDelta, RevisionKind,
         };
@@ -3978,7 +4006,6 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut toc = TocState::default();
         let mut placeholder = PlaceholderState::default();
         let mut table_stack: Vec<TableContext> = Vec::new();
-        let mut mc_fallback_depth: u32 = 0;
         let mut alternate_content: Vec<AlternateContent> = Vec::new();
         // Counts the text, drawings, equations, symbols and references read so far, so that an
         // `mc:Choice` can be seen to have contributed. Word writes some characters, such as
@@ -4170,8 +4197,6 @@ impl<R: Read + Seek> DocxParser<R> {
                                 .is_some_and(|alternate| alternate.choice_contributed)
                             {
                                 skip_subtree(reader, budget)?;
-                            } else {
-                                mc_fallback_depth += 1;
                             }
                         }
                         "w:pict" => {
@@ -4181,8 +4206,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             let mut references = StoryReferences::default();
                             let parsed =
                                 super::drawing::parse_vml_pict(reader, budget, hidden_text.as_ref(), &mut references)?;
-                            let is_kept =
-                                mc_fallback_depth == 0 && move_from_depth == 0 && !placeholder.active() && !run_hidden;
+                            let is_kept = move_from_depth == 0 && !placeholder.active() && !run_hidden;
                             out.references.add_text_box(
                                 references,
                                 Place::new(in_deletion(deletion_depth, &table_stack), is_kept),
@@ -4192,6 +4216,9 @@ impl<R: Read + Seek> DocxParser<R> {
                                 && let Some(drawing) = parsed
                                 && drawing.text_box_content.is_some()
                             {
+                                if !in_deletion(deletion_depth, &table_stack) {
+                                    story.keep_text_box_in_run(&drawing, current_run.as_mut());
+                                }
                                 let idx = out.drawings.len();
                                 out.drawings.push(drawing);
                                 out.elements.push(DocumentElement::Drawing(idx));
@@ -4414,6 +4441,9 @@ impl<R: Read + Seek> DocxParser<R> {
                             );
                             content_read += 1;
                             if is_kept {
+                                if !in_deletion(deletion_depth, &table_stack) {
+                                    story.keep_text_box_in_run(&drawing, current_run.as_mut());
+                                }
                                 let idx = out.drawings.len();
                                 out.drawings.push(drawing);
                                 out.elements.push(DocumentElement::Drawing(idx));
@@ -4792,9 +4822,6 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "mc:AlternateContent" => {
                             alternate_content.pop();
-                        }
-                        "mc:Fallback" => {
-                            mc_fallback_depth = mc_fallback_depth.saturating_sub(1);
                         }
                         "w:rPrChange" => {
                             in_run_property_change = false;
@@ -5328,7 +5355,7 @@ impl<R: Read + Seek> DocxParser<R> {
     ) -> Result<Vec<super::drawing::Drawing>, DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
-        let out = self.parse_body_elements(&mut reader, None, budget, warnings, false, true)?;
+        let out = self.parse_body_elements(&mut reader, None, budget, warnings, ParsedStory::HeaderFooter)?;
         references.add(out.references);
         header_footer.paragraphs = out.paragraphs;
         header_footer.tables = out.tables;
@@ -5375,7 +5402,13 @@ impl<R: Read + Seek> DocxParser<R> {
                         .flatten()
                         .any(|attr| attr.key.as_ref() == "w:type" && attr.value.as_ref() != "normal");
                     let stop_tag = e.name().as_ref().to_string();
-                    let out = self.parse_body_elements(&mut reader, Some(stop_tag), budget, warnings, false, false)?;
+                    let out = self.parse_body_elements(
+                        &mut reader,
+                        Some(stop_tag),
+                        budget,
+                        warnings,
+                        ParsedStory::NoteOrComment,
+                    )?;
 
                     if !is_separator && id != "-1" && id != "0" {
                         references.add_note(note_type, &id, out.references);
@@ -5436,8 +5469,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         Some("w:comment".to_string()),
                         budget,
                         warnings,
-                        false,
-                        false,
+                        ParsedStory::NoteOrComment,
                     )?;
                     let mut paragraphs = out.paragraphs;
                     for table in out.tables {
@@ -10823,6 +10855,27 @@ mod tests {
         );
         assert_eq!(doc.drawings.len(), 1);
         assert_eq!(doc.paragraphs.iter().map(Paragraph::to_text).collect::<String>(), "");
+    }
+
+    #[test]
+    fn a_text_box_in_a_fallback_is_kept_when_its_choice_gives_nothing() {
+        const BOX: &str = "<w:pict><v:textbox><w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></v:textbox></w:pict>";
+        let text_boxes = |doc: &Document| -> Vec<String> {
+            doc.drawings
+                .iter()
+                .filter_map(|drawing| drawing.text_box_content.clone())
+                .collect()
+        };
+
+        let doc = alternate_content_paragraph("<x:shape/>", BOX);
+        assert_eq!(text_boxes(&doc), ["box"]);
+
+        // A choice that has the text box is the one read: the fallback's copy is not added.
+        let doc = alternate_content_paragraph(
+            "<w:drawing><wps:txbx><w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing>",
+            BOX,
+        );
+        assert_eq!(text_boxes(&doc), ["box"]);
     }
 
     #[test]

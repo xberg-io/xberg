@@ -88,7 +88,9 @@ impl PdfDocument {
         Self::from_shared_bytes(data.into(), limits)
     }
 
-    pub(crate) fn limits(&self) -> &ResourceLimits {
+    /// The [`ResourceLimits`] that the document was opened with.
+    #[doc(hidden)]
+    pub fn limits(&self) -> &ResourceLimits {
         &self.limits
     }
 

@@ -503,6 +503,74 @@ mod ink_ownership {
     ];
 
     #[test]
+    fn covered_layer_proof_distinguishes_yellow_text_from_a_later_cover() {
+        let yellow = pdf_between("1 1 0 rg", "");
+        let covered = pdf_between("1 1 0 rg", "1 g 0 0 612 792 re f");
+        let body = Rect::new(0.0, 0.0, 612.0, 792.0);
+        for (page, expected) in [(yellow, false), (covered, true)] {
+            assert_eq!(native_page_layer_covered(&page, 0, WORKING_BYTES, &|| false), expected);
+            assert_eq!(
+                native_regions_covered(&page, 0, WORKING_BYTES, &|| false, &[body]),
+                [expected]
+            );
+        }
+    }
+
+    #[test]
+    fn covered_layer_proof_keeps_achromatic_evidence_under_tight_budget() {
+        // The second 144-dpi render fits beside retained gray samples, but not beside the
+        // full RGBA raster and separate mask required for chromatic ink.
+        const TIGHT_BYTES: usize = 26 << 20;
+        let body = Rect::new(0.0, 0.0, 612.0, 792.0);
+        let render_mask = |page: &PdfDocument, budget| {
+            xberg_native_pdf::rendering::render_covered_layer_text_ink_mask(
+                page,
+                0,
+                INK_PROOF_DPI,
+                budget,
+                MIN_VISIBLE_CONTRAST,
+                || false,
+            )
+        };
+        let yellow = pdf_between("1 1 0 rg", "");
+        assert!(matches!(
+            render_mask(&yellow, TIGHT_BYTES),
+            Err(xberg_native_pdf::Error::InvalidOperation(message))
+                if message.contains("exceeds security_limits.max_content_size")
+        ));
+
+        for (paint, visible) in [("0 g", pdf_between("0 g", "")), ("1 1 0 rg", yellow)] {
+            // The final raster determines whether the compact path applies, regardless of paint.
+            let visible_mask = render_mask(&visible, WORKING_BYTES)
+                .expect("visible ink must fit with room for both renders")
+                .expect("uninterrupted render");
+            assert!(visible_mask.changed.contains(&1), "{paint}");
+            drop(visible_mask);
+            assert!(!native_page_layer_covered(&visible, 0, WORKING_BYTES, &|| false));
+            assert_eq!(
+                native_regions_covered(&visible, 0, WORKING_BYTES, &|| false, &[body]),
+                [false]
+            );
+
+            let covered = pdf_between(paint, "1 g 0 0 612 792 re f");
+            let covered_mask = render_mask(&covered, TIGHT_BYTES)
+                .expect("the achromatic covered page must fit")
+                .expect("uninterrupted render");
+            assert!(!covered_mask.changed.contains(&1), "{paint}");
+            drop(covered_mask);
+            assert!(
+                native_page_layer_covered(&covered, 0, TIGHT_BYTES, &|| false),
+                "{paint}"
+            );
+            assert_eq!(
+                native_regions_covered(&covered, 0, TIGHT_BYTES, &|| false, &[body]),
+                [true],
+                "{paint}"
+            );
+        }
+    }
+
+    #[test]
     fn margin_rows_distinguish_faint_text_from_a_gray_cover() {
         let faint = pdf_between("0.9 g", "");
         let (rows, kept_white) =

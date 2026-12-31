@@ -217,7 +217,8 @@ fn assert_work_limit(result: crate::Result<RenderedImage>, expected: u64) {
 
 fn assert_painted(image: &RenderedImage) {
     assert_eq!((image.width, image.height), (100, 100));
-    assert!(image.data.chunks_exact(4).any(|pixel| pixel[..3] != [255; 3]));
+    let (pixels, _) = image.data.as_chunks::<4>();
+    assert!(pixels.iter().any(|pixel| pixel[..3] != [255; 3]));
 }
 
 #[test]
