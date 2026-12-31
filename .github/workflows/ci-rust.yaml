@@ -1,59 +1,106 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  legacy-mime-review:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6057-legacy-tar-dbf-review' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      FEATURES: archives,office,image-encode,quality
+      RED: 299e67a55266cd53d2aebd96521bfed440829fff
+      GREEN: ed04f9cb2a91fd7a575c998176c0898b55546ced
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact sources and corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$GREEN"
+          test "$(git rev-parse "$GREEN^")" = "$RED"
+          test "$(git rev-parse "$RED^")" = fd87850692bf6cdb656c3ff2f9d0b91154cf870c
+          test "$(git rev-parse "$RED^{tree}")" = 8b9e002013d7ba6a63d301b344a37c4214280231
+          test "$(git rev-parse "$GREEN^{tree}")" = 74900fe64c8b5753d5ff30105f589e4770a6c29d
+          test "$(git diff --name-only "$GREEN" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse "$RED:test_documents")" = "$(git rev-parse "$GREEN:test_documents")"
+          test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$GREEN:test_documents")"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: legacy-tar-dbf-mime-review
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Require both intended failures on the tests-only revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach "$RED"
+          mime=core::mime::tests
+          cases=(
+            "$mime::prefer_content_keeps_a_legacy_tar_with_a_valid_checksum"
+            "$mime::prefer_content_keeps_parser_compatible_dbf_versions_and_padding"
+          )
+          reasons=('path: old header' 'path: version 0x04, padding 0')
+          expected=('application/x-tar' 'application/vnd.dbf')
+          for index in "${!cases[@]}"; do
+            name="${cases[$index]}"
+            log="$RUNNER_TEMP/red-$index.txt"
+            status=0
+            cargo test --locked -p xberg --features "$FEATURES" --lib -- --exact "$name"               > "$log" 2>&1 || status=$?
+            test "$status" -eq 101
+            grep -Fxq 'running 1 test' "$log"
+            grep -Fxq "test $name ... FAILED" "$log"
+            grep -Fq "${reasons[$index]}" "$log"
+            grep -Fq 'left: "text/plain"' "$log"
+            grep -Fq "right: \"${expected[$index]}\"" "$log"
+            grep -qE '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;' "$log"
+            printf 'red_expected_assertion=%s\n' "$name"
+          done
+
+      - name: Require both fixes and the full MIME suite on the product revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach "$GREEN"
+          mime=core::mime::tests
+          command=(cargo test --locked -p xberg --features "$FEATURES" --lib)
+          exact="$RUNNER_TEMP/green-exact.txt"
+          "${command[@]}" -- --exact             "$mime::prefer_content_keeps_a_legacy_tar_with_a_valid_checksum"             "$mime::prefer_content_keeps_parser_compatible_dbf_versions_and_padding" | tee "$exact"
+          grep -qE '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$exact"
+          listing="$RUNNER_TEMP/mime-list.txt"
+          "${command[@]}" -- "$mime::" --list > "$listing"
+          count="$(grep -cE "^$mime::[^ ]+: test$" "$listing")"
+          test "$count" -ge 134
+          full="$RUNNER_TEMP/green-full.txt"
+          "${command[@]}" -- "$mime::" | tee "$full"
+          grep -qE "^test result: ok\. $count passed; 0 failed; 0 ignored;" "$full"
+          printf 'mime_full_passed=%s\n' "$count"
+
+      - name: Verify the no-default filename opt-out and explicit MIME controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          mime=core::mime::tests
+          log="$RUNNER_TEMP/mime-opt-outs.txt"
+          cargo test --locked -p xberg --no-default-features --lib -- --exact             "$mime::valid_utf8_with_a_stray_nul_remains_plain_without_a_mime_hint"             "$mime::plain_text_keeps_an_explicit_binary_mime_or_trusted_extension"             "$mime::content_only_bytes_ignores_a_supported_filename_extension"             "$mime::content_only_file_ignores_a_supported_filename_extension" | tee "$log"
+          grep -qE '^test result: ok\. 4 passed; 0 failed; 0 ignored;' "$log"
