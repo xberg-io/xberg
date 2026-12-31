@@ -273,6 +273,79 @@ fn lists_and_tables_keep_their_structure() {
 }
 
 #[test]
+fn list_items_without_text_keep_their_children() {
+    let content = section(&[page("L", vec![Item::Bullet("", vec![Item::Text("child")])])]);
+    assert_eq!(
+        read(&content).unwrap().pages[0].blocks,
+        [Block::List {
+            ordered: false,
+            items: vec![ListItem {
+                text: String::new(),
+                children: vec![paragraph("child")],
+            }],
+        }]
+    );
+}
+
+#[test]
+fn list_items_with_a_damaged_format_keep_their_text() {
+    let item = object(
+        6,
+        0x0006_000D,
+        &[(0x1C1F, Value::Objects(vec![8])), (0x1C26, Value::Objects(vec![99]))],
+    );
+    let text = object(8, 0x0006_000E, &[(0x1C22, Value::Bytes(utf16("item")))]);
+    let section = read(&page_with(vec![item, text])).unwrap();
+    let list = Block::List {
+        ordered: false,
+        items: vec![ListItem {
+            text: "item".to_string(),
+            children: vec![],
+        }],
+    };
+    assert_eq!(section.pages[0].blocks, [list, paragraph("kept")]);
+    assert_eq!(
+        section.warnings,
+        ["Skipped part of page 1: a referenced object is missing"]
+    );
+}
+
+#[test]
+fn separators_in_table_cells_are_charged() {
+    let text = |id, text| object(id, 0x0006_000E, &[(0x1C22, Value::Bytes(utf16(text)))]);
+    let parent = |id, kind, children| object(id, kind, &[(0x1C20, Value::Objects(children))]);
+    let content = page_with(vec![
+        parent(6, 0x0006_0022, vec![8]),
+        parent(8, 0x0006_0023, vec![9]),
+        parent(9, 0x0006_0024, vec![10, 11, 12]),
+        text(10, "a"),
+        text(11, "b"),
+        parent(12, 0x0006_0022, vec![13]),
+        parent(13, 0x0006_0023, vec![14, 15]),
+        parent(14, 0x0006_0024, vec![16]),
+        parent(15, 0x0006_0024, vec![17]),
+        text(16, "c"),
+        text(17, "d"),
+    ]);
+    let read = |max_content_size| {
+        read_with(
+            &content,
+            &SecurityLimits {
+                max_content_size,
+                ..SecurityLimits::default()
+            },
+        )
+    };
+    let cell = "a\nb\nc d";
+    let len = cell.len() + "kept".len();
+    assert_eq!(
+        read(len).unwrap().pages[0].blocks,
+        [Block::Table(vec![vec![cell.to_string()]]), paragraph("kept")]
+    );
+    assert!(matches!(read(len - 1), Err(OneNoteError::Limit(_))));
+}
+
+#[test]
 fn hyperlink_fields_keep_the_visible_text_and_the_target() {
     let content = section(&[page(
         "Links",

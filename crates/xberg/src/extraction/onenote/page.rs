@@ -156,14 +156,27 @@ impl PageReader<'_, '_> {
         budget: &mut SecurityBudget,
     ) -> Result<()> {
         for id in ids {
-            match self.object(*id, depth, blocks, budget) {
-                Ok(()) => {}
-                Err(OneNoteError::Limit(error)) => return Err(error.into()),
-                // Keep the rest of the page when one object is damaged.
-                Err(error) => _ = self.malformed.get_or_insert(error),
-            }
+            let result = self.object(*id, depth, blocks, budget);
+            self.readable(result)?;
         }
         Ok(())
+    }
+
+    /// Keep the rest of the page when one object is damaged. A limit ends the extraction.
+    fn readable<T>(&mut self, result: Result<T>) -> Result<Option<T>> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(OneNoteError::Limit(error)) => Err(error.into()),
+            Err(error) => {
+                self.malformed.get_or_insert(error);
+                Ok(None)
+            }
+        }
+    }
+
+    fn is_numbered(&self, list: ObjectId, budget: &mut SecurityBudget) -> Result<bool> {
+        let format = self.space.object(list)?.properties(budget)?;
+        Ok(format.bytes(property::NUMBER_LIST_FORMAT).is_some_and(is_numbered))
     }
 
     fn object(
@@ -210,20 +223,22 @@ impl PageReader<'_, '_> {
             return self.objects(children, depth + 1, blocks, budget);
         };
 
-        let format = self.space.object(*list)?.properties(budget)?;
-        let ordered = format.bytes(property::NUMBER_LIST_FORMAT).is_some_and(is_numbered);
+        // A damaged format says nothing about the text, so the item stays.
+        let ordered = self.is_numbered(*list, budget);
+        let ordered = self.readable(ordered)?.unwrap_or_default();
         let mut nested = Vec::new();
         self.objects(content, depth + 1, &mut nested, budget)?;
-        self.objects(children, depth + 1, &mut nested, budget)?;
-        if nested.is_empty() {
-            return Ok(());
-        }
         let text = match nested.first_mut() {
-            Some(Block::Paragraph(text)) => std::mem::take(text),
+            Some(Block::Paragraph(text)) => {
+                let text = std::mem::take(text);
+                nested.remove(0);
+                text
+            }
             _ => String::new(),
         };
-        if matches!(nested.first(), Some(Block::Paragraph(_))) {
-            nested.remove(0);
+        self.objects(children, depth + 1, &mut nested, budget)?;
+        if text.is_empty() && nested.is_empty() {
+            return Ok(());
         }
         let item = ListItem { text, children: nested };
         match blocks.last_mut() {
@@ -277,7 +292,7 @@ impl PageReader<'_, '_> {
                 let mut nested = Vec::new();
                 self.objects(&content, depth + 1, &mut nested, budget)?;
                 let mut text = String::new();
-                flatten(&nested, &mut text);
+                flatten(&nested, &mut text, budget)?;
                 cells.push(text);
             }
             rows.push(cells);
@@ -305,28 +320,36 @@ impl PageReader<'_, '_> {
     }
 }
 
-/// The text of a table cell: one line for each paragraph, list item and nested table row.
-fn flatten(blocks: &[Block], text: &mut String) {
-    let mut line = |part: &str| {
-        if !part.is_empty() {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(part);
-        }
-    };
+/// Append the text of a table cell: one line for each paragraph, list item and nested table row. The
+/// parts are charged already, the separators are not.
+fn flatten(blocks: &[Block], text: &mut String, budget: &mut SecurityBudget) -> Result<()> {
     for block in blocks {
         match block {
-            Block::Paragraph(paragraph) => line(paragraph),
-            Block::Table(rows) => rows.iter().for_each(|row| line(&row.join(" "))),
+            Block::Paragraph(paragraph) => push_line(text, paragraph, budget)?,
+            Block::Table(rows) => {
+                for row in rows {
+                    budget.account_text(row.len().saturating_sub(1))?;
+                    push_line(text, &row.join(" "), budget)?;
+                }
+            }
             Block::List { items, .. } => {
                 for item in items {
-                    line(&item.text);
-                    let mut children = String::new();
-                    flatten(&item.children, &mut children);
-                    line(&children);
+                    push_line(text, &item.text, budget)?;
+                    flatten(&item.children, text, budget)?;
                 }
             }
         }
     }
+    Ok(())
+}
+
+fn push_line(text: &mut String, line: &str, budget: &mut SecurityBudget) -> Result<()> {
+    if !line.is_empty() {
+        if !text.is_empty() {
+            budget.account_text(1)?;
+            text.push('\n');
+        }
+        text.push_str(line);
+    }
+    Ok(())
 }
