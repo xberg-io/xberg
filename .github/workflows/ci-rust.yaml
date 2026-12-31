@@ -19,16 +19,22 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_TERM_COLOR: never
+      BASELINE: e15470e56eac0531e8c6bdd82309c7ae1b980a83
+      CLI_FEATURES: ocr,heic,xberg/bundle-tessdata-eng
       RUST_MIN_STACK: "16777216"
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 3
           persist-credentials: false
 
-      - name: Verify the exact product projection
+      - name: Verify the exact baseline and product projection
         shell: bash
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD~2)" = "$BASELINE"
+          baseline_digest="$(git ls-tree -r "$BASELINE" | sha256sum | cut -d ' ' -f 1)"
+          test "$baseline_digest" = 'e3c22d7fd257ae62144fb2391a2ada3d303b4c4391ef13783c722126a6d70708'
           digest="$(git ls-tree -r HEAD |
             awk -F '\t' '$2 != ".github/workflows/ci-rust.yaml" && $2 != "scripts/ci/rust/prove-native-table-columns.py"' |
             sha256sum | cut -d ' ' -f 1)"
@@ -45,7 +51,17 @@ jobs:
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
 
-      - name: Build the native library test harness and CLI
+      - name: Build the native control CLI from signed main
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$(git rev-parse HEAD)"
+          git switch --detach "$BASELINE"
+          cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
+          cp "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/5995-baseline"
+          git switch --detach "$candidate"
+
+      - name: Build the candidate native library test harness and CLI
         shell: bash
         run: |
           set -euo pipefail
@@ -56,11 +72,15 @@ jobs:
               printf 'No rendered compiler errors were available.\n' >&2
             exit "$status"
           }
-          cargo build --locked -p xberg-cli --no-default-features --features ocr,heic,xberg/bundle-tessdata-eng --bin xberg
+          cargo build --locked -p xberg-cli --no-default-features --features "$CLI_FEATURES" --bin xberg
+          if cmp -s "$RUNNER_TEMP/5995-baseline" "$CARGO_TARGET_DIR/debug/xberg"; then
+            printf 'Baseline and candidate executables must differ.\n' >&2
+            exit 1
+          fi
 
       - name: Verify selected unit tests and the native route on two public PDFs
         shell: bash
         run: |
           set -euo pipefail
           python3 scripts/ci/rust/prove-native-table-columns.py \
-            "$RUNNER_TEMP/native-pdf-test-artifacts.jsonl" "$CARGO_TARGET_DIR/debug/xberg"
+            "$RUNNER_TEMP/native-pdf-test-artifacts.jsonl" "$CARGO_TARGET_DIR/debug/xberg" "$RUNNER_TEMP/5995-baseline"

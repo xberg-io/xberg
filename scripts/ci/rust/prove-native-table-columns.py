@@ -49,6 +49,7 @@ HCBS_PROSE = (
     "280852ef11163720552dccca410b7ef60a81d822d47c4d693d13fa300f4bc768",
 )
 HCBS_MARKDOWN_SHA = "c150d7c17466a4c277a91213767338aee14c63c8b514be6473b6e5f9600d19b1"
+HCBS_PROSE_POSITIONS = [[194, 714], [283]]
 HCBS_ROW = "db98f2e3a816947c702156eaa1aca9127f372298f19620028d81e4e4e31c025b"
 
 
@@ -194,30 +195,36 @@ def federal_proof(cli: Path, fixture: Path) -> None:
     )
 
 
-def hcbs_control(cli: Path, fixture: Path) -> None:
+def hcbs_control(cli: Path, baseline_cli: Path, fixture: Path) -> None:
     result = extract(cli, fixture, "markdown", "--no-ocr")
+    before = extract(baseline_cli, fixture, "markdown", "--no-ocr")
     sha = digest(result["content"])
-    require(sha == HCBS_MARKDOWN_SHA, f"Prior HCBS Markdown changed: sha256={sha}")
-    windows = token_digests(result["content"], 18)
-    hits = [windows.count(witness) for witness in HCBS_PROSE]
+    baseline_sha = digest(before["content"])
     require(
-        hits == [1, 1] and windows.index(HCBS_PROSE[0]) < windows.index(HCBS_PROSE[1]),
-        f"Prior prose control changed: {hits}",
+        baseline_sha == sha == HCBS_MARKDOWN_SHA,
+        f"Prior HCBS Markdown changed: baseline={baseline_sha}, candidate={sha}",
     )
+    before_grids = [table["cells"] for table in before["tables"]]
+    grids = [table["cells"] for table in result["tables"]]
+    require(before_grids == grids, "Prior HCBS table cells or order changed")
+    windows = token_digests(result["content"], 18)
+    positions = [[position for position, window in enumerate(windows) if window == witness] for witness in HCBS_PROSE]
+    require(positions == HCBS_PROSE_POSITIONS, f"Prior HCBS prose positions changed: {positions}")
     rows = sum(
         token_digests(row[0], 4)[:1] == [HCBS_ROW]
-        for table in result["tables"]
-        for row in table["cells"][1:]
+        for grid in grids
+        for row in grid[1:]
         if len(row) > 1 and sum(bool(cell.strip()) for cell in row) > 1
     )
-    require(rows >= 1, "Prior HCBS wrapped measure row disappeared")
-    print(f"hcbs_prose={hits} wrapped_measure_rows={rows} sha256={sha}")
+    require(rows == 1, f"Expected one wrapped HCBS measure row, found {rows}")
+    print(f"hcbs_prose_positions={positions} wrapped_measure_rows={rows} sha256={sha}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path)
     parser.add_argument("cli", type=Path)
+    parser.add_argument("baseline_cli", type=Path)
     args = parser.parse_args()
     unit_tests(args.artifacts)
     with tempfile.TemporaryDirectory(prefix="xberg-native-pdf-proof-") as temp_dir:
@@ -227,4 +234,4 @@ if __name__ == "__main__":
         fetch(federal, PUBLIC_CORPUS + FEDERAL_SHA, FEDERAL_SHA)
         fetch(hcbs, PUBLIC_CORPUS + HCBS_SHA, HCBS_SHA)
         federal_proof(args.cli, federal)
-        hcbs_control(args.cli, hcbs)
+        hcbs_control(args.cli, args.baseline_cli, hcbs)
