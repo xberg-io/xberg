@@ -11,7 +11,7 @@ jobs:
     name: Standalone and PDF JBIG2 receipts
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/6082-jbig2-b2c1-exact' &&
+          github.ref == 'refs/heads/proof/6082-jbig2-exact-count' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
           submodules: true
 
@@ -47,7 +47,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse HEAD^)" = 704df68a1e0bba7279bee3db35420c25b6c7d9
+          test "$(git rev-parse HEAD^^)" = "$PRODUCT"
           test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
           test "$(git diff --name-only "$PRODUCT" HEAD)" = .github/workflows/ci-rust.yaml
           test "$(git -C paired-main rev-parse HEAD)" = "$BASELINE"
@@ -97,7 +98,10 @@ jobs:
             test "$(grep -Ec '^test [[:alnum:]_:]+ \.\.\. ok$' "$log")" -eq "$count"
             test "$(grep -Ec "^test result: ok\. $count passed; 0 failed; 0 ignored;" "$log")" -eq 1
           }
-          require_passes standalone 3 "${core[@]}" --test issue_5849_jbig2_image_file -- --test-threads=1
+          require_passes standalone 3 "${core[@]}" --test issue_5849_jbig2_image_file -- --test-threads=1 --exact \
+            a_jbig2_file_is_read_by_ocr \
+            a_jbig2_file_reports_its_size_without_ocr \
+            unread_jbig2_pages_are_reported
           require_passes memory-plan 1 "${core[@]}" --test jbig2_memory_plan -- \
             --exact the_plan_covers_what_the_decoder_allocates
           unit=extraction::image::jp2_decode_tests
