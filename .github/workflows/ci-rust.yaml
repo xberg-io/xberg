@@ -57,3 +57,97 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  nested-rule-variants-green:
+    name: Verify the nested ruled grid variants
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/6030-nested-rule-variants-green'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUST_BACKTRACE: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+
+      - name: Verify the exact candidate and unchanged synthetic harness
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$(git rev-parse HEAD^1)" = 964a896b6283497b3e6dddd9f99c752c556cff67
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 905e35bf57d1e41c70846075e31daa1fa1cbf7a5
+          test "$(git rev-parse HEAD^1^1)" = 7ac5ebed4c184211f021217be0da3647cdbc4bc5
+          test "$(git rev-parse HEAD:scripts/test/check_nested_table_spacing.py)" = 4d7474eeb09edffd01dc5ea65b26c545ef5cf607
+          test "$(git diff --name-only HEAD^1 HEAD)" = .github/workflows/ci-rust.yaml
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-nested-ruled-tables-linux
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Require five native checks and six full CLI cases
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          scratch="$(mktemp -d "$RUNNER_TEMP/nested-rule-green.XXXXXX")"
+          trap 'rm -rf "$scratch"' EXIT
+          prefix=structure::spatial_table_detector::nested_rule_grids::tests::
+          unit_status=0
+          cargo test --locked -p xberg-native-pdf --lib "$prefix" -- --test-threads=1 > "$scratch/units" 2>&1 || unit_status=$?
+          awk -v prefix="$prefix" '
+            $1 == "test" && index($2, prefix) == 1 && ($NF == "ok" || $NF == "FAILED") {
+              print substr($2, length(prefix) + 1), $NF
+            }
+          ' "$scratch/units" | LC_ALL=C sort > "$scratch/unit-rows"
+          cat > "$scratch/expected-units" <<'EXPECTED'
+          keeps_a_close_inset_grid_distinct_from_the_cell_that_contains_it ok
+          keeps_an_independent_complete_grid_beside_a_close_nested_pair ok
+          keeps_grids_with_exact_endpoint_joined_rules_and_rejects_gaps ok
+          leaves_far_touching_or_adjacent_grids_to_the_ordinary_detector ok
+          leaves_open_or_overlapping_strokes_to_the_ordinary_detector ok
+          EXPECTED
+          unit_count="$(wc -l < "$scratch/unit-rows" | tr -d ' ')"
+          printf 'proof6030 native_test_status=%s native_result_rows=%s\n' "$unit_status" "$unit_count"
+          grep -Eo '^error\[E[0-9]{4}\]' "$scratch/units" | LC_ALL=C sort -u || true
+
+          build_status=0
+          cargo build --locked -p xberg-cli --no-default-features --features core-cli,pdf-ocr,xberg/bundle-tessdata-eng --bin xberg             > "$scratch/build" 2>&1 || build_status=$?
+          printf 'proof6030 cli_build_status=%s\n' "$build_status"
+          grep -Eo '^error\[E[0-9]{4}\]' "$scratch/build" | LC_ALL=C sort -u || true
+          test "$build_status" -eq 0
+
+          cli_status=0
+          python3 scripts/test/check_nested_table_spacing.py "${CARGO_TARGET_DIR:-target}/debug/xberg"             > "$scratch/markdown-cases" 2> "$scratch/cli-errors" || cli_status=$?
+          awk '$1 ~ /^(near|far|pieces-near|pieces-far|third-near|third-far):$/ && ($2 == "PASS" || $2 == "FAIL") {
+            print $1, $2
+          }' "$scratch/markdown-cases"
+          cat > "$scratch/expected-cases" <<'EXPECTED'
+          near: PASS
+          far: PASS
+          pieces-near: PASS
+          pieces-far: PASS
+          third-near: PASS
+          third-far: PASS
+          EXPECTED
+          cli_count="$(wc -l < "$scratch/markdown-cases" | tr -d ' ')"
+          cli_error_bytes="$(wc -c < "$scratch/cli-errors" | tr -d ' ')"
+          printf 'proof6030 cli_status=%s markdown_cases=%s cli_error_bytes=%s\n' "$cli_status" "$cli_count" "$cli_error_bytes"
+
+          test "$unit_status" -eq 0
+          grep -Fxq 'running 5 tests' "$scratch/units"
+          cmp -s "$scratch/expected-units" "$scratch/unit-rows"
+          test "$cli_status" -eq 0
+          test "$cli_error_bytes" -eq 0
+          cmp -s "$scratch/expected-cases" "$scratch/markdown-cases"
+          printf 'proof6030 native_checks=5 markdown_cases=6\n'
