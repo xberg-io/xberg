@@ -22,6 +22,7 @@ use super::span_geometry::{
 use crate::pdf::error::Result;
 use crate::pdf::hierarchy::SegmentData;
 
+pub(crate) mod heading_probe;
 mod reading_order_memo;
 mod repeated_header_columns;
 mod rows;
@@ -616,8 +617,11 @@ fn compute_page_reading_order(
     page_index: usize,
 ) {
     let Some(gutter_x) = two_up_gutter(spans, page_width, page_height) else {
+        heading_probe::span_order("initial_order", spans);
         reorder_single_page_reading_order(spans, page_width, page_height, page_index);
+        heading_probe::span_order("page_order", spans);
         stacked_header_band::read_stacked_header_bands(spans);
+        heading_probe::span_order("stacked_order", spans);
         preserve_inline_prose_symbol_order(spans);
         return;
     };
@@ -755,6 +759,7 @@ fn apply_xy_cut_if_column_aware(
     // has to carry the gutter like every other XY-cut entry point. ~keep
     let column_gutter = xberg_native_pdf::pipeline::reading_order::detect_column_gutter(spans.as_slice());
     // `order_spans` cannot fail, so the page's spans are moved in, not cloned for a fallback. ~keep
+    heading_probe::span_order("before_xycut", spans);
     let ordered = XYCutStrategy::new().order_spans(std::mem::take(spans), column_gutter);
     tracing::debug!(
         target: "xberg::pdf::column_split",
@@ -763,6 +768,7 @@ fn apply_xy_cut_if_column_aware(
         "column-aware XY-cut ordered the page"
     );
     *spans = ordered.into_iter().map(|item| item.span).collect();
+    heading_probe::span_order("after_xycut", spans);
     if order == PageColumnOrder::FlankedMiddle {
         three_prose_bands::read_detached_prose_bands(spans);
     }
@@ -1486,7 +1492,9 @@ fn extract_final_spans_from_page_with_primes(
     } else {
         spans
     };
-    Ok(rejoin_inline_scripts_inner(spans, script_geometry))
+    let spans = rejoin_inline_scripts_inner(spans, script_geometry);
+    heading_probe::span_order("final_native_spans", &spans);
+    Ok(spans)
 }
 
 /// A table cell holds a drawn fraction as `a/b`; this runs before script rejoining, which would

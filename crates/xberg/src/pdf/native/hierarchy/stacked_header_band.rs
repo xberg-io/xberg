@@ -26,6 +26,7 @@ const TOUCHING_RUN_GAP_FRACTION: f32 = 0.15;
 /// Reorder every stacked header band in `spans` cell by cell, leaving all other spans in place.
 pub(super) fn read_stacked_header_bands(spans: &mut [TextSpan]) {
     let rows = sequence_rows(spans);
+    super::heading_probe::stacked_rows(spans, &rows, |upper, lower| rows_stack(spans, upper, lower));
     let mut first = 0;
     while first < rows.len() {
         let mut last = first;

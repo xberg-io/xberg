@@ -8916,6 +8916,11 @@ fn paragraph_alphanum_len(para: &PdfParagraph) -> usize {
 /// hyphens are rejoined to avoid false positives.
 fn dehyphenate_paragraphs(paragraphs: &mut [PdfParagraph], has_positions: bool, hyphen_witnesses: &HyphenWitnesses) {
     for para in paragraphs.iter_mut() {
+        crate::pdf::native::hierarchy::heading_probe::paragraph_order(
+            "before_dehyphenation",
+            &para.lines,
+            hyphen_witnesses,
+        );
         if para.is_code_block || para.lines.len() < 2 {
             continue;
         }
@@ -8924,6 +8929,11 @@ fn dehyphenate_paragraphs(paragraphs: &mut [PdfParagraph], has_positions: bool, 
         } else {
             dehyphenate_line_breaks(para, hyphen_witnesses, None);
         }
+        crate::pdf::native::hierarchy::heading_probe::paragraph_order(
+            "after_dehyphenation",
+            &para.lines,
+            hyphen_witnesses,
+        );
     }
 }
 

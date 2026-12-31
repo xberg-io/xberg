@@ -874,11 +874,14 @@ fn paragraph_text_and_annotations(
     paragraph: &PdfParagraph,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> (String, Vec<crate::types::TextAnnotation>) {
-    if paragraph.lines.is_empty() {
+    crate::pdf::native::hierarchy::heading_probe::paragraph_order("assembly", &paragraph.lines, hyphen_witnesses);
+    let rendered = if paragraph.lines.is_empty() {
         (paragraph_effective_text(paragraph, hyphen_witnesses), Vec::new())
     } else {
         extract_text_and_annotations(paragraph, hyphen_witnesses)
-    }
+    };
+    crate::pdf::native::hierarchy::heading_probe::rendered_paragraph(&rendered.0);
+    rendered
 }
 
 /// Drop the leading whitespace and checkbox glyphs of a wrapped remainder, moving its
