@@ -961,3 +961,62 @@ fn should_keep_the_caption_of_a_table_cut_off_at_the_end_of_an_html_body() {
     let content = crate::rendering::render_markdown(&document);
     assert!(content.contains("*Stock in May*"), "{content}");
 }
+
+// A caption written with significant edge whitespace around its formatted runs: the marks must
+// still slice the formatted words in the text the paragraph finally holds. The caption's own
+// italic covers the whole text and replaces any italic inside it.
+#[test]
+fn should_keep_caption_annotations_aligned_when_the_caption_has_edge_whitespace() {
+    use crate::types::builder::{bold, italic};
+
+    for (caption, marked) in [
+        ("<caption> <b>Stock</b> in May </caption>", "Stock"),
+        ("<caption>\n  <b> Stock </b> in <i> May</i>\n</caption>", "Stock"),
+        ("<caption><i>  Stock </i><b> in</b> May  </caption>", "in"),
+    ] {
+        let result = crate::types::EmailExtractionResult {
+            subject: None,
+            from_email: None,
+            to_emails: vec![],
+            cc_emails: vec![],
+            bcc_emails: vec![],
+            date: None,
+            message_id: None,
+            plain_text: None,
+            html_content: Some(format!("<table>{caption}<tr><td>Bolt</td></tr></table>")),
+            content: String::new(),
+            attachments: vec![],
+            metadata: std::collections::HashMap::new(),
+        };
+
+        let document = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), None).unwrap();
+
+        let element = &document.elements[0];
+        assert_eq!(element.text, "Stock in May", "{caption}");
+        let start = element.text.find(marked).unwrap() as u32;
+        assert_eq!(
+            element.annotations,
+            [bold(start, start + marked.len() as u32), italic(0, 12)],
+            "{caption}"
+        );
+    }
+}
+
+// Text after a table inside an `<li>` of an HTML body is not a second item. The mail path
+// writes the blocks of an item after its list (the tables of an item do the same without this
+// text), so only the markers and the order of the blocks are pinned here.
+#[test]
+fn should_keep_text_after_a_table_in_the_same_list_item_of_an_html_body() {
+    let eml = "Subject: Stock\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+        <ol><li>Parts<table><caption>Stock</caption><tr><td>Bolt</td></tr></table>after</li><li>Next</li></ol>\r\n";
+
+    let document = EmailExtractor::new()
+        .extract_sync(eml.as_bytes(), "message/rfc822", &ExtractionConfig::default())
+        .unwrap();
+
+    let content = crate::rendering::render_markdown(&document);
+    assert!(content.contains("1. Parts\n2. Next"), "{content}");
+    assert!(!content.contains(". after"), "{content}");
+    let places = ["*Stock*", "| Bolt", "after"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{content}");
+}

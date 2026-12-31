@@ -370,6 +370,9 @@ struct HtmlWalker<'a, 'b> {
     nested_table_depth: usize,
     list_stack: Vec<ListContext>,
     in_list_item: bool,
+    /// Text of the open `<li>` resumed after a table inside it. It continues that item, so it is
+    /// written as a paragraph and not as a second item with its own marker.
+    item_continued: bool,
     list_item_text: String,
     /// The list stack that each open `<blockquote>` set aside, innermost last. A list inside a
     /// quote is the quote's own, not a sublist of the list around it.
@@ -447,6 +450,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             nested_table_depth: 0,
             list_stack: Vec::new(),
             in_list_item: false,
+            item_continued: false,
             list_item_text: String::new(),
             suspended_lists: Vec::new(),
             def_list: None,
@@ -961,13 +965,15 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             return;
         }
         self.in_list_item = false;
+        let continued = self.item_continued;
         let mut annotations = std::mem::take(&mut self.annotations);
         let text = normalize_annotated_whitespace(&self.list_item_text, &mut annotations);
         let task = self.task.take();
         let images = std::mem::take(&mut self.item_images);
         let line = lines::Line::read(text, annotations, images);
         let mut element = None;
-        if (!line.text.is_empty() || !line.images.is_empty())
+        if !continued
+            && (!line.text.is_empty() || !line.images.is_empty())
             && let Some(list_idx) = self.list_stack.last().map(|ctx| ctx.node_idx)
         {
             let item_idx = self
@@ -985,7 +991,7 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             if let Some(ctx) = self.list_stack.last_mut() {
                 ctx.last_item_idx = Some(item_idx);
             }
-        } else if self.inline_images && !line.text.is_empty() {
+        } else if (self.inline_images || continued) && !line.text.is_empty() {
             // An item outside a list, such as one `data-as` names, keeps its text. ~keep
             element = Some(self.builder.push_paragraph(&line.text, line.annotations, None, None));
         }

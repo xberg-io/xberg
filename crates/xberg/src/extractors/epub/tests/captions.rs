@@ -115,3 +115,38 @@ async fn should_write_nothing_for_an_empty_caption() {
         assert_eq!(document.tables[0].cells, [["Bolt", "12"]], "{body}");
     }
 }
+
+// Text after a table inside an `<li>` stays in that item: one marker, in source order.
+#[tokio::test]
+async fn should_keep_text_after_a_table_in_the_same_list_item() {
+    let body = format!("<ul><li>Parts<table><caption>Stock</caption>{ROW}</table>after</li><li>Next</li></ul>");
+
+    let content = rendered(&body, OutputFormat::Markdown).await;
+
+    let places = ["Parts", "*Stock*", "| Bolt", "after", "Next"].map(|text| content.find(text));
+    assert!(places.iter().all(Option::is_some), "{content}");
+    assert!(places.is_sorted(), "{content}");
+    // Two items, so two markers: the text after the table starts none of its own.
+    assert_eq!(
+        content
+            .lines()
+            .filter(|line| line.trim_start().starts_with("- "))
+            .count(),
+        2,
+        "{content}"
+    );
+    assert!(!content.contains("- after"), "{content}");
+}
+
+#[tokio::test]
+async fn should_not_number_the_text_after_a_table_in_an_ordered_list_item() {
+    let body = format!("<ol><li>Parts<table>{ROW}</table>after</li><li>Next</li></ol>");
+
+    let content = rendered(&body, OutputFormat::Markdown).await;
+
+    assert!(content.contains("1. Parts") && content.contains("2. Next"), "{content}");
+    assert!(
+        !content.contains("2. after") && !content.contains("1. after"),
+        "{content}"
+    );
+}

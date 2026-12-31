@@ -208,6 +208,7 @@ impl HtmlWalker<'_, '_> {
     fn handle_open_li(&mut self) {
         self.flush_list_item();
         self.in_list_item = true;
+        self.item_continued = false;
         self.task = None;
         self.list_item_text.clear();
         if let Some(ctx) = self.list_stack.last_mut() {
@@ -714,8 +715,9 @@ impl HtmlWalker<'_, '_> {
                     self.cell_marks.insert(index.0, marks);
                 }
             }
-            // Text after the table still belongs to the enclosing item, as after a sublist.
+            // Text after the table still belongs to the enclosing item, without a marker of its own.
             self.in_list_item = self.list_stack.last().is_some_and(|ctx| ctx.item_open);
+            self.item_continued |= self.in_list_item;
         }
     }
 
