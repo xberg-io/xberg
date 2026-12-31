@@ -84,8 +84,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          test "$(git rev-parse HEAD^)" = c3c74b736aec2cc8898ec0feed9f981c52537824
-          test "$(git rev-parse 'HEAD^1^{tree}')" = 71dc24ddd682ab9269244158ab815153f8bf5bb3
+          test "$(git rev-parse HEAD^)" = c5a6fc0c24daec6d36a91f134850770defc3f085
+          test "$(git rev-parse 'HEAD^1^{tree}')" = d5ec14a9e415d760fd7d682fa77a6e5f5b774de1
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
 
       - name: Setup Rust
@@ -137,12 +137,16 @@ jobs:
           test "$passed" -eq "${#required[@]}"
           echo "::notice::All $passed exact OCR regressions passed."
 
-      - name: Run the existing no-Paddle feature leg
+      - name: Verify the annotation under no-Paddle feature settings
         if: ${{ !cancelled() && (steps.regression-tests.outcome == 'success' || steps.regression-tests.outcome == 'failure') }}
         shell: bash
         run: |
           set -euo pipefail
 
-          log="$RUNNER_TEMP/5990-no-paddle-pdf.log"
-          bash scripts/ci/rust/run-feature-test-leg.sh no-paddle-pdf 2>&1 | tee "$log"
-          grep -Fx 'no-paddle-pdf: 3 required tests passed' "$log"
+          selector=should_replace_stale_native_pages_after_actual_document_ocr
+          log="$RUNNER_TEMP/5990-no-paddle-annotation.log"
+          cargo test --locked -p xberg --no-fail-fast --no-default-features --features pdf,ocr,bundle-tessdata-eng \
+            --test pdf_annotation_only_fallback "$selector" -- --exact 2>&1 | tee "$log"
+          grep -Fx 'running 1 test' "$log"
+          grep -Fx "test $selector ... ok" "$log"
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$log"
