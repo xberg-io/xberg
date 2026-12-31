@@ -57,3 +57,151 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  pdf-docling-caption-prefix-and-cache:
+    name: Compare Docling caption prefixes and cache modes
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/proof/5725-docling-prefix-and-cache'
+          && github.repository == 'xberg-io/xberg' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RAYON_NUM_THREADS: "2"
+      RUST_MIN_STACK: "16777216"
+      RUST_TEST_THREADS: "1"
+      XBERG_REQUIRE_TESSDATA: "1"
+      XBERG_REQUIRE_TEST_FIXTURES: "1"
+      XBERG_OFFLINE: "1"
+      HF_HUB_OFFLINE: "1"
+      BASELINE: 3654a18510ae6be1aa1b3933316227a41560fd64
+      HISTORICAL: 5c9282bc611e86bc4bd828834e4ee7d841c91f7b
+      CAPTION_TEST_FILE: crates/xberg/tests/pdf_ocr_caption_2530.rs
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          submodules: recursive
+
+      - name: Verify the exact current and historical proof sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASELINE"
+          diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml "$CAPTION_TEST_FILE" scripts/ci/rust/compare-docling-caption-prefixes.py) \
+            <(git diff --name-only HEAD^ HEAD)
+          git fetch --no-tags --depth=1 origin "$HISTORICAL"
+          test "$(git rev-parse FETCH_HEAD)" = "$HISTORICAL"
+          test "$(git rev-parse "$HISTORICAL:$CAPTION_TEST_FILE")" = b6d9c2793f2ca90995609e376fac0af4d22d1f7e
+          test "$(git rev-parse "$BASELINE:$CAPTION_TEST_FILE")" = b6d9c2793f2ca90995609e376fac0af4d22d1f7e
+
+      - name: Fetch the public Docling scan
+        uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf_scanned/docling_scanned.pdf
+
+      - name: Verify the public scan
+        shell: bash
+        run: |
+          printf '%s  %s\n' 874bada67b7bf700d42df25265823799955ae37ba3ec0e283747d1f2cd5d94f7 \
+            test_documents/pdf_scanned/docling_scanned.pdf | sha256sum --check
+
+      - name: Free disk space
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-ubuntu-24.04
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+
+      - name: Setup Tesseract cache
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ubuntu-24.04
+
+      - name: Provision the pinned English and orientation models
+        shell: bash
+        run: |
+          set -euo pipefail
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5725-tessdata")"
+          test -s "$tessdata/eng.traineddata"
+          test -s "$tessdata/osd.traineddata"
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Collect exact historical and current receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
+          page_selector=preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure
+          cache_selector=caption_prose_is_identical_with_the_caches_cold_warm_and_off
+          matcher_selector=docling_caption_matcher_accepts_only_known_local_variants
+          scratch="$(mktemp -d "$RUNNER_TEMP/docling-caption.XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          candidate="$(git rev-parse HEAD)"
+          cp "$CAPTION_TEST_FILE" "$scratch/overlay.rs"
+          failed=0
+          collected=0
+
+          run_caption() {
+            local selector="$1" route="$2" log="$scratch/$3.log" status=0
+            cargo test --locked -p xberg --features "$features" \
+              --test pdf_ocr_caption_2530 "$selector" -- --exact --nocapture >"$log" 2>&1 || status=$?
+            printf 'caption variant=%s selector=%s exit_status=%s\n' "$3" "$selector" "$status"
+            awk '
+              /^running [0-9]+ tests?$/ ||
+              /^test result: (ok|FAILED)\./ ||
+              /^caption route=(page_nine|cache_parity) / ||
+              /^thread .* panicked at / ||
+              /^error(\[E[0-9]+\])?:/
+            ' "$log"
+            if [[ "$(grep -Fxc 'running 1 test' "$log")" == 1 &&
+                  "$(grep -Fc "test $selector ..." "$log")" == 1 ]] &&
+              { [[ -z "$route" ]] || grep -q "^caption route=$route " "$log"; }; then
+              collected=$((collected + 1))
+            else
+              failed=1
+            fi
+            if [[ "$status" != 0 ]]; then
+              failed=1
+            fi
+          }
+
+          git -c submodule.recurse=false switch --detach "$HISTORICAL"
+          cp "$scratch/overlay.rs" "$CAPTION_TEST_FILE"
+          export XBERG_DOCLING_PREFIX_RECEIPT="$scratch/historical.json"
+          run_caption "$page_selector" page_nine historical
+          git restore --source="$HISTORICAL" -- "$CAPTION_TEST_FILE"
+          git -c submodule.recurse=false switch --detach "$candidate"
+          export XBERG_DOCLING_PREFIX_RECEIPT="$scratch/current.json"
+          run_caption "$page_selector" page_nine current
+          run_caption "$matcher_selector" "" matcher
+
+          export XBERG_TEST_PRIVATE_CACHE_CHILD="$cache_selector"
+          export XBERG_CACHE_DIR="$scratch/cache"
+          mkdir "$XBERG_CACHE_DIR"
+          run_caption "$cache_selector" cache_parity cache
+
+          if [[ -s "$scratch/historical.json" && -s "$scratch/current.json" ]]; then
+            python3 scripts/ci/rust/compare-docling-caption-prefixes.py "$scratch/historical.json" "$scratch/current.json" || failed=1
+          else
+            printf 'Both page-nine prefix receipts are required.\n' >&2
+            failed=1
+          fi
+          printf 'caption receipts=%s expected=4\n' "$collected"
+          test "$collected" -eq 4
+          exit "$failed"
