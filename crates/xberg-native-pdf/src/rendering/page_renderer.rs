@@ -576,6 +576,13 @@ struct PaintModulatorContext<'a> {
     knockout_coverage: Option<&'a [u8]>,
 }
 
+struct ShadingPaint<'a> {
+    transform: Transform,
+    gs: &'a GraphicsState,
+    doc: &'a PdfDocument,
+    clip: Option<&'a tiny_skia::Mask>,
+}
+
 /// Device placement and paint state for a live image or its coverage replay.
 #[derive(Clone, Copy)]
 struct ImagePaint<'a> {
@@ -1973,7 +1980,16 @@ impl PageRenderer {
             return;
         };
         let cov_gs = Self::coverage_only_gs(gs);
-        let _ = self.render_shading_object(&mut paint, &gray_shading, transform, &cov_gs, doc, clip_mask);
+        let _ = self.render_shading_object(
+            &mut paint,
+            &gray_shading,
+            ShadingPaint {
+                transform,
+                gs: &cov_gs,
+                doc,
+                clip: clip_mask,
+            },
+        );
         if self.knockout_shape.is_some() {
             let coverage = Self::extract_alpha_as_coverage(&paint);
             self.record_lane_shape(&coverage, colorant, gs);
@@ -2455,10 +2471,12 @@ impl PageRenderer {
         self.render_shading_object(
             pixmap,
             &shading_obj,
-            base_transform.pre_concat(pattern_matrix),
-            pattern_gs.as_ref().unwrap_or(gs),
-            doc,
-            Some(mask),
+            ShadingPaint {
+                transform: base_transform.pre_concat(pattern_matrix),
+                gs: pattern_gs.as_ref().unwrap_or(gs),
+                doc,
+                clip: Some(mask),
+            },
         )?;
         Ok(true)
     }

@@ -663,7 +663,17 @@ impl PageRenderer {
         let (w, h) = self.coverage_dimensions()?;
         let mut scratch = Pixmap::new(w, h)?;
         let cov_gs = Self::coverage_only_gs(gs);
-        let _ = self.render_shading(&mut scratch, name, transform, &cov_gs, resources, doc, clip_mask);
+        let _ = self.render_shading(
+            &mut scratch,
+            name,
+            resources,
+            ShadingPaint {
+                transform,
+                gs: &cov_gs,
+                doc,
+                clip: clip_mask,
+            },
+        );
         Some(scratch)
     }
 

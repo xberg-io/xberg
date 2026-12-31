@@ -105,22 +105,26 @@ fn renderer_recovery_warnings_exclude_untrusted_names_and_errors() {
             .render_shading(
                 &mut pixmap,
                 SECRET_NAME,
-                Transform::identity(),
-                &graphics_state,
                 &missing_resources,
-                &doc,
-                None,
+                ShadingPaint {
+                    transform: Transform::identity(),
+                    gs: &graphics_state,
+                    doc: &doc,
+                    clip: None,
+                },
             )
             .unwrap();
         renderer
             .render_shading(
                 &mut pixmap,
                 SECRET_NAME,
-                Transform::identity(),
-                &graphics_state,
                 &unsupported_resources,
-                &doc,
-                None,
+                ShadingPaint {
+                    transform: Transform::identity(),
+                    gs: &graphics_state,
+                    doc: &doc,
+                    clip: None,
+                },
             )
             .unwrap();
         trace_ccitt_mask_decode_failure(&Error::Decode(SECRET_ERROR.to_string()));
