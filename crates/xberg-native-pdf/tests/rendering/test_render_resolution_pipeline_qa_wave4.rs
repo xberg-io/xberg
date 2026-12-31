@@ -104,22 +104,20 @@ fn build_pdf_shading_raw(
     buf
 }
 
+struct ShadingColors<'a>(&'a str, [&'a str; 2]);
+
 /// Convenience wrapper for a Type 2 (axial) shading with a Type 2
 /// (exponential) function. Builds the shading dict from the parts.
-// test helper: each parameter is a separate literal spliced into the hand-built
-// shading dict; a wrapper struct would only rename the same positional list. ~keep
-#[allow(clippy::too_many_arguments)]
 fn build_pdf_axial_shading(
     content_ops: &str,
-    space_str: &str,
+    colors: ShadingColors<'_>,
     coords: &str,
-    c0: &str,
-    c1: &str,
     extra_shading_keys: &str,
     extra_function_keys: &str,
     extra_resources: &str,
     extra_objects: &[(usize, String)],
 ) -> Vec<u8> {
+    let ShadingColors(space_str, [c0, c1]) = colors;
     let shading_body = format!(
         "<< /ShadingType 2 /ColorSpace {} /Coords {} /Domain [0 1] {} \
          /Function << /FunctionType 2 /Domain [0 1] /C0 {} /C1 {} /N 1 {} >> >>",
@@ -130,18 +128,15 @@ fn build_pdf_axial_shading(
 
 /// Convenience wrapper for a Type 3 (radial) shading with a Type 2
 /// (exponential) function.
-// test helper: mirrors `build_pdf_axial_shading`'s positional parameter list. ~keep
-#[allow(clippy::too_many_arguments)]
 fn build_pdf_radial_shading(
     content_ops: &str,
-    space_str: &str,
+    colors: ShadingColors<'_>,
     coords_6: &str,
-    c0: &str,
-    c1: &str,
     extra_shading_keys: &str,
     extra_resources: &str,
     extra_objects: &[(usize, String)],
 ) -> Vec<u8> {
+    let ShadingColors(space_str, [c0, c1]) = colors;
     let shading_body = format!(
         "<< /ShadingType 3 /ColorSpace {} /Coords {} /Domain [0 1] {} \
          /Function << /FunctionType 2 /Domain [0 1] /C0 {} /C1 {} /N 1 >> >>",
@@ -233,10 +228,8 @@ fn qa_axial_vertical_coords_paints_top_blue_bottom_red() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[50 10 50 90]",
-        "[1 0 0]",
-        "[0 0 1]",
         "",
         "",
         "",
@@ -268,10 +261,8 @@ fn qa_axial_reversed_coords_clamp_endpoint_colours() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[0 1 0]", "[1 1 1]"]),
         "[90 50 10 50]",
-        "[0 1 0]",
-        "[1 1 1]",
         "/Extend [true true]",
         "",
         "",
@@ -324,10 +315,8 @@ fn qa_axial_domain_other_than_unit_interval() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[10 50 90 50]",
-        "[1 0 0]",
-        "[0 0 1]",
         "/Domain [-0.5 1.5]",
         "",
         "",
@@ -356,10 +345,8 @@ fn qa_axial_domain_other_than_unit_interval_paints_axis_interior() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[10 50 90 50]",
-        "[1 0 0]",
-        "[0 0 1]",
         "/Domain [-0.5 1.5]",
         "",
         "",
@@ -384,10 +371,8 @@ fn qa_axial_extend_true_true_pads_endpoint_colours() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[40 50 60 50]",
-        "[1 0 0]",
-        "[0 0 1]",
         "/Extend [true true]",
         "",
         "",
@@ -421,10 +406,8 @@ fn qa_axial_extend_false_false_does_not_paint_past_endpoints() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[40 50 60 50]",
-        "[1 0 0]",
-        "[0 0 1]",
         "/Extend [false false]",
         "",
         "",
@@ -453,10 +436,8 @@ fn qa_axial_extend_false_false_paints_axis_interior() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[40 50 60 50]",
-        "[1 0 0]",
-        "[0 0 1]",
         "/Extend [false false]",
         "",
         "",
@@ -504,10 +485,8 @@ fn qa_radial_non_concentric_circles_uses_x0_y0() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_radial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[1 1 1]"]),
         "[20 50 5 80 50 30]",
-        "[1 0 0]",
-        "[1 1 1]",
         "/Extend [true true]",
         "",
         &[],
@@ -529,10 +508,8 @@ fn qa_radial_non_concentric_circles_renders_pixmap() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_radial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[1 1 1]"]),
         "[20 50 5 80 50 30]",
-        "[1 0 0]",
-        "[1 1 1]",
         "",
         "",
         &[],
@@ -560,10 +537,8 @@ fn qa_radial_zero_radius_inner_at_distinct_point() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_radial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[1 1 1]"]),
         "[30 30 0 60 60 40]",
-        "[1 0 0]",
-        "[1 1 1]",
         "/Extend [true true]",
         "",
         &[],
@@ -597,10 +572,8 @@ fn qa_radial_zero_radius_inner_at_distinct_point_renders_pixmap() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_radial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[1 1 1]"]),
         "[30 30 0 60 60 40]",
-        "[1 0 0]",
-        "[1 1 1]",
         "",
         "",
         &[],
@@ -621,10 +594,8 @@ fn qa_radial_extend_true_true_pads_endpoint_colours() {
     let content = "/Sh1 sh\n";
     let bytes = build_pdf_radial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[50 50 0 50 50 20]",
-        "[1 0 0]",
-        "[0 0 1]",
         "/Extend [true true]",
         "",
         &[],
@@ -655,10 +626,8 @@ fn qa_inline_separation_devicecmyk_type4_capability_pin() {
     let func_obj = type4_function_object(6, type4, "[0 1 0 1 0 1 0 1]");
     let bytes = build_pdf_axial_shading(
         "/Sh1 sh\n",
-        "[/Separation /MagentaSpot /DeviceCMYK 6 0 R]",
+        ShadingColors("[/Separation /MagentaSpot /DeviceCMYK 6 0 R]", ["[1]", "[1]"]),
         "[0 50 100 50]",
-        "[1]",
-        "[1]",
         "",
         "",
         "",
@@ -686,10 +655,8 @@ fn qa_iccbased_n4_cmyk_endpoint_pipeline_corrects_inline_truncation() {
     let space_str = "[/ICCBased 6 0 R]";
     let bytes = build_pdf_axial_shading(
         "/Sh1 sh\n",
-        space_str,
+        ShadingColors(space_str, ["[0 1 0 0]", "[0 1 0 0]"]),
         "[0 50 100 50]",
-        "[0 1 0 0]",
-        "[0 1 0 0]",
         "",
         "",
         "",
@@ -729,10 +696,8 @@ fn qa_indexed_endpoint_resolves_through_the_palette() {
     let space_str = "[/Indexed /DeviceRGB 255 6 0 R]";
     let bytes = build_pdf_axial_shading(
         "/Sh1 sh\n",
-        space_str,
+        ShadingColors(space_str, ["[200]", "[200]"]),
         "[0 50 100 50]",
-        "[200]",
-        "[200]",
         "",
         "",
         "",
@@ -766,10 +731,8 @@ fn qa_devicen_two_colorant_type4_capability_pin() {
     let space_str = "[/DeviceN [/SpotA /SpotB] /DeviceCMYK 6 0 R]";
     let bytes = build_pdf_axial_shading(
         "/Sh1 sh\n",
-        space_str,
+        ShadingColors(space_str, ["[1 0]", "[1 0]"]),
         "[0 50 100 50]",
-        "[1 0]",
-        "[1 0]",
         "",
         "",
         "",
@@ -939,10 +902,8 @@ fn qa_shading_inside_q_q_paints_axis_interior() {
     let content = "q\n0.8 g\n/Sh1 sh\nQ\n";
     let bytes = build_pdf_axial_shading(
         content,
-        "/DeviceRGB",
+        ShadingColors("/DeviceRGB", ["[1 0 0]", "[0 0 1]"]),
         "[0 50 100 50]",
-        "[1 0 0]",
-        "[0 0 1]",
         "",
         "",
         "",
