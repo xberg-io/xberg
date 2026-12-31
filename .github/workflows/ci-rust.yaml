@@ -1,59 +1,102 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  display-math-red:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6067-ocr-display-math-red' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact signed regression and corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=ac895ffbe34556ff558d42c8e8af85e7316e2eae
+          test "$(git rev-parse HEAD^)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = bbe45863311bcdd2940136c19fcbc156905be4ec
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-display-math-red
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/regression_pages/gutenberg-38769-p74.pdf
+
+      - name: Verify the fixture and stage pinned model data
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 8843c419ae6e36aa019af4b6a1155bf798fd589463df572b188f88bc402f6b77 \
+            test_documents/pdf/regression_pages/gutenberg-38769-p74.pdf | sha256sum --check
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          tessdata="$RUNNER_TEMP/xberg-focused-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Require the reported missing math-block assertion
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=forced_ocr_markdown_preserves_five_display_equations_from_layout
+          log="$RUNNER_TEMP/display-math-red.txt"
+          status=0
+          cargo test --locked -p xberg --features pdf,ocr,layout-detection,bundle-tessdata-eng \
+            --test pdf_ocr_display_math_6067 -- --exact "$name" > "$log" 2>&1 || status=$?
+          matched() {
+            if grep "$@" "$log" >/dev/null; then printf 1; else printf 0; fi
+          }
+          collected="$(matched -Fx 'running 1 test')"
+          failed="$(matched -Fx "test $name ... FAILED")"
+          reason="$(matched -F 'the five detected display formulas must be Markdown math blocks')"
+          zero="$(matched -Fx '  left: 0')"
+          expected="$(matched -Fx ' right: 5')"
+          summary="$(matched -E '^test result: FAILED\. 0 passed; 1 failed; 0 ignored;')"
+          compile_failed="$(matched -E '^error: could not compile ')"
+          printf 'exit=%s collected=%s failed=%s math_assertion=%s actual_zero=%s expected_five=%s summary=%s compile_failed=%s\n' \
+            "$status" "$collected" "$failed" "$reason" "$zero" "$expected" "$summary" "$compile_failed"
+          for code in E0061 E0277 E0308 E0425 E0432 E0433 E0599; do
+            if [ "$(matched -F "error[$code]")" -eq 1 ]; then
+              printf 'compiler_code=%s\n' "$code"
+            fi
+          done
+          test "$status" -eq 101
+          test "$collected$failed$reason$zero$expected$summary" = 111111
+          echo 'display_math_product_red=1'
