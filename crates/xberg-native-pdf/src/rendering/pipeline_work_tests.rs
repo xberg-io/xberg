@@ -2,7 +2,7 @@
 //! side per path paint, image mask or text show, and once per sampled stop of a shading ramp.
 //! A resolution per glyph, or a cost that grows with the paints before it, overruns the bounds.
 
-use super::{PIPELINE_GS_CLONES, PIPELINE_RESOLUTIONS, RenderedImage};
+use super::{PIPELINE_GS_CLONES, PIPELINE_RESOLUTIONS, PngRenderBudget, RenderedImage};
 use crate::document::PdfDocument;
 use crate::rendering::{PageRenderer, RenderOptions};
 
@@ -182,8 +182,18 @@ pub(super) fn measured_render(
     doc: &PdfDocument,
     limit: u64,
 ) -> (crate::Result<RenderedImage>, u64) {
+    let (result, spent) = measured_render_with_budget(renderer, doc, limit, None);
+    (result.map(|(image, _)| image), spent)
+}
+
+pub(super) fn measured_render_with_budget(
+    renderer: &mut PageRenderer,
+    doc: &PdfDocument,
+    limit: u64,
+    budget: Option<PngRenderBudget>,
+) -> (crate::Result<(RenderedImage, u32)>, u64) {
     let (limited, work) = with_work_limit(doc, limit);
-    let result = renderer.render_page(&limited, 0);
+    let result = renderer.render_page_with_budget(0, &limited, budget);
     let charges = work.used.lock().unwrap();
     let [spent] = charges.as_slice() else {
         panic!("the render must report work exactly once");
@@ -239,7 +249,7 @@ fn stroked_outline_glyphs_keep_their_pixels_at_the_work_limit() {
 }
 
 #[test]
-fn named_cmyk_images_spend_the_same_work_as_direct_cmyk_images() {
+fn equivalent_cmyk_images_spend_the_same_work() {
     let image = |space| {
         stream(
             &format!("/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace {space}"),
@@ -247,22 +257,27 @@ fn named_cmyk_images_spend_the_same_work_as_direct_cmyk_images() {
         )
     };
     let draw = "q 24 0 0 24 10 10 cm /Picture Do Q";
-    let resources = "/XObject << /Picture 5 0 R >> /ColorSpace << /Ink /DeviceCMYK >>";
+    let resources = "/XObject << /Picture 5 0 R >> /ColorSpace << /Ink /DeviceCMYK /InkArray [/DeviceCMYK] >>";
     let direct = document(resources, draw, &[image("/DeviceCMYK")]);
-    let named = document(resources, draw, &[image("/Ink")]);
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
     let (ordinary, spent) = measured_render(&mut renderer, &direct, u64::MAX);
     let ordinary = ordinary.expect("direct CMYK image");
     assert_painted(&ordinary);
-    let (alias, alias_spent) = measured_render(&mut renderer, &named, u64::MAX);
-    assert_eq!(alias.expect("named CMYK image").data, ordinary.data);
-    assert_eq!(alias_spent, spent, "equal CMYK rasters must charge equal sample work");
-    let (exact, charged) = measured_render(&mut renderer, &named, spent);
-    assert_eq!(charged, spent);
-    assert_eq!(exact.expect("the measured limit fits").data, ordinary.data);
-    let (refused, charged) = measured_render(&mut renderer, &named, spent - 1);
-    assert_work_limit(refused, spent - 1);
-    assert_eq!(charged, spent - 1);
+    for space in ["/Ink", "[/DeviceCMYK]", "/InkArray"] {
+        let equivalent = document(resources, draw, &[image(space)]);
+        let (render, equivalent_spent) = measured_render(&mut renderer, &equivalent, u64::MAX);
+        assert_eq!(render.expect("equivalent CMYK image").data, ordinary.data, "{space}");
+        assert_eq!(
+            equivalent_spent, spent,
+            "equal CMYK rasters must charge equal sample work: {space}"
+        );
+        let (exact, charged) = measured_render(&mut renderer, &equivalent, spent);
+        assert_eq!(charged, spent);
+        assert_eq!(exact.expect("the measured limit fits").data, ordinary.data);
+        let (refused, charged) = measured_render(&mut renderer, &equivalent, spent - 1);
+        assert_work_limit(refused, spent - 1);
+        assert_eq!(charged, spent - 1);
+    }
 }
 
 #[test]
