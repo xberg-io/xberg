@@ -2300,7 +2300,7 @@ fn netpbm_space(byte: u8) -> bool {
 }
 
 #[cfg(feature = "image-encode")]
-fn netpbm_ascii_raster_matches(raster: &[u8], samples: u64, max: u32, bitmap: bool, complete: bool) -> bool {
+fn netpbm_ascii_raster_matches(raster: &[u8], samples: u64, max: u32, bitmap: bool, unseen: u64) -> bool {
     if bitmap {
         let mut count = 0;
         for byte in raster.iter().copied().filter(|byte| !netpbm_space(*byte)) {
@@ -2309,7 +2309,7 @@ fn netpbm_ascii_raster_matches(raster: &[u8], samples: u64, max: u32, bitmap: bo
             }
             count += 1;
         }
-        return count == samples || (!complete && count < samples);
+        return samples.checked_sub(count).is_some_and(|missing| missing <= unseen);
     }
 
     let mut count = 0;
@@ -2327,7 +2327,66 @@ fn netpbm_ascii_raster_matches(raster: &[u8], samples: u64, max: u32, bitmap: bo
         }
         count += 1;
     }
-    count == samples || (!complete && count < samples)
+    let Some(missing) = samples.checked_sub(count) else {
+        return false;
+    };
+    if missing == 0 {
+        return true;
+    }
+    // A numeric sample needs at least one digit. Consecutive samples also need a separator.
+    // The first missing sample can use a separator already present at the end of the probe.
+    let separator_present = raster.last().is_none_or(|byte| netpbm_space(*byte));
+    missing
+        .checked_mul(2)
+        .is_some_and(|minimum| minimum - u64::from(separator_present) <= unseen)
+}
+
+#[cfg(feature = "image-encode")]
+fn netpbm_raw_raster_bytes(header: &image::codecs::pnm::PnmHeader, color: image::ColorType) -> Option<u64> {
+    use image::codecs::pnm::PnmSubtype;
+
+    let width = u64::from(header.width());
+    let row_bytes = if matches!(header.subtype(), PnmSubtype::Bitmap(_)) {
+        width.div_ceil(8)
+    } else {
+        width.checked_mul(u64::from(color.bytes_per_pixel()))?
+    };
+    row_bytes
+        .checked_mul(u64::from(header.height()))
+        .filter(|bytes| *bytes > 0)
+}
+
+#[cfg(feature = "image-encode")]
+fn netpbm_raw_raster_matches(mut raster: &[u8], mut raster_bytes: u64, unseen: u64) -> Option<()> {
+    use image::ImageDecoder;
+    use image::codecs::pnm::PnmDecoder;
+
+    loop {
+        if raster_bytes > (raster.len() as u64).checked_add(unseen)? {
+            return None;
+        }
+        let Ok(frame_len) = usize::try_from(raster_bytes) else {
+            return Some(());
+        };
+        let Some(tail) = raster.get(frame_len..) else {
+            return Some(());
+        };
+        let Some(next_header_offset) = tail.iter().position(|byte| !netpbm_space(*byte)) else {
+            return Some(());
+        };
+        let tail = &tail[next_header_offset..];
+
+        // Raw Netpbm streams can carry multiple frames. Each header starts after
+        // the complete preceding raster, so pixel bytes cannot masquerade as a header.
+        if !matches!(tail, [b'P', b'4'..=b'7', space, ..] if netpbm_space(*space)) {
+            return None;
+        }
+        let next = PnmDecoder::new(tail).ok()?;
+        let color = next.color_type();
+        let (next_raster, next_header) = next.into_inner();
+        raster_bytes = netpbm_raw_raster_bytes(&next_header, color)?;
+        raster = next_raster;
+    }
 }
 
 #[cfg(feature = "image-encode")]
@@ -2349,7 +2408,7 @@ fn sniff_netpbm_mime(content: &[u8], source_len: u64) -> Option<&'static str> {
     }
 
     let subtype = header.subtype();
-    let bitmap = matches!(subtype, PnmSubtype::Bitmap(_));
+    let unseen = source_len.checked_sub(head.len() as u64)?;
     let plausible = if subtype.sample_encoding() == SampleEncoding::Ascii {
         let samples = width
             .checked_mul(height)?
@@ -2358,23 +2417,11 @@ fn sniff_netpbm_mime(content: &[u8], source_len: u64) -> Option<&'static str> {
             raster,
             samples,
             header.maximal_sample(),
-            bitmap,
-            source_len == head.len() as u64,
+            matches!(subtype, PnmSubtype::Bitmap(_)),
+            unseen,
         )
     } else {
-        let row_bytes = if bitmap {
-            width.div_ceil(8)
-        } else {
-            width.checked_mul(u64::from(color.bytes_per_pixel()))?
-        };
-        let raster_bytes = row_bytes.checked_mul(height)?;
-        let header_bytes = (head.len() - raster.len()) as u64;
-        let available = source_len.checked_sub(header_bytes)?;
-        if source_len == head.len() as u64 {
-            available == raster_bytes
-        } else {
-            available >= raster_bytes
-        }
+        netpbm_raw_raster_matches(raster, netpbm_raw_raster_bytes(&header, color)?, unseen).is_some()
     };
     if !plausible {
         return None;
@@ -5066,6 +5113,15 @@ mod tests {
         let truncated_binary = &large_binary[..large_binary.len() - 600];
         let mut large_ascii = b"P2\n40 40\n255\n".to_vec();
         large_ascii.extend(b"100 ".repeat(1_600));
+        let impossible_prefixes = [
+            b"P1\n40000 1\n".as_slice(),
+            b"P2\n40000 1\n255\n",
+            b"P3\n40000 1\n255\n",
+        ]
+        .map(|header| [header, &vec![b' '; MIME_SNIFF_LENGTH], b"Regional notice.\n"].concat());
+        let mut too_few_numeric_separators = b"P2\n4 1\n255\n".to_vec();
+        too_few_numeric_separators.resize(MIME_SNIFF_LENGTH - 1, b' ');
+        too_few_numeric_separators.extend(b"1 2 3");
         for (content, expected) in [
             (b"P6 40 30 255\nRegional notice.\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
             (b"P1 2 1\n1 Regional notice.\n".as_slice(), PLAIN_TEXT_MIME_TYPE),
@@ -5082,11 +5138,21 @@ mod tests {
                 "image/x-portable-anymap",
             ),
             (b"P6\n1 1\n255\nABCD".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (b"P6\n1 1\n255\nABC\n".as_slice(), "image/x-portable-pixmap"),
+            (
+                b"P6\n1 1\n255\nABCP6\n1 1\n255\nDEFP6\n1 1\n255\nGHI".as_slice(),
+                "image/x-portable-pixmap",
+            ),
+            (b"P6\n1 1\n255\nABCP6\n1 1\n255\nDE".as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (impossible_prefixes[0].as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (impossible_prefixes[1].as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (impossible_prefixes[2].as_slice(), PLAIN_TEXT_MIME_TYPE),
+            (too_few_numeric_separators.as_slice(), PLAIN_TEXT_MIME_TYPE),
             (truncated_binary, PLAIN_TEXT_MIME_TYPE),
             (large_binary.as_slice(), "image/x-portable-pixmap"),
             (large_ascii.as_slice(), "image/x-portable-graymap"),
         ] {
-            for name in ["notice.doc", "notice.txt"] {
+            for name in ["notice.doc", "notice.txt", "notice.ppm"] {
                 let path = dir.path().join(name);
                 std::fs::write(&path, content).unwrap();
                 for (declared, policy, want) in [
