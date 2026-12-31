@@ -235,6 +235,14 @@ impl NativeReadInput {
             observe_detached_frame && scale_only && result.as_ref().is_ok_and(detached_mixed_frame::stock_mixed_read);
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let detached_frame_read = false;
+        #[cfg(feature = "ocr")]
+        let trace_detached =
+            tracing::enabled!(target: "xberg::pdf::ocr::detached_selection_proof", tracing::Level::DEBUG);
+        #[cfg(feature = "ocr")]
+        let primary_tables = trace_detached
+            .then(|| result.as_ref().ok().filter(|read| matches!(read.tables.len(), 1 | 2)))
+            .flatten()
+            .map(|read| read.tables.iter().map(Arc::downgrade).collect::<Vec<_>>());
         // Stock orientation preserves table-bearing primaries but later restores
         // the caller's public element policy. Capture the complete internal read here.
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -287,6 +295,41 @@ impl NativeReadInput {
         } else {
             result
         };
+        #[cfg(feature = "ocr")]
+        if trace_detached {
+            let comparison = primary_tables
+                .as_ref()
+                .zip(result.as_ref().ok())
+                .map(|(before, selected)| {
+                    before.len() != selected.tables.len()
+                        || before
+                            .iter()
+                            .zip(&selected.tables)
+                            .any(|(old, new)| !std::ptr::eq(old.as_ptr(), Arc::as_ptr(new)))
+                });
+            let receipt = result.as_ref().ok().and_then(|read| read.ocr_read_receipt);
+            let typed_size = receipt.and_then(|receipt| receipt.processed_size);
+            let preprocess_agrees = typed_size.is_some_and(|(width, height)| {
+                result
+                    .as_ref()
+                    .ok()
+                    .and_then(|read| read.metadata.image_preprocessing.as_ref())
+                    .and_then(|preprocessing| preprocessing.new_dimensions)
+                    .is_some_and(|dimensions| {
+                        (dimensions.width, dimensions.height) == (width as usize, height as usize)
+                    })
+            });
+            let primary = detached_frame_read;
+            tracing::debug!(target: "xberg::pdf::ocr::detached_selection_proof",
+                page = idx, requested = observe_detached_frame, scale_only, primary,
+                compared_table_identity = comparison.is_some(),
+                changed_table_identity = comparison.unwrap_or(false),
+                selected = result.is_ok(),
+                selected_stock = result.as_ref().is_ok_and(detached_mixed_frame::stock_mixed_read),
+                typed_receipt = receipt.is_some(), typed_size = typed_size.is_some(), preprocess_agrees,
+                typed_turn = receipt.and_then(|receipt| receipt.backend_rotation.correction_degrees()).unwrap_or(0),
+                "selection");
+        }
         #[cfg(all(feature = "ocr", feature = "layout-detection", not(target_arch = "wasm32")))]
         let (result, column_order) = match (column_raster, result) {
             (Some(raster), Ok(baseline)) if !detached_frame_read => super::column_retry::retry(
@@ -804,7 +847,7 @@ impl PageOcrContext<'_> {
                         &mut self.page_failure_warnings,
                     )
                 {
-                    self.tall_source_used |= super::tall_source::try_replace(
+                    let replaced = super::tall_source::try_replace(
                         document,
                         &self.backend,
                         config,
@@ -813,6 +856,9 @@ impl PageOcrContext<'_> {
                         &encoded[page_idx - batch_start],
                     )
                     .await?;
+                    self.tall_source_used |= replaced;
+                    tracing::debug!(target: "xberg::pdf::ocr::detached_selection_proof",
+                        page = page_idx, replaced, "source strips");
                 } else if let Some(reason) = self.tall_source_unsupported
                     && correction_degrees == 0
                     && let Ok(document) = &mut ocr_result

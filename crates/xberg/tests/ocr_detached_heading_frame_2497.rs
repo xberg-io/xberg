@@ -68,6 +68,12 @@ fn assert_exact_payload(document: &ExtractedDocument, expected: &[Vec<String>]) 
 
 #[tokio::test]
 async fn detached_heading_and_table_share_the_pdf_page_frame() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("xberg::pdf::ocr::detached_selection_proof=debug")
+        .with_ansi(false)
+        .without_time()
+        .try_init();
+    tracing::debug!(target: "xberg::pdf::ocr::detached_selection_proof", "case upright");
     let pdf = include_bytes!("fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf");
     assert_eq!(
         hex::encode(Sha256::digest(pdf)),

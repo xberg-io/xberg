@@ -295,6 +295,12 @@ async fn implicit_sideways_heading_recovers_exact_source_and_table_bounds() {
     if !in_pinned_child("implicit_sideways_heading_recovers_exact_source_and_table_bounds") {
         return;
     }
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("xberg::pdf::ocr::detached_selection_proof=debug")
+        .with_ansi(false)
+        .without_time()
+        .try_init();
+    tracing::debug!(target: "xberg::pdf::ocr::detached_selection_proof", "case explicit");
     let pdf = include_bytes!("fixtures/ocr/detached_heading_frame_2497/heading-table-90.pdf");
     assert_eq!(
         hex::encode(Sha256::digest(pdf)),
@@ -312,6 +318,7 @@ async fn implicit_sideways_heading_recovers_exact_source_and_table_bounds() {
         }),
     )
     .await;
+    tracing::debug!(target: "xberg::pdf::ocr::detached_selection_proof", "case implicit");
     let implicit = extract(pdf, None).await;
     assert_heading_and_table(&forced, &expected);
     assert_heading_and_table(&implicit, &expected);

@@ -1,59 +1,117 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  detached-selection-ownership:
+    name: Attribute detached table placement on pinned upright and sideways pages
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/5856-detached-selection-ownership' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      CARGO_BUILD_WARNINGS: deny
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      FEATURES: pdf,ocr,ocr-pipeline,paddle-ocr-ort,bundle-tessdata-eng,tokio-runtime,ort-dynamic
+      UPRIGHT_CASE: detached_heading_and_table_share_the_pdf_page_frame
+      SIDEWAYS_CASE: implicit_sideways_heading_recovers_exact_source_and_table_bounds
+      XBERG_REQUIRE_MODELS: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact diagnostic projection and checked-in fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 777ee2f95f4855e921ee69a339f37d7a0da1d1d1
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 76716e8b823c41a7c52bef4d3d425e752a7f2285
+          git diff --name-only HEAD^ HEAD > "$RUNNER_TEMP/diagnostic-paths"
+          diff -u "$RUNNER_TEMP/diagnostic-paths" <(printf '%s\n' \
+            .github/workflows/ci-rust.yaml \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/pages/primary_tables.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/page_ocr/reads.rs \
+            crates/xberg/tests/ocr_detached_heading_frame_2497.rs \
+            crates/xberg/tests/ocr_multitable_orientation_2497.rs \
+            scripts/ci/rust/prove-detached-selection-ownership.py)
+          fixtures=crates/xberg/tests/fixtures/ocr/detached_heading_frame_2497
+          printf '%s  %s\n' \
+            0007e630efa28f59639975016a8a2560729af47a696f137920557d8bed16344f "$fixtures/heading-table-0.pdf" \
+            1128fc7e3586699c33b14372e71265e2cec284311c493a7a85ac1c0ac30073a0 "$fixtures/heading-table-90.pdf" \
+            | sha256sum --check
+          printf 'CARGO_TARGET_DIR=%s/xberg-detached-selection-proof\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: detached-selection-ownership
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-paddle-ocr-models
+        with:
+          models: doc-ori
+          cache-key-suffix: document-orientation-onnx
+
+      - name: Verify and isolate the pinned OCR assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "$ORT_DYLIB_PATH"
+          model="$HF_HUB_CACHE/models--xberg-io--paddleocr-onnx-models/snapshots/bc5ec866cf0e798e667808dfa51b0ba8ad0dafc8/v2/classifiers/PP-LCNet_x1_0_doc_ori.onnx"
+          printf '%s  %s\n' 6b742aebce6f0f7f71f747931ac7becfc7c96c51641e14943b291eeb334e7947 "$model" | sha256sum --check --status
+          tessdata="$RUNNER_TEMP/xberg-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check --status
+          printf 'TESSDATA_PREFIX=%s\nHF_HUB_OFFLINE=1\nXBERG_ORIENTATION_TEST_MODEL=%s\n' "$tessdata" "$model" >> "$GITHUB_ENV"
+
+      - name: Compile the two exact test targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg --no-default-features --features "$FEATURES" \
+            --test ocr_detached_heading_frame_2497 --test ocr_multitable_orientation_2497 --no-run
+
+      - name: Measure upright and sideways selected-read ownership
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/rust/prove-detached-selection-ownership.py --missing-trace-control
+          upright="$RUNNER_TEMP/upright.log"
+          sideways="$RUNNER_TEMP/sideways.log"
+          upright_status=0
+          sideways_status=0
+          XBERG_CACHE_DIR="$RUNNER_TEMP/upright-cache" \
+            cargo test --locked -p xberg --no-default-features --features "$FEATURES" \
+            --test ocr_detached_heading_frame_2497 -- "$UPRIGHT_CASE" --exact --nocapture --test-threads=1 \
+            > "$upright" 2>&1 || upright_status=$?
+          XBERG_MULTITABLE_2497_CHILD="$SIDEWAYS_CASE" XBERG_TABLES_2497_FORMAT=plain \
+            XBERG_CACHE_DIR="$RUNNER_TEMP/sideways-cache" \
+            cargo test --locked -p xberg --no-default-features --features "$FEATURES" \
+            --test ocr_multitable_orientation_2497 -- "$SIDEWAYS_CASE" --exact --include-ignored --nocapture --test-threads=1 \
+            > "$sideways" 2>&1 || sideways_status=$?
+          printf 'upright_status=%s sideways_status=%s\n' "$upright_status" "$sideways_status"
+          python3 scripts/ci/rust/prove-detached-selection-ownership.py "$upright" "$sideways"
+          test "$upright_status" -eq 0
+          test "$sideways_status" -eq 0
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$upright"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$sideways"
+          echo 'executed_public_tests=2/2'

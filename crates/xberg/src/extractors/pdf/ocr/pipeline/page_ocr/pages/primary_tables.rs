@@ -54,6 +54,18 @@ pub(super) fn prepare_primary_tables(
     };
     #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
     let detached_paragraph_scale: Option<(f32, f32)> = None;
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    if tracing::enabled!(target: "xberg::pdf::ocr::detached_selection_proof", tracing::Level::DEBUG) {
+        use crate::ocr_receipt::OcrBackendRotation;
+        tracing::debug!(target: "xberg::pdf::ocr::detached_selection_proof",
+            page = frame.page_idx, detached = frame.detached_page.is_some(),
+            primary = frame.uses_detached_frame,
+            tall = frame.tall_source_used, stock = detached_mixed_frame::stock_mixed_read(ocr_result),
+            table_already_in_render = frame.tables_in_render,
+            placed = detached_paragraph_scale.is_some(), tables = ocr_result.tables.len(),
+            rotation_undone = ocr_result.ocr_read_receipt.is_some_and(|receipt| receipt.backend_rotation == OcrBackendRotation::Undone),
+            "placement");
+    }
     let tables_in_render = frame.tables_in_render || detached_paragraph_scale.is_some();
     let mut backend_tables = crate::types::tables::into_owned_tables(std::mem::take(&mut ocr_result.tables));
     for table in &mut backend_tables {
