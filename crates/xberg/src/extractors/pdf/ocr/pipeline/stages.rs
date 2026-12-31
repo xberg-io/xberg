@@ -287,6 +287,17 @@ fn select_pipeline_stage<'a>(
         return Err(crate::XbergError::Cancelled.into());
     }
 
+    #[cfg(test)]
+    if std::env::var_os("XBERG_PROOF_5989_DISCARD").is_some()
+        && stage_recognition_noise_verdicts.iter().any(|verdict| verdict.discarded)
+    {
+        eprintln!(
+            "proof5989 stage automatic_paddle={} original={} tesseract={}",
+            automatic_paddle,
+            read_evidence.original_tesseract_raster,
+            crate::plugins::registry::backend_is(&stage.backend, crate::plugins::registry::TESSERACT),
+        );
+    }
     let selected_read_evidence = if automatic_paddle && read_evidence.original_tesseract_raster {
         read_evidence
     } else {

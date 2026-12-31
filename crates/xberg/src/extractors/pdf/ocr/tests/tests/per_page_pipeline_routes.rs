@@ -959,7 +959,22 @@ mod whole_pipeline_discard {
             ..Default::default()
         }
         .with_plugin_set(Arc::new(plugins));
+        let mut visibility = Vec::new();
         for (pdf, visible) in [(PAINTED, true), (COVERED, false)] {
+            if std::env::var_os("XBERG_PROOF_5989_DISCARD").is_some() {
+                eprintln!("proof5989 case expected_visible={visible}");
+                let pdf = bytes::Bytes::from_static(pdf);
+                let (doc, count, _) = crate::extractors::pdf::ocr::rendering::open_pdf_for_page_ocr_limited(
+                    &pdf,
+                    &crate::extractors::pdf::pdf_reopen(&config),
+                )
+                .expect("reopen the exact fixture for independent native contrast");
+                assert_eq!(count, 1);
+                let limit = crate::extractors::pdf::ocr::hidden_layer::preview_byte_limit(&config);
+                let contrast =
+                    crate::extractors::pdf::ocr::hidden_layer::has_visible_native_line(&doc, "SECTION TITLE", limit);
+                eprintln!("proof5989 independent_contrast={contrast}");
+            }
             let hints = crate::extractors::pdf::ocr::PageOcrHints {
                 native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, "SECTION TITLE".to_owned())]))),
                 ..Default::default()
@@ -979,8 +994,9 @@ mod whole_pipeline_discard {
             .await
             .expect("the builtin stage still owns the discarded read");
             assert_eq!(read.discard.pages, [1]);
-            assert_eq!(read.discard.visible_native_page, visible);
+            visibility.push(read.discard.visible_native_page);
         }
+        assert_eq!(visibility, [true, false]);
     }
 }
 

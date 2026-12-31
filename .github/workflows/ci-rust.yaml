@@ -11,7 +11,7 @@ jobs:
     name: Synthesized OCR discard and native fallback
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5989-synthesized-page-discard' &&
+          github.ref == 'refs/heads/proof/5989-native-discard-attribution' &&
           github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           submodules: true
 
@@ -38,7 +38,11 @@ jobs:
           test "$(git rev-parse "$product^")" = cb452b4b3bf2549893b4d1d7a62f78636070a4d5
           git diff --name-only "$product" HEAD > "$RUNNER_TEMP/proof-paths.txt"
           diff -u "$RUNNER_TEMP/proof-paths.txt" <(printf '%s\n' \
-            .github/workflows/ci-rust.yaml crates/xberg/tests/proof_5989_synthesized_discard.rs)
+            .github/workflows/ci-rust.yaml \
+            crates/xberg/src/extractors/pdf/ocr/pipeline.rs \
+            crates/xberg/src/extractors/pdf/ocr/pipeline/stages.rs \
+            crates/xberg/src/extractors/pdf/ocr/tests/tests/per_page_pipeline_routes.rs \
+            crates/xberg/tests/proof_5989_synthesized_discard.rs)
           test "$(git -C test_documents rev-parse HEAD)" = "$(git rev-parse "$product:test_documents")"
           test -s test_documents/corpus.lock.json
           sha256sum --check <<'PINNED'
@@ -79,6 +83,7 @@ jobs:
           printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
 
       - name: Verify the actual Tract feature graph
+        id: tract-graph
         shell: bash
         run: |
           set -euo pipefail
@@ -121,18 +126,28 @@ jobs:
             selected+=("$full_name")
           done
 
-          "${command[@]}" -- --exact --test-threads=1 "${selected[@]}" | tee "$work/results.txt"
+          status=0
+          XBERG_PROOF_5989_DISCARD=1 "${command[@]}" -- --exact --test-threads=1 --show-output "${selected[@]}" \
+            > "$work/results.txt" 2>&1 || status=$?
+          awk '/proof5989 (case|stage|assemble|certificate|independent_contrast)/ {
+            sub(/^.*proof5989 /, "proof5989 "); print; next
+          } /^test result:/ || /^test .* \.\.\. (ok|FAILED)$/ || /panicked at .*\.rs:[0-9]+:[0-9]+:/{print}' "$work/results.txt"
+          test "$(grep -c 'proof5989 independent_contrast=' "$work/results.txt")" -eq 2
+          test "$status" -eq 0
           printf '%s\n' "${selected[@]}" | sort > "$work/expected.txt"
           sed -nE 's/^test ([^ ]+) \.\.\. ok$/\1/p' "$work/results.txt" | sort > "$work/passed.txt"
           diff -u "$work/expected.txt" "$work/passed.txt"
           printf 'synthesized_routes_collected_and_passed=%s\n' "${#selected[@]}"
 
       - name: Provision pinned models for the stock Paddle-enabled engine
+        id: stock-models
+        if: ${{ !cancelled() && steps.tract-graph.outcome == 'success' }}
         uses: ./.github/actions/setup-paddle-ocr-models
         with:
           models: det,cls,rec,doc-ori
 
       - name: Run stock Paddle-enabled Auto and Force policy and discard-off controls
+        if: ${{ !cancelled() && steps.stock-models.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
