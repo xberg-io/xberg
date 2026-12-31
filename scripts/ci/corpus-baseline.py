@@ -23,6 +23,11 @@ Optional `order/<path>.tsv` sidecars retain up to 512 ordered digests of singlet
 can also move words: this is a diagnostic on stderr, and never enters findings or changes the verdict. The `ORDER` summary
 counts comparisons and unavailable documents. A reference with no order files still grades words normally, and the
 next complete reference carries the new samples. The checker never derives order from sorted word counts or scan text.
+Optional `structure/<path>.json` sidecars retain the tables and the headings of each stable read. `TABLES-CHANGED` names
+the tables that a document gained or lost by shape, and the words that left or joined the words of their row.
+`HEADINGS-CHANGED` names the headings that a document gained, lost or holds at another level; only Markdown shows headings.
+Both are diagnostics on stderr like the order: they never enter findings or change the verdict. The `TABLES` and
+`HEADINGS` summaries count the comparisons and the documents with nothing to compare.
 The config file names the `output_format` at which the extractor writes the content, and `run` stops when it names none.
 The manifest records that format. A reference of another format grades no word and fails the run with `FORMAT`.
 Use `run --output-format markdown` to build separate Markdown lists. When comparing in this mode, supply the
@@ -257,6 +262,16 @@ ORDER_DIR = "order"
 ORDER_HEADER = "# order-format 1"
 ORDER_LIMIT = 512
 ORDER_ANCHOR = re.compile(r"[0-9a-f]{32}")
+# The tables and headings of each document, for the report that fails no run. A list over its limit is left out whole,
+# because a cut list shows a difference at its end that the document does not have. Row words are a sample. ~keep
+STRUCTURE_DIR = "structure"
+STRUCTURE_FORMAT = 1
+STRUCTURE_LIMIT = 4096
+STRUCTURE_BYTES = 8 * 2**20
+STRUCTURE_DETAILS = 5  # the changes that one line of the report names, of each kind
+HEADING_CHARS = 200
+ATX_HEADING = re.compile(r" {0,3}(?P<marks>#{1,6})(?:[ \t]+(?P<text>.*?))??(?:[ \t]+#+)?[ \t]*")
+FENCE = re.compile(r"[ \t]*(?P<marks>`{3,}|~{3,})(?P<info>.*)")
 GRADING = 2
 GRADING_LINE = re.compile(r"# grading (\d+)")
 # The folder of a reference that holds the lists of a later run, for the rules that the reference does not serve. ~keep
@@ -2047,6 +2062,7 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
     rec: Record = {"path": rel, "status": status, "cost": round(time.time() - t0), "ocr": 0, "words": Counter()}
     rec["other"] = Counter()
     rec["numbers"] = Counter()
+    rec["structure"] = None
     rec["mime"] = NO_MIME
     if status == "ok":
         try:
@@ -2057,6 +2073,7 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
                 rec["words"] = words_of(text)
                 rec["other"] = other_readings(text)
                 rec["numbers"] = numbers_of(text)
+                rec["structure"] = structure_of(result.get("tables"), text if a.markdown else None)
                 rec["mime"] = str(result.get("mime_type") or NO_MIME)
             else:
                 rec["status"], detail = "error", "no text content in the output"
@@ -2378,6 +2395,167 @@ def report_order(reference: Path | None, out: Path, files: list[str]) -> None:
     print(f"ORDER compared={compared} changed={changed} unavailable={len(files) - compared}", file=sys.stderr)
 
 
+def headings_of(text: str) -> list[list[Any]]:
+    """The level and the text of each ATX heading, the form that the extractor writes, outside fenced code."""
+    found: list[list[Any]] = []
+    fence = ""
+    for line in text.split("\n"):
+        mark = FENCE.fullmatch(line)
+        if fence:
+            if mark and mark["marks"].startswith(fence) and not mark["info"].strip():
+                fence = ""
+        elif mark and not (mark["marks"][0] == "`" and "`" in mark["info"]):
+            fence = mark["marks"]
+        elif heading := ATX_HEADING.fullmatch(line):
+            found.append([len(heading["marks"]), " ".join((heading["text"] or "").split())[:HEADING_CHARS]])
+    return found
+
+
+def structure_of(tables: Any, markdown: str | None) -> Record:
+    """The shape of each table, the row of each word that stands in one table row only, and the headings.
+
+    A shape is the number of rows and the fewest and the most cells of a row. `headings` is none when the output format
+    shows no heading. Nothing here raises for an output of another form: a diagnostic must not fail a read.
+    """
+    grids = [t.get("cells") for t in tables if isinstance(t, dict)] if isinstance(tables, list) else []
+    shapes: list[list[int]] = []
+    rows_of: dict[str, set[int]] = {}
+    row_id = 0
+    for grid in grids:
+        rows = [row for row in grid if isinstance(row, list)] if isinstance(grid, list) else []
+        widths = [len(row) for row in rows] or [0]
+        shapes.append([len(rows), min(widths), max(widths)])
+        for row in rows:
+            row_id += 1
+            for word in {word for cell in row if isinstance(cell, str) for word in words_of(cell)}:
+                rows_of.setdefault(word, set()).add(row_id)
+    # A word of two rows cannot tell which of them it left. ~keep
+    sampled = heapq.nsmallest(
+        STRUCTURE_LIMIT,
+        (
+            (hashlib.blake2b(word.encode("utf-8"), digest_size=8).hexdigest(), min(held))
+            for word, held in rows_of.items()
+            if len(held) == 1
+        ),
+    )
+    headings = None if markdown is None else headings_of(markdown)
+    return {
+        "format": STRUCTURE_FORMAT,
+        "tables": shapes if len(shapes) <= STRUCTURE_LIMIT else None,
+        "row_words": dict(sampled),
+        "headings": headings if headings is None or len(headings) <= STRUCTURE_LIMIT else None,
+    }
+
+
+def write_structure(path: Path, runs: list[dict[str, Record]], f: str, first: Record) -> None:
+    """Keep the structure that every pass read alike; an unstable one is no evidence of a change."""
+    held = first["structure"]
+    if first["status"] == "ok" and held and all(run[f]["structure"] == held for run in runs):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(held, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def read_structure(folder: Path, rel: str) -> Record:
+    """Read an optional bounded sidecar. A missing, unsupported or damaged one has no evidence, so it is empty."""
+    try:
+        with (folder / STRUCTURE_DIR / (rel + ".json")).open("rb") as source:
+            raw = source.read(STRUCTURE_BYTES + 1)
+        held = json.loads(raw) if len(raw) <= STRUCTURE_BYTES else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+    def is_count(value: Any) -> bool:
+        return type(value) is int and value >= 0
+
+    if not isinstance(held, dict) or held.get("format") != STRUCTURE_FORMAT:
+        return {}
+    tables, words, headings = (held.get(key) for key in ("tables", "row_words", "headings"))
+    sound = (
+        (tables is None or (isinstance(tables, list) and all(isinstance(t, list) and len(t) == 3 for t in tables)))
+        and all(is_count(n) for t in tables or [] for n in t)
+        and isinstance(words, dict)
+        and all(is_count(row) for row in words.values())
+        and (headings is None or (isinstance(headings, list) and all(isinstance(h, list) for h in headings)))
+        and all(len(h) == 2 and is_count(h[0]) and isinstance(h[1], str) for h in headings or [])
+    )
+    return held if sound else {}
+
+
+def moved_words(old: dict[str, int], new: dict[str, int]) -> tuple[int, int, int]:
+    """The shared words that left the other words of their row, those that joined words of another row, and all shared."""
+    shared = old.keys() & new.keys()
+
+    def parted(rows: dict[str, int], other: dict[str, int]) -> int:
+        groups: dict[int, Counter[int]] = {}
+        for word in shared:
+            groups.setdefault(rows[word], Counter())[other[word]] += 1
+        return sum(group.total() - max(group.values()) for group in groups.values())
+
+    return parted(old, new), parted(new, old), len(shared)
+
+
+def shown(items: list[str]) -> str:
+    more = [f"and {len(items) - STRUCTURE_DETAILS} more"] if len(items) > STRUCTURE_DETAILS else []
+    return ", ".join([*items[:STRUCTURE_DETAILS], *more])
+
+
+def table_changes(old: Record, new: Record) -> list[str]:
+    def shapes(held: Record) -> Counter[str]:
+        return Counter(f"{rows}x{low}" if low == high else f"{rows}x{low}-{high}" for rows, low, high in held["tables"])
+
+    was, now = shapes(old), shapes(new)
+    parts = [f"count={was.total()}->{now.total()}"] if was.total() != now.total() else []
+    for name, differ in (("lost", was - now), ("gained", now - was)):
+        if differ:
+            parts.append(f"{name}=[{shown(sorted(differ.elements()))}]")
+    split, joined, shared = moved_words(old["row_words"], new["row_words"])
+    if split or joined:
+        parts.append(f"row-words split={split} joined={joined} shared={shared}")
+    return parts
+
+
+def heading_changes(old: Record, new: Record) -> list[str]:
+    """The headings by their words, so that a change of emphasis or of blanks alone is no change of the text."""
+    levels: tuple[dict[str, Counter[int]], dict[str, Counter[int]]] = ({}, {})
+    text_of: dict[str, str] = {}
+    for held, found in zip((old, new), levels, strict=True):
+        for level, text in held["headings"]:
+            key = " ".join(WORD.findall(unicodedata.normalize("NFC", text))) or text
+            text_of.setdefault(key, json.dumps(text, ensure_ascii=False))
+            found.setdefault(key, Counter())[level] += 1
+    lost, gained, relevelled = [], [], []
+    for key, text in text_of.items():
+        was, now = (found.get(key, Counter()) for found in levels)
+        gone, come = sorted((was - now).elements()), sorted((now - was).elements())
+        same = min(len(gone), len(come))
+        relevelled += [f"{text} {a}->{b}" for a, b in zip(gone[:same], come[:same], strict=True)]
+        lost += [f"{text} level {level}" for level in gone[same:]]
+        gained += [f"{text} level {level}" for level in come[same:]]
+    before, after = len(old["headings"]), len(new["headings"])
+    parts = [f"count={before}->{after}"] if before != after else []
+    named = (("level", relevelled), ("lost", lost), ("gained", gained))
+    return parts + [f"{name}=[{shown(items)}]" for name, items in named if items]
+
+
+def report_structure(reference: Path | None, out: Path, files: list[str]) -> None:
+    """Print the changed tables and headings of each document on stderr. No finding comes from here."""
+    counts = {"tables": [0, 0], "headings": [0, 0]}
+    for rel in files if reference is not None else []:
+        old, new = read_structure(reference, rel), read_structure(out, rel)
+        for name, changes_of in (("tables", table_changes), ("headings", heading_changes)):
+            if old.get(name) is None or new.get(name) is None:
+                continue
+            counts[name][0] += 1
+            if changes := changes_of(old, new):
+                counts[name][1] += 1
+                print(f"{name.upper()}-CHANGED {rel} {' '.join(changes)}", file=sys.stderr)
+    for name, (compared, changed) in counts.items():
+        unavailable = len(files) - compared
+        print(f"{name.upper()} compared={compared} changed={changed} unavailable={unavailable}", file=sys.stderr)
+
+
 def write_lists(
     out: Path, files: list[str], runs: list[dict[str, Record]], pin: str, universe_size: int, *, output_format: str
 ) -> int:
@@ -2393,6 +2571,7 @@ def write_lists(
     for f in files:
         first, core, same = stable_core(runs, f)
         write_order(out / ORDER_DIR / (f + ".tsv"), runs, f, first)
+        write_structure(out / STRUCTURE_DIR / (f + ".json"), runs, f, first)
         noisy += not same
         if first["status"] == "ok":
             dst = out / "words" / (f + ".tsv")
@@ -2972,6 +3151,7 @@ def run_reference(a: argparse.Namespace, output_format: str) -> dict[str, Record
 
 def cmd_run(a: argparse.Namespace) -> int:
     output_format = run_output_format(a.config, a.output_format)
+    a.markdown = output_format == "markdown"
     default_ledger = DEFAULT_LEDGER if output_format == PLAIN_FORMAT else None
     ledger = read_ledger(a.ledger if a.ledger is not None else default_ledger)
     ref = run_reference(a, output_format)
@@ -2994,8 +3174,9 @@ def cmd_run(a: argparse.Namespace) -> int:
     begun = time.monotonic()
     runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone), output_format=output_format)
-    orders = a.reference if ref is not None and reference_output_format(a.reference) == output_format else None
-    report_order(orders, a.out, mine)
+    same_format = a.reference if ref is not None and reference_output_format(a.reference) == output_format else None
+    report_order(same_format, a.out, mine)
+    report_structure(same_format, a.out, mine)
     rows: list[Record] = []
     found = [f"MISSING {f}" for f in gone]
     if scope is not None:
@@ -3111,11 +3292,12 @@ def cmd_merge(a: argparse.Namespace) -> int:
     total = sizes.pop()
     if not rows or len(rows) * 100 < total * MIN_PERCENT:
         sys.exit(f"the parts hold {len(rows)} of the {total} documents of the corpus; at least {MIN_PERCENT}% must")
-    for lists in ("words", OTHER_DIR, NUMBERS_DIR, ORDER_DIR):
+    for lists in ("words", OTHER_DIR, NUMBERS_DIR, ORDER_DIR, STRUCTURE_DIR):
         for part in a.parts:
             if (part / lists).is_dir():
                 shutil.copytree(part / lists, a.out / lists, dirs_exist_ok=True)
-        for held in list((a.out / lists).rglob("*.tsv")):  # an earlier merge to the same folder may have left one
+        # an earlier merge to the same folder may have left a file
+        for held in [path for path in (a.out / lists).rglob("*") if path.is_file()]:
             if not any((part / lists / held.relative_to(a.out / lists)).is_file() for part in a.parts):
                 held.unlink()
     a.out.mkdir(parents=True, exist_ok=True)
