@@ -1,5 +1,5 @@
 use super::*;
-use crate::ocr::layout_assembly::metadata_tests::recognized_fixture;
+use crate::ocr::layout_assembly::{RejectedTableRegion, metadata_tests::recognized_fixture};
 use crate::types::internal::table_grid::{TableGridSidecar, attach_recognized_table_grids, retained_grid};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, NATIVE_TABLE_GRID_ATTRIBUTE};
 use crate::types::{BoundingBox, Table};
@@ -153,7 +153,10 @@ fn existing_authoritative_header_grid_and_labels_survive_an_ocr_candidate() {
 fn exact_mixed_origin_twin_is_skipped_without_claiming_page_text() {
     let mut outcome = recognized_fixture(0, None).outcome;
     outcome.grids.clear();
-    outcome.unrecognized_table_text = vec!["Adjacent body line".to_owned()];
+    outcome.unrecognized_table_text = vec![RejectedTableRegion {
+        text: "Adjacent body line".to_owned(),
+        element_lines: Vec::new(),
+    }];
     let frame = || RecognizedTableFrame::PdfPage {
         raster: (140, 100),
         page_box: crate::extractors::pdf::ocr::rendering::PageBoxPt::from_size((280.0, 300.0)),
@@ -166,7 +169,7 @@ fn exact_mixed_origin_twin_is_skipped_without_claiming_page_text() {
     append_recognized_tables(&outcome, 4, frame(), Some(0), &mut tables, &mut grids);
     assert_eq!(tables.as_slice(), std::slice::from_ref(&engine));
     let mut paragraphs = Vec::new();
-    append_unrecognized_table_fallback_paragraphs(&mut paragraphs, &outcome.unrecognized_table_text);
+    append_unrecognized_table_fallback_paragraphs(&mut paragraphs, &outcome.unrecognized_table_text, None);
     assert_eq!(paragraphs.len(), 1);
     assert_eq!(paragraphs[0].text, "Adjacent body line");
 
@@ -178,4 +181,93 @@ fn exact_mixed_origin_twin_is_skipped_without_claiming_page_text() {
     let mut tables = vec![engine];
     append_recognized_tables(&outcome, 4, frame(), None, &mut tables, &mut grids);
     assert_eq!(tables.len(), 2, "same-origin tables are kept");
+}
+
+#[test]
+fn rejected_table_fallback_prints_only_the_unclaimed_occurrences() {
+    let (document, mut paragraphs) = rejected_table_body();
+    let words = [
+        fallback_word("Total", 5, 10, 25),
+        fallback_word("42", 45, 10, 25),
+        fallback_word("audited", 71, 10, 29),
+        fallback_word("Repeat", 5, 70, 25),
+    ];
+    let regions = [
+        RejectedTableRegion {
+            text: "Total 42 audited".into(),
+            element_lines: vec![vec![0, 1, 2]],
+        },
+        RejectedTableRegion {
+            text: "Repeat".into(),
+            element_lines: vec![vec![3]],
+        },
+    ];
+    append_unrecognized_table_fallback_paragraphs(
+        &mut paragraphs,
+        &regions,
+        Some(RejectedTableEvidence {
+            elements: &words,
+            word_lines: &document.ocr_word_lines,
+            raster: (100, 100),
+        }),
+    );
+    let text: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.trim()).collect();
+    assert_eq!(text, ["42 Total", "Repeat", "audited", "Repeat"]);
+}
+
+#[test]
+fn rejected_table_fallback_claims_a_printed_word_only_once() {
+    let (document, mut paragraphs) = rejected_table_body();
+    let words = [fallback_word("Repeat", 5, 40, 25), fallback_word("Repeat", 6, 40, 25)];
+    let regions = [
+        RejectedTableRegion {
+            text: "Repeat".into(),
+            element_lines: vec![vec![0]],
+        },
+        RejectedTableRegion {
+            text: "Repeat Repeat".into(),
+            element_lines: vec![vec![0, 1]],
+        },
+    ];
+    append_unrecognized_table_fallback_paragraphs(
+        &mut paragraphs,
+        &regions,
+        Some(RejectedTableEvidence {
+            elements: &words,
+            word_lines: &document.ocr_word_lines,
+            raster: (100, 100),
+        }),
+    );
+    let text: Vec<_> = paragraphs.iter().map(|paragraph| paragraph.text.trim()).collect();
+    assert_eq!(text, ["42 Total", "Repeat", "Repeat"]);
+}
+
+fn fallback_word(text: &str, left: u32, top: u32, width: u32) -> crate::types::OcrElement {
+    crate::types::OcrElement {
+        text: text.into(),
+        geometry: crate::types::OcrBoundingGeometry::Rectangle {
+            left,
+            top,
+            width,
+            height: 10,
+        },
+        level: crate::types::OcrElementLevel::Word,
+        ..Default::default()
+    }
+}
+
+fn rejected_table_body() -> (InternalDocument, Vec<crate::pdf::structure::types::PdfParagraph>) {
+    let hocr = r#"<div class="ocr_page" title="bbox 0 0 100 100; ppageno 0">
+      <p class="ocr_par" title="bbox 5 10 70 20"><span class="ocr_line" title="bbox 5 10 70 20">
+      <span class="ocrx_word" title="bbox 45 10 70 20">42</span>
+      <span class="ocrx_word" title="bbox 5 10 30 20">Total</span></span></p>
+      <p class="ocr_par" title="bbox 5 40 30 50"><span class="ocr_line" title="bbox 5 40 30 50">
+      <span class="ocrx_word" title="bbox 5 40 30 50">Repeat</span></span></p></div>"#;
+    let document = crate::ocr::hocr_parser::parse_hocr_to_internal_document(hocr);
+    let paragraphs = crate::pdf::structure::adapters::ocr_doc_to_paragraphs(
+        &document,
+        100,
+        crate::pdf::structure::adapters::OcrFontSizeScale::uniform(1.0),
+    );
+    (document, paragraphs)
 }

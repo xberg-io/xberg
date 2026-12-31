@@ -112,6 +112,40 @@ mod tests {
     }
 
     #[test]
+    fn remote_request_cannot_supply_a_page_marker_template() {
+        let caller = serde_json::json!({"pages": {"insert_page_markers": true, "marker_format": "Page {page_num}"}});
+        let error = resolve_remote_caller_extraction_config(&ExtractionConfig::default(), Some(&caller), false)
+            .expect_err("the marker template is operator-owned");
+
+        assert_eq!(error.pointer.as_deref(), Some("/pages/marker_format"));
+        assert_eq!(error.reason, "Caller extraction config may not set pages.marker_format");
+    }
+
+    #[test]
+    fn remote_request_can_enable_the_default_or_operator_page_markers() {
+        let default_page_config = crate::core::config::PageConfig::default();
+        let operator_page_config = crate::core::config::PageConfig {
+            marker_format: "Sheet {page_num}".to_string(),
+            ..Default::default()
+        };
+        let default_operator = ExtractionConfig::default();
+        let custom_operator = ExtractionConfig {
+            pages: Some(operator_page_config.clone()),
+            ..Default::default()
+        };
+        let caller = serde_json::json!({"pages": {"insert_page_markers": true}});
+        for (operator, expected) in [
+            (&default_operator, default_page_config.marker_format.as_str()),
+            (&custom_operator, operator_page_config.marker_format.as_str()),
+        ] {
+            let config = resolve_remote_caller_extraction_config(operator, Some(&caller), false).unwrap();
+            let pages = config.pages.expect("pages stays configured");
+            assert!(pages.insert_page_markers);
+            assert_eq!(pages.marker_format, expected);
+        }
+    }
+
+    #[test]
     fn a_pipeline_stage_field_is_named_by_a_pointer_with_the_stage_index() {
         let error = refusal(serde_json::json!({"ocr": {"pipeline": {"stages": [
             {"backend": "tesseract"},

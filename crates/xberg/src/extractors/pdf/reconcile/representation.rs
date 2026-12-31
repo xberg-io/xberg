@@ -18,6 +18,27 @@ pub(in crate::extractors::pdf) fn attach_unrepresented_tables(
     }
 }
 
+/// Puts each table of a page for which `doc` holds none at its place in the page order of the tables of `doc`.
+/// The tables of `doc` are in page order already: the merge of the pages that were read adds them page by page.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(in crate::extractors::pdf) fn attach_tables_of_unread_pages(
+    doc: &mut InternalDocument,
+    mut tables: Vec<crate::types::Table>,
+) {
+    tables.retain(|table| doc.tables.iter().all(|held| held.page_number != table.page_number));
+    for table in tables {
+        let place = doc.tables.partition_point(|held| held.page_number <= table.page_number);
+        doc.tables.insert(place, table);
+        for element in &mut doc.elements {
+            if let ElementKind::Table { table_index } = &mut element.kind
+                && *table_index as usize >= place
+            {
+                *table_index += 1;
+            }
+        }
+    }
+}
+
 /// Tokens of `texts`, as a consumable multiset.
 pub(in crate::extractors::pdf) fn token_multiset<'a>(
     texts: impl IntoIterator<Item = &'a str>,

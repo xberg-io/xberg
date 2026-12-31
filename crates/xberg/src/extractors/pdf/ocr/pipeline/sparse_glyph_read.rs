@@ -43,10 +43,17 @@ pub(super) fn eligible_pages(
     {
         return Default::default();
     }
+    // The retries of these reads render the page again. A page that OCR alone adds has work for one read. ~keep
+    let added = |page: u32| {
+        let work = config.runtime.added_page_work.as_ref();
+        work.is_some_and(|work| page.checked_sub(1).is_some_and(|index| work.limits(index as usize)))
+    };
     layers
         .iter()
         .filter(|&(page, layer)| {
-            super::super::document::native_preservation_is_automatic(config, *page) && sparse_loss(layer)
+            super::super::document::native_preservation_is_automatic(config, *page)
+                && sparse_loss(layer)
+                && !added(*page)
         })
         .filter_map(|(&page, layer)| {
             let index = page.checked_sub(1)? as usize;

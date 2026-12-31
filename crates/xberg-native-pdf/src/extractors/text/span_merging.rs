@@ -872,6 +872,9 @@ impl<'doc> TextExtractor<'doc> {
         current.bbox.width = new_width;
         current.bbox.height = new_height;
         current.set_ink_x_range(merged_ink);
+        if !cross_font_word_glue {
+            current.keep_appended_terminal_digits(span);
+        }
 
         // Keep `char_widths` in POSITIONAL lockstep with the merged
         // text. The downstream width-based splitters

@@ -4,6 +4,8 @@
 //! metadata parsing, annotation extraction, image extraction, table detection,
 //! form field extraction, and font metrics for heading hierarchy detection.
 
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) mod added_page_work;
 pub(crate) mod annotations;
 pub(crate) mod captions;
 pub(crate) mod forms;

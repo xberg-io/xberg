@@ -1385,7 +1385,10 @@ impl PdfDocument {
             // e.g. roman → italic transitions in academic
             // paper headers sit at ~2.7 pt at 10.9 pt body. ~keep
             text.push(' ');
-        } else if Self::should_insert_space(prev, span) || Self::numeric_labels_have_ink_gap(prev, span, gap) {
+        } else if Self::should_insert_space(prev, span)
+            || Self::numeric_labels_have_ink_gap(prev, span, gap)
+            || Self::offset_numeric_labels_need_space(prev, span, gap)
+        {
             text.push(' ');
         } else {
             let fs = span.font_size.max(prev.font_size).max(6.0);
@@ -1420,24 +1423,111 @@ impl PdfDocument {
         else {
             return false;
         };
-        let mut ink_gap = right_start - left_end;
-        if previous.char_spacing > 0.0 {
-            let Some(glyph_widths) = previous.glyph_widths() else {
-                return false;
-            };
-            if glyph_widths.len() != previous.text.len() || previous.char_widths.len() != previous.text.len() {
-                return false;
-            }
-            // Tc advances the pen after the final digit. Measure it in page units so
-            // scaled text does not turn ordinary tracking into a word gap. ~keep
-            let last = previous.text.len() - 1;
-            let tracking = previous.char_widths[last] - glyph_widths[last];
-            if !tracking.is_finite() {
-                return false;
-            }
-            ink_gap -= tracking.max(0.0);
+        let Some(tracking) = Self::last_digit_tracking(previous) else {
+            return false;
+        };
+        left_start < left_end
+            && right_start < right_end
+            && right_start - left_end - tracking > previous.font_size.max(1.0) * 0.15
+    }
+
+    /// Reconciling draw order can put two numeric labels next to each other even when
+    /// their baselines differ slightly and the advance gap alone looks like tracking. ~keep
+    fn offset_numeric_labels_need_space(previous: &TextSpan, next: &TextSpan, advance_gap: f32) -> bool {
+        let same_axes = |span: &TextSpan| {
+            span.wmode == 0
+                && span.rotation_degrees == 0.0
+                && span.text_rise == 0.0
+                && !span.rtl_draw_logical
+                && !span.mirrored
+                && !span.sheared
+        };
+        let font_size = previous.font_size;
+        let baseline_delta = (previous.bbox.y - next.bbox.y).abs();
+        let same_stream = previous.mcid_scope.is_some() && previous.mcid_scope == next.mcid_scope;
+        // Sequence records span order, not a text-show identity. Keep consecutive spans
+        // on the ordinary path, where two shows may still be one number. ~keep
+        let consecutive = previous.sequence == next.sequence || previous.sequence.checked_add(1) == Some(next.sequence);
+        if !advance_gap.is_finite()
+            || advance_gap <= 0.0
+            || !font_size.is_finite()
+            || font_size <= 0.0
+            || font_size != next.font_size
+            || !baseline_delta.is_finite()
+            || baseline_delta == 0.0
+            || baseline_delta > font_size / 16.0
+            || previous.font_name != next.font_name
+            || !same_stream
+            || consecutive
+            || previous.mcid.is_some()
+            || next.mcid.is_some()
+            || !same_axes(previous)
+            || !same_axes(next)
+        {
+            return false;
         }
-        left_start < left_end && right_start < right_end && ink_gap > previous.font_size.max(1.0) * 0.15
+        Self::offset_numeric_gap_exceeds_tracking(previous, next, font_size).unwrap_or(false)
+    }
+
+    fn offset_numeric_gap_exceeds_tracking(previous: &TextSpan, next: &TextSpan, font_size: f32) -> Option<bool> {
+        let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+        let mut words = previous.text.split_ascii_whitespace();
+        let suffix = words.next_back()?;
+        let mixed_left = suffix.len() != previous.text.len();
+        let numeric_suffix =
+            !mixed_left || (previous.text.ends_with(suffix) && words.clone().next().is_some() && words.all(digits));
+        if !numeric_suffix || suffix.len() < 2 || !digits(suffix) || next.text.len() < 2 || !digits(&next.text) {
+            return None;
+        }
+
+        let right_tracking = Self::edge_digit_spacing(next, 0)?;
+        let suffix_spacing = previous.terminal_digit_spacing();
+        let left_tracking = match Self::edge_digit_spacing(previous, previous.text.len() - 2)
+            .or_else(|| suffix_spacing.map(|(pair, _)| pair))
+        {
+            Some(gap) => gap,
+            // A preceding numeric token already establishes a boundary before this suffix.
+            // Without its glyph measurements, require zero explicit tracking on the left. ~keep
+            None if mixed_left && previous.char_spacing == 0.0 => right_tracking,
+            None => return None,
+        };
+        let tight_spacing = font_size / 32.0;
+        if left_tracking.abs() > tight_spacing || right_tracking.abs() > tight_spacing {
+            return None;
+        }
+        let trailing_tracking = suffix_spacing
+            .map(|(_, trailing)| trailing)
+            .or_else(|| Self::last_digit_tracking(previous))?;
+        let tracking = left_tracking.max(right_tracking).max(trailing_tracking);
+        let (left_start, left_end) = previous.ink_x_range()?;
+        let (right_start, right_end) = next.ink_x_range()?;
+        Some(left_start < left_end && right_start < right_end && right_start - left_end - tracking > font_size / 16.0)
+    }
+
+    fn edge_digit_spacing(span: &TextSpan, index: usize) -> Option<f32> {
+        let widths = span.glyph_widths()?;
+        if widths.len() != span.text.len() || span.char_x_offsets.len() != span.text.len() {
+            return None;
+        }
+        let left = span.char_x_offsets[index];
+        let right = span.char_x_offsets[index + 1];
+        let glyph_width = widths[index];
+        let within_span = left >= span.bbox.x - 0.5 && right <= span.bbox.x + span.bbox.width + 0.5;
+        (within_span && left < right && glyph_width.is_finite() && glyph_width > 0.0)
+            .then_some(right - left - glyph_width)
+    }
+
+    fn last_digit_tracking(span: &TextSpan) -> Option<f32> {
+        if span.char_spacing > 0.0 {
+            let glyph_widths = span.glyph_widths()?;
+            if glyph_widths.len() != span.text.len() || span.char_widths.len() != span.text.len() {
+                return None;
+            }
+            // Compare advances measured in page units, not the raw Tc in text space. ~keep
+            let tracking = span.char_widths.last()? - glyph_widths.last()?;
+            return tracking.is_finite().then_some(tracking.max(0.0));
+        }
+        Some(0.0)
     }
 
     /// Walk `input` and repair runs of Latin-1 Supplement characters
@@ -1922,6 +2012,131 @@ mod numeric_span_seam_tests {
             joined, "17 42",
             "the geometric join must emit a separator between the labels"
         );
+    }
+
+    fn placed_numeric_span(text: &str, x: f32, y: f32, tracking: f32, sequence: usize) -> TextSpan {
+        let count = text.chars().count();
+        let advance = 4.0 + tracking;
+        let mut span = TextSpan {
+            text: text.to_string(),
+            bbox: Rect::new(x, y, count as f32 * advance, 8.0),
+            font_size: 8.0,
+            char_spacing: tracking,
+            sequence,
+            mcid_scope: Some(crate::structure::McidScope::Page(0)),
+            char_x_offsets: (0..count).map(|index| x + index as f32 * advance).collect(),
+            char_widths: vec![advance; count],
+            ..Default::default()
+        };
+        span.set_ink_and_glyph_widths(Some((x, x + count as f32 * advance - tracking)), vec![4.0; count]);
+        span
+    }
+
+    #[test]
+    fn geometric_numeric_labels_use_internal_digit_spacing_for_offset_runs() {
+        let left = placed_numeric_span("17", 100.0, 500.0, 0.125, 3);
+        let right = placed_numeric_span("42", 108.875, 500.125, 0.125, 7);
+        assert!(!PdfDocument::should_insert_space(&left, &right));
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "17 42");
+    }
+
+    #[test]
+    fn geometric_numeric_labels_can_follow_a_spaced_numeric_suffix() {
+        let mut left = placed_numeric_span("03 17", 100.0, 500.125, 0.0, 9);
+        left.char_x_offsets.clear();
+        let right = placed_numeric_span("42", 120.75, 500.0, 0.125, 4);
+        assert!(!PdfDocument::should_insert_space(&left, &right));
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "03 17 42");
+    }
+
+    #[test]
+    fn merged_numeric_suffix_requires_two_unambiguous_measured_digit_anchors() {
+        let mut append = placed_numeric_span("17", 112.375, 500.0, 0.125, 4);
+        append.font_name = "F1".into();
+        append.set_terminal_digit_base_font("Measured-Font");
+        let mut left = placed_numeric_span("03 17", 100.0, 500.0, 0.125, 3);
+        left.font_name = "F1".into();
+        left.set_ink_x_range(Some((100.0, 120.5)));
+        left.keep_appended_terminal_digits(&append);
+        let mut right = placed_numeric_span("42", 121.25, 500.125, 0.125, 7);
+        right.font_name = "F1".into();
+
+        let glyph = |digit, x| crate::layout::TextChar {
+            char: digit,
+            origin_x: x,
+            origin_y: 500.0,
+            font_name: "Measured-Font".into(),
+            font_size: 8.0,
+            advance_width: 4.0,
+            matrix: Some([1.0, 0.0, 0.0, 1.0, x, 500.0]),
+            ..Default::default()
+        };
+        let observed = [
+            glyph('0', 100.0),
+            glyph('3', 104.125),
+            glyph('1', 112.375),
+            glyph('7', 116.5),
+        ];
+        let mut verified = left.clone();
+        PdfDocument::stamp_char_x_offsets_from_chars(&observed, std::slice::from_mut(&mut verified), false);
+        assert!(verified.glyph_widths().is_none());
+        assert_eq!(verified.terminal_digit_spacing(), Some((0.125, 0.125)));
+        assert_eq!(
+            PdfDocument::join_spans_with_tables(&[verified.clone(), right.clone()], &[]),
+            "03 17 42"
+        );
+
+        let mut ambiguous = observed.to_vec();
+        ambiguous.push(glyph('7', 116.5));
+        let mut other_font = observed.clone();
+        other_font[3].font_name = "Other-Font".into();
+        let mut nonfinite_size = observed.clone();
+        nonfinite_size[3].font_size = f32::NAN;
+        let mut reflected_axis = observed.clone();
+        reflected_axis[3].matrix.as_mut().unwrap()[0] = -1.0;
+        for raw in [
+            &observed[..3],
+            &ambiguous,
+            &other_font,
+            &nonfinite_size,
+            &reflected_axis,
+        ] {
+            let mut refused = left.clone();
+            PdfDocument::stamp_char_x_offsets_from_chars(raw, std::slice::from_mut(&mut refused), false);
+            assert!(refused.terminal_digit_spacing().is_none());
+            assert_eq!(
+                PdfDocument::join_spans_with_tables(&[refused, right.clone()], &[]),
+                "03 1742"
+            );
+        }
+        verified.bbox.y += 1.0;
+        assert!(verified.terminal_digit_spacing().is_none());
+    }
+
+    #[test]
+    fn geometric_numeric_labels_do_not_split_tracked_digit_continuations() {
+        let left = placed_numeric_span("17", 100.0, 500.0, 0.75, 9);
+        let right = placed_numeric_span("42", 109.75, 500.125, 0.75, 4);
+        assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), "1742");
+    }
+
+    #[test]
+    fn geometric_numeric_labels_do_not_split_number_fragments_with_ordinary_identity_or_token_boundaries() {
+        for (text, next, baseline, marked, expected) in [
+            ("17", 4, 500.125, false, "1742"),
+            ("17", 7, 500.125, true, "1742"),
+            ("3.17", 7, 500.125, false, "3.1742"),
+            ("A17", 7, 500.125, false, "A1742"),
+            ("17", 7, 501.0, false, "1742"),
+        ] {
+            let mut left = placed_numeric_span(text, 100.0, 500.0, 0.125, 3);
+            let mut right = placed_numeric_span("42", left.bbox.x + left.bbox.width + 0.625, baseline, 0.125, next);
+            if marked {
+                left.mcid = Some(8);
+                right.mcid = Some(9);
+            }
+            assert_eq!(PdfDocument::join_spans_with_tables(&[left, right], &[]), expected);
+        }
     }
 
     #[test]

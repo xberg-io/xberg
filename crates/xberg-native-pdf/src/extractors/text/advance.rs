@@ -1198,6 +1198,9 @@ impl<'doc> TextExtractor<'doc> {
             );
 
             self.trim_offset_after_last_glyph(&mut span, offset_in_box, offset_in_widths);
+            if let Some(font) = &buffer.cached_font {
+                span.set_terminal_digit_base_font(&font.base_font);
+            }
             let source = buffer.form_glyph_source.filter(|source| {
                 redrawn == 0
                     && !span.ligature_glyph

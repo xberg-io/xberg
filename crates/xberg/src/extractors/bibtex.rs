@@ -7,7 +7,7 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 #[cfg(feature = "office")]
-use crate::security::SecurityBudget;
+use crate::security::{SecurityBudget, SecurityError};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::{BibtexMetadata, FormatMetadata, Metadata, YearRange};
@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 #[cfg(feature = "office")]
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 #[cfg(feature = "office")]
-use biblatex::{Bibliography, ChunksExt};
+use biblatex::{Bibliography, ChunksExt, Field, RawBibliography, RawChunk};
 #[cfg_attr(alef, alef(skip))]
 /// BibTeX bibliography extractor.
 ///
@@ -146,13 +146,70 @@ fn append_bibliography_entry(
 }
 
 #[cfg(feature = "office")]
+fn charge_abbreviation_work(raw: &RawBibliography<'_>, budget: &mut SecurityBudget) -> Result<()> {
+    // Match biblatex's case-sensitive, last-definition-wins lookup. ~keep
+    let mut definitions = AHashMap::new();
+    for definition in &raw.abbreviations {
+        budget.step()?;
+        definitions.insert(definition.key.v, &definition.value.v);
+    }
+    // The dependency resolves abbreviations recursively even if the configured cap is higher. ~keep
+    let max_depth = budget.depth_limit().min(64);
+    for entry in &raw.entries {
+        budget.step()?;
+        for field in &entry.v.fields {
+            charge_field_expansion(&field.value.v, &definitions, 0, max_depth, budget)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "office")]
+fn charge_field_expansion(
+    field: &Field<'_>,
+    definitions: &AHashMap<&str, &Field<'_>>,
+    depth: usize,
+    max_depth: usize,
+    budget: &mut SecurityBudget,
+) -> Result<()> {
+    for chunk in field {
+        budget.step()?;
+        match chunk.v {
+            RawChunk::Normal(text) => budget.account_text(text.len())?,
+            RawChunk::Abbreviation(name) => {
+                // Missing definitions are non-recursive: biblatex handles built-ins and errors. ~keep
+                let Some(definition) = definitions.get(name) else {
+                    continue;
+                };
+                if depth == max_depth {
+                    return Err(SecurityError::NestingTooDeep {
+                        depth: depth + 1,
+                        max: max_depth,
+                    }
+                    .into());
+                }
+                charge_field_expansion(definition, definitions, depth + 1, max_depth, budget)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "office")]
 fn parse_bibliography(
     input: &str,
     builder: &mut InternalDocumentBuilder,
     budget: &mut SecurityBudget,
 ) -> Result<ParsedBibliography> {
+    let bibliography = match RawBibliography::parse(input) {
+        Ok(raw) => {
+            charge_abbreviation_work(&raw, budget)?;
+            Bibliography::from_raw(raw)
+        }
+        Err(error) => Err(error),
+    };
     let mut parsed = ParsedBibliography::default();
-    match Bibliography::parse(input) {
+    match bibliography {
         Ok(bibliography) => {
             for entry in bibliography.iter() {
                 budget.step()?;
@@ -311,6 +368,55 @@ impl InternalDocumentExtractor for BibtexExtractor {
 #[cfg(all(test, feature = "office"))]
 mod tests {
     use super::*;
+
+    const BIBTEX_WITH_ABBREVIATIONS: &[u8] = br#"@string{Venue = "Previous"}
+@string{Venue = "Annals"}
+@string{venue = Venue # " of Examples"}
+@article{reference,
+    title = {Paper},
+    journal = venue,
+    month = JAN
+}"#;
+
+    #[tokio::test]
+    async fn preserves_bibtex_abbreviation_lookup_and_builtin_months() {
+        let doc = BibtexExtractor::new()
+            .extract_content(
+                BIBTEX_WITH_ABBREVIATIONS,
+                "application/x-bibtex",
+                &ExtractionConfig::default(),
+            )
+            .await
+            .expect("ordinary abbreviations should resolve");
+        let entry = &doc.metadata.additional[crate::types::metadata_keys::ENTRIES][0];
+        assert_eq!(entry["journal"], "Annals of Examples");
+        assert_eq!(entry["month"], "January");
+    }
+
+    #[tokio::test]
+    async fn charges_bibtex_abbreviation_expansion_before_parsing() {
+        let config = ExtractionConfig {
+            security_limits: Some(crate::security::SecurityLimits {
+                max_iterations: 7,
+                ..crate::security::SecurityLimits::default()
+            }),
+            ..ExtractionConfig::default()
+        };
+        let error = BibtexExtractor::new()
+            .extract_content(BIBTEX_WITH_ABBREVIATIONS, "application/x-bibtex", &config)
+            .await
+            .expect_err("the work budget should stop abbreviation expansion");
+        let crate::XbergError::Security {
+            source: Some(source), ..
+        } = error
+        else {
+            panic!("expected a typed security error");
+        };
+        assert!(matches!(
+            source.downcast_ref::<crate::security::SecurityError>(),
+            Some(crate::security::SecurityError::TooManyIterations { count: 8, max: 7 })
+        ));
+    }
 
     #[tokio::test]
     async fn test_can_extract_bibtex_mime_types() {

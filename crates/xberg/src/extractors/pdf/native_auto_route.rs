@@ -15,7 +15,7 @@ use super::native_layout_readers_configured;
 ))]
 use super::native_routing::NativeOnlyLayoutInputs;
 use super::native_routing::{
-    NativePageSources, OcrRouteInputs, OcrRoutingState, adopt_mixed_run, restore_discarded_pages,
+    NativePageSources, OcrRouteInputs, OcrRoutingState, adopt_mixed_run, read_within_limit, restore_discarded_pages,
 };
 #[cfg(ocr_native)]
 use super::page_model::MixedOcrPages;
@@ -31,6 +31,7 @@ use super::{
 };
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::pdf::native::added_page_work::AddedPageRead;
 use crate::types::ExtractionMethod;
 
 struct AutoGate {
@@ -66,6 +67,23 @@ pub(super) async fn route_auto_fallback(
     scope: GateScope,
     no_text: &[u32],
 ) -> Result<(String, ExtractionMethod)> {
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    let flagged = [
+        &route.outlined_ocr_pages.sparse_body[..],
+        &route.outlined_ocr_pages.margin_only,
+        &route.outlined_ocr_pages.long_hidden_layer,
+        &route.outlined_ocr_pages.covered_layer,
+    ]
+    .concat();
+    // Only an added page started this run, so a page whose table lost a glyph stays unread, as without that page. ~keep
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    if scope == GateScope::ProsePictures
+        && flagged
+            .iter()
+            .all(|page| route.outlined_ocr_pages.uncovered.contains(page))
+    {
+        route.tables = &[];
+    }
     let (decision, thresholds) = independent_gate_decision(route, &native_text, scope);
     #[cfg(ocr_native)]
     let mut hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
@@ -106,7 +124,21 @@ pub(super) async fn route_auto_fallback(
                 let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &pages).await?;
                 hidden_layers.reads.extend(probe);
             }
-            run_selected_pages_fallback(route, routing, native_text, pages, &gate).await?
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            let (layer, stopped_before) = (
+                (!route.outlined_ocr_pages.uncovered.is_empty()).then(|| native_text.clone()),
+                route.outlined_ocr_pages.stopped.len(),
+            );
+            let routed = run_selected_pages_fallback(route, routing, native_text, pages, &gate).await?;
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            if let Some(layer) = layer {
+                let native: Vec<u32> = scanned_pages(route)
+                    .filter(|page| !route.outlined_ocr_pages.stopped[stopped_before..].contains(page))
+                    .collect();
+                let probe = probe_hidden_layers(route, &layer, &hidden_layers.judged, &native).await?;
+                hidden_layers.reads.extend(probe);
+            }
+            routed
         }
         #[cfg(not(ocr_native))]
         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
@@ -117,6 +149,16 @@ pub(super) async fn route_auto_fallback(
             (native_text, ExtractionMethod::Native)
         }
     };
+    // The flagged pages are the only reason for this route: without them no layer is probed. ~keep
+    #[cfg(ocr_native)]
+    if scope == GateScope::ProsePictures
+        && !flagged.is_empty()
+        && flagged
+            .iter()
+            .all(|page| route.outlined_ocr_pages.stopped.contains(page))
+    {
+        hidden_layers.reads = HiddenLayerReads::default();
+    }
     #[cfg(ocr_native)]
     let routed = put_hidden_layer_reads(route.boundaries, routing, routed, hidden_layers.reads);
     #[cfg(ocr_native)]
@@ -225,8 +267,12 @@ async fn evaluate_auto_gate(
     outline
         .band_kept
         .retain(|page| !outline.visible_margin_layers.contains_key(page) || !script.refused_layer_pages.contains(page));
-    flag_table_marker_pages(route, &mut decision);
-    flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
+    // Without the page count the document is read page by page, even when every page is read: only that read can
+    // leave out an added page, and has the typed text to put back into one read without its native glyphs. ~keep
+    let page_count = route.pdf_metadata.pdf_specific.page_count;
+    let page_count = page_count.filter(|_| route.outlined_ocr_pages.uncovered.is_empty());
+    flag_table_marker_pages(route, &mut decision, page_count);
+    flag_no_text_pages(&mut decision, no_text, page_count);
     #[cfg(ocr_native)]
     script
         .picture_candidates
@@ -262,7 +308,11 @@ async fn evaluate_auto_gate(
 /// Adds the pages whose native table cell holds a lost-glyph marker to the pages to read. A table
 /// cell missing a digit or a sign is text the page prints and the native table cannot show, at any
 /// column and under any header, so the page's read can recover it. ~keep
-fn flag_table_marker_pages(route: &OcrRouteInputs<'_>, decision: &mut ocr::OcrFallbackDecision) {
+fn flag_table_marker_pages(
+    route: &OcrRouteInputs<'_>,
+    decision: &mut ocr::OcrFallbackDecision,
+    page_count: Option<u32>,
+) {
     let mut pages: Vec<u32> = route
         .tables
         .iter()
@@ -279,12 +329,7 @@ fn flag_table_marker_pages(route: &OcrRouteInputs<'_>, decision: &mut ocr::OcrFa
     pages.sort_unstable();
     pages.dedup();
     let has_boundaries = route.boundaries.is_some_and(|boundaries| !boundaries.is_empty());
-    ocr::apply_flagged_pages(
-        decision,
-        &pages,
-        has_boundaries,
-        route.pdf_metadata.pdf_specific.page_count,
-    );
+    ocr::apply_flagged_pages(decision, &pages, has_boundaries, page_count);
 }
 
 /// Adds the pages whose layer holds no text to the pages to read. A failure of the whole document
@@ -500,6 +545,12 @@ fn apply_outlined_pages(
     misread: &[u32],
     has_boundaries: bool,
 ) {
+    // A page that already fails is read today with its native glyphs, and stays read that way. ~keep
+    let already_read = |page: &u32| decision.whole_doc_failure || decision.failing_pages.contains(page);
+    let dropped: Vec<u32> = outlined.uncovered.iter().copied().filter(already_read).collect();
+    outlined.uncovered.retain(|page| !dropped.contains(page));
+    outlined.textless.retain(|page| !dropped.contains(page));
+    outlined.margin_only.retain(|page| !dropped.contains(page));
     let margin_only = std::mem::take(&mut outlined.margin_only);
     let covered = outlined.covered_layer.clone();
     // A page that already fails, such as one with garbled text or an invented font mapping, keeps the
@@ -871,6 +922,7 @@ async fn targeted_script_retry(
     );
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
     let band_kept = &route.outlined_ocr_pages.band_kept;
+    let textless = &route.outlined_ocr_pages.textless;
     let partial_script_drop = !dropped_pages.is_empty();
     match boundaries {
         Some(bounds) if partial_script_drop => Some(
@@ -892,6 +944,7 @@ async fn targeted_script_retry(
                     preserve_native: outlined_ocr_pages,
                     native_script: &gate.native_script_pages,
                     band_kept,
+                    textless,
                     visible_margin_layers: Some(&route.outlined_ocr_pages.visible_margin_layers),
                     refused_layer: &gate.refused_layer_pages,
                 },
@@ -1097,7 +1150,7 @@ fn discard_whole_read(
 }
 
 async fn run_selected_pages_fallback(
-    route: &OcrRouteInputs<'_>,
+    route: &mut OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
     native_text: String,
     pages: Vec<u32>,
@@ -1112,16 +1165,35 @@ async fn run_selected_pages_fallback(
 }
 
 async fn run_selected_pages(
-    route: &OcrRouteInputs<'_>,
+    route: &mut OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
     native_text: String,
     (bounds, pages): (&[crate::types::PageBoundary], &[u32]),
     gate: &AutoGate,
 ) -> Result<(String, ExtractionMethod)> {
-    match run_targeted_pages_ocr(route, gate, &native_text, bounds, pages).await {
+    let work = route.config.runtime.added_page_work.clone();
+    let limited = work.map(|work| work.read(&route.outlined_ocr_pages.uncovered));
+    let run = run_targeted_pages_ocr(route, gate, &native_text, bounds, pages);
+    // The checks of the other routes leave these pages native, so only their read gives way to the limit. ~keep
+    let added = &route.outlined_ocr_pages.uncovered;
+    let run = if pages.iter().all(|page| added.contains(page)) {
+        let Some(run) = read_within_limit(route.config, routing, pages.len(), run).await else {
+            return Ok((native_text, ExtractionMethod::Native));
+        };
+        run
+    } else {
+        run.await
+    };
+    let stopped = limited.map(AddedPageRead::stopped).unwrap_or_default();
+    route.outlined_ocr_pages.leave_out(&stopped);
+    let pages: Vec<u32> = pages.iter().copied().filter(|page| !stopped.contains(page)).collect();
+    if pages.is_empty() && !matches!(run, Err(crate::XbergError::Cancelled)) {
+        return Ok((native_text, ExtractionMethod::Native));
+    }
+    match run {
         Ok(mixed_run) => Ok(adopt_mixed_run(routing, mixed_run)),
         Err(e @ crate::XbergError::Cancelled) => Err(e),
-        Err(e) => selected_pages_failed(routing, native_text, bounds, pages, e),
+        Err(e) => selected_pages_failed(routing, native_text, bounds, &pages, e),
     }
 }
 
@@ -1136,6 +1208,7 @@ async fn run_targeted_pages_ocr(
         (route.content, route.config, route.layout_pages, route.pdf_metadata);
     let outlined_ocr_pages = &route.outlined_ocr_pages.sparse_body;
     let band_kept = &route.outlined_ocr_pages.band_kept;
+    let textless = &route.outlined_ocr_pages.textless;
     let fabricated_text_pages = pdf_metadata
         .pdf_specific
         .fabricated_text_pages
@@ -1175,6 +1248,7 @@ async fn run_targeted_pages_ocr(
                 preserve_native: outlined_ocr_pages,
                 native_script: &gate.native_script_pages,
                 band_kept,
+                textless,
                 visible_margin_layers: Some(&route.outlined_ocr_pages.visible_margin_layers),
                 refused_layer: &gate.refused_layer_pages,
             },
@@ -1194,6 +1268,7 @@ async fn run_targeted_pages_ocr(
             preserve_native: outlined_ocr_pages,
             native_script: &gate.native_script_pages,
             band_kept,
+            textless,
             visible_margin_layers: Some(&route.outlined_ocr_pages.visible_margin_layers),
             refused_layer: &gate.refused_layer_pages,
         },
@@ -1274,21 +1349,20 @@ fn hidden_layer_probe_layout<'a>(route: &'a OcrRouteInputs<'_>) -> ocr::HiddenLa
 }
 
 #[cfg(ocr_native)]
+fn scanned_pages<'a>(route: &'a OcrRouteInputs<'_>) -> impl Iterator<Item = u32> + 'a {
+    let pages = route.pdf_metadata.pdf_specific.scanned_pages.as_deref();
+    pages.unwrap_or(&[]).iter().copied()
+}
+
+#[cfg(ocr_native)]
 async fn probe_hidden_layers(
     route: &OcrRouteInputs<'_>,
     native_text: &str,
     judged: &[u32],
     already_read: &[u32],
 ) -> Result<HiddenLayerReads> {
-    let (content, config, pdf_metadata, boundaries) =
-        (route.content, route.config, route.pdf_metadata, route.boundaries);
-    let scanned: Vec<u32> = pdf_metadata
-        .pdf_specific
-        .scanned_pages
-        .as_deref()
-        .unwrap_or(&[])
-        .iter()
-        .copied()
+    let (content, config, boundaries) = (route.content, route.config, route.boundaries);
+    let scanned: Vec<u32> = scanned_pages(route)
         .filter(|page| !judged.contains(page) && !already_read.contains(page))
         .collect();
     let probe = ocr::probe_incomplete_hidden_layers(
@@ -1418,6 +1492,10 @@ async fn judge_hidden_layers_first(
     judged.sort_unstable();
     judged.dedup();
     judged.retain(|&page| !gate_reads_page(decision, page));
+    let added = &route.outlined_ocr_pages.uncovered;
+    let added: Vec<u32> = judged.iter().copied().filter(|page| added.contains(page)).collect();
+    let work = route.config.runtime.added_page_work.clone();
+    let limited = work.map(|work| work.read(&added));
     let probe = ocr::probe_incomplete_hidden_layers(
         native_text,
         route.boundaries.unwrap_or(&[]),
@@ -1428,7 +1506,10 @@ async fn judge_hidden_layers_first(
         hidden_layer_probe_layout(route),
     )
     .await?;
-    let reads = if let Some(run) = probe {
+    let stopped = limited.map(AddedPageRead::stopped).unwrap_or_default();
+    route.outlined_ocr_pages.leave_out(&stopped);
+    judged.retain(|page| !stopped.contains(page));
+    let reads = if let Some(run) = probe.filter(|_| !judged.is_empty()) {
         #[cfg(feature = "layout-detection")]
         let mut run = run;
         #[cfg(feature = "layout-detection")]
@@ -1483,8 +1564,13 @@ async fn read_picture_pages(
 ) -> Result<(String, ExtractionMethod)> {
     let (content, config, boundaries) = (route.content, route.config, route.boundaries);
     let (mut text, mut method) = routed;
+    let stopped = &route.outlined_ocr_pages.stopped;
+    let candidates = gate.picture_candidates.iter().copied();
+    let candidates: Vec<u32> = candidates
+        .filter(|page| !gate.failing_pages.contains(page) || stopped.contains(page))
+        .collect();
     if method != ExtractionMethod::Ocr
-        && !gate.picture_candidates.is_empty()
+        && !candidates.is_empty()
         && let Some(bounds) = boundaries
     {
         let current_bounds = routing.results_map.as_ref().map_or_else(
@@ -1495,7 +1581,7 @@ async fn read_picture_pages(
             content,
             &text,
             &current_bounds,
-            &gate.picture_candidates,
+            &candidates,
             routing.results_map.as_ref(),
             config,
         )
@@ -1636,6 +1722,30 @@ mod outlined_pages_tests {
         let mut pages = decision(vec![1], false);
         flag_no_text_pages(&mut pages, &[2], Some(4));
         assert_eq!(pages.failing_pages, vec![1, 2]);
+    }
+
+    #[test]
+    fn a_page_that_already_fails_leaves_the_lists_of_uncovered_marks() {
+        // Pages 2 and 4 already fail, or the whole document does. Pages 4 and 5 hold only margin text. ~keep
+        for (failing, whole_doc_failure, added, sparse_body, band_kept) in [
+            (vec![], true, vec![], vec![], vec![]),
+            (vec![2, 4], false, vec![3, 5], vec![3], vec![5]),
+        ] {
+            let mut outlined = OutlinedPages {
+                uncovered: vec![2, 3, 4, 5],
+                textless: vec![2, 3, 4, 5],
+                ..pages(&[2, 3], &[4, 5])
+            };
+            let mut decision = decision(failing, whole_doc_failure);
+            let mut native_script = vec![4];
+            apply_outlined_pages(&mut outlined, &mut decision, &mut native_script, &[], true);
+            let case = format!("whole document {whole_doc_failure}");
+            assert_eq!(outlined.uncovered, added, "{case}");
+            assert_eq!(outlined.textless, added, "{case}");
+            assert_eq!(outlined.sparse_body, sparse_body, "{case}");
+            assert_eq!(outlined.band_kept, band_kept, "{case}");
+            assert_eq!(native_script, vec![4], "{case}: page 4 keeps the script rule");
+        }
     }
 
     #[test]

@@ -16,6 +16,29 @@ fn detection(class_name: TatrClass, bbox: [f32; 4]) -> TatrDetection {
 }
 
 pub(crate) fn recognized_fixture(header_rows: usize, span: Option<[f32; 4]>) -> OcrTableFixture {
+    fixture(header_rows, span, None)
+}
+
+pub(crate) fn recognized_fixture_with_partial_cell() -> OcrTableFixture {
+    fixture(0, None, Some("Later"))
+}
+
+pub(crate) fn recognized_fixture_with_rejected_region() -> OcrTableFixture {
+    let mut fixture = recognized_fixture(0, None);
+    let TableRegionOutcome::FallbackText(region) = table_region_outcome(
+        &[],
+        &[&fixture.elements[0]],
+        (0.0, 0.0),
+        &tatr::TableStructure::default(),
+        false,
+    ) else {
+        panic!("invalid table grid must retain real rejected-region text");
+    };
+    fixture.outcome.unrecognized_table_text.push(region);
+    fixture
+}
+
+fn fixture(header_rows: usize, span: Option<[f32; 4]>, next_line: Option<&str>) -> OcrTableFixture {
     let result = TatrResult {
         rows: (0..3)
             .map(|row| detection(TatrClass::Row, [0.0, row as f32 * 20.0, 100.0, (row + 1) as f32 * 20.0]))
@@ -35,7 +58,7 @@ pub(crate) fn recognized_fixture(header_rows: usize, span: Option<[f32; 4]>) -> 
         table_bbox: Some([0.0, 0.0, 100.0, 60.0]),
     };
     let (grid, structure) = build_cell_grid_with_structure(&result, result.table_bbox);
-    let elements = ["North", "Region", "A", "B", "C", "D"]
+    let mut elements = ["North", "Region", "A", "B", "C", "D"]
         .into_iter()
         .enumerate()
         .map(|(index, text)| {
@@ -52,9 +75,24 @@ pub(crate) fn recognized_fixture(header_rows: usize, span: Option<[f32; 4]>) -> 
             .with_level(OcrElementLevel::Word)
         })
         .collect::<Vec<_>>();
+    if let Some(text) = next_line {
+        elements.push(
+            OcrElement::new(
+                text,
+                OcrBoundingGeometry::Rectangle {
+                    left: 70,
+                    top: 36,
+                    width: 20,
+                    height: 3,
+                },
+                OcrConfidence::from_tesseract(99.0),
+            )
+            .with_level(OcrElementLevel::Word),
+        );
+    }
     let references = elements.iter().collect::<Vec<_>>();
-    let TableRegionOutcome::Recognized(cells, markdown, grid) =
-        table_region_outcome(&grid, &references, 10.0, 20.0, &structure)
+    let TableRegionOutcome::Recognized(cells, markdown, grid, word_rows) =
+        table_region_outcome(&grid, &references, (10.0, 20.0), &structure, true)
     else {
         panic!("populated real post-inference OCR table must be recognized");
     };
@@ -66,6 +104,7 @@ pub(crate) fn recognized_fixture(header_rows: usize, span: Option<[f32; 4]>) -> 
                 markdown,
             }],
             grids: vec![grid],
+            word_rows: vec![word_rows],
             unrecognized_table_text: vec![],
         },
         elements,

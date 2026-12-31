@@ -8,6 +8,7 @@
 use crate::layout::models::tatr::{self, TatrModel};
 use crate::layout::types::{BBox, DetectionResult, LayoutClass, LayoutDetection, RecognizedTable};
 use crate::types::internal::table_grid::TableGridSidecar;
+use crate::types::tables::LayoutOcrWord;
 use crate::types::{BoundingBox, GridCell, OcrElement, OcrElementLevel, Table, TableGrid};
 
 #[cfg(all(test, feature = "ocr"))]
@@ -29,9 +30,18 @@ const MIN_CELL_ELEMENT_IOW: f32 = 0.2;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct RecognizedTablesOutcome {
     pub(crate) tables: Vec<RecognizedTable>,
-    pub(crate) unrecognized_table_text: Vec<String>,
+    pub(crate) unrecognized_table_text: Vec<RejectedTableRegion>,
     /// Index-aligned with tables; cell boxes use the same top-left page-image pixels. ~keep
     pub(crate) grids: Vec<Option<TableGrid>>,
+    /// OCR words that each recognized table prints, grouped by the original physical row.
+    pub(crate) word_rows: Vec<Vec<Vec<LayoutOcrWord>>>,
+}
+
+/// Reading-order fallback with the source OCR element indices grouped by visual line.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RejectedTableRegion {
+    pub(crate) text: String,
+    pub(crate) element_lines: Vec<Vec<usize>>,
 }
 
 impl RecognizedTablesOutcome {
@@ -79,6 +89,7 @@ pub(crate) fn recognize_page_tables_with_fallback(
     detection: &DetectionResult,
     elements: &[OcrElement],
     tatr_model: &mut TatrModel,
+    retain_word_rows: bool,
 ) -> RecognizedTablesOutcome {
     let mut outcome = RecognizedTablesOutcome::default();
 
@@ -87,16 +98,24 @@ pub(crate) fn recognize_page_tables_with_fallback(
             continue;
         }
 
-        match recognize_single_table(page_image, &det.bbox, elements, tatr_model) {
-            TableRegionOutcome::Recognized(cells, markdown, grid) => {
+        let selected = select_table_elements(elements, &det.bbox);
+        let table_elements: Vec<_> = selected.iter().map(|&index| &elements[index]).collect();
+        match recognize_single_table(page_image, &det.bbox, &table_elements, tatr_model, retain_word_rows) {
+            TableRegionOutcome::Recognized(cells, markdown, grid, word_rows) => {
                 outcome.tables.push(RecognizedTable {
                     detection_bbox: det.bbox,
                     cells,
                     markdown,
                 });
                 outcome.grids.push(grid);
+                outcome.word_rows.push(word_rows);
             }
-            TableRegionOutcome::FallbackText(text) => outcome.unrecognized_table_text.push(text),
+            TableRegionOutcome::FallbackText(mut region) => {
+                for index in region.element_lines.iter_mut().flatten() {
+                    *index = selected[*index];
+                }
+                outcome.unrecognized_table_text.push(region);
+            }
             TableRegionOutcome::Empty => {}
         }
     }
@@ -108,10 +127,10 @@ pub(crate) fn recognize_page_tables_with_fallback(
 #[derive(Debug, Clone, PartialEq)]
 enum TableRegionOutcome {
     /// TATR reconstructed dense text, its transcript, and validated private grid metadata.
-    Recognized(Vec<Vec<String>>, String, Option<TableGrid>),
+    Recognized(Vec<Vec<String>>, String, Option<TableGrid>, Vec<Vec<LayoutOcrWord>>),
     /// TATR could not reconstruct the region's structure, but OCR found text inside it. Carries
     /// that text in reading order so it is not silently discarded (xberg-io/xberg#1622).
-    FallbackText(String),
+    FallbackText(RejectedTableRegion),
     /// Nothing recoverable: an empty crop, or a region with no matching OCR text at all (e.g. a
     /// genuinely blank or non-textual region misclassified as a table).
     Empty,
@@ -120,11 +139,12 @@ enum TableRegionOutcome {
 /// Build the [`TableRegionOutcome`] for elements that failed structural recognition: reading-order
 /// text when there is any, otherwise [`TableRegionOutcome::Empty`].
 fn fallback_table_outcome(table_elements: &[&OcrElement]) -> TableRegionOutcome {
-    let text = reading_order_text(table_elements);
+    let element_lines = reading_order_lines(table_elements);
+    let text = join_reading_order_lines(table_elements, &element_lines);
     if text.is_empty() {
         TableRegionOutcome::Empty
     } else {
-        TableRegionOutcome::FallbackText(text)
+        TableRegionOutcome::FallbackText(RejectedTableRegion { text, element_lines })
     }
 }
 
@@ -137,23 +157,28 @@ const SAME_LINE_CENTER_HEIGHT_RATIO: f32 = 0.5;
 /// Word boxes are tight around their glyphs, so words on one baseline have different vertical
 /// centres and cannot be ordered by centre alone.
 fn reading_order_text(elements: &[&OcrElement]) -> String {
+    join_reading_order_lines(elements, &reading_order_lines(elements))
+}
+
+fn reading_order_lines(elements: &[&OcrElement]) -> Vec<Vec<usize>> {
     let mut heights: Vec<u32> = elements.iter().map(|element| element.geometry.to_aabb().3).collect();
     heights.sort_unstable();
     let Some(&median_height) = heights.get(heights.len() / 2) else {
-        return String::new();
+        return Vec::new();
     };
     let line_gap = median_height as f32 * SAME_LINE_CENTER_HEIGHT_RATIO;
 
-    let mut ordered: Vec<(f32, f32, &OcrElement)> = elements
+    let mut ordered: Vec<(f32, f32, usize)> = elements
         .iter()
-        .map(|&element| {
+        .enumerate()
+        .map(|(index, &element)| {
             let (center_x, center_y) = element_center_f32(element);
-            (center_x, center_y, element)
+            (center_x, center_y, index)
         })
         .collect();
     ordered.sort_by(|left, right| left.1.total_cmp(&right.1).then_with(|| left.0.total_cmp(&right.0)));
 
-    let mut lines: Vec<Vec<(f32, f32, &OcrElement)>> = Vec::new();
+    let mut lines: Vec<Vec<(f32, f32, usize)>> = Vec::new();
     for item in ordered {
         match lines.last_mut() {
             Some(line)
@@ -169,9 +194,16 @@ fn reading_order_text(elements: &[&OcrElement]) -> String {
     }
 
     lines
+        .into_iter()
+        .map(|line| line.into_iter().map(|(_, _, index)| index).collect())
+        .collect()
+}
+
+fn join_reading_order_lines(elements: &[&OcrElement], lines: &[Vec<usize>]) -> String {
+    lines
         .iter()
         .flatten()
-        .map(|(_, _, element)| element.text.trim())
+        .map(|&index| elements[index].text.trim())
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -181,18 +213,17 @@ fn reading_order_text(elements: &[&OcrElement]) -> String {
 fn recognize_single_table(
     page_image: &image::RgbImage,
     table_bbox: &BBox,
-    elements: &[OcrElement],
+    table_elements: &[&OcrElement],
     tatr_model: &mut TatrModel,
+    retain_word_rows: bool,
 ) -> TableRegionOutcome {
     let crop_x = table_bbox.x1.max(0.0) as u32;
     let crop_y = table_bbox.y1.max(0.0) as u32;
     let crop_w = (table_bbox.width() as u32).min(page_image.width().saturating_sub(crop_x));
     let crop_h = (table_bbox.height() as u32).min(page_image.height().saturating_sub(crop_y));
 
-    let table_elements = select_table_elements(elements, table_bbox);
-
     if crop_w == 0 || crop_h == 0 {
-        return fallback_table_outcome(&table_elements);
+        return fallback_table_outcome(table_elements);
     }
 
     let cropped = image::imageops::crop_imm(page_image, crop_x, crop_y, crop_w, crop_h).to_image();
@@ -201,21 +232,27 @@ fn recognize_single_table(
         Ok(r) => r,
         Err(e) => {
             tracing::warn!("TATR inference failed: {e}");
-            return fallback_table_outcome(&table_elements);
+            return fallback_table_outcome(table_elements);
         }
     };
 
     if tatr_result.rows.is_empty() || tatr_result.columns.is_empty() {
-        return fallback_table_outcome(&table_elements);
+        return fallback_table_outcome(table_elements);
     }
 
     let crop_table_bbox = effective_table_bbox(tatr_result.table_bbox, crop_w as f32, crop_h as f32);
     let (cell_grid, structure) = tatr::build_cell_grid_with_structure(&tatr_result, Some(crop_table_bbox));
     if cell_grid.is_empty() || cell_grid[0].is_empty() {
-        return fallback_table_outcome(&table_elements);
+        return fallback_table_outcome(table_elements);
     }
 
-    table_region_outcome(&cell_grid, &table_elements, crop_x as f32, crop_y as f32, &structure)
+    table_region_outcome(
+        &cell_grid,
+        table_elements,
+        (crop_x as f32, crop_y as f32),
+        &structure,
+        retain_word_rows,
+    )
 }
 
 /// Validate the reconstructed cell grid and either build the markdown table or fall back to the
@@ -224,9 +261,9 @@ fn recognize_single_table(
 fn table_region_outcome(
     cell_grid: &[Vec<tatr::CellBBox>],
     table_elements: &[&OcrElement],
-    offset_x: f32,
-    offset_y: f32,
+    offset: (f32, f32),
     structure: &tatr::TableStructure,
+    retain_word_rows: bool,
 ) -> TableRegionOutcome {
     // A geometrically valid grid says nothing about whether any OCR text reached it. When
     // `select_table_elements` discarded every element -- its `MIN_CELL_ELEMENT_IOW` test is against
@@ -246,9 +283,15 @@ fn table_region_outcome(
         return fallback_table_outcome(table_elements);
     }
 
-    let (cells, markdown) = build_markdown_table(cell_grid, table_elements, offset_x, offset_y, structure);
-    let grid = structure_grid(&cells, cell_grid, (offset_x, offset_y), structure);
-    TableRegionOutcome::Recognized(cells, markdown, grid)
+    let assigned = assign_elements_to_best_cells(cell_grid, table_elements, offset.0, offset.1, cell_grid[0].len());
+    let (cells, markdown) = render_assigned_cells(&assigned, structure);
+    let grid = structure_grid(&cells, cell_grid, offset, structure);
+    let word_rows = if retain_word_rows && grid.is_some() {
+        printed_word_rows(cell_grid, &assigned, offset.1)
+    } else {
+        Vec::new()
+    };
+    TableRegionOutcome::Recognized(cells, markdown, grid, word_rows)
 }
 
 /// Choose the crop-local bounding box used to widen table columns to the
@@ -263,26 +306,26 @@ fn effective_table_bbox(tatr_table_bbox: Option<[f32; 4]>, crop_w: f32, crop_h: 
     tatr_table_bbox.unwrap_or([0.0, 0.0, crop_w, crop_h])
 }
 
-fn select_table_elements<'a>(elements: &'a [OcrElement], table_bbox: &BBox) -> Vec<&'a OcrElement> {
+fn select_table_elements(elements: &[OcrElement], table_bbox: &BBox) -> Vec<usize> {
     let mut words = Vec::new();
     let mut lines = Vec::new();
     let mut blocks = Vec::new();
 
-    for element in elements {
+    for (index, element) in elements.iter().enumerate() {
         if element.text.trim().is_empty() || element_bbox_iow(element, table_bbox) < MIN_CELL_ELEMENT_IOW {
             continue;
         }
 
         match element.level {
-            OcrElementLevel::Word => words.push(element),
-            OcrElementLevel::Line => lines.push(element),
+            OcrElementLevel::Word => words.push(index),
+            OcrElementLevel::Line => lines.push(index),
             // Block is a legitimate fallback: some backends only emit block-level
             // geometry. Previously it was dropped outright, so a table region
             // whose OCR output has no Word/Line elements produced an empty grid
             // instead of falling back further (xberg-io/xberg#193). Page-level
             // elements remain excluded — they span the whole page and cannot be
             // usefully assigned to a single cell.
-            OcrElementLevel::Block => blocks.push(element),
+            OcrElementLevel::Block => blocks.push(index),
             OcrElementLevel::Page => {}
         }
     }
@@ -300,6 +343,7 @@ fn select_table_elements<'a>(elements: &'a [OcrElement], table_bbox: &BBox) -> V
 ///
 /// Cell bboxes from TATR are in cropped-image coordinates.
 /// OCR elements are in page coordinates. `offset_x/y` translates between them.
+#[cfg(test)]
 fn build_markdown_table(
     cell_grid: &[Vec<tatr::CellBBox>],
     elements: &[&OcrElement],
@@ -307,19 +351,24 @@ fn build_markdown_table(
     offset_y: f32,
     structure: &tatr::TableStructure,
 ) -> (Vec<Vec<String>>, String) {
-    if cell_grid.is_empty() {
+    let Some(row) = cell_grid.first() else {
         return (Vec::new(), String::new());
-    }
+    };
+    let assigned = assign_elements_to_best_cells(cell_grid, elements, offset_x, offset_y, row.len());
+    render_assigned_cells(&assigned, structure)
+}
 
-    let num_cols = cell_grid[0].len();
-
+fn render_assigned_cells(
+    assigned: &CellAssignments<'_>,
+    structure: &tatr::TableStructure,
+) -> (Vec<Vec<String>>, String) {
+    let num_cols = assigned.first().map_or(0, Vec::len);
     if num_cols == 0 {
         return (Vec::new(), String::new());
     }
 
-    let assigned = assign_elements_to_best_cells(cell_grid, elements, offset_x, offset_y, num_cols);
     let mut grid: Vec<Vec<String>> = Vec::with_capacity(assigned.len());
-    for row in &assigned {
+    for row in assigned {
         let mut grid_row = vec![String::new(); num_cols];
         for (column, cell_elements) in row.iter().enumerate() {
             grid_row[column] = reading_order_text(cell_elements);
@@ -362,6 +411,59 @@ fn build_markdown_table(
     (grid, md)
 }
 
+/// Preserve the actual word assignments used for the cell text, before spans move the cell text.
+fn printed_word_rows(
+    cell_grid: &[Vec<tatr::CellBBox>],
+    assigned: &CellAssignments<'_>,
+    y_offset: f32,
+) -> Vec<Vec<LayoutOcrWord>> {
+    cell_grid
+        .iter()
+        .zip(assigned)
+        .map(|(cells, assigned)| {
+            let top = cells
+                .iter()
+                .map(|cell| cell.y1 + y_offset)
+                .fold(f32::INFINITY, f32::min);
+            let bottom = cells
+                .iter()
+                .map(|cell| cell.y2 + y_offset)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let Some(mut words) = assigned
+                .iter()
+                .flatten()
+                .map(|element| {
+                    let text = element.text.trim();
+                    let (left, top, width, height) = element.geometry.to_aabb();
+                    (element.level == OcrElementLevel::Word
+                        && width > 0
+                        && height > 0
+                        && text.split_whitespace().count() == 1)
+                        .then(|| LayoutOcrWord {
+                            text: text.into(),
+                            bounds: BoundingBox {
+                                x0: f64::from(left),
+                                y0: f64::from(top),
+                                x1: f64::from(left) + f64::from(width),
+                                y1: f64::from(top) + f64::from(height),
+                            },
+                        })
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Vec::new();
+            };
+            let (top, bottom) = (f64::from(top), f64::from(bottom));
+            words.retain(|word| (top..=bottom).contains(&f64::midpoint(word.bounds.y0, word.bounds.y1)));
+            words.sort_by(|left, right| {
+                f64::midpoint(left.bounds.x0, left.bounds.x1)
+                    .total_cmp(&f64::midpoint(right.bounds.x0, right.bounds.x1))
+            });
+            words
+        })
+        .collect()
+}
+
 /// Merge each TATR spanning-cell region into its top-left grid cell and blank
 /// the rest of the covered cells.
 ///
@@ -401,7 +503,9 @@ fn structure_grid(
     let mut cells = Vec::new();
     for (row, columns) in plan.iter().enumerate() {
         for (col, span) in columns.iter().enumerate() {
-            let Some((height, width)) = *span else { continue };
+            let Some((height, width)) = *span else {
+                continue;
+            };
             let first = boxes.get(row)?.get(col)?;
             let last = boxes.get(row + height - 1)?.get(col + width - 1)?;
             cells.push(GridCell {
@@ -665,7 +769,10 @@ mod tests {
         ];
 
         let selected = select_table_elements(&elements, &table_bbox);
-        let selected_text = selected.iter().map(|element| element.text.as_str()).collect::<Vec<_>>();
+        let selected_text = selected
+            .iter()
+            .map(|&index| elements[index].text.as_str())
+            .collect::<Vec<_>>();
 
         assert_eq!(selected_text, vec!["first", "second"]);
     }
@@ -676,7 +783,10 @@ mod tests {
         let elements = [line("line text", 10, 10, 80, 10), word("outside", 150, 10, 20, 10)];
 
         let selected = select_table_elements(&elements, &table_bbox);
-        let selected_text = selected.iter().map(|element| element.text.as_str()).collect::<Vec<_>>();
+        let selected_text = selected
+            .iter()
+            .map(|&index| elements[index].text.as_str())
+            .collect::<Vec<_>>();
 
         assert_eq!(selected_text, vec!["line text"]);
     }
@@ -688,7 +798,10 @@ mod tests {
         let elements = [block, word("outside", 150, 10, 20, 10)];
 
         let selected = select_table_elements(&elements, &table_bbox);
-        let selected_text = selected.iter().map(|element| element.text.as_str()).collect::<Vec<_>>();
+        let selected_text = selected
+            .iter()
+            .map(|&index| elements[index].text.as_str())
+            .collect::<Vec<_>>();
 
         assert_eq!(
             selected_text,
@@ -903,11 +1016,14 @@ mod tests {
         let elements = [word("recovered", 10, 5, 30, 10), word("text", 50, 5, 20, 10)];
         let element_refs = elements.iter().collect::<Vec<_>>();
 
-        let outcome = table_region_outcome(&grid, &element_refs, 0.0, 0.0, &no_structure());
+        let outcome = table_region_outcome(&grid, &element_refs, (0.0, 0.0), &no_structure(), false);
 
         assert_eq!(
             outcome,
-            TableRegionOutcome::FallbackText("recovered text".to_string()),
+            TableRegionOutcome::FallbackText(RejectedTableRegion {
+                text: "recovered text".to_string(),
+                element_lines: vec![vec![0, 1]],
+            }),
             "an invalid cell grid must not silently discard the region's OCR text (#1622)"
         );
     }
@@ -918,7 +1034,7 @@ mod tests {
         let elements: [OcrElement; 0] = [];
         let element_refs = elements.iter().collect::<Vec<_>>();
 
-        let outcome = table_region_outcome(&grid, &element_refs, 0.0, 0.0, &no_structure());
+        let outcome = table_region_outcome(&grid, &element_refs, (0.0, 0.0), &no_structure(), false);
 
         assert_eq!(
             outcome,
@@ -943,7 +1059,7 @@ mod tests {
         );
         let element_refs: Vec<&OcrElement> = Vec::new();
 
-        let outcome = table_region_outcome(&grid, &element_refs, 0.0, 0.0, &no_structure());
+        let outcome = table_region_outcome(&grid, &element_refs, (0.0, 0.0), &no_structure(), false);
 
         assert_eq!(
             outcome,
@@ -966,9 +1082,9 @@ mod tests {
         ];
         let element_refs = elements.iter().collect::<Vec<_>>();
 
-        let outcome = table_region_outcome(&grid, &element_refs, 0.0, 0.0, &no_structure());
+        let outcome = table_region_outcome(&grid, &element_refs, (0.0, 0.0), &no_structure(), false);
 
-        let TableRegionOutcome::Recognized(cells, markdown, grid) = outcome else {
+        let TableRegionOutcome::Recognized(cells, markdown, grid, _) = outcome else {
             panic!("recognized table");
         };
         assert_eq!(

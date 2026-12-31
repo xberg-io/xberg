@@ -140,10 +140,14 @@ pub(in super::super) fn spawn_retry_render(
                 &rotations,
                 &admitted,
                 &limits,
-                |_| images_config.as_ref(),
+                |_| super::super::super::rendering::PageLook {
+                    images_config: images_config.as_ref(),
+                    text_ink: true,
+                },
                 preprocessing_dpi,
                 &mut warnings,
             );
+            let warnings = warnings.into_iter().flat_map(|(_, warnings)| warnings).collect();
             Ok((rendered, warnings, page_hold))
         })
         .await;

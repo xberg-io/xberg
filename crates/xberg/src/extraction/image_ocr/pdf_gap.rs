@@ -16,7 +16,7 @@ tokio::task_local! {
 
 enum Capture {
     Empty,
-    One(Published),
+    One(Box<Published>),
     Disabled,
 }
 
@@ -28,6 +28,8 @@ pub(crate) struct Published {
     /// The resolution that the placement of each picture gives it, by `image_index`. A picture with
     /// no entry has no known placement.
     pub(crate) dpis: std::collections::HashMap<u32, f64>,
+    /// The matrix that paints each picture in the user space of its page, by `image_index`.
+    pub(crate) matrices: std::collections::HashMap<u32, [f64; 6]>,
     /// The words of the text layer under each picture, by `image_index`.
     pub(crate) layer_words: std::collections::HashMap<u32, super::layer_words::LayerWords>,
 }
@@ -144,7 +146,7 @@ pub(crate) async fn capture<F: Future>(enabled: bool, future: F) -> (F::Output, 
         let result = future.await;
         let captured = PLACEMENT.with(|slot| slot.replace(Capture::Disabled));
         let placement = match captured {
-            Capture::One(published) => published,
+            Capture::One(published) => *published,
             _ => Published::default(),
         };
         (result, placement)
@@ -156,7 +158,7 @@ pub(crate) fn publish(placement: Published) {
     let _ = PLACEMENT.try_with(|slot| {
         let previous = slot.replace(Capture::Disabled);
         if matches!(previous, Capture::Empty) {
-            slot.replace(Capture::One(placement));
+            slot.replace(Capture::One(Box::new(placement)));
         }
     });
 }

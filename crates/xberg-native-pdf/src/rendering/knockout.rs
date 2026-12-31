@@ -462,7 +462,7 @@ fn font_selection_is_type3(loaded: crate::error::Result<std::sync::Arc<crate::fo
     loaded.ok().map(|info| info.subtype == "Type3")
 }
 
-fn path_pixels(pixmap: &Pixmap, path: &tiny_skia::Path, transform: Transform, padding: f64) -> usize {
+pub(super) fn path_pixels(pixmap: &Pixmap, path: &tiny_skia::Path, transform: Transform, padding: f64) -> usize {
     let Some([left, top, right, bottom]) = crate::rendering::device_bounds(path, transform) else {
         return 0;
     };
@@ -567,6 +567,7 @@ impl PageRenderer {
         gs: &GraphicsState,
         op: &Operator,
     ) -> Result<()> {
+        self.charge_path_paint(pixmap, path, transform, gs, op);
         if !self.knockout_resources.active() {
             return Ok(());
         }

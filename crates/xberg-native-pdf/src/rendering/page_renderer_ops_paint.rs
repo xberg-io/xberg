@@ -3,18 +3,6 @@
 
 use super::*;
 
-/// Per-path inputs shared by the fill and stroke sub-helpers.
-#[derive(Clone, Copy)]
-struct PathPaint<'a> {
-    path: &'a tiny_skia::Path,
-    transform: Transform,
-    clip: Option<&'a tiny_skia::Mask>,
-    gs: &'a GraphicsState,
-    render_gs: &'a GraphicsState,
-    fill_rule: tiny_skia::FillRule,
-    env: OpEnv<'a>,
-}
-
 impl PageRenderer {
     pub(super) fn op_stroke(
         &mut self,
@@ -287,35 +275,9 @@ impl PageRenderer {
     }
 
     fn fill_by_tiling_pattern(&mut self, pixmap: &mut Pixmap, paint: PathPaint<'_>) -> Result<bool> {
-        let PathPaint {
-            path,
-            transform,
-            clip,
-            gs: gs_clone,
-            fill_rule,
-            env,
-            ..
-        } = paint;
-        let OpEnv {
-            base_transform,
-            doc,
-            page_num,
-            resources,
-        } = env;
-        Ok(self.is_pattern_space(&gs_clone.fill_color_space)
-            && gs_clone.fill_pattern_name.is_some()
-            && self.fill_with_tiling_pattern(
-                pixmap,
-                &path,
-                base_transform,
-                transform,
-                fill_rule,
-                clip,
-                &gs_clone,
-                doc,
-                page_num,
-                resources,
-            )?)
+        Ok(self.is_pattern_space(&paint.gs.fill_color_space)
+            && paint.gs.fill_pattern_name.is_some()
+            && self.fill_with_tiling_pattern(pixmap, paint)?)
     }
 
     fn paint_plain_fill(&mut self, pixmap: &mut Pixmap, paint: PathPaint<'_>) -> Result<()> {

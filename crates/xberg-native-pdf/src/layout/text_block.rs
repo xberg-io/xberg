@@ -363,6 +363,26 @@ impl TextStyles {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+enum TerminalDigitEvidence {
+    SourceFont(FontName),
+    MergedPair(TerminalDigitPair),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TerminalDigitPair {
+    token: Box<str>,
+    text_len: usize,
+    merged_baseline: f32,
+    scope: McidScope,
+    pub(crate) baseline: f32,
+    pub(crate) ink_end: f32,
+    pub(crate) widths: [f32; 2],
+    pub(crate) base_font: FontName,
+    trailing_spacing: f32,
+    verified_spacing: Option<f32>,
+}
+
 /// The x range from the origin of a span's first visible glyph to the end of its last one's own
 /// width, with no `Tc`, `Tw` or `TJ` offset, in the units of the span's `bbox`.
 ///
@@ -381,6 +401,7 @@ pub struct InkExtent {
     /// The rooms the pen left free inside the span, read through [`TextSpan::ink_rooms`]. Shared,
     /// because a pass that cuts a span into pieces copies the span once for each piece. ~keep
     rooms: Option<std::sync::Arc<[InkRoom]>>,
+    terminal_digits: Option<Box<TerminalDigitEvidence>>,
 }
 
 /// A stretch of a span's line that the pen left free between two visible glyphs it drew one after
@@ -409,6 +430,7 @@ impl InkExtent {
             bbox_width: bbox.width,
             glyph_widths: None,
             rooms: None,
+            terminal_digits: None,
         })
     }
 
@@ -430,6 +452,7 @@ impl InkExtent {
             bbox_width: bbox.width,
             glyph_widths,
             rooms: None,
+            terminal_digits: None,
         })
     }
 
@@ -446,6 +469,11 @@ impl InkExtent {
             .then_some(self.glyph_widths.as_deref())
             .flatten()
     }
+}
+
+fn has_terminal_token(text: &str, token: &str) -> bool {
+    text.strip_suffix(token)
+        .is_some_and(|prefix| prefix.as_bytes().last().is_none_or(u8::is_ascii_whitespace))
 }
 
 /// serde skip helper: omit a `false` flag (the common case) from serialized output.
@@ -565,6 +593,184 @@ impl TextSpan {
     /// Records the visible ink range and each glyph's own width without spacing.
     pub fn set_ink_and_glyph_widths(&mut self, range: Option<(f32, f32)>, glyph_widths: Vec<f32>) {
         self.ink_extent = InkExtent::measured_with_glyphs(range, &self.bbox, glyph_widths);
+    }
+
+    /// Store the source font in the same BaseFont namespace as raw characters.
+    pub(crate) fn set_terminal_digit_base_font(&mut self, base_font: &str) {
+        if base_font.is_empty() || !self.text.as_bytes().last().is_some_and(u8::is_ascii_digit) {
+            return;
+        }
+        if let Some(ink) = &mut self.ink_extent
+            && ink.glyph_widths.is_some()
+        {
+            ink.terminal_digits = Some(Box::new(TerminalDigitEvidence::SourceFont(base_font.into())));
+        }
+    }
+
+    /// Reframe an actually visible terminal digit run after a paint split. The caller has
+    /// checked visibility before it expands a run to include hidden glyphs by word voting.
+    pub(crate) fn keep_visible_terminal_digits(&mut self, source: &Self, first: usize) {
+        const POSITION_TOLERANCE: f32 = 0.001;
+        if !(2..=16).contains(&self.text.len())
+            || !self.text.bytes().all(|byte| byte.is_ascii_digit())
+            || source.wmode != 0
+            || source.rotation_degrees != 0.0
+            || source.text_rise != 0.0
+            || source.rtl_draw_logical
+            || source.mirrored
+            || source.sheared
+            || source.ligature_glyph
+            || !source.inferred_space_offsets.is_empty()
+            || !source.char_x_offsets.is_empty()
+        {
+            return;
+        }
+        let Some(TerminalDigitEvidence::SourceFont(base_font)) = source
+            .ink_extent
+            .as_ref()
+            .and_then(|ink| ink.terminal_digits.as_deref())
+        else {
+            return;
+        };
+        let count = first + self.text.len();
+        let advances = source.char_widths.as_slice();
+        let Some(widths) = source.glyph_widths().filter(|widths| widths.len() == count) else {
+            return;
+        };
+        let Some((source_start, source_end)) = source.ink_x_range() else {
+            return;
+        };
+        if advances.len() != count || !advances.iter().all(|advance| advance.is_finite() && *advance > 0.0) {
+            return;
+        }
+        // A discarded glyph must end by its next advance so its ink cannot supply the source end. ~keep
+        if widths[..first]
+            .iter()
+            .zip(advances)
+            .any(|(&width, &advance)| width > advance)
+        {
+            return;
+        }
+        let start = source.bbox.x + advances[..first].iter().sum::<f32>();
+        let end = start + advances[first..count - 1].iter().sum::<f32>() + widths[count - 1];
+        // The visibility splitter normalizes advances to the box. Accept the measured range only
+        // when that frame agrees with the original pen and the measured final glyph edge. ~keep
+        let agrees_with_fragment = (start - self.bbox.x).abs() <= POSITION_TOLERANCE
+            && source_end <= self.bbox.x + self.bbox.width + POSITION_TOLERANCE;
+        let agrees_with_source =
+            (end - source_end).abs() <= POSITION_TOLERANCE && source_start <= start && start < source_end;
+        if !agrees_with_fragment || !agrees_with_source {
+            return;
+        }
+        self.set_ink_and_glyph_widths(Some((start, source_end)), widths[first..].to_vec());
+        self.set_terminal_digit_base_font(base_font.as_str());
+    }
+
+    /// Keep a measured suffix when the normal span fold has kept only the union of the ink ranges.
+    pub(crate) fn keep_appended_terminal_digits(&mut self, appended: &Self) {
+        let same_axes = |span: &Self| {
+            span.wmode == 0
+                && span.rotation_degrees == 0.0
+                && span.text_rise == 0.0
+                && !span.rtl_draw_logical
+                && !span.mirrored
+                && !span.sheared
+        };
+        let Some(scope) = &appended.mcid_scope else { return };
+        let Some(token) = appended.text.split_ascii_whitespace().next_back() else {
+            return;
+        };
+        if !(2..=16).contains(&token.len())
+            || !token.bytes().all(|byte| byte.is_ascii_digit())
+            || !appended.text.ends_with(token)
+            || !has_terminal_token(&self.text, token)
+            || !self.text.ends_with(appended.text.as_str())
+            || self.mcid_scope.as_ref() != Some(scope)
+            || self.mcid.is_some()
+            || appended.mcid.is_some()
+            || self.font_name != appended.font_name
+            || self.font_size != appended.font_size
+            || !self.font_size.is_finite()
+            || self.font_size <= 0.0
+            || !same_axes(self)
+            || !same_axes(appended)
+        {
+            return;
+        }
+        let Some(TerminalDigitEvidence::SourceFont(base_font)) = appended
+            .ink_extent
+            .as_ref()
+            .and_then(|ink| ink.terminal_digits.as_deref())
+        else {
+            return;
+        };
+        let count = appended.text.chars().count();
+        let Some(widths) = appended.glyph_widths().filter(|widths| widths.len() == count) else {
+            return;
+        };
+        let widths = [widths[count - 2], widths[count - 1]];
+        let Some((start, ink_end)) = appended.ink_x_range() else {
+            return;
+        };
+        if start >= ink_end
+            || !widths.iter().all(|width| width.is_finite() && *width > 0.0)
+            || !appended.char_spacing.is_finite()
+        {
+            return;
+        }
+        let trailing_spacing = if appended.char_spacing > 0.0 {
+            if appended.char_widths.len() != count {
+                return;
+            }
+            appended.char_widths[count - 1] - widths[1]
+        } else {
+            0.0
+        };
+        if !trailing_spacing.is_finite() {
+            return;
+        }
+        if let Some(ink) = &mut self.ink_extent {
+            ink.terminal_digits = Some(Box::new(TerminalDigitEvidence::MergedPair(TerminalDigitPair {
+                token: token.into(),
+                text_len: self.text.len(),
+                merged_baseline: self.bbox.y,
+                scope: scope.clone(),
+                baseline: appended.bbox.y,
+                ink_end,
+                widths,
+                base_font: base_font.clone(),
+                trailing_spacing: trailing_spacing.max(0.0),
+                verified_spacing: None,
+            })));
+        }
+    }
+
+    pub(crate) fn terminal_digit_pair(&self) -> Option<&TerminalDigitPair> {
+        let ink = self.ink_extent.as_ref()?;
+        let TerminalDigitEvidence::MergedPair(digits) = ink.terminal_digits.as_deref()? else {
+            return None;
+        };
+        (ink.bbox_matches(&self.bbox)
+            && self.text.len() == digits.text_len
+            && self.bbox.y == digits.merged_baseline
+            && self.mcid_scope.as_ref() == Some(&digits.scope)
+            && has_terminal_token(&self.text, &digits.token))
+        .then_some(digits)
+    }
+
+    pub(crate) fn verify_terminal_digit_pair(&mut self, spacing: Option<f32>) {
+        if let Some(TerminalDigitEvidence::MergedPair(digits)) = self
+            .ink_extent
+            .as_mut()
+            .and_then(|ink| ink.terminal_digits.as_deref_mut())
+        {
+            digits.verified_spacing = spacing;
+        }
+    }
+
+    pub(crate) fn terminal_digit_spacing(&self) -> Option<(f32, f32)> {
+        let digits = self.terminal_digit_pair()?;
+        Some((digits.verified_spacing?, digits.trailing_spacing))
     }
 
     /// Whether the span is still the one ligature glyph the decoder marked: `ligature_glyph` is set

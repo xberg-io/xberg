@@ -3824,6 +3824,7 @@ async fn recognize_cached_image_tables(
                 &detection,
                 &elements,
                 &mut model,
+                false,
             ))
         })
     })

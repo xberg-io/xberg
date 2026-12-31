@@ -14,6 +14,8 @@ impl PageRenderer {
             masked_fallback_draws: 0,
             reported_source_budget_exceeded: false,
             omit_over_budget_images: false,
+            work_left: None,
+            over_work_limit: false,
             text_contrast_probe: None,
             path_rasterizer: PathRasterizer::new(),
             text_rasterizer,

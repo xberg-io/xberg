@@ -37,6 +37,17 @@ const DEFAULT_MAX_CANVAS_PIXELS: u64 = 200_000_000;
 /// Largest ratio of decoded to encoded bytes a stream may reach by default.
 pub(crate) const DEFAULT_MAX_DECOMPRESSION_RATIO: u32 = 100;
 
+/// Internal Core bridge: a limit on the work that all renders of a page do together.
+#[doc(hidden)]
+pub trait RenderWork: Send + Sync {
+    /// The units that the page of index `page` may still use. `None` for a page without a limit.
+    fn left(&self, page: usize) -> Option<u64>;
+
+    /// Reports the `units` that a render of a limited page used. A render that needed more than were
+    /// left reports all of them.
+    fn spend(&self, page: usize, units: u64);
+}
+
 /// Bounds on the work one document may cause.
 ///
 /// Set them when the document is opened, with
@@ -98,6 +109,11 @@ pub struct ResourceLimits {
     /// It is not asked while a font is loaded, including the parse of its Type 3 glyph
     /// procedures; [`Self::max_operators`] still bounds each of those.
     pub interrupt: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+
+    /// Internal Core bridge: the work that the renders of chosen pages may do. A page that needs more fails
+    /// with [`Error::LimitExceeded`](crate::Error::LimitExceeded).
+    #[doc(hidden)]
+    pub render_work: Option<Arc<dyn RenderWork>>,
 }
 
 impl std::fmt::Debug for ResourceLimits {
@@ -113,6 +129,7 @@ impl std::fmt::Debug for ResourceLimits {
             .field("max_canvas_edge", &self.max_canvas_edge)
             .field("max_canvas_pixels", &self.max_canvas_pixels)
             .field("interrupt", &self.interrupt.is_some())
+            .field("render_work", &self.render_work.is_some())
             .finish()
     }
 }
@@ -130,6 +147,7 @@ impl Default for ResourceLimits {
             max_canvas_edge: DEFAULT_MAX_CANVAS_EDGE,
             max_canvas_pixels: DEFAULT_MAX_CANVAS_PIXELS,
             interrupt: None,
+            render_work: None,
         }
     }
 }
@@ -202,6 +220,14 @@ impl ResourceLimits {
     #[must_use]
     pub fn with_interrupt(mut self, interrupt: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         self.interrupt = Some(Arc::new(interrupt));
+        self
+    }
+
+    /// Replace [`Self::render_work`].
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_render_work(mut self, work: Arc<dyn RenderWork>) -> Self {
+        self.render_work = Some(work);
         self
     }
 
@@ -288,6 +314,7 @@ mod tests {
         assert_eq!(limits.max_canvas_edge, 16_384);
         assert_eq!(limits.max_canvas_pixels, 200_000_000);
         assert!(limits.interrupt.is_none());
+        assert!(limits.render_work.is_none());
     }
 
     #[test]

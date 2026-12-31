@@ -932,6 +932,10 @@ fn paragraph_is_covered_and_carried_by_table(
     coverage: &TableTokenCoverage,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> bool {
+    // Layout tables can claim only exact source lines and must still own them after derivation.
+    if table.ocr_read.layout_words().is_some() {
+        return false;
+    }
     let text = paragraph_text.trim();
     !text.is_empty()
         && table.bounding_box.is_some_and(|bbox| {
@@ -950,14 +954,14 @@ fn paragraph_is_covered_and_carried_by_table(
                 let horizontal = paragraph.lines.get(index).is_none_or(line_is_horizontal);
                 let read_line = coverage.read_lines.contains(&ocr_table_lines::items_in_order(line));
                 let line_may_run_in_cell =
-                    horizontal && (table.ocr_read.0.is_none() || is_a_whole_line_of_a_cell(line, table) || read_line);
+                    horizontal && (table.ocr_read.backend_read().is_none() || is_a_whole_line_of_a_cell(line, table) || read_line);
                 line_is_carried_by_rows_oriented(
                     line,
                     &coverage.rows,
                     &coverage.row_cells,
                     &coverage.row_cell_tokens,
                     line_may_run_in_cell,
-                    horizontal && table.ocr_read.0.is_some() && read_line,
+                    horizontal && table.ocr_read.backend_read().is_some() && read_line,
                 )
             })
 }
@@ -1644,10 +1648,11 @@ fn assemble_page_elements_with_tables(
         .flatten();
     let asked_tables: Vec<Vec<Vec<String>>> = table_token_counts
         .iter()
-        .filter(|(table, _)| table.ocr_read.0.is_some())
+        .filter(|(table, _)| table.ocr_read.backend_read().is_some())
         .map(|(table, _)| table.cells.clone())
         .collect();
 
+    let mut layout_owner_tables = std::collections::HashMap::<_, std::sync::Arc<_>>::new();
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
 
@@ -1779,14 +1784,28 @@ fn assemble_page_elements_with_tables(
         }
 
         let elem_idx = push_paragraph_element(builder, para, page, hyphen_witnesses);
-        if let Some(shorter) = without_table_lines.as_deref().map(|shorter| &shorter[para_idx]) {
+        if let Some(without_lines_result) = &without_table_lines {
+            let shorter = &without_lines_result.paragraphs[para_idx];
             let gone = without_lines.contains(&para_idx);
             if gone || shorter.lines.len() != para.lines.len() {
                 let rest = (!gone).then(|| rest_without_table_lines(shorter, page, hyphen_witnesses));
+                let layout_tables = without_lines_result
+                    .layout_owners
+                    .get(&para_idx)
+                    .into_iter()
+                    .flatten()
+                    .map(|&index| {
+                        layout_owner_tables
+                            .entry(index)
+                            .or_insert_with(|| std::sync::Arc::new(table_token_counts[index].0.clone()))
+                            .clone()
+                    })
+                    .collect();
                 builder.note_without_table_lines(elem_idx, |element| crate::types::internal::WithoutTableLines {
                     with_lines: element.text.clone(),
                     rest,
                     tables: asked_tables.clone(),
+                    layout_tables,
                 });
             }
         }

@@ -794,6 +794,9 @@ pub(crate) struct WithoutTableLines {
     pub(crate) rest: Option<TableLinesRest>,
     /// The cells of each table of the page that the assembly asked.
     pub(crate) tables: Vec<Vec<Vec<String>>>,
+    /// The exact positioned layout tables that paid for these lines.
+    #[cfg(feature = "pdf")]
+    pub(crate) layout_tables: Vec<std::sync::Arc<Table>>,
 }
 
 /// The parts of an element that differ without the lines of a table.
@@ -1050,6 +1053,14 @@ impl InternalElement {
 
     fn attribute(&self, key: &str) -> Option<&str> {
         self.attributes.as_ref()?.get(key).map(String::as_str)
+    }
+
+    /// Let this image element render the OCR text of its picture again.
+    #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+    pub(crate) fn restore_image_ocr_rendering(&mut self) {
+        if let Some(attributes) = &mut self.attributes {
+            attributes.remove(SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE);
+        }
     }
 
     /// Whether renderers should include nested OCR text for this image element.

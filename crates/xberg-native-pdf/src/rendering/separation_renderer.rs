@@ -1512,6 +1512,8 @@ impl WalkState for PlateState {
     }
 }
 
+type CmykComponents = (f32, f32, f32, f32);
+
 /// Compute the initial colour components for a colour space per
 /// ISO 32000-1 §8.6.4.2. `cs`/`CS` resets the current colour to these
 /// values when entering the space.
@@ -1520,7 +1522,7 @@ fn initial_components_for_space(
     color_spaces: &HashMap<String, Object>,
     resources: &Object,
     doc: &PdfDocument,
-) -> (Vec<f32>, Option<(f32, f32, f32, f32)>) {
+) -> (Vec<f32>, Option<CmykComponents>) {
     let resolved = resolve_color_space(space_name, color_spaces, resources, doc);
     match resolved {
         ResolvedSpace::Cmyk | ResolvedSpace::IccCmyk => (vec![0.0, 0.0, 0.0, 1.0], Some((0.0, 0.0, 0.0, 1.0))),
@@ -1541,8 +1543,8 @@ fn initial_components_for_space(
 struct InheritedState {
     fill_color_space: String,
     stroke_color_space: String,
-    fill_color_cmyk: Option<(f32, f32, f32, f32)>,
-    stroke_color_cmyk: Option<(f32, f32, f32, f32)>,
+    fill_color_cmyk: Option<CmykComponents>,
+    stroke_color_cmyk: Option<CmykComponents>,
     fill_components: Vec<f32>,
     stroke_components: Vec<f32>,
     fill_overprint: bool,

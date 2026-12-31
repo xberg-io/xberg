@@ -418,6 +418,29 @@ mod tests {
         assert!(retention.is_none(), "the page holds no paint to prove");
     }
 
+    /// A render of the proof that needs more work than the page may use gives no crop, so nothing is proved.
+    #[test]
+    fn a_page_with_too_little_work_left_gives_no_crop() {
+        use crate::pdf::native::added_page_work::testing::document_within;
+        let (blank, planned) = planned_on_a_blank_page();
+        let crop = |pdf: &PdfDocument| {
+            PaintProbe {
+                pdf,
+                page: planned.page,
+                raster: planned.raster,
+                image: planned.image,
+                bytes: planned.bytes,
+                cancel: None,
+            }
+            .crop(&planned.geometry, None)
+        };
+        let (pdf, used) = document_within(blank.source_bytes(), u64::MAX);
+        assert!(crop(&pdf).is_some());
+        assert!(used() > 0, "the proof draws the page");
+        assert!(crop(&document_within(blank.source_bytes(), used()).0).is_some());
+        assert!(crop(&document_within(blank.source_bytes(), used() - 1).0).is_none());
+    }
+
     #[test]
     fn an_unadmitted_proof_is_not_cached() {
         super::super::super::page_permits::run_in_own_process(

@@ -87,6 +87,7 @@ pub(super) fn inject_native_image_elements(
     config: &ExtractionConfig,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))] extraction_method: ExtractionMethod,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))] ocr_results_map: Option<&ahash::AHashMap<u32, String>>,
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))] read_beside_pictures: &[u32],
 ) {
     // The OCR path injects its own placeholders in `inject_ocr_image_placeholders`
     // (gated on `ocr`/`ocr-pipeline`). ~keep
@@ -98,17 +99,30 @@ pub(super) fn inject_native_image_elements(
         }
         matches!(element.kind, ElementKind::Image { .. })
     });
-    if !document_has_image_elements && image_anchor != extraction::ImageAnchor::None {
+    // A picture element of another page, or of a region that the read of the page found, does not stand
+    // for a picture of a page of `read_beside_pictures`. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let is_read_beside =
+        |img: &ExtractedImage| img.page_number.is_some_and(|page| read_beside_pictures.contains(&page));
+    #[cfg(not(all(feature = "ocr", feature = "tokio-runtime")))]
+    let is_read_beside = |_: &ExtractedImage| false;
+    if image_anchor != extraction::ImageAnchor::None {
         for (idx, img) in imgs.iter().enumerate() {
+            if document_has_image_elements && !is_read_beside(img) {
+                continue;
+            }
             // Page OCR already read the picture as part of the page, so the picture's
             // own OCR text is not rendered there: no anchor, and a placeholder without
             // the text. The OCR merge of a structured document does the same for the
             // pages it replaces. ~keep
+            // On a page of `read_beside_pictures` the picture keeps its own read, and the words that
+            // the page read holds at their place leave it (`layer_words`). ~keep
             #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
             let page_text_is_from_ocr = extraction_method == ExtractionMethod::Ocr
-                || img
-                    .page_number
-                    .is_some_and(|page| ocr_results_map.is_some_and(|results| results.contains_key(&page)));
+                || img.page_number.is_some_and(|page| {
+                    ocr_results_map.is_some_and(|results| results.contains_key(&page))
+                        && !read_beside_pictures.contains(&page)
+                });
             #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
             if image_anchor == extraction::ImageAnchor::OcrTextOnly {
                 if !page_text_is_from_ocr {
@@ -119,13 +133,21 @@ pub(super) fn inject_native_image_elements(
                 }
                 continue;
             }
-            let mut elem = InternalElement::text(
-                ElementKind::Image {
-                    image_index: idx as u32,
-                },
-                "",
-                0,
-            );
+            let kind = ElementKind::Image {
+                image_index: idx as u32,
+            };
+            // The merge of the read kept the placeholder of the picture and hid its text. ~keep
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+            if is_read_beside(img)
+                && let Some(own) = doc
+                    .elements
+                    .iter_mut()
+                    .find(|element| element.kind == kind && element.page == img.page_number)
+            {
+                own.restore_image_ocr_rendering();
+                continue;
+            }
+            let mut elem = InternalElement::text(kind, "", 0);
             elem.page = img.page_number;
             #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
             if page_text_is_from_ocr {

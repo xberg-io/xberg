@@ -140,6 +140,26 @@ pub struct Table {
 #[derive(Debug, Clone, Default)]
 pub struct TableOcrRead(pub(crate) Option<Arc<OcrTableRead>>);
 
+impl TableOcrRead {
+    #[cfg(all(pdf_ocr, feature = "layout-detection"))]
+    pub(crate) fn recognized_layout(rows: Vec<Vec<LayoutOcrWord>>) -> Self {
+        Self(Some(Arc::new(OcrTableRead {
+            layout_words: Some(rows),
+            ..Default::default()
+        })))
+    }
+
+    #[cfg(feature = "pdf")]
+    pub(crate) fn layout_words(&self) -> Option<&[Vec<LayoutOcrWord>]> {
+        self.0.as_deref()?.layout_words.as_deref()
+    }
+
+    #[cfg(feature = "pdf")]
+    pub(crate) fn backend_read(&self) -> Option<&OcrTableRead> {
+        self.0.as_deref().filter(|read| read.layout_words.is_none())
+    }
+}
+
 impl PartialEq for TableOcrRead {
     fn eq(&self, _: &Self) -> bool {
         true
@@ -148,14 +168,29 @@ impl PartialEq for TableOcrRead {
 
 /// The lines of an OCR read of a page, sorted by their place at one table of that page. The page
 /// assembly drops a line of text only when this record shows that the table prints it. ~keep
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct OcrTableRead {
+    /// Source words printed by a recognized layout table, grouped by the original physical row.
+    /// An empty receipt still identifies a layout table whose paragraph ownership is unproved.
+    #[cfg(feature = "pdf")]
+    pub layout_words: Option<Vec<Vec<LayoutOcrWord>>>,
     /// The lines with their centre in the box of the table.
     pub inside: Vec<String>,
     /// All other lines of the page.
     pub outside: Vec<String>,
     /// The words of `outside` with their own centre in the box.
     pub strays: Vec<String>,
+}
+
+/// A positioned source word actually assigned to a retained layout table cell.
+#[cfg(any(
+    feature = "pdf",
+    all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LayoutOcrWord {
+    pub(crate) text: Box<str>,
+    pub(crate) bounds: BoundingBox,
 }
 
 /// An inline annotation of a single table cell's text, located by grid position.
