@@ -57,3 +57,126 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  proof-5819-matched-numeric-pilot:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+    name: Proof #5819 matched numeric OCR pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      OMP_THREAD_LIMIT: "1"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      RUST_BACKTRACE: short
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - name: Require explicit proof dispatch on the dedicated ref
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" != workflow_dispatch || "${REPOSITORY}" != xberg-io/xberg || "${REF_NAME}" != refs/heads/proof/5819-matched-numeric-replay ]]; then
+            echo "::error::the #5819 pilot only runs manually from its dedicated xberg proof ref"
+            exit 1
+          fi
+        shell: bash
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/xberg
+          ref: 10b87610eed86c1578ae22e637bb3bd52552084b
+          path: before
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: xberg-io/xberg
+          ref: 935085d0f951300649a79ce0e075fe73c8137ad8
+          path: after
+          persist-credentials: false
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-5819-matched-pilot
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: crates/xberg-node
+          add-macos-rpath: "false"
+
+      - uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: linux-5819-matched-pilot
+
+      - name: Stage pinned English and orientation models
+        run: bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/5819-tessdata"
+        shell: bash
+
+      - name: Build pre-fix CLI
+        working-directory: before
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/xberg-5819-before-target
+        run: cargo build --locked --release -p xberg-cli --features all,ort-dynamic
+        shell: bash
+
+      - name: Preserve baseline CLI and reclaim its dedicated target directory
+        run: |
+          set -euo pipefail
+          built="$RUNNER_TEMP/xberg-5819-before-target/release/xberg"
+          saved="$RUNNER_TEMP/xberg-5819-before-xberg"
+          target="$RUNNER_TEMP/xberg-5819-before-target"
+          test -x "$built"
+          cp -p -- "$built" "$saved"
+          cmp -s -- "$built" "$saved"
+          rm -rf -- "$target"
+          test ! -e "$target"
+          test -x "$saved"
+        shell: bash
+
+      - name: Build fixed CLI
+        working-directory: after
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/xberg-5819-after-target
+        run: cargo build --locked --release -p xberg-cli --features all,ort-dynamic
+        shell: bash
+
+      - name: Compare public fixture controls and matched raster arms
+        id: pilot
+        run: |
+          python3 scripts/ci/replay_5819_matched_numeric_pilot.py \
+            --before-cli "$RUNNER_TEMP/xberg-5819-before-xberg" \
+            --after-cli "$RUNNER_TEMP/xberg-5819-after-target/release/xberg" \
+            --before-source "$GITHUB_WORKSPACE/before" \
+            --after-source "$GITHUB_WORKSPACE/after" \
+            --repo-root "$GITHUB_WORKSPACE" \
+            --tessdata "$RUNNER_TEMP/5819-tessdata" \
+            --output "$RUNNER_TEMP/5819-matched-numeric-pilot.json"
+        shell: bash
+
+      - name: Summarize aggregate pilot receipt
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/5819-matched-numeric-pilot.json" ]]; then
+            jq -r '"status: \(.status)\ndirect controls: \(.direct_fixture_controls | length)\nraster runs: \(.matched_raster_smoke.runs | length)\nraster status: \(.matched_raster_smoke.status)\naggregate SHA-256: \(.aggregate_sha256)"' \
+              "$RUNNER_TEMP/5819-matched-numeric-pilot.json" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "aggregate-only pilot receipt was not produced" >>"$GITHUB_STEP_SUMMARY"
+          fi
+        shell: bash
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: 5819-matched-numeric-pilot-receipt
+          path: ${{ runner.temp }}/5819-matched-numeric-pilot.json
+          if-no-files-found: ignore
+          retention-days: 7
