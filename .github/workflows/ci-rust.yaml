@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
 
       - uses: actions/checkout@v7
@@ -38,8 +38,9 @@ jobs:
           product=281bf7bb1489fef942d1a873d3a7d3a6cda6c570
           base=288b7248b73cb14dc5d9d0f963e0d2d63b63fb63
           baseline=c56fd50ecd39a6a9fcd5253c208af82bab0e1188
-          test "$(git rev-parse HEAD^)" = "$product"
-          test "$(git rev-parse HEAD~5)" = "$base"
+          test "$(git rev-parse HEAD^)" = eebdf2b61f226715a2be3a9d82f0ff8a695f6198
+          test "$(git rev-parse HEAD~2)" = "$product"
+          test "$(git rev-parse HEAD~6)" = "$base"
           test "$(git -C baseline rev-parse HEAD)" = "$baseline"
           test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
           detector=crates/xberg-native-pdf/src/structure/spatial_table_detector.rs
@@ -122,7 +123,7 @@ jobs:
 
           FIXTURE_SHA = "97eef6d3ff3c387f987254c9fd1ef1bec00f769041ebba61c3ecf58be9e69c30"
           AGE_GRID_SHA = "6121e8c60ec8fb1d3fb758b49ac16027cc76a696e29982750cf889364cc27623"
-          LATER_GRID_SHA = "f9653eda6e10998f873dabe4c1b26d7b8d949f88a86c28e75e6ababc6d260015"
+          UPPER_GRID_SHA = "f9653eda6e10998f873dabe4c1b26d7b8d949f88a86c28e75e6ababc6d260015"
           PRIOR_PLAIN_SHA = "0b24ba84714d65a97e26ee3f31676777b484a644a311fd92a72bd11cd3fbae26"
           LOWER_LABELS = (
               (6, "e7bdf84989150a7b644bfc38d378d53c87dba68df23175ded45e4350861d92f3"),
@@ -217,17 +218,54 @@ jobs:
               )
 
 
+          def lower_cells(rows: list[list[str]]) -> Iterator[list[list[str]]]:
+              for first, second in zip(rows, rows[1:]):
+                  pair = [first, second]
+                  if all(
+                      len(row) >= 2
+                      and row[1].strip()
+                      and not any(cell.strip() for cell in row[2:])
+                      and next(positions([row[0]], width, digest), None) is not None
+                      for row, (width, digest) in zip(pair, LOWER_LABELS, strict=True)
+                  ):
+                      yield [row[:2] for row in pair]
+
+
           def markdown_receipt(document: dict) -> dict:
               lines = document["content"].splitlines()
               tables = markdown_tables(lines)
               age_tables = [(start, end) for start, end, rows in tables if grid_sha(rows) == AGE_GRID_SHA]
-              later_tables = [start for start, _, rows in tables if grid_sha(rows) == LATER_GRID_SHA]
+              upper_tables = [(start, end) for start, end, rows in tables if grid_sha(rows) == UPPER_GRID_SHA]
+              lower_tables = [
+                  (start, end)
+                  for start, end, rows in tables
+                  if len(rows) == 2 and all(len(row) == 2 for row in rows) and any(lower_cells(rows))
+              ]
               label_positions = [list(positions(lines, width, digest)) for width, digest in LOWER_LABELS]
-              ordered = len(age_tables) == 1 and all(found and min(found) > age_tables[0][1] for found in label_positions)
-              later_table_preserved = len(later_tables) == 1 and ordered and later_tables[0] > age_tables[0][1]
-              document_tables = [table["cells"] for table in document["tables"] if table["page_number"] == 1]
+              ordered = (
+                  len(upper_tables) == len(age_tables) == len(lower_tables) == 1
+                  and upper_tables[0][1] < age_tables[0][0]
+                  and age_tables[0][1] < lower_tables[0][0]
+                  and all(len(found) == 1 for found in label_positions)
+                  and lower_tables[0][0] <= label_positions[0][0] < label_positions[1][0] <= lower_tables[0][1]
+              )
+              page_one_tables = [table for table in document["tables"] if table["page_number"] == 1]
+              document_tables = [table["cells"] for table in page_one_tables]
               page_tables = [table["cells"] for table in document["pages"][0]["tables"]]
-              copies_match = document_tables == page_tables
+              def unique_top(matches) -> float | None:
+                  boxes = [table.get("bounding_box") for table in page_one_tables if matches(table["cells"])]
+                  if len(boxes) == 1 and boxes[0] is not None:
+                      return boxes[0]["y1"]
+                  return None
+
+              upper_top = unique_top(lambda rows: grid_sha(rows) == UPPER_GRID_SHA)
+              age_top = unique_top(lambda rows: grid_sha(rows) == AGE_GRID_SHA)
+              lower_top = unique_top(lambda rows: len(rows) == 2 and any(lower_cells(rows)))
+              top_order = (
+                  upper_top > age_top > lower_top
+                  if upper_top is not None and age_top is not None and lower_top is not None
+                  else None
+              )
               return {
                   "markdown_shapes": [[len(rows), max(map(len, rows))] for _, _, rows in tables],
                   "structured_shapes": [[len(rows), max(map(len, rows), default=0)] for rows in document_tables],
@@ -235,26 +273,34 @@ jobs:
                   "age_grid_uses": count_age_grids(rows for _, _, rows in tables),
                   "lower_label_counts": list(map(len, label_positions)),
                   "lower_label_lines": label_positions,
+                  "upper_table_lines": upper_tables,
                   "age_table_lines": age_tables,
-                  "later_table_lines": later_tables,
-                  "age_before_lower_labels": ordered,
-                  "later_table_preserved": later_table_preserved,
-                  "structured_copies_match": copies_match,
+                  "lower_table_lines": lower_tables,
+                  "upper_age_lower_order": ordered,
+                  "structured_copies_match": document_tables == page_tables,
                   "structured_age": sum(grid_sha(rows) == AGE_GRID_SHA for rows in document_tables),
                   "structured_age_uses": count_age_grids(document_tables),
-                  "structured_later": sum(grid_sha(rows) == LATER_GRID_SHA for rows in document_tables),
+                  "structured_upper": sum(grid_sha(rows) == UPPER_GRID_SHA for rows in document_tables),
+                  "structured_lower": sum(
+                      len(rows) == 2 and all(len(row) == 2 for row in rows) and any(lower_cells(rows))
+                      for rows in document_tables
+                  ),
+                  "markdown_lower_cell_digests": [grid_sha(pair) for _, _, rows in tables for pair in lower_cells(rows)],
+                  "structured_lower_cell_digests": [grid_sha(pair) for rows in document_tables for pair in lower_cells(rows)],
+                  "structured_bbox_upper_age_lower_order": top_order,
+                  "structured_bbox_count": sum(table.get("bounding_box") is not None for table in page_one_tables),
               }
 
 
           def accepted(receipt: dict) -> bool:
               return (
                   receipt["standalone_age"] == receipt["age_grid_uses"] == 1
-                  and [7, 3] in receipt["markdown_shapes"]
-                  and [7, 3] in receipt["structured_shapes"]
-                  and receipt["age_before_lower_labels"]
-                  and receipt["later_table_preserved"]
+                  and receipt["markdown_shapes"] == [[5, 2], [7, 3], [2, 2]]
+                  and sorted(receipt["structured_shapes"]) == [[2, 2], [5, 2], [7, 3]]
+                  and receipt["upper_age_lower_order"]
                   and receipt["structured_copies_match"]
-                  and receipt["structured_age"] == receipt["structured_age_uses"] == receipt["structured_later"] == 1
+                  and receipt["structured_age"] == receipt["structured_age_uses"] == 1
+                  and receipt["structured_upper"] == receipt["structured_lower"] == 1
               )
 
 
@@ -296,8 +342,23 @@ jobs:
                   receipts.append(receipt)
               require(len(receipts) == 2, "Expected four reads across baseline and candidate")
               require(plain_digests[0] == plain_digests[1], "Page-one or whole-document Plain changed")
-              require(not accepted(receipts[0]), "The baseline already meets the page-one table criteria")
+              require(
+                  receipts[0]["markdown_shapes"] == [[5, 2], [9, 3]]
+                  and receipts[0]["standalone_age"] == 0
+                  and receipts[0]["age_grid_uses"] == 1
+                  and not accepted(receipts[0]),
+                  "Expected the original age-grid fusion in baseline Markdown",
+              )
               require(receipts[0]["lower_label_counts"] == receipts[1]["lower_label_counts"], "Lower label occurrence counts changed")
+              lower_receipts = [
+                  receipt[key]
+                  for receipt in receipts
+                  for key in ("markdown_lower_cell_digests", "structured_lower_cell_digests")
+              ]
+              require(
+                  len(lower_receipts[0]) == 1 and all(digests == lower_receipts[0] for digests in lower_receipts),
+                  "Exact lower-label cells differ from the unique original pair",
+              )
               require(accepted(receipts[1]), "Candidate did not meet the #6030 page-one Markdown and structured table criteria")
 
 
