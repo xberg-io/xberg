@@ -312,6 +312,128 @@ mod tests {
         InternalElement::text(ElementKind::OcrText { level }, text, 0)
     }
 
+    const LABEL: &str = "Harbor lantern winter check.";
+
+    fn typed_label_pdf(mapped: bool) -> bytes::Bytes {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut document = Document::load_mem(&crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0))
+            .expect("open the one-page fixture");
+        let page = *document.get_pages().get(&1).expect("first page");
+        let mut font = dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+        };
+        let label = if mapped {
+            let cmap = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+                1 begincodespacerange <00> <FF> endcodespacerange\n\
+                3 beginbfchar <01> <0009000A0020> <02> <0009000D0020> <03> <0009> endbfchar\n\
+                endcmap CMapName currentdict /CMap defineresource pop end end";
+            let cmap = document.add_object(Stream::new(dictionary! {}, cmap.to_vec()));
+            font.set("ToUnicode", cmap);
+            font.set("Encoding", dictionary! {
+                "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding",
+                "Differences" => vec![1.into(), Object::Name(b"space".to_vec()), Object::Name(b"space".to_vec()), Object::Name(b"space".to_vec())],
+            });
+            b"Harbor\x01lantern\x02winter\x03check.".as_slice()
+        } else {
+            LABEL.as_bytes()
+        };
+        let font = document.add_object(font);
+        document.get_object_mut(page).unwrap().as_dict_mut().unwrap().set(
+            "Resources",
+            dictionary! {
+                "Font" => dictionary! { "F1" => font },
+            },
+        );
+        let label = hex::encode(label);
+        let text = format!("BT /F1 14 Tf 1 0 0 1 72 700 Tm <{label}> Tj 1 0 0 1 72 80 Tm <{label}> Tj ET");
+        document
+            .add_page_contents(page, text.into_bytes())
+            .expect("draw the two typed labels");
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("write the typed label fixture");
+        bytes.into()
+    }
+
+    #[test]
+    fn typed_space_glyph_controls_keep_both_labels_in_their_positions() {
+        for mapped in [false, true] {
+            let bytes = typed_label_pdf(mapped);
+            let config = crate::ExtractionConfig::default();
+            let mut geometry = MergeGeometrySession::new(&bytes, &config);
+            let segments = geometry
+                .native_segments(1)
+                .expect("read native segments")
+                .expect("first page");
+            let tops = native_lines(&segments);
+            assert_eq!(tops.len(), 2, "the PDF paints exactly two positioned lines");
+            assert!(tops[0].bbox.bottom > 500.0 && tops[1].bbox.top < 200.0);
+            let native = PdfDocument::from_bytes(bytes.clone())
+                .unwrap()
+                .extract_text(0)
+                .expect("read native PDF text");
+            if mapped {
+                let expected_raw = "Harbor\t\n lantern\t\r winter\tcheck.";
+                assert_eq!(
+                    native.matches(expected_raw).count(),
+                    2,
+                    "the font must decode physical spaces as controls"
+                );
+                assert!(segments.iter().any(|segment| segment.text.contains("\t\n ")));
+                assert!(segments.iter().any(|segment| segment.text.contains("\t\r ")));
+            } else {
+                assert_eq!(native.matches(LABEL).count(), 2);
+            }
+
+            let table = crate::types::Table {
+                cells: vec![
+                    vec!["Depot".into(), "Census".into()],
+                    vec!["Lanterns".into(), "137".into()],
+                ],
+                bounding_box: Some(crate::types::BoundingBox {
+                    x0: 72.0,
+                    y0: 330.0,
+                    x1: 300.0,
+                    y1: 420.0,
+                }),
+                page_number: 1,
+                ..Default::default()
+            };
+            let read = crate::rendering::common::render_table_markdown(&table.cells);
+            let mut document = InternalDocument::new("application/pdf");
+            document.tables.push(table);
+            let mut documents = [(1, document)].into_iter().collect();
+            let joined = join(
+                PlacedPage {
+                    number: 1,
+                    scale: Some((1.0, 1.0)),
+                    paragraphs: &Default::default(),
+                    documents: &mut documents,
+                },
+                &mut geometry,
+                &native,
+                &read,
+            )
+            .expect("the scanned table adds independent words");
+            let document = &documents[&1];
+            for projected in [
+                joined,
+                crate::rendering::render_plain(document),
+                crate::rendering::render_markdown(document),
+            ] {
+                let (above, rest) = projected.split_once(LABEL).expect("whole label before the table");
+                let (between, below) = rest.split_once(LABEL).expect("whole equal label after the table");
+                assert!(!above.contains("137") && between.contains("137") && !below.contains("137"));
+                assert_eq!(projected.matches("Harbor").count(), 2);
+                assert!(!projected.contains(['\t', '\r']));
+            }
+            let elements =
+                crate::extraction::derive::build_ocr_elements(document).expect("two structured native blocks");
+            let texts: Vec<_> = elements.iter().map(|element| element.text.as_str()).collect();
+            assert_eq!(texts, [LABEL, LABEL]);
+        }
+    }
+
     #[test]
     fn lines_above_the_read_lead_the_document_in_their_order() {
         // The first element renders more than one read line, so no element starts with the first one. ~keep
