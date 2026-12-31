@@ -1,4 +1,4 @@
-"""Read an OCR snapshot trace and expose only checked locations and scalar receipts."""
+"""Read an OCR snapshot trace and expose only checked fixture and scalar receipts."""
 
 import argparse
 import hashlib
@@ -10,6 +10,7 @@ from pathlib import Path
 MANIFEST = Path("crates/xberg/tests/fixtures/pdf/regression_pages.sha256")
 SELECTOR = "regression_pages_match_their_ocr_layout_snapshots"
 EXPECTED_PAGES = 341
+PRIOR_FAILURES = 64
 KIND_PREFIXES = ("crates/xberg/", "crates/xberg-native-pdf/", "vendored/")
 
 
@@ -43,6 +44,51 @@ def panic_sites(log: str) -> list[dict[str, str | int]]:
         else:
             sites.append({"category": "unapproved_source"})
     return sites
+
+
+def mismatch_inventory(
+    log: str, fixture_keys: dict[str, str], finished: dict[str, str], expected: int | None
+) -> tuple[list[dict[str, object]], dict[str, int]]:
+    pattern = re.compile(
+        r"\bproof5996 mismatch route=(ocr_layout) pdf_sha256=([0-9a-f]{64}) "
+        r"category=(whitespace_only|reordered_or_resegmented|changed_nonspace|snapshot_unreadable|extraction_error) "
+        r"removed_tokens=([0-9]{1,12}) added_tokens=([0-9]{1,12}) "
+        r"removed_scalars=([0-9]{1,12}) added_scalars=([0-9]{1,12})$"
+    )
+    outcomes = {fixture_keys[key]: outcome for key, outcome in finished.items()}
+    if len(outcomes) != len(finished):
+        raise ValueError("ambiguous finished fixture digest")
+    rows = {}
+    counts: dict[str, int] = {}
+    for line in log.splitlines():
+        if "proof5996 mismatch" not in line:
+            continue
+        found = pattern.search(line)
+        if not found:
+            raise ValueError("malformed mismatch row")
+        route, digest, category, *counts_text = found.groups()
+        outcome = "error" if category == "extraction_error" else "ok"
+        if outcomes.get(digest) != outcome or digest in rows:
+            raise ValueError("unapproved, duplicate or wrong-outcome mismatch digest")
+        removed_tokens, added_tokens, removed_scalars, added_scalars = map(int, counts_text)
+        changed = removed_scalars != 0 or added_scalars != 0
+        if changed != (category == "changed_nonspace"):
+            raise ValueError("mismatch category disagrees with nonspace counts")
+        if category in ("snapshot_unreadable", "extraction_error") and (removed_tokens or added_tokens):
+            raise ValueError("comparison counts without two readable snapshots")
+        rows[digest] = {
+            "route": route,
+            "pdf_sha256": digest,
+            "category": category,
+            "removed_tokens": removed_tokens,
+            "added_tokens": added_tokens,
+            "removed_scalars": removed_scalars,
+            "added_scalars": added_scalars,
+        }
+        counts[category] = counts.get(category, 0) + 1
+    if len(rows) != (expected or 0):
+        raise ValueError("mismatch inventory does not match the strict comparator count")
+    return [rows[key] for key in sorted(rows)], counts
 
 
 def receipt(log: str, fixture_keys: dict[str, str]) -> dict[str, object]:
@@ -79,6 +125,7 @@ def receipt(log: str, fixture_keys: dict[str, str]) -> dict[str, object]:
     if started and "snapshots_verified" not in stages:
         raise ValueError("page progress without verified snapshots")
     sites = panic_sites(log)
+    mismatches, mismatch_counts = mismatch_inventory(log, fixture_keys, finished, comparison_failures)
     return {
         "selector": SELECTOR,
         "rust_test_collected": [int(n) for n in re.findall(r"^running ([0-9]+) tests?$", log, re.MULTILINE)],
@@ -95,7 +142,11 @@ def receipt(log: str, fixture_keys: dict[str, str]) -> dict[str, object]:
         "compared_pages": compared_pages,
         "comparison_failures": comparison_failures,
         "panics_observed": len(sites),
-        "first_panic_sites": sites[:12],
+        "panic_categories": sorted({str(site.get("category", "repo_source")) for site in sites}),
+        "prior_comparison_failures": PRIOR_FAILURES,
+        "failure_count_delta": None if comparison_failures is None else comparison_failures - PRIOR_FAILURES,
+        "mismatch_counts": mismatch_counts,
+        "mismatches": mismatches,
     }
 
 
@@ -110,9 +161,21 @@ def main() -> None:
         result = receipt(log, checked_fixture_keys())
     except ValueError as error:
         raise SystemExit(str(error)) from None
+    rows = result.pop("mismatches")
+    for row in rows:
+        print(json.dumps(row), flush=True)
     print(json.dumps({"cargo_exit": args.status, "elapsed_seconds": args.elapsed, **result}), flush=True)
     if result["rust_test_collected"] != [1] or not result["stages"]:
         raise SystemExit("receipt did not observe the selected OCR snapshot test")
+    if (
+        result["compared_pages"] == EXPECTED_PAGES
+        and result["comparison_failures"] != 0
+        and (
+            args.status != 101
+            or not re.search(r"^test result: FAILED\. 0 passed; 1 failed; 0 ignored;", log, re.MULTILINE)
+        )
+    ):
+        raise SystemExit("strict mismatch inventory lacks the selected test's failed final summary")
     if args.status == 0 and (
         result["compared_pages"] != EXPECTED_PAGES
         or result["comparison_failures"] != 0

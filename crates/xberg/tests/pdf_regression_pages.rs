@@ -52,7 +52,7 @@
 mod helpers;
 use helpers::{extract_uri_document_blocking, get_test_documents_dir};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization as _;
@@ -417,6 +417,48 @@ struct SnapshotFailure {
     detail: String,
 }
 
+fn proof_count_delta<T: Ord>(expected: impl Iterator<Item = T>, actual: impl Iterator<Item = T>) -> (usize, usize) {
+    let mut counts = BTreeMap::<_, (usize, usize)>::new();
+    for item in expected {
+        counts.entry(item).or_default().0 += 1;
+    }
+    for item in actual {
+        counts.entry(item).or_default().1 += 1;
+    }
+    counts.values().fold((0, 0), |(lost, gained), &(before, after)| {
+        (
+            lost + before.saturating_sub(after),
+            gained + after.saturating_sub(before),
+        )
+    })
+}
+
+fn proof_snapshot_mismatch(pdf_sha256: &str, category: &str, before_after: Option<(&str, &str)>) -> (String, String) {
+    let (category, removed_tokens, added_tokens, removed_scalars, added_scalars) =
+        if let Some((before, after)) = before_after {
+            let nonspace = |c: &char| !c.is_whitespace();
+            let (removed_tokens, added_tokens) = proof_count_delta(before.split_whitespace(), after.split_whitespace());
+            let (removed_scalars, added_scalars) =
+                proof_count_delta(before.chars().filter(nonspace), after.chars().filter(nonspace));
+            let category = if before.chars().filter(nonspace).eq(after.chars().filter(nonspace)) {
+                "whitespace_only"
+            } else if removed_scalars == 0 && added_scalars == 0 {
+                "reordered_or_resegmented"
+            } else {
+                "changed_nonspace"
+            };
+            (category, removed_tokens, added_tokens, removed_scalars, added_scalars)
+        } else {
+            (category, 0, 0, 0, 0)
+        };
+    eprintln!(
+        "proof5996 mismatch route=ocr_layout pdf_sha256={pdf_sha256} category={category} \
+         removed_tokens={removed_tokens} added_tokens={added_tokens} \
+         removed_scalars={removed_scalars} added_scalars={added_scalars}"
+    );
+    (String::new(), String::new())
+}
+
 /// One failure per page whose output is an error or equals neither its snapshot nor one of its
 /// recorded variants. Results that do not cover exactly the listed names in order fail by name,
 /// before any snapshot is read.
@@ -446,14 +488,17 @@ fn compare_outputs(
             })
             .collect();
     }
+    let trace = switch(OCR_PANIC_PROOF_VAR);
     results
         .iter()
         .zip(list)
         .filter_map(|((name, output), (_, pdf_sha256))| {
             let path = snapshots.join(snapshot_name(name));
             let (summary, detail) = match output {
+                Err(_) if trace => proof_snapshot_mismatch(pdf_sha256, "extraction_error", None),
                 Err(error) => ("extraction failed".to_string(), error.clone()),
                 Ok(actual) => match std::fs::read_to_string(&path) {
+                    Err(_) if trace => proof_snapshot_mismatch(pdf_sha256, "snapshot_unreadable", None),
                     Err(e) => (
                         format!(
                             "snapshot unreadable; actual_sha256={}",
@@ -462,6 +507,7 @@ fn compare_outputs(
                         format!("read {}: {e}", path.display()),
                     ),
                     Ok(expected) if &expected == actual || matches_a_variant(snapshots, name, actual) => return None,
+                    Ok(expected) if trace => proof_snapshot_mismatch(pdf_sha256, "", Some((&expected, actual))),
                     Ok(expected) => (
                         format!(
                             "snapshot mismatch; expected_sha256={}; actual_sha256={}",
@@ -577,8 +623,7 @@ fn ocr_route_note_names_the_ci_layout_model_staging() {
 #[test]
 fn regression_pages_match_their_ocr_layout_snapshots() {
     if switch(OCR_PANIC_PROOF_VAR) {
-        let original = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
+        std::panic::set_hook(Box::new(|info| {
             if let Some(location) = info.location() {
                 eprintln!(
                     "proof5996 panic {}:{}:{}",
@@ -587,7 +632,6 @@ fn regression_pages_match_their_ocr_layout_snapshots() {
                     location.column()
                 );
             }
-            original(info);
         }));
     }
     check_route(Route::OcrLayout);
@@ -686,6 +730,8 @@ fn check_route(route: Route) {
             list.len(),
             failures.len()
         );
+        assert!(failures.is_empty(), "strict OCR snapshot comparison found differences");
+        return;
     }
     let header = format!("{} of {} regression pages failed:", failures.len(), list.len());
     assert!(

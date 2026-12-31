@@ -58,15 +58,15 @@ jobs:
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
 
-  ocr-snapshot-location:
-    name: Current OCR snapshot panic attribution
+  ocr-snapshot-inventory:
+    name: Current OCR snapshot mismatch inventory
     if: >-
       ${{ github.repository == 'xberg-io/xberg' &&
-          github.ref == 'refs/heads/proof/5996-ocr-panic-location' && github.event_name == 'workflow_dispatch' }}
+          github.ref == 'refs/heads/proof/5996-classify-ocr-mismatches' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      BASE: c449b8cbbb9c62c516792b9f267932f18e22821c
+      BASE: 9d23ba394b228cc6778f042805e7f668aaa85bc9
       CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
       OCR_FEATURES: pdf,ocr,layout-detection,bundle-tessdata-eng
       CARGO_BUILD_JOBS: "2"
@@ -89,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD^)" = "$BASE"
-          test "$(git rev-parse "$BASE^{tree}")" = 046afc1a44e68df734247a558c734f98820b3fbb
+          test "$(git rev-parse "$BASE^{tree}")" = 771c0ac919590f360d4e40a819ad97072e409bf1
           test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
           test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
           diff -u <(printf '%s\n' .github/workflows/ci-rust.yaml \
@@ -148,7 +148,7 @@ jobs:
           7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  $XBERG_CACHE_DIR/tessdata/fast/eng.traineddata
           PINNED
 
-      - name: Locate the strict OCR snapshot failure without exposing output
+      - name: Inventory the strict OCR snapshot differences without exposing output
         shell: bash
         run: |
           set -euo pipefail
