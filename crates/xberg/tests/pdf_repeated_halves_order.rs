@@ -128,16 +128,35 @@ fn header_text() -> String {
     texts.join(" ")
 }
 
+fn assert_repeated_halves(content: &str) {
+    assert_eq!(content.matches(CAPTION).count(), 2, "{content}");
+
+    // Only the caption's paragraph break may change. The full header pair must
+    // still occur together in copy order, with each caption attached to its titles.
+    let joined = content.replace(&format!("{CAPTION}\n\n"), &format!("{CAPTION} "));
+    let header = header_text();
+    assert!(joined.contains(&format!("{header}\n\n{header}")), "{content}");
+
+    let numbers: Vec<&str> = content
+        .split(|c: char| !c.is_ascii_digit() && c != ',')
+        .filter(|part| part.bytes().any(|byte| byte.is_ascii_digit()))
+        .collect();
+    assert_eq!(
+        numbers,
+        [
+            "1,000", "210", "340", "1,050", "205", "335", "1,100", "200", "330", "8,000", "880", "990", "8,050", "875",
+            "985", "8,100", "870", "980",
+        ],
+        "{content}"
+    );
+}
+
 #[test]
 fn left_copy_reads_before_right_copy_when_the_header_cells_are_untagged() {
-    let header = header_text();
-    let content = markdown(false);
-    assert!(content.contains(&format!("{header}\n\n{header}")), "{content}");
+    assert_repeated_halves(&markdown(false));
 }
 
 #[test]
 fn left_copy_reads_before_right_copy_when_the_header_cells_are_tagged_untyped_pagination() {
-    let header = header_text();
-    let content = markdown(true);
-    assert!(content.contains(&format!("{header}\n\n{header}")), "{content}");
+    assert_repeated_halves(&markdown(true));
 }
