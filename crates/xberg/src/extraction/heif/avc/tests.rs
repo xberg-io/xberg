@@ -4,7 +4,7 @@ const SEQUENCE: &[u8] = include_bytes!("../../../../tests/fixtures/heif_sequence
 /// The same page as a monochrome (4:0:0) picture.
 const GRAYSCALE: &[u8] = include_bytes!("../../../../tests/fixtures/heif_sequence/grayscale.avcs");
 
-fn picture() -> AvcPicture {
+fn picture() -> AvcPicture<'static> {
     primary_picture(SEQUENCE)
         .expect("read the container")
         .expect("the primary image is AVC")
@@ -78,7 +78,7 @@ fn an_image_without_an_avc_item_is_left_to_heifer() {
 #[test]
 fn the_coded_size_is_read_from_the_bitstream_and_budgeted() {
     let picture = picture();
-    let config = parse_avcc_config(&picture.config).expect("avcC");
+    let config = parse_avcc_config(picture.config().expect("avcC property")).expect("avcC");
     let info = parse_sps_info(&config.sps_nals[0]).expect("SPS");
     // 900x300 in whole macroblocks. ~keep
     assert_eq!((info.coded_width, info.coded_height), (912, 304));
@@ -116,12 +116,12 @@ fn damaged_files_return_an_error_or_a_picture() {
 
 #[test]
 fn truncated_picture_data_is_a_parsing_error() {
-    let error = length_prefixed_to_annex_b(&[0, 0, 0, 5, 0x65], 4).expect_err("four bytes are missing");
+    let error = next_avcc_unit(&[0, 0, 0, 5, 0x65], 4).expect_err("four bytes are missing");
     assert!(matches!(error, XbergError::Parsing { .. }), "{error:?}");
-    assert_eq!(
-        length_prefixed_to_annex_b(&[0, 2, 0x65, 9, 0, 0], 2).expect("two units"),
-        [0, 0, 0, 1, 0x65, 9]
-    );
+    let (unit, remaining) = next_avcc_unit(&[0, 2, 0x65, 9, 0, 0], 2).expect("first unit");
+    assert_eq!(unit, &[0, 2, 0x65, 9]);
+    assert_eq!(remaining, &[0, 0]);
+    assert!(next_avcc_unit(remaining, 2).expect("empty unit").1.is_empty());
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn samples_convert_with_the_declared_matrix_and_range() {
 #[test]
 fn an_unspecified_matrix_preserves_avc_range_and_transfer() {
     let picture = picture();
-    let config = parse_avcc_config(&picture.config).expect("AVC configuration");
+    let config = parse_avcc_config(picture.config().expect("avcC property")).expect("AVC configuration");
     let mut info = parse_sps_info(&config.sps_nals[0]).expect("sequence parameters");
     info.matrix = UNSPECIFIED as u8;
     info.transfer = 1;
@@ -211,4 +211,31 @@ fn an_avc_primary_item_retains_exactly_one_completed_picture() {
     assert!(retain_primary_frame(&mut retained, Some(second)).is_err());
     let retained = retained.expect("the first picture");
     assert_eq!(retained.sample(&retained.y, 0), 16);
+}
+
+#[test]
+fn avc_metadata_stays_available_when_the_payload_exceeds_the_decode_budget() {
+    for source in [GRAYSCALE, SEQUENCE] {
+        let descriptor = primary_picture(source).expect("read metadata").expect("AVC");
+        assert_eq!(descriptor.displayed_size(), (900, 300));
+        assert_eq!(
+            super::super::heifer_image_size(source).expect("public size path"),
+            (900, 300)
+        );
+        let limits = SecurityLimits {
+            max_content_size: source.len(),
+            ..Default::default()
+        };
+        let config_len = descriptor.config().expect("AVC configuration").len();
+        let error = descriptor
+            .payload(config_len, &limits)
+            .expect_err("encoded material budget");
+        assert!(matches!(error, XbergError::Validation { .. }), "{error:?}");
+        assert!(
+            !descriptor
+                .payload(config_len, &SecurityLimits::default())
+                .expect("payload")
+                .is_empty()
+        );
+    }
 }

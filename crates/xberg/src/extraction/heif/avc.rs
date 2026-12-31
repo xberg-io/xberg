@@ -7,11 +7,11 @@
 //! The decoder reads 8- and 10-bit monochrome, 4:2:0 and 4:2:2 pictures. Alpha items are not read,
 //! and PQ and HLG pictures are refused because they would need tone mapping.
 
-use heifer_isobmff::boxes::{ColorInfo, Property};
+use heifer_isobmff::boxes::{ColorInfo, ConstructionMethod, Property};
 use heifer_isobmff::{FourCC, HeifFile};
 use image::{RgbaImage, imageops};
 use rust_h264::decoder::{ChromaFormat, Decoder, Frame};
-use rust_h264::nal::{NalUnitType, SpsInfo, parse_annex_b, parse_avcc_config, parse_sps_info};
+use rust_h264::nal::{NalUnit, NalUnitType, SpsInfo, parse_avcc, parse_avcc_config, parse_sps_info};
 
 use crate::error::{Result, XbergError};
 use crate::extraction::image_decode::{ImageDecodeBudget, decoded_byte_count, image_dimension_error};
@@ -64,11 +64,9 @@ struct YcbcrMatrix {
 
 /// The AVC-coded primary image of a HEIF file.
 #[derive(Debug)]
-pub(crate) struct AvcPicture {
-    /// Content of the `avcC` property: the parameter sets.
-    config: Vec<u8>,
-    /// The slices, each behind a start code.
-    annex_b: Vec<u8>,
+pub(crate) struct AvcPicture<'a> {
+    file: HeifFile<'a>,
+    config_index: usize,
     /// Size before the transforms (`ispe`).
     size: (u32, u32),
     displayed_size: (u32, u32),
@@ -77,27 +75,90 @@ pub(crate) struct AvcPicture {
     coding: Option<Coding>,
 }
 
-impl AvcPicture {
+impl AvcPicture<'_> {
     /// The size after crop, rotation and mirror.
     pub(crate) fn displayed_size(&self) -> (u32, u32) {
         self.displayed_size
     }
 
-    /// Decode to opaque RGBA8 pixels. The budget covers the coded size that the bitstream
-    /// declares, which can be larger than the size in the container.
+    fn config(&self) -> Result<&[u8]> {
+        match self.file.properties.get(self.config_index) {
+            Some(Property::Unknown(_, bytes)) => Ok(bytes),
+            _ => Err(invalid("missing `avcC` property")),
+        }
+    }
+
+    /// Bound direct extents before asking the parser to borrow or concatenate them.
+    fn payload(&self, config_len: usize, limits: &SecurityLimits) -> Result<std::borrow::Cow<'_, [u8]>> {
+        let file_size = self.file.file_size();
+        let loc = self
+            .file
+            .primary_item()
+            .map_err(container_error)?
+            .location
+            .as_ref()
+            .ok_or_else(|| invalid("the image has no data location"))?;
+        if !matches!(
+            loc.construction_method,
+            ConstructionMethod::File | ConstructionMethod::Idat
+        ) {
+            return Err(invalid("AVC item data must use direct extents"));
+        }
+        let payload_size = loc
+            .extents
+            .iter()
+            .try_fold(0u64, |total, extent| {
+                // For idat the full file is an upper bound; item_data checks the actual box.
+                let available = file_size.checked_sub(extent.offset)?;
+                let length = if extent.length == 0 { available } else { extent.length };
+                (length <= available).then_some(())?;
+                total.checked_add(length)
+            })
+            .filter(|&total| total != 0 && total <= file_size)
+            .ok_or_else(|| invalid("invalid AVC image data extents"))?;
+        let concat_bytes = if loc.extents.len() > 1 { payload_size } else { 0 };
+        let extent_bytes = if loc.extents.len() > 1 {
+            (loc.extents.len() as u64).saturating_mul(std::mem::size_of::<&[u8]>() as u64)
+        } else {
+            0
+        };
+        // Input, retained avcC property, parameter sets, and one sample NAL at a time.
+        let nal_index_bytes = (31 + 255 + 4) * std::mem::size_of::<NalUnit<'_>>() as u64;
+        let encoded_bytes = file_size
+            .saturating_add((config_len as u64).saturating_mul(2))
+            .saturating_add(nal_index_bytes)
+            .saturating_add(concat_bytes)
+            .saturating_add(payload_size.max(extent_bytes));
+        ImageDecodeBudget::from_security_limits(limits).validate(self.size.0, self.size.1, encoded_bytes)?;
+        self.file.item_data(self.file.primary_id).map_err(container_error)
+    }
+
+    /// Decode to opaque RGBA8 pixels. Encoded material and coded image size are checked separately.
     pub(crate) fn decode_rgba8(&self, limits: &SecurityLimits) -> Result<RgbaImage> {
-        let config = parse_avcc_config(&self.config).map_err(invalid)?;
+        let config_bytes = self.config()?;
+        let payload = self.payload(config_bytes.len(), limits)?;
+        let config = parse_avcc_config(config_bytes).map_err(invalid)?;
         let mut coding = self.coding;
         let mut decoder = Decoder::new();
         let mut frame = None;
-        let units = config.sps_nals.into_iter().chain(config.pps_nals);
-        for unit in units.chain(parse_annex_b(&self.annex_b)) {
+        let mut feed = |unit: &NalUnit<'_>| {
             if unit.nal_unit_type == NalUnitType::Sps {
-                let info = parse_sps_info(&unit).map_err(invalid)?;
+                let info = parse_sps_info(unit).map_err(invalid)?;
                 validate_coded_size(&info, limits)?;
                 coding.get_or_insert_with(|| bitstream_coding(&info));
             }
-            retain_primary_frame(&mut frame, decoder.decode_nal(&unit).map_err(invalid)?)?;
+            retain_primary_frame(&mut frame, decoder.decode_nal(unit).map_err(invalid)?)
+        };
+        for unit in config.sps_nals.iter().chain(&config.pps_nals) {
+            feed(unit)?;
+        }
+        let mut rest = payload.as_ref();
+        while !rest.is_empty() {
+            let (framed, next) = next_avcc_unit(rest, config.length_size)?;
+            for unit in parse_avcc(framed, config.length_size) {
+                feed(&unit)?;
+            }
+            rest = next;
         }
         retain_primary_frame(&mut frame, decoder.flush())?;
         let frame = frame.ok_or_else(|| invalid("the item holds no picture"))?;
@@ -129,7 +190,7 @@ fn retain_primary_frame(frame: &mut Option<Frame>, decoded: Option<Frame>) -> Re
 
 /// The primary image of a HEIF file if it is an `avc1` item. `None` leaves the file, and any
 /// container error, to heifer.
-pub(crate) fn primary_picture(bytes: &[u8]) -> Result<Option<AvcPicture>> {
+pub(crate) fn primary_picture(bytes: &[u8]) -> Result<Option<AvcPicture<'_>>> {
     let Ok(file) = HeifFile::parse(bytes) else {
         return Ok(None);
     };
@@ -150,8 +211,10 @@ pub(crate) fn primary_picture(bytes: &[u8]) -> Result<Option<AvcPicture>> {
     let mut displayed_size = size;
     for property in file.item_properties(id).map_err(container_error)? {
         let transform = match property {
-            Property::Unknown(kind, content) if *kind == FourCC(*b"avcC") => {
-                config = Some(content.clone());
+            Property::Unknown(kind, _) if *kind == FourCC(*b"avcC") => {
+                if config.replace(property).is_some() {
+                    return Err(invalid("more than one `avcC` property"));
+                }
                 continue;
             }
             Property::Color(ColorInfo::Nclx {
@@ -194,13 +257,16 @@ pub(crate) fn primary_picture(bytes: &[u8]) -> Result<Option<AvcPicture>> {
         transforms.push(transform);
     }
 
-    let config = config.ok_or_else(|| invalid("missing `avcC` property"))?;
-    let nal_length_size = parse_avcc_config(&config).map_err(invalid)?.length_size;
-    let data = file.item_data(id).map_err(container_error)?;
-    let annex_b = length_prefixed_to_annex_b(&data, nal_length_size)?;
+    let config_index = config
+        .and_then(|config| {
+            file.properties
+                .iter()
+                .position(|property| std::ptr::eq(property, config))
+        })
+        .ok_or_else(|| invalid("missing `avcC` property"))?;
     Ok(Some(AvcPicture {
-        config,
-        annex_b,
+        file,
+        config_index,
         size,
         displayed_size,
         transforms,
@@ -223,23 +289,16 @@ fn clean_aperture_span(size: u32, length: (u32, u32), offset: (i32, u32)) -> Res
     Ok((start, length))
 }
 
-/// Replace the length before each NAL unit of an item with a start code. Unlike the parser of
-/// `rust_h264`, this refuses a truncated item.
-fn length_prefixed_to_annex_b(data: &[u8], nal_length_size: usize) -> Result<Vec<u8>> {
-    let truncated = || invalid("truncated picture data");
-    let mut annex_b = Vec::with_capacity(data.len());
-    let mut rest = data;
-    while !rest.is_empty() {
-        let (length, tail) = rest.split_at_checked(nal_length_size).ok_or_else(truncated)?;
-        let length = length.iter().fold(0usize, |acc, &byte| (acc << 8) | usize::from(byte));
-        let (nal, tail) = tail.split_at_checked(length).ok_or_else(truncated)?;
-        if !nal.is_empty() {
-            annex_b.extend_from_slice(&[0, 0, 0, 1]);
-            annex_b.extend_from_slice(nal);
-        }
-        rest = tail;
+/// Return one length-prefixed unit, rejecting incomplete prefixes or units before parsing.
+fn next_avcc_unit(data: &[u8], length_size: usize) -> Result<(&[u8], &[u8])> {
+    if !matches!(length_size, 1 | 2 | 4) {
+        return Err(invalid("invalid AVC unit length size"));
     }
-    Ok(annex_b)
+    let truncated = || invalid("truncated picture data");
+    let prefix = data.get(..length_size).ok_or_else(truncated)?;
+    let len = prefix.iter().fold(0usize, |acc, &byte| (acc << 8) | usize::from(byte));
+    let end = length_size.checked_add(len).ok_or_else(truncated)?;
+    data.split_at_checked(end).ok_or_else(truncated)
 }
 
 /// Check the coded size, before the bitstream's own crop, that the decoder allocates.

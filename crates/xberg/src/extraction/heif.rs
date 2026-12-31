@@ -37,6 +37,11 @@ pub(crate) fn heifer_image_size(bytes: &[u8]) -> Result<(u32, u32)> {
     if let Some(picture) = avc::primary_picture(bytes)? {
         return Ok(picture.displayed_size());
     }
+    heifer_non_avc_size(bytes)
+}
+
+#[cfg(feature = "heic")]
+pub(crate) fn heifer_non_avc_size(bytes: &[u8]) -> Result<(u32, u32)> {
     let info = heifer::read_info(bytes)
         .map_err(|error| XbergError::parsing(format!("Failed to read HEIF container: {error}")))?;
     Ok((info.width, info.height))
@@ -109,9 +114,13 @@ pub(crate) fn decode_heic_to_png(bytes: &[u8], limits: &SecurityLimits) -> Resul
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 
     validate_heif_encoded_input_budget(bytes, limits)?;
-    let (width, height) = heifer_image_size(bytes)?;
+    let avc = avc::primary_picture(bytes)?;
+    let (width, height) = match &avc {
+        Some(picture) => picture.displayed_size(),
+        None => heifer_non_avc_size(bytes)?,
+    };
     validate_heif_decode_budget(width, height, bytes.len(), limits)?;
-    let (decoded_size, packed) = if let Some(picture) = avc::primary_picture(bytes)? {
+    let (decoded_size, packed) = if let Some(picture) = avc {
         let decoded = picture.decode_rgba8(limits)?;
         (decoded.dimensions(), decoded.into_raw())
     } else {
