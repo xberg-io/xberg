@@ -117,8 +117,11 @@ no-paddle-pdf)
   required=(
     discarded_automatic_ocr_preserves_the_native_photo_title_and_its_structure
     a_same_colour_native_title_does_not_replace_discarded_ocr
+    should_replace_stale_native_pages_after_actual_document_ocr
   )
   xberg_test --no-default-features --features pdf,ocr,bundle-tessdata-eng --test pdf_discarded_noise_2312
+  xberg_test --no-default-features --features pdf,ocr,bundle-tessdata-eng --test pdf_annotation_only_fallback \
+    should_replace_stale_native_pages_after_actual_document_ocr -- --exact
   ;;
 installed-tessdata)
   # The `#[ignore]` tests that need the Khmer and German models installed on the host. ~keep

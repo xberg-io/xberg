@@ -202,6 +202,19 @@ fn test_ocr_table_text_not_duplicated_in_content() {
     }
 }
 
+const RETRY_TABLE_PLAIN: &str = r#"Product Price Quantity Total
+Apple 50 10 00
+Banana 20 15 00
+Orange 00 8 00
+Total   00"#;
+const RETRY_TABLE_MARKDOWN: &str = r#"| Product | Price | Quantity | Total |
+| --- | --- | --- | --- |
+| Apple | 50 | 10 | 00 |
+| Banana | 20 | 15 | 00 |
+| Orange | 00 | 8 | 00 |
+| Total |  |  | 00 |
+"#;
+
 /// A blank PDF page whose text is recovered from its embedded images keeps that text when the
 /// retry also finds a table (#1571), and prints the table once (#2014). The fixture draws corpus
 /// objects `5883a36a12` and `0c1a8b71c1` under a zero-area clip, so the page renders blank and
@@ -211,121 +224,6 @@ fn test_ocr_table_text_not_duplicated_in_content() {
 fn test_ocr_embedded_image_retry_text_survives_a_retry_table() {
     use xberg::core::config::OutputFormat;
 
-    const EXPECTED_PLAIN: &str = r#"wee oo oe aoa
-
-901016
-
-1
-
-Ko] te
-
-i
-
-10.000
-
-0.002
-
-~
-
--_
-
-_
-
-~
-
-TOTAL GIS
-
-by O00
-
-rAX
-
-455
-
-Subtotal
-
-0, 00U
-
-(Catv
-
-re
-
-00
-
-60.000
-
-TOTAL
-
-EDC CIMB NIAGA No: xx7730
-60. 000
-
-Cee wwe aw ee mw wane e
-
-enerqnco mc)
-
-Product Price Quantity Total
-Apple 50 10 00
-Banana 20 15 00
-Orange 00 8 00
-Total   00"#;
-    const EXPECTED_MARKDOWN: &str = r#"wee oo oe aoa
-
-901016
-
-1
-
-Ko] te
-
-i
-
-10.000
-
-0.002
-
-\~
-
-\-_
-
-_
-
-\~
-
-TOTAL GIS
-
-by O00
-
-rAX
-
-455
-
-Subtotal
-
-0, 00U
-
-(Catv
-
-re
-
-00
-
-60.000
-
-TOTAL
-
-- EDC CIMB NIAGA No: xx7730
-
-60\. 000
-
-Cee wwe aw ee mw wane e
-
-enerqnco mc)
-
-| Product | Price | Quantity | Total |
-| --- | --- | --- | --- |
-| Apple | 50 | 10 | 00 |
-| Banana | 20 | 15 | 00 |
-| Orange | 00 | 8 | 00 |
-| Total |  |  | 00 |
-"#;
     let file_path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ocr/clipped_table_and_receipt.pdf");
     for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
@@ -349,17 +247,35 @@ enerqnco mc)
         let result = extract_uri_document_blocking(&file_path, None, &config).expect("OCR extraction must succeed");
 
         assert_eq!(result.tables.len(), 1, "the retry must find exactly one table");
+        assert_eq!(
+            result.tables[0].cells,
+            [
+                ["Product", "Price", "Quantity", "Total"],
+                ["Apple", "50", "10", "00"],
+                ["Banana", "20", "15", "00"],
+                ["Orange", "00", "8", "00"],
+                ["Total", "", "", "00"],
+            ]
+        );
         let expected = match output_format {
-            OutputFormat::Plain => EXPECTED_PLAIN,
-            OutputFormat::Markdown => EXPECTED_MARKDOWN,
+            OutputFormat::Plain => RETRY_TABLE_PLAIN,
+            OutputFormat::Markdown => RETRY_TABLE_MARKDOWN,
             _ => unreachable!("the regression covers only Plain and Markdown"),
         };
-        // Tesseract 5.5.5 reads one noise glyph in front of "Catv" on macOS and not on Linux; the
-        // regression is about the table text surviving, not that glyph.
-        assert_eq!(
-            result.content.replace("(Catv", "Catv"),
-            expected.replace("(Catv", "Catv")
-        );
+        let receipt = result
+            .content
+            .trim_end()
+            .strip_suffix(expected.trim_end())
+            .expect("the complete table is printed after the receipt");
+        // Pin stable receipt text on its own side of the table; the OCR of the photo noise varies. ~keep
+        for text in ["Subtotal", "60.000", "EDC CIMB NIAGA No: xx7730"] {
+            assert_eq!(
+                receipt.matches(text).count(),
+                1,
+                "missing or repeated receipt text: {text}"
+            );
+        }
+        assert_eq!(result.content.matches("Banana").count(), 1, "print the table once");
     }
 }
 
@@ -373,18 +289,6 @@ enerqnco mc)
 fn test_ocr_embedded_image_retry_keeps_a_table_that_holds_all_of_its_text() {
     use xberg::core::config::OutputFormat;
 
-    const EXPECTED_PLAIN: &str = r#"Product Price Quantity Total
-Apple 50 10 00
-Banana 20 15 00
-Orange 00 8 00
-Total   00"#;
-    const EXPECTED_MARKDOWN: &str = r#"| Product | Price | Quantity | Total |
-| --- | --- | --- | --- |
-| Apple | 50 | 10 | 00 |
-| Banana | 20 | 15 | 00 |
-| Orange | 00 | 8 | 00 |
-| Total |  |  | 00 |
-"#;
     let file_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ocr/clipped_table.pdf");
     for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
         let config = ExtractionConfig {
@@ -408,8 +312,8 @@ Total   00"#;
 
         assert_eq!(result.tables.len(), 1, "the retry must keep exactly one table");
         let expected = match output_format {
-            OutputFormat::Plain => EXPECTED_PLAIN,
-            OutputFormat::Markdown => EXPECTED_MARKDOWN,
+            OutputFormat::Plain => RETRY_TABLE_PLAIN,
+            OutputFormat::Markdown => RETRY_TABLE_MARKDOWN,
             _ => unreachable!("the regression covers only Plain and Markdown"),
         };
         assert_eq!(result.content, expected);

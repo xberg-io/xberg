@@ -169,6 +169,13 @@ impl Plugin for ByRaster {
 
 #[async_trait::async_trait]
 impl OcrBackend for ByRaster {
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            stock_tesseract_profile: true,
+            ..Default::default()
+        }
+    }
+
     fn backend_type(&self) -> OcrBackendType {
         OcrBackendType::Custom
     }
