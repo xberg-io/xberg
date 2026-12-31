@@ -4446,6 +4446,87 @@ impl FontInfo {
         cmap.get_unicode(gid).map(|character| character.to_string())
     }
 
+    fn embedded_space_for_c0_mapping(&self, code: u32) -> Option<String> {
+        use skrifa::raw::TableProvider;
+        use skrifa::raw::tables::{cmap::PlatformId, loca::LocaGlyph};
+
+        if self.cid_font_type.as_deref() == Some("CIDFontType0") {
+            return self.embedded_cff_space_for_c0_mapping(code);
+        }
+        if self.subtype != "Type0"
+            || self.cid_font_type.as_deref() != Some("CIDFontType2")
+            || !self.resolves_codes_to_cids()
+        {
+            return None;
+        }
+        let cid = self.code_to_cid(code);
+        let gid = match self.cid_to_gid_map.as_ref()? {
+            CIDToGIDMap::Identity => cid,
+            CIDToGIDMap::Explicit(map) => *map.get(usize::from(cid))?,
+        };
+        if cid == 0 || gid == 0 {
+            return None;
+        }
+        let character = self.unicode_cmap()?.get_unicode(gid)?;
+        if !character.is_whitespace() || character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') {
+            return None;
+        }
+
+        // A missing outline is ambiguous. Require an authored empty, in-range glyph. ~keep
+        let font = FontRef::new(self.embedded_font_data.as_deref()?).ok()?;
+        let loca = font.loca(None).ok()?;
+        let glyf = font.glyf().ok()?;
+        let glyph = GlyphId::from(gid);
+        let offset = loca.get_raw(usize::from(gid))? as usize;
+        let metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
+        let advance = metrics.advance_width(glyph)?;
+        if offset > glyf.offset_data().as_bytes().len()
+            || !matches!(loca.get(glyph, &glyf), Some(LocaGlyph::Empty))
+            || advance <= 0.0
+        {
+            return None;
+        }
+
+        // A shared cmap can come from a different font program. Confirm the mapping here. ~keep
+        let cmap = font.cmap().ok()?;
+        cmap.encoding_records()
+            .iter()
+            .any(|record| {
+                matches!(
+                    (record.platform_id(), record.encoding_id()),
+                    (PlatformId::Unicode, _) | (PlatformId::Windows, 1 | 10)
+                ) && record
+                    .subtable(cmap.offset_data())
+                    .ok()
+                    .and_then(|table| table.map_codepoint(u32::from(character)))
+                    == Some(glyph)
+            })
+            .then(|| " ".to_owned())
+    }
+
+    fn embedded_cff_space_for_c0_mapping(&self, code: u32) -> Option<String> {
+        if self.subtype != "Type0"
+            || self.wmode != 0
+            || self.cid_to_gid_map.is_some()
+            || !self.resolves_codes_to_cids()
+            || (self.embedded_cid_map.is_none() && matches!(self.encoding, Encoding::Custom(_)))
+        {
+            return None;
+        }
+        let cid = self.code_to_cid(code);
+        let gid = *self.cff_cid_to_gid.as_ref()?.get(&cid)?;
+        let pdf_advance = self
+            .cid_widths
+            .as_ref()
+            .and_then(|widths| widths.get(&cid).copied())
+            .or_else(|| self.has_explicit_dw.then_some(self.cid_default_width))?;
+        if cid == 0 || gid == 0 || !pdf_advance.is_finite() || pdf_advance <= 0.0 {
+            return None;
+        }
+        let advance = super::cff_encoding::width_only_cid_glyph_advance(self.embedded_font_data.as_deref()?, cid, gid)?;
+        (advance.is_finite() && advance > 0.0).then(|| " ".to_owned())
+    }
+
     /// Priority 1: the mapping of the `/ToUnicode` CMap.
     fn to_unicode_mapping(&self, char_code: u32) -> Option<String> {
         // PRIORITY 1: ToUnicode CMap (PDF Spec Section 9.10.2, Method 1)
@@ -4457,8 +4538,8 @@ impl FontInfo {
         // predefined-CMap path (Priority 3 §9.10.2) for Type0 would guess wrong CJK
         // characters and score near zero versus ground truth. Therefore:
         //
-        //   • ToUnicode hit → return the mapped string (or U+FFFD if it maps to FFFD
-        //     or a bare C0 control character).
+        //   • ToUnicode hit → return the mapped string. An invalid C0 label can be
+        //     recovered using the font's own glyph evidence; otherwise leave a U+FFFD marker.
         //   • ToUnicode miss AND font is Type0 → return U+FFFD, do NOT fall through.
         //   • ToUnicode miss AND font is NOT Type0 → fall through to lower priorities
         //     (simple fonts with standard encoding still benefit from further lookup).
@@ -4487,9 +4568,8 @@ impl FontInfo {
                 if let Some(unicode) = effective_hit {
                     // Fix B: filter bare C0 control characters (U+0000–U+001F except
                     // tab/LF/CR which are legitimate whitespace in extracted text).
-                    // These are never valid visible text and typically indicate a
-                    // broken ToUnicode entry. Return U+FFFD, unless the font's own glyph
-                    // name for the code decides it (below); do NOT fall through otherwise. ~keep
+                    // A C0 label usually indicates a broken ToUnicode entry. Check for a known
+                    // named glyph or blank space before leaving a U+FFFD marker. ~keep
                     let is_c0_control = unicode
                         .chars()
                         .all(|c| matches!(c as u32, 0x00..=0x08 | 0x0B..=0x0C | 0x0E..=0x1F))
@@ -4504,8 +4584,8 @@ impl FontInfo {
                         return Some("\u{FFFD}".to_string());
                     }
                     if is_c0_control {
-                        // A C0 value is a miss: the /Differences name of the font decides. The embedded
-                        // program's name for the code is not used, because it can treat the code as a GID. ~keep
+                        // For simple fonts, use the /Differences name. A raw character code
+                        // cannot identify a GID in the embedded program. ~keep
                         if self.subtype != "Type0"
                             && char_code <= 0xFF
                             && let Some(named) = self
@@ -4514,6 +4594,9 @@ impl FontInfo {
                                 .and_then(|name| glyph_name_to_unicode_string(name))
                         {
                             return Some(named);
+                        }
+                        if let Some(space) = self.embedded_space_for_c0_mapping(char_code) {
+                            return Some(space);
                         }
                         tracing::trace!(
                             "ToUnicode CMap maps code 0x{:04X} to C0 control char(s) in font '{}' - returning U+FFFD",
