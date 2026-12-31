@@ -1,5 +1,6 @@
 //! A page whose text is drawn as paths or is a scan, under a few typed words, is read by OCR, and the typed
 //! words stay in their place. A figure without lettering and a small picture change nothing (#4790).
+#![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 
 use xberg::{
