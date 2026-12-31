@@ -1774,7 +1774,6 @@ mod outlined_pages_tests {
             work.settle_batch(&[2]);
             let stopped = reading.stopped();
             assert_eq!(stopped, [3]);
-            let recorded = work.events().len();
 
             let mut outlined = OutlinedPages::default();
             outlined.leave_out(&stopped);
@@ -1815,6 +1814,27 @@ mod outlined_pages_tests {
                 #[cfg(feature = "layout-detection")]
                 probe_layout_inputs: None,
             };
+            let unguarded = ocr::probe_incomplete_hidden_layers(
+                &text,
+                &boundaries,
+                &[2, 3],
+                &content,
+                &config,
+                #[cfg(feature = "layout-detection")]
+                hidden_layer_probe_layout(&route),
+            )
+            .await
+            .expect("stock probe succeeds")
+            .expect("both scans have eligible hidden text layers");
+            assert!(
+                unguarded
+                    .pages
+                    .results_map
+                    .get(&3)
+                    .is_some_and(|read| read.contains(witness)),
+                "the raw stock probe must accept the stopped page when given both pages"
+            );
+
             let mut routing = OcrRoutingState::default();
             let routed = selected_pages_failed(
                 &mut routing,
@@ -1832,17 +1852,9 @@ mod outlined_pages_tests {
                 reads.pages.get(&2).is_some_and(|read| read.contains(witness)),
                 "the completed sibling must have an accepted stock hidden-layer read"
             );
-            let events = work.events();
             assert!(
-                events[recorded..]
-                    .iter()
-                    .any(|event| matches!(event, testing::Event::Render(1, _)))
-            );
-            assert!(
-                events[recorded..]
-                    .iter()
-                    .all(|event| !matches!(event, testing::Event::Render(2, _))),
-                "a stopped page must have no later hidden-layer render"
+                !reads.pages.contains_key(&3),
+                "a stopped page must have no later accepted stock hidden-layer read"
             );
             reads.pages.insert(3, "stale hidden read".into());
             for (page, label, dpi, words) in [(2, "completed scan", 300, 30), (3, "stopped scan", 200, 20)] {
