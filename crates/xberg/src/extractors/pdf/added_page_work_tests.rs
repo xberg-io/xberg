@@ -298,15 +298,20 @@ const TWO_ROWS: [&str; 2] = [
     "and then he went home to eat some warm bread with his son",
 ];
 
+fn hidden_text(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            'a'..='z' => char::from(b'a' + (c as u8 - b'a' + 13) % 26),
+            _ => c,
+        })
+        .collect()
+}
+
 /// `rows` as text operators; hidden rows hold other letters than the visible ones.
 fn text_rows(rows: &[&str], hidden: bool) -> String {
-    let other = |c: char| match c {
-        'a'..='z' => char::from(b'a' + (c as u8 - b'a' + 13) % 26),
-        _ => c,
-    };
     let mode = if hidden { 3 } else { 0 };
     let row = |(at, text): (usize, &&str)| {
-        let text: String = text.chars().map(|c| if hidden { other(c) } else { c }).collect();
+        let text = if hidden { hidden_text(text) } else { (*text).to_owned() };
         format!("BT /F1 13 Tf {mode} Tr 60 {} Td ({text}) Tj ET\n", 700 - 40 * at)
     };
     rows.iter().enumerate().map(row).collect()
@@ -346,6 +351,20 @@ fn with_page(pdf: &[u8], content: String, picture: Option<image::RgbImage>) -> V
     let mut bytes = Vec::new();
     pdf.save_to(&mut bytes).unwrap();
     bytes
+}
+
+pub(super) fn hidden_scan_pair() -> (Vec<u8>, String, &'static str) {
+    use xberg_native_pdf::rendering::{RenderOptions, render_page};
+
+    let drawn = pages_of_drawn_letters(&[""]);
+    let source = with_page(&drawn, text_rows(&PROSE, false), None);
+    let source = xberg_native_pdf::PdfDocument::from_bytes(source).unwrap();
+    let picture = render_page(&source, 1, &RenderOptions::with_dpi(150)).unwrap();
+    let picture = image::load_from_memory(&picture.data).unwrap().into_rgb8();
+    let scan = format!("q 612 0 0 792 0 0 cm /Scan Do Q\n{}", text_rows(&PROSE, true));
+    let pdf = with_page(&drawn, scan.clone(), Some(picture.clone()));
+    let pdf = with_page(&pdf, scan, Some(picture));
+    (pdf, hidden_text(&PROSE.join("\n")), PROSE[0].trim_end_matches('.'))
 }
 
 /// Reads a page of drawn letters with a scan of `rows` under a hidden layer behind it, with no OCR options: in full, with
