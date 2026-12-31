@@ -1,59 +1,134 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
+  layout-paragraph-publication:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6139-layout-paragraph-publication' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact publication parent and isolated workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          product=aa23e587216be9e082790c1904e928c6f657a740
+          test "$(git show -s --format=%P HEAD)" = "$product"
+          test "$(git rev-parse "$product^{tree}")" = 1cb0f92c2e0d3c55cc332bd0fcfcd7edf81a1644
+          test "$(git diff --name-only "$product" HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git -C test_documents rev-parse HEAD)" = 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: 6139-layout-paragraph-publication
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - name: Verify the pinned fixtures and layout models
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' cf665df67f6da4601f2861bc418a960cd99a86e35c9db50b1c0d195be558bef0 \
+            crates/xberg/tests/fixtures/ocr/shaded_table_scan.pdf | sha256sum --check
+          printf '%s  %s\n' 0007e630efa28f59639975016a8a2560729af47a696f137920557d8bed16344f \
+            crates/xberg/tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf | sha256sum --check
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+
+      - name: Qualify layout grouping, order, geometry and reduced-feature handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d "$RUNNER_TEMP/6139.XXXXXX")"
+          trap 'rm -rf -- "$dir"' EXIT
+          cat > "$dir/check.py" <<'PYCODE'
+          import re
+          import sys
+          from pathlib import Path
+
+          log = Path(sys.argv[1]).read_text(errors="replace")
+          status = int(sys.argv[2])
+          selectors = sys.argv[3:]
+          expected = str(len(selectors))
+          collections = re.findall(r"^running ([0-9]+) tests?$", log, re.M)
+          summaries = re.findall(r"^test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored;", log, re.M)
+          passes = re.findall(r"^test ([a-zA-Z0-9_:]+) \.\.\. ok$", log, re.M)
+          codes = sorted(set(re.findall(r"^error\[(E[0-9]{4})\]:", log, re.M)))
+          print(f"exit={status} collected={','.join(collections) or 'none'} passed={len(passes)} expected={expected}")
+          print(f"compiler_codes={','.join(codes) or 'none'}")
+          ok = bool(selectors) and status == 0 and collections == summaries == [expected] and len(passes) == len(selectors)
+          for selector in selectors:
+              matches = sum(name == selector or name.endswith("::" + selector) for name in passes)
+              print(f"test={selector} passed={matches}")
+              ok &= matches == 1
+          if not ok:
+              raise SystemExit("Required exact tests did not pass")
+          PYCODE
+
+          full=pdf,ocr,tokio-runtime,layout-detection,bundle-tessdata-eng
+          reduced=pdf,ocr-pipeline,tokio-runtime
+          run_group() {
+            local label="$1" features="$2" target="$3" mode="$4" status=0
+            shift 4
+            local -a target_args=(--lib) harness=(--test-threads=1)
+            if [[ "$target" != lib ]]; then target_args=(--test "$target"); fi
+            if [[ "$mode" != filter ]]; then harness+=(--exact); fi
+            if [[ "$mode" == ignored ]]; then harness+=(--ignored); fi
+            cargo test --locked -p xberg --no-default-features --features "$features" \
+              "${target_args[@]}" -- "${harness[@]}" "$@" > "$dir/$label.log" 2>&1 || status=$?
+            printf 'group=%s\n' "$label"
+            python3 "$dir/check.py" "$dir/$label.log" "$status" "$@"
+          }
+
+          failed=0
+          run_group units "$full" lib filter \
+            detection_scaling_targets_ocr_coordinate_space \
+            invalid_rotation_metadata_preserves_dimension_only_fallback \
+            ocr_detection_rotation_matches_180_pixel_transform \
+            ocr_detection_rotation_matches_clockwise_90_pixel_transform \
+            ocr_detection_rotation_matches_clockwise_270_pixel_transform \
+            unmapped_word_geometry_warns_once_and_leaves_the_read_as_text \
+            selected_page_geometry_prefers_its_native_frame_and_adapts_legacy_metadata \
+            rejected_table_fallback_prints_only_the_unclaimed_occurrences \
+            rejected_table_fallback_claims_a_printed_word_only_once \
+            words_on_one_baseline_keep_their_horizontal_order \
+            should_order_a_nested_header_band_before_its_table_on_a_turned_page \
+            a_page_in_points_counts_its_tables_from_the_media_box_corner \
+            a_rebuilt_page_places_its_table_from_the_media_box_corner \
+            prose_between_or_below_tables_keeps_the_existing_frame || failed=1
+          run_group hidden-layout "$full" pdf_hidden_layer_structured_ocr_4812 exact \
+            structured_ocr_read_with_layout_detection_keeps_heading_and_table || failed=1
+          run_group hidden-partial "$full" pdf_hidden_layer_structured_ocr_4812 exact \
+            structured_ocr_read_with_partial_hidden_layer_keeps_heading_and_table || failed=1
+          run_group ordinary-table "$full" pdf_all_pages_native_preservation_2768 ignored \
+            mixed_tables::layout_route_reports_the_backend_and_layout_tables_in_page_points || failed=1
+          run_group reduced-handoff "$reduced" structured_ocr_handoff_test exact \
+            upstream_review_detached_mixed_pipeline_preserves_pdf_frame || failed=1
+          exit "$failed"
