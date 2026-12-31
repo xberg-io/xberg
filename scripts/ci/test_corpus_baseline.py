@@ -100,7 +100,7 @@ elif "--config" in args:
         output_format = json.load(config).get("output_format", "plain")
 else:
     output_format = "plain"
-if output_format == "markdown":
+if output_format in ("markdown", "md"):
     text = "## " + text
     plant = os.environ.get("XBERG_PLANT_MARKDOWN_LOSS", plant)
 if plant and path.endswith(plant):
@@ -333,14 +333,78 @@ class MarkdownReferenceTests(CheckCase):
         code, lines = self.check("--output-format", "plain", env={"XBERG_PLANT_MARKDOWN_LOSS": "a.txt"})
         assert code == 0, lines
 
+    def test_markdown_alias_requires_pin_and_grades_against_canonical_reference(self) -> None:
+        reference, revision = self.markdown_reference()
+        for output_format in ("markdown", "md"):
+            with self.subTest(output_format=output_format):
+                self.config.write_text(json.dumps({"output_format": output_format}))
+                args = ("--reference", str(reference), "--noise-passes", "1")
+                calls = self.tmp / f"calls-{output_format}"
+                done = self.cli_full(self.tmp / f"no-pin-{output_format}", *args, env={"FAKE_CALLS": str(calls)})
+                assert done.returncode != 0 and "requires --reference-commit" in done.stderr
+                assert not calls.exists(), "checking provenance must run before extraction"
+
+                output = self.tmp / f"pinned-{output_format}"
+                done = self.cli_full(
+                    output,
+                    *args,
+                    "--reference-commit",
+                    revision,
+                    env={"XBERG_PLANT_MARKDOWN_LOSS": "a.txt"},
+                )
+                assert done.returncode == 1 and "LOST a.txt possible x1" in done.stdout
+                assert "# output-format markdown\n" in (output / "manifest.tsv").read_text()
+                report = json.loads((output / "findings.json").read_text())
+                assert report["words_graded"] and report["reference"]["commit"] == revision
+
+    def test_plain_alias_grades_with_the_shipped_ledger_and_historical_alias(self) -> None:
+        relative = "docbook/docbook-reader.docbook"
+        prose = "each original source sentence contains many"
+        self.put(relative, prose)
+        subprocess.run(["git", "-C", str(self.root), "add", "--", relative], check=True)
+        reference = self.tmp / "plain-ledger-reference"
+        done = self.cli_full(reference, "--noise-passes", "1")
+        assert done.returncode == 0, done.stdout + done.stderr
+        self.read_as(relative, prose.removesuffix(" many"))
+        for output_format, reference_format in (("plain", "plain"), ("text", "plain"), ("plain", "text")):
+            with self.subTest(output_format=output_format, reference_format=reference_format):
+                self.config.write_text(json.dumps({"output_format": output_format}))
+                manifest = reference / "manifest.tsv"
+                manifest.write_text(
+                    manifest.read_text().replace("# output-format plain\n", f"# output-format {reference_format}\n")
+                )
+                output = self.tmp / f"plain-ledger-{output_format}-{reference_format}"
+                done = run_full(
+                    "run",
+                    "--exe",
+                    str(self.exe),
+                    "--root",
+                    str(self.root),
+                    "--tooling",
+                    str(self.tooling),
+                    "--config",
+                    str(self.config),
+                    "--out",
+                    str(output),
+                    "--reference",
+                    str(reference),
+                    "--noise-passes",
+                    "1",
+                    env=self.with_tools(None),
+                )
+                assert done.returncode == 0, done.stdout + done.stderr
+                assert f"ACCEPTED {relative} many 1->0 (ledger line)" in done.stdout
+                assert "# output-format plain\n" in (output / "manifest.tsv").read_text()
+                assert json.loads((output / "findings.json").read_text())["words_graded"]
+
     def test_outdated_markdown_lists_cannot_pass_without_grading(self) -> None:
         reference, revision = self.markdown_reference()
         manifest = reference / "manifest.tsv"
         manifest.write_text(manifest.read_text().replace("# words-format 2\n", "# words-format 1\n"))
-        for selection in ("cli", "config"):
+        for selection, output_format in (("cli", "plain"), ("config", "markdown"), ("alias", "md")):
             with self.subTest(selection=selection):
                 override = ("--output-format", "markdown") if selection == "cli" else ()
-                self.config.write_text(json.dumps({"output_format": "plain" if override else "markdown"}))
+                self.config.write_text(json.dumps({"output_format": output_format}))
                 output = self.tmp / f"markdown-outdated-{selection}"
                 done = self.cli_full(
                     output,

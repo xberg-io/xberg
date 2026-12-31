@@ -1044,6 +1044,7 @@ def terminal_text(value: Any) -> str:
 
 
 PLAIN_FORMAT = "plain"
+OUTPUT_FORMAT_ALIASES = {"md": "markdown", "text": PLAIN_FORMAT}
 OUTPUT_FORMS = ("text/latex", "text/html", "text/markdown", "text/plain")
 
 
@@ -2216,17 +2217,17 @@ def run_output_format(config: Path, override: str | None = None) -> str:
     except (OSError, ValueError, AttributeError):
         sys.exit(f"the config file {config} is not a JSON object")
     if override is not None:
-        return override
+        named = override
     if not isinstance(named, str) or not named:
         sys.exit(f"the config file {config} sets no output_format; the words of two runs compare only at one format")
-    return named
+    return OUTPUT_FORMAT_ALIASES.get(named, named)
 
 
 def reference_output_format(folder: Path) -> str | None:
     """The output format that the manifest of a reference names; none when it names no format."""
     for line in (folder / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
         if m := OUTPUT_FORMAT_LINE.fullmatch(line):
-            return m[1]
+            return OUTPUT_FORMAT_ALIASES.get(m[1], m[1])
     return None
 
 
