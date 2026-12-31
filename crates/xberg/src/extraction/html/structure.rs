@@ -62,10 +62,11 @@ pub(crate) struct TreeWalk {
     pub base_url: Option<url::Url>,
     /// The paragraphs and list items that hold pictures in their line.
     pub inline_lines: Vec<InlineLine>,
-    /// The walk ended inside a table that was never closed, and the only nodes written are its
-    /// caption: the rows and the text after them were dropped, so a caller with a plain-text
-    /// fallback should use it (the fallback text holds the caption too).
-    pub caption_only_in_open_table: bool,
+    /// The walk ended inside a table that was never closed: its rows and the text after them
+    /// were dropped. The offset in the source from which that text starts, past the caption
+    /// (already written as nodes, with its pictures), so a caller with a plain-text fallback
+    /// can recover the tail without repeating anything the structure holds.
+    pub open_table_resume: Option<usize>,
 }
 
 /// The structure and cell formatting of `html`, walked under `options`.
@@ -95,7 +96,7 @@ pub(crate) fn build_document_structure_for_tree(
     let depth_limit = walker.depth_limit;
     let base_url = walker.base_url.take();
     let inline_lines = std::mem::take(&mut walker.inline_lines);
-    let caption_only_in_open_table = walker.caption_only_in_open_table;
+    let open_table_resume = walker.open_table_resume;
     TreeWalk {
         structure: builder.build(),
         cell_marks,
@@ -104,7 +105,7 @@ pub(crate) fn build_document_structure_for_tree(
         depth_limit,
         base_url,
         inline_lines,
-        caption_only_in_open_table,
+        open_table_resume,
     }
 }
 
@@ -484,12 +485,12 @@ struct HtmlWalker<'a, 'b> {
     unbalanced_quote: bool,
     /// The bytes read so far to find where hidden elements end.
     hidden_searched: usize,
-    /// Nodes written for table captions (paragraphs and pictures), and whether any is a picture.
-    caption_nodes: usize,
-    caption_picture: bool,
-    /// See [`TreeWalk::caption_only_in_open_table`].
+    /// Where the text of the open outer table starts that no node holds yet: after its opening
+    /// tag, moved past its caption once that is written.
+    table_resume: usize,
+    /// See [`TreeWalk::open_table_resume`].
     #[cfg_attr(not(feature = "office"), allow(dead_code))]
-    caption_only_in_open_table: bool,
+    open_table_resume: Option<usize>,
 }
 
 impl<'a, 'b> HtmlWalker<'a, 'b> {
@@ -543,9 +544,8 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
             inline_lines: Vec::new(),
             unbalanced_quote: false,
             hidden_searched: 0,
-            caption_nodes: 0,
-            caption_picture: false,
-            caption_only_in_open_table: false,
+            table_resume: 0,
+            open_table_resume: None,
         }
     }
 
@@ -572,12 +572,8 @@ impl<'a, 'b> HtmlWalker<'a, 'b> {
         self.flush_paragraph();
         self.flush_heading_images();
         // The table's rows are written when it closes, so an open one lost them and the text
-        // after them; a caption alone must not make the chapter look recovered. A picture in the
-        // caption is not in the fallback text, so it keeps the structure.
-        self.caption_only_in_open_table = self.table.is_some()
-            && self.caption_nodes > 0
-            && !self.caption_picture
-            && self.builder.node_count() == self.caption_nodes;
+        // after them.
+        self.open_table_resume = self.table.is_some().then_some(self.table_resume);
     }
 
     fn handle_text(&mut self) {

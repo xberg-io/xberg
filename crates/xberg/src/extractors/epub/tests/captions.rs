@@ -346,3 +346,49 @@ async fn should_keep_the_caption_the_table_and_the_text_after_it_inside_their_it
         "1. Parts\n\n   | Bolt | 12 |\n   | --- | --- |\n\n   after\n\n2. Next\n"
     );
 }
+
+// An outer item's caption, table and text after a sublist take the outer item's column, not the
+// column of the last nested item (here `- ` at depth 2 against `1. ` at depth 1).
+#[tokio::test]
+async fn should_indent_a_caption_and_table_after_a_sublist_to_the_outer_item_in_djot() {
+    let body = format!(
+        "<ol><li>Parts<ul><li>Small</li></ul><table><caption>Stock</caption>{ROW}</table>after</li>\
+         <li>Next</li></ol>"
+    );
+
+    let content = rendered(&body, OutputFormat::Djot).await;
+
+    let expected = "1. Parts\n\n  * Small\n\n   _Stock_\n\n   | Bolt | 12 |\n   | --- | --- |\n\n   after\n\n2. Next\n";
+    assert_eq!(content, expected);
+}
+
+// The chapter keeps a paragraph before a captioned table that is never closed: the cell and the
+// text after it come back once, next to the paragraph and the caption already in the structure.
+#[tokio::test]
+async fn should_recover_the_tail_of_an_unclosed_captioned_table_after_a_paragraph() {
+    let body = "<body><p>Intro text</p><table><caption>Stock</caption><tr><td>Bolt</td></tr><p>More text</p></body>";
+
+    for output_format in [OutputFormat::Markdown, OutputFormat::Plain] {
+        let content = rendered(body, output_format).await;
+
+        for text in ["Intro text", "Stock", "Bolt", "More text"] {
+            assert_eq!(content.matches(text).count(), 1, "{text}: {content}");
+        }
+        let places = ["Intro text", "Stock", "Bolt", "More text"].map(|text| content.find(text));
+        assert!(places.is_sorted(), "{content}");
+    }
+}
+
+// A picture in the caption stays where the structure put it; only the text after the caption is
+// read again from the source.
+#[tokio::test]
+async fn should_keep_a_caption_picture_and_recover_the_tail_of_an_unclosed_table() {
+    let body = "<body><p>Intro text</p><table><caption>Stock <img src=\"label.png\" alt=\"pic\"/></caption>\
+                <tr><td>Bolt</td></tr><p>More text</p></body>";
+
+    let content = rendered(body, OutputFormat::Markdown).await;
+
+    for text in ["Intro text", "Stock", "![pic]", "Bolt", "More text"] {
+        assert_eq!(content.matches(text).count(), 1, "{text}: {content}");
+    }
+}

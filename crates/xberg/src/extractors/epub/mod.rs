@@ -279,7 +279,7 @@ impl EpubExtractor {
                 depth_limit,
                 base_url,
                 inline_lines,
-                caption_only_in_open_table,
+                open_table_resume,
             } = build_document_structure_for_tree(
                 sanitized,
                 config.security_limits.as_ref().unwrap_or(&default_limits),
@@ -303,26 +303,11 @@ impl EpubExtractor {
 
             // The plain-text fallback reads the whole chapter, which would bring back what was
             // left out on purpose. ~keep
-            if (chapter_structure.nodes.is_empty() || caption_only_in_open_table) && !excluded {
+            if chapter_structure.nodes.is_empty() && !excluded {
                 let chapter_title =
                     extract_title_from_xhtml(sanitized).unwrap_or_else(|| format!("Chapter {}", index + 1));
                 builder.push_heading(1, &chapter_title, None, None);
-
-                let text = extract_text_from_xhtml_budgeted(sanitized, budget);
-                for paragraph in text.split("\n\n") {
-                    let trimmed = paragraph.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    // MathML subtrees are converted to LaTeX and isolated as their
-                    // own `$$...$$` block by `content::render_math_element`; route
-                    // those through `push_formula` instead of `push_paragraph`. ~keep
-                    if let Some(latex) = trimmed.strip_prefix("$$").and_then(|rest| rest.strip_suffix("$$")) {
-                        builder.push_formula(latex, None, None);
-                    } else {
-                        builder.push_paragraph(trimmed, vec![], None, None);
-                    }
-                }
+                push_recovered_text(&mut builder, &extract_text_from_xhtml_budgeted(sanitized, budget));
             } else {
                 let mut first_heading_idx: Option<u32> = None;
                 // `nodes` is flat and a child always follows its parent, so each node's subtree
@@ -634,6 +619,16 @@ impl EpubExtractor {
                 place_line_images(&mut builder, placed_lines, line_images);
 
                 let _ = first_heading_idx;
+
+                // An unclosed table lost its rows and the text after them. The structure holds
+                // everything before them, caption pictures included, so only the text from
+                // there on is read from the source: nothing is written twice. It lands after
+                // the chapter's nodes, outside a list or quote the table stood in.
+                if let Some(resume) = open_table_resume.filter(|_| !excluded)
+                    && let Some(tail) = sanitized.get(resume..)
+                {
+                    push_recovered_text(&mut builder, &extract_text_from_xhtml_budgeted(tail, budget));
+                }
             }
         }
 
@@ -654,6 +649,24 @@ impl EpubExtractor {
         doc.render_settings.pad_tables = false;
 
         Ok(doc)
+    }
+}
+
+/// Write the plain text of a chapter, or of the tail of one, as paragraphs and formulas.
+#[cfg(feature = "office")]
+fn push_recovered_text(builder: &mut InternalDocumentBuilder, text: &str) {
+    for paragraph in text.split("\n\n") {
+        let trimmed = paragraph.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // MathML subtrees are converted to LaTeX and isolated as their own `$$...$$` block by
+        // `content::render_math_element`; route those through `push_formula`. ~keep
+        if let Some(latex) = trimmed.strip_prefix("$$").and_then(|rest| rest.strip_suffix("$$")) {
+            builder.push_formula(latex, None, None);
+        } else {
+            builder.push_paragraph(trimmed, vec![], None, None);
+        }
     }
 }
 

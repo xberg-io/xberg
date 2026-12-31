@@ -339,11 +339,6 @@ impl DocumentStructureBuilder {
         }
     }
 
-    /// The number of nodes pushed so far.
-    pub(crate) fn node_count(&self) -> usize {
-        self.doc.nodes.len()
-    }
-
     /// Move a node, already pushed, under `parent` as its last child.
     pub(crate) fn reparent(&mut self, child: NodeIndex, parent: NodeIndex) {
         if let Some(old) = self.doc.nodes[child.0 as usize].parent {

@@ -241,6 +241,7 @@ impl HtmlWalker<'_, '_> {
             self.flush_paragraph();
             self.write_leading_table_item();
             self.table = Some(TableAccumulator::new());
+            self.table_resume = self.pos;
         }
     }
 
@@ -272,13 +273,16 @@ impl HtmlWalker<'_, '_> {
         let Some((text, mut annotations)) = self.table.as_mut().and_then(|table| table.take_caption(close)) else {
             return;
         };
+        // Past the whole caption, also when its last part is a picture with no text after it.
+        if close {
+            self.table_resume = self.pos;
+        }
         if text.is_empty() {
             return;
         }
         annotations.retain(|annotation| !matches!(annotation.kind, AnnotationKind::Italic));
         annotations.push(builder::italic(0, text.len() as u32));
         let caption = self.builder.push_paragraph(&text, annotations, None, None);
-        self.caption_nodes += 1;
         self.keep_in_open_item(caption);
     }
 

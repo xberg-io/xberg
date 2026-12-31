@@ -145,9 +145,10 @@ fn render_djot_inner(
     // after it would continue the item's paragraph lazily, so it gets a blank line first.
     let mut after_list_item = false;
     let mut last_item_depth = 0;
-    // The column where the text of the last list item starts: a block the item holds after its
-    // own text is indented to it, or Djot ends the item at that block.
-    let mut item_column = 0;
+    // The column where the text of the open list item starts at each list depth: a block the item
+    // holds after its own text is indented to it, or Djot ends the item at that block. One per
+    // depth, so a block after a sublist uses the outer item's column, not the child's.
+    let mut item_columns: Vec<usize> = Vec::new();
     let mut spans: Option<Vec<(usize, Option<u32>)>> = page_of_element.map(|_| Vec::new());
     let admonition_ends = admonition_body_ends(&doc.elements);
     // A fence closes every div opened with no more colons than it has, so an outer one is longer.
@@ -196,7 +197,12 @@ fn render_djot_inner(
                         push_with_bq(&mut out, "\n", bq_depth);
                     }
                     last_item_depth = state.list_depth();
-                    item_column = push_list_item(&mut out, elem, ordered, &mut state, bq_depth, &spelling);
+                    let column = push_list_item(&mut out, elem, ordered, &mut state, bq_depth, &spelling);
+                    item_columns.truncate(state.list_depth().saturating_sub(1));
+                    item_columns.resize(state.list_depth(), 0);
+                    if let Some(last) = item_columns.last_mut() {
+                        *last = column;
+                    }
                 }
                 ElementKind::Table { table_index } => push_table(&mut out, doc, table_index, bq_depth, &spelling),
                 ElementKind::Image { image_index } => {
@@ -230,6 +236,8 @@ fn render_djot_inner(
                     .as_ref()
                     .is_some_and(|attributes| attributes.contains_key(LIST_ITEM_BLOCK_ATTRIBUTE))
             {
+                item_columns.truncate(state.list_depth());
+                let item_column = item_columns.last().copied().unwrap_or(0);
                 indent_written(&mut out, block_start, item_column, bq_depth);
             }
 
