@@ -649,6 +649,48 @@ fn covered_and_added(pdf: &[u8]) -> (Vec<u32>, Vec<u32>) {
     (pages.covered_layer, pages.uncovered)
 }
 
+#[test]
+fn opposite_polarity_decoration_preserves_uncovered_drawn_text_evidence() {
+    let cases: [(&str, &[u8], bool); 4] = [
+        (
+            "letters only",
+            include_bytes!("../../../../tests/fixtures/ocr/drawn_polarity_5751/letters.pdf"),
+            true,
+        ),
+        (
+            "letters and decoration",
+            include_bytes!("../../../../tests/fixtures/ocr/drawn_polarity_5751/letters-and-decoration.pdf"),
+            true,
+        ),
+        (
+            "decoration only",
+            include_bytes!("../../../../tests/fixtures/ocr/drawn_polarity_5751/decoration.pdf"),
+            false,
+        ),
+        (
+            "split polarity",
+            include_bytes!("../../../../tests/fixtures/ocr/drawn_polarity_5751/split-polarity.pdf"),
+            false,
+        ),
+    ];
+    let max_bytes = super::super::ocr::preview_byte_limit(&ocr_config());
+    let routes = cases.map(|(name, pdf, expected)| {
+        let doc = PdfDocument::from_bytes(pdf.to_vec()).expect("open polarity fixture");
+        assert_eq!(doc.page_count().unwrap(), 1, "{name}");
+        let ink = uncovered::measure(&doc, 0, max_bytes, false).expect("measure polarity fixture");
+        let (covered, added) = covered_and_added(pdf);
+        eprintln!(
+            "polarity route {name}: rows={}, marks={}, covered={covered:?}, uncovered={added:?}",
+            ink.text_rows, ink.marks,
+        );
+        (name, expected, covered, added)
+    });
+    for (name, expected, covered, added) in routes {
+        assert!(covered.is_empty(), "{name} must never enter covered-layer OCR");
+        assert_eq!(added, if expected { vec![1] } else { vec![] }, "{name}");
+    }
+}
+
 /// The drawn letters of page 9 stand over a typed table that a white box covers, and those of page 10 over no table.
 #[test]
 fn a_page_with_a_covered_table_is_no_added_page() {
