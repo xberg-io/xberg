@@ -26,6 +26,8 @@ const MIN_MARKS_PER_TEXT_ROW: usize = 6;
 const MIN_MARKS_PER_SHORT_ROW: usize = 3;
 const MIN_SHORT_CELL_COLUMNS: usize = 3;
 const MIN_SHORT_CELL_ROWS: usize = 4;
+const MIXED_SHORT_CELL_COLUMNS: usize = 4;
+const MIN_FULL_SHORT_CELL_ROWS: usize = 3;
 const MAX_SHORT_CELLS: usize = 256;
 /// Allow the spacing of ruled cells while keeping widely separated bands from forming a single grid.
 const MAX_SHORT_CELL_ROW_PITCH_IN_HEIGHTS: usize = 6;
@@ -381,6 +383,7 @@ fn short_cell_marks(rows: &[Row]) -> usize {
     cells.sort_unstable_by_key(|cell| cell.bounds.center_y());
     let mut remaining = cells.as_mut_slice();
     let mut anchor: &[&Row] = &[];
+    let mut mixed = MixedShortCellRun::default();
     let mut previous: Option<(usize, usize)> = None;
     let (mut row_count, mut marks, mut best) = (0, 0, 0);
     while let Some(first) = remaining.first() {
@@ -392,6 +395,7 @@ fn short_cell_marks(rows: &[Row]) -> usize {
         band.sort_unstable_by_key(|cell| cell.bounds.x0);
         if band.len() < MIN_SHORT_CELL_COLUMNS || band.windows(2).any(|pair| pair[0].bounds.x1 >= pair[1].bounds.x0) {
             anchor = &[];
+            mixed = MixedShortCellRun::default();
             previous = None;
             row_count = 0;
             marks = 0;
@@ -405,23 +409,78 @@ fn short_cell_marks(rows: &[Row]) -> usize {
             row_count = 0;
             marks = 0;
         }
+        let band_marks = band.iter().map(|cell| cell.count).sum::<usize>();
         row_count += 1;
-        marks += band.iter().map(|cell| cell.count).sum::<usize>();
+        marks += band_marks;
         previous = Some((start, height));
         if row_count >= MIN_SHORT_CELL_ROWS {
             best = best.max(marks);
         }
+        best = best.max(mixed.observe(band, band_marks, near_previous));
     }
     best
 }
 
+#[derive(Default)]
+struct MixedShortCellRun<'a> {
+    anchor: &'a [&'a Row],
+    rows: usize,
+    full_rows: usize,
+    marks: usize,
+}
+
+impl<'a> MixedShortCellRun<'a> {
+    fn observe(&mut self, band: &'a [&'a Row], band_marks: usize, near_previous: bool) -> usize {
+        let full = band.len() == MIXED_SHORT_CELL_COLUMNS;
+        if !near_previous || !matches_short_cell_template(self.anchor, band) {
+            *self = Self::default();
+            if !full {
+                return 0;
+            }
+            self.anchor = band;
+        }
+        self.rows += 1;
+        self.full_rows += usize::from(full);
+        self.marks += band_marks;
+        if self.rows >= MIN_SHORT_CELL_ROWS
+            && self.full_rows >= MIN_FULL_SHORT_CELL_ROWS
+            && self.full_rows < self.rows
+            && self.marks >= super::MIN_UNCOVERED_MARKS
+        {
+            self.marks
+        } else {
+            0
+        }
+    }
+}
+
+/// Each cell must have one matching lane and leave later cells their own lanes.
+fn matches_short_cell_template(anchor: &[&Row], band: &[&Row]) -> bool {
+    let mut next_lane = 0;
+    for cell in band {
+        let mut matches = anchor
+            .iter()
+            .enumerate()
+            .filter(|&(_, lane)| same_short_cell_edges(lane, cell));
+        let Some((lane, _)) = matches.next() else {
+            return false;
+        };
+        if lane < next_lane || matches.next().is_some() {
+            return false;
+        }
+        next_lane = lane + 1;
+    }
+    true
+}
+
 fn same_short_cell_columns(anchor: &[&Row], band: &[&Row]) -> bool {
-    anchor.len() == band.len()
-        && anchor.iter().zip(band).all(|(a, b)| {
-            let (a, b) = (a.bounds, b.bounds);
-            let tolerance = (a.height().min(b.height()) * 0.5) as usize;
-            a.x0.abs_diff(b.x0) <= tolerance && a.x1.abs_diff(b.x1) <= tolerance
-        })
+    anchor.len() == band.len() && anchor.iter().zip(band).all(|(a, b)| same_short_cell_edges(a, b))
+}
+
+fn same_short_cell_edges(a: &Row, b: &Row) -> bool {
+    let (a, b) = (a.bounds, b.bounds);
+    let tolerance = (a.height().min(b.height()) * 0.5) as usize;
+    a.x0.abs_diff(b.x0) <= tolerance && a.x1.abs_diff(b.x1) <= tolerance
 }
 
 /// The gap between the last mark of a row and `mark`, when `mark` continues the row.
