@@ -619,6 +619,8 @@ impl PageOcrContext<'_> {
             super::document::normalize_mixed_ocr_document_page(&mut document, document_page_number);
             public_ocr_pages.insert(document_page_number, document);
         }
+        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+        let page_tables_from = collected_tables.len();
         #[cfg(all(
             feature = "layout-detection",
             feature = "ocr",
@@ -916,6 +918,16 @@ impl PageOcrContext<'_> {
                 &mut collected_tables,
                 &mut collected_table_grids,
             );
+            // Read the count here: a table that leaves below must not hide a table that recognition added.
+            #[cfg(feature = "pdf")]
+            let recognition_added_no_table = collected_tables.len() == tables_before_recognition;
+            // The engine and the layout model can both build a table from the same words of the read.
+            super::table_words::drop_tables_of_an_unturned_read(
+                ocr_result.ocr_read_receipt,
+                &mut collected_tables,
+                &mut collected_table_grids,
+                page_tables_from,
+            );
 
             if let Some(ref ocr_doc) = ocr_result.ocr_internal_document {
                 // Same lookup as the per-page `page_rotation_degrees` computed above for
@@ -1109,7 +1121,7 @@ impl PageOcrContext<'_> {
                         && !fallback.needed
                         && ocr_scaled_detection.is_none()
                         && layout_paragraph_scale.is_none()
-                        && collected_tables.len() == tables_before_recognition
+                        && recognition_added_no_table
                     {
                         sideways_table_page_boxes[page_idx] = table_page_box;
                     }

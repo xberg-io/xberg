@@ -105,6 +105,7 @@ fn fixture(header_rows: usize, span: Option<[f32; 4]>, next_line: Option<&str>) 
             }],
             grids: vec![grid],
             word_rows: vec![word_rows],
+            cell_words: vec![],
             unrecognized_table_text: vec![],
         },
         elements,

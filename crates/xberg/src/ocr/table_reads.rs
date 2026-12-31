@@ -3,7 +3,7 @@
 use super::tesseract_backend::DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY;
 use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::types::internal::OcrWordBox;
-use crate::types::{OcrExtractionResult, OcrTableBoundingBox, OcrTableRead};
+use crate::types::{OcrCellWord, OcrExtractionResult, OcrTableBoundingBox, OcrTableRead};
 
 /// The read behind each table of `result`, by index: `None` for a table with no box. There is no entry at
 /// all when the lines of the read are not known, or when the dictionary filter judged one of them: a
@@ -15,6 +15,9 @@ pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
     let filtered = result
         .metadata
         .contains_key(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
+    let text_not_of_region = result
+        .metadata
+        .contains_key(crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY);
     let document = result.internal_document.as_ref();
     let lines = document.map(|document| &document.ocr_word_lines);
     let raster = result
@@ -32,8 +35,39 @@ pub(super) fn of(result: &OcrExtractionResult) -> Vec<Option<OcrTableRead>> {
     result
         .tables
         .iter()
-        .map(|table| Some(read_at(table.bounding_box.as_ref()?, raster, lines)))
+        .map(|table| {
+            let place = table.bounding_box.as_ref()?;
+            let mut read = read_at(place, raster, lines);
+            // A cell with a text that is not a word of its region would take the place of another
+            // word of the lines with that text. The tables of such a read record no words. ~keep
+            if !text_not_of_region {
+                (read.cell_words, read.cell_words_complete) = cell_words(&table.cells, place, raster, lines);
+            }
+            Some(read)
+        })
         .collect()
+}
+
+/// The words of `lines` with their centre in the box `table` that `cells` print, and whether these are
+/// all the words of the cells. ~keep
+fn cell_words(
+    cells: &[Vec<String>],
+    table: &OcrTableBoundingBox,
+    (width, height): (f64, f64),
+    lines: &[Vec<OcrWordBox>],
+) -> (Vec<OcrCellWord>, bool) {
+    let [from_x, from_y, to_x, to_y] = [table.left, table.top, table.right, table.bottom].map(f64::from);
+    let in_box = lines
+        .iter()
+        .flatten()
+        .filter(|word| word.bounds != [0.0; 4])
+        .filter(|word| {
+            let x = (f64::from(word.bounds[0]) + f64::from(word.bounds[2])) / 2.0 * width;
+            let y = (f64::from(word.bounds[1]) + f64::from(word.bounds[3])) / 2.0 * height;
+            (from_x..=to_x).contains(&x) && (from_y..=to_y).contains(&y)
+        })
+        .map(|word| OcrCellWord::placed(&word.text, word.bounds.map(f64::from), (1.0, 1.0)));
+    OcrCellWord::printed_by(cells, in_box.collect())
 }
 
 /// `lines` sorted by their place at `table`. A line with no box is not in the table. ~keep
@@ -132,10 +166,126 @@ mod tests {
             .map(String::from)
             .to_vec(),
             strays: vec!["note".to_string()],
-            #[cfg(feature = "pdf")]
-            layout_words: None,
+            ..Default::default()
         };
-        assert_eq!(of(&result()), [None, Some(expected)]);
+        let reads = of(&result());
+        let lines_of = |read: &OcrTableRead| OcrTableRead {
+            cell_words: Vec::new(),
+            cell_words_complete: false,
+            ..read.clone()
+        };
+        assert_eq!(
+            reads.iter().map(|read| read.as_ref().map(lines_of)).collect::<Vec<_>>(),
+            [None, Some(expected)]
+        );
+    }
+
+    fn word_box(text: &str, [left, top, right, bottom]: [u32; 4]) -> OcrWordBox {
+        let bounds = [
+            left as f32 / 1000.0,
+            top as f32 / 500.0,
+            right as f32 / 1000.0,
+            bottom as f32 / 500.0,
+        ];
+        OcrWordBox {
+            text: text.into(),
+            bounds,
+        }
+    }
+
+    const TABLE: OcrTableBoundingBox = OcrTableBoundingBox {
+        left: 5,
+        top: 5,
+        right: 200,
+        bottom: 100,
+    };
+
+    fn texts(words: &[OcrCellWord]) -> Vec<&str> {
+        words.iter().map(|word| &*word.text).collect()
+    }
+
+    #[test]
+    fn the_words_of_the_cells_are_the_words_of_the_read_in_the_box_that_the_cells_print() {
+        let read = of(&result()).remove(1).expect("the table has a box");
+        assert_eq!(texts(&read.cell_words), ["Ada", "38"]);
+        assert!(read.cell_words_complete);
+        let ada = OcrCellWord::placed("Ada", [10.0, 10.0, 50.0, 30.0], (1000.0, 500.0));
+        assert_eq!(read.cell_words[0], ada);
+    }
+
+    #[test]
+    fn a_read_whose_cells_can_hold_text_that_is_not_of_their_region_records_no_words() {
+        // The cell `note` is not a word of the region of the table: it is a quantity from a second read
+        // of a crop, or a cell of a grid that was built again from the whole scan. The lines of the read
+        // hold another `note` in the box of the table, which no cell prints: a word of `Margin note`.
+        let mut read = result();
+        read.tables[1].cells = vec![vec!["Ada".to_string(), "38".to_string(), "note".to_string()]];
+        let stray = OcrCellWord::placed("note", [150.0, 60.0, 190.0, 80.0], (1000.0, 500.0));
+
+        // Without the mark, the counts agree, and the cell takes the place of the stray word.
+        let unmarked = of(&read).remove(1).expect("the table has a box");
+        assert!(unmarked.cell_words_complete);
+        assert!(unmarked.cell_words.contains(&stray));
+
+        // With the mark, the table records no words. It still has the lines of the read at its place.
+        let key = crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY;
+        read.metadata.insert(key.to_string(), true.into());
+        let marked = of(&read).remove(1).expect("the table has a box");
+        assert!(marked.cell_words.is_empty() && !marked.cell_words_complete);
+        assert_eq!(marked.inside, unmarked.inside);
+        assert_eq!(marked.strays, unmarked.strays);
+    }
+
+    #[test]
+    fn a_placed_word_has_no_space_around_its_text() {
+        let word = OcrCellWord::placed(" Ada ", [0.0, 0.0, 50.0, 20.0], (100.0, 100.0));
+        assert_eq!(word.text, "Ada");
+    }
+
+    #[test]
+    fn a_word_that_the_read_has_more_often_than_the_cells_is_not_a_word_of_the_cells() {
+        let lines = [
+            vec![word_box("Early", [10, 10, 50, 30]), word_box("crew", [60, 10, 90, 30])],
+            vec![word_box("Ada", [10, 40, 50, 60]), word_box("crew", [60, 40, 90, 60])],
+        ];
+        let cells = [vec!["Ada".to_string(), "crew".to_string()]];
+        let (words, complete) = cell_words(&cells, &TABLE, (1000.0, 500.0), &lines);
+        assert_eq!(texts(&words), ["Ada"]);
+        assert!(!complete, "the cells print one of two `crew`, and no box says which");
+    }
+
+    #[test]
+    fn a_table_with_a_word_that_the_read_lacks_has_not_all_its_words() {
+        let lines = [vec![word_box("Ada", [10, 10, 50, 30])]];
+        let cells = [vec!["Ada".to_string(), "38".to_string()]];
+        let (words, complete) = cell_words(&cells, &TABLE, (1000.0, 500.0), &lines);
+        assert_eq!(texts(&words), ["Ada"]);
+        assert!(!complete);
+    }
+
+    #[test]
+    fn a_word_with_no_box_is_not_a_word_of_a_table_at_the_corner_of_the_page() {
+        let corner = OcrTableBoundingBox {
+            left: 0,
+            top: 0,
+            right: 200,
+            bottom: 100,
+        };
+        let cells = [vec!["Ada".to_string(), "38".to_string()]];
+        let lines = [vec![word_box("Ada", [10, 10, 50, 30]), word_box("38", [0, 0, 0, 0])]];
+        let (words, complete) = cell_words(&cells, &corner, (1000.0, 500.0), &lines);
+        assert_eq!(words.iter().map(|word| &*word.text).collect::<Vec<_>>(), ["Ada"]);
+        assert!(!complete);
+    }
+
+    #[test]
+    fn the_record_of_a_table_that_prints_no_word_is_not_complete() {
+        let lines = [vec![word_box("Ada", [10, 10, 50, 30])]];
+        for cells in [Vec::new(), vec![vec![String::new(), " ".to_string()]]] {
+            let (words, complete) = cell_words(&cells, &TABLE, (1000.0, 500.0), &lines);
+            assert!(words.is_empty());
+            assert!(!complete);
+        }
     }
 
     #[test]

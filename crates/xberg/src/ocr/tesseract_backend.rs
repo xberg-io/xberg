@@ -1404,6 +1404,7 @@ fn strip_ocr_scratch_metadata_keys(metadata: &mut std::collections::HashMap<Stri
     metadata.remove(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
     metadata.remove(DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY);
     metadata.remove(crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY);
+    metadata.remove(crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY);
 }
 
 fn compact_cjk_horizontal_spacing(text: &str) -> String {
@@ -3076,6 +3077,18 @@ mod tests {
         strip_ocr_scratch_metadata_keys(&mut metadata);
 
         assert!(!metadata.contains_key(WORD_ITERATOR_SKIPPED_COUNT_METADATA_KEY));
+    }
+
+    #[test]
+    fn strip_ocr_scratch_metadata_keys_removes_the_mark_of_table_text_not_of_its_region() {
+        let mut metadata = std::collections::HashMap::from([(
+            crate::ocr_metadata_keys::OCR_TABLE_TEXT_NOT_OF_REGION_METADATA_KEY.to_string(),
+            serde_json::json!(true),
+        )]);
+
+        strip_ocr_scratch_metadata_keys(&mut metadata);
+
+        assert!(metadata.is_empty(), "{metadata:?}");
     }
 
     #[test]

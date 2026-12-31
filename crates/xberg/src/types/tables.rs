@@ -149,6 +149,18 @@ impl TableOcrRead {
         })))
     }
 
+    /// The same record with the words that the cells of the table print and whether these are all of
+    /// them. `layout_words` keeps its rows: it leaves words out where a line of the page is not proven,
+    /// and these words are every word of the cells. ~keep
+    #[cfg(all(pdf_ocr, feature = "layout-detection"))]
+    pub(crate) fn with_cell_words(mut self, (cell_words, cell_words_complete): (Vec<OcrCellWord>, bool)) -> Self {
+        if let Some(read) = self.0.as_mut() {
+            let read = Arc::make_mut(read);
+            (read.cell_words, read.cell_words_complete) = (cell_words, cell_words_complete);
+        }
+        self
+    }
+
     #[cfg(feature = "pdf")]
     pub(crate) fn layout_words(&self) -> Option<&[Vec<LayoutOcrWord>]> {
         self.0.as_deref()?.layout_words.as_deref()
@@ -166,6 +178,24 @@ impl PartialEq for TableOcrRead {
     }
 }
 
+/// Forget the words that the cells of each table print. A step that turns or mirrors the frame of a
+/// read calls this: the places of the words are parts of the frame as it was read, and after the
+/// step they point at other words of the page. A table without these words stays on the page and
+/// holds no word of another table. A step that only scales the frame keeps them. ~keep
+#[cfg(pdf_ocr)]
+pub(crate) fn forget_ocr_cell_words(tables: &mut [Arc<Table>]) {
+    for table in tables {
+        let has_words = |read: &Arc<OcrTableRead>| !read.cell_words.is_empty() || read.cell_words_complete;
+        if table.ocr_read.0.as_ref().is_some_and(has_words)
+            && let Some(read) = Arc::make_mut(table).ocr_read.0.as_mut()
+        {
+            let read = Arc::make_mut(read);
+            read.cell_words.clear();
+            read.cell_words_complete = false;
+        }
+    }
+}
+
 /// The lines of an OCR read of a page, sorted by their place at one table of that page. The page
 /// assembly drops a line of text only when this record shows that the table prints it. ~keep
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -180,6 +210,64 @@ pub(crate) struct OcrTableRead {
     pub outside: Vec<String>,
     /// The words of `outside` with their own centre in the box.
     pub strays: Vec<String>,
+    /// The words of the read that the cells of the table print, each with its place on the page. A
+    /// word in doubt is not here: the read has it more often at the table than the cells print it.
+    pub cell_words: Vec<OcrCellWord>,
+    /// Whether `cell_words` holds every word that the cells print. Only such a table can leave the
+    /// page for another table that holds its words.
+    pub cell_words_complete: bool,
+}
+
+/// One word of an OCR read with its place on the page: `[left, top, right, bottom]` as parts of
+/// the page side, where 65535 is the full side. Two tables that print the same word of the read
+/// hold the same text at the same place, whatever frame each of them was built in. ~keep
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OcrCellWord {
+    pub text: String,
+    pub bounds: [u16; 4],
+}
+
+/// Each helper is built only where a table records its words: in the OCR backends, and where the layout
+/// model builds a table from OCR words. The `ocr` module holds both callers, and it needs `ocr` or
+/// `ocr-wasm`; the layout model records the words of a table only for a PDF page. ~keep
+impl OcrCellWord {
+    /// `bounds` are `[left, top, right, bottom]` in a frame of `width` by `height`.
+    #[cfg(any(feature = "ocr", all(feature = "layout-detection", feature = "ocr-wasm")))]
+    pub(crate) fn placed(text: &str, bounds: [f64; 4], (width, height): (f64, f64)) -> Self {
+        let part = |value: f64, side: f64| (value / side * 65535.0).round().clamp(0.0, 65535.0) as u16;
+        Self {
+            text: text.trim().to_string(),
+            bounds: [
+                part(bounds[0], width),
+                part(bounds[1], height),
+                part(bounds[2], width),
+                part(bounds[3], height),
+            ],
+        }
+    }
+
+    /// The words of `at_table`, the words of the read at a table, that `cells` print, and whether these
+    /// are all the words of the cells. A word that the read has more often at the table than the cells
+    /// print it is left out, each copy of it: the table does not say which copy it dropped. Cells that
+    /// print no word have no record to complete. ~keep
+    #[cfg(any(
+        feature = "ocr",
+        all(feature = "layout-detection", feature = "ocr-wasm", feature = "pdf")
+    ))]
+    pub(crate) fn printed_by(cells: &[Vec<String>], at_table: Vec<Self>) -> (Vec<Self>, bool) {
+        use std::collections::HashMap;
+        let mut printed: HashMap<&str, usize> = HashMap::new();
+        for word in cells.iter().flatten().flat_map(|cell| cell.split_whitespace()) {
+            *printed.entry(word).or_default() += 1;
+        }
+        let mut read: HashMap<String, usize> = HashMap::new();
+        for word in &at_table {
+            *read.entry(word.text.clone()).or_default() += 1;
+        }
+        let complete = !printed.is_empty() && printed.iter().all(|(word, count)| read.get(*word) == Some(count));
+        let is_printed = |word: &Self| printed.get(&*word.text).is_some_and(|count| read[&word.text] <= *count);
+        (at_table.into_iter().filter(is_printed).collect(), complete)
+    }
 }
 
 /// A positioned source word actually assigned to a retained layout table cell.
