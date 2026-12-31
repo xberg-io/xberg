@@ -1,59 +1,276 @@
 name: CI Rust
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "vendored/**"
-      - "crates/**"
-      - "packages/dart/rust/**"
-      - "packages/swift/rust/**"
-      - "packages/elixir/native/**"
-      - "packages/ruby/ext/xberg_rb/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci-rust.yaml"
-      - ".github/workflows/ci-rust-execution.yaml"
-      - ".github/workflows/ci-focused-pr.yaml"
-      - ".github/actions/setup-onnx-runtime/**"
-      - "scripts/ci/actions/setup-onnx-runtime/**"
-      - "mise.toml"
-      - "mise.lock"
-      - "mise-tasks/rust.toml"
-      - "mise-tasks/rust/**"
-      - "mise-tasks/nli/**"
-      - "tools/benchmark-harness/nli_qualification/**"
-      - "scripts/ci/rust/**"
-      # crate-packages reads the crates.io publish list from the PUBLISH_CRATES workflow env. ~keep
-      - ".github/workflows/publish.yaml"
-      - "scripts/ci/install-system-deps/**"
-      - ".github/actions/install-system-deps/**"
-      - ".github/actions/setup-paddle-ocr-models/**"
-      - ".github/actions/qualify-ocr-paddle-sideways/**"
-      - ".github/actions/qualify-ocr-orientation/**"
-      # The gitlink selects which corpus fixtures the include_bytes! tests compile against, so a
-      # pin bump changes what this workflow actually verifies. ~keep
-      - "test_documents"
-  schedule:
-    - cron: "43 1 * * *"
   workflow_dispatch:
-
-concurrency:
-  group: ci-rust-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'change' }}
-  # Pushes coalesce in the change lane. Manual runs may replace a running change, never a schedule. ~keep
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 jobs:
-  execute:
-    if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
-    # Hold the shared slot for the entire called graph, including all matrix legs. ~keep
-    concurrency:
-      group: ci-rust-execution-${{ github.ref }}
-      cancel-in-progress: false
-      queue: max
-    uses: ./.github/workflows/ci-rust-execution.yaml
+  reviewer-order:
+    if: github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/proof/4799-reviewer-order-current-main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PRODUCT: e78d0ec27c0a135d18cfd235af198ac35d9ae30d
+      PRODUCT_TREE: 6a5e853cb7344c589fa9bafdefb4d55652711109
+      BASELINE: 977487ca45d885cee3847a9783c015450c2d73d8
+      BASELINE_TREE: bfdeb80db89aee8dca6e3db555bce93603fbb14b
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RAYON_NUM_THREADS: "2"
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+          submodules: true
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASELINE }}
+          path: paired-main
+          persist-credentials: false
+
+      - name: Require exact sources and the corpus pin
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$PRODUCT"
+          test "$(git rev-parse "$PRODUCT^{tree}")" = "$PRODUCT_TREE"
+          test "$(git rev-parse HEAD~3)" = "$BASELINE"
+          test "$(git -C paired-main rev-parse HEAD)" = "$BASELINE"
+          test "$(git -C paired-main rev-parse 'HEAD^{tree}')" = "$BASELINE_TREE"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-rust.yaml
+          test "$(git rev-parse HEAD:test_documents)" = "$CORPUS"
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          test "$(git -C paired-main rev-parse HEAD:test_documents)" = "$CORPUS"
+          printf 'product=%s baseline=%s corpus=%s\n' "$PRODUCT" "$BASELINE" "$CORPUS"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: proof-4799-reviewer-order
+          use-sccache: "true"
+
+      - name: Run exact native and public API controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/4799-candidate-target"
+          verify() {
+            local label=$1 count=$2 log status=0 total
+            shift 2
+            log="$RUNNER_TEMP/4799-$label.log"
+            cargo test --locked "$@" >"$log" 2>&1 || status=$?
+            grep -E '^error(\[E[0-9]+\]|: could not compile)' "$log" | cut -d ':' -f 1 || true
+            grep -E '^running [0-9]+ tests?$|^test [[:alnum:]_:]+ \.\.\. (ok|FAILED|ignored)$|^test result:' "$log" || true
+            total="$(grep -Ec '^test [[:alnum:]_:]+ \.\.\. ok$' "$log" || true)"
+            printf '%s exit=%d passed=%d expected_minimum=%d\n' "$label" "$status" "$total" "${count#>=}"
+            test "$status" -eq 0
+            if [[ "$count" = '>='* ]]; then
+              test "$total" -ge "${count#>=}"
+            else
+              test "$total" -eq "$count"
+            fi
+            test "$(grep -Ec "^test result: ok\. $total passed; 0 failed; 0 ignored;" "$log")" -eq 1
+          }
+          verify xy-cut '>=170' -p xberg-native-pdf --lib pipeline::reading_order::xycut::tests
+          for name in terminal_label_keeps_two_centered_footnote_lines_before_page_number \
+                      terminal_label_keeps_isolated_left_aligned_footnotes_before_page_number \
+                      terminal_label_keeps_heading_split_at_the_corridor_between_column_sets; do
+            grep -Eq "^test [[:alnum:]_:]+::$name \.\.\. ok$" "$RUNNER_TEMP/4799-xy-cut.log"
+          done
+          verify protected-hierarchy 6 -p xberg --features pdf --lib -- \
+            monospace_code_and_aligned_text_cells_do_not_admit_prose_columns \
+            monospace_level_columns_with_a_lower_crossing_note_keep_prose_order \
+            detached_three_prose_columns_keep_short_tail_above_the_next_table \
+            halves_under_a_repeated_header_are_read_one_after_the_other \
+            a_wide_table_with_repeated_column_groups_is_left_alone \
+            only_the_first_repeated_rows_are_tried_as_the_header
+          verify public-entry 2 -p xberg --features pdf --test pdf_mixed_column_lines_4799
+
+      - name: Build exact baseline and candidate CLI
+        id: paired-build
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for role in baseline candidate; do
+            checkout=.
+            if [ "$role" = baseline ]; then checkout=paired-main; fi
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/4799-$role-target"
+            log="$RUNNER_TEMP/4799-build-$role.log"
+            status=0
+            (
+              cd "$checkout"
+              cargo build --locked -p xberg-cli --no-default-features --features core-cli,pdf-surface --bin xberg
+            ) >"$log" 2>&1 || status=$?
+            printf '%s build_exit=%d\n' "$role" "$status"
+            grep -E '^error(\[E[0-9]+\]|: could not compile)' "$log" | cut -d ':' -f 1 || true
+            test "$status" -eq 0
+            test -x "$CARGO_TARGET_DIR/debug/xberg"
+          done
+
+      - name: Compare exact public reviewer pages
+        if: ${{ !cancelled() && steps.paired-build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          FIXTURES = {
+              "poc": ("pdf/proof_of_concept_or_gtfo_v13_october_18th_2016.pdf", "c881c67557af52864654791a2a494f329a2fa397236bf0e961508f0769b0a3f5"),
+              "neural": ("pdf/a_brief_introduction_to_neural_networks_neuronalenetze_en_zeta2_2col_dkrieselcom.pdf", "3256bdeba5593398da6004a0da44002bffbd3415f9e1bac4c8377a602d764035"),
+              "affiliations": ("pdf/nougat_048.pdf", "02efa6608470c0dad5e0bc729f65083e713d3f50299191336638cb67052bda26"),
+              "affiliations_pdfa": ("pdf/pdfa_023.pdf", "02efa6608470c0dad5e0bc729f65083e713d3f50299191336638cb67052bda26"),
+              "irs": ("pdf/regression_pages/irs-fw9--2024-p1.pdf", "814875f42dd5e201cf43553193a6dea9bd96eda0c904bfa8d7d0b9322addac13"),
+          }
+          PAGES = {"poc": (48, 60), "neural": (5, 23, 147), "affiliations": (1,), "affiliations_pdfa": (1,), "irs": (1,)}
+          FOOTNOTES = {
+              48: ("18", "36dcdb2be18895c8a667d21a432312f3d05351314eb86fc47d253a35a6d376f0"),
+              60: ("26", "73a2f32ccef564923b059aa3417cb3aad46d9e4380fa2a4a0b99055a97110ded"),
+          }
+
+          def require(condition, label):
+              if not condition:
+                  raise SystemExit(label)
+
+          def sha(text):
+              return hashlib.sha256(text.encode()).hexdigest()
+
+          def words(text):
+              return re.findall(r"[^\W_]+", text.casefold())
+
+          def sequence_count(tokens, sequence):
+              return sum(tokens[i:i+len(sequence)] == sequence for i in range(len(tokens)-len(sequence)+1))
+
+          def verify_fixtures():
+              root = Path("test_documents")
+              manifest = json.loads((root / "corpus.lock.json").read_text())["objects"]
+              paths = {}
+              for key, (relative, digest) in FIXTURES.items():
+                  item = manifest[relative]
+                  require(item["sha256"] == digest, f"fixture_manifest_mismatch={key}")
+                  result = subprocess.run(
+                      [sys.executable, str(root / "scripts/fetch_corpus.py"), "--include", relative, "--jobs", "1"],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, check=False,
+                  )
+                  require(result.returncode == 0, f"fixture_fetch_failed={key}")
+                  path = root / relative
+                  with path.open("rb") as stream:
+                      require(hashlib.file_digest(stream, "sha256").hexdigest() == digest, f"fixture_digest_mismatch={key}")
+                  require(path.stat().st_size == item["size"], f"fixture_size_mismatch={key}")
+                  paths[key] = path
+              print(f"verified_fixture_aliases={len(paths)} distinct_fixture_digests={len({digest for _, digest in FIXTURES.values()})}", flush=True)
+              return paths
+
+          def extract(binary, fixture, fmt):
+              result = subprocess.run(
+                  [binary, "extract", str(fixture), "--format", "json", "--content-format", fmt,
+                   "--no-cache", "--no-config-discovery", "--config-json",
+                   '{"ocr_mode":"disabled","pages":{"extract_pages":true}}'],
+                  capture_output=True, timeout=360, check=False,
+              )
+              require(result.returncode == 0, f"extraction_exit={result.returncode}")
+              data = json.loads(result.stdout)["result"]
+              if isinstance(data, list):
+                  (data,) = data
+              require(
+                  data["extraction_method"] == "native" and data["metadata"].get("ocr_used", False) is False,
+                  "extraction_route_is_not_native",
+              )
+              pages = data.get("pages") or []
+              page_map = {page["page_number"]: page["content"] for page in pages}
+              require(len(page_map) == len(pages) and bool(pages), "invalid_page_inventory")
+              return page_map
+
+          def measure(key, page_no, text):
+              tokens = words(text)
+              row = {"words": len(tokens), "ordered_sha": sha(" ".join(tokens))}
+              if key == "poc":
+                  mark, digest = FOOTNOTES[page_no]
+                  starts = [i for i in range(len(tokens)-2) if sha(" ".join(tokens[i:i+3])) == digest]
+                  row["footnote_body_matches"] = len(starts)
+                  row["footnote_mark_adjacent"] = sum(i > 0 and tokens[i-1] == mark for i in starts)
+                  if page_no == 60:
+                      row["body_left"] = sequence_count(tokens, ["helped", "by", "the", "zen", "of", "plumbing"])
+                      row["body_right"] = sequence_count(tokens, ["slogan", "like", "step"])
+                      row["body_fused"] = tokens.count("plumbgan")
+              elif key == "neural":
+                  if page_no == 23:
+                      row["running_head_same_line"] = sum(
+                          sequence_count(words(line), ["dkriesel", "com", "1", "1", "why", "neural", "networks"])
+                          for line in text.splitlines()
+                      )
+                  else:
+                      # The issue has no independent positive ownership anchors for these epigraphs.
+                      row["epigraph_ownership_unqualified"] = True
+                      if page_no == 5:
+                          row["reported_collision"] = sequence_count(tokens, ["underbecome", "a", "real", "preface"])
+              elif key.startswith("affiliations"):
+                  # The reviewer named the failure shape but did not identify exact author-to-address pairs.
+                  row["affiliation_order_unqualified"] = True
+                  row["affiliation_mentions"] = sequence_count(tokens, ["the", "university", "of", "melbourne"])
+                  row["affiliation_repeats_adjacent"] = sequence_count(tokens, ["the", "university", "of", "melbourne"] * 2)
+                  row["email_occurrences"] = len(re.findall(r"[\w.+-]+@[\w.-]+\.[a-z]+", text, flags=re.IGNORECASE))
+              elif key == "irs":
+                  row["sign_here_adjacent"] = sequence_count(tokens, ["sign", "here"])
+                  row["signature_label"] = sequence_count(tokens, ["signature", "of", "u", "s", "person", "date"])
+              return row
+
+          def main():
+              fixtures = verify_fixtures()
+              receipts = {}
+              runner = Path(os.environ["RUNNER_TEMP"])
+              for role in ("baseline", "candidate"):
+                  binary = runner / f"4799-{role}-target/debug/xberg"
+                  for fmt in ("plain", "markdown"):
+                      for key, path in fixtures.items():
+                          pages = extract(binary, path, fmt)
+                          for page_no in PAGES[key]:
+                              require(bool(pages.get(page_no, "").strip()), f"missing_selected_page={key}:{page_no}")
+                              receipt = measure(key, page_no, pages[page_no])
+                              receipts[role, fmt, key, page_no] = receipt
+                              print(json.dumps({"role": role, "format": fmt, "case": key, "page": page_no, **receipt}), flush=True)
+              require(len(receipts) == 32, "wrong_selected_page_receipt_count")
+              failures = []
+              for fmt in ("plain", "markdown"):
+                  def result(key, page_no):
+                      return receipts["candidate", fmt, key, page_no]
+
+                  for page_no in (48, 60):
+                      row = result("poc", page_no)
+                      if not row["footnote_body_matches"] == row["footnote_mark_adjacent"] == 1:
+                          failures.append(f"{fmt}:poc:{page_no}:footnote_adjacency")
+                  row = result("poc", 60)
+                  if not (row["body_left"] >= 1 and row["body_right"] >= 1 and row["body_fused"] == 0):
+                      failures.append(f"{fmt}:poc:60:body")
+                  if result("neural", 23)["running_head_same_line"] != 1:
+                      failures.append(f"{fmt}:neural:23:running_head")
+                  if result("irs", 1)["sign_here_adjacent"] != 1:
+                      failures.append(f"{fmt}:irs:1:label_adjacency")
+                  for key, page_no in (("neural", 5), ("neural", 147), ("affiliations", 1), ("affiliations_pdfa", 1)):
+                      changed = receipts["baseline", fmt, key, page_no]["ordered_sha"] != result(key, page_no)["ordered_sha"]
+                      print(f"review_required={fmt}:{key}:{page_no} ordered_tokens_changed={int(changed)}", flush=True)
+              print(f"native_reads=20 selected_page_receipts={len(receipts)} anchored_failures={len(failures)} unqualified_receipts=8", flush=True)
+              require(not failures, "failed_checks=" + ",".join(failures))
+
+          try:
+              main()
+          except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+              raise SystemExit(f"proof_error_type={type(error).__name__}") from None
+          PYTHON
