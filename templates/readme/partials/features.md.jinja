@@ -1,6 +1,6 @@
-### Supported File Formats (138 formats · 169 file extensions · 71 MIME aliases)
+### Supported File Formats (139 formats · 170 file extensions · 71 MIME aliases)
 
-The Xberg engine registry lists 138 formats across 169 unique file extensions with 71 compatibility MIME aliases. Extractor availability depends on the target and enabled Cargo features.
+The Xberg engine registry lists 139 formats across 170 unique file extensions with 71 compatibility MIME aliases. Extractor availability depends on the target and enabled Cargo features.
 {% if language == "wasm" %}
 This WebAssembly build excludes native audio and video transcription.
 {% elif language == "dart" %}
@@ -39,6 +39,7 @@ The supplied Dart builds for Linux and macOS exclude native audio and video tran
 | **Audio** | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.flac`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription when native transcription is available |
 | **MP4 audio track** | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | Audio-track transcription only |
 | **MPEG audio track** | `.mpeg`, `.mpg`, `.mpe` | Audio-track transcription only |
+| **Matroska audio track** | `.mkv` | Audio-track transcription only |
 | **WebM audio track** | `.webm` | Audio-track transcription only |
 {% endif %}
 
@@ -88,7 +89,7 @@ Powered by [tree-sitter-language-pack](https://github.com/xberg-io/tree-sitter-l
 - **Table Extraction** - Parse tables with structure and cell content preservation
 - **Image Extraction** - Extract embedded images and render page previews
 {% if language != "r" and language != "wasm" %}
-- **Audio/Video Transcription** - Extract speech transcripts from MP3, M4A, WAV, FLAC, Ogg, WebM, MPEG, and MP4 inputs when the native transcription feature is available
+- **Audio/Video Transcription** - Extract speech transcripts from MP3, M4A, WAV, FLAC, Ogg, WebM, MPEG, MP4, and Matroska inputs when the native transcription feature is available
 {% endif %}
 - **OCR Support** - Integrate multiple OCR backends for scanned documents
 {% if features.async %}
