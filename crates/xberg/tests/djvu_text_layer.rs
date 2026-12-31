@@ -166,24 +166,27 @@ async fn damaged_components_keep_the_page_numbers() {
         max_pages: Some(3),
         ..Default::default()
     });
-    let damaged = |kind: &[u8]| {
+    let damaged = |kind: &[u8], position: usize, value: &[u8]| {
         let offset = *offsets
             .iter()
             .find(|&&start| &FIXTURE[start + 8..start + 12] == kind)
             .unwrap();
         let mut bytes = FIXTURE.to_vec();
-        bytes[offset..offset + 4].copy_from_slice(b"BAD!");
+        bytes[offset + position..][..value.len()].copy_from_slice(value);
         bytes
     };
 
-    let shared = read_with(&damaged(b"DJVI"), &config).await.unwrap();
+    let shared = read_with(&damaged(b"DJVI", 0, b"BAD!"), &config).await.unwrap();
     assert_eq!(shared.metadata.pages.as_ref().unwrap().total_count, 3);
     assert_eq!(shared.content.trim(), format!("{FIRST}\n\n{SECOND}\n\n{LAST}"));
 
-    let first_page = read_with(&damaged(b"DJVU"), &config).await.unwrap();
-    assert_eq!(first_page.metadata.pages.as_ref().unwrap().total_count, 3);
-    assert_eq!(first_page.content.trim(), LAST);
-    assert!(warnings(&first_page)[1].starts_with("Skipped 1 of 3 DjVu pages"));
+    // The chunk identifier, then the component type.
+    for (position, value) in [(0, b"BAD!"), (8, b"DJVX")] {
+        let document = read_with(&damaged(b"DJVU", position, value), &config).await.unwrap();
+        assert_eq!(document.metadata.pages.as_ref().unwrap().total_count, 3);
+        assert_eq!(document.content.trim(), LAST);
+        assert!(warnings(&document)[1].starts_with("Skipped 1 of 3 DjVu pages"));
+    }
 }
 
 #[tokio::test]

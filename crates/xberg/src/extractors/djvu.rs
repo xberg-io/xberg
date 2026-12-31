@@ -130,7 +130,7 @@ enum PageText<'a> {
 }
 
 fn page_text<'a>(page: &Chunk<'a>, budget: &mut SecurityBudget) -> std::result::Result<PageText<'a>, SecurityError> {
-    let Some((_, mut chunks)) = page.form() else {
+    let Some((b"DJVU", mut chunks)) = page.form() else {
         return Ok(PageText::Damaged);
     };
     let text = loop {
@@ -306,11 +306,12 @@ fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result
                     .get(big_endian(offset)..)
                     .and_then(|mut input| Chunk::read(&mut input));
                 let form = component.as_ref().and_then(Chunk::form);
-                // Shared data and thumbnails are not pages. The directory tells what a component that
-                // cannot be read was.
+                // Shared data and thumbnails are not pages. The directory tells what a component of an
+                // unknown type was.
                 let is_page = match form {
-                    Some((kind, _)) => Some(kind == b"DJVU"),
-                    None => {
+                    Some((b"DJVU", _)) => Some(true),
+                    Some((b"DJVI" | b"THUM", _)) => Some(false),
+                    _ => {
                         if flags.is_none() {
                             flags = Some(directory.flags(&mut budget)?);
                         }
