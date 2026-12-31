@@ -57,3 +57,155 @@ jobs:
       cancel-in-progress: false
       queue: max
     uses: ./.github/workflows/ci-rust-execution.yaml
+
+  display-math-current-main:
+    if: >-
+      ${{ github.repository == 'xberg-io/xberg' &&
+          github.ref == 'refs/heads/proof/6067-display-math-current-main' &&
+          github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 1f0d9fe8f47721e19b43947c9350a81141dceb62
+      PRODUCT_TREE: b3a0cfd5e45d15e9355e6f5b94a3eff85fe7d89c
+      CORPUS: 282d40f5128dbb4de5153a3500a878fdba7d9a8f
+      OCR_FEATURES: pdf,ocr,layout-detection,bundle-tessdata-eng
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_TERM_COLOR: never
+      RUST_MIN_STACK: "16777216"
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+
+      - name: Require exact current product files and corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = 738cd3cc5baf8c8e2486bd1b6d690099f49fd033
+          test "$(git ls-tree HEAD test_documents)" = $'160000 commit '"$CORPUS"$'\ttest_documents'
+          test "$(git -C test_documents rev-parse HEAD)" = "$CORPUS"
+          test "$(git rev-parse HEAD:crates/xberg/tests/pdf_ocr_display_math_6067.rs)" = b8f5c75429b788f0f69b2dbe85be0010db473629
+          test "$(git diff --name-only "$BASE" HEAD)" = "$(cat <<'PATHS'
+          .github/workflows/ci-rust.yaml
+          crates/xberg/src/extractors/pdf/ocr/document.rs
+          crates/xberg/src/extractors/pdf/ocr/pipeline.rs
+          crates/xberg/src/extractors/pdf/ocr/tests/tests/page_hints_and_bboxes.rs
+          crates/xberg/tests/pdf_ocr_display_math_6067.rs
+          PATHS
+          )"
+          index="$(mktemp "$RUNNER_TEMP/6067-index.XXXXXXXX")"
+          rm -- "$index"
+          trap 'rm -f -- "$index"' EXIT
+          export GIT_INDEX_FILE="$index"
+          git read-tree HEAD
+          git update-index --cacheinfo "100644,$(git rev-parse "$BASE:.github/workflows/ci-rust.yaml"),.github/workflows/ci-rust.yaml"
+          test "$(git write-tree)" = "$PRODUCT_TREE"
+          printf 'signed_base=%s product_tree=%s proof_head=%s\n' "$BASE" "$PRODUCT_TREE" "$GITHUB_SHA"
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: ocr-display-math-green
+          use-sccache: "true"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - uses: ./.github/actions/setup-onnx-runtime
+        with:
+          verify-linux-archive: "true"
+
+      - uses: ./.github/actions/setup-layout-models
+
+      - uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: pdf/regression_pages/gutenberg-38769-p74.pdf
+
+      - name: Verify the fixture and pinned OCR assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 8843c419ae6e36aa019af4b6a1155bf798fd589463df572b188f88bc402f6b77 \
+            test_documents/pdf/regression_pages/gutenberg-38769-p74.pdf | sha256sum --check
+          source scripts/ci/rust/verify-layout-models.sh
+          verify_layout_models "$XBERG_CACHE_DIR/layout"
+          tessdata="$RUNNER_TEMP/xberg-focused-tessdata"
+          mkdir -p "$tessdata"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata \
+            --output "$tessdata/eng.traineddata"
+          printf '%s  %s\n' 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2 \
+            "$tessdata/eng.traineddata" | sha256sum --check
+          printf 'TESSDATA_PREFIX=%s\n' "$tessdata" >> "$GITHUB_ENV"
+
+      - name: Run the fourteen focused formula and OCR reconstruction tests
+        id: library
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/6067-lib.XXXXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          status=0
+          cargo test --locked -p xberg --features "$OCR_FEATURES" --lib -- \
+            heuristically_restructured_ocr_pages \
+            retained_formula_page_rebases_deferred_table_owners_without_plain_text \
+            a_layout_formula_with_a_native_exponent_keeps_its_text \
+            native_display_formula_renders_as_a_block_and_no_sentinel_survives \
+            --color never > "$log" 2>&1 || status=$?
+          awk '/^running [0-9]+ tests?$/ || /^test [a-zA-Z0-9_:]+ \.\.\. (ok|FAILED)$/ {print}' "$log"
+          grep -oE '^error\[E[0-9]{4}\]' "$log" | sort -u || true
+          printf 'library_exit=%s\n' "$status"
+          test "$status" -eq 0
+          test "$(grep -Fxc 'running 14 tests' "$log")" -eq 1
+          test "$(grep -Ec '^test [a-zA-Z0-9_:]+ \.\.\. ok$' "$log")" -eq 14
+          grep -qE '^test result: ok\. 14 passed; 0 failed; 0 ignored;' "$log"
+          for name in heuristically_restructured_ocr_pages_keep_layout_owned_display_math \
+            heuristically_restructured_ocr_pages_keep_formulas_and_other_page_headings \
+            retained_formula_page_rebases_deferred_table_owners_without_plain_text \
+            a_layout_formula_with_a_native_exponent_keeps_its_text \
+            native_display_formula_renders_as_a_block_and_no_sentinel_survives; do
+            grep -qE "^test [a-zA-Z0-9_:]+::$name \.\.\. ok$" "$log"
+          done
+          printf 'library_collected=14 library_passed=14\n'
+
+      - name: Run the unchanged Hardy forced OCR integration test
+        id: hardy
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/6067-hardy.XXXXXXXX")"
+          trap 'rm -f -- "$log"' EXIT
+          selector=forced_ocr_markdown_preserves_five_display_equations_from_layout
+          status=0
+          cargo test --locked -p xberg --features "$OCR_FEATURES" --test pdf_ocr_display_math_6067 \
+            -- --exact "$selector" --color never > "$log" 2>&1 || status=$?
+          printf 'hardy_exit=%s\n' "$status"
+          awk '/^running [0-9]+ tests?$/ || /^test [a-zA-Z0-9_:]+ \.\.\. (ok|FAILED)$/ {print}' "$log"
+          grep -oE '^error\[E[0-9]{4}\]' "$log" | sort -u || true
+          for marker in 'the five detected display formulas must be Markdown math blocks' \
+            'a display math block must contain recognized text' 'unclosed display math block'; do
+            if grep -Fq "$marker" "$log"; then printf 'hardy_assertion=%s\n' "$marker"; fi
+          done
+          test "$status" -eq 0
+          test "$(grep -Fxc 'running 1 test' "$log")" -eq 1
+          test "$(grep -Fxc "test $selector ... ok" "$log")" -eq 1
+          grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          printf 'hardy_collected=1 hardy_passed=1 asserted_nonempty_balanced_display_blocks=5\n'
+
+      - name: Require both runtime receipts
+        if: ${{ !cancelled() }}
+        env:
+          LIBRARY_STATUS: ${{ steps.library.outcome }}
+          HARDY_STATUS: ${{ steps.hardy.outcome }}
+        shell: bash
+        run: |
+          test "$LIBRARY_STATUS" = success
+          test "$HARDY_STATUS" = success
