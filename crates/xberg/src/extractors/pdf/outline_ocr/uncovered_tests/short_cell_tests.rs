@@ -25,7 +25,7 @@ fn short_cells_image(rows: usize) -> String {
         }
     }
     format!(
-        "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray +         /BitsPerComponent 1 /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}>\nendstream",
+        "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /ASCIIHexDecode /Length {} >>\nstream\n{hex}>\nendstream",
         hex.len() + 1
     )
 }
