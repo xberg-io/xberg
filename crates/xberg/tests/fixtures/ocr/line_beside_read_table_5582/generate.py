@@ -46,9 +46,10 @@ def table(rows, top, step=14, left=58, width=100):
     return [(left + width * x, top - step * y, 10, cell) for y, row in enumerate(rows) for x, cell in enumerate(row)]
 
 
-def write(name, drawn, typed, turned=False):
+def write(name, drawn, typed, rotate=0, corner=(0, 0)):
     """A picture of the `drawn` words at 300 dpi, and the `typed` lines (x, y, text), all in points on the page as it
-    is shown. A turned page has its content on its side and a `/Rotate` that puts it upright.
+    is shown. A page with `rotate` has its content turned and a `/Rotate` that puts it upright. The page box of an upright
+    page can start at `corner`.
     """
     image = Image.new("L", (2550, 3300), 255)
     draw = ImageDraw.Draw(image)
@@ -56,11 +57,28 @@ def write(name, drawn, typed, turned=False):
         font = ImageFont.truetype(sys.argv[1], round(size * PIXELS))
         draw.text((x * PIXELS, (792 - y) * PIXELS), text, 0, font, anchor="ls")
     picture = zlib.compress(image.tobytes(), 9)
-    ops = "q 0 612 -792 0 792 0 cm /S Do Q" if turned else "q 612 0 0 792 0 0 cm /S Do Q"
+    ops = {
+        0: "q 612 0 0 792 0 0 cm /S Do Q",
+        90: "q 0 612 -792 0 792 0 cm /S Do Q",
+        180: "q -612 0 0 -792 612 792 cm /S Do Q",
+        270: "q 0 -612 792 0 0 612 cm /S Do Q",
+    }[rotate]
     for x, y, text in typed:
-        place = f"0 1 -1 0 {792 - y} {x}" if turned else f"1 0 0 1 {x} {y}"
+        place = {
+            0: f"1 0 0 1 {x} {y}",
+            90: f"0 1 -1 0 {792 - y} {x}",
+            180: f"-1 0 0 -1 {612 - x} {792 - y}",
+            270: f"0 -1 1 0 {y} {612 - x}",
+        }[rotate]
         ops += f"\nBT /F1 10 Tf {place} Tm ({text}) Tj ET"
-    box = b"/MediaBox [0 0 792 612] /Rotate 90" if turned else b"/MediaBox [0 0 612 792]"
+    width, height = (792, 612) if rotate in (90, 270) else (612, 792)
+    box = b"/MediaBox [0 0 %d %d]" % (width, height)
+    if rotate:
+        box += b" /Rotate %d" % rotate
+    if corner != (0, 0):
+        x, y = corner
+        ops = f"q 1 0 0 1 {x} {y} cm\n{ops}\nQ"
+        box = b"/MediaBox [%d %d %d %d]" % (x, y, x + 612, y + 792)
     bodies = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
@@ -91,7 +109,10 @@ write("table_alone.pdf", FAMILY, [(58, 735, UPPER), (58, 290, LOWER)])
 narrow = table([row[:3] for row in [HEAD, *ROWS]], 700, width=90)
 side = [(400, 700 - 14 * row, 10, line) for row, line in enumerate(SIDE)]
 write("text_column_beside.pdf", [TITLE, *narrow, *side], [(58, 735, UPPER), (58, 290, LOWER)])
-write("turned.pdf", [TITLE, *FAMILY, NOTE], [(58, 735, UPPER), (58, 290, LOWER)], turned=True)
+write("turned.pdf", [TITLE, *FAMILY, NOTE], [(58, 735, UPPER), (58, 290, LOWER)], rotate=90)
+for turn in (180, 270):
+    write(f"turned{turn}.pdf", [TITLE, *FAMILY, NOTE], [(58, 735, UPPER), (58, 290, LOWER)], rotate=turn)
+write("moved_box.pdf", [TITLE, *FAMILY, NOTE], [(58, 735, UPPER), (58, 290, LOWER)], corner=(100, 50))
 # The typed line stands in the free band between the two halves of the table.
 halves = [*table([HEAD, *ROWS[:5]], 700), *table(ROWS[5:], 600)]
 write("line_inside.pdf", [TITLE, *halves, NOTE], [(58, 615, UPPER)])
@@ -99,3 +120,14 @@ loads = table(LOADS, 330, step=22)
 write("two_tables.pdf", [TITLE, *FAMILY, *loads, NOTE], [(58, 370, UPPER), (58, 80, LOWER)])
 cells = [[v, c, b] for v, c, b in zip(VESSELS[:5] + VESSELS[-1:], CARGOES[:6], BRIDGES[:6], strict=True)]
 write("loose_cells.pdf", [TITLE, *FAMILY, *table(cells, 380), NOTE], [(58, 405, UPPER), (58, 80, LOWER)])
+# Tables with one first row. The text of the other rows tells them apart.
+twin = [HEAD] + [
+    [v, c, f"{3 + i}:2{i}", f"{12 + i}:3{i}", f"{61 + i}.{i}"]
+    for i, (v, c) in enumerate(zip(VESSELS, CARGOES, strict=True))
+]
+stacked = [TITLE, *FAMILY, *table(twin, 330, step=22), NOTE]
+write("stacked_between.pdf", stacked, [(58, 370, UPPER)])
+write("same_head_stacked.pdf", stacked, [(58, 735, UPPER), (58, 370, LOWER), (58, 70, "Orchard memo")])
+left = table([row[:3] for row in [HEAD, *ROWS]], 700, width=75)
+right = table([row[:3] for row in twin], 700, width=75, left=340)
+write("side_same_head.pdf", [TITLE, *left, *right, NOTE], [(340, 735, UPPER), (58, 290, LOWER)])

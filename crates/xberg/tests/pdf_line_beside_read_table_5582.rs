@@ -16,7 +16,7 @@ const LAST: &str = "Vasquez";
 /// Extract `pdf` and check that each part prints once and that the parts stand in this order, in the text of the
 /// document, in the text of the page and in the document tree.
 async fn assert_order(case: &str, pdf: &[u8], parts: &[&str]) {
-    for output_format in [OutputFormat::Plain, OutputFormat::Markdown] {
+    for output_format in [OutputFormat::Plain, OutputFormat::Markdown, OutputFormat::Html] {
         let config = ExtractionConfig {
             use_cache: false,
             include_document_structure: true,
@@ -117,10 +117,64 @@ async fn typed_lines_around_a_table_beside_a_text_column_print_around_them() {
 
 #[tokio::test]
 async fn typed_lines_around_a_table_on_a_turned_page_print_around_it() {
-    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/turned.pdf");
-    // The Markdown of this page has the title after the table, with and without a typed line. ~keep
-    assert_order("turned", pdf, &[UPPER, FIRST, LAST, LOWER]).await;
-    assert_plain_order("turned", pdf, &[TITLE, UPPER, FIRST, LAST, LOWER, NOTE]).await;
+    for (turn, pdf) in [
+        (
+            "90",
+            &include_bytes!("fixtures/ocr/line_beside_read_table_5582/turned.pdf")[..],
+        ),
+        (
+            "180",
+            include_bytes!("fixtures/ocr/line_beside_read_table_5582/turned180.pdf"),
+        ),
+        (
+            "270",
+            include_bytes!("fixtures/ocr/line_beside_read_table_5582/turned270.pdf"),
+        ),
+    ] {
+        assert_plain_order(turn, pdf, &[TITLE, UPPER, FIRST, LAST, LOWER, NOTE]).await;
+        // The document of a turned page holds the table before the title (#5623). No typed line goes above the
+        // title there either. ~keep
+        assert_order(turn, pdf, &[TITLE, UPPER, LOWER]).await;
+        assert_order(turn, pdf, &[FIRST, LAST, LOWER]).await;
+    }
+}
+
+#[tokio::test]
+async fn typed_lines_around_a_table_on_a_page_with_a_moved_box_print_around_it() {
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/moved_box.pdf");
+    assert_order("a moved box", pdf, &[TITLE, UPPER, FIRST, LAST, LOWER, NOTE]).await;
+}
+
+/// Two tables with one first row: each line stays between the tables where the page shows it.
+#[tokio::test]
+async fn typed_lines_around_tables_with_one_first_row_print_around_each() {
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/stacked_between.pdf");
+    let parts = [TITLE, "Lindqvist", LAST, UPPER, "Marigold", "Halcyon", NOTE];
+    assert_order("one line between", pdf, &parts).await;
+    assert_plain_order("one line between", pdf, &parts).await;
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/same_head_stacked.pdf");
+    let parts = [
+        TITLE,
+        UPPER,
+        "Lindqvist",
+        LAST,
+        LOWER,
+        "Marigold",
+        "Halcyon",
+        "Orchard memo",
+        NOTE,
+    ];
+    assert_order("lines around two", pdf, &parts).await;
+    assert_plain_order("lines around two", pdf, &parts).await;
+}
+
+/// OCR reads two tables side by side cell by cell, so only the typed lines and the text around them have an order.
+#[tokio::test]
+async fn typed_lines_around_two_tables_side_by_side_print_around_them() {
+    let pdf = include_bytes!("fixtures/ocr/line_beside_read_table_5582/side_same_head.pdf");
+    assert_order("side by side", pdf, &[TITLE, UPPER, "Lindqvist", LOWER, NOTE]).await;
+    assert_order("side by side", pdf, &[TITLE, UPPER, "Halcyon", LOWER, NOTE]).await;
+    assert_plain_order("side by side", pdf, &[TITLE, UPPER, "Marigold", LOWER, NOTE]).await;
 }
 
 /// The rows of a table are one block, so the line follows them.
